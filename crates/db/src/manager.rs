@@ -1,6 +1,16 @@
 use sqlx::PgPool;
 
-use crate::{Result, STANDARD_COLUMNS, safe_table_name};
+use crate::{Error, Result, STANDARD_COLUMNS, safe_table_name};
+
+/// Escape a string for inclusion in a single-quoted Postgres literal.
+/// Doubles `'` and rejects embedded NUL bytes. Used only where parameter
+/// binding isn't possible (DDL expression indexes).
+fn escape_sql_literal(s: &str) -> Result<String> {
+    if s.is_empty() || s.contains('\0') {
+        return Err(Error::InvalidJsonKey(s.to_string()));
+    }
+    Ok(s.replace('\'', "''"))
+}
 
 /// DDL/admin surface: creating tables, dropping tables, ensuring indexes,
 /// and inspecting whether a table matches the standard shape.
@@ -114,8 +124,8 @@ impl Manager {
         Ok(index_name)
     }
 
-    /// Create a GIN index over the `data` jsonb column. Speeds up containment
-    /// queries (`data @> '...'`) used by `Client::find`.
+    /// Create a GIN index over the entire `data` jsonb column. Speeds up
+    /// containment queries (`data @> '...'`) used by `Client::find`.
     pub async fn ensure_data_gin_index(&self, table: &str) -> Result<String> {
         let safe_table = safe_table_name(table);
         let index_name = safe_table_name(&format!("idx_{safe_table}_data_gin"));
@@ -124,5 +134,84 @@ impl Manager {
         );
         sqlx::query(&sql).execute(&self.pool).await?;
         Ok(index_name)
+    }
+
+    /// Btree expression index on a single top-level jsonb key extracted as
+    /// text: `((data->>'key'))`. Use this when you frequently filter or sort
+    /// on `data->>'key'` (e.g. `WHERE data->>'email' = $1`). Pass `unique` to
+    /// enforce uniqueness across the key's text value.
+    pub async fn ensure_data_key_index(
+        &self,
+        table: &str,
+        key: &str,
+        unique: bool,
+    ) -> Result<String> {
+        let safe_table = safe_table_name(table);
+        let escaped_key = escape_sql_literal(key)?;
+        let index_name = safe_table_name(&format!("idx_{safe_table}_data_{key}"));
+        let unique_kw = if unique { "UNIQUE " } else { "" };
+        let sql = format!(
+            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}'))"#
+        );
+        sqlx::query(&sql).execute(&self.pool).await?;
+        Ok(index_name)
+    }
+
+    /// Btree expression index on a nested jsonb path extracted as text.
+    /// `["address", "city"]` indexes `data->'address'->>'city'`. Returns
+    /// `InvalidJsonKey` if `path` is empty or any segment is empty.
+    pub async fn ensure_data_path_index(
+        &self,
+        table: &str,
+        path: &[&str],
+        unique: bool,
+    ) -> Result<String> {
+        if path.is_empty() {
+            return Err(Error::InvalidJsonKey("path must have at least one segment".into()));
+        }
+        let safe_table = safe_table_name(table);
+
+        // Build `data->'a'->'b'->>'leaf'`.
+        let mut expr = String::from("data");
+        for (i, segment) in path.iter().enumerate() {
+            let escaped = escape_sql_literal(segment)?;
+            let op = if i == path.len() - 1 { "->>" } else { "->" };
+            expr.push_str(&format!("{op}'{escaped}'"));
+        }
+
+        let suffix = path.join("_");
+        let index_name = safe_table_name(&format!("idx_{safe_table}_data_{suffix}"));
+        let unique_kw = if unique { "UNIQUE " } else { "" };
+        let sql = format!(
+            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" (({expr}))"#
+        );
+        sqlx::query(&sql).execute(&self.pool).await?;
+        Ok(index_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_sql_literal;
+
+    #[test]
+    fn escapes_single_quotes() {
+        assert_eq!(escape_sql_literal("o'brien").unwrap(), "o''brien");
+    }
+
+    #[test]
+    fn passes_through_normal_keys() {
+        assert_eq!(escape_sql_literal("email").unwrap(), "email");
+        assert_eq!(escape_sql_literal("first-name").unwrap(), "first-name");
+    }
+
+    #[test]
+    fn rejects_nul_byte() {
+        assert!(escape_sql_literal("ev\0il").is_err());
+    }
+
+    #[test]
+    fn rejects_empty() {
+        assert!(escape_sql_literal("").is_err());
     }
 }

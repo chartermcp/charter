@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/db"]
+members = [".", "crates/db", "crates/excel"]
 resolver = "3"
 
 [package]

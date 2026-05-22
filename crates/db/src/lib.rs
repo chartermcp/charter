@@ -18,6 +18,8 @@ pub use sqlx::PgPool as Pool;
 pub enum Error {
     #[error("environment variable {0} is not set")]
     EnvMissing(&'static str),
+    #[error("invalid jsonb key or path: {0}")]
+    InvalidJsonKey(String),
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
 }

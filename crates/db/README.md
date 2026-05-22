@@ -65,14 +65,28 @@ m.table_exists("users").await?;        // -> bool
 m.table_is_current("users").await?;    // -> bool (all standard columns present, right types)
 m.drop_table("users").await?;
 
-// Indexes
+// Column indexes
 m.ensure_index("users", &["created_at"], false).await?;     // btree
 m.ensure_index("users", &["data"], true).await?;            // unique btree
-m.ensure_data_gin_index("users").await?;                    // GIN, speeds up Client::find
+
+// JSONB indexes (inside the `data` column)
+m.ensure_data_gin_index("users").await?;                    // GIN over all of data; speeds up Client::find
+m.ensure_data_key_index("users", "email", true).await?;    // UNIQUE btree on data->>'email'
+m.ensure_data_path_index("users", &["address", "city"], false).await?; // btree on data->'address'->>'city'
 ```
 
-Index names are derived deterministically from the table + column names, so
-calls are idempotent.
+Pick by access pattern:
+
+| Need                                          | Use                                  |
+|-----------------------------------------------|--------------------------------------|
+| `WHERE data @> '{...}'` (containment)         | `ensure_data_gin_index`              |
+| `WHERE data->>'email' = $1` (equality/sort)   | `ensure_data_key_index`              |
+| `WHERE data->'address'->>'city' = $1`         | `ensure_data_path_index`             |
+| Uniqueness across a jsonb key                 | `ensure_data_key_index(..., true)`   |
+
+Index names are derived deterministically from the table + key/path, so calls
+are idempotent. Keys are escaped before being embedded in DDL; embedded NUL
+bytes and empty segments are rejected with `Error::InvalidJsonKey`.
 
 ## Client — row operations
 
