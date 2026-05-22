@@ -10,6 +10,7 @@ use sqlx::PgPool;
 mod error;
 mod fields;
 mod inputs;
+mod jsonapi;
 mod permissions;
 mod resources;
 mod webhooks;

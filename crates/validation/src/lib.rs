@@ -16,7 +16,9 @@ mod error;
 mod extractor;
 pub mod rules;
 
-pub use error::{ErrorBody, FieldError, ValidationErrors};
+pub use error::{
+    ErrorDocument, ErrorSource, FieldError, JSONAPI_CONTENT_TYPE, JsonApiError, ValidationErrors,
+};
 pub use extractor::Valid;
 
 /// Implemented by request-body types to declare their validation rules.

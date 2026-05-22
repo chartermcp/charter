@@ -1,10 +1,9 @@
-use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use sqlx::FromRow;
 use uuid::Uuid;
 use validation::Valid;
@@ -12,8 +11,12 @@ use validation::Valid;
 use crate::AppState;
 use crate::error::ApiError;
 use crate::inputs::{CreatePermission, UpdatePermission};
+use crate::jsonapi::{AsResource, Collection, Created, Document, Resource, one_relationship};
+use crate::resources::TYPE_NAME as RESOURCE_TYPE;
 
-#[derive(Debug, Serialize, FromRow)]
+pub const TYPE_NAME: &str = "permissions";
+
+#[derive(Debug, FromRow)]
 pub struct PermissionRow {
     pub id: Uuid,
     pub resource_id: Uuid,
@@ -26,7 +29,27 @@ pub struct PermissionRow {
     pub updated_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str = "id, resource_id, role, action, fields, filters, checks, created_at, updated_at";
+impl AsResource for PermissionRow {
+    fn as_resource(&self) -> Resource {
+        Resource {
+            type_name: TYPE_NAME,
+            id: self.id.to_string(),
+            attributes: json!({
+                "role": self.role,
+                "action": self.action,
+                "fields": self.fields,
+                "filters": self.filters,
+                "checks": self.checks,
+                "created_at": self.created_at,
+                "updated_at": self.updated_at,
+            }),
+            relationships: Some(one_relationship("resource", RESOURCE_TYPE, self.resource_id)),
+        }
+    }
+}
+
+const COLUMNS: &str =
+    "id, resource_id, role, action, fields, filters, checks, created_at, updated_at";
 
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
@@ -37,7 +60,7 @@ pub struct ListQuery {
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> Result<Json<Vec<PermissionRow>>, ApiError> {
+) -> Result<Collection, ApiError> {
     let rows: Vec<PermissionRow> = match (q.resource_id, q.role.as_deref()) {
         (Some(rid), Some(role)) => {
             sqlx::query_as(&format!(
@@ -74,20 +97,23 @@ pub async fn list(
             .await?
         }
     };
-    Ok(Json(rows))
+    Ok(Collection {
+        data: rows.iter().map(AsResource::as_resource).collect(),
+    })
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<PermissionRow>, ApiError> {
+) -> Result<Document, ApiError> {
     let row: Option<PermissionRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sn_permissions WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -124,28 +150,22 @@ pub async fn create(
     .bind(&checks)
     .fetch_one(&state.pool)
     .await?;
-    Ok((StatusCode::CREATED, Json(row)))
+    Ok(Created(Document { data: row.as_resource() }))
 }
 
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdatePermission>,
-) -> Result<Json<PermissionRow>, ApiError> {
+) -> Result<Document, ApiError> {
     let fields_value = match body.fields.as_ref() {
         Some(f) => Some(serde_json::to_value(f)?),
         None => None,
     };
     let filters_set = body.filters.is_some();
-    let filters_value = body
-        .filters
-        .unwrap_or(None)
-        .map(Value::Array);
+    let filters_value = body.filters.unwrap_or(None).map(Value::Array);
     let checks_set = body.checks.is_some();
-    let checks_value = body
-        .checks
-        .unwrap_or(None)
-        .map(Value::Array);
+    let checks_value = body.checks.unwrap_or(None).map(Value::Array);
 
     let row: Option<PermissionRow> = sqlx::query_as(&format!(
         "UPDATE sn_permissions SET
@@ -166,7 +186,8 @@ pub async fn update(
     .bind(checks_set).bind(&checks_value)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

@@ -1,9 +1,8 @@
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde_json::json;
 use sqlx::FromRow;
 use uuid::Uuid;
 use validation::Valid;
@@ -11,8 +10,11 @@ use validation::Valid;
 use crate::AppState;
 use crate::error::ApiError;
 use crate::inputs::{CreateResource, UpdateResource};
+use crate::jsonapi::{AsResource, Collection, Created, Document, Resource};
 
-#[derive(Debug, Serialize, FromRow)]
+pub const TYPE_NAME: &str = "resources";
+
+#[derive(Debug, FromRow)]
 pub struct ResourceRow {
     pub id: Uuid,
     pub name: String,
@@ -25,29 +27,52 @@ pub struct ResourceRow {
     pub updated_at: DateTime<Utc>,
 }
 
+impl AsResource for ResourceRow {
+    fn as_resource(&self) -> Resource {
+        Resource {
+            type_name: TYPE_NAME,
+            id: self.id.to_string(),
+            attributes: json!({
+                "name": self.name,
+                "description": self.description,
+                "enabled": self.enabled,
+                "read_only": self.read_only,
+                "enable_soft_delete": self.enable_soft_delete,
+                "allow_anonymous_access": self.allow_anonymous_access,
+                "created_at": self.created_at,
+                "updated_at": self.updated_at,
+            }),
+            relationships: None,
+        }
+    }
+}
+
 const COLUMNS: &str = "id, name, description, enabled, read_only, enable_soft_delete, \
                        allow_anonymous_access, created_at, updated_at";
 
-pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<ResourceRow>>, ApiError> {
+pub async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
     let rows: Vec<ResourceRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sn_resources ORDER BY name"
     ))
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Collection {
+        data: rows.iter().map(AsResource::as_resource).collect(),
+    })
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<ResourceRow>, ApiError> {
+) -> Result<Document, ApiError> {
     let row: Option<ResourceRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sn_resources WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -68,17 +93,14 @@ pub async fn create(
     .bind(body.allow_anonymous_access)
     .fetch_one(&state.pool)
     .await?;
-    Ok((StatusCode::CREATED, Json(row)))
+    Ok(Created(Document { data: row.as_resource() }))
 }
 
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateResource>,
-) -> Result<Json<ResourceRow>, ApiError> {
-    // Only the keys present in the request body are applied. `COALESCE` with
-    // the existing column keeps `NULL` from clobbering data when an optional
-    // field was omitted.
+) -> Result<Document, ApiError> {
     let description_set = body.description.is_some();
     let description_value = body.description.unwrap_or(None);
 
@@ -102,14 +124,14 @@ pub async fn update(
     .bind(body.allow_anonymous_access)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    // Cascades to sn_fields and sn_permissions via FK ON DELETE CASCADE.
     let result = sqlx::query("DELETE FROM sn_resources WHERE id = $1")
         .bind(id)
         .execute(&state.pool)

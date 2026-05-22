@@ -1,10 +1,14 @@
-use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
-/// One failed check tied to a specific field.
-#[derive(Debug, Clone, Serialize)]
+/// JSON:API media type. Every response we emit carries this.
+pub const JSONAPI_CONTENT_TYPE: &str = "application/vnd.api+json";
+
+/// One failed check tied to a specific input field. The `field` value uses
+/// dotted/bracketed notation (`relations.resource`, `enum_values[0]`); the
+/// IntoResponse impl converts it to a JSON Pointer for the wire format.
+#[derive(Debug, Clone)]
 pub struct FieldError {
     pub field: String,
     pub code: &'static str,
@@ -13,41 +17,161 @@ pub struct FieldError {
 
 /// Aggregated validation result returned when the body parsed cleanly but
 /// failed one or more rules.
-#[derive(Debug, Clone, Serialize, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[error("validation failed: {} error(s)", errors.len())]
 pub struct ValidationErrors {
     pub errors: Vec<FieldError>,
 }
 
-/// Wire shape for every error response from the validation layer.
-///
-/// The contract clients can rely on:
-///   - `error` is a stable machine-readable code (`validation_failed`,
-///     `invalid_json`, `missing_content_type`, `payload_too_large`).
-///   - `message` is a human-readable summary safe to surface in UIs.
-///   - `errors` is populated only for `validation_failed`; each entry has its
-///     own `field` / `code` / `message`.
+/// JSON:API error object (one entry under top-level `errors`).
 #[derive(Debug, Serialize)]
-pub struct ErrorBody {
-    pub error: &'static str,
-    pub message: String,
+pub struct JsonApiError {
+    pub status: String,
+    pub code: &'static str,
+    pub title: &'static str,
+    pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub errors: Option<Vec<FieldError>>,
+    pub source: Option<ErrorSource>,
 }
 
-impl ErrorBody {
+#[derive(Debug, Serialize)]
+pub struct ErrorSource {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
+}
+
+/// Top-level error document: `{"errors": [...]}`.
+#[derive(Debug, Serialize)]
+pub struct ErrorDocument {
+    pub errors: Vec<JsonApiError>,
+}
+
+impl ErrorDocument {
+    pub fn single(status: StatusCode, code: &'static str, title: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            errors: vec![JsonApiError {
+                status: status.as_u16().to_string(),
+                code,
+                title,
+                detail: detail.into(),
+                source: None,
+            }],
+        }
+    }
+
     pub fn into_response_with(self, status: StatusCode) -> Response {
-        (status, Json(self)).into_response()
+        let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"errors\":[]}".to_vec());
+        let mut resp = Response::new(body.into());
+        *resp.status_mut() = status;
+        resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
+        );
+        resp
     }
 }
 
 impl IntoResponse for ValidationErrors {
     fn into_response(self) -> Response {
-        ErrorBody {
-            error: "validation_failed",
-            message: "Request body failed validation".to_string(),
-            errors: Some(self.errors),
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let errors = self
+            .errors
+            .into_iter()
+            .map(|e| JsonApiError {
+                status: status.as_u16().to_string(),
+                code: e.code,
+                title: "Validation Error",
+                detail: e.message,
+                source: Some(ErrorSource {
+                    pointer: Some(field_to_pointer(&e.field)),
+                    parameter: None,
+                }),
+            })
+            .collect();
+        ErrorDocument { errors }.into_response_with(status)
+    }
+}
+
+/// Convert a dotted/bracketed field path (`relations.resource`,
+/// `enum_values[0]`) into a JSON Pointer rooted at the request resource's
+/// attributes (`/data/attributes/relations/resource`,
+/// `/data/attributes/enum_values/0`). Per RFC 6901, embedded `~` and `/`
+/// inside a segment are escaped to `~0` and `~1`.
+pub(crate) fn field_to_pointer(field: &str) -> String {
+    let mut out = String::from("/data/attributes");
+    let mut current = String::new();
+    let flush = |buf: &mut String, out: &mut String| {
+        if !buf.is_empty() {
+            out.push('/');
+            for c in buf.chars() {
+                match c {
+                    '~' => out.push_str("~0"),
+                    '/' => out.push_str("~1"),
+                    other => out.push(other),
+                }
+            }
+            buf.clear();
         }
-        .into_response_with(StatusCode::UNPROCESSABLE_ENTITY)
+    };
+    let mut chars = field.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '.' => flush(&mut current, &mut out),
+            '[' => {
+                flush(&mut current, &mut out);
+                for cc in chars.by_ref() {
+                    if cc == ']' {
+                        break;
+                    }
+                    current.push(cc);
+                }
+                flush(&mut current, &mut out);
+            }
+            other => current.push(other),
+        }
+    }
+    flush(&mut current, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::field_to_pointer;
+
+    #[test]
+    fn plain_field() {
+        assert_eq!(field_to_pointer("name"), "/data/attributes/name");
+    }
+
+    #[test]
+    fn dotted_field() {
+        assert_eq!(
+            field_to_pointer("relations.resource"),
+            "/data/attributes/relations/resource"
+        );
+    }
+
+    #[test]
+    fn array_index() {
+        assert_eq!(
+            field_to_pointer("enum_values[0]"),
+            "/data/attributes/enum_values/0"
+        );
+    }
+
+    #[test]
+    fn nested_array() {
+        assert_eq!(
+            field_to_pointer("validations[2].rule"),
+            "/data/attributes/validations/2/rule"
+        );
+    }
+
+    #[test]
+    fn escapes_special_chars() {
+        assert_eq!(field_to_pointer("a/b"), "/data/attributes/a~1b");
+        assert_eq!(field_to_pointer("a~b"), "/data/attributes/a~0b");
     }
 }

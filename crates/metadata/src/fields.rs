@@ -1,10 +1,9 @@
-use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use sqlx::FromRow;
 use uuid::Uuid;
 use validation::Valid;
@@ -12,18 +11,20 @@ use validation::Valid;
 use crate::AppState;
 use crate::error::ApiError;
 use crate::inputs::{CreateField, UpdateField};
+use crate::jsonapi::{AsResource, Collection, Created, Document, Resource, one_relationship};
+use crate::resources::TYPE_NAME as RESOURCE_TYPE;
 
-#[derive(Debug, Serialize, FromRow)]
+pub const TYPE_NAME: &str = "fields";
+
+#[derive(Debug, FromRow)]
 pub struct FieldRow {
     pub id: Uuid,
     pub resource_id: Uuid,
     pub name: String,
-    #[sqlx(rename = "field_type")]
     pub field_type: String,
     pub required: bool,
     pub sortable: bool,
     pub searchable: bool,
-    #[sqlx(rename = "is_unique")]
     pub is_unique: bool,
     pub display_name: Option<String>,
     pub description: Option<String>,
@@ -35,6 +36,34 @@ pub struct FieldRow {
     pub relations: Option<Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl AsResource for FieldRow {
+    fn as_resource(&self) -> Resource {
+        Resource {
+            type_name: TYPE_NAME,
+            id: self.id.to_string(),
+            attributes: json!({
+                "name": self.name,
+                "type": self.field_type,
+                "required": self.required,
+                "sortable": self.sortable,
+                "searchable": self.searchable,
+                "unique": self.is_unique,
+                "display_name": self.display_name,
+                "description": self.description,
+                "content_type": self.content_type,
+                "default_value": self.default_value,
+                "enum_values": self.enum_values,
+                "validations": self.validations,
+                "generated_from": self.generated_from,
+                "relations": self.relations,
+                "created_at": self.created_at,
+                "updated_at": self.updated_at,
+            }),
+            relationships: Some(one_relationship("resource", RESOURCE_TYPE, self.resource_id)),
+        }
+    }
 }
 
 const COLUMNS: &str = "id, resource_id, name, field_type, required, sortable, searchable, \
@@ -49,7 +78,7 @@ pub struct ListQuery {
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> Result<Json<Vec<FieldRow>>, ApiError> {
+) -> Result<Collection, ApiError> {
     let rows: Vec<FieldRow> = match q.resource_id {
         Some(rid) => {
             sqlx::query_as(&format!(
@@ -67,28 +96,29 @@ pub async fn list(
             .await?
         }
     };
-    Ok(Json(rows))
+    Ok(Collection {
+        data: rows.iter().map(AsResource::as_resource).collect(),
+    })
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<FieldRow>, ApiError> {
+) -> Result<Document, ApiError> {
     let row: Option<FieldRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sn_fields WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
     State(state): State<AppState>,
     Valid(body): Valid<CreateField>,
 ) -> Result<impl IntoResponse, ApiError> {
-    // Verify the parent resource exists; without this the FK violation only
-    // surfaces as a generic 400 from the DB layer.
     let parent_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sn_resources WHERE id = $1)",
     )
@@ -134,17 +164,14 @@ pub async fn create(
     .bind(&body.relations)
     .fetch_one(&state.pool)
     .await?;
-    Ok((StatusCode::CREATED, Json(row)))
+    Ok(Created(Document { data: row.as_resource() }))
 }
 
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateField>,
-) -> Result<Json<FieldRow>, ApiError> {
-    // `Option<Option<T>>` columns: outer `Some` means "the client included
-    // this key"; inner `None` means "set to NULL". `CASE WHEN $present` keeps
-    // the existing value when the key was omitted.
+) -> Result<Document, ApiError> {
     let display_name_set = body.display_name.is_some();
     let display_name_value = body.display_name.unwrap_or(None);
     let description_set = body.description.is_some();
@@ -197,7 +224,8 @@ pub async fn update(
     .bind(relations_set).bind(relations_value)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

@@ -1,10 +1,8 @@
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::FromRow;
 use uuid::Uuid;
 use validation::Valid;
@@ -12,8 +10,11 @@ use validation::Valid;
 use crate::AppState;
 use crate::error::ApiError;
 use crate::inputs::{CreateWebhook, UpdateWebhook};
+use crate::jsonapi::{AsResource, Collection, Created, Document, Resource};
 
-#[derive(Debug, Serialize, FromRow)]
+pub const TYPE_NAME: &str = "webhooks";
+
+#[derive(Debug, FromRow)]
 pub struct WebhookRow {
     pub id: Uuid,
     pub name: String,
@@ -27,29 +28,53 @@ pub struct WebhookRow {
     pub updated_at: DateTime<Utc>,
 }
 
+impl AsResource for WebhookRow {
+    fn as_resource(&self) -> Resource {
+        Resource {
+            type_name: TYPE_NAME,
+            id: self.id.to_string(),
+            attributes: json!({
+                "name": self.name,
+                "url": self.url,
+                "event_pattern": self.event_pattern,
+                "enabled": self.enabled,
+                "headers": self.headers,
+                "retry_config": self.retry_config,
+                "field_ids": self.field_ids,
+                "created_at": self.created_at,
+                "updated_at": self.updated_at,
+            }),
+            relationships: None,
+        }
+    }
+}
+
 const COLUMNS: &str = "id, name, url, event_pattern, enabled, headers, retry_config, \
                        field_ids, created_at, updated_at";
 
-pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<WebhookRow>>, ApiError> {
+pub async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
     let rows: Vec<WebhookRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sn_webhooks ORDER BY name"
     ))
     .fetch_all(&state.pool)
     .await?;
-    Ok(Json(rows))
+    Ok(Collection {
+        data: rows.iter().map(AsResource::as_resource).collect(),
+    })
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<WebhookRow>, ApiError> {
+) -> Result<Document, ApiError> {
     let row: Option<WebhookRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sn_webhooks WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -61,7 +86,7 @@ pub async fn create(
         None => None,
     };
     let retry_config = body.retry_config.as_ref().map(|r| {
-        serde_json::json!({
+        json!({
             "maxAttempts": r.max_attempts,
             "backoffMultiplier": r.backoff_multiplier,
             "initialDelayMs": r.initial_delay_ms,
@@ -88,14 +113,14 @@ pub async fn create(
     .bind(&field_ids)
     .fetch_one(&state.pool)
     .await?;
-    Ok((StatusCode::CREATED, Json(row)))
+    Ok(Created(Document { data: row.as_resource() }))
 }
 
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateWebhook>,
-) -> Result<Json<WebhookRow>, ApiError> {
+) -> Result<Document, ApiError> {
     let headers_set = body.headers.is_some();
     let headers_value = match body.headers.unwrap_or(None) {
         Some(h) => Some(serde_json::to_value(h)?),
@@ -103,7 +128,7 @@ pub async fn update(
     };
     let retry_set = body.retry_config.is_some();
     let retry_value = body.retry_config.unwrap_or(None).map(|r| {
-        serde_json::json!({
+        json!({
             "maxAttempts": r.max_attempts,
             "backoffMultiplier": r.backoff_multiplier,
             "initialDelayMs": r.initial_delay_ms,
@@ -137,7 +162,8 @@ pub async fn update(
     .bind(field_ids_set).bind(&field_ids_value)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(Json).ok_or(ApiError::NotFound)
+    row.map(|r| Document { data: r.as_resource() })
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

@@ -1,6 +1,8 @@
 # `validation`
 
-Strict JSON input validation for HTTP handlers.
+Strict JSON input validation for HTTP handlers. Errors are emitted in
+[JSON:API 1.1](https://jsonapi.org/format/) error format with
+`Content-Type: application/vnd.api+json`.
 
 Two guarantees:
 
@@ -8,31 +10,61 @@ Two guarantees:
    which silently drops any JSON key not declared on the target struct. Handlers
    only ever see the keys you opted into.
 2. **Structured errors.** Failures (malformed JSON, missing required keys,
-   business-rule violations) come back as a uniform JSON envelope with a stable
-   machine-readable `error` code and a list of per-field problems.
+   business-rule violations) come back as a JSON:API error document with one
+   error object per problem and a `source.pointer` indicating the offending
+   attribute.
 
 ## Wire format
 
-Every error has the same top-level shape:
+Every error response is a JSON:API error document:
 
 ```json
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/vnd.api+json
+
 {
-  "error": "validation_failed",
-  "message": "Request body failed validation",
   "errors": [
-    { "field": "name", "code": "required", "message": "must not be empty" },
-    { "field": "url",  "code": "invalid_url", "message": "must start with http:// or https://" }
+    {
+      "status": "422",
+      "code": "required",
+      "title": "Validation Error",
+      "detail": "must not be empty",
+      "source": { "pointer": "/data/attributes/name" }
+    },
+    {
+      "status": "422",
+      "code": "invalid_url",
+      "title": "Validation Error",
+      "detail": "must start with http:// or https://",
+      "source": { "pointer": "/data/attributes/url" }
+    }
   ]
 }
 ```
 
-| `error` code             | HTTP status | When                                   |
-|--------------------------|-------------|----------------------------------------|
-| `unsupported_media_type` | 415         | `Content-Type` is not `application/json` |
-| `invalid_json`           | 400         | Body is empty or fails to parse        |
-| `validation_failed`      | 422         | Body parsed but failed a `Validate` rule |
+| `code` value             | HTTP status | When                                     |
+|--------------------------|-------------|------------------------------------------|
+| `unsupported_media_type` | 415         | `Content-Type` is neither `application/json` nor `application/vnd.api+json` |
+| `invalid_json`           | 400         | Body is empty or fails to parse          |
+| `<rule code>`            | 422         | Body parsed but failed a `Validate` rule |
 
-`errors` is populated only for `validation_failed`.
+For `invalid_json` and `unsupported_media_type`, exactly one error object is
+returned and `source` is omitted. For `validation_failed` (422), every failing
+rule contributes one error object and `source.pointer` always points at
+`/data/attributes/<field path>`.
+
+### Field paths → JSON Pointers
+
+Field names use dotted/bracketed notation in handler code (`name`,
+`relations.resource`, `enum_values[0]`) and are translated to RFC 6901 JSON
+Pointers in the wire format:
+
+| Field path              | JSON Pointer                                |
+|-------------------------|---------------------------------------------|
+| `name`                  | `/data/attributes/name`                     |
+| `relations.resource`    | `/data/attributes/relations/resource`       |
+| `enum_values[0]`        | `/data/attributes/enum_values/0`            |
+| `validations[2].rule`   | `/data/attributes/validations/2/rule`       |
 
 ## Usage
 
@@ -80,7 +112,11 @@ async fn create(Valid(body): Valid<CreateResource>) -> Json<CreateResource> {
 ```
 
 If parsing or validation fails, the extractor short-circuits the handler and
-returns the error envelope directly. Your handler body only runs on success.
+returns the JSON:API error document directly. Your handler body only runs on
+success.
+
+The extractor accepts both `application/json` and `application/vnd.api+json`
+as the request `Content-Type`.
 
 ## Validator builder
 
@@ -110,3 +146,12 @@ v.finish()  // -> Result<(), ValidationErrors>
 
 Add your own by writing a `fn(&T) -> Result<(), (&'static str, String)>` and
 passing it to `Validator::check`.
+
+## Exports
+
+Other crates that want to emit JSON:API errors directly can reuse:
+
+- `ErrorDocument` — `{"errors": [...]}` envelope with `into_response_with(status)`.
+- `ErrorDocument::single(status, code, title, detail)` — one-error shortcut.
+- `JsonApiError`, `ErrorSource` — raw types for hand-built errors.
+- `JSONAPI_CONTENT_TYPE` — the `application/vnd.api+json` constant.

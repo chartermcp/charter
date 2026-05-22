@@ -4,17 +4,18 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 
-use crate::error::ErrorBody;
+use crate::error::ErrorDocument;
 use crate::{Validate, ValidationErrors};
 
 /// Axum extractor for a validated JSON body.
 ///
 /// Pipeline:
-///   1. Verify `Content-Type` is JSON (or absent for empty bodies).
+///   1. Verify `Content-Type` is JSON (`application/json` or
+///      `application/vnd.api+json`).
 ///   2. Read the body and deserialize into `T` via `serde_json`. Unknown
 ///      fields are silently dropped — only declared keys reach the handler.
-///   3. Map any deserialization error to a precise `invalid_json` response
-///      that points at the offending JSON path.
+///   3. Map any deserialization error to a precise `invalid_json` JSON:API
+///      error that points at the offending JSON path.
 ///   4. Run `T::validate()` and surface the structured failures.
 pub struct Valid<T>(pub T);
 
@@ -27,11 +28,12 @@ where
 
     async fn from_request(req: Request<axum::body::Body>, state: &S) -> Result<Self, Self::Rejection> {
         if !content_type_is_json(req.headers()) {
-            return Err(ErrorBody {
-                error: "unsupported_media_type",
-                message: "Content-Type must be application/json".to_string(),
-                errors: None,
-            }
+            return Err(ErrorDocument::single(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Unsupported Media Type",
+                "Content-Type must be application/json or application/vnd.api+json",
+            )
             .into_response_with(StatusCode::UNSUPPORTED_MEDIA_TYPE));
         }
 
@@ -40,11 +42,12 @@ where
             .map_err(|e| e.into_response())?;
 
         if bytes.is_empty() {
-            return Err(ErrorBody {
-                error: "invalid_json",
-                message: "Request body is empty".to_string(),
-                errors: None,
-            }
+            return Err(ErrorDocument::single(
+                StatusCode::BAD_REQUEST,
+                "invalid_json",
+                "Invalid JSON",
+                "Request body is empty",
+            )
             .into_response_with(StatusCode::BAD_REQUEST));
         }
 
@@ -52,16 +55,17 @@ where
         let value: T = serde_path_to_error::deserialize(de).map_err(|err| {
             let path = err.path().to_string();
             let inner = err.into_inner();
-            let message = if path.is_empty() || path == "." {
+            let detail = if path.is_empty() || path == "." {
                 format!("Request body is not valid JSON: {inner}")
             } else {
                 format!("Request body is not valid JSON at `{path}`: {inner}")
             };
-            ErrorBody {
-                error: "invalid_json",
-                message,
-                errors: None,
-            }
+            ErrorDocument::single(
+                StatusCode::BAD_REQUEST,
+                "invalid_json",
+                "Invalid JSON",
+                detail,
+            )
             .into_response_with(StatusCode::BAD_REQUEST)
         })?;
 
@@ -75,7 +79,7 @@ fn content_type_is_json(headers: &http::HeaderMap) -> bool {
         return false;
     };
     let Ok(s) = ct.to_str() else { return false };
-    // Accept `application/json` and `application/json; charset=utf-8`.
     let mime = s.split(';').next().unwrap_or("").trim();
     mime.eq_ignore_ascii_case("application/json")
+        || mime.eq_ignore_ascii_case("application/vnd.api+json")
 }
