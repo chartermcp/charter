@@ -17,6 +17,10 @@ struct Cli {
     #[arg(long, value_name = "PATH", global = true)]
     env_file: Option<PathBuf>,
 
+    /// Auto-approve filesystem read prompts (e.g. loading .env without asking)
+    #[arg(long, global = true)]
+    allow_read: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -51,15 +55,16 @@ enum Command {
 async fn main() -> Result<(), CliError> {
     let cli = Cli::parse();
     let env_file = cli.env_file.as_deref();
+    let allow_read = cli.allow_read;
 
     match cli.command {
         Command::Init => init::run().map_err(Into::into),
         Command::Import { file } => {
-            env::ensure(env_file, &["DATABASE_URL"])?;
+            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
             import::run(&file).await
         }
         Command::Export { output } => {
-            env::ensure(env_file, &["DATABASE_URL"])?;
+            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
             export::run(output).await
         }
         Command::Serve { addr, start } => serve::run(&addr, start).await.map_err(Into::into),

@@ -71,11 +71,13 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         let generated_from: Option<GeneratedFrom> = row
             .generated_from
             .as_ref()
+            .filter(|v| !v.is_null())
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
         let relations: Option<Relation> = row
             .relations
             .as_ref()
+            .filter(|v| !v.is_null())
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
 
@@ -141,12 +143,19 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
     for row in webhook_rows {
         let headers: Option<IndexMap<String, String>> = row
             .headers
+            .filter(|v| !v.is_null())
             .map(|v| serde_json::from_value(v))
             .transpose()?;
-        let retry_config: Option<RetryConfig> =
-            row.retry_config.map(|v| serde_json::from_value(v)).transpose()?;
-        let field_ids: Option<Vec<String>> =
-            row.field_ids.map(|v| serde_json::from_value(v)).transpose()?;
+        let retry_config: Option<RetryConfig> = row
+            .retry_config
+            .filter(|v| !v.is_null())
+            .map(|v| serde_json::from_value(v))
+            .transpose()?;
+        let field_ids: Option<Vec<String>> = row
+            .field_ids
+            .filter(|v| !v.is_null())
+            .map(|v| serde_json::from_value(v))
+            .transpose()?;
 
         webhooks.push(Webhook {
             name: row.name,

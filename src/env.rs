@@ -9,16 +9,23 @@ use crate::CliError;
 ///
 /// Resolution order:
 ///   1. If `explicit` is `Some`, that file is loaded with no prompt.
-///   2. Otherwise, if `.env` is present in the cwd, the user is asked for
-///      consent (Deno-style: explicit opt-in per run).
+///   2. Otherwise, if `.env` is present in the cwd: load it without asking
+///      when `allow_read` is true, else prompt for consent (Deno-style).
 ///   3. Otherwise, only the inherited process env is used.
-pub fn ensure(explicit: Option<&Path>, required: &[&str]) -> Result<(), CliError> {
+pub fn ensure(
+    explicit: Option<&Path>,
+    allow_read: bool,
+    required: &[&str],
+) -> Result<(), CliError> {
     if let Some(path) = explicit {
         apply(path)?;
     } else {
         let default = PathBuf::from(".env");
-        if default.exists() && prompt_consent(&default)? {
-            apply(&default)?;
+        if default.exists() {
+            let approved = allow_read || prompt_consent(&default)?;
+            if approved {
+                apply(&default)?;
+            }
         }
     }
     require(required)
