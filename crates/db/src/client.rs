@@ -1,0 +1,154 @@
+use serde_json::Value;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::{Record, Result, safe_table_name};
+
+/// DML surface: insert / select / update / delete against tables in the
+/// standard shape. `Client` never mutates the schema — use `Manager` for that.
+///
+/// All read/update/delete operations transparently filter out soft-deleted
+/// rows (`deleted_at IS NULL`). Use `restore` or `hard_delete` to operate on
+/// soft-deleted rows directly.
+#[derive(Debug, Clone)]
+pub struct Client {
+    pool: PgPool,
+}
+
+impl Client {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    pub async fn insert(&self, table: &str, data: &Value) -> Result<Record> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"INSERT INTO "{t}" (data) VALUES ($1)
+               RETURNING id, created_at, updated_at, deleted_at, data"#
+        );
+        let row = sqlx::query_as::<_, Record>(&sql)
+            .bind(data)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn get(&self, table: &str, id: Uuid) -> Result<Option<Record>> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"SELECT id, created_at, updated_at, deleted_at, data
+               FROM "{t}" WHERE id = $1 AND deleted_at IS NULL"#
+        );
+        let row = sqlx::query_as::<_, Record>(&sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn list(&self, table: &str, limit: i64, offset: i64) -> Result<Vec<Record>> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"SELECT id, created_at, updated_at, deleted_at, data
+               FROM "{t}" WHERE deleted_at IS NULL
+               ORDER BY created_at DESC LIMIT $1 OFFSET $2"#
+        );
+        let rows = sqlx::query_as::<_, Record>(&sql)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows)
+    }
+
+    /// Match rows whose `data` contains `filter` (jsonb `@>`).
+    pub async fn find(&self, table: &str, filter: &Value, limit: i64) -> Result<Vec<Record>> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"SELECT id, created_at, updated_at, deleted_at, data
+               FROM "{t}" WHERE data @> $1 AND deleted_at IS NULL
+               ORDER BY created_at DESC LIMIT $2"#
+        );
+        let rows = sqlx::query_as::<_, Record>(&sql)
+            .bind(filter)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows)
+    }
+
+    /// Replace `data` wholesale.
+    pub async fn update(&self, table: &str, id: Uuid, data: &Value) -> Result<Option<Record>> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"UPDATE "{t}" SET data = $2, updated_at = now()
+               WHERE id = $1 AND deleted_at IS NULL
+               RETURNING id, created_at, updated_at, deleted_at, data"#
+        );
+        let row = sqlx::query_as::<_, Record>(&sql)
+            .bind(id)
+            .bind(data)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    /// Shallow-merge `partial` into `data` (jsonb `||`). Top-level keys in
+    /// `partial` overwrite the existing values; other keys are preserved.
+    pub async fn patch(&self, table: &str, id: Uuid, partial: &Value) -> Result<Option<Record>> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"UPDATE "{t}" SET data = data || $2, updated_at = now()
+               WHERE id = $1 AND deleted_at IS NULL
+               RETURNING id, created_at, updated_at, deleted_at, data"#
+        );
+        let row = sqlx::query_as::<_, Record>(&sql)
+            .bind(id)
+            .bind(partial)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    /// Soft delete: sets `deleted_at = now()` if the row is currently live.
+    /// Returns whether a row was affected.
+    pub async fn delete(&self, table: &str, id: Uuid) -> Result<bool> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"UPDATE "{t}" SET deleted_at = now()
+               WHERE id = $1 AND deleted_at IS NULL"#
+        );
+        let result = sqlx::query(&sql).bind(id).execute(&self.pool).await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Undo a soft delete.
+    pub async fn restore(&self, table: &str, id: Uuid) -> Result<bool> {
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"UPDATE "{t}" SET deleted_at = NULL, updated_at = now()
+               WHERE id = $1 AND deleted_at IS NOT NULL"#
+        );
+        let result = sqlx::query(&sql).bind(id).execute(&self.pool).await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Permanently remove the row regardless of soft-delete state.
+    pub async fn hard_delete(&self, table: &str, id: Uuid) -> Result<bool> {
+        let t = safe_table_name(table);
+        let sql = format!(r#"DELETE FROM "{t}" WHERE id = $1"#);
+        let result = sqlx::query(&sql).bind(id).execute(&self.pool).await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    pub async fn count(&self, table: &str) -> Result<i64> {
+        let t = safe_table_name(table);
+        let sql = format!(r#"SELECT COUNT(*)::bigint FROM "{t}" WHERE deleted_at IS NULL"#);
+        let (c,): (i64,) = sqlx::query_as(&sql).fetch_one(&self.pool).await?;
+        Ok(c)
+    }
+}
