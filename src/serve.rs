@@ -1,14 +1,20 @@
 use std::io;
 use std::process::Command;
 
-use axum::{Router, routing::get};
+use axum::Router;
 
 pub async fn run(addr: &str, start: bool) -> io::Result<()> {
     if start {
         start_compose()?;
     }
 
-    let app = Router::new().route("/", get(|| async { "Hello, World!" }));
+    let pool = db::connect_from_env()
+        .await
+        .map_err(|e| io::Error::other(format!("connect to database: {e}")))?;
+
+    let app = Router::new()
+        .merge(api::router())
+        .nest("/v1/metadata", metadata::router(pool));
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("listening on {addr}");

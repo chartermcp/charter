@@ -1,0 +1,16 @@
+[package]
+name = "nido-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+api = { path = "../api" }
+axum = { version = "0.8.9", default-features = false }
+console_error_panic_hook = "0.1"
+tower-service = "0.3"
+worker = { version = "0.6", features = ["http", "axum"] }
+worker-macros = { version = "0.6", features = ["http"] }

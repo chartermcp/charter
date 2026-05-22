@@ -1,2 +1,4 @@
 /target
 .env
+crates/worker/build
+crates/worker/.wrangler

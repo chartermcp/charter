@@ -67,6 +67,9 @@ async fn main() -> Result<(), CliError> {
             env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
             export::run(output).await
         }
-        Command::Serve { addr, start } => serve::run(&addr, start).await.map_err(Into::into),
+        Command::Serve { addr, start } => {
+            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
+            serve::run(&addr, start).await.map_err(Into::into)
+        }
     }
 }
