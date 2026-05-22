@@ -1,0 +1,14 @@
+[workspace]
+members = [".", "crates/db"]
+resolver = "3"
+
+[package]
+name = "nido"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.9"
+clap = { version = "4.5", features = ["derive"] }
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
+db = { path = "crates/db" }
