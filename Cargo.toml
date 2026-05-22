@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/db", "crates/excel"]
+members = [".", "crates/config", "crates/db", "crates/excel"]
 resolver = "3"
 
 [package]
@@ -9,6 +9,8 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }
 tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
 db = { path = "crates/db" }
+config = { path = "crates/config" }
