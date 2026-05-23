@@ -4,6 +4,15 @@
 //! cargo run -p excel --example gen_fixture
 //! ```
 
+// Fixture generator: prints its output path on success and uses hard-coded
+// column counts that comfortably fit in u16.
+#![allow(
+    clippy::print_stdout,
+    clippy::disallowed_macros,
+    clippy::cast_possible_truncation,
+    clippy::type_complexity
+)]
+
 use std::path::PathBuf;
 
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook};

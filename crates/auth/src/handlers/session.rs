@@ -29,7 +29,7 @@ use crate::cookies;
 use crate::error::AuthResult;
 use crate::state::AuthState;
 
-pub async fn handler(
+pub(crate) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
 ) -> AuthResult<Response> {
@@ -44,7 +44,7 @@ pub async fn handler(
 
     if session.expires_at <= Utc::now() {
         // Best-effort cleanup; don't fail the request on a delete error.
-        let _ = state.sessions().delete(session.id).await;
+        drop(state.sessions().delete(session.id).await);
         return Ok(empty());
     }
 
@@ -59,7 +59,7 @@ pub async fn handler(
     let mut data = resource("session", session_id, &session);
     if let Value::Object(ref mut obj) = data {
         obj.insert(
-            "relationships".to_string(),
+            "relationships".to_owned(),
             json!({
                 "user": { "data": { "type": "user", "id": user_id.to_string() } }
             }),

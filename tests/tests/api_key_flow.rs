@@ -5,6 +5,16 @@
 //! - success: `{ "data": { type, id, attributes }, "meta"? }`
 //! - error:   `{ "errors": [{ status, code, title, detail }] }`
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
+
 use nido_integration_tests::TestApp;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -124,15 +134,16 @@ async fn api_key_list_only_shows_callers_own_keys() {
     let app = TestApp::spawn().await;
 
     // User A: mint two keys.
-    let _ = signup_and_mint_key(&app).await; // first key
+    drop(signup_and_mint_key(&app).await); // first key
 
-    let _ = app
-        .client
-        .post(app.url("/api/auth/api-key"))
-        .json(&json!({ "name": "second" }))
-        .send()
-        .await
-        .expect("second create-key");
+    drop(
+        app.client
+            .post(app.url("/api/auth/api-key"))
+            .json(&json!({ "name": "second" }))
+            .send()
+            .await
+            .expect("second create-key"),
+    );
 
     let list_a = app
         .client

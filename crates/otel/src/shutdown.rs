@@ -16,7 +16,7 @@ pub(crate) struct ShutdownHandle {
 }
 
 impl ShutdownHandle {
-    pub(crate) fn new(
+    pub(crate) const fn new(
         tracer: SdkTracerProvider,
         meter: SdkMeterProvider,
         logger: Option<SdkLoggerProvider>,

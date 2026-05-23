@@ -2,16 +2,17 @@
 //! under `/api/auth/*` keeps `Content-Type: application/json`.
 
 use axum::Json;
-use axum::extract::{FromRequest, Request};
 use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request};
 use serde::de::DeserializeOwned;
 
 use crate::error::AuthError;
 
-/// Drop-in replacement for `axum::Json<T>` whose rejection round-trips
-/// through [`AuthError::InvalidJson`] — i.e. a malformed body returns
-/// `400 BAD_REQUEST` with a JSON envelope instead of axum's default
-/// `422 text/plain "Failed to deserialize the JSON body..."`.
+/// Drop-in replacement for `axum::Json<T>` with JSON-shaped rejections.
+///
+/// Rejections round-trip through [`AuthError::InvalidJson`] — i.e. a malformed
+/// body returns `400 BAD_REQUEST` with a JSON envelope instead of axum's
+/// default `422 text/plain "Failed to deserialize the JSON body..."`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JsonBody<T>(pub T);
 
@@ -24,7 +25,7 @@ where
 
     async fn from_request(req: Request, state: &S) -> Result<Self, AuthError> {
         match Json::<T>::from_request(req, state).await {
-            Ok(Json(value)) => Ok(JsonBody(value)),
+            Ok(Json(value)) => Ok(Self(value)),
             Err(rejection) => Err(AuthError::InvalidJson(rejection_message(&rejection))),
         }
     }

@@ -3,7 +3,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::process::Command;
 
-pub fn run() -> io::Result<()> {
+pub(crate) fn run() -> io::Result<()> {
     let cwd = std::env::current_dir()?;
     println!("Initializing a new Nido project in {}", cwd.display());
 
@@ -93,8 +93,7 @@ fn command_exists(cmd: &str) -> bool {
     Command::new(cmd)
         .arg("--version")
         .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+        .is_ok_and(|o| o.status.success())
 }
 
 fn prompt(message: &str) -> io::Result<String> {

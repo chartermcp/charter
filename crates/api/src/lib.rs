@@ -1,3 +1,16 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::{Router, routing::get};
@@ -9,10 +22,12 @@ pub struct AppState {
     pub client: Client,
 }
 
-/// Base router. Routes that don't need application state — used by both
-/// `nido serve` (after `router_with_auth` is applied) and the Cloudflare
-/// Worker target. Every 404 / 405 produced under this router is rendered as
-/// a JSON:API `ErrorDocument` so API clients never get `text/plain`.
+/// Base router with routes that don't need application state.
+///
+/// Used by both `nido serve` (after `router_with_auth` is applied) and the
+/// Cloudflare Worker target. Every 404 / 405 produced under this router is
+/// rendered as a JSON:API `ErrorDocument` so API clients never get
+/// `text/plain`.
 pub fn router() -> Router {
     Router::new()
         .route("/", get(hello))

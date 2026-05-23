@@ -12,6 +12,19 @@
 //! Both phases return a uniform JSON error envelope via the `Valid<T>` Axum
 //! extractor.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 mod error;
 mod extractor;
 pub mod rules;
@@ -50,7 +63,7 @@ impl Validator {
     {
         if let Err((code, message)) = check(value) {
             self.errors.push(FieldError {
-                field: field.to_string(),
+                field: field.to_owned(),
                 code,
                 message,
             });

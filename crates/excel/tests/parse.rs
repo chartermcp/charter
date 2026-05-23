@@ -1,3 +1,12 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
+
 use std::path::PathBuf;
 
 use excel::{ColumnType, parse};

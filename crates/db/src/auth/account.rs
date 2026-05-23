@@ -67,7 +67,7 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
@@ -152,6 +152,7 @@ impl Accounts {
     }
 
     /// Replace cached OAuth tokens (typically after a refresh).
+    #[allow(clippy::too_many_arguments)] // OAuth token bundle; struct wrapper adds no clarity at the single call site
     pub async fn update_tokens(
         &self,
         id: Uuid,

@@ -40,7 +40,7 @@ pub enum Principal {
 }
 
 impl Principal {
-    pub fn user(&self) -> &UserRow {
+    pub const fn user(&self) -> &UserRow {
         match self {
             Self::Session { user, .. } | Self::ApiKey { user, .. } => user,
         }
@@ -57,11 +57,10 @@ impl FromRequestParts<AuthState> for Principal {
         }
 
         // ---- 2. Signed cookie session -------------------------------------
-        let jar = SignedCookieJar::<axum_extra::extract::cookie::Key>::from_request_parts(
-            parts, state,
-        )
-        .await
-        .map_err(|_| AuthError::Unauthenticated)?;
+        let jar =
+            SignedCookieJar::<axum_extra::extract::cookie::Key>::from_request_parts(parts, state)
+                .await
+                .map_err(|_| AuthError::Unauthenticated)?;
 
         if let Some(token) = cookies::read_session(&jar) {
             return resolve_cookie(state, &token).await;
@@ -78,7 +77,7 @@ fn bearer_token(parts: &Parts) -> Option<String> {
         .strip_prefix("Bearer ")
         .or_else(|| value.strip_prefix("bearer "))?;
     let trimmed = rest.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
@@ -119,9 +118,14 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
         .as_deref()
         .and_then(|s| serde_json::from_str::<Value>(s).ok());
 
-    let cache_until = row
-        .expires_at
-        .unwrap_or_else(|| Utc::now() + chrono::Duration::from_std(Duration::from_secs(60)).unwrap());
+    let cache_until = row.expires_at.unwrap_or_else(|| {
+        // 60 seconds always fits in `chrono::Duration` (it only fails for
+        // astronomically large values).
+        #[allow(clippy::expect_used)]
+        let fallback = chrono::Duration::from_std(Duration::from_secs(60))
+            .expect("60 seconds fits in chrono::Duration");
+        Utc::now() + fallback
+    });
 
     state
         .cache
@@ -139,7 +143,7 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
     // Bump `lastRequest` + `requestCount` inline. The cost is one indexed
     // UPDATE on cache miss only (every ~60 s per token), so we don't bother
     // spawning. Errors are intentionally swallowed — it's a usage counter.
-    let _ = state.api_keys().touch(row.id).await;
+    drop(state.api_keys().touch(row.id).await);
 
     Ok(Principal::ApiKey {
         user,
@@ -157,7 +161,7 @@ async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, Aut
 
     if session.expires_at <= Utc::now() {
         // Best-effort cleanup.
-        let _ = state.sessions().delete(session.id).await;
+        drop(state.sessions().delete(session.id).await);
         return Err(AuthError::SessionExpired);
     }
 

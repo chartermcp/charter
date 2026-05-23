@@ -1,5 +1,5 @@
 use tower_service::Service;
-use worker::*;
+use worker::{Context, Env, HttpRequest, Result, event, wasm_bindgen};
 
 #[event(start)]
 fn start() {

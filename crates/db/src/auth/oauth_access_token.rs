@@ -5,11 +5,13 @@ use uuid::Uuid;
 
 use crate::Result;
 
-/// Per-grant access + refresh token row. Tokens are opaque random strings
-/// (Better Auth's `mcp` plugin issues 32-char random tokens, not JWTs).
-/// `audience` is the Snaapi `mcpAudience` plugin extension; it is populated
-/// after issuance with the requested `resource` parameter (or a default), and
-/// the MCP handler enforces strict equality on every authenticated request.
+/// Per-grant access + refresh token row.
+///
+/// Tokens are opaque random strings (Better Auth's `mcp` plugin issues 32-char
+/// random tokens, not JWTs). `audience` is the Snaapi `mcpAudience` plugin
+/// extension; it is populated after issuance with the requested `resource`
+/// parameter (or a default), and the MCP handler enforces strict equality on
+/// every authenticated request.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct OauthAccessTokenRow {
     pub id: Uuid,
@@ -62,7 +64,7 @@ pub struct OauthAccessTokens {
 }
 
 impl OauthAccessTokens {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 

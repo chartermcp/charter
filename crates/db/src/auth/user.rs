@@ -40,8 +40,11 @@ pub struct CreateUser {
 }
 
 /// Outer `Some` means the caller is updating that field; inner `Option` carries
-/// the new value (with `None` meaning "set to NULL"). Bare `Option<bool>` is
-/// used for plain scalar updates with no meaningful NULL state.
+/// the new value (with `None` meaning "set to NULL").
+///
+/// Bare `Option<bool>` is used for plain scalar updates with no meaningful
+/// NULL state.
+#[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateUser {
     pub name: Option<String>,
@@ -62,7 +65,7 @@ pub struct Users {
 }
 
 impl Users {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 

@@ -17,7 +17,11 @@ use crate::error::ApiError;
 
 const CANARY_TABLE: &str = "sn_resources";
 
-pub async fn require_setup(State(state): State<AppState>, req: Request, next: Next) -> Response {
+pub(crate) async fn require_setup(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     if state.setup.is_ready() {
         return next.run(req).await;
     }

@@ -44,9 +44,9 @@ pub struct AuthCache {
 }
 
 struct Inner {
-    /// hashed_token → CachedAuth
+    /// `hashed_token` → `CachedAuth`
     by_hash: Cache<String, CachedAuth>,
-    /// key_id (apikey.id) → hashed_token; lets `invalidate_by_key_id` evict
+    /// `key_id` (apikey.id) → `hashed_token`; lets `invalidate_by_key_id` evict
     /// without needing the plaintext.
     by_key_id: Cache<Uuid, String>,
 }

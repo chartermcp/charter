@@ -1,20 +1,20 @@
 //! Handler modules + the nested `Router` builder mounted by `lib::router`.
 
-pub mod api_key;
-pub mod change_password;
-pub mod session;
-pub mod signin;
-pub mod signout;
-pub mod signup;
-pub mod token;
-pub mod whoami;
+pub(crate) mod api_key;
+pub(crate) mod change_password;
+pub(crate) mod session;
+pub(crate) mod signin;
+pub(crate) mod signout;
+pub(crate) mod signup;
+pub(crate) mod token;
+pub(crate) mod whoami;
 
 use axum::Router;
 use axum::routing::{delete, get, post};
 
 use crate::state::AuthState;
 
-pub fn router() -> Router<AuthState> {
+pub(crate) fn router() -> Router<AuthState> {
     Router::new()
         // password core
         .route("/sign-up/email", post(signup::handler))

@@ -11,7 +11,7 @@ use crate::error::ApiError;
 use crate::inputs::{CreateWebhook, RetryConfigInput, UpdateWebhook};
 use crate::jsonapi::{AsResource, Collection, Created, Document, Resource};
 
-pub const TYPE_NAME: &str = "webhooks";
+pub(crate) const TYPE_NAME: &str = "webhooks";
 
 impl AsResource for WebhookRow {
     fn as_resource(&self) -> Resource {
@@ -43,14 +43,14 @@ fn retry_config_to_value(rc: &RetryConfigInput) -> serde_json::Value {
     })
 }
 
-pub async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
+pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
     let rows = Webhooks::new(state.pool.clone()).list().await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
     })
 }
 
-pub async fn get(
+pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
@@ -61,7 +61,7 @@ pub async fn get(
     .ok_or(ApiError::NotFound)
 }
 
-pub async fn create(
+pub(crate) async fn create(
     State(state): State<AppState>,
     Valid(body): Valid<CreateWebhook>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -91,7 +91,7 @@ pub async fn create(
     }))
 }
 
-pub async fn update(
+pub(crate) async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateWebhook>,
@@ -129,7 +129,7 @@ pub async fn update(
     .ok_or(ApiError::NotFound)
 }
 
-pub async fn delete(
+pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {

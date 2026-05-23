@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::provider::Provider;
 
 #[derive(Debug, Clone)]
-pub struct OAuthProfile {
+pub(super) struct OAuthProfile {
     /// Provider's stable account identifier — Google's `sub`, GitHub's `id`.
     /// Stored as a text column so we don't have to think about i64 vs string
     /// per provider.
@@ -23,7 +23,7 @@ pub struct OAuthProfile {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ProfileError {
+pub(super) enum ProfileError {
     #[error("provider userinfo missing required field: {0}")]
     MissingField(&'static str),
     #[error("provider userinfo not parseable: {0}")]
@@ -31,7 +31,7 @@ pub enum ProfileError {
 }
 
 impl OAuthProfile {
-    pub fn parse(provider: Provider, value: &Value) -> Result<Self, ProfileError> {
+    pub(super) fn parse(provider: Provider, value: &Value) -> Result<Self, ProfileError> {
         match provider {
             Provider::Google => parse_google(value),
             Provider::Github => parse_github(value),

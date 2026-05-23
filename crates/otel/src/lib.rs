@@ -21,6 +21,19 @@
 //!
 //! See the crate README for the full surface.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -66,10 +79,10 @@ impl Otel {
     pub(crate) fn new(
         service_name: String,
         tracer: SdkTracer,
-        meter_provider: SdkMeterProvider,
+        meter_provider: &SdkMeterProvider,
         shutdown: ShutdownHandle,
     ) -> Self {
-        let metrics = MetricRegistry::new(&meter_provider, &service_name);
+        let metrics = MetricRegistry::new(meter_provider, &service_name);
         Self {
             inner: Arc::new(Inner {
                 service_name,
@@ -87,25 +100,26 @@ impl Otel {
 
     /// Begin a counter measurement.
     pub fn counter(&self, name: &'static str) -> CounterBuilder {
-        CounterBuilder::new(self.inner.metrics.clone(), name)
+        CounterBuilder::new(Arc::clone(&self.inner.metrics), name)
     }
 
     /// Begin a histogram measurement.
     pub fn histogram(&self, name: &'static str) -> HistogramBuilder {
-        HistogramBuilder::new(self.inner.metrics.clone(), name)
+        HistogramBuilder::new(Arc::clone(&self.inner.metrics), name)
     }
 
     /// Begin a gauge measurement.
     pub fn gauge(&self, name: &'static str) -> GaugeBuilder {
-        GaugeBuilder::new(self.inner.metrics.clone(), name)
+        GaugeBuilder::new(Arc::clone(&self.inner.metrics), name)
     }
 
     /// Begin building a span.
+    #[allow(clippy::unused_self)] // intentional: keeps the fluent API consistent with counter/histogram/gauge and reserves room for per-instance behavior
     pub fn span(&self, name: &'static str) -> SpanBuilder {
         SpanBuilder::new(name)
     }
 
-    /// Direct access to the configured OTel tracer for callers that need to
+    /// Direct access to the configured `OTel` tracer for callers that need to
     /// build spans imperatively (rare; prefer [`Otel::span`]).
     pub fn tracer(&self) -> &SdkTracer {
         &self.inner.tracer

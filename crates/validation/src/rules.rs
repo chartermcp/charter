@@ -5,7 +5,7 @@
 /// Reject the empty string and strings that are only whitespace.
 pub fn required_str(value: &str) -> Result<(), (&'static str, String)> {
     if value.trim().is_empty() {
-        Err(("required", "must not be empty".to_string()))
+        Err(("required", "must not be empty".to_owned()))
     } else {
         Ok(())
     }
@@ -32,12 +32,12 @@ pub fn max_length(value: &str, max: usize) -> Result<(), (&'static str, String)>
 pub fn identifier(value: &str) -> Result<(), (&'static str, String)> {
     let mut chars = value.chars();
     let Some(first) = chars.next() else {
-        return Err(("required", "must not be empty".to_string()));
+        return Err(("required", "must not be empty".to_owned()));
     };
     if !(first.is_ascii_alphabetic() || first == '_') {
         return Err((
             "invalid_identifier",
-            "must start with a letter or underscore".to_string(),
+            "must start with a letter or underscore".to_owned(),
         ));
     }
     for ch in chars {
@@ -62,16 +62,17 @@ pub fn http_url(value: &str) -> Result<(), (&'static str, String)> {
     if !(lc.starts_with("http://") || lc.starts_with("https://")) {
         return Err((
             "invalid_url",
-            "must start with http:// or https://".to_string(),
+            "must start with http:// or https://".to_owned(),
         ));
     }
     let scheme_end = if lc.starts_with("https://") { 8 } else { 7 };
+    #[allow(clippy::string_slice)] // invariant: scheme prefix is ASCII (checked above)
     let host_etc = &lower[scheme_end..];
     if host_etc.is_empty() {
-        return Err(("invalid_url", "missing host".to_string()));
+        return Err(("invalid_url", "missing host".to_owned()));
     }
     if host_etc.contains(' ') || host_etc.contains('\t') {
-        return Err(("invalid_url", "must not contain whitespace".to_string()));
+        return Err(("invalid_url", "must not contain whitespace".to_owned()));
     }
     Ok(())
 }

@@ -3,7 +3,7 @@
 //! Constructs a [`crate::Otel`] handle by initializing the trace, metric, and
 //! log providers, wiring them up to OTLP exporters pointed at a collector,
 //! and optionally installing a `tracing` subscriber that bridges
-//! `tracing::info!` / `error!` / spans into OTel.
+//! `tracing::info!` / `error!` / spans into `OTel`.
 
 use std::env;
 use std::time::Duration;
@@ -48,9 +48,9 @@ pub struct OtelBuilder {
 impl Default for OtelBuilder {
     fn default() -> Self {
         Self {
-            service_name: DEFAULT_SERVICE_NAME.to_string(),
+            service_name: DEFAULT_SERVICE_NAME.to_owned(),
             service_version: None,
-            endpoint: DEFAULT_OTLP_ENDPOINT.to_string(),
+            endpoint: DEFAULT_OTLP_ENDPOINT.to_owned(),
             sampling_ratio: 1.0,
             resource_attrs: Vec::new(),
             metric_export_interval: DEFAULT_METRIC_EXPORT_INTERVAL,
@@ -64,18 +64,21 @@ impl Default for OtelBuilder {
 
 impl OtelBuilder {
     /// Set the `service.name` resource attribute. Required.
+    #[must_use]
     pub fn service_name(mut self, name: impl Into<String>) -> Self {
         self.service_name = name.into();
         self
     }
 
     /// Set the `service.version` resource attribute.
+    #[must_use]
     pub fn service_version(mut self, version: impl Into<String>) -> Self {
         self.service_version = Some(version.into());
         self
     }
 
     /// Override the OTLP gRPC endpoint. Defaults to `http://localhost:4317`.
+    #[must_use]
     pub fn otlp_endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = endpoint.into();
         self
@@ -83,6 +86,7 @@ impl OtelBuilder {
 
     /// Read the OTLP endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`, falling
     /// back to the default if unset.
+    #[must_use]
     pub fn otlp_endpoint_from_env(mut self) -> Self {
         if let Ok(endpoint) = env::var("OTEL_EXPORTER_OTLP_ENDPOINT") {
             self.endpoint = endpoint;
@@ -92,27 +96,31 @@ impl OtelBuilder {
 
     /// Set the head sampler ratio. `1.0` records every span; `0.0` drops
     /// every span. Defaults to `1.0`.
-    pub fn sampling_ratio(mut self, ratio: f64) -> Self {
+    #[must_use]
+    pub const fn sampling_ratio(mut self, ratio: f64) -> Self {
         self.sampling_ratio = ratio;
         self
     }
 
     /// Attach an additional resource attribute (e.g. `deployment.environment`).
+    #[must_use]
     pub fn resource_attr(mut self, key: &'static str, value: impl Into<String>) -> Self {
         self.resource_attrs.push(KeyValue::new(key, value.into()));
         self
     }
 
     /// Override the metric export interval. Defaults to 10s.
-    pub fn metric_export_interval(mut self, interval: Duration) -> Self {
+    #[must_use]
+    pub const fn metric_export_interval(mut self, interval: Duration) -> Self {
         self.metric_export_interval = interval;
         self
     }
 
     /// Install a global `tracing` subscriber that combines a stdout `fmt`
-    /// layer with the OTel bridge. The filter is read from the `RUST_LOG`
+    /// layer with the `OTel` bridge. The filter is read from the `RUST_LOG`
     /// env var (default: `info`).
-    pub fn install_tracing_subscriber(mut self) -> Self {
+    #[must_use]
+    pub const fn install_tracing_subscriber(mut self) -> Self {
         self.install_subscriber = true;
         self
     }
@@ -120,6 +128,7 @@ impl OtelBuilder {
     /// Override the `RUST_LOG`-style filter applied to the installed
     /// subscriber. Has no effect unless `install_tracing_subscriber()` was
     /// called.
+    #[must_use]
     pub fn env_filter(mut self, filter: impl Into<String>) -> Self {
         self.env_filter = Some(filter.into());
         self
@@ -129,16 +138,18 @@ impl OtelBuilder {
     /// still type-check and run, but record into a no-op meter provider.
     /// Use this when your backend (e.g. Jaeger v2 with default config) only
     /// accepts traces and would log `Unimplemented` errors otherwise.
-    pub fn disable_metrics(mut self) -> Self {
+    #[must_use]
+    pub const fn disable_metrics(mut self) -> Self {
         self.metrics_enabled = false;
         self
     }
 
-    /// Skip the OTLP log exporter and the `tracing` → OTel log bridge.
+    /// Skip the OTLP log exporter and the `tracing` → `OTel` log bridge.
     /// Stdout `fmt` logging via the installed subscriber is unaffected.
     /// Use this when your backend doesn't accept logs (e.g. Jaeger v2 with
     /// default config).
-    pub fn disable_logs(mut self) -> Self {
+    #[must_use]
+    pub const fn disable_logs(mut self) -> Self {
         self.logs_enabled = false;
         self
     }
@@ -150,8 +161,8 @@ impl OtelBuilder {
         }
         if self.endpoint.is_empty() {
             return Err(Error::InvalidEndpoint {
-                endpoint: self.endpoint.clone(),
-                reason: "endpoint must not be empty".to_string(),
+                endpoint: self.endpoint,
+                reason: "endpoint must not be empty".to_owned(),
             });
         }
 
@@ -199,11 +210,13 @@ impl OtelBuilder {
 
         let tracer = tracer_provider.tracer(self.service_name.clone());
 
+        let shutdown =
+            ShutdownHandle::new(tracer_provider, meter_provider.clone(), logger_provider);
         Ok(Otel::new(
             self.service_name,
             tracer,
-            meter_provider.clone(),
-            ShutdownHandle::new(tracer_provider, meter_provider, logger_provider),
+            &meter_provider,
+            shutdown,
         ))
     }
 }
@@ -213,11 +226,11 @@ fn build_resource(
     service_version: Option<&str>,
     extras: &[KeyValue],
 ) -> Resource {
-    let mut builder = Resource::builder().with_service_name(service_name.to_string());
+    let mut builder = Resource::builder().with_service_name(service_name.to_owned());
     if let Some(version) = service_version {
         builder = builder.with_attribute(KeyValue::new(
             opentelemetry_semantic_conventions::resource::SERVICE_VERSION,
-            version.to_string(),
+            version.to_owned(),
         ));
     }
     if !extras.is_empty() {
@@ -298,11 +311,11 @@ fn install_subscriber(
         None => EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
     };
 
-    let tracer = tracer_provider.tracer(service_name.to_string());
+    let tracer = tracer_provider.tracer(service_name.to_owned());
     let otel_trace_layer = OpenTelemetryLayer::new(tracer);
     let otel_metrics_layer = MetricsLayer::new(meter_provider.clone());
-    let otel_log_bridge = logger_provider
-        .map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new);
+    let otel_log_bridge =
+        logger_provider.map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new);
 
     tracing_subscriber::registry()
         .with(filter)

@@ -11,13 +11,13 @@ use crate::Result;
 ///     `resource_id` foreign keys with `ON DELETE CASCADE`.
 ///   - `sn_webhooks` is standalone (events are matched by name/glob).
 ///   - Indexes target the dominant access pattern: resource → fields and
-///     resource → permissions, plus a (resource_id, role, action) covering
+///     resource → permissions, plus a (`resource_id`, role, action) covering
 ///     index for permission checks.
 pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
 
     sqlx::query(
-        r#"CREATE TABLE IF NOT EXISTS sn_resources (
+        r"CREATE TABLE IF NOT EXISTS sn_resources (
             id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name                   text NOT NULL UNIQUE,
             description            text,
@@ -26,7 +26,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
             allow_anonymous_access boolean NOT NULL DEFAULT false,
             created_at             timestamptz NOT NULL DEFAULT now(),
             updated_at             timestamptz NOT NULL DEFAULT now()
-        )"#,
+        )",
     )
     .execute(&mut *tx)
     .await?;
@@ -36,7 +36,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
         .await?;
 
     sqlx::query(
-        r#"CREATE TABLE IF NOT EXISTS sn_fields (
+        r"CREATE TABLE IF NOT EXISTS sn_fields (
             id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             resource_id     uuid NOT NULL REFERENCES sn_resources(id) ON DELETE CASCADE,
             name            text NOT NULL,
@@ -56,13 +56,13 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
             created_at      timestamptz NOT NULL DEFAULT now(),
             updated_at      timestamptz NOT NULL DEFAULT now(),
             UNIQUE (resource_id, name)
-        )"#,
+        )",
     )
     .execute(&mut *tx)
     .await?;
 
     sqlx::query(
-        r#"CREATE TABLE IF NOT EXISTS sn_permissions (
+        r"CREATE TABLE IF NOT EXISTS sn_permissions (
             id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             resource_id  uuid NOT NULL REFERENCES sn_resources(id) ON DELETE CASCADE,
             role         text NOT NULL,
@@ -73,13 +73,13 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
             created_at   timestamptz NOT NULL DEFAULT now(),
             updated_at   timestamptz NOT NULL DEFAULT now(),
             UNIQUE (resource_id, role, action)
-        )"#,
+        )",
     )
     .execute(&mut *tx)
     .await?;
 
     sqlx::query(
-        r#"CREATE TABLE IF NOT EXISTS sn_webhooks (
+        r"CREATE TABLE IF NOT EXISTS sn_webhooks (
             id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name           text NOT NULL UNIQUE,
             url            text NOT NULL,
@@ -91,7 +91,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
             secret         text,
             created_at     timestamptz NOT NULL DEFAULT now(),
             updated_at     timestamptz NOT NULL DEFAULT now()
-        )"#,
+        )",
     )
     .execute(&mut *tx)
     .await?;

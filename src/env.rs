@@ -12,7 +12,7 @@ use crate::CliError;
 ///   2. Otherwise, if `.env` is present in the cwd: load it without asking
 ///      when `allow_read` is true, else prompt for consent (Deno-style).
 ///   3. Otherwise, only the inherited process env is used.
-pub fn ensure(
+pub(crate) fn ensure(
     explicit: Option<&Path>,
     allow_read: bool,
     required: &[&str],
@@ -64,7 +64,9 @@ fn apply(path: &Path) -> Result<(), CliError> {
             // SAFETY: env mutation happens once per command, before any
             // concurrent task reads from the environment.
             #[allow(unsafe_code)]
-            unsafe { std::env::set_var(key, value) };
+            unsafe {
+                std::env::set_var(key, value);
+            };
             loaded += 1;
         }
     }
@@ -85,6 +87,9 @@ fn unquote(value: &str) -> &str {
         let first = bytes[0];
         let last = bytes[bytes.len() - 1];
         if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            // SAFETY of slicing: the first and last bytes are ASCII quote chars,
+            // so indices 1 and value.len() - 1 are guaranteed UTF-8 boundaries.
+            #[allow(clippy::string_slice)] // bounds are ASCII-anchored above
             return &value[1..value.len() - 1];
         }
     }

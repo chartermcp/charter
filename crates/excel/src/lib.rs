@@ -2,6 +2,19 @@
 //! each column has a name (from the first row) and an inferred type derived
 //! from the values below the header.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 use std::path::Path;
 
 use calamine::{Data, Range, Reader, open_workbook_auto};
@@ -14,18 +27,18 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workbook {
     pub sheets: Vec<Sheet>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
     pub name: String,
     pub columns: Vec<Column>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
     pub ty: ColumnType,
@@ -46,7 +59,7 @@ pub enum ColumnType {
 /// every sheet with its inferred column schema.
 pub fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
     let mut wb = open_workbook_auto(path.as_ref())?;
-    let names: Vec<String> = wb.sheet_names().to_vec();
+    let names: Vec<String> = wb.sheet_names();
     let mut sheets = Vec::with_capacity(names.len());
     for name in names {
         let range = wb.worksheet_range(&name)?;
@@ -82,10 +95,15 @@ fn sheet_from_range(name: String, range: &Range<Data>) -> Sheet {
 
 fn header_name(cell: &Data, index: usize) -> String {
     match cell {
-        Data::String(s) if !s.trim().is_empty() => s.trim().to_string(),
-        Data::Empty => format!("column_{}", index + 1),
-        Data::String(_) => format!("column_{}", index + 1),
-        other => other.to_string(),
+        Data::String(s) if !s.trim().is_empty() => s.trim().to_owned(),
+        Data::Empty | Data::String(_) => format!("column_{}", index + 1),
+        Data::Int(_)
+        | Data::Float(_)
+        | Data::Bool(_)
+        | Data::DateTime(_)
+        | Data::DateTimeIso(_)
+        | Data::DurationIso(_)
+        | Data::Error(_) => cell.to_string(),
     }
 }
 
@@ -93,7 +111,9 @@ fn classify(cell: &Data) -> ColumnType {
     match cell {
         Data::Empty => ColumnType::Empty,
         Data::String(s) if s.is_empty() => ColumnType::Empty,
-        Data::String(_) => ColumnType::String,
+        // `Error` cells surface as opaque error strings to downstream callers,
+        // so they classify the same as ordinary string cells.
+        Data::String(_) | Data::Error(_) => ColumnType::String,
         Data::Int(_) => ColumnType::Integer,
         Data::Float(_) => ColumnType::Float,
         Data::Bool(_) => ColumnType::Boolean,
@@ -106,7 +126,6 @@ fn classify(cell: &Data) -> ColumnType {
         }
         Data::DateTimeIso(_) => ColumnType::DateTime,
         Data::DurationIso(_) => ColumnType::Duration,
-        Data::Error(_) => ColumnType::String,
     }
 }
 
@@ -115,10 +134,9 @@ fn classify(cell: &Data) -> ColumnType {
 /// `Integer` widens to `Float` when both appear. Any other disagreement
 /// collapses to `String`.
 fn merge(current: Option<ColumnType>, new: ColumnType) -> ColumnType {
-    use ColumnType::*;
+    use ColumnType::{Empty, Float, Integer, String};
     match (current, new) {
-        (None, k) | (Some(Empty), k) => k,
-        (Some(k), Empty) => k,
+        (None | Some(Empty), k) | (Some(k), Empty) => k,
         (Some(a), b) if a == b => a,
         (Some(Integer), Float) | (Some(Float), Integer) => Float,
         _ => String,
@@ -201,8 +219,8 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(i, v)| {
-                    let row = (i / 4) as u32;
-                    let col = (i % 4) as u32;
+                    let row = u32::try_from(i / 4).expect("test fixture has < u32::MAX rows");
+                    let col = u32::try_from(i % 4).expect("test fixture has < u32::MAX cols");
                     calamine::Cell::new((row, col), v)
                 })
                 .collect(),
@@ -245,8 +263,8 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(i, v)| {
-                    let row = (i / 2) as u32;
-                    let col = (i % 2) as u32;
+                    let row = u32::try_from(i / 2).expect("test fixture has < u32::MAX rows");
+                    let col = u32::try_from(i % 2).expect("test fixture has < u32::MAX cols");
                     calamine::Cell::new((row, col), v)
                 })
                 .collect(),
@@ -263,7 +281,10 @@ mod tests {
             cells
                 .into_iter()
                 .enumerate()
-                .map(|(i, v)| calamine::Cell::new((i as u32, 0), v))
+                .map(|(i, v)| {
+                    let row = u32::try_from(i).expect("test fixture has < u32::MAX rows");
+                    calamine::Cell::new((row, 0), v)
+                })
                 .collect(),
         );
         let sheet = sheet_from_range("S".into(), &range);

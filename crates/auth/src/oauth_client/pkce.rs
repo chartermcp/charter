@@ -10,14 +10,14 @@ use sha2::{Digest, Sha256};
 /// 64 random bytes → 86 chars URL-safe base64 (no pad). Well within
 /// RFC 7636's 43-128 char range and well above the spec's 256-bit entropy
 /// floor.
-pub fn random_verifier() -> String {
+pub(super) fn random_verifier() -> String {
     let mut bytes = [0u8; 64];
     rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// `BASE64URL(SHA256(ASCII(verifier)))`.
-pub fn s256_challenge(verifier: &str) -> String {
+pub(super) fn s256_challenge(verifier: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(verifier.as_bytes());
     URL_SAFE_NO_PAD.encode(hasher.finalize())

@@ -6,9 +6,10 @@ use uuid::Uuid;
 use crate::Result;
 
 /// Bearer token row. `key` stores the SHA-256(base64url-no-pad) hash of the
-/// plaintext token; `referenceId` is the owning user id. Better Auth's api-key
-/// plugin populates a large rate-limit/refill block; nearly every column is
-/// nullable so unused features cost nothing.
+/// plaintext token; `referenceId` is the owning user id.
+///
+/// Better Auth's api-key plugin populates a large rate-limit/refill block;
+/// nearly every column is nullable so unused features cost nothing.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct ApiKeyRow {
     pub id: Uuid,
@@ -88,13 +89,13 @@ pub struct ApiKeys {
 }
 
 impl ApiKeys {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<ApiKeyRow>> {
         let row = sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM apikey WHERE id = $1"#
+            r"SELECT {SELECT_COLS} FROM apikey WHERE id = $1"
         )))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -106,7 +107,7 @@ impl ApiKeys {
     /// plaintext token from the request, then call this.
     pub async fn find_by_hash(&self, key_hash: &str) -> Result<Option<ApiKeyRow>> {
         let row = sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM apikey WHERE key = $1 AND COALESCE(enabled, true)"#
+            r"SELECT {SELECT_COLS} FROM apikey WHERE key = $1 AND COALESCE(enabled, true)"
         )))
         .bind(key_hash)
         .fetch_optional(&self.pool)
@@ -167,12 +168,11 @@ impl ApiKeys {
     }
 
     pub async fn disable(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(
-            r#"UPDATE apikey SET enabled = false, "updatedAt" = now() WHERE id = $1"#,
-        )
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
+        let result =
+            sqlx::query(r#"UPDATE apikey SET enabled = false, "updatedAt" = now() WHERE id = $1"#)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
         Ok(result.rows_affected() > 0)
     }
 

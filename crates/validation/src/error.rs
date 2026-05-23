@@ -13,7 +13,10 @@ pub const JSONAPI_CONTENT_TYPE: &str = "application/vnd.api+json";
 /// - a collection (`[ ...resources ]`)
 /// - `null` for endpoints that have no primary resource (`/sign-out`).
 #[derive(Debug, Serialize)]
-pub struct Document<T: Serialize> {
+pub struct Document<T>
+where
+    T: Serialize,
+{
     pub data: T,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
@@ -22,7 +25,7 @@ pub struct Document<T: Serialize> {
 }
 
 impl<T: Serialize> Document<T> {
-    pub fn new(data: T) -> Self {
+    pub const fn new(data: T) -> Self {
         Self {
             data,
             meta: None,
@@ -30,11 +33,13 @@ impl<T: Serialize> Document<T> {
         }
     }
 
+    #[must_use]
     pub fn with_meta(mut self, meta: Value) -> Self {
         self.meta = Some(meta);
         self
     }
 
+    #[must_use]
     pub fn with_included(mut self, included: Vec<Value>) -> Self {
         self.included = Some(included);
         self
@@ -63,11 +68,8 @@ impl<T: Serialize> IntoResponse for Document<T> {
 /// Pass any `Serialize` for `attributes` — typically the serde-serialized row
 /// (e.g. `UserRow`) which already carries camelCase column names. `id` is
 /// stringified per the spec.
-pub fn resource(
-    type_: &'static str,
-    id: impl ToString,
-    attributes: impl Serialize,
-) -> Value {
+#[allow(clippy::needless_pass_by_value)] // ergonomic: callers pass UUIDs/ints by value
+pub fn resource(type_: &'static str, id: impl ToString, attributes: impl Serialize) -> Value {
     serde_json::json!({
         "type": type_,
         "id": id.to_string(),
@@ -75,9 +77,11 @@ pub fn resource(
     })
 }
 
-/// One failed check tied to a specific input field. The `field` value uses
-/// dotted/bracketed notation (`relations.resource`, `enum_values[0]`); the
-/// IntoResponse impl converts it to a JSON Pointer for the wire format.
+/// One failed check tied to a specific input field.
+///
+/// The `field` value uses dotted/bracketed notation (`relations.resource`,
+/// `enum_values[0]`); the `IntoResponse` impl converts it to a JSON Pointer
+/// for the wire format.
 #[derive(Debug, Clone)]
 pub struct FieldError {
     pub field: String,
@@ -190,7 +194,7 @@ pub(crate) fn field_to_pointer(field: &str) -> String {
             buf.clear();
         }
     };
-    let mut chars = field.chars().peekable();
+    let mut chars = field.chars();
     while let Some(c) = chars.next() {
         match c {
             '.' => flush(&mut current, &mut out),

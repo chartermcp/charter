@@ -15,7 +15,7 @@ pub struct Config {
     pub webhooks: Vec<Webhook>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Resource {
     pub name: String,
@@ -29,7 +29,8 @@ pub struct Resource {
     pub allow_anonymous_access: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // mirrors the field row 1:1 in YAML & DB
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Field {
     pub resource_name: String,
@@ -78,39 +79,39 @@ pub enum FieldType {
 }
 
 impl FieldType {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            FieldType::String => "string",
-            FieldType::Number => "number",
-            FieldType::Boolean => "boolean",
-            FieldType::Datetime => "datetime",
-            FieldType::Timestamp => "timestamp",
-            FieldType::Json => "json",
-            FieldType::Uuid => "uuid",
-            FieldType::Text => "text",
-            FieldType::Enum => "enum",
-            FieldType::Relation => "relation",
+            Self::String => "string",
+            Self::Number => "number",
+            Self::Boolean => "boolean",
+            Self::Datetime => "datetime",
+            Self::Timestamp => "timestamp",
+            Self::Json => "json",
+            Self::Uuid => "uuid",
+            Self::Text => "text",
+            Self::Enum => "enum",
+            Self::Relation => "relation",
         }
     }
 
-    pub fn from_str(s: &str) -> Option<FieldType> {
+    pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
-            "string" => FieldType::String,
-            "number" => FieldType::Number,
-            "boolean" => FieldType::Boolean,
-            "datetime" => FieldType::Datetime,
-            "timestamp" => FieldType::Timestamp,
-            "json" => FieldType::Json,
-            "uuid" => FieldType::Uuid,
-            "text" => FieldType::Text,
-            "enum" => FieldType::Enum,
-            "relation" => FieldType::Relation,
+            "string" => Self::String,
+            "number" => Self::Number,
+            "boolean" => Self::Boolean,
+            "datetime" => Self::Datetime,
+            "timestamp" => Self::Timestamp,
+            "json" => Self::Json,
+            "uuid" => Self::Uuid,
+            "text" => Self::Text,
+            "enum" => Self::Enum,
+            "relation" => Self::Relation,
             _ => return None,
         })
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedFrom {
     pub source_field: String,
@@ -121,7 +122,7 @@ pub struct GeneratedFrom {
     pub suffix: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Relation {
     pub resource: String,
@@ -132,7 +133,7 @@ pub struct Relation {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Permission {
     pub resource_name: String,
@@ -156,21 +157,21 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Action::Create => "create",
-            Action::Read => "read",
-            Action::Update => "update",
-            Action::Delete => "delete",
+            Self::Create => "create",
+            Self::Read => "read",
+            Self::Update => "update",
+            Self::Delete => "delete",
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Action> {
+    pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
-            "create" => Action::Create,
-            "read" => Action::Read,
-            "update" => Action::Update,
-            "delete" => Action::Delete,
+            "create" => Self::Create,
+            "read" => Self::Read,
+            "update" => Self::Update,
+            "delete" => Self::Delete,
             _ => return None,
         })
     }
@@ -201,6 +202,6 @@ pub struct RetryConfig {
     pub max_delay_ms: u64,
 }
 
-fn default_true() -> bool {
+const fn default_true() -> bool {
     true
 }

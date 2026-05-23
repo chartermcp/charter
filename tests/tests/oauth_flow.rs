@@ -24,7 +24,17 @@
 //! - token endpoint 500 → 401
 //! - userinfo endpoint 500 → 401
 //! - userinfo missing email → 401
-//! - account linking refused when provider says email_verified=false
+//! - account linking refused when provider says `email_verified=false`
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
 
 use auth::{AuthConfig, OAuthProviders, ProviderConfig};
 use nido_integration_tests::TestApp;
@@ -46,7 +56,7 @@ fn google_provider(mock_url: &str) -> ProviderConfig {
     }
 }
 
-/// Spin up TestApp with Google configured against a wiremock mock server.
+/// Spin up `TestApp` with Google configured against a wiremock mock server.
 async fn spawn_with_google() -> (TestApp, MockServer) {
     let mock = MockServer::start().await;
     let cfg = google_provider(&mock.uri());
@@ -125,7 +135,7 @@ fn assert_jsonapi(response: &reqwest::Response) {
 
 #[tokio::test]
 async fn authorize_redirects_with_pkce_and_state() {
-    let (app, _mock) = spawn_with_google().await;
+    let (app, mock) = spawn_with_google().await;
 
     let response = app
         .client
@@ -145,7 +155,8 @@ async fn authorize_redirects_with_pkce_and_state() {
 
     let url = url::Url::parse(&location).expect("Location parses");
     assert!(
-        url.as_str().starts_with(&format!("{}/oauth2/auth", _mock.uri())),
+        url.as_str()
+            .starts_with(&format!("{}/oauth2/auth", mock.uri())),
         "Location must point to provider's auth URL, got {location}"
     );
 
@@ -155,7 +166,10 @@ async fn authorize_redirects_with_pkce_and_state() {
         .collect();
 
     assert_eq!(params.remove("response_type").as_deref(), Some("code"));
-    assert_eq!(params.remove("client_id").as_deref(), Some("test-client-id"));
+    assert_eq!(
+        params.remove("client_id").as_deref(),
+        Some("test-client-id")
+    );
     assert_eq!(
         params.remove("code_challenge_method").as_deref(),
         Some("S256")
@@ -164,8 +178,8 @@ async fn authorize_redirects_with_pkce_and_state() {
     assert!(
         params
             .get("code_challenge")
-            .filter(|s| !s.is_empty())
-            .is_some(),
+            .as_ref()
+            .is_some_and(|s| !s.is_empty()),
         "code_challenge param non-empty"
     );
 
@@ -176,9 +190,7 @@ async fn authorize_redirects_with_pkce_and_state() {
     );
 
     // State cookie was set so /callback can verify it later.
-    let has_state_cookie = response
-        .cookies()
-        .any(|c| c.name() == "snaapi_oauth_state");
+    let has_state_cookie = response.cookies().any(|c| c.name() == "snaapi_oauth_state");
     assert!(has_state_cookie, "state cookie must be set");
 }
 
@@ -268,24 +280,22 @@ async fn callback_creates_user_and_session() {
     );
 
     // 3. Database: user + account rows exist.
-    let user_row: (Uuid, bool, Option<String>) = sqlx::query_as(
-        r#"SELECT id, "emailVerified", role FROM "user" WHERE email = $1"#,
-    )
-    .bind(&email)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
+    let user_row: (Uuid, bool, Option<String>) =
+        sqlx::query_as(r#"SELECT id, "emailVerified", role FROM "user" WHERE email = $1"#)
+            .bind(&email)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
     let (user_id, verified, role) = user_row;
     assert!(verified, "verified email from provider stored as such");
     assert_eq!(role.as_deref(), Some("user"));
 
-    let account_row: (String, String) = sqlx::query_as(
-        r#"SELECT "providerId", "accountId" FROM account WHERE "userId" = $1"#,
-    )
-    .bind(user_id)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
+    let account_row: (String, String) =
+        sqlx::query_as(r#"SELECT "providerId", "accountId" FROM account WHERE "userId" = $1"#)
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
     assert_eq!(account_row.0, "google");
     assert_eq!(account_row.1, "google-uid-1");
 }
@@ -409,9 +419,7 @@ async fn authorize_rejects_untrusted_callback_url() {
 
     let response = app
         .client
-        .get(app.url(
-            "/api/auth/oauth/google/authorize?callbackURL=https://evil.example/landing",
-        ))
+        .get(app.url("/api/auth/oauth/google/authorize?callbackURL=https://evil.example/landing"))
         .send()
         .await
         .unwrap();
@@ -437,9 +445,9 @@ async fn authorize_accepts_trusted_callback_url() {
 
     let response = app
         .client
-        .get(app.url(
-            "/api/auth/oauth/google/authorize?callbackURL=https://app.example.com/welcome",
-        ))
+        .get(
+            app.url("/api/auth/oauth/google/authorize?callbackURL=https://app.example.com/welcome"),
+        )
         .send()
         .await
         .unwrap();
@@ -504,9 +512,7 @@ async fn callback_without_state_cookie_returns_400() {
         .unwrap();
 
     let response = anon
-        .get(app.url(
-            "/api/auth/oauth/google/callback?code=foo&state=bar",
-        ))
+        .get(app.url("/api/auth/oauth/google/callback?code=foo&state=bar"))
         .send()
         .await
         .unwrap();
@@ -531,9 +537,7 @@ async fn callback_csrf_state_mismatch_clears_cookie_and_400s() {
 
     let response = app
         .client
-        .get(app.url(
-            "/api/auth/oauth/google/callback?code=any&state=tampered-state",
-        ))
+        .get(app.url("/api/auth/oauth/google/callback?code=any&state=tampered-state"))
         .send()
         .await
         .unwrap();
@@ -556,8 +560,8 @@ async fn callback_state_minted_for_other_provider_rejected() {
     // Spin up with BOTH providers so /authorize on each succeeds.
     let mock_google = MockServer::start().await;
     let mock_github = MockServer::start().await;
-    let g_cfg = google_provider(&mock_google.uri());
-    let gh_cfg = ProviderConfig {
+    let google_cfg = google_provider(&mock_google.uri());
+    let github_cfg = ProviderConfig {
         client_id: "gh-client".into(),
         client_secret: "gh-secret".into(),
         auth_url: format!("{}/login", mock_github.uri()),
@@ -567,8 +571,8 @@ async fn callback_state_minted_for_other_provider_rejected() {
     };
     let app = TestApp::spawn_with(move |c: &mut AuthConfig| {
         c.providers = OAuthProviders {
-            google: Some(g_cfg),
-            github: Some(gh_cfg),
+            google: Some(google_cfg),
+            github: Some(github_cfg),
         };
     })
     .await;
@@ -678,9 +682,18 @@ async fn cookies_are_secure_and_httponly_when_configured() {
         .map(|v| v.to_str().unwrap_or_default().to_string())
         .find(|s| s.starts_with("snaapi_oauth_state="))
         .expect("state cookie present");
-    assert!(raw.contains("HttpOnly"), "state cookie must be HttpOnly, got: {raw}");
-    assert!(raw.contains("Secure"), "state cookie must be Secure when cookie_secure=true, got: {raw}");
-    assert!(raw.contains("SameSite=Lax"), "state cookie must be SameSite=Lax, got: {raw}");
+    assert!(
+        raw.contains("HttpOnly"),
+        "state cookie must be HttpOnly, got: {raw}"
+    );
+    assert!(
+        raw.contains("Secure"),
+        "state cookie must be Secure when cookie_secure=true, got: {raw}"
+    );
+    assert!(
+        raw.contains("SameSite=Lax"),
+        "state cookie must be SameSite=Lax, got: {raw}"
+    );
 
     // /callback completes the flow — session cookie should carry the same
     // attributes.
@@ -700,9 +713,18 @@ async fn cookies_are_secure_and_httponly_when_configured() {
         .map(|v| v.to_str().unwrap_or_default().to_string())
         .find(|s| s.starts_with("snaapi_auth_session_token="))
         .expect("session cookie set");
-    assert!(session_raw.contains("HttpOnly"), "session cookie HttpOnly missing: {session_raw}");
-    assert!(session_raw.contains("Secure"), "session cookie Secure missing: {session_raw}");
-    assert!(session_raw.contains("SameSite=Lax"), "session cookie SameSite missing: {session_raw}");
+    assert!(
+        session_raw.contains("HttpOnly"),
+        "session cookie HttpOnly missing: {session_raw}"
+    );
+    assert!(
+        session_raw.contains("Secure"),
+        "session cookie Secure missing: {session_raw}"
+    );
+    assert!(
+        session_raw.contains("SameSite=Lax"),
+        "session cookie SameSite missing: {session_raw}"
+    );
 }
 
 #[tokio::test]

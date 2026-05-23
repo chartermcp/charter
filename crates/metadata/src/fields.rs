@@ -13,7 +13,7 @@ use crate::inputs::{CreateField, UpdateField};
 use crate::jsonapi::{AsResource, Collection, Created, Document, Resource, one_relationship};
 use crate::resources::TYPE_NAME as RESOURCE_TYPE;
 
-pub const TYPE_NAME: &str = "fields";
+pub(crate) const TYPE_NAME: &str = "fields";
 
 impl AsResource for FieldRow {
     fn as_resource(&self) -> Resource {
@@ -48,11 +48,11 @@ impl AsResource for FieldRow {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ListQuery {
+pub(crate) struct ListQuery {
     resource_id: Option<Uuid>,
 }
 
-pub async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, ApiError> {
@@ -66,7 +66,7 @@ pub async fn list(
     })
 }
 
-pub async fn get(
+pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
@@ -77,7 +77,7 @@ pub async fn get(
     .ok_or(ApiError::NotFound)
 }
 
-pub async fn create(
+pub(crate) async fn create(
     State(state): State<AppState>,
     Valid(body): Valid<CreateField>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -111,7 +111,7 @@ pub async fn create(
     }))
 }
 
-pub async fn update(
+pub(crate) async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateField>,
@@ -148,7 +148,7 @@ pub async fn update(
     .ok_or(ApiError::NotFound)
 }
 
-pub async fn delete(
+pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {

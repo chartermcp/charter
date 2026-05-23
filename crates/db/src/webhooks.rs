@@ -31,6 +31,7 @@ pub struct CreateWebhook {
     pub field_ids: Option<Value>,
 }
 
+#[allow(clippy::option_option)] // outer Some = "update this column"; inner Option = SQL NULL
 #[derive(Debug, Clone, Default)]
 pub struct UpdateWebhook {
     pub url: Option<String>,
@@ -50,7 +51,7 @@ pub struct Webhooks {
 }
 
 impl Webhooks {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 

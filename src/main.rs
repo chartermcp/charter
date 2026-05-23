@@ -1,3 +1,17 @@
+// The nido binary is a CLI: subcommands print directly to stdout/stderr (not
+// tracing) because the output is for the user at the terminal, not log
+// aggregators.
+#![allow(clippy::print_stdout, clippy::print_stderr, clippy::disallowed_macros)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::str_to_string,
+    )
+)]
+
 mod env;
 mod export;
 mod import;

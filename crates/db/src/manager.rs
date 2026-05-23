@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::{Error, Result, STANDARD_COLUMNS, safe_table_name};
@@ -7,7 +9,7 @@ use crate::{Error, Result, STANDARD_COLUMNS, safe_table_name};
 /// binding isn't possible (DDL expression indexes).
 fn escape_sql_literal(s: &str) -> Result<String> {
     if s.is_empty() || s.contains('\0') {
-        return Err(Error::InvalidJsonKey(s.to_string()));
+        return Err(Error::InvalidJsonKey(s.to_owned()));
     }
     Ok(s.replace('\'', "''"))
 }
@@ -23,11 +25,11 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
-    pub fn pool(&self) -> &PgPool {
+    pub const fn pool(&self) -> &PgPool {
         &self.pool
     }
 
@@ -178,7 +180,10 @@ impl Manager {
         for (i, segment) in path.iter().enumerate() {
             let escaped = escape_sql_literal(segment)?;
             let op = if i == path.len() - 1 { "->>" } else { "->" };
-            expr.push_str(&format!("{op}'{escaped}'"));
+            #[allow(clippy::expect_used)] // invariant: write! to String never fails
+            {
+                write!(expr, "{op}'{escaped}'").expect("write! to String cannot fail");
+            }
         }
 
         let suffix = path.join("_");

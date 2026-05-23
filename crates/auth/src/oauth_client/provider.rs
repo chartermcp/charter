@@ -1,5 +1,6 @@
-//! Social-login providers we support and the per-provider URL config. Every
-//! URL is configurable so integration tests can point the provider at a
+//! Social-login providers we support and the per-provider URL config.
+//!
+//! Every URL is configurable so integration tests can point the provider at a
 //! `wiremock` instance instead of the real Google / GitHub backends.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +18,7 @@ impl Provider {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Google => "google",
             Self::Github => "github",
@@ -25,10 +26,11 @@ impl Provider {
     }
 }
 
-/// Per-provider URLs + credentials. `auth_url`/`token_url`/`userinfo_url` are
-/// fully overridable from the environment so we never hard-bake a real
-/// IdP URL into the binary — operators can point at staging or, in tests, at
-/// a wiremock listener.
+/// Per-provider URLs + credentials.
+///
+/// `auth_url`/`token_url`/`userinfo_url` are fully overridable from the
+/// environment so we never hard-bake a real `IdP` URL into the binary —
+/// operators can point at staging or, in tests, at a wiremock listener.
 #[derive(Debug, Clone)]
 pub struct ProviderConfig {
     pub client_id: String,
@@ -60,7 +62,7 @@ impl OAuthProviders {
         }
     }
 
-    pub fn get(&self, provider: Provider) -> Option<&ProviderConfig> {
+    pub const fn get(&self, provider: Provider) -> Option<&ProviderConfig> {
         match provider {
             Provider::Google => self.google.as_ref(),
             Provider::Github => self.github.as_ref(),

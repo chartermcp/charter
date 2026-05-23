@@ -4,7 +4,7 @@ use std::process::Command;
 use axum::Router;
 use metadata::SetupState;
 
-pub async fn run(addr: &str, start: bool) -> io::Result<()> {
+pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     if start {
         start_compose()?;
     }
@@ -81,20 +81,19 @@ pub async fn run(addr: &str, start: bool) -> io::Result<()> {
 /// the password; on parse failure, falls back to a neutral placeholder.
 fn database_host_from_env() -> String {
     let Ok(url) = std::env::var("DATABASE_URL") else {
-        return "<DATABASE_URL unset>".to_string();
+        return "<DATABASE_URL unset>".to_owned();
     };
     // Strip scheme.
-    let after_scheme = url.split_once("://").map(|(_, r)| r).unwrap_or(&url);
+    let after_scheme = url.split_once("://").map_or(&*url, |(_, r)| r);
     // Drop credentials (everything up to and including the last `@` before
     // the host segment). Use the first `@` since passwords shouldn't contain
     // unescaped `@`; if they do, the URL is already malformed.
     let after_creds = after_scheme
         .split_once('@')
-        .map(|(_, r)| r)
-        .unwrap_or(after_scheme);
+        .map_or(after_scheme, |(_, r)| r);
     // Trim query string.
     let trimmed = after_creds.split('?').next().unwrap_or(after_creds);
-    trimmed.to_string()
+    trimmed.to_owned()
 }
 
 fn start_compose() -> io::Result<()> {

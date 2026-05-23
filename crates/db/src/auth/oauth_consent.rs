@@ -36,7 +36,8 @@ pub struct CreateOauthConsent {
     pub consent_given: bool,
 }
 
-const SELECT_COLS: &str = r#"id, "clientId", "userId", scopes, "createdAt", "updatedAt", "consentGiven""#;
+const SELECT_COLS: &str =
+    r#"id, "clientId", "userId", scopes, "createdAt", "updatedAt", "consentGiven""#;
 
 #[derive(Debug, Clone)]
 pub struct OauthConsents {
@@ -44,7 +45,7 @@ pub struct OauthConsents {
 }
 
 impl OauthConsents {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
@@ -83,13 +84,12 @@ impl OauthConsents {
     }
 
     pub async fn revoke(&self, user_id: Uuid, client_id: &str) -> Result<u64> {
-        let result = sqlx::query(
-            r#"DELETE FROM "oauthConsent" WHERE "userId" = $1 AND "clientId" = $2"#,
-        )
-        .bind(user_id)
-        .bind(client_id)
-        .execute(&self.pool)
-        .await?;
+        let result =
+            sqlx::query(r#"DELETE FROM "oauthConsent" WHERE "userId" = $1 AND "clientId" = $2"#)
+                .bind(user_id)
+                .bind(client_id)
+                .execute(&self.pool)
+                .await?;
         Ok(result.rows_affected())
     }
 }

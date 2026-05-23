@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::CliError;
 
-pub async fn run(path: &Path) -> Result<(), CliError> {
+pub(crate) async fn run(path: &Path) -> Result<(), CliError> {
     let cfg = config::from_path(path)?;
     let pool = db::connect_from_env().await?;
     config::ensure_schema(&pool).await?;

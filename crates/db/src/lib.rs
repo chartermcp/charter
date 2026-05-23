@@ -1,3 +1,16 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 use std::env;
 
 use sqlx::PgPool;
@@ -66,16 +79,16 @@ fn classify_error(err: sqlx::Error) -> Error {
         return Error::Sqlx(err);
     };
     let pg = db_err.try_downcast_ref::<PgDatabaseError>();
-    let constraint = pg.and_then(|p| p.constraint()).map(str::to_string);
-    let detail = pg.and_then(|p| p.detail()).map(str::to_string);
-    let column = pg.and_then(|p| p.column()).map(str::to_string);
+    let constraint = pg.and_then(|p| p.constraint()).map(str::to_owned);
+    let detail = pg.and_then(|p| p.detail()).map(str::to_owned);
+    let column = pg.and_then(|p| p.column()).map(str::to_owned);
 
     match db_err.kind() {
         ErrorKind::UniqueViolation => Error::UniqueViolation { constraint, detail },
         ErrorKind::ForeignKeyViolation => Error::ForeignKeyViolation { constraint, detail },
         ErrorKind::NotNullViolation => Error::NotNullViolation { column },
         ErrorKind::CheckViolation => Error::CheckViolation { constraint },
-        _ => Error::Sqlx(err),
+        ErrorKind::ExclusionViolation | ErrorKind::Other | _ => Error::Sqlx(err),
     }
 }
 

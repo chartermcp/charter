@@ -85,11 +85,6 @@ impl AuthError {
                 title: "Forbidden",
                 code: "FORBIDDEN",
             },
-            Self::Password => Mapped {
-                status: StatusCode::INTERNAL_SERVER_ERROR,
-                title: "Internal Server Error",
-                code: "INTERNAL_ERROR",
-            },
             Self::RateLimited { .. } => Mapped {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 title: "Too Many Requests",
@@ -104,7 +99,7 @@ impl AuthError {
                     code: "EMAIL_TAKEN",
                 }
             }
-            Self::Db(_) => Mapped {
+            Self::Password | Self::Db(_) => Mapped {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 title: "Internal Server Error",
                 code: "INTERNAL_ERROR",
@@ -114,13 +109,21 @@ impl AuthError {
 
     /// Optional `source.pointer` — points the client at the part of their
     /// request that's broken (only `InvalidJson` currently surfaces this).
-    fn source(&self) -> Option<ErrorSource> {
+    fn jsonapi_source(&self) -> Option<ErrorSource> {
         match self {
             Self::InvalidJson(_) => Some(ErrorSource {
-                pointer: Some("/data".to_string()),
+                pointer: Some("/data".to_owned()),
                 parameter: None,
             }),
-            _ => None,
+            Self::BadRequest(_)
+            | Self::InvalidCredentials
+            | Self::EmailTaken
+            | Self::SessionExpired
+            | Self::Unauthenticated
+            | Self::Forbidden
+            | Self::Password
+            | Self::RateLimited { .. }
+            | Self::Db(_) => None,
         }
     }
 }
@@ -128,7 +131,7 @@ impl AuthError {
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let m = self.mapped();
-        let source = self.source();
+        let source = self.jsonapi_source();
 
         if m.status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = ?self, "auth handler error");

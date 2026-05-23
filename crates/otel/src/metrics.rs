@@ -5,7 +5,7 @@
 //! call (`inc`, `add`, `record`).
 //!
 //! Instruments are created lazily and cached behind a `DashMap`, so emitting
-//! a metric with the same name doesn't reallocate the underlying OTel
+//! a metric with the same name doesn't reallocate the underlying `OTel`
 //! instrument.
 
 use std::borrow::Cow;
@@ -82,7 +82,7 @@ impl CounterBuilder {
         }
     }
 
-    /// Attach a label. Accepts any value type that converts into an OTel
+    /// Attach a label. Accepts any value type that converts into an `OTel`
     /// `Value` (string, bool, i64, f64).
     pub fn attr(mut self, key: &'static str, value: impl Into<Value>) -> Self {
         self.attrs.push(KeyValue::new(key, value.into()));

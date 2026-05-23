@@ -11,12 +11,16 @@ use crate::types::{
 };
 use crate::{Error, Result};
 
-/// Read the registry tables and reconstruct a `Config`. The result is
-/// deterministic (sorted by name / role / action) so YAML diffs stay stable.
+/// Read the registry tables and reconstruct a `Config`.
+///
+/// The result is deterministic (sorted by name / role / action) so YAML diffs
+/// stay stable.
+#[allow(clippy::too_many_lines)] // straight-line query + collect per registry table; splitting would just shuffle SQL
 pub async fn export(pool: &PgPool) -> Result<Config> {
+    #[allow(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
     let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = sqlx::query_as(
-        r#"SELECT id, name, description, enabled, read_only, allow_anonymous_access
-               FROM sn_resources ORDER BY name"#,
+        r"SELECT id, name, description, enabled, read_only, allow_anonymous_access
+               FROM sn_resources ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
@@ -35,10 +39,10 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
     }
 
     let field_rows: Vec<FieldRow> = sqlx::query_as(
-        r#"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
+        r"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
                   display_name, description, content_type, default_value, enum_values,
                   validations, generated_from, relations
-           FROM sn_fields ORDER BY resource_id, name"#,
+           FROM sn_fields ORDER BY resource_id, name",
     )
     .fetch_all(pool)
     .await?;
@@ -52,7 +56,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
                 resource_id: row.resource_id,
             })?
             .clone();
-        let ty = FieldType::from_str(&row.field_type)
+        let ty = FieldType::parse(&row.field_type)
             .ok_or_else(|| Error::UnknownFieldType(row.field_type.clone()))?;
         let enum_values: Vec<String> = row
             .enum_values
@@ -97,8 +101,8 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
     }
 
     let permission_rows: Vec<PermissionRow> = sqlx::query_as(
-        r#"SELECT resource_id, role, action, fields, filters, checks
-           FROM sn_permissions ORDER BY resource_id, role, action"#,
+        r"SELECT resource_id, role, action, fields, filters, checks
+           FROM sn_permissions ORDER BY resource_id, role, action",
     )
     .fetch_all(pool)
     .await?;
@@ -112,8 +116,8 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
                 resource_id: row.resource_id,
             })?
             .clone();
-        let action = Action::from_str(&row.action)
-            .ok_or_else(|| Error::UnknownAction(row.action.clone()))?;
+        let action =
+            Action::parse(&row.action).ok_or_else(|| Error::UnknownAction(row.action.clone()))?;
         let fields_list: Vec<String> = serde_json::from_value(row.fields)?;
         let filters: Vec<Value> = row
             .filters
@@ -135,8 +139,8 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
     }
 
     let webhook_rows: Vec<WebhookRow> = sqlx::query_as(
-        r#"SELECT name, url, event_pattern, enabled, headers, retry_config, field_ids
-           FROM sn_webhooks ORDER BY name"#,
+        r"SELECT name, url, event_pattern, enabled, headers, retry_config, field_ids
+           FROM sn_webhooks ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
@@ -146,17 +150,17 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         let headers: Option<IndexMap<String, String>> = row
             .headers
             .filter(|v| !v.is_null())
-            .map(|v| serde_json::from_value(v))
+            .map(serde_json::from_value)
             .transpose()?;
         let retry_config: Option<RetryConfig> = row
             .retry_config
             .filter(|v| !v.is_null())
-            .map(|v| serde_json::from_value(v))
+            .map(serde_json::from_value)
             .transpose()?;
         let field_ids: Option<Vec<String>> = row
             .field_ids
             .filter(|v| !v.is_null())
-            .map(|v| serde_json::from_value(v))
+            .map(serde_json::from_value)
             .transpose()?;
 
         webhooks.push(Webhook {
@@ -184,6 +188,7 @@ pub async fn export_yaml(pool: &PgPool) -> Result<String> {
     Ok(serde_yaml_ng::to_string(&cfg)?)
 }
 
+#[allow(clippy::struct_excessive_bools)] // mirrors `sn_fields` row 1:1
 #[derive(sqlx::FromRow)]
 struct FieldRow {
     resource_id: Uuid,

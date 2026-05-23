@@ -6,13 +6,13 @@
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use serde::{Deserialize, Serialize};
 
-pub const OAUTH_STATE_COOKIE: &str = "snaapi_oauth_state";
+pub(super) const OAUTH_STATE_COOKIE: &str = "snaapi_oauth_state";
 /// Hard upper bound on how long an authorize → callback dance may take.
 /// Matches Better Auth's default.
-pub const STATE_TTL_SECONDS: i64 = 10 * 60;
+pub(super) const STATE_TTL_SECONDS: i64 = 10 * 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OAuthStateCookie {
+pub(super) struct OAuthStateCookie {
     pub provider: String,
     /// Random opaque CSRF token. The provider echoes this back as the
     /// `state` query parameter and we compare for equality.
@@ -26,13 +26,15 @@ pub struct OAuthStateCookie {
     pub redirect_to: String,
 }
 
-pub fn set_state(
+pub(super) fn set_state(
     jar: SignedCookieJar,
     state: &OAuthStateCookie,
     secure: bool,
 ) -> SignedCookieJar {
-    let value = serde_json::to_string(state)
-        .expect("OAuthStateCookie is always JSON-serializable");
+    // `OAuthStateCookie` is a plain struct of owned `String`s; serialization
+    // is total — only errors would be IO, which `to_string` doesn't perform.
+    #[allow(clippy::expect_used)]
+    let value = serde_json::to_string(state).expect("OAuthStateCookie is always JSON-serializable");
     let cookie = Cookie::build((OAUTH_STATE_COOKIE, value))
         .http_only(true)
         .secure(secure)
@@ -43,12 +45,12 @@ pub fn set_state(
     jar.add(cookie)
 }
 
-pub fn read_state(jar: &SignedCookieJar) -> Option<OAuthStateCookie> {
+pub(super) fn read_state(jar: &SignedCookieJar) -> Option<OAuthStateCookie> {
     let raw = jar.get(OAUTH_STATE_COOKIE)?;
     serde_json::from_str(raw.value()).ok()
 }
 
-pub fn clear_state(jar: SignedCookieJar, secure: bool) -> SignedCookieJar {
+pub(super) fn clear_state(jar: SignedCookieJar, secure: bool) -> SignedCookieJar {
     let cookie = Cookie::build((OAUTH_STATE_COOKIE, ""))
         .http_only(true)
         .secure(secure)

@@ -39,7 +39,7 @@ const ACTIONS: &[&str] = &["create", "read", "update", "delete"];
 // -- Resources -----------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub struct CreateResource {
+pub(crate) struct CreateResource {
     pub name: String,
     pub description: Option<String>,
     pub enabled: Option<bool>,
@@ -60,8 +60,9 @@ impl Validate for CreateResource {
     }
 }
 
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Deserialize)]
-pub struct UpdateResource {
+pub(crate) struct UpdateResource {
     pub description: Option<Option<String>>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
@@ -81,7 +82,7 @@ impl Validate for UpdateResource {
 // -- Fields --------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub struct CreateField {
+pub(crate) struct CreateField {
     pub resource_id: Uuid,
     pub name: String,
     #[serde(rename = "type")]
@@ -128,9 +129,8 @@ impl Validate for CreateField {
         }
 
         if self.field_type == "relation" {
-            match &self.relations {
-                Some(rel) if rel.is_object() => {
-                    let obj = rel.as_object().expect("checked");
+            match self.relations.as_ref().and_then(Value::as_object) {
+                Some(obj) => {
                     if obj.get("resource").and_then(Value::as_str).is_none() {
                         v.push(
                             "relations.resource",
@@ -178,8 +178,9 @@ impl Validate for CreateField {
     }
 }
 
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Deserialize)]
-pub struct UpdateField {
+pub(crate) struct UpdateField {
     #[serde(rename = "type")]
     pub field_type: Option<String>,
     pub required: Option<bool>,
@@ -209,7 +210,7 @@ impl Validate for UpdateField {
 // -- Permissions ---------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub struct CreatePermission {
+pub(crate) struct CreatePermission {
     pub resource_id: Uuid,
     pub role: String,
     pub action: String,
@@ -232,8 +233,9 @@ impl Validate for CreatePermission {
     }
 }
 
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Deserialize)]
-pub struct UpdatePermission {
+pub(crate) struct UpdatePermission {
     pub role: Option<String>,
     pub action: Option<String>,
     pub fields: Option<Vec<String>>,
@@ -263,7 +265,7 @@ impl Validate for UpdatePermission {
 // -- Webhooks ------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-pub struct CreateWebhook {
+pub(crate) struct CreateWebhook {
     pub name: String,
     pub url: String,
     pub event_pattern: String,
@@ -274,7 +276,7 @@ pub struct CreateWebhook {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct RetryConfigInput {
+pub(crate) struct RetryConfigInput {
     pub max_attempts: u32,
     pub backoff_multiplier: f64,
     pub initial_delay_ms: u64,
@@ -302,8 +304,9 @@ impl Validate for CreateWebhook {
     }
 }
 
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Deserialize)]
-pub struct UpdateWebhook {
+pub(crate) struct UpdateWebhook {
     pub url: Option<String>,
     pub event_pattern: Option<String>,
     pub enabled: Option<bool>,

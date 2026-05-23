@@ -39,33 +39,33 @@ impl IntoResponse for ApiError {
 impl ApiError {
     fn into_jsonapi_error(self) -> (StatusCode, JsonApiError) {
         match self {
-            ApiError::NotFound => simple(
+            Self::NotFound => simple(
                 StatusCode::NOT_FOUND,
                 "not_found",
                 "Not Found",
                 self.to_string(),
             ),
-            ApiError::Conflict(msg) => simple(StatusCode::CONFLICT, "conflict", "Conflict", msg),
-            ApiError::BadRequest(msg) => {
+            Self::Conflict(msg) => simple(StatusCode::CONFLICT, "conflict", "Conflict", msg),
+            Self::BadRequest(msg) => {
                 simple(StatusCode::BAD_REQUEST, "bad_request", "Bad Request", msg)
             }
-            ApiError::Database(err) => map_database_error(err),
-            ApiError::Json(err) => {
+            Self::Database(err) => map_database_error(err),
+            Self::Json(err) => {
                 tracing::error!(error = %err, "json serialization error");
                 simple(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal_error",
                     "Internal Server Error",
-                    "an internal error occurred".to_string(),
+                    "an internal error occurred".to_owned(),
                 )
             }
-            ApiError::SetupRequired => simple(
+            Self::SetupRequired => simple(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "setup_required",
                 "Service Unavailable",
                 "the database schema is not initialized \
                  — check server logs for the startup error"
-                    .to_string(),
+                    .to_owned(),
             ),
         }
     }
@@ -113,7 +113,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                     None,
                 ),
                 None => (
-                    "a record with the same unique value already exists".to_string(),
+                    "a record with the same unique value already exists".to_owned(),
                     None,
                 ),
             };
@@ -141,7 +141,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                         parameter: None,
                     }),
                 ),
-                _ => ("a referenced record does not exist".to_string(), None),
+                _ => ("a referenced record does not exist".to_owned(), None),
             };
             (
                 status,
@@ -181,7 +181,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 format!("value violates check constraint `{constraint}`"),
             )
         }
-        other => {
+        other @ (db::Error::EnvMissing(_) | db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_)) => {
             if undefined_table_code(&other) {
                 tracing::error!(
                     error = %other,
@@ -194,7 +194,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
                 "Internal Server Error",
-                "an internal error occurred".to_string(),
+                "an internal error occurred".to_owned(),
             )
         }
     }
@@ -209,8 +209,7 @@ fn undefined_table_code(err: &db::Error) -> bool {
     };
     sqlx_err
         .as_database_error()
-        .map(|e| e.code().as_deref() == Some("42P01"))
-        .unwrap_or(false)
+        .is_some_and(|e| e.code().as_deref() == Some("42P01"))
 }
 
 /// Parsed shape of a Postgres `DETAIL: Key (col1, col2)=(v1, v2) ...` line.
@@ -235,9 +234,10 @@ fn parse_key_detail(detail: &str) -> Option<KeyDetail> {
     // Naive `rfind(')')` would over-eat if values contain `)`; the `) ` pair
     // is the actual postgres terminator.
     let end = rest.find(") ")?;
+    #[allow(clippy::string_slice)] // invariant: `end` is a byte offset returned by str::find
     let vals = &rest[..end];
-    let columns = cols.split(", ").map(|s| s.trim().to_string()).collect();
-    let values = vals.split(", ").map(|s| s.trim().to_string()).collect();
+    let columns = cols.split(", ").map(|s| s.trim().to_owned()).collect();
+    let values = vals.split(", ").map(|s| s.trim().to_owned()).collect();
     Some(KeyDetail { columns, values })
 }
 

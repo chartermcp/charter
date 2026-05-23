@@ -24,7 +24,7 @@ use crate::tokens;
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateApiKeyRequest {
+pub(crate) struct CreateApiKeyRequest {
     /// Optional human label. Better Auth caps this at 32 chars by default.
     #[serde(default)]
     pub name: Option<String>,
@@ -35,12 +35,12 @@ pub struct CreateApiKeyRequest {
     /// resource-authorization middleware (Phase 4) intersects this with the
     /// caller's role bounds; this endpoint accepts it verbatim.
     #[serde(default)]
-    pub permissions: Option<serde_json::Value>,
+    pub permissions: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ApiKeySummary {
+pub(crate) struct ApiKeySummary {
     pub id: Uuid,
     pub name: Option<String>,
     pub prefix: Option<String>,
@@ -53,7 +53,7 @@ pub struct ApiKeySummary {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// Decoded JSON if `apikey.permissions` parsed successfully.
-    pub permissions: Option<serde_json::Value>,
+    pub permissions: Option<Value>,
 }
 
 impl From<db::auth::ApiKeyRow> for ApiKeySummary {
@@ -80,7 +80,7 @@ impl From<db::auth::ApiKeyRow> for ApiKeySummary {
 }
 
 /// POST /api-key
-pub async fn create(
+pub(crate) async fn create(
     State(state): State<AuthState>,
     principal: Principal,
     JsonBody(body): JsonBody<CreateApiKeyRequest>,
@@ -102,7 +102,7 @@ pub async fn create(
         .create(CreateApiKey {
             user_id,
             name: body.name.clone(),
-            prefix: Some(tokens::DEFAULT_API_KEY_PREFIX.to_string()),
+            prefix: Some(tokens::DEFAULT_API_KEY_PREFIX.to_owned()),
             start,
             key_hash,
             config_id: None,
@@ -120,13 +120,13 @@ pub async fn create(
 
     // Plaintext is returned exactly once, in `meta` — the row only stores the
     // hash, so this is the user's only chance to copy it.
-    let doc: Document<Value> = Document::new(resource("apiKey", key_id, &summary))
-        .with_meta(json!({ "key": plaintext }));
+    let doc: Document<Value> =
+        Document::new(resource("apiKey", key_id, &summary)).with_meta(json!({ "key": plaintext }));
     Ok(doc.into_response_with(StatusCode::CREATED))
 }
 
 /// GET /api-key
-pub async fn list(
+pub(crate) async fn list(
     State(state): State<AuthState>,
     principal: Principal,
 ) -> AuthResult<impl IntoResponse> {
@@ -143,7 +143,7 @@ pub async fn list(
 }
 
 /// DELETE /api-key/{id}
-pub async fn revoke(
+pub(crate) async fn revoke(
     State(state): State<AuthState>,
     principal: Principal,
     Path(id): Path<Uuid>,
@@ -161,7 +161,6 @@ pub async fn revoke(
     if deleted {
         state.cache.invalidate_by_key_id(id).await;
     }
-    let doc: Document<Value> =
-        Document::new(Value::Null).with_meta(json!({ "success": deleted }));
+    let doc: Document<Value> = Document::new(Value::Null).with_meta(json!({ "success": deleted }));
     Ok(doc.into_response_with(StatusCode::OK))
 }

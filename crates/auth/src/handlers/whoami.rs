@@ -25,7 +25,7 @@ use validation::{Document, resource};
 use crate::error::AuthResult;
 use crate::middleware::Principal;
 
-pub async fn handler(principal: Principal) -> AuthResult<impl IntoResponse> {
+pub(crate) async fn handler(principal: Principal) -> AuthResult<impl IntoResponse> {
     let user = principal.user();
 
     let roles: Vec<&str> = user

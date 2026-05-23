@@ -9,7 +9,7 @@
 //!   "meta": { "token": "...", "session": { ... }, "redirect": false, "url": null }
 //! }
 //! ```
-//! 401 INVALID_CREDENTIALS for unknown email OR bad password (no enumeration).
+//! 401 `INVALID_CREDENTIALS` for unknown email OR bad password (no enumeration).
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -29,7 +29,7 @@ use crate::state::AuthState;
 use crate::tokens;
 
 #[derive(Debug, Deserialize)]
-pub struct SignInRequest {
+pub(crate) struct SignInRequest {
     pub email: String,
     pub password: String,
     /// When `Some(false)` we issue a transient (24h) session cookie instead of
@@ -42,7 +42,7 @@ pub struct SignInRequest {
     pub callback_url: Option<String>,
 }
 
-pub async fn handler(
+pub(crate) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
     JsonBody(body): JsonBody<SignInRequest>,
@@ -78,7 +78,12 @@ pub async fn handler(
     let ttl = if matches!(body.remember_me, Some(false)) {
         chrono::Duration::hours(24)
     } else {
-        chrono::Duration::from_std(state.config.session_ttl).unwrap()
+        // session_ttl is sourced from `SESSION_TTL_SECONDS` (u64 seconds); the
+        // `chrono::Duration` conversion only fails for values exceeding i64
+        // milliseconds — astronomically large and not reachable from config.
+        #[allow(clippy::expect_used)]
+        chrono::Duration::from_std(state.config.session_ttl)
+            .expect("session_ttl fits in chrono::Duration")
     };
     let expires_at = Utc::now() + ttl;
 

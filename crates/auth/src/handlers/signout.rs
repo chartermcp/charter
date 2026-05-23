@@ -16,7 +16,7 @@ use crate::cookies;
 use crate::error::AuthResult;
 use crate::state::AuthState;
 
-pub async fn handler(
+pub(crate) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
 ) -> AuthResult<impl IntoResponse> {

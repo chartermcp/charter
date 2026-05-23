@@ -30,8 +30,7 @@ pub(crate) async fn instrument(State(otel): State<Otel>, req: Request, next: Nex
     let route = req
         .extensions()
         .get::<MatchedPath>()
-        .map(|m| m.as_str().to_owned())
-        .unwrap_or_else(|| req.uri().path().to_owned());
+        .map_or_else(|| req.uri().path().to_owned(), |m| m.as_str().to_owned());
 
     let span = tracing::info_span!(
         target: "otel",
@@ -44,7 +43,7 @@ pub(crate) async fn instrument(State(otel): State<Otel>, req: Request, next: Nex
     let start = Instant::now();
     let response = next.run(req).instrument(span.clone()).await;
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let status = response.status().as_u16() as i64;
+    let status = i64::from(response.status().as_u16());
 
     span.set_attribute(ATTR_STATUS, status);
 

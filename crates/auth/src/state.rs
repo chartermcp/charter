@@ -26,6 +26,8 @@ pub struct AuthState {
 impl AuthState {
     pub fn new(pool: Pool, config: AuthConfig) -> Self {
         let cookie_key = Key::from(&config.cookie_signing_key);
+        #[allow(clippy::expect_used)]
+        // infallible: reqwest::ClientBuilder::build() only fails on TLS init, which is impossible with rustls compiled in
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()

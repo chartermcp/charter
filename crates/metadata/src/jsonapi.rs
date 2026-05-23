@@ -15,7 +15,7 @@ use validation::JSONAPI_CONTENT_TYPE;
 
 /// JSON:API resource object.
 #[derive(Debug, Serialize)]
-pub struct Resource {
+pub(crate) struct Resource {
     #[serde(rename = "type")]
     pub type_name: &'static str,
     pub id: String,
@@ -26,24 +26,24 @@ pub struct Resource {
 
 /// Single-resource document: `{"data": { ... }}`.
 #[derive(Debug, Serialize)]
-pub struct Document {
+pub(crate) struct Document {
     pub data: Resource,
 }
 
 /// Collection document: `{"data": [ ... ]}`.
 #[derive(Debug, Serialize)]
-pub struct Collection {
+pub(crate) struct Collection {
     pub data: Vec<Resource>,
 }
 
 /// Convert a row into a JSON:API resource object. The type name (the URL
 /// collection segment — `resources`, `fields`, …) is provided by the impl.
-pub trait AsResource {
+pub(crate) trait AsResource {
     fn as_resource(&self) -> Resource;
 }
 
 /// Build a `data.relationships` value pointing at a single related resource.
-pub fn one_relationship(name: &str, related_type: &'static str, id: Uuid) -> Value {
+pub(crate) fn one_relationship(name: &str, related_type: &'static str, id: Uuid) -> Value {
     serde_json::json!({
         name: {
             "data": { "type": related_type, "id": id.to_string() }
@@ -75,7 +75,7 @@ impl IntoResponse for Collection {
 }
 
 /// 201 Created wrapper — `POST` returns the new resource with this status.
-pub struct Created(pub Document);
+pub(crate) struct Created(pub Document);
 
 impl IntoResponse for Created {
     fn into_response(self) -> Response {

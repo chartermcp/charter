@@ -20,14 +20,14 @@ use super::provider::Provider;
 use super::state as oauth_state;
 
 #[derive(Debug, Deserialize)]
-pub struct AuthorizeQuery {
+pub(super) struct AuthorizeQuery {
     /// Where to land the user after a successful login. Validated against the
     /// configured trusted-origin allow-list to prevent open redirects (US-022).
     #[serde(default, rename = "callbackURL")]
     pub callback_url: Option<String>,
 }
 
-pub async fn handler(
+pub(super) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
     Path(provider_param): Path<String>,
@@ -58,7 +58,7 @@ pub async fn handler(
     let jar = oauth_state::set_state(
         jar,
         &oauth_state::OAuthStateCookie {
-            provider: provider.as_str().to_string(),
+            provider: provider.as_str().to_owned(),
             csrf,
             pkce_verifier: verifier,
             redirect_to,
@@ -66,12 +66,7 @@ pub async fn handler(
         state.config.cookie_secure,
     );
 
-    Ok((
-        StatusCode::FOUND,
-        [(header::LOCATION, auth_url)],
-        jar,
-    )
-        .into_response())
+    Ok((StatusCode::FOUND, [(header::LOCATION, auth_url)], jar).into_response())
 }
 
 fn build_auth_url(
@@ -118,7 +113,7 @@ fn resolve_redirect(state: &AuthState, requested: Option<&str>) -> AuthResult<St
         return Ok(state.config.base_url.clone());
     };
     if state.config.is_trusted_origin(url) {
-        Ok(url.to_string())
+        Ok(url.to_owned())
     } else {
         Err(AuthError::BadRequest("callbackURL not in trusted origins"))
     }

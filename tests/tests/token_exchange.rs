@@ -1,6 +1,16 @@
 //! Integration tests for `POST /api/auth/token` — password → api-key
 //! exchange with brute-force throttling. JSON:API success/error shapes.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
+
 use nido_integration_tests::TestApp;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -150,9 +160,5 @@ async fn token_exchange_throttles_after_repeated_failures() {
         .send()
         .await
         .expect("request completes");
-    assert_eq!(
-        other_ip.status(),
-        401,
-        "different IP starts a fresh bucket"
-    );
+    assert_eq!(other_ip.status(), 401, "different IP starts a fresh bucket");
 }

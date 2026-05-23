@@ -11,7 +11,7 @@ use crate::error::ApiError;
 use crate::inputs::{CreateResource, UpdateResource};
 use crate::jsonapi::{AsResource, Collection, Created, Document, Resource};
 
-pub const TYPE_NAME: &str = "resources";
+pub(crate) const TYPE_NAME: &str = "resources";
 
 impl AsResource for ResourceRow {
     fn as_resource(&self) -> Resource {
@@ -32,14 +32,14 @@ impl AsResource for ResourceRow {
     }
 }
 
-pub async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
+pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
     let rows = Resources::new(state.pool.clone()).list().await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
     })
 }
 
-pub async fn get(
+pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
@@ -50,7 +50,7 @@ pub async fn get(
     .ok_or(ApiError::NotFound)
 }
 
-pub async fn create(
+pub(crate) async fn create(
     State(state): State<AppState>,
     Valid(body): Valid<CreateResource>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -68,7 +68,7 @@ pub async fn create(
     }))
 }
 
-pub async fn update(
+pub(crate) async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateResource>,
@@ -90,7 +90,7 @@ pub async fn update(
     .ok_or(ApiError::NotFound)
 }
 
-pub async fn delete(
+pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {

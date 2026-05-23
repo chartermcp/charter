@@ -1,8 +1,10 @@
-//! Signed session cookie helpers. The cookie name matches the original
-//! Snaapi Deno deployment (`snaapi_auth_session_token`) so clients can use the
-//! same auth path through `/api/auth/*` without changes. Cookies are signed
-//! (HMAC) by `axum_extra::extract::cookie::SignedCookieJar` using the cookie
-//! key in [`AuthState`](crate::state::AuthState).
+//! Signed session cookie helpers.
+//!
+//! The cookie name matches the original Snaapi Deno deployment
+//! (`snaapi_auth_session_token`) so clients can use the same auth path through
+//! `/api/auth/*` without changes. Cookies are signed (HMAC) by
+//! `axum_extra::extract::cookie::SignedCookieJar` using the cookie key in
+//! [`AuthState`](crate::state::AuthState).
 
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use chrono::{DateTime, Utc};
@@ -24,7 +26,10 @@ pub fn set_session(
         .secure(secure)
         .same_site(SameSite::Lax)
         .path("/")
-        .expires(time::OffsetDateTime::from_unix_timestamp(expires_at.timestamp()).unwrap_or(time::OffsetDateTime::now_utc()))
+        .expires(
+            time::OffsetDateTime::from_unix_timestamp(expires_at.timestamp())
+                .unwrap_or_else(|_| time::OffsetDateTime::now_utc()),
+        )
         .build();
     jar.add(cookie)
 }
@@ -42,5 +47,5 @@ pub fn clear_session(jar: SignedCookieJar, secure: bool) -> SignedCookieJar {
 
 /// Read the signed session token from the jar, if present.
 pub fn read_session(jar: &SignedCookieJar) -> Option<String> {
-    jar.get(SESSION_COOKIE_NAME).map(|c| c.value().to_string())
+    jar.get(SESSION_COOKIE_NAME).map(|c| c.value().to_owned())
 }

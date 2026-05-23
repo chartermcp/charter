@@ -31,7 +31,7 @@ use super::provider::{Provider, ProviderConfig};
 use super::state as oauth_state;
 
 #[derive(Debug, Deserialize)]
-pub struct CallbackQuery {
+pub(super) struct CallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,
     /// Some providers return `error` + `error_description` instead of a code
@@ -40,15 +40,14 @@ pub struct CallbackQuery {
     pub error_description: Option<String>,
 }
 
-pub async fn handler(
+pub(super) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
     Path(provider_param): Path<String>,
     Query(query): Query<CallbackQuery>,
 ) -> AuthResult<Response> {
     // -------- 1. parse + provider validation -------------------------------
-    let provider =
-        Provider::from_path(&provider_param).ok_or(AuthError::BadRequest("provider"))?;
+    let provider = Provider::from_path(&provider_param).ok_or(AuthError::BadRequest("provider"))?;
     let cfg = state
         .config
         .providers
@@ -61,19 +60,28 @@ pub async fn handler(
             .error_description
             .as_deref()
             .unwrap_or("provider returned an error");
-        tracing::warn!(provider = provider.as_str(), err, detail, "oauth provider error");
+        tracing::warn!(
+            provider = provider.as_str(),
+            err,
+            detail,
+            "oauth provider error"
+        );
         // Always clear the state cookie before bailing so a stale state can't
         // be replayed against a future callback.
         let jar = oauth_state::clear_state(jar, state.config.cookie_secure);
         return Ok((StatusCode::BAD_REQUEST, jar).into_response());
     }
 
-    let code = query.code.as_deref().filter(|s| !s.is_empty()).ok_or(
-        AuthError::BadRequest("code"),
-    )?;
-    let state_param = query.state.as_deref().filter(|s| !s.is_empty()).ok_or(
-        AuthError::BadRequest("state"),
-    )?;
+    let code = query
+        .code
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or(AuthError::BadRequest("code"))?;
+    let state_param = query
+        .state
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or(AuthError::BadRequest("state"))?;
 
     // -------- 2. read + verify state cookie --------------------------------
     let saved =
@@ -82,7 +90,12 @@ pub async fn handler(
     // Constant-time compare so the CSRF check can't be turned into a timing
     // oracle, and provider check bound to *this* state.
     if saved.provider != provider.as_str()
-        || saved.csrf.as_bytes().ct_eq(state_param.as_bytes()).unwrap_u8() == 0
+        || saved
+            .csrf
+            .as_bytes()
+            .ct_eq(state_param.as_bytes())
+            .unwrap_u8()
+            == 0
     {
         tracing::warn!(
             provider = provider.as_str(),
@@ -106,16 +119,20 @@ pub async fn handler(
 
     // -------- 4. fetch userinfo --------------------------------------------
     let userinfo = fetch_userinfo(&state.http, cfg, &token.access_token).await?;
-    let profile = OAuthProfile::parse(provider, &userinfo)
-        .map_err(|_| AuthError::InvalidCredentials)?;
+    let profile =
+        OAuthProfile::parse(provider, &userinfo).map_err(|_| AuthError::InvalidCredentials)?;
 
     // -------- 5. link / create local user + account ------------------------
     let user_id = upsert_user_and_account(&state, provider, &profile, &token).await?;
 
     // -------- 6. session + cookies -----------------------------------------
     let session_token = tokens::random_session_token();
-    let expires_at = Utc::now()
-        + chrono::Duration::from_std(state.config.session_ttl).unwrap();
+    // `session_ttl` is a `u64`-second config value — far below the
+    // `chrono::Duration` overflow threshold of i64 milliseconds.
+    #[allow(clippy::expect_used)]
+    let session_ttl = chrono::Duration::from_std(state.config.session_ttl)
+        .expect("session_ttl fits in chrono::Duration");
+    let expires_at = Utc::now() + session_ttl;
 
     state
         .sessions()
@@ -313,7 +330,7 @@ async fn upsert_user_and_account(
         .create(CreateAccount {
             user_id,
             account_id: profile.account_id.clone(),
-            provider_id: provider.as_str().to_string(),
+            provider_id: provider.as_str().to_owned(),
             password: None,
             access_token: Some(token.access_token.clone()),
             refresh_token: token.refresh_token.clone(),

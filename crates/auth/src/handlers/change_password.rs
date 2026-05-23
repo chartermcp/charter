@@ -27,14 +27,14 @@ use crate::state::AuthState;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChangePasswordRequest {
+pub(crate) struct ChangePasswordRequest {
     pub current_password: String,
     pub new_password: String,
     #[serde(default)]
     pub revoke_other_sessions: Option<bool>,
 }
 
-pub async fn handler(
+pub(crate) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
     JsonBody(body): JsonBody<ChangePasswordRequest>,
@@ -52,7 +52,9 @@ pub async fn handler(
         .ok_or(AuthError::SessionExpired)?;
 
     if session.expires_at <= Utc::now() {
-        let _ = state.sessions().delete(session.id).await;
+        // Best-effort cleanup of an already-expired session; failure here is
+        // harmless — the next reaper sweep will catch it.
+        drop(state.sessions().delete(session.id).await);
         return Err(AuthError::SessionExpired);
     }
 
@@ -61,7 +63,10 @@ pub async fn handler(
         .find_credential(session.user_id)
         .await?
         .ok_or(AuthError::InvalidCredentials)?;
-    let stored_hash = credential.password.as_deref().ok_or(AuthError::InvalidCredentials)?;
+    let stored_hash = credential
+        .password
+        .as_deref()
+        .ok_or(AuthError::InvalidCredentials)?;
 
     if !password::verify(&body.current_password, stored_hash)? {
         return Err(AuthError::InvalidCredentials);
@@ -77,7 +82,10 @@ pub async fn handler(
         let other_sessions = state.sessions().list_for_user(session.user_id).await?;
         for s in other_sessions {
             if s.id != session.id {
-                let _ = state.sessions().delete(s.id).await;
+                // Best-effort revoke: if the row already vanished we don't
+                // care, and a transient DB error shouldn't fail the password
+                // change that already succeeded above.
+                drop(state.sessions().delete(s.id).await);
             }
         }
     }

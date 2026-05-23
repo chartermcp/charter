@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::Result;
 
+#[allow(clippy::struct_excessive_bools)] // mirrors the `sn_fields` table columns 1:1
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct FieldRow {
     pub id: Uuid,
@@ -50,6 +51,7 @@ pub struct CreateField {
 /// Outer `Some` = "the caller is updating this column"; inner `Option` carries
 /// the value (with `None` = SQL NULL). Plain `Option<T>` is used where there
 /// is no meaningful NULL state.
+#[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateField {
     pub field_type: Option<String>,
@@ -82,26 +84,23 @@ pub struct Fields {
 }
 
 impl Fields {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
     pub async fn list(&self, filter: FieldsFilter) -> Result<Vec<FieldRow>> {
-        let rows = match filter.resource_id {
-            Some(rid) => {
-                let sql =
-                    format!("SELECT {COLUMNS} FROM sn_fields WHERE resource_id = $1 ORDER BY name");
-                sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-                    .bind(rid)
-                    .fetch_all(&self.pool)
-                    .await?
-            }
-            None => {
-                let sql = format!("SELECT {COLUMNS} FROM sn_fields ORDER BY resource_id, name");
-                sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-                    .fetch_all(&self.pool)
-                    .await?
-            }
+        let rows = if let Some(rid) = filter.resource_id {
+            let sql =
+                format!("SELECT {COLUMNS} FROM sn_fields WHERE resource_id = $1 ORDER BY name");
+            sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
+                .bind(rid)
+                .fetch_all(&self.pool)
+                .await?
+        } else {
+            let sql = format!("SELECT {COLUMNS} FROM sn_fields ORDER BY resource_id, name");
+            sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
+                .fetch_all(&self.pool)
+                .await?
         };
         Ok(rows)
     }

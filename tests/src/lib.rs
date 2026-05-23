@@ -2,6 +2,16 @@
 //! test gives a private Postgres container + a real HTTP server on an ephemeral
 //! port, so tests can run in parallel without coordination.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
+
 use std::net::SocketAddr;
 use std::time::Duration;
 

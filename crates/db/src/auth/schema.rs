@@ -20,6 +20,7 @@ use crate::Result;
 
 /// Create every Better-Auth-compatible table (and the custom `_userInvitations`
 /// table) plus their indexes, idempotently. Wrapped in a single transaction.
+#[allow(clippy::too_many_lines)] // sequence of CREATE TABLE/INDEX blocks; splitting just shuffles SQL
 pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
 
@@ -220,15 +221,15 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
         // user: email is unique
         r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_user_email ON "user" (email)"#,
         // session: token unique, userId indexed
-        r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_session_token ON session (token)"#,
+        r"CREATE UNIQUE INDEX IF NOT EXISTS idx_session_token ON session (token)",
         r#"CREATE INDEX IF NOT EXISTS idx_session_userId ON session ("userId")"#,
         // account: userId indexed; (providerId, accountId) lookup
         r#"CREATE INDEX IF NOT EXISTS idx_account_userId ON account ("userId")"#,
         r#"CREATE INDEX IF NOT EXISTS idx_account_provider ON account ("providerId", "accountId")"#,
         // verification: identifier lookup
-        r#"CREATE INDEX IF NOT EXISTS idx_verification_identifier ON verification (identifier)"#,
+        r"CREATE INDEX IF NOT EXISTS idx_verification_identifier ON verification (identifier)",
         // apikey: key + referenceId + configId
-        r#"CREATE INDEX IF NOT EXISTS idx_apikey_key ON apikey (key)"#,
+        r"CREATE INDEX IF NOT EXISTS idx_apikey_key ON apikey (key)",
         r#"CREATE INDEX IF NOT EXISTS idx_apikey_referenceId ON apikey ("referenceId")"#,
         r#"CREATE INDEX IF NOT EXISTS idx_apikey_configId ON apikey ("configId")"#,
         // oauthAccessToken: lookup keys
@@ -255,10 +256,10 @@ pub async fn drop_schema(pool: &PgPool) -> Result<()> {
         r#"DROP TABLE IF EXISTS "oauthConsent" CASCADE"#,
         r#"DROP TABLE IF EXISTS "oauthAccessToken" CASCADE"#,
         r#"DROP TABLE IF EXISTS "oauthApplication" CASCADE"#,
-        r#"DROP TABLE IF EXISTS apikey CASCADE"#,
-        r#"DROP TABLE IF EXISTS verification CASCADE"#,
-        r#"DROP TABLE IF EXISTS account CASCADE"#,
-        r#"DROP TABLE IF EXISTS session CASCADE"#,
+        r"DROP TABLE IF EXISTS apikey CASCADE",
+        r"DROP TABLE IF EXISTS verification CASCADE",
+        r"DROP TABLE IF EXISTS account CASCADE",
+        r"DROP TABLE IF EXISTS session CASCADE",
         r#"DROP TABLE IF EXISTS "user" CASCADE"#,
     ] {
         sqlx::query(sql).execute(pool).await?;

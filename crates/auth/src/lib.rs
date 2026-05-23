@@ -7,6 +7,19 @@
 //! Router::new().nest("/api/auth", auth)
 //! ```
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 pub mod cache;
 pub mod config;
 pub mod cookies;

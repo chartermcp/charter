@@ -3,6 +3,19 @@
 //!
 //! Mount with [`router`], passing a `PgPool` and a [`SetupState`] seed.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 use axum::Router;
 use axum::middleware::from_fn_with_state;
 use axum::routing::get;

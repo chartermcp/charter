@@ -4,6 +4,19 @@
 //!
 //! See the crate-level README for the YAML schema and usage examples.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 use std::path::Path;
 
 use uuid::Uuid;
@@ -180,10 +193,10 @@ webhooks:
 
     #[test]
     fn defaults_apply_when_keys_missing() {
-        let yaml = r#"
+        let yaml = r"
 resources:
   - name: posts
-"#;
+";
         let cfg = from_yaml(yaml).expect("parse");
         let r = &cfg.resources[0];
         assert!(r.enabled, "enabled defaults to true");

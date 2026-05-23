@@ -29,6 +29,7 @@ pub struct CreatePermission {
     pub checks: Option<Value>,
 }
 
+#[allow(clippy::option_option)] // outer Some = "update this column"; inner Option = SQL NULL
 #[derive(Debug, Clone, Default)]
 pub struct UpdatePermission {
     pub role: Option<String>,
@@ -53,7 +54,7 @@ pub struct Permissions {
 }
 
 impl Permissions {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 

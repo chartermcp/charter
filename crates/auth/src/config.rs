@@ -7,7 +7,7 @@ use crate::oauth_client::{OAuthProviders, Provider};
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
     /// HMAC key used to sign session cookies. Must be at least 64 bytes for
-    /// SignedCookieJar; the loader pads/truncates to 64 deterministically.
+    /// `SignedCookieJar`; the loader pads/truncates to 64 deterministically.
     pub cookie_signing_key: Vec<u8>,
     /// Lifetime of a fresh session row.
     pub session_ttl: Duration,
@@ -24,7 +24,7 @@ pub struct AuthConfig {
     /// `redirect_uri` and the default post-login redirect target.
     /// Mirrors `BETTER_AUTH_URL`.
     pub base_url: String,
-    /// Whitelist of origins (scheme://host[:port]) accepted as
+    /// Whitelist of origins (<scheme://host>[:port]) accepted as
     /// `callbackURL` values on the OAuth authorize endpoint. The base URL is
     /// always trusted in addition to anything in this list.
     pub trusted_origins: Vec<String>,
@@ -41,7 +41,7 @@ impl AuthConfig {
     pub fn from_env() -> Self {
         let cookie_secure = matches!(
             std::env::var("APP_ENV").as_deref(),
-            Ok("production") | Ok("prod")
+            Ok("production" | "prod")
         );
 
         let cookie_signing_key = std::env::var("COOKIE_SIGNING_KEY")
@@ -51,6 +51,7 @@ impl AuthConfig {
                 if bytes.is_empty() { None } else { Some(bytes) }
             })
             .unwrap_or_else(|| {
+                use rand::Rng;
                 if cookie_secure {
                     tracing::error!(
                         "COOKIE_SIGNING_KEY is unset in a production environment; \
@@ -58,13 +59,13 @@ impl AuthConfig {
                          Session cookies will be invalidated on every restart."
                     );
                     let mut rng_bytes = [0u8; 64];
-                    use rand::Rng;
                     rand::rng().fill_bytes(&mut rng_bytes);
                     rng_bytes.to_vec()
                 } else {
                     // Dev-only deterministic key. Long enough for SignedCookieJar
                     // (which requires >= 64 bytes after the cookie crate's hash).
-                    b"nido-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa".to_vec()
+                    b"nido-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa"
+                        .to_vec()
                 }
             });
 
@@ -73,16 +74,14 @@ impl AuthConfig {
             .and_then(|s| s.parse().ok())
             .unwrap_or(7 * 24 * 60 * 60);
 
-        let email_password_enabled = std::env::var("ENABLE_EMAIL_PASSWORD_LOGIN")
-            .map(|v| v != "false")
-            .unwrap_or(true);
+        let email_password_enabled =
+            std::env::var("ENABLE_EMAIL_PASSWORD_LOGIN").map_or(true, |v| v != "false");
 
-        let require_email_verification = std::env::var("REQUIRE_EMAIL_VERIFICATION")
-            .map(|v| v == "true")
-            .unwrap_or(false);
+        let require_email_verification =
+            std::env::var("REQUIRE_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
 
         let default_role =
-            std::env::var("SNAAPI_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_string());
+            std::env::var("SNAAPI_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
 
         let base_url =
             std::env::var("BETTER_AUTH_URL").unwrap_or_else(|_| "http://localhost:8000".into());
@@ -91,7 +90,7 @@ impl AuthConfig {
             .ok()
             .map(|csv| {
                 csv.split(',')
-                    .map(|s| s.trim().to_string())
+                    .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty())
                     .collect()
             })
@@ -111,7 +110,7 @@ impl AuthConfig {
     }
 
     /// `{base_url}/api/auth/oauth/{provider}/callback`. This MUST match
-    /// whatever's registered with the IdP, hence the construction is
+    /// whatever's registered with the `IdP`, hence the construction is
     /// centralized.
     pub fn callback_redirect_url(&self, provider: Provider) -> String {
         format!(
@@ -132,17 +131,16 @@ impl AuthConfig {
         if Some(candidate_origin.as_str()) == origin_of(&self.base_url).as_deref() {
             return true;
         }
-        self.trusted_origins.iter().any(|allow| {
-            origin_of(allow)
-                .map(|origin| origin == candidate_origin)
-                .unwrap_or(false)
-        })
+        self.trusted_origins
+            .iter()
+            .any(|allow| origin_of(allow).is_some_and(|origin| origin == candidate_origin))
     }
 }
 
 /// Extract `scheme://host[:port]` from a URL. We do this by hand rather than
 /// pulling in `url::Url` — the auth crate already carries plenty of crates
 /// and this is the only place we need it.
+#[allow(clippy::string_slice)] // All offsets come from `find()` (UTF-8 boundary) or are the literal `+ 3` after the ASCII `"://"`.
 fn origin_of(url: &str) -> Option<String> {
     let scheme_end = url.find("://")?;
     let scheme = &url[..scheme_end];
@@ -198,19 +196,13 @@ mod tests {
 
     #[test]
     fn explicit_trusted_origins_match_on_origin_only() {
-        let c = test_config(
-            "http://localhost:3000",
-            vec!["https://app.example.com"],
-        );
+        let c = test_config("http://localhost:3000", vec!["https://app.example.com"]);
         assert!(c.is_trusted_origin("https://app.example.com/done?ok=1"));
     }
 
     #[test]
     fn rejects_origin_substring_match() {
-        let c = test_config(
-            "http://localhost:3000",
-            vec!["https://app.example.com"],
-        );
+        let c = test_config("http://localhost:3000", vec!["https://app.example.com"]);
         // Naive substring matchers would accept this. We must not.
         assert!(!c.is_trusted_origin("https://evil.app.example.com/x"));
         assert!(!c.is_trusted_origin("https://app.example.com.evil/x"));

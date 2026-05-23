@@ -17,7 +17,7 @@ pub struct OauthApplicationRow {
     #[sqlx(rename = "clientId")]
     #[serde(rename = "clientId")]
     pub client_id: String,
-    /// Hashed client_secret (e.g. argon2). NULL for public clients.
+    /// Hashed `client_secret` (e.g. argon2). NULL for public clients.
     #[sqlx(rename = "clientSecret")]
     #[serde(rename = "clientSecret")]
     pub client_secret: Option<String>,
@@ -61,14 +61,11 @@ pub struct OauthApplications {
 }
 
 impl OauthApplications {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
-    pub async fn find_by_client_id(
-        &self,
-        client_id: &str,
-    ) -> Result<Option<OauthApplicationRow>> {
+    pub async fn find_by_client_id(&self, client_id: &str) -> Result<Option<OauthApplicationRow>> {
         let row = sqlx::query_as::<_, OauthApplicationRow>(AssertSqlSafe(format!(
             r#"SELECT {SELECT_COLS} FROM "oauthApplication" WHERE "clientId" = $1"#
         )))

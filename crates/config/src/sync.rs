@@ -8,10 +8,11 @@ use uuid::Uuid;
 use crate::types::{Config, Field, FieldType, Permission, Resource, Webhook};
 use crate::{Error, Result};
 
-/// Apply `cfg` to the database. Upserts registry rows in `sn_*` tables and
-/// (for each enabled resource) creates the matching data table via
-/// `db::Manager`. Idempotent — re-running with the same config is a no-op
-/// beyond `updated_at` bumps.
+/// Apply `cfg` to the database.
+///
+/// Upserts registry rows in `sn_*` tables and (for each enabled resource)
+/// creates the matching data table via `db::Manager`. Idempotent — re-running
+/// with the same config is a no-op beyond `updated_at` bumps.
 ///
 /// Pruning is intentionally not done here: rows present in the database but
 /// absent from `cfg` are left alone. Use `delete_resource` / `delete_webhook`
@@ -67,7 +68,7 @@ pub async fn import(pool: &PgPool, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn needs_jsonb_key_index(f: &Field) -> bool {
+const fn needs_jsonb_key_index(f: &Field) -> bool {
     f.unique || f.sortable || matches!(f.ty, FieldType::Relation)
 }
 
@@ -76,7 +77,7 @@ async fn upsert_resource(
     r: &Resource,
 ) -> Result<Uuid> {
     let id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO sn_resources
+        r"INSERT INTO sn_resources
              (name, description, enabled, read_only, allow_anonymous_access, updated_at)
            VALUES ($1, $2, $3, $4, $5, now())
            ON CONFLICT (name) DO UPDATE SET
@@ -85,7 +86,7 @@ async fn upsert_resource(
              read_only              = EXCLUDED.read_only,
              allow_anonymous_access = EXCLUDED.allow_anonymous_access,
              updated_at             = now()
-           RETURNING id"#,
+           RETURNING id",
     )
     .bind(&r.name)
     .bind(&r.description)
@@ -122,7 +123,7 @@ async fn upsert_field(
     };
 
     let id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO sn_fields
+        r"INSERT INTO sn_fields
              (resource_id, name, field_type, required, sortable, searchable, is_unique,
               display_name, description, content_type, default_value, enum_values,
               validations, generated_from, relations, updated_at)
@@ -142,7 +143,7 @@ async fn upsert_field(
              generated_from = EXCLUDED.generated_from,
              relations      = EXCLUDED.relations,
              updated_at     = now()
-           RETURNING id"#,
+           RETURNING id",
     )
     .bind(resource_id)
     .bind(&f.name)
@@ -182,7 +183,7 @@ async fn upsert_permission(
     };
 
     let id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO sn_permissions
+        r"INSERT INTO sn_permissions
              (resource_id, role, action, fields, filters, checks, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, now())
            ON CONFLICT (resource_id, role, action) DO UPDATE SET
@@ -190,7 +191,7 @@ async fn upsert_permission(
              filters    = EXCLUDED.filters,
              checks     = EXCLUDED.checks,
              updated_at = now()
-           RETURNING id"#,
+           RETURNING id",
     )
     .bind(resource_id)
     .bind(&p.role)
@@ -221,7 +222,7 @@ async fn upsert_webhook(
     };
 
     let id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO sn_webhooks
+        r"INSERT INTO sn_webhooks
              (name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, now())
            ON CONFLICT (name) DO UPDATE SET
@@ -232,7 +233,7 @@ async fn upsert_webhook(
              retry_config  = EXCLUDED.retry_config,
              field_ids     = EXCLUDED.field_ids,
              updated_at    = now()
-           RETURNING id"#,
+           RETURNING id",
     )
     .bind(&w.name)
     .bind(&w.url)

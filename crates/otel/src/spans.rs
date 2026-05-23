@@ -3,8 +3,8 @@
 //! `Otel::span("name")` returns a builder that lets you stack attributes
 //! before entering. Internally it produces a [`tracing::Span`] at INFO level;
 //! the `tracing-opentelemetry` layer (installed by [`crate::OtelBuilder`])
-//! forwards it to the OTel tracer, and dynamic attributes are attached via
-//! the OTel span extension trait.
+//! forwards it to the `OTel` tracer, and dynamic attributes are attached via
+//! the `OTel` span extension trait.
 
 use opentelemetry::{KeyValue, Value};
 use tracing::Span;
@@ -26,7 +26,7 @@ impl SpanBuilder {
         }
     }
 
-    /// Attach an attribute that will be recorded on the underlying OTel
+    /// Attach an attribute that will be recorded on the underlying `OTel`
     /// span. Accepts string, bool, i64, f64, or any `Into<Value>`.
     pub fn attr(mut self, key: &'static str, value: impl Into<Value>) -> Self {
         self.attrs.push(KeyValue::new(key, value.into()));

@@ -42,7 +42,7 @@ where
 
         let bytes = Bytes::from_request(req, state)
             .await
-            .map_err(|e| e.into_response())?;
+            .map_err(IntoResponse::into_response)?;
 
         if bytes.is_empty() {
             return Err(ErrorDocument::single(
@@ -73,7 +73,7 @@ where
         })?;
 
         value.validate().map_err(ValidationErrors::into_response)?;
-        Ok(Valid(value))
+        Ok(Self(value))
     }
 }
 

@@ -31,18 +31,21 @@ pub fn random_api_key(prefix: &str) -> String {
     format!("{prefix}{suffix}")
 }
 
-/// Hash an API key the same way Better Auth does: SHA-256 → base64url, no
-/// padding. Constant-time-safe to compare hashes because we look them up via
-/// an indexed equality lookup; no manual `==` on secrets is performed.
+/// Hash an API key the same way Better Auth does: SHA-256 → base64url, no padding.
+///
+/// Constant-time-safe to compare hashes because we look them up via an indexed
+/// equality lookup; no manual `==` on secrets is performed.
 pub fn hash_api_key(plaintext: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(plaintext.as_bytes());
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-/// First `n` characters of the plaintext key. Stored as a hint so the API can
-/// safely show users which key they're looking at (e.g. `sna_abc…`). Defaults
-/// to 6 chars — same as Better Auth's `startingCharactersConfig`.
+/// First `n` characters of the plaintext key.
+///
+/// Stored as a hint so the API can safely show users which key they're looking
+/// at (e.g. `sna_abc…`). Defaults to 6 chars — same as Better Auth's
+/// `startingCharactersConfig`.
 pub fn key_prefix_hint(plaintext: &str, n: usize) -> String {
     plaintext.chars().take(n).collect()
 }

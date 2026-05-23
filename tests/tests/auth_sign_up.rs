@@ -5,6 +5,16 @@
 //! - success: `{ "data": { "type", "id", "attributes": {...} }, "meta": {...} }`
 //! - error:   `{ "errors": [{ "status", "code", "title", "detail", "source"? }] }`
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
+
 use nido_integration_tests::TestApp;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -61,7 +71,10 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
         body["data"]["attributes"]["email"].as_str(),
         Some(email.as_str())
     );
-    assert!(body["meta"]["token"].as_str().is_some(), "meta carries token");
+    assert!(
+        body["meta"]["token"].as_str().is_some(),
+        "meta carries token"
+    );
     assert!(body["meta"]["session"].is_object(), "meta carries session");
 
     let row: (String, bool) =

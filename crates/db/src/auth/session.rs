@@ -49,13 +49,13 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<SessionRow>> {
         let row = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM session WHERE id = $1"#
+            r"SELECT {SELECT_COLS} FROM session WHERE id = $1"
         )))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -65,7 +65,7 @@ impl Sessions {
 
     pub async fn find_by_token(&self, token: &str) -> Result<Option<SessionRow>> {
         let row = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM session WHERE token = $1"#
+            r"SELECT {SELECT_COLS} FROM session WHERE token = $1"
         )))
         .bind(token)
         .fetch_optional(&self.pool)

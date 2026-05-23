@@ -39,7 +39,7 @@ pub struct Verifications {
 }
 
 impl Verifications {
-    pub fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
@@ -60,7 +60,7 @@ impl Verifications {
     /// identifier alone — the caller must already know the token.
     pub async fn find_by_value(&self, value: &str) -> Result<Option<VerificationRow>> {
         let row = sqlx::query_as::<_, VerificationRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM verification WHERE value = $1"#
+            r"SELECT {SELECT_COLS} FROM verification WHERE value = $1"
         )))
         .bind(value)
         .fetch_optional(&self.pool)
