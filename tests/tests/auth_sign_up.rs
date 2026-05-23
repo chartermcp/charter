@@ -4,7 +4,7 @@
 //! this as a template for new tests.
 
 use nido_integration_tests::TestApp;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -49,4 +49,151 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
             .expect("user row exists");
     assert_eq!(row.0, email);
     assert!(!row.1, "email should not be verified on signup");
+}
+
+/// Table-driven validation: each case is rejected by the handler with a 400
+/// and `code: "BAD_REQUEST"`. Cases share a single `TestApp` because spinning
+/// up a Postgres container per case would be wasteful.
+#[tokio::test]
+async fn sign_up_email_rejects_invalid_input() {
+    struct Case {
+        name: &'static str,
+        body: Value,
+    }
+
+    let cases = [
+        Case {
+            name: "email missing @",
+            body: json!({ "name": "Alice", "email": "not-an-email", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "email is empty string",
+            body: json!({ "name": "Alice", "email": "", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "email is only whitespace",
+            body: json!({ "name": "Alice", "email": "   ", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "name is empty string",
+            body: json!({ "name": "", "email": "alice@example.test", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "name is only whitespace",
+            body: json!({ "name": "   ", "email": "alice@example.test", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "password shorter than 8 chars",
+            body: json!({ "name": "Alice", "email": "alice@example.test", "password": "short" }),
+        },
+        Case {
+            name: "password is empty string",
+            body: json!({ "name": "Alice", "email": "alice@example.test", "password": "" }),
+        },
+    ];
+
+    // Arrange
+    let app = TestApp::spawn().await;
+
+    for case in cases {
+        // Act
+        let response = app
+            .client
+            .post(app.url("/api/auth/sign-up/email"))
+            .json(&case.body)
+            .send()
+            .await
+            .expect("request completes");
+
+        // Assert
+        let status = response.status();
+        let body: Value = response.json().await.expect("json body");
+        assert_eq!(
+            status, 400,
+            "case {:?}: expected 400, got {} (body={body})",
+            case.name, status
+        );
+        assert_eq!(
+            body["code"].as_str(),
+            Some("BAD_REQUEST"),
+            "case {:?}: expected code BAD_REQUEST (body={body})",
+            case.name
+        );
+    }
+}
+
+#[tokio::test]
+async fn sign_up_email_rejects_missing_fields() {
+    // Arrange
+    let app = TestApp::spawn().await;
+
+    // Act — body is valid JSON but missing the required `password` field, so
+    // serde fails to deserialize before the handler runs.
+    let response = app
+        .client
+        .post(app.url("/api/auth/sign-up/email"))
+        .json(&json!({ "name": "Alice", "email": "alice@example.test" }))
+        .send()
+        .await
+        .expect("request completes");
+
+    // Assert — axum's Json extractor returns 422 for deserialization failures.
+    assert_eq!(response.status(), 422, "expected 422 Unprocessable Entity");
+}
+
+#[tokio::test]
+async fn sign_up_email_rejects_empty_body() {
+    // Arrange
+    let app = TestApp::spawn().await;
+
+    // Act
+    let response = app
+        .client
+        .post(app.url("/api/auth/sign-up/email"))
+        .header("content-type", "application/json")
+        .body("")
+        .send()
+        .await
+        .expect("request completes");
+
+    // Assert — empty body is not valid JSON.
+    let status = response.status();
+    assert!(
+        status.is_client_error(),
+        "expected 4xx for empty body, got {status}"
+    );
+}
+
+#[tokio::test]
+async fn sign_up_email_rejects_duplicate_email() {
+    // Arrange
+    let app = TestApp::spawn().await;
+    let email = format!("dup-{}@example.test", Uuid::new_v4());
+    let body = json!({
+        "name": "Alice Example",
+        "email": email,
+        "password": "correct-horse-battery-staple",
+    });
+    let first = app
+        .client
+        .post(app.url("/api/auth/sign-up/email"))
+        .json(&body)
+        .send()
+        .await
+        .expect("first request completes");
+    assert_eq!(first.status(), 200, "first signup should succeed");
+
+    // Act — same email a second time.
+    let response = app
+        .client
+        .post(app.url("/api/auth/sign-up/email"))
+        .json(&body)
+        .send()
+        .await
+        .expect("second request completes");
+
+    // Assert
+    assert_eq!(response.status(), 409, "expected 409 Conflict");
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["code"].as_str(), Some("EMAIL_TAKEN"));
 }
