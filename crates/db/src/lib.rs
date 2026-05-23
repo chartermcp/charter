@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use sqlx::error::ErrorKind;
 use sqlx::postgres::{PgDatabaseError, PgPoolOptions};
 
+pub mod auth;
 mod client;
 mod fields;
 mod manager;
