@@ -115,7 +115,7 @@ config::to_yaml(&cfg)       -> Result<String>
 
 // Schema
 config::ensure_schema(&pool).await?
-config::drop_schema(&pool).await?      // tests / nido config reset
+config::drop_schema(&pool).await?      // tests / snaapi config reset
 
 // Sync
 config::import(&pool, &cfg).await?
@@ -154,5 +154,5 @@ cargo test -p config
 ```
 
 Integration with a real Postgres is exercised at the application level
-(`nido` binary) rather than here, to keep `cargo test -p config` from
+(`snaapi` binary) rather than here, to keep `cargo test -p config` from
 needing a `DATABASE_URL`.

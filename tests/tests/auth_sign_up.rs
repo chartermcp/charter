@@ -15,8 +15,8 @@
     clippy::str_to_string
 )]
 
-use nido_integration_tests::TestApp;
 use serde_json::{Value, json};
+use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 const JSONAPI_CT: &str = "application/vnd.api+json";

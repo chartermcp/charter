@@ -1,6 +1,6 @@
 # otel
 
-Thin, fluent wrapper around the official [OpenTelemetry Rust SDK](https://github.com/open-telemetry/opentelemetry-rust) for the Nido workspace. One handle, three signals (metrics, traces, logs), and an axum middleware that auto-instruments every HTTP request.
+Thin, fluent wrapper around the official [OpenTelemetry Rust SDK](https://github.com/open-telemetry/opentelemetry-rust) for the snaapi workspace. One handle, three signals (metrics, traces, logs), and an axum middleware that auto-instruments every HTTP request.
 
 ## Why this crate
 
@@ -22,7 +22,7 @@ use std::env;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let otel = otel::Otel::builder()
-        .service_name("nido")
+        .service_name("snaapi")
         .service_version(env!("CARGO_PKG_VERSION"))
         .otlp_endpoint_from_env()        // OTEL_EXPORTER_OTLP_ENDPOINT
         .install_tracing_subscriber()    // bridges `tracing` → OTel
@@ -128,7 +128,7 @@ docker compose up -d
 
 **Jaeger v2's default OTLP config only accepts traces.** If you push metrics or logs to it the SDK logs `gRPC code: Unimplemented` for every batch. Either:
 
-- call `.disable_metrics().disable_logs()` on the builder (what `nido serve` does), or
+- call `.disable_metrics().disable_logs()` on the builder (what `snaapi serve` does), or
 - swap Jaeger for a full OTel Collector with pipelines for all three signals and route traces from the collector into Jaeger.
 
 ## Shutdown
@@ -153,5 +153,5 @@ For advanced cases (custom samplers, manual instrument creation, accessing the g
 use otel::sdk::opentelemetry::KeyValue;
 use otel::sdk::semconv::resource::SERVICE_NAMESPACE;
 
-let attr = KeyValue::new(SERVICE_NAMESPACE, "nido");
+let attr = KeyValue::new(SERVICE_NAMESPACE, "snaapi");
 ```

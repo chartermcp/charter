@@ -222,7 +222,7 @@ async fn fetch_userinfo(
         .header(header::ACCEPT, "application/json")
         // GitHub requires a `User-Agent`. Sending one always is harmless for
         // other providers.
-        .header(header::USER_AGENT, "nido-auth/0.1")
+        .header(header::USER_AGENT, "snaapi-auth/0.1")
         .send()
         .await
         .map_err(|err| {

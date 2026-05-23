@@ -111,7 +111,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
 }
 
 /// Drop every registry table (in dependency order). Used by tests and
-/// `nido config reset`. Cascades remove any FK-dependent rows.
+/// `snaapi config reset`. Cascades remove any FK-dependent rows.
 pub async fn drop_schema(pool: &PgPool) -> Result<()> {
     for sql in [
         "DROP TABLE IF EXISTS sn_permissions CASCADE",

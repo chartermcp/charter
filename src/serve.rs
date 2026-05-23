@@ -13,7 +13,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     // the metrics and logs exporters to avoid noisy `Unimplemented` errors.
     // Swap Jaeger for a full OTel Collector pipeline to re-enable them.
     let otel = otel::Otel::builder()
-        .service_name("nido")
+        .service_name("snaapi")
         .service_version(env!("CARGO_PKG_VERSION"))
         .otlp_endpoint_from_env()
         .disable_metrics()

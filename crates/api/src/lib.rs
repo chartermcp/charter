@@ -24,7 +24,7 @@ pub struct AppState {
 
 /// Base router with routes that don't need application state.
 ///
-/// Used by both `nido serve` (after `router_with_auth` is applied) and the
+/// Used by both `snaapi serve` (after `router_with_auth` is applied) and the
 /// Cloudflare Worker target. Every 404 / 405 produced under this router is
 /// rendered as a JSON:API `ErrorDocument` so API clients never get
 /// `text/plain`.
@@ -35,7 +35,7 @@ pub fn router() -> Router {
         .method_not_allowed_fallback(method_not_allowed)
 }
 
-/// `nido serve` builder. Composes the base router with the auth subrouter
+/// `snaapi serve` builder. Composes the base router with the auth subrouter
 /// mounted at `/api/auth` so existing Snaapi clients can hit the same path
 /// they did against the Deno binary.
 pub fn router_with_auth(auth_state: auth::AuthState) -> Router {

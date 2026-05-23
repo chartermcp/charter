@@ -3,7 +3,7 @@
 //! generic 500s.
 //!
 //! Path: if the cached `SetupState` says ready, pass through. Otherwise
-//! re-probe with `db::Manager::table_exists("sn_resources")` — `nido import`
+//! re-probe with `db::Manager::table_exists("sn_resources")` — `snaapi import`
 //! may have run while the server was up, in which case we flip the flag and
 //! pass through. If the probe still says no, return `ApiError::SetupRequired`.
 

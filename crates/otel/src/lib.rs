@@ -1,4 +1,4 @@
-//! Fluent OpenTelemetry wrapper for Nido.
+//! Fluent OpenTelemetry wrapper for snaapi.
 //!
 //! Build a handle once at startup and pass it (or clones — it's an `Arc`
 //! underneath) anywhere you want to emit metrics, spans, or apply HTTP
@@ -7,7 +7,7 @@
 //! ```no_run
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let otel = otel::Otel::builder()
-//!     .service_name("nido")
+//!     .service_name("snaapi")
 //!     .service_version(env!("CARGO_PKG_VERSION"))
 //!     .otlp_endpoint_from_env()
 //!     .install_tracing_subscriber()

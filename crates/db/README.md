@@ -1,6 +1,6 @@
 # db
 
-Postgres helpers for nido. Provides a connection pool factory, a `Manager`
+Postgres helpers for snaapi. Provides a connection pool factory, a `Manager`
 for schema operations (DDL), and a `Client` for row operations (DML) against
 tables that share a standard shape.
 

@@ -1,6 +1,6 @@
 //! Tracks whether the registry schema is initialized.
 //!
-//! Seeded at server startup by `nido serve` (which runs `ensure_schema()`
+//! Seeded at server startup by `snaapi serve` (which runs `ensure_schema()`
 //! itself) and consulted by the `require_setup` middleware before any
 //! metadata handler runs. The state is monotonic: it can only transition
 //! from not-ready to ready, so a plain relaxed `AtomicBool` is sufficient.

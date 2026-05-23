@@ -5,7 +5,7 @@ use std::process::Command;
 
 pub(crate) fn run() -> io::Result<()> {
     let cwd = std::env::current_dir()?;
-    println!("Initializing a new Nido project in {}", cwd.display());
+    println!("Initializing a new snaapi project in {}", cwd.display());
 
     let name = prompt("API name: ")?;
     let name = name.trim();
@@ -35,7 +35,7 @@ pub(crate) fn run() -> io::Result<()> {
     println!();
     println!("Next steps:");
     println!("  cd {name}");
-    println!("  nido serve --start");
+    println!("  snaapi serve --start");
     Ok(())
 }
 
@@ -85,7 +85,7 @@ fn check_docker() {
     if command_exists("docker") {
         println!("docker found");
     } else {
-        println!("docker not found on PATH — install Docker to run `nido serve --start`");
+        println!("docker not found on PATH — install Docker to run `snaapi serve --start`");
     }
 }
 

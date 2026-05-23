@@ -26,7 +26,7 @@ default-members = [
 resolver = "3"
 
 [package]
-name = "nido"
+name = "snaapi"
 version = "0.8.0"
 edition = "2024"
 

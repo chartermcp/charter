@@ -1928,53 +1928,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nido"
-version = "0.8.0"
-dependencies = [
- "api",
- "auth",
- "axum",
- "chrono",
- "clap",
- "config",
- "db",
- "metadata",
- "otel",
- "tokio",
-]
-
-[[package]]
-name = "nido-integration-tests"
-version = "0.1.0"
-dependencies = [
- "api",
- "auth",
- "axum",
- "db",
- "reqwest",
- "serde_json",
- "sqlx",
- "testcontainers",
- "testcontainers-modules",
- "tokio",
- "url",
- "uuid",
- "wiremock",
-]
-
-[[package]]
-name = "nido-worker"
-version = "0.1.0"
-dependencies = [
- "api",
- "axum",
- "console_error_panic_hook",
- "tower-service",
- "worker",
- "worker-macros",
-]
-
-[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3039,6 +2992,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "snaapi"
+version = "0.8.0"
+dependencies = [
+ "api",
+ "auth",
+ "axum",
+ "chrono",
+ "clap",
+ "config",
+ "db",
+ "metadata",
+ "otel",
+ "tokio",
+]
+
+[[package]]
+name = "snaapi-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "auth",
+ "axum",
+ "db",
+ "reqwest",
+ "serde_json",
+ "sqlx",
+ "testcontainers",
+ "testcontainers-modules",
+ "tokio",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "snaapi-worker"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "axum",
+ "console_error_panic_hook",
+ "tower-service",
+ "worker",
+ "worker-macros",
 ]
 
 [[package]]

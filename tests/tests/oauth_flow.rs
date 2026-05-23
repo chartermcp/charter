@@ -37,8 +37,8 @@
 )]
 
 use auth::{AuthConfig, OAuthProviders, ProviderConfig};
-use nido_integration_tests::TestApp;
 use serde_json::{Value, json};
+use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};

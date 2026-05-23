@@ -44,7 +44,7 @@ pub struct AppState {
 ///
 /// Every route is guarded by the `require_setup` middleware, which short-
 /// circuits with a 503 `setup_required` error until the registry schema
-/// has been created (normally by `nido serve` calling `ensure_schema()` at
+/// has been created (normally by `snaapi serve` calling `ensure_schema()` at
 /// startup).
 ///
 /// Routes:

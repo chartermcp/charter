@@ -4,9 +4,9 @@ services:
       context: .
       dockerfile: Dockerfile
     volumes:
-      - ..:/workspaces/nido:cached
+      - ..:/workspaces/snaapi:cached
       - cargo-cache:/usr/local/cargo/registry
-      - target-cache:/workspaces/nido/target
+      - target-cache:/workspaces/snaapi/target
     command: sleep infinity
     depends_on:
       postgres:

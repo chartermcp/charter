@@ -1,4 +1,4 @@
-// The nido binary is a CLI: subcommands print directly to stdout/stderr (not
+// The snaapi binary is a CLI: subcommands print directly to stdout/stderr (not
 // tracing) because the output is for the user at the terminal, not log
 // aggregators.
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::disallowed_macros)]
@@ -25,7 +25,7 @@ use clap::{Parser, Subcommand};
 pub type CliError = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Parser)]
-#[command(name = "nido", version, about = "Nido CLI")]
+#[command(name = "snaapi", version, about = "snaapi CLI")]
 struct Cli {
     /// Load env vars from this file (skips the .env consent prompt)
     #[arg(long, value_name = "PATH", global = true)]
@@ -41,7 +41,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Initialize a new Nido project in the current directory
+    /// Initialize a new snaapi project in the current directory
     Init,
     /// Import a YAML config and create the matching tables
     Import {

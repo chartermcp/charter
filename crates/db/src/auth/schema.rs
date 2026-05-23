@@ -1,7 +1,7 @@
 //! Schema setup for Better-Auth-compatible tables.
 //!
 //! Tables and columns match Better Auth's defaults column-for-column so that an
-//! existing Better-Auth-bootstrapped Postgres can be picked up by nido without
+//! existing Better-Auth-bootstrapped Postgres can be picked up by snaapi without
 //! data migration. Better Auth (with its pg/Kysely adapter) emits camelCase
 //! table and column identifiers; we preserve that by quoting them everywhere.
 //!

@@ -185,7 +185,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             if undefined_table_code(&other) {
                 tracing::error!(
                     error = %other,
-                    "undefined_table; schema may have been dropped — restart `nido serve` to re-run ensure_schema"
+                    "undefined_table; schema may have been dropped — restart `snaapi serve` to re-run ensure_schema"
                 );
             } else {
                 tracing::error!(error = %other, "unhandled database error");

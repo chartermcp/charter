@@ -1,8 +1,8 @@
 {
-  "name": "nido",
+  "name": "snaapi",
   "dockerComposeFile": "compose.yaml",
   "service": "dev",
-  "workspaceFolder": "/workspaces/nido",
+  "workspaceFolder": "/workspaces/snaapi",
   "remoteUser": "vscode",
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {

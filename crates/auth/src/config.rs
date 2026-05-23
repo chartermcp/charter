@@ -64,7 +64,7 @@ impl AuthConfig {
                 } else {
                     // Dev-only deterministic key. Long enough for SignedCookieJar
                     // (which requires >= 64 bytes after the cookie crate's hash).
-                    b"nido-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa"
+                    b"snaapi-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa"
                         .to_vec()
                 }
             });

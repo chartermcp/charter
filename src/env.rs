@@ -32,7 +32,7 @@ pub(crate) fn ensure(
 }
 
 fn prompt_consent(path: &Path) -> io::Result<bool> {
-    println!("⚠ nido detected {} in this directory.", path.display());
+    println!("⚠ snaapi detected {} in this directory.", path.display());
     println!("  Read it and load its variables into the environment for this run?");
     print!("  Allow? [y/N] ");
     io::stdout().flush()?;

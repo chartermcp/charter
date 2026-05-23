@@ -21,7 +21,7 @@ let app = axum::Router::new()
     .nest("/v1/metadata", metadata::router(pool));
 ```
 
-In this repository it is mounted automatically by `nido serve` at
+In this repository it is mounted automatically by `snaapi serve` at
 `/v1/metadata`.
 
 ## Endpoints
