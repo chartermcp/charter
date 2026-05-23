@@ -48,9 +48,11 @@ pub async fn run(addr: &str, start: bool) -> io::Result<()> {
         println!("auth schema initialized on {db_host}");
     }
 
+    let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
+
     let app = otel.instrument(
         Router::new()
-            .merge(api::router())
+            .merge(api::router_with_auth(auth_state))
             .nest("/v1/metadata", metadata::router(pool, setup)),
     );
 

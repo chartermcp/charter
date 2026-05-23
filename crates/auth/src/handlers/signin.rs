@@ -1,0 +1,98 @@
+//! POST /api/auth/sign-in/email
+//!
+//! Body: `{ email, password, rememberMe?, callbackURL? }`
+//! Response 200: `{ token, user, session }` with `Set-Cookie`.
+//! 401 INVALID_CREDENTIALS for unknown email OR bad password (no enumeration).
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum_extra::extract::cookie::SignedCookieJar;
+use chrono::Utc;
+use db::auth::CreateSession;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::cookies;
+use crate::error::{AuthError, AuthResult};
+use crate::password;
+use crate::state::AuthState;
+use crate::tokens;
+
+#[derive(Debug, Deserialize)]
+pub struct SignInRequest {
+    pub email: String,
+    pub password: String,
+    /// When `Some(false)` we issue a transient (24h) session cookie instead of
+    /// the configured `session_ttl`; defaults to remembered. Matches Better
+    /// Auth's behavior where `rememberMe: false` produces a session cookie
+    /// (`Max-Age` unset) — we approximate by shortening the row + cookie TTL.
+    #[serde(default, rename = "rememberMe")]
+    pub remember_me: Option<bool>,
+    #[serde(default, rename = "callbackURL")]
+    pub callback_url: Option<String>,
+}
+
+pub async fn handler(
+    State(state): State<AuthState>,
+    jar: SignedCookieJar,
+    Json(body): Json<SignInRequest>,
+) -> AuthResult<impl IntoResponse> {
+    if !state.config.email_password_enabled {
+        return Err(AuthError::Forbidden);
+    }
+
+    let email = body.email.trim().to_lowercase();
+    let user = state.users().find_by_email(&email).await?;
+
+    let Some(user) = user else {
+        return Err(AuthError::InvalidCredentials);
+    };
+
+    if state.config.require_email_verification && !user.email_verified {
+        return Err(AuthError::InvalidCredentials);
+    }
+
+    let credential = state.accounts().find_credential(user.id).await?;
+    let Some(credential) = credential else {
+        return Err(AuthError::InvalidCredentials);
+    };
+    let Some(stored_hash) = credential.password.as_deref() else {
+        return Err(AuthError::InvalidCredentials);
+    };
+
+    if !password::verify(&body.password, stored_hash)? {
+        return Err(AuthError::InvalidCredentials);
+    }
+
+    let token = tokens::random_session_token();
+    let ttl = if matches!(body.remember_me, Some(false)) {
+        chrono::Duration::hours(24)
+    } else {
+        chrono::Duration::from_std(state.config.session_ttl).unwrap()
+    };
+    let expires_at = Utc::now() + ttl;
+
+    let session = state
+        .sessions()
+        .create(CreateSession {
+            user_id: user.id,
+            token: token.clone(),
+            expires_at,
+            ip_address: None,
+            user_agent: None,
+        })
+        .await?;
+
+    let jar = cookies::set_session(jar, token.clone(), expires_at, state.config.cookie_secure);
+
+    let body = Json(json!({
+        "token": token,
+        "user": user,
+        "session": session,
+        "redirect": false,
+        "url": body.callback_url,
+    }));
+    Ok((StatusCode::OK, jar, body))
+}

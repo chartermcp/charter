@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/api",
+    "crates/auth",
     "crates/config",
     "crates/db",
     "crates/excel",
@@ -13,6 +14,7 @@ members = [
 default-members = [
     ".",
     "crates/api",
+    "crates/auth",
     "crates/config",
     "crates/db",
     "crates/excel",
@@ -29,6 +31,7 @@ edition = "2024"
 
 [dependencies]
 api = { path = "crates/api" }
+auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }

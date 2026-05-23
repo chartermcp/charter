@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false }
+auth = { path = "../auth" }
 db = { path = "../db" }

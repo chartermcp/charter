@@ -1,0 +1,110 @@
+//! POST /api/auth/sign-up/email
+//!
+//! Body: `{ name, email, password, callbackURL? }`
+//! Response 200: `{ token, user: { ... } }` with `Set-Cookie` for the signed
+//! session cookie. Wire shape matches Better Auth's `email-and-password` plugin.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum_extra::extract::cookie::SignedCookieJar;
+use chrono::Utc;
+use db::auth::{CreateAccount, CreateSession, CreateUser};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::cookies;
+use crate::error::{AuthError, AuthResult};
+use crate::password;
+use crate::state::AuthState;
+use crate::tokens;
+
+#[derive(Debug, Deserialize)]
+pub struct SignUpRequest {
+    pub name: String,
+    pub email: String,
+    pub password: String,
+    // Accepted for wire-format parity with Better Auth; echoed back in the
+    // response as `url` so the client can drive a post-signup redirect.
+    #[serde(default, rename = "callbackURL")]
+    pub callback_url: Option<String>,
+}
+
+pub async fn handler(
+    State(state): State<AuthState>,
+    jar: SignedCookieJar,
+    Json(body): Json<SignUpRequest>,
+) -> AuthResult<impl IntoResponse> {
+    if !state.config.email_password_enabled {
+        return Err(AuthError::Forbidden);
+    }
+
+    let email = body.email.trim().to_lowercase();
+    if email.is_empty() || !email.contains('@') {
+        return Err(AuthError::BadRequest("email"));
+    }
+    if body.name.trim().is_empty() {
+        return Err(AuthError::BadRequest("name"));
+    }
+    if body.password.len() < 8 {
+        return Err(AuthError::BadRequest("password"));
+    }
+
+    let users = state.users();
+    if users.find_by_email(&email).await?.is_some() {
+        return Err(AuthError::EmailTaken);
+    }
+
+    let user = users
+        .create(CreateUser {
+            name: body.name.trim().to_string(),
+            email: email.clone(),
+            email_verified: Some(false),
+            image: None,
+            role: Some(state.config.default_role.clone()),
+        })
+        .await?;
+
+    let hashed = password::hash(&body.password)?;
+
+    state
+        .accounts()
+        .create(CreateAccount {
+            user_id: user.id,
+            account_id: user.id.to_string(),
+            provider_id: "credential".to_string(),
+            password: Some(hashed),
+            access_token: None,
+            refresh_token: None,
+            id_token: None,
+            access_token_expires_at: None,
+            refresh_token_expires_at: None,
+            scope: None,
+        })
+        .await?;
+
+    let token = tokens::random_session_token();
+    let expires_at = Utc::now() + chrono::Duration::from_std(state.config.session_ttl).unwrap();
+
+    let session = state
+        .sessions()
+        .create(CreateSession {
+            user_id: user.id,
+            token: token.clone(),
+            expires_at,
+            ip_address: None,
+            user_agent: None,
+        })
+        .await?;
+
+    let jar = cookies::set_session(jar, token.clone(), expires_at, state.config.cookie_secure);
+
+    let body = Json(json!({
+        "token": token,
+        "user": user,
+        "session": session,
+        "url": body.callback_url,
+    }));
+    Ok((StatusCode::OK, jar, body))
+}

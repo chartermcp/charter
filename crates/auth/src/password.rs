@@ -1,0 +1,55 @@
+//! Argon2id password hashing. Uses OWASP-recommended params (m=19456 KiB,
+//! t=2, p=1). Hash output is the standard PHC string, stored verbatim in
+//! `account.password`.
+
+use argon2::password_hash::SaltString;
+use argon2::password_hash::rand_core::OsRng;
+use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
+
+use crate::error::{AuthError, AuthResult};
+
+const MEMORY_KIB: u32 = 19_456;
+const TIME_COST: u32 = 2;
+const PARALLELISM: u32 = 1;
+
+fn hasher() -> Argon2<'static> {
+    let params = Params::new(MEMORY_KIB, TIME_COST, PARALLELISM, None)
+        .expect("argon2 params are constant and valid");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+
+/// Hash a plaintext password. Returns the standard `$argon2id$...` PHC string.
+pub fn hash(password: &str) -> AuthResult<String> {
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = hasher()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|_| AuthError::Password)?;
+    Ok(hash.to_string())
+}
+
+/// Constant-time verify against a PHC string previously produced by `hash`.
+pub fn verify(password: &str, phc: &str) -> AuthResult<bool> {
+    let parsed = PasswordHash::new(phc).map_err(|_| AuthError::Password)?;
+    Ok(hasher()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips() {
+        let h = hash("correct horse battery staple").unwrap();
+        assert!(verify("correct horse battery staple", &h).unwrap());
+        assert!(!verify("wrong", &h).unwrap());
+    }
+
+    #[test]
+    fn different_salts_per_hash() {
+        let a = hash("same").unwrap();
+        let b = hash("same").unwrap();
+        assert_ne!(a, b, "two hashes of the same password should differ (random salts)");
+    }
+}

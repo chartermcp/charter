@@ -1,0 +1,91 @@
+//! POST /api/auth/change-password
+//!
+//! Body: `{ currentPassword, newPassword, revokeOtherSessions? }`
+//! Verifies the cookie session, validates the current password, swaps the
+//! credential hash, and (optionally) deletes all other sessions for the user.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum_extra::extract::cookie::SignedCookieJar;
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::cookies;
+use crate::error::{AuthError, AuthResult};
+use crate::password;
+use crate::state::AuthState;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+    #[serde(default)]
+    pub revoke_other_sessions: Option<bool>,
+}
+
+pub async fn handler(
+    State(state): State<AuthState>,
+    jar: SignedCookieJar,
+    Json(body): Json<ChangePasswordRequest>,
+) -> AuthResult<impl IntoResponse> {
+    if body.new_password.len() < 8 {
+        return Err(AuthError::BadRequest("newPassword"));
+    }
+
+    let token = cookies::read_session(&jar).ok_or(AuthError::Unauthenticated)?;
+
+    let session = state
+        .sessions()
+        .find_by_token(&token)
+        .await?
+        .ok_or(AuthError::SessionExpired)?;
+
+    if session.expires_at <= Utc::now() {
+        let _ = state.sessions().delete(session.id).await;
+        return Err(AuthError::SessionExpired);
+    }
+
+    let credential = state
+        .accounts()
+        .find_credential(session.user_id)
+        .await?
+        .ok_or(AuthError::InvalidCredentials)?;
+    let stored_hash = credential.password.as_deref().ok_or(AuthError::InvalidCredentials)?;
+
+    if !password::verify(&body.current_password, stored_hash)? {
+        return Err(AuthError::InvalidCredentials);
+    }
+
+    let new_hash = password::hash(&body.new_password)?;
+    state
+        .accounts()
+        .update_password(session.user_id, &new_hash)
+        .await?;
+
+    if body.revoke_other_sessions.unwrap_or(false) {
+        let other_sessions = state.sessions().list_for_user(session.user_id).await?;
+        for s in other_sessions {
+            if s.id != session.id {
+                let _ = state.sessions().delete(s.id).await;
+            }
+        }
+    }
+
+    let user = state
+        .users()
+        .get(session.user_id)
+        .await?
+        .ok_or(AuthError::Unauthenticated)?;
+
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "user": user,
+            "token": session.token,
+        })),
+    ))
+}
