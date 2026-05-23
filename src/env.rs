@@ -63,6 +63,7 @@ fn apply(path: &Path) -> Result<(), CliError> {
         if std::env::var_os(key).is_none() {
             // SAFETY: env mutation happens once per command, before any
             // concurrent task reads from the environment.
+            #[allow(unsafe_code)]
             unsafe { std::env::set_var(key, value) };
             loaded += 1;
         }

@@ -9,3 +9,6 @@ auth = { path = "../auth" }
 db = { path = "../db" }
 serde_json = "1"
 validation = { path = "../validation" }
+
+[lints]
+workspace = true

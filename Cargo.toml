@@ -30,6 +30,70 @@ name = "nido"
 version = "0.1.0"
 edition = "2024"
 
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_qualifications = "warn"
+variant_size_differences = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+let_underscore_drop = "warn"
+single_use_lifetimes = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+rust_2024_compatibility = { level = "warn", priority = -1 }
+future_incompatible = { level = "warn", priority = -1 }
+nonstandard_style = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all      = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery  = { level = "warn", priority = -1 }
+cargo    = { level = "warn", priority = -1 }
+
+unwrap_used                     = "warn"
+expect_used                     = "warn"
+panic                           = "warn"
+unimplemented                   = "warn"
+todo                            = "warn"
+dbg_macro                       = "warn"
+print_stdout                    = "warn"
+print_stderr                    = "warn"
+exit                            = "warn"
+mem_forget                      = "warn"
+unwrap_in_result                = "warn"
+clone_on_ref_ptr                = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+str_to_string                   = "warn"
+string_to_string                = "warn"
+string_slice                    = "warn"
+try_err                         = "warn"
+verbose_file_reads              = "warn"
+filetype_is_file                = "warn"
+create_dir                      = "warn"
+empty_drop                      = "warn"
+empty_structs_with_brackets     = "warn"
+float_cmp_const                 = "warn"
+if_then_some_else_none          = "warn"
+large_include_file              = "warn"
+lossy_float_literal             = "warn"
+multiple_inherent_impl          = "warn"
+rc_mutex                        = "warn"
+same_name_method                = "warn"
+self_named_module_files         = "warn"
+wildcard_enum_match_arm         = "warn"
+
+module_name_repetitions = "allow"
+missing_errors_doc      = "allow"
+missing_panics_doc      = "allow"
+must_use_candidate      = "allow"
+multiple_crate_versions = "allow"
+cargo_common_metadata   = "allow"
+
 [dependencies]
 api = { path = "crates/api" }
 auth = { path = "crates/auth" }

@@ -10,6 +10,9 @@ thiserror = "2"
 [dev-dependencies]
 rust_xlsxwriter = "0.95"
 
+[lints]
+workspace = true
+
 [[example]]
 name = "gen_fixture"
 path = "examples/gen_fixture.rs"
