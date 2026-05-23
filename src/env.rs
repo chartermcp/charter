@@ -43,8 +43,8 @@ fn prompt_consent(path: &Path) -> io::Result<bool> {
 }
 
 fn apply(path: &Path) -> Result<(), CliError> {
-    let contents = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let contents =
+        fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
     let mut loaded = 0usize;
     for (i, raw) in contents.lines().enumerate() {
         let line = strip_comment(raw).trim();
@@ -75,11 +75,7 @@ fn strip_comment(line: &str) -> &str {
     // Only treat `#` as a comment if it is not inside a quoted value. Cheap
     // pass: if the first non-whitespace char is `#`, it's a full-line comment.
     let trimmed = line.trim_start();
-    if trimmed.starts_with('#') {
-        ""
-    } else {
-        line
-    }
+    if trimmed.starts_with('#') { "" } else { line }
 }
 
 fn unquote(value: &str) -> &str {

@@ -89,7 +89,7 @@ pub struct Config {
 ```
 
 The YAML format matches `/v1/_registry/export` and `/v1/_registry/import`:
-camelCase keys (`resourceName`, `enableSoftDelete`, `eventPattern`, …) and
+camelCase keys (`resourceName`, `readOnly`, `eventPattern`, …) and
 flat top-level arrays. Field types:
 
 ```text

@@ -33,7 +33,10 @@ pub enum Error {
     #[error("unknown action stored in db: {0}")]
     UnknownAction(String),
     #[error("{table} row points to missing resource id {resource_id}")]
-    DanglingForeignKey { table: &'static str, resource_id: Uuid },
+    DanglingForeignKey {
+        table: &'static str,
+        resource_id: Uuid,
+    },
     #[error(transparent)]
     Db(#[from] db::Error),
     #[error(transparent)]
@@ -70,7 +73,6 @@ resources:
   - name: posts
     description: "Blog posts"
     enabled: true
-    enableSoftDelete: true
   - name: users
     description: "User profiles"
     readOnly: true
@@ -135,7 +137,6 @@ webhooks:
 
         assert_eq!(cfg.resources.len(), 2);
         assert_eq!(cfg.resources[0].name, "posts");
-        assert!(cfg.resources[0].enable_soft_delete);
         assert!(cfg.resources[1].read_only);
 
         assert_eq!(cfg.fields.len(), 3);
@@ -162,7 +163,10 @@ webhooks:
 
         let wh = &cfg.webhooks[0];
         assert_eq!(wh.event_pattern, "posts.*");
-        assert_eq!(wh.headers.as_ref().unwrap().get("X-Source").unwrap(), "snaapi");
+        assert_eq!(
+            wh.headers.as_ref().unwrap().get("X-Source").unwrap(),
+            "snaapi"
+        );
         assert_eq!(wh.retry_config.as_ref().unwrap().max_attempts, 5);
     }
 
@@ -184,7 +188,6 @@ resources:
         let r = &cfg.resources[0];
         assert!(r.enabled, "enabled defaults to true");
         assert!(!r.read_only);
-        assert!(!r.enable_soft_delete);
         assert!(!r.allow_anonymous_access);
         assert!(r.description.is_none());
     }

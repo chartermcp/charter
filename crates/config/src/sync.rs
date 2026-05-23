@@ -57,7 +57,9 @@ pub async fn import(pool: &PgPool, cfg: &Config) -> Result<()> {
 
         for f in cfg.fields.iter().filter(|f| f.resource_name == r.name) {
             if needs_jsonb_key_index(f) {
-                manager.ensure_data_key_index(&r.name, &f.name, f.unique).await?;
+                manager
+                    .ensure_data_key_index(&r.name, &f.name, f.unique)
+                    .await?;
             }
         }
     }
@@ -75,13 +77,12 @@ async fn upsert_resource(
 ) -> Result<Uuid> {
     let id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO sn_resources
-             (name, description, enabled, read_only, enable_soft_delete, allow_anonymous_access, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, now())
+             (name, description, enabled, read_only, allow_anonymous_access, updated_at)
+           VALUES ($1, $2, $3, $4, $5, now())
            ON CONFLICT (name) DO UPDATE SET
              description            = EXCLUDED.description,
              enabled                = EXCLUDED.enabled,
              read_only              = EXCLUDED.read_only,
-             enable_soft_delete     = EXCLUDED.enable_soft_delete,
              allow_anonymous_access = EXCLUDED.allow_anonymous_access,
              updated_at             = now()
            RETURNING id"#,
@@ -90,7 +91,6 @@ async fn upsert_resource(
     .bind(&r.description)
     .bind(r.enabled)
     .bind(r.read_only)
-    .bind(r.enable_soft_delete)
     .bind(r.allow_anonymous_access)
     .fetch_one(&mut **tx)
     .await?;

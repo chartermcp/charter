@@ -23,7 +23,6 @@ impl AsResource for ResourceRow {
                 "description": self.description,
                 "enabled": self.enabled,
                 "read_only": self.read_only,
-                "enable_soft_delete": self.enable_soft_delete,
                 "allow_anonymous_access": self.allow_anonymous_access,
                 "created_at": self.created_at,
                 "updated_at": self.updated_at,
@@ -45,8 +44,10 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
     let row = Resources::new(state.pool.clone()).get(id).await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -59,11 +60,12 @@ pub async fn create(
             description: body.description,
             enabled: body.enabled,
             read_only: body.read_only,
-            enable_soft_delete: body.enable_soft_delete,
             allow_anonymous_access: body.allow_anonymous_access,
         })
         .await?;
-    Ok(Created(Document { data: row.as_resource() }))
+    Ok(Created(Document {
+        data: row.as_resource(),
+    }))
 }
 
 pub async fn update(
@@ -78,13 +80,14 @@ pub async fn update(
                 description: body.description,
                 enabled: body.enabled,
                 read_only: body.read_only,
-                enable_soft_delete: body.enable_soft_delete,
                 allow_anonymous_access: body.allow_anonymous_access,
             },
         )
         .await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

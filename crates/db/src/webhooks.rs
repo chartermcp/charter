@@ -41,8 +41,7 @@ pub struct UpdateWebhook {
     pub field_ids: Option<Option<Value>>,
 }
 
-const COLUMNS: &str =
-    "id, name, url, event_pattern, enabled, headers, retry_config, \
+const COLUMNS: &str = "id, name, url, event_pattern, enabled, headers, retry_config, \
      field_ids, created_at, updated_at";
 
 #[derive(Debug, Clone)]

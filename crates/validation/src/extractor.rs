@@ -26,7 +26,10 @@ where
 {
     type Rejection = Response;
 
-    async fn from_request(req: Request<axum::body::Body>, state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request(
+        req: Request<axum::body::Body>,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
         if !content_type_is_json(req.headers()) {
             return Err(ErrorDocument::single(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,

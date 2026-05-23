@@ -167,7 +167,9 @@ impl Manager {
         unique: bool,
     ) -> Result<String> {
         if path.is_empty() {
-            return Err(Error::InvalidJsonKey("path must have at least one segment".into()));
+            return Err(Error::InvalidJsonKey(
+                "path must have at least one segment".into(),
+            ));
         }
         let safe_table = safe_table_name(table);
 

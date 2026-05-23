@@ -32,7 +32,11 @@ impl AsResource for PermissionRow {
                 "created_at": self.created_at,
                 "updated_at": self.updated_at,
             }),
-            relationships: Some(one_relationship("resource", RESOURCE_TYPE, self.resource_id)),
+            relationships: Some(one_relationship(
+                "resource",
+                RESOURCE_TYPE,
+                self.resource_id,
+            )),
         }
     }
 }
@@ -48,7 +52,10 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, ApiError> {
     let rows = Permissions::new(state.pool.clone())
-        .list(PermissionsFilter { resource_id: q.resource_id, role: q.role })
+        .list(PermissionsFilter {
+            resource_id: q.resource_id,
+            role: q.role,
+        })
         .await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
@@ -60,8 +67,10 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
     let row = Permissions::new(state.pool.clone()).get(id).await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -82,7 +91,9 @@ pub async fn create(
             checks,
         })
         .await?;
-    Ok(Created(Document { data: row.as_resource() }))
+    Ok(Created(Document {
+        data: row.as_resource(),
+    }))
 }
 
 pub async fn update(
@@ -109,8 +120,10 @@ pub async fn update(
             },
         )
         .await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

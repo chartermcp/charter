@@ -22,7 +22,15 @@ const LONG_TEXT_MAX: usize = 4096;
 const URL_MAX: usize = 2048;
 
 const FIELD_TYPES: &[&str] = &[
-    "string", "number", "boolean", "datetime", "timestamp", "json", "uuid", "text", "enum",
+    "string",
+    "number",
+    "boolean",
+    "datetime",
+    "timestamp",
+    "json",
+    "uuid",
+    "text",
+    "enum",
     "relation",
 ];
 
@@ -36,7 +44,6 @@ pub struct CreateResource {
     pub description: Option<String>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
-    pub enable_soft_delete: Option<bool>,
     pub allow_anonymous_access: Option<bool>,
 }
 
@@ -58,7 +65,6 @@ pub struct UpdateResource {
     pub description: Option<Option<String>>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
-    pub enable_soft_delete: Option<bool>,
     pub allow_anonymous_access: Option<bool>,
 }
 
@@ -100,7 +106,9 @@ impl Validate for CreateField {
         v.check("name", &self.name.as_str(), |s| required_str(s))
             .check("name", &self.name.as_str(), |s| max_length(s, NAME_MAX))
             .check("name", &self.name.as_str(), |s| identifier(s))
-            .check("type", &self.field_type.as_str(), |s| one_of(s, FIELD_TYPES));
+            .check("type", &self.field_type.as_str(), |s| {
+                one_of(s, FIELD_TYPES)
+            });
 
         if self.field_type == "enum" {
             match &self.enum_values {
@@ -154,13 +162,17 @@ impl Validate for CreateField {
         }
 
         if let Some(d) = &self.display_name {
-            v.check("display_name", &d.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
+            v.check("display_name", &d.as_str(), |s| {
+                max_length(s, SHORT_TEXT_MAX)
+            });
         }
         if let Some(d) = &self.description {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
         if let Some(ct) = &self.content_type {
-            v.check("content_type", &ct.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
+            v.check("content_type", &ct.as_str(), |s| {
+                max_length(s, SHORT_TEXT_MAX)
+            });
         }
         v.finish()
     }
@@ -310,7 +322,9 @@ impl Validate for UpdateWebhook {
         }
         if let Some(p) = &self.event_pattern {
             v.check("event_pattern", &p.as_str(), |s| required_str(s))
-                .check("event_pattern", &p.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
+                .check("event_pattern", &p.as_str(), |s| {
+                    max_length(s, SHORT_TEXT_MAX)
+                });
         }
         if let Some(Some(rc)) = &self.retry_config {
             validate_retry_config(&mut v, rc);
@@ -321,10 +335,18 @@ impl Validate for UpdateWebhook {
 
 fn validate_retry_config(v: &mut Validator, rc: &RetryConfigInput) {
     if rc.max_attempts == 0 {
-        v.push("retry_config.max_attempts", "out_of_range", "must be at least 1");
+        v.push(
+            "retry_config.max_attempts",
+            "out_of_range",
+            "must be at least 1",
+        );
     }
     if rc.max_attempts > 50 {
-        v.push("retry_config.max_attempts", "out_of_range", "must be at most 50");
+        v.push(
+            "retry_config.max_attempts",
+            "out_of_range",
+            "must be at most 50",
+        );
     }
     if !(rc.backoff_multiplier >= 1.0 && rc.backoff_multiplier <= 10.0) {
         v.push(

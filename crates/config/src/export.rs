@@ -14,26 +14,22 @@ use crate::{Error, Result};
 /// Read the registry tables and reconstruct a `Config`. The result is
 /// deterministic (sorted by name / role / action) so YAML diffs stay stable.
 pub async fn export(pool: &PgPool) -> Result<Config> {
-    let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool, bool)> =
-        sqlx::query_as(
-            r#"SELECT id, name, description, enabled, read_only, enable_soft_delete, allow_anonymous_access
+    let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = sqlx::query_as(
+        r#"SELECT id, name, description, enabled, read_only, allow_anonymous_access
                FROM sn_resources ORDER BY name"#,
-        )
-        .fetch_all(pool)
-        .await?;
+    )
+    .fetch_all(pool)
+    .await?;
 
     let mut resources = Vec::with_capacity(resource_rows.len());
     let mut id_to_name: HashMap<Uuid, String> = HashMap::with_capacity(resource_rows.len());
-    for (id, name, description, enabled, read_only, enable_soft_delete, allow_anonymous_access) in
-        resource_rows
-    {
+    for (id, name, description, enabled, read_only, allow_anonymous_access) in resource_rows {
         id_to_name.insert(id, name.clone());
         resources.push(Resource {
             name,
             description,
             enabled,
             read_only,
-            enable_soft_delete,
             allow_anonymous_access,
         });
     }
@@ -119,8 +115,14 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         let action = Action::from_str(&row.action)
             .ok_or_else(|| Error::UnknownAction(row.action.clone()))?;
         let fields_list: Vec<String> = serde_json::from_value(row.fields)?;
-        let filters: Vec<Value> = row.filters.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        let checks: Vec<Value> = row.checks.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let filters: Vec<Value> = row
+            .filters
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let checks: Vec<Value> = row
+            .checks
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
 
         permissions.push(Permission {
             resource_name,
@@ -168,7 +170,12 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         });
     }
 
-    Ok(Config { resources, fields, permissions, webhooks })
+    Ok(Config {
+        resources,
+        fields,
+        permissions,
+        webhooks,
+    })
 }
 
 /// Convenience: export and serialize directly to a YAML string.

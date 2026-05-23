@@ -1,9 +1,10 @@
 //! REST endpoints for managing the registry tables (`sn_resources`,
 //! `sn_fields`, `sn_permissions`, `sn_webhooks`).
 //!
-//! Mount with [`router`], passing a `PgPool` for storage.
+//! Mount with [`router`], passing a `PgPool` and a [`SetupState`] seed.
 
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use db::Pool;
 
@@ -11,18 +12,27 @@ mod error;
 mod fields;
 mod inputs;
 mod jsonapi;
+mod middleware;
 mod permissions;
 mod resources;
+mod setup;
 mod webhooks;
 
 pub use error::ApiError;
+pub use setup::SetupState;
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: Pool,
+    pub setup: SetupState,
 }
 
 /// Build a router exposing CRUD over the four registry resources.
+///
+/// Every route is guarded by the `require_setup` middleware, which short-
+/// circuits with a 503 `setup_required` error until the registry schema
+/// has been created (normally by `nido serve` calling `ensure_schema()` at
+/// startup).
 ///
 /// Routes:
 ///   - `/resources`       — POST, GET (list)
@@ -33,12 +43,10 @@ pub struct AppState {
 ///   - `/permissions/:id` — GET, PATCH, DELETE
 ///   - `/webhooks`        — POST, GET (list)
 ///   - `/webhooks/:id`    — GET, PATCH, DELETE
-pub fn router(pool: Pool) -> Router {
+pub fn router(pool: Pool, setup: SetupState) -> Router {
+    let state = AppState { pool, setup };
     Router::new()
-        .route(
-            "/resources",
-            get(resources::list).post(resources::create),
-        )
+        .route("/resources", get(resources::list).post(resources::create))
         .route(
             "/resources/{id}",
             get(resources::get)
@@ -48,7 +56,9 @@ pub fn router(pool: Pool) -> Router {
         .route("/fields", get(fields::list).post(fields::create))
         .route(
             "/fields/{id}",
-            get(fields::get).patch(fields::update).delete(fields::delete),
+            get(fields::get)
+                .patch(fields::update)
+                .delete(fields::delete),
         )
         .route(
             "/permissions",
@@ -67,5 +77,6 @@ pub fn router(pool: Pool) -> Router {
                 .patch(webhooks::update)
                 .delete(webhooks::delete),
         )
-        .with_state(AppState { pool })
+        .layer(from_fn_with_state(state.clone(), middleware::require_setup))
+        .with_state(state)
 }

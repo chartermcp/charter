@@ -130,11 +130,7 @@ impl Permissions {
         Ok(row)
     }
 
-    pub async fn update(
-        &self,
-        id: Uuid,
-        input: UpdatePermission,
-    ) -> Result<Option<PermissionRow>> {
+    pub async fn update(&self, id: Uuid, input: UpdatePermission) -> Result<Option<PermissionRow>> {
         let filters_set = input.filters.is_some();
         let filters_value = input.filters.unwrap_or(None);
         let checks_set = input.checks.is_some();

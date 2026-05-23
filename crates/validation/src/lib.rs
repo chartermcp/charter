@@ -59,7 +59,12 @@ impl Validator {
 
     /// Push a pre-built error onto the list. Use this when a check spans
     /// multiple fields or requires custom branching.
-    pub fn push(&mut self, field: impl Into<String>, code: &'static str, message: impl Into<String>) {
+    pub fn push(
+        &mut self,
+        field: impl Into<String>,
+        code: &'static str,
+        message: impl Into<String>,
+    ) {
         self.errors.push(FieldError {
             field: field.into(),
             code,
@@ -75,7 +80,9 @@ impl Validator {
         if self.errors.is_empty() {
             Ok(())
         } else {
-            Err(ValidationErrors { errors: self.errors })
+            Err(ValidationErrors {
+                errors: self.errors,
+            })
         }
     }
 }

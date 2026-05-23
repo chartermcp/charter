@@ -23,7 +23,6 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
             description            text,
             enabled                boolean NOT NULL DEFAULT true,
             read_only              boolean NOT NULL DEFAULT false,
-            enable_soft_delete     boolean NOT NULL DEFAULT false,
             allow_anonymous_access boolean NOT NULL DEFAULT false,
             created_at             timestamptz NOT NULL DEFAULT now(),
             updated_at             timestamptz NOT NULL DEFAULT now()
@@ -31,6 +30,10 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     )
     .execute(&mut *tx)
     .await?;
+
+    sqlx::query("ALTER TABLE sn_resources DROP COLUMN IF EXISTS enable_soft_delete")
+        .execute(&mut *tx)
+        .await?;
 
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS sn_fields (

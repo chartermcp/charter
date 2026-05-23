@@ -13,10 +13,7 @@ pub fn required_str(value: &str) -> Result<(), (&'static str, String)> {
 
 pub fn min_length(value: &str, min: usize) -> Result<(), (&'static str, String)> {
     if value.chars().count() < min {
-        Err((
-            "min_length",
-            format!("must be at least {min} characters"),
-        ))
+        Err(("min_length", format!("must be at least {min} characters")))
     } else {
         Ok(())
     }
@@ -24,10 +21,7 @@ pub fn min_length(value: &str, min: usize) -> Result<(), (&'static str, String)>
 
 pub fn max_length(value: &str, max: usize) -> Result<(), (&'static str, String)> {
     if value.chars().count() > max {
-        Err((
-            "max_length",
-            format!("must be at most {max} characters"),
-        ))
+        Err(("max_length", format!("must be at most {max} characters")))
     } else {
         Ok(())
     }
@@ -50,7 +44,9 @@ pub fn identifier(value: &str) -> Result<(), (&'static str, String)> {
         if !(ch.is_ascii_alphanumeric() || ch == '_') {
             return Err((
                 "invalid_identifier",
-                format!("contains invalid character `{ch}`; only letters, digits, and underscores are allowed"),
+                format!(
+                    "contains invalid character `{ch}`; only letters, digits, and underscores are allowed"
+                ),
             ));
         }
     }

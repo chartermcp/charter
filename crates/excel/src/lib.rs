@@ -58,7 +58,10 @@ pub fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
 fn sheet_from_range(name: String, range: &Range<Data>) -> Sheet {
     let mut rows = range.rows();
     let Some(header) = rows.next() else {
-        return Sheet { name, columns: Vec::new() };
+        return Sheet {
+            name,
+            columns: Vec::new(),
+        };
     };
     let mut inferred: Vec<Option<ColumnType>> = vec![None; header.len()];
     for row in rows {
@@ -157,8 +160,14 @@ mod tests {
         assert_eq!(classify(&Data::Int(1)), ColumnType::Integer);
         assert_eq!(classify(&Data::Float(1.5)), ColumnType::Float);
         assert_eq!(classify(&Data::Bool(true)), ColumnType::Boolean);
-        assert_eq!(classify(&Data::DateTimeIso("2024-01-01".into())), ColumnType::DateTime);
-        assert_eq!(classify(&Data::DurationIso("PT1H".into())), ColumnType::Duration);
+        assert_eq!(
+            classify(&Data::DateTimeIso("2024-01-01".into())),
+            ColumnType::DateTime
+        );
+        assert_eq!(
+            classify(&Data::DurationIso("PT1H".into())),
+            ColumnType::Duration
+        );
     }
 
     #[test]
@@ -203,10 +212,22 @@ mod tests {
         assert_eq!(
             sheet.columns,
             vec![
-                Column { name: "id".into(), ty: ColumnType::Integer },
-                Column { name: "name".into(), ty: ColumnType::String },
-                Column { name: "score".into(), ty: ColumnType::Float },
-                Column { name: "active".into(), ty: ColumnType::Boolean },
+                Column {
+                    name: "id".into(),
+                    ty: ColumnType::Integer
+                },
+                Column {
+                    name: "name".into(),
+                    ty: ColumnType::String
+                },
+                Column {
+                    name: "score".into(),
+                    ty: ColumnType::Float
+                },
+                Column {
+                    name: "active".into(),
+                    ty: ColumnType::Boolean
+                },
             ]
         );
     }
@@ -237,11 +258,7 @@ mod tests {
 
     #[test]
     fn mixed_column_collapses_to_string() {
-        let cells = vec![
-            Data::String("x".into()),
-            Data::Int(1),
-            Data::Bool(true),
-        ];
+        let cells = vec![Data::String("x".into()), Data::Int(1), Data::Bool(true)];
         let range = Range::from_sparse(
             cells
                 .into_iter()

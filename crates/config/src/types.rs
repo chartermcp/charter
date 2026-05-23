@@ -26,8 +26,6 @@ pub struct Resource {
     #[serde(default)]
     pub read_only: bool,
     #[serde(default)]
-    pub enable_soft_delete: bool,
-    #[serde(default)]
     pub allow_anonymous_access: bool,
 }
 

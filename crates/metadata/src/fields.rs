@@ -38,7 +38,11 @@ impl AsResource for FieldRow {
                 "created_at": self.created_at,
                 "updated_at": self.updated_at,
             }),
-            relationships: Some(one_relationship("resource", RESOURCE_TYPE, self.resource_id)),
+            relationships: Some(one_relationship(
+                "resource",
+                RESOURCE_TYPE,
+                self.resource_id,
+            )),
         }
     }
 }
@@ -53,7 +57,9 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, ApiError> {
     let rows = Fields::new(state.pool.clone())
-        .list(FieldsFilter { resource_id: q.resource_id })
+        .list(FieldsFilter {
+            resource_id: q.resource_id,
+        })
         .await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
@@ -65,8 +71,10 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
     let row = Fields::new(state.pool.clone()).get(id).await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -98,7 +106,9 @@ pub async fn create(
             relations: body.relations,
         })
         .await?;
-    Ok(Created(Document { data: row.as_resource() }))
+    Ok(Created(Document {
+        data: row.as_resource(),
+    }))
 }
 
 pub async fn update(
@@ -132,8 +142,10 @@ pub async fn update(
             },
         )
         .await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

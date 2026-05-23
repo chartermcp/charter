@@ -21,21 +21,34 @@ pub enum ApiError {
 
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
+
+    #[error("the database schema is not initialized")]
+    SetupRequired,
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, error) = self.into_jsonapi_error();
-        ErrorDocument { errors: vec![error] }.into_response_with(status)
+        ErrorDocument {
+            errors: vec![error],
+        }
+        .into_response_with(status)
     }
 }
 
 impl ApiError {
     fn into_jsonapi_error(self) -> (StatusCode, JsonApiError) {
         match self {
-            ApiError::NotFound => simple(StatusCode::NOT_FOUND, "not_found", "Not Found", self.to_string()),
+            ApiError::NotFound => simple(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Not Found",
+                self.to_string(),
+            ),
             ApiError::Conflict(msg) => simple(StatusCode::CONFLICT, "conflict", "Conflict", msg),
-            ApiError::BadRequest(msg) => simple(StatusCode::BAD_REQUEST, "bad_request", "Bad Request", msg),
+            ApiError::BadRequest(msg) => {
+                simple(StatusCode::BAD_REQUEST, "bad_request", "Bad Request", msg)
+            }
             ApiError::Database(err) => map_database_error(err),
             ApiError::Json(err) => {
                 tracing::error!(error = %err, "json serialization error");
@@ -46,6 +59,14 @@ impl ApiError {
                     "an internal error occurred".to_string(),
                 )
             }
+            ApiError::SetupRequired => simple(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "setup_required",
+                "Service Unavailable",
+                "the database schema is not initialized \
+                 — check server logs for the startup error"
+                    .to_string(),
+            ),
         }
     }
 }
@@ -120,10 +141,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                         parameter: None,
                     }),
                 ),
-                _ => (
-                    "a referenced record does not exist".to_string(),
-                    None,
-                ),
+                _ => ("a referenced record does not exist".to_string(), None),
             };
             (
                 status,
@@ -164,7 +182,14 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             )
         }
         other => {
-            tracing::error!(error = %other, "unhandled database error");
+            if undefined_table_code(&other) {
+                tracing::error!(
+                    error = %other,
+                    "undefined_table; schema may have been dropped — restart `nido serve` to re-run ensure_schema"
+                );
+            } else {
+                tracing::error!(error = %other, "unhandled database error");
+            }
             simple(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
@@ -173,6 +198,19 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             )
         }
     }
+}
+
+/// True iff `err` wraps a Postgres `42P01 undefined_table` error. The
+/// classifier in `db` doesn't lift this into a structured variant, so the
+/// only signal we have is the raw SQLSTATE code on the underlying sqlx error.
+fn undefined_table_code(err: &db::Error) -> bool {
+    let db::Error::Sqlx(sqlx_err) = err else {
+        return false;
+    };
+    sqlx_err
+        .as_database_error()
+        .map(|e| e.code().as_deref() == Some("42P01"))
+        .unwrap_or(false)
 }
 
 /// Parsed shape of a Postgres `DETAIL: Key (col1, col2)=(v1, v2) ...` line.
@@ -205,12 +243,27 @@ fn parse_key_detail(detail: &str) -> Option<KeyDetail> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_key_detail;
+    use super::{ApiError, parse_key_detail};
+    use axum::http::StatusCode;
+
+    #[test]
+    fn setup_required_maps_to_503_jsonapi() {
+        let (status, err) = ApiError::SetupRequired.into_jsonapi_error();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(err.status, "503");
+        assert_eq!(err.code, "setup_required");
+        assert_eq!(err.title, "Service Unavailable");
+        assert!(
+            err.detail.contains("not initialized"),
+            "detail should mention initialization: got {:?}",
+            err.detail
+        );
+        assert!(err.source.is_none());
+    }
 
     #[test]
     fn single_column_unique() {
-        let kd =
-            parse_key_detail("Key (name)=(posts) already exists.").expect("parse");
+        let kd = parse_key_detail("Key (name)=(posts) already exists.").expect("parse");
         assert_eq!(kd.columns, vec!["name"]);
         assert_eq!(kd.values, vec!["posts"]);
     }

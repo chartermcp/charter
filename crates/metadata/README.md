@@ -72,7 +72,6 @@ Each collection also doubles as the JSON:API `type` value in responses.
       "description": "Blog posts",
       "enabled": true,
       "read_only": false,
-      "enable_soft_delete": false,
       "allow_anonymous_access": false,
       "created_at": "2026-05-22T12:00:00Z",
       "updated_at": "2026-05-22T12:00:00Z"

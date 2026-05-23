@@ -49,7 +49,12 @@ pub struct ErrorDocument {
 }
 
 impl ErrorDocument {
-    pub fn single(status: StatusCode, code: &'static str, title: &'static str, detail: impl Into<String>) -> Self {
+    pub fn single(
+        status: StatusCode,
+        code: &'static str,
+        title: &'static str,
+        detail: impl Into<String>,
+    ) -> Self {
         Self {
             errors: vec![JsonApiError {
                 status: status.as_u16().to_string(),

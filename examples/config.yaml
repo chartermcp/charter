@@ -25,13 +25,11 @@ resources:
     description: "Blog posts" # optional — 1..500 chars
     enabled: true # optional — default true; disable to keep schema but block routes
     readOnly: false # optional — true blocks all writes (sync-from-auth resources, etc.)
-    enableSoftDelete: true # optional — adds deleted_at column; DELETE soft-deletes
     allowAnonymousAccess: false # optional — allow unauthenticated requests on this resource
 
   - name: comments
     description: "Comments on posts"
     enabled: true
-    enableSoftDelete: false
 
   - name: users
     description: "User profiles (synced from Better Auth — read-only)"

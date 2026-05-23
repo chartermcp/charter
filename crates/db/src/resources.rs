@@ -12,7 +12,6 @@ pub struct ResourceRow {
     pub description: Option<String>,
     pub enabled: bool,
     pub read_only: bool,
-    pub enable_soft_delete: bool,
     pub allow_anonymous_access: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -24,7 +23,6 @@ pub struct CreateResource {
     pub description: Option<String>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
-    pub enable_soft_delete: Option<bool>,
     pub allow_anonymous_access: Option<bool>,
 }
 
@@ -36,12 +34,10 @@ pub struct UpdateResource {
     pub description: Option<Option<String>>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
-    pub enable_soft_delete: Option<bool>,
     pub allow_anonymous_access: Option<bool>,
 }
 
-const COLUMNS: &str =
-    "id, name, description, enabled, read_only, enable_soft_delete, \
+const COLUMNS: &str = "id, name, description, enabled, read_only, \
      allow_anonymous_access, created_at, updated_at";
 
 #[derive(Debug, Clone)]
@@ -74,8 +70,8 @@ impl Resources {
     pub async fn create(&self, input: CreateResource) -> Result<ResourceRow> {
         let sql = format!(
             "INSERT INTO sn_resources
-                (name, description, enabled, read_only, enable_soft_delete, allow_anonymous_access)
-             VALUES ($1, $2, COALESCE($3, true), COALESCE($4, false), COALESCE($5, false), COALESCE($6, false))
+                (name, description, enabled, read_only, allow_anonymous_access)
+             VALUES ($1, $2, COALESCE($3, true), COALESCE($4, false), COALESCE($5, false))
              RETURNING {COLUMNS}"
         );
         let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
@@ -83,7 +79,6 @@ impl Resources {
             .bind(&input.description)
             .bind(input.enabled)
             .bind(input.read_only)
-            .bind(input.enable_soft_delete)
             .bind(input.allow_anonymous_access)
             .fetch_one(&self.pool)
             .await?;
@@ -99,8 +94,7 @@ impl Resources {
                 description            = CASE WHEN $2 THEN $3 ELSE description END,
                 enabled                = COALESCE($4, enabled),
                 read_only              = COALESCE($5, read_only),
-                enable_soft_delete     = COALESCE($6, enable_soft_delete),
-                allow_anonymous_access = COALESCE($7, allow_anonymous_access),
+                allow_anonymous_access = COALESCE($6, allow_anonymous_access),
                 updated_at             = now()
              WHERE id = $1
              RETURNING {COLUMNS}"
@@ -111,7 +105,6 @@ impl Resources {
             .bind(description_value)
             .bind(input.enabled)
             .bind(input.read_only)
-            .bind(input.enable_soft_delete)
             .bind(input.allow_anonymous_access)
             .fetch_optional(&self.pool)
             .await?;

@@ -72,8 +72,7 @@ pub struct FieldsFilter {
     pub resource_id: Option<Uuid>,
 }
 
-const COLUMNS: &str =
-    "id, resource_id, name, field_type, required, sortable, searchable, \
+const COLUMNS: &str = "id, resource_id, name, field_type, required, sortable, searchable, \
      is_unique, display_name, description, content_type, default_value, \
      enum_values, validations, generated_from, relations, created_at, updated_at";
 
@@ -90,17 +89,15 @@ impl Fields {
     pub async fn list(&self, filter: FieldsFilter) -> Result<Vec<FieldRow>> {
         let rows = match filter.resource_id {
             Some(rid) => {
-                let sql = format!(
-                    "SELECT {COLUMNS} FROM sn_fields WHERE resource_id = $1 ORDER BY name"
-                );
+                let sql =
+                    format!("SELECT {COLUMNS} FROM sn_fields WHERE resource_id = $1 ORDER BY name");
                 sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
                     .bind(rid)
                     .fetch_all(&self.pool)
                     .await?
             }
             None => {
-                let sql =
-                    format!("SELECT {COLUMNS} FROM sn_fields ORDER BY resource_id, name");
+                let sql = format!("SELECT {COLUMNS} FROM sn_fields ORDER BY resource_id, name");
                 sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
                     .fetch_all(&self.pool)
                     .await?

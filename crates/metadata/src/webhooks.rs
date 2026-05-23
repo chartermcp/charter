@@ -55,8 +55,10 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
     let row = Webhooks::new(state.pool.clone()).get(id).await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn create(
@@ -84,7 +86,9 @@ pub async fn create(
             field_ids,
         })
         .await?;
-    Ok(Created(Document { data: row.as_resource() }))
+    Ok(Created(Document {
+        data: row.as_resource(),
+    }))
 }
 
 pub async fn update(
@@ -119,8 +123,10 @@ pub async fn update(
             },
         )
         .await?;
-    row.map(|r| Document { data: r.as_resource() })
-        .ok_or(ApiError::NotFound)
+    row.map(|r| Document {
+        data: r.as_resource(),
+    })
+    .ok_or(ApiError::NotFound)
 }
 
 pub async fn delete(

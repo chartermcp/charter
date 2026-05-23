@@ -14,11 +14,11 @@ mod resources;
 mod webhooks;
 
 pub use client::Client;
-pub use fields::{CreateField, Fields, FieldsFilter, FieldRow, UpdateField};
+pub use fields::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField};
 pub use manager::Manager;
 pub use name::safe_table_name;
 pub use permissions::{
-    CreatePermission, Permissions, PermissionsFilter, PermissionRow, UpdatePermission,
+    CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };
 pub use record::Record;
 pub use resources::{CreateResource, ResourceRow, Resources, UpdateResource};
