@@ -1,9 +1,79 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use serde_json::Value;
 
 /// JSON:API media type. Every response we emit carries this.
 pub const JSONAPI_CONTENT_TYPE: &str = "application/vnd.api+json";
+
+/// Top-level JSON:API success document — `{ data, meta?, included? }`.
+///
+/// `T` is whatever lives under `data`. Typical shapes:
+/// - a single resource (`{ "type": "user", "id": "...", "attributes": ... }`)
+/// - a collection (`[ ...resources ]`)
+/// - `null` for endpoints that have no primary resource (`/sign-out`).
+#[derive(Debug, Serialize)]
+pub struct Document<T: Serialize> {
+    pub data: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub included: Option<Vec<Value>>,
+}
+
+impl<T: Serialize> Document<T> {
+    pub fn new(data: T) -> Self {
+        Self {
+            data,
+            meta: None,
+            included: None,
+        }
+    }
+
+    pub fn with_meta(mut self, meta: Value) -> Self {
+        self.meta = Some(meta);
+        self
+    }
+
+    pub fn with_included(mut self, included: Vec<Value>) -> Self {
+        self.included = Some(included);
+        self
+    }
+
+    pub fn into_response_with(self, status: StatusCode) -> Response {
+        let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"data\":null}".to_vec());
+        let mut resp = Response::new(body.into());
+        *resp.status_mut() = status;
+        resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
+        );
+        resp
+    }
+}
+
+impl<T: Serialize> IntoResponse for Document<T> {
+    fn into_response(self) -> Response {
+        self.into_response_with(StatusCode::OK)
+    }
+}
+
+/// Build a JSON:API resource object `{ type, id, attributes }`.
+///
+/// Pass any `Serialize` for `attributes` — typically the serde-serialized row
+/// (e.g. `UserRow`) which already carries camelCase column names. `id` is
+/// stringified per the spec.
+pub fn resource(
+    type_: &'static str,
+    id: impl ToString,
+    attributes: impl Serialize,
+) -> Value {
+    serde_json::json!({
+        "type": type_,
+        "id": id.to_string(),
+        "attributes": attributes,
+    })
+}
 
 /// One failed check tied to a specific input field. The `field` value uses
 /// dotted/bracketed notation (`relations.resource`, `enum_values[0]`); the

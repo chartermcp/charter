@@ -1,12 +1,17 @@
-use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use validation::{ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     #[error("missing or invalid body field: {0}")]
     BadRequest(&'static str),
+
+    /// JSON deserialization or content-type rejection. Carries the rejection
+    /// message verbatim so clients see exactly which field was missing or
+    /// malformed.
+    #[error("{0}")]
+    InvalidJson(String),
 
     #[error("invalid credentials")]
     InvalidCredentials,
@@ -26,37 +31,138 @@ pub enum AuthError {
     #[error("password hashing failed")]
     Password,
 
+    /// Brute-force protection tripped: too many failed attempts. The `Retry-After`
+    /// header on the response carries `retry_after_secs`.
+    #[error("too many failed attempts; retry in {retry_after_secs}s")]
+    RateLimited { retry_after_secs: u64 },
+
     #[error(transparent)]
     Db(#[from] db::Error),
 }
 
-impl IntoResponse for AuthError {
-    fn into_response(self) -> Response {
-        let (status, code) = match &self {
-            Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "BAD_REQUEST"),
-            Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS"),
-            Self::EmailTaken => (StatusCode::CONFLICT, "EMAIL_TAKEN"),
-            Self::SessionExpired => (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"),
-            Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "FORBIDDEN"),
-            Self::Password => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
+/// Static descriptor for a variant's HTTP status + JSON:API `title` + `code`.
+struct Mapped {
+    status: StatusCode,
+    title: &'static str,
+    code: &'static str,
+}
+
+impl AuthError {
+    fn mapped(&self) -> Mapped {
+        match self {
+            Self::BadRequest(_) => Mapped {
+                status: StatusCode::BAD_REQUEST,
+                title: "Bad Request",
+                code: "BAD_REQUEST",
+            },
+            Self::InvalidJson(_) => Mapped {
+                status: StatusCode::BAD_REQUEST,
+                title: "Invalid JSON Body",
+                code: "INVALID_JSON",
+            },
+            Self::InvalidCredentials => Mapped {
+                status: StatusCode::UNAUTHORIZED,
+                title: "Invalid Credentials",
+                code: "INVALID_CREDENTIALS",
+            },
+            Self::EmailTaken => Mapped {
+                status: StatusCode::CONFLICT,
+                title: "Email Already Registered",
+                code: "EMAIL_TAKEN",
+            },
+            Self::SessionExpired => Mapped {
+                status: StatusCode::UNAUTHORIZED,
+                title: "Session Expired",
+                code: "SESSION_EXPIRED",
+            },
+            Self::Unauthenticated => Mapped {
+                status: StatusCode::UNAUTHORIZED,
+                title: "Unauthenticated",
+                code: "UNAUTHENTICATED",
+            },
+            Self::Forbidden => Mapped {
+                status: StatusCode::FORBIDDEN,
+                title: "Forbidden",
+                code: "FORBIDDEN",
+            },
+            Self::Password => Mapped {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                title: "Internal Server Error",
+                code: "INTERNAL_ERROR",
+            },
+            Self::RateLimited { .. } => Mapped {
+                status: StatusCode::TOO_MANY_REQUESTS,
+                title: "Too Many Requests",
+                code: "RATE_LIMITED",
+            },
             Self::Db(db::Error::UniqueViolation { constraint, .. })
                 if constraint.as_deref() == Some("idx_user_email") =>
             {
-                (StatusCode::CONFLICT, "EMAIL_TAKEN")
+                Mapped {
+                    status: StatusCode::CONFLICT,
+                    title: "Email Already Registered",
+                    code: "EMAIL_TAKEN",
+                }
             }
-            Self::Db(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
-        };
+            Self::Db(_) => Mapped {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                title: "Internal Server Error",
+                code: "INTERNAL_ERROR",
+            },
+        }
+    }
 
-        if status == StatusCode::INTERNAL_SERVER_ERROR {
+    /// Optional `source.pointer` — points the client at the part of their
+    /// request that's broken (only `InvalidJson` currently surfaces this).
+    fn source(&self) -> Option<ErrorSource> {
+        match self {
+            Self::InvalidJson(_) => Some(ErrorSource {
+                pointer: Some("/data".to_string()),
+                parameter: None,
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl IntoResponse for AuthError {
+    fn into_response(self) -> Response {
+        let m = self.mapped();
+        let source = self.source();
+
+        if m.status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = ?self, "auth handler error");
         }
 
-        let body = Json(json!({
-            "message": self.to_string(),
-            "code": code,
-        }));
-        (status, body).into_response()
+        let retry_after = if let Self::RateLimited { retry_after_secs } = &self {
+            Some(*retry_after_secs)
+        } else {
+            None
+        };
+
+        let doc = ErrorDocument {
+            errors: vec![JsonApiError {
+                status: m.status.as_u16().to_string(),
+                code: m.code,
+                title: m.title,
+                detail: self.to_string(),
+                source,
+            }],
+        };
+
+        let mut response = doc.into_response_with(m.status);
+        // Ensure content-type stays JSON:API (the helper already sets it, but
+        // being explicit costs nothing).
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
+        );
+        if let Some(secs) = retry_after
+            && let Ok(value) = HeaderValue::from_str(&secs.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        response
     }
 }
 

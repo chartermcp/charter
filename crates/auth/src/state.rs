@@ -1,12 +1,13 @@
 //! Shared state passed to every auth handler. Cheap to clone (everything
-//! inside is either a `Pool` clone (`Arc`-backed) or a key that owns a small
-//! buffer).
+//! inside is either a `Pool` clone (`Arc`-backed), a key that owns a small
+//! buffer, or an `Arc` around the moka cache).
 
 use axum::extract::FromRef;
 use axum_extra::extract::cookie::Key;
 use db::Pool;
-use db::auth::{Accounts, Sessions, Users, Verifications};
+use db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users, Verifications};
 
+use crate::cache::AuthCache;
 use crate::config::AuthConfig;
 
 #[derive(Clone)]
@@ -14,12 +15,18 @@ pub struct AuthState {
     pub pool: Pool,
     pub config: AuthConfig,
     pub cookie_key: Key,
+    pub cache: AuthCache,
 }
 
 impl AuthState {
     pub fn new(pool: Pool, config: AuthConfig) -> Self {
         let cookie_key = Key::from(&config.cookie_signing_key);
-        Self { pool, config, cookie_key }
+        Self {
+            pool,
+            config,
+            cookie_key,
+            cache: AuthCache::new(),
+        }
     }
 
     pub fn users(&self) -> Users {
@@ -36,6 +43,14 @@ impl AuthState {
 
     pub fn verifications(&self) -> Verifications {
         Verifications::new(self.pool.clone())
+    }
+
+    pub fn api_keys(&self) -> ApiKeys {
+        ApiKeys::new(self.pool.clone())
+    }
+
+    pub fn token_throttles(&self) -> TokenThrottles {
+        TokenThrottles::new(self.pool.clone())
     }
 }
 

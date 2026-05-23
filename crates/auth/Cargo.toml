@@ -37,4 +37,8 @@ sha2 = "0.11.0"
 # Cookie expiry types (cookie crate uses `time` for its date primitives)
 time = "0.3"
 
+# Bearer-token verification cache (60s TTL, ~10k entries, mirrors the Deno LRU)
+moka = { version = "0.12", features = ["future"] }
+
 db = { path = "../db" }
+validation = { path = "../validation" }

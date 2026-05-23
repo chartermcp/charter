@@ -198,6 +198,23 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
 
+    // ---- _token_throttle (custom registry plugin) --------------------------
+    // H-12: brute-force throttle for POST /api/auth/token. Tracks failed
+    // attempts per (scope, ip) within a sliding window.
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS "_token_throttle" (
+            id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            scope         text NOT NULL,
+            ip            text NOT NULL,
+            count         integer NOT NULL,
+            "windowStart" timestamptz NOT NULL,
+            "updatedAt"   timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (scope, ip)
+        )"#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
     // ---- indexes -----------------------------------------------------------
     for sql in [
         // user: email is unique
@@ -233,6 +250,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
 /// Drop every auth table in dependency order. Used by tests.
 pub async fn drop_schema(pool: &PgPool) -> Result<()> {
     for sql in [
+        r#"DROP TABLE IF EXISTS "_token_throttle" CASCADE"#,
         r#"DROP TABLE IF EXISTS "_userInvitations" CASCADE"#,
         r#"DROP TABLE IF EXISTS "oauthConsent" CASCADE"#,
         r#"DROP TABLE IF EXISTS "oauthAccessToken" CASCADE"#,

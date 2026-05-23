@@ -1,20 +1,27 @@
 //! POST /api/auth/change-password
 //!
 //! Body: `{ currentPassword, newPassword, revokeOtherSessions? }`
-//! Verifies the cookie session, validates the current password, swaps the
-//! credential hash, and (optionally) deletes all other sessions for the user.
+//!
+//! Response (JSON:API):
+//! ```json
+//! {
+//!   "data": { "type": "user", "id": "<uuid>", "attributes": { ... } },
+//!   "meta": { "token": "..." }
+//! }
+//! ```
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use validation::{Document, resource};
 
 use crate::cookies;
 use crate::error::{AuthError, AuthResult};
+use crate::extract::JsonBody;
 use crate::password;
 use crate::state::AuthState;
 
@@ -30,7 +37,7 @@ pub struct ChangePasswordRequest {
 pub async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
-    Json(body): Json<ChangePasswordRequest>,
+    JsonBody(body): JsonBody<ChangePasswordRequest>,
 ) -> AuthResult<impl IntoResponse> {
     if body.new_password.len() < 8 {
         return Err(AuthError::BadRequest("newPassword"));
@@ -81,11 +88,8 @@ pub async fn handler(
         .await?
         .ok_or(AuthError::Unauthenticated)?;
 
-    Ok((
-        StatusCode::OK,
-        Json(json!({
-            "user": user,
-            "token": session.token,
-        })),
-    ))
+    let user_id = user.id;
+    let doc: Document<Value> = Document::new(resource("user", user_id, &user))
+        .with_meta(json!({ "token": session.token }));
+    Ok(doc.into_response_with(StatusCode::OK))
 }

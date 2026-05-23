@@ -1,11 +1,27 @@
 //! Integration test: POST /api/auth/sign-up/email — full outside-in flow.
 //!
 //! Exercises HTTP request → handler → Postgres write → cookie response. Copy
-//! this as a template for new tests.
+//! this as a template for new tests. Responses follow the JSON:API spec:
+//! - success: `{ "data": { "type", "id", "attributes": {...} }, "meta": {...} }`
+//! - error:   `{ "errors": [{ "status", "code", "title", "detail", "source"? }] }`
 
 use nido_integration_tests::TestApp;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+const JSONAPI_CT: &str = "application/vnd.api+json";
+
+fn assert_jsonapi_content_type(response: &reqwest::Response) {
+    let ct = response
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        ct.starts_with(JSONAPI_CT),
+        "expected Content-Type {JSONAPI_CT}, got {ct:?}"
+    );
+}
 
 #[tokio::test]
 async fn sign_up_email_creates_user_and_sets_session_cookie() {
@@ -37,9 +53,16 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
         "Set-Cookie should include snaapi_auth_session_token"
     );
 
-    let body: serde_json::Value = response.json().await.expect("json body");
-    assert!(body["token"].as_str().is_some(), "response has session token");
-    assert_eq!(body["user"]["email"].as_str(), Some(email.as_str()));
+    assert_jsonapi_content_type(&response);
+
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["data"]["type"], json!("user"), "primary resource type");
+    assert_eq!(
+        body["data"]["attributes"]["email"].as_str(),
+        Some(email.as_str())
+    );
+    assert!(body["meta"]["token"].as_str().is_some(), "meta carries token");
+    assert!(body["meta"]["session"].is_object(), "meta carries session");
 
     let row: (String, bool) =
         sqlx::query_as(r#"SELECT email, "emailVerified" FROM "user" WHERE email = $1"#)
@@ -52,7 +75,7 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
 }
 
 /// Table-driven validation: each case is rejected by the handler with a 400
-/// and `code: "BAD_REQUEST"`. Cases share a single `TestApp` because spinning
+/// JSON:API error envelope. Cases share a single `TestApp` because spinning
 /// up a Postgres container per case would be wasteful.
 #[tokio::test]
 async fn sign_up_email_rejects_invalid_input() {
@@ -107,6 +130,7 @@ async fn sign_up_email_rejects_invalid_input() {
 
         // Assert
         let status = response.status();
+        assert_jsonapi_content_type(&response);
         let body: Value = response.json().await.expect("json body");
         assert_eq!(
             status, 400,
@@ -114,7 +138,7 @@ async fn sign_up_email_rejects_invalid_input() {
             case.name, status
         );
         assert_eq!(
-            body["code"].as_str(),
+            body["errors"][0]["code"].as_str(),
             Some("BAD_REQUEST"),
             "case {:?}: expected code BAD_REQUEST (body={body})",
             case.name
@@ -128,7 +152,7 @@ async fn sign_up_email_rejects_missing_fields() {
     let app = TestApp::spawn().await;
 
     // Act — body is valid JSON but missing the required `password` field, so
-    // serde fails to deserialize before the handler runs.
+    // the `JsonBody` extractor rejects it before the handler runs.
     let response = app
         .client
         .post(app.url("/api/auth/sign-up/email"))
@@ -137,8 +161,18 @@ async fn sign_up_email_rejects_missing_fields() {
         .await
         .expect("request completes");
 
-    // Assert — axum's Json extractor returns 422 for deserialization failures.
-    assert_eq!(response.status(), 422, "expected 422 Unprocessable Entity");
+    // Assert — JSON:API 400 envelope, not axum's default text/plain 422.
+    assert_eq!(response.status(), 400, "expected 400 Bad Request");
+    assert_jsonapi_content_type(&response);
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
+    assert!(
+        body["errors"][0]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("password"),
+        "detail should mention the missing field, got {body}"
+    );
 }
 
 #[tokio::test]
@@ -156,12 +190,11 @@ async fn sign_up_email_rejects_empty_body() {
         .await
         .expect("request completes");
 
-    // Assert — empty body is not valid JSON.
-    let status = response.status();
-    assert!(
-        status.is_client_error(),
-        "expected 4xx for empty body, got {status}"
-    );
+    // Assert — empty body → JSON:API 400 `INVALID_JSON`.
+    assert_eq!(response.status(), 400);
+    assert_jsonapi_content_type(&response);
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
 }
 
 #[tokio::test]
@@ -194,6 +227,44 @@ async fn sign_up_email_rejects_duplicate_email() {
 
     // Assert
     assert_eq!(response.status(), 409, "expected 409 Conflict");
+    assert_jsonapi_content_type(&response);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["code"].as_str(), Some("EMAIL_TAKEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("EMAIL_TAKEN"));
+}
+
+#[tokio::test]
+async fn unknown_route_returns_jsonapi_404() {
+    let app = TestApp::spawn().await;
+
+    let response = app
+        .client
+        .get(app.url("/api/auth/this-route-does-not-exist"))
+        .send()
+        .await
+        .expect("request completes");
+
+    assert_eq!(response.status(), 404);
+    assert_jsonapi_content_type(&response);
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
+}
+
+#[tokio::test]
+async fn wrong_method_returns_jsonapi_405() {
+    let app = TestApp::spawn().await;
+
+    let response = app
+        .client
+        .get(app.url("/api/auth/sign-up/email")) // sign-up is POST-only
+        .send()
+        .await
+        .expect("request completes");
+
+    assert_eq!(response.status(), 405);
+    assert_jsonapi_content_type(&response);
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(
+        body["errors"][0]["code"].as_str(),
+        Some("METHOD_NOT_ALLOWED")
+    );
 }

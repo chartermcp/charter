@@ -1,4 +1,4 @@
-//! HTTP layer for password auth, sessions, and (later) API keys + OIDC.
+//! HTTP layer for password auth, sessions, API keys, and (later) OIDC.
 //!
 //! Mount the router at `/api/auth` from the API crate:
 //! ```ignore
@@ -6,16 +6,21 @@
 //! Router::new().nest("/api/auth", auth)
 //! ```
 
+pub mod cache;
 pub mod config;
 pub mod cookies;
 pub mod error;
+pub mod extract;
 mod handlers;
+pub mod middleware;
 pub mod password;
 pub mod state;
 pub mod tokens;
 
 pub use config::AuthConfig;
 pub use error::{AuthError, AuthResult};
+pub use extract::JsonBody;
+pub use middleware::Principal;
 pub use state::AuthState;
 
 use axum::Router;

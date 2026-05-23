@@ -1,10 +1,16 @@
 //! POST /api/auth/sign-in/email
 //!
 //! Body: `{ email, password, rememberMe?, callbackURL? }`
-//! Response 200: `{ token, user, session }` with `Set-Cookie`.
+//!
+//! Response 200 (JSON:API):
+//! ```json
+//! {
+//!   "data": { "type": "user", "id": "<uuid>", "attributes": { ... } },
+//!   "meta": { "token": "...", "session": { ... }, "redirect": false, "url": null }
+//! }
+//! ```
 //! 401 INVALID_CREDENTIALS for unknown email OR bad password (no enumeration).
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -12,10 +18,12 @@ use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
 use db::auth::CreateSession;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use validation::{Document, resource};
 
 use crate::cookies;
 use crate::error::{AuthError, AuthResult};
+use crate::extract::JsonBody;
 use crate::password;
 use crate::state::AuthState;
 use crate::tokens;
@@ -37,7 +45,7 @@ pub struct SignInRequest {
 pub async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
-    Json(body): Json<SignInRequest>,
+    JsonBody(body): JsonBody<SignInRequest>,
 ) -> AuthResult<impl IntoResponse> {
     if !state.config.email_password_enabled {
         return Err(AuthError::Forbidden);
@@ -87,12 +95,13 @@ pub async fn handler(
 
     let jar = cookies::set_session(jar, token.clone(), expires_at, state.config.cookie_secure);
 
-    let body = Json(json!({
+    let user_id = user.id;
+    let doc: Document<Value> = Document::new(resource("user", user_id, &user)).with_meta(json!({
         "token": token,
-        "user": user,
         "session": session,
         "redirect": false,
         "url": body.callback_url,
     }));
-    Ok((StatusCode::OK, jar, body))
+
+    Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))
 }
