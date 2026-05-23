@@ -66,9 +66,13 @@ impl AsResource for FieldRow {
     }
 }
 
-const COLUMNS: &str = "id, resource_id, name, field_type, required, sortable, searchable, \
-                       is_unique, display_name, description, content_type, default_value, \
-                       enum_values, validations, generated_from, relations, created_at, updated_at";
+macro_rules! columns {
+    () => {
+        "id, resource_id, name, field_type, required, sortable, searchable, \
+         is_unique, display_name, description, content_type, default_value, \
+         enum_values, validations, generated_from, relations, created_at, updated_at"
+    };
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
@@ -81,16 +85,20 @@ pub async fn list(
 ) -> Result<Collection, ApiError> {
     let rows: Vec<FieldRow> = match q.resource_id {
         Some(rid) => {
-            sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM sn_fields WHERE resource_id = $1 ORDER BY name"
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM sn_fields WHERE resource_id = $1 ORDER BY name"
             ))
             .bind(rid)
             .fetch_all(&state.pool)
             .await?
         }
         None => {
-            sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM sn_fields ORDER BY resource_id, name"
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM sn_fields ORDER BY resource_id, name"
             ))
             .fetch_all(&state.pool)
             .await?
@@ -105,8 +113,10 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row: Option<FieldRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sn_fields WHERE id = $1"
+    let row: Option<FieldRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM sn_fields WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
@@ -138,14 +148,15 @@ pub async fn create(
     };
     let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row: FieldRow = sqlx::query_as(&format!(
+    let row: FieldRow = sqlx::query_as(concat!(
         "INSERT INTO sn_fields
             (resource_id, name, field_type, required, sortable, searchable, is_unique,
              display_name, description, content_type, default_value, enum_values,
              validations, generated_from, relations)
          VALUES ($1, $2, $3, COALESCE($4, false), COALESCE($5, false), COALESCE($6, false),
                  COALESCE($7, false), $8, $9, $10, $11, $12, $13, $14, $15)
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(body.resource_id)
     .bind(&body.name)
@@ -189,7 +200,7 @@ pub async fn update(
     };
     let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row: Option<FieldRow> = sqlx::query_as(&format!(
+    let row: Option<FieldRow> = sqlx::query_as(concat!(
         "UPDATE sn_fields SET
             field_type     = COALESCE($2, field_type),
             required       = COALESCE($3, required),
@@ -206,7 +217,8 @@ pub async fn update(
             relations      = CASE WHEN $18 THEN $19 ELSE relations END,
             updated_at     = now()
          WHERE id = $1
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(id)
     .bind(&body.field_type)

@@ -47,12 +47,18 @@ impl AsResource for ResourceRow {
     }
 }
 
-const COLUMNS: &str = "id, name, description, enabled, read_only, enable_soft_delete, \
-                       allow_anonymous_access, created_at, updated_at";
+macro_rules! columns {
+    () => {
+        "id, name, description, enabled, read_only, enable_soft_delete, \
+         allow_anonymous_access, created_at, updated_at"
+    };
+}
 
 pub async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
-    let rows: Vec<ResourceRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sn_resources ORDER BY name"
+    let rows: Vec<ResourceRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM sn_resources ORDER BY name"
     ))
     .fetch_all(&state.pool)
     .await?;
@@ -65,8 +71,10 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row: Option<ResourceRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sn_resources WHERE id = $1"
+    let row: Option<ResourceRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM sn_resources WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
@@ -79,11 +87,12 @@ pub async fn create(
     State(state): State<AppState>,
     Valid(body): Valid<CreateResource>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let row: ResourceRow = sqlx::query_as(&format!(
+    let row: ResourceRow = sqlx::query_as(concat!(
         "INSERT INTO sn_resources
             (name, description, enabled, read_only, enable_soft_delete, allow_anonymous_access)
          VALUES ($1, $2, COALESCE($3, true), COALESCE($4, false), COALESCE($5, false), COALESCE($6, false))
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(&body.name)
     .bind(&body.description)
@@ -104,7 +113,7 @@ pub async fn update(
     let description_set = body.description.is_some();
     let description_value = body.description.unwrap_or(None);
 
-    let row: Option<ResourceRow> = sqlx::query_as(&format!(
+    let row: Option<ResourceRow> = sqlx::query_as(concat!(
         "UPDATE sn_resources SET
             description            = CASE WHEN $2 THEN $3 ELSE description END,
             enabled                = COALESCE($4, enabled),
@@ -113,7 +122,8 @@ pub async fn update(
             allow_anonymous_access = COALESCE($7, allow_anonymous_access),
             updated_at             = now()
          WHERE id = $1
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(id)
     .bind(description_set)

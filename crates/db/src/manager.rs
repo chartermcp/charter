@@ -1,4 +1,4 @@
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::{Error, Result, STANDARD_COLUMNS, safe_table_name};
 
@@ -44,14 +44,14 @@ impl Manager {
                 data        jsonb NOT NULL DEFAULT '{{}}'::jsonb
             )"#
         );
-        sqlx::query(&sql).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(safe)
     }
 
     pub async fn drop_table(&self, name: &str) -> Result<()> {
         let safe = safe_table_name(name);
         let sql = format!(r#"DROP TABLE IF EXISTS "{safe}""#);
-        sqlx::query(&sql).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -120,7 +120,7 @@ impl Manager {
         let sql = format!(
             r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ({cols_quoted})"#
         );
-        sqlx::query(&sql).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
 
@@ -132,7 +132,7 @@ impl Manager {
         let sql = format!(
             r#"CREATE INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" USING GIN (data)"#
         );
-        sqlx::query(&sql).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
 
@@ -153,7 +153,7 @@ impl Manager {
         let sql = format!(
             r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}'))"#
         );
-        sqlx::query(&sql).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
 
@@ -185,7 +185,7 @@ impl Manager {
         let sql = format!(
             r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" (({expr}))"#
         );
-        sqlx::query(&sql).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
 }

@@ -48,8 +48,11 @@ impl AsResource for PermissionRow {
     }
 }
 
-const COLUMNS: &str =
-    "id, resource_id, role, action, fields, filters, checks, created_at, updated_at";
+macro_rules! columns {
+    () => {
+        "id, resource_id, role, action, fields, filters, checks, created_at, updated_at"
+    };
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
@@ -63,8 +66,10 @@ pub async fn list(
 ) -> Result<Collection, ApiError> {
     let rows: Vec<PermissionRow> = match (q.resource_id, q.role.as_deref()) {
         (Some(rid), Some(role)) => {
-            sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM sn_permissions
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM sn_permissions
                  WHERE resource_id = $1 AND role = $2
                  ORDER BY action"
             ))
@@ -74,24 +79,30 @@ pub async fn list(
             .await?
         }
         (Some(rid), None) => {
-            sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM sn_permissions WHERE resource_id = $1 ORDER BY role, action"
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM sn_permissions WHERE resource_id = $1 ORDER BY role, action"
             ))
             .bind(rid)
             .fetch_all(&state.pool)
             .await?
         }
         (None, Some(role)) => {
-            sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM sn_permissions WHERE role = $1 ORDER BY resource_id, action"
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM sn_permissions WHERE role = $1 ORDER BY resource_id, action"
             ))
             .bind(role)
             .fetch_all(&state.pool)
             .await?
         }
         (None, None) => {
-            sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM sn_permissions ORDER BY resource_id, role, action"
+            sqlx::query_as(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM sn_permissions ORDER BY resource_id, role, action"
             ))
             .fetch_all(&state.pool)
             .await?
@@ -106,8 +117,10 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row: Option<PermissionRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sn_permissions WHERE id = $1"
+    let row: Option<PermissionRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM sn_permissions WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
@@ -137,10 +150,11 @@ pub async fn create(
     let filters = body.filters.as_ref().map(|v| Value::Array(v.clone()));
     let checks = body.checks.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row: PermissionRow = sqlx::query_as(&format!(
+    let row: PermissionRow = sqlx::query_as(concat!(
         "INSERT INTO sn_permissions (resource_id, role, action, fields, filters, checks)
          VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(body.resource_id)
     .bind(&body.role)
@@ -167,7 +181,7 @@ pub async fn update(
     let checks_set = body.checks.is_some();
     let checks_value = body.checks.unwrap_or(None).map(Value::Array);
 
-    let row: Option<PermissionRow> = sqlx::query_as(&format!(
+    let row: Option<PermissionRow> = sqlx::query_as(concat!(
         "UPDATE sn_permissions SET
             role       = COALESCE($2, role),
             action     = COALESCE($3, action),
@@ -176,7 +190,8 @@ pub async fn update(
             checks     = CASE WHEN $7 THEN $8 ELSE checks END,
             updated_at = now()
          WHERE id = $1
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(id)
     .bind(&body.role)

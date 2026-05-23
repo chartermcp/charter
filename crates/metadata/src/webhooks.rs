@@ -49,12 +49,18 @@ impl AsResource for WebhookRow {
     }
 }
 
-const COLUMNS: &str = "id, name, url, event_pattern, enabled, headers, retry_config, \
-                       field_ids, created_at, updated_at";
+macro_rules! columns {
+    () => {
+        "id, name, url, event_pattern, enabled, headers, retry_config, \
+         field_ids, created_at, updated_at"
+    };
+}
 
 pub async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
-    let rows: Vec<WebhookRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sn_webhooks ORDER BY name"
+    let rows: Vec<WebhookRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM sn_webhooks ORDER BY name"
     ))
     .fetch_all(&state.pool)
     .await?;
@@ -67,8 +73,10 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row: Option<WebhookRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sn_webhooks WHERE id = $1"
+    let row: Option<WebhookRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM sn_webhooks WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(&state.pool)
@@ -98,11 +106,12 @@ pub async fn create(
         None => None,
     };
 
-    let row: WebhookRow = sqlx::query_as(&format!(
+    let row: WebhookRow = sqlx::query_as(concat!(
         "INSERT INTO sn_webhooks
             (name, url, event_pattern, enabled, headers, retry_config, field_ids)
          VALUES ($1, $2, $3, COALESCE($4, true), $5, $6, $7)
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(&body.name)
     .bind(&body.url)
@@ -141,7 +150,7 @@ pub async fn update(
         None => None,
     };
 
-    let row: Option<WebhookRow> = sqlx::query_as(&format!(
+    let row: Option<WebhookRow> = sqlx::query_as(concat!(
         "UPDATE sn_webhooks SET
             url           = COALESCE($2, url),
             event_pattern = COALESCE($3, event_pattern),
@@ -151,7 +160,8 @@ pub async fn update(
             field_ids     = CASE WHEN $9 THEN $10 ELSE field_ids END,
             updated_at    = now()
          WHERE id = $1
-         RETURNING {COLUMNS}"
+         RETURNING ",
+        columns!()
     ))
     .bind(id)
     .bind(&body.url)

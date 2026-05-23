@@ -1,5 +1,5 @@
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 use crate::{Record, Result, safe_table_name};
@@ -30,7 +30,7 @@ impl Client {
             r#"INSERT INTO "{t}" (data) VALUES ($1)
                RETURNING id, created_at, updated_at, deleted_at, data"#
         );
-        let row = sqlx::query_as::<_, Record>(&sql)
+        let row = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(data)
             .fetch_one(&self.pool)
             .await?;
@@ -43,7 +43,7 @@ impl Client {
             r#"SELECT id, created_at, updated_at, deleted_at, data
                FROM "{t}" WHERE id = $1 AND deleted_at IS NULL"#
         );
-        let row = sqlx::query_as::<_, Record>(&sql)
+        let row = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -57,7 +57,7 @@ impl Client {
                FROM "{t}" WHERE deleted_at IS NULL
                ORDER BY created_at DESC LIMIT $1 OFFSET $2"#
         );
-        let rows = sqlx::query_as::<_, Record>(&sql)
+        let rows = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(limit)
             .bind(offset)
             .fetch_all(&self.pool)
@@ -73,7 +73,7 @@ impl Client {
                FROM "{t}" WHERE data @> $1 AND deleted_at IS NULL
                ORDER BY created_at DESC LIMIT $2"#
         );
-        let rows = sqlx::query_as::<_, Record>(&sql)
+        let rows = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(filter)
             .bind(limit)
             .fetch_all(&self.pool)
@@ -89,7 +89,7 @@ impl Client {
                WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, created_at, updated_at, deleted_at, data"#
         );
-        let row = sqlx::query_as::<_, Record>(&sql)
+        let row = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(id)
             .bind(data)
             .fetch_optional(&self.pool)
@@ -106,7 +106,7 @@ impl Client {
                WHERE id = $1 AND deleted_at IS NULL
                RETURNING id, created_at, updated_at, deleted_at, data"#
         );
-        let row = sqlx::query_as::<_, Record>(&sql)
+        let row = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(id)
             .bind(partial)
             .fetch_optional(&self.pool)
@@ -122,7 +122,10 @@ impl Client {
             r#"UPDATE "{t}" SET deleted_at = now()
                WHERE id = $1 AND deleted_at IS NULL"#
         );
-        let result = sqlx::query(&sql).bind(id).execute(&self.pool).await?;
+        let result = sqlx::query(AssertSqlSafe(sql))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -133,7 +136,10 @@ impl Client {
             r#"UPDATE "{t}" SET deleted_at = NULL, updated_at = now()
                WHERE id = $1 AND deleted_at IS NOT NULL"#
         );
-        let result = sqlx::query(&sql).bind(id).execute(&self.pool).await?;
+        let result = sqlx::query(AssertSqlSafe(sql))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -141,14 +147,19 @@ impl Client {
     pub async fn hard_delete(&self, table: &str, id: Uuid) -> Result<bool> {
         let t = safe_table_name(table);
         let sql = format!(r#"DELETE FROM "{t}" WHERE id = $1"#);
-        let result = sqlx::query(&sql).bind(id).execute(&self.pool).await?;
+        let result = sqlx::query(AssertSqlSafe(sql))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 
     pub async fn count(&self, table: &str) -> Result<i64> {
         let t = safe_table_name(table);
         let sql = format!(r#"SELECT COUNT(*)::bigint FROM "{t}" WHERE deleted_at IS NULL"#);
-        let (c,): (i64,) = sqlx::query_as(&sql).fetch_one(&self.pool).await?;
+        let (c,): (i64,) = sqlx::query_as(AssertSqlSafe(sql))
+            .fetch_one(&self.pool)
+            .await?;
         Ok(c)
     }
 }
