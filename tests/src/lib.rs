@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use auth::{AuthConfig, AuthState};
+use auth::{AuthConfig, AuthState, OAuthProviders};
 use db::Pool;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::runners::AsyncRunner;
@@ -18,12 +18,21 @@ pub struct TestApp {
     pub base_url: String,
     pub client: reqwest::Client,
     pub pool: Pool,
+    pub config: AuthConfig,
     _container: ContainerAsync<Postgres>,
     _server: tokio::task::JoinHandle<()>,
 }
 
 impl TestApp {
     pub async fn spawn() -> Self {
+        Self::spawn_with(|_| {}).await
+    }
+
+    /// Spawn with a closure that mutates the `AuthConfig` before the server
+    /// starts. Used by OAuth tests to inject `providers` whose URLs point at
+    /// a `wiremock::MockServer`, and by future tests that need a custom TTL,
+    /// secure-cookie flag, etc.
+    pub async fn spawn_with<F: FnOnce(&mut AuthConfig)>(mutate: F) -> Self {
         let container = Postgres::default()
             .with_tag("17-alpine")
             .start()
@@ -48,35 +57,47 @@ impl TestApp {
             .await
             .expect("apply auth schema");
 
-        let config = AuthConfig {
+        // Bind first so the harness's `base_url` matches the OAuth provider's
+        // `callbackURL` allow-list (`base_url` is always trusted).
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let address = listener.local_addr().expect("local_addr");
+        let base_url = format!("http://{address}");
+
+        let mut config = AuthConfig {
             cookie_signing_key: vec![0xAB; 64],
             session_ttl: Duration::from_secs(60 * 60),
             cookie_secure: false,
             email_password_enabled: true,
             require_email_verification: false,
             default_role: "user".into(),
+            base_url: base_url.clone(),
+            trusted_origins: vec![],
+            providers: OAuthProviders::default(),
         };
-        let state = AuthState::new(pool.clone(), config);
+        mutate(&mut config);
+
+        let state = AuthState::new(pool.clone(), config.clone());
         let app = api::router_with_auth(state);
 
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind ephemeral port");
-        let address = listener.local_addr().expect("local_addr");
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");
         });
 
         let client = reqwest::Client::builder()
             .cookie_store(true)
+            // Capture redirects ourselves so OAuth tests can inspect Location.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("build reqwest client");
 
         Self {
-            base_url: format!("http://{address}"),
+            base_url,
             address,
             client,
             pool,
+            config,
             _container: container,
             _server: server,
         }

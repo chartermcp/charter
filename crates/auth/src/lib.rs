@@ -1,4 +1,5 @@
-//! HTTP layer for password auth, sessions, API keys, and (later) OIDC.
+//! HTTP layer for password auth, sessions, API keys, OAuth social login, and
+//! (later) the OIDC provider.
 //!
 //! Mount the router at `/api/auth` from the API crate:
 //! ```ignore
@@ -13,6 +14,7 @@ pub mod error;
 pub mod extract;
 mod handlers;
 pub mod middleware;
+pub mod oauth_client;
 pub mod password;
 pub mod state;
 pub mod tokens;
@@ -21,6 +23,7 @@ pub use config::AuthConfig;
 pub use error::{AuthError, AuthResult};
 pub use extract::JsonBody;
 pub use middleware::Principal;
+pub use oauth_client::{OAuthProviders, Provider, ProviderConfig};
 pub use state::AuthState;
 
 use axum::Router;
@@ -28,5 +31,7 @@ use axum::Router;
 /// Build the auth subrouter. Routes are registered relative to the mount
 /// point; nest it under `/api/auth` from the parent.
 pub fn router(state: AuthState) -> Router {
-    handlers::router().with_state(state)
+    handlers::router()
+        .merge(oauth_client::router())
+        .with_state(state)
 }

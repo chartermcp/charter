@@ -9,6 +9,7 @@ axum = { version = "0.8.9", default-features = false, features = [
     "tokio",
     "http1",
     "matched-path",
+    "query",
 ] }
 axum-extra = { version = "0.12.6", default-features = false, features = [
     "cookie",
@@ -33,12 +34,18 @@ rand = "0.10.1"
 # Token + hash helpers
 base64 = "0.22"
 sha2 = "0.11.0"
+subtle = "2"
 
 # Cookie expiry types (cookie crate uses `time` for its date primitives)
 time = "0.3"
 
 # Bearer-token verification cache (60s TTL, ~10k entries, mirrors the Deno LRU)
 moka = { version = "0.12", features = ["future"] }
+
+# OAuth token-exchange + userinfo fetch. Sandboxed by SSRF guard at the
+# call site (token_url and userinfo_url are config-provided, not user input).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+urlencoding = "2"
 
 db = { path = "../db" }
 validation = { path = "../validation" }
