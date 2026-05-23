@@ -9,9 +9,11 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn sign_up_email_creates_user_and_sets_session_cookie() {
+    // Arrange
     let app = TestApp::spawn().await;
-
     let email = format!("alice-{}@example.test", Uuid::new_v4());
+
+    // Act
     let response = app
         .client
         .post(app.url("/api/auth/sign-up/email"))
@@ -24,6 +26,7 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
         .await
         .expect("request completes");
 
+    // Assert
     assert_eq!(response.status(), 200, "expected 200 OK");
 
     let has_session_cookie = response
