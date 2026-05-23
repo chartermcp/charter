@@ -12,5 +12,5 @@ api = { path = "../api" }
 axum = { version = "0.8.9", default-features = false }
 console_error_panic_hook = "0.1"
 tower-service = "0.3"
-worker = { version = "0.6", features = ["http", "axum"] }
-worker-macros = { version = "0.6", features = ["http"] }
+worker = { version = "0.8.3", features = ["http", "axum"] }
+worker-macros = { version = "0.8.3", features = ["http"] }

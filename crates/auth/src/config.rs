@@ -46,8 +46,8 @@ impl AuthConfig {
                          Session cookies will be invalidated on every restart."
                     );
                     let mut rng_bytes = [0u8; 64];
-                    use rand::RngCore;
-                    rand::thread_rng().fill_bytes(&mut rng_bytes);
+                    use rand::Rng;
+                    rand::rng().fill_bytes(&mut rng_bytes);
                     rng_bytes.to_vec()
                 } else {
                     // Dev-only deterministic key. Long enough for SignedCookieJar
