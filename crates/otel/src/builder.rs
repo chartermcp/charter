@@ -1,0 +1,317 @@
+//! Fluent installer for the OpenTelemetry SDK.
+//!
+//! Constructs a [`crate::Otel`] handle by initializing the trace, metric, and
+//! log providers, wiring them up to OTLP exporters pointed at a collector,
+//! and optionally installing a `tracing` subscriber that bridges
+//! `tracing::info!` / `error!` / spans into OTel.
+
+use std::env;
+use std::time::Duration;
+
+use opentelemetry::KeyValue;
+use opentelemetry::global;
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry_otlp::{LogExporter, MetricExporter, SpanExporter, WithExportConfig};
+use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::logs::SdkLoggerProvider;
+use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
+use opentelemetry_sdk::propagation::TraceContextPropagator;
+use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
+use tracing_opentelemetry::{MetricsLayer, OpenTelemetryLayer};
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::Otel;
+use crate::error::Error;
+use crate::shutdown::ShutdownHandle;
+
+const DEFAULT_OTLP_ENDPOINT: &str = "http://localhost:4317";
+const DEFAULT_SERVICE_NAME: &str = "unknown_service";
+const DEFAULT_METRIC_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Chainable installer for the OpenTelemetry SDK. Build with
+/// [`crate::Otel::builder`].
+pub struct OtelBuilder {
+    service_name: String,
+    service_version: Option<String>,
+    endpoint: String,
+    sampling_ratio: f64,
+    resource_attrs: Vec<KeyValue>,
+    metric_export_interval: Duration,
+    install_subscriber: bool,
+    env_filter: Option<String>,
+    metrics_enabled: bool,
+    logs_enabled: bool,
+}
+
+impl Default for OtelBuilder {
+    fn default() -> Self {
+        Self {
+            service_name: DEFAULT_SERVICE_NAME.to_string(),
+            service_version: None,
+            endpoint: DEFAULT_OTLP_ENDPOINT.to_string(),
+            sampling_ratio: 1.0,
+            resource_attrs: Vec::new(),
+            metric_export_interval: DEFAULT_METRIC_EXPORT_INTERVAL,
+            install_subscriber: false,
+            env_filter: None,
+            metrics_enabled: true,
+            logs_enabled: true,
+        }
+    }
+}
+
+impl OtelBuilder {
+    /// Set the `service.name` resource attribute. Required.
+    pub fn service_name(mut self, name: impl Into<String>) -> Self {
+        self.service_name = name.into();
+        self
+    }
+
+    /// Set the `service.version` resource attribute.
+    pub fn service_version(mut self, version: impl Into<String>) -> Self {
+        self.service_version = Some(version.into());
+        self
+    }
+
+    /// Override the OTLP gRPC endpoint. Defaults to `http://localhost:4317`.
+    pub fn otlp_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = endpoint.into();
+        self
+    }
+
+    /// Read the OTLP endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`, falling
+    /// back to the default if unset.
+    pub fn otlp_endpoint_from_env(mut self) -> Self {
+        if let Ok(endpoint) = env::var("OTEL_EXPORTER_OTLP_ENDPOINT") {
+            self.endpoint = endpoint;
+        }
+        self
+    }
+
+    /// Set the head sampler ratio. `1.0` records every span; `0.0` drops
+    /// every span. Defaults to `1.0`.
+    pub fn sampling_ratio(mut self, ratio: f64) -> Self {
+        self.sampling_ratio = ratio;
+        self
+    }
+
+    /// Attach an additional resource attribute (e.g. `deployment.environment`).
+    pub fn resource_attr(mut self, key: &'static str, value: impl Into<String>) -> Self {
+        self.resource_attrs.push(KeyValue::new(key, value.into()));
+        self
+    }
+
+    /// Override the metric export interval. Defaults to 10s.
+    pub fn metric_export_interval(mut self, interval: Duration) -> Self {
+        self.metric_export_interval = interval;
+        self
+    }
+
+    /// Install a global `tracing` subscriber that combines a stdout `fmt`
+    /// layer with the OTel bridge. The filter is read from the `RUST_LOG`
+    /// env var (default: `info`).
+    pub fn install_tracing_subscriber(mut self) -> Self {
+        self.install_subscriber = true;
+        self
+    }
+
+    /// Override the `RUST_LOG`-style filter applied to the installed
+    /// subscriber. Has no effect unless `install_tracing_subscriber()` was
+    /// called.
+    pub fn env_filter(mut self, filter: impl Into<String>) -> Self {
+        self.env_filter = Some(filter.into());
+        self
+    }
+
+    /// Skip the OTLP metrics exporter. Calls to `otel.counter(...)` etc.
+    /// still type-check and run, but record into a no-op meter provider.
+    /// Use this when your backend (e.g. Jaeger v2 with default config) only
+    /// accepts traces and would log `Unimplemented` errors otherwise.
+    pub fn disable_metrics(mut self) -> Self {
+        self.metrics_enabled = false;
+        self
+    }
+
+    /// Skip the OTLP log exporter and the `tracing` → OTel log bridge.
+    /// Stdout `fmt` logging via the installed subscriber is unaffected.
+    /// Use this when your backend doesn't accept logs (e.g. Jaeger v2 with
+    /// default config).
+    pub fn disable_logs(mut self) -> Self {
+        self.logs_enabled = false;
+        self
+    }
+
+    /// Finalize the configuration and start the SDK.
+    pub fn build(self) -> Result<Otel, Error> {
+        if !(0.0..=1.0).contains(&self.sampling_ratio) {
+            return Err(Error::InvalidSamplingRatio(self.sampling_ratio));
+        }
+        if self.endpoint.is_empty() {
+            return Err(Error::InvalidEndpoint {
+                endpoint: self.endpoint.clone(),
+                reason: "endpoint must not be empty".to_string(),
+            });
+        }
+
+        global::set_text_map_propagator(TraceContextPropagator::new());
+
+        let resource = build_resource(
+            &self.service_name,
+            self.service_version.as_deref(),
+            &self.resource_attrs,
+        );
+
+        let tracer_provider =
+            build_tracer_provider(&self.endpoint, self.sampling_ratio, resource.clone())?;
+        let meter_provider = if self.metrics_enabled {
+            build_meter_provider(
+                &self.endpoint,
+                self.metric_export_interval,
+                resource.clone(),
+            )?
+        } else {
+            // No reader attached → instruments are still created but
+            // measurements go nowhere. Cheaper than gating every metric call.
+            SdkMeterProvider::builder()
+                .with_resource(resource.clone())
+                .build()
+        };
+        let logger_provider = if self.logs_enabled {
+            Some(build_logger_provider(&self.endpoint, resource)?)
+        } else {
+            None
+        };
+
+        global::set_tracer_provider(tracer_provider.clone());
+        global::set_meter_provider(meter_provider.clone());
+
+        if self.install_subscriber {
+            install_subscriber(
+                &self.service_name,
+                &tracer_provider,
+                &meter_provider,
+                logger_provider.as_ref(),
+                self.env_filter.as_deref(),
+            )?;
+        }
+
+        let tracer = tracer_provider.tracer(self.service_name.clone());
+
+        Ok(Otel::new(
+            self.service_name,
+            tracer,
+            meter_provider.clone(),
+            ShutdownHandle::new(tracer_provider, meter_provider, logger_provider),
+        ))
+    }
+}
+
+fn build_resource(
+    service_name: &str,
+    service_version: Option<&str>,
+    extras: &[KeyValue],
+) -> Resource {
+    let mut builder = Resource::builder().with_service_name(service_name.to_string());
+    if let Some(version) = service_version {
+        builder = builder.with_attribute(KeyValue::new(
+            opentelemetry_semantic_conventions::resource::SERVICE_VERSION,
+            version.to_string(),
+        ));
+    }
+    if !extras.is_empty() {
+        builder = builder.with_attributes(extras.iter().cloned());
+    }
+    builder.build()
+}
+
+fn build_tracer_provider(
+    endpoint: &str,
+    sampling_ratio: f64,
+    resource: Resource,
+) -> Result<SdkTracerProvider, Error> {
+    let exporter = SpanExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint)
+        .build()
+        .map_err(|e| Error::TraceExporter(e.to_string()))?;
+
+    let sampler = if sampling_ratio >= 1.0 {
+        Sampler::AlwaysOn
+    } else if sampling_ratio <= 0.0 {
+        Sampler::AlwaysOff
+    } else {
+        Sampler::TraceIdRatioBased(sampling_ratio)
+    };
+
+    Ok(SdkTracerProvider::builder()
+        .with_batch_exporter(exporter)
+        .with_sampler(Sampler::ParentBased(Box::new(sampler)))
+        .with_resource(resource)
+        .build())
+}
+
+fn build_meter_provider(
+    endpoint: &str,
+    interval: Duration,
+    resource: Resource,
+) -> Result<SdkMeterProvider, Error> {
+    let exporter = MetricExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint)
+        .build()
+        .map_err(|e| Error::MetricsExporter(e.to_string()))?;
+
+    let reader = PeriodicReader::builder(exporter)
+        .with_interval(interval)
+        .build();
+
+    Ok(SdkMeterProvider::builder()
+        .with_reader(reader)
+        .with_resource(resource)
+        .build())
+}
+
+fn build_logger_provider(endpoint: &str, resource: Resource) -> Result<SdkLoggerProvider, Error> {
+    let exporter = LogExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint)
+        .build()
+        .map_err(|e| Error::LogsExporter(e.to_string()))?;
+
+    Ok(SdkLoggerProvider::builder()
+        .with_batch_exporter(exporter)
+        .with_resource(resource)
+        .build())
+}
+
+fn install_subscriber(
+    service_name: &str,
+    tracer_provider: &SdkTracerProvider,
+    meter_provider: &SdkMeterProvider,
+    logger_provider: Option<&SdkLoggerProvider>,
+    filter_override: Option<&str>,
+) -> Result<(), Error> {
+    let filter = match filter_override {
+        Some(f) => EnvFilter::try_new(f).map_err(|e| Error::Subscriber(e.to_string()))?,
+        None => EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+    };
+
+    let tracer = tracer_provider.tracer(service_name.to_string());
+    let otel_trace_layer = OpenTelemetryLayer::new(tracer);
+    let otel_metrics_layer = MetricsLayer::new(meter_provider.clone());
+    let otel_log_bridge = logger_provider
+        .map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new);
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(otel_trace_layer)
+        .with(otel_metrics_layer)
+        .with(otel_log_bridge)
+        .try_init()
+        .map_err(|e| Error::Subscriber(e.to_string()))?;
+
+    Ok(())
+}

@@ -6,6 +6,7 @@ members = [
     "crates/db",
     "crates/excel",
     "crates/metadata",
+    "crates/otel",
     "crates/validation",
     "crates/worker",
 ]
@@ -16,6 +17,7 @@ default-members = [
     "crates/db",
     "crates/excel",
     "crates/metadata",
+    "crates/otel",
     "crates/validation",
 ]
 resolver = "3"
@@ -30,7 +32,8 @@ api = { path = "crates/api" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }
-tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread", "signal"] }
 db = { path = "crates/db" }
 config = { path = "crates/config" }
 metadata = { path = "crates/metadata" }
+otel = { path = "crates/otel" }

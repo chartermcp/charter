@@ -1,0 +1,23 @@
+[package]
+name = "otel"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["matched-path"] }
+dashmap = "6"
+opentelemetry = "0.32"
+opentelemetry-appender-tracing = "0.32"
+opentelemetry_sdk = { version = "0.32", features = ["rt-tokio", "metrics", "trace", "logs"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = [
+    "grpc-tonic",
+    "trace",
+    "metrics",
+    "logs",
+] }
+opentelemetry-semantic-conventions = { version = "0.32", features = ["semconv_experimental"] }
+thiserror = "2"
+tower = "0.5"
+tracing = "0.1"
+tracing-opentelemetry = "0.33"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

@@ -9,5 +9,20 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
+  # Jaeger v2.x is a full OTLP backend: it embeds the OpenTelemetry Collector
+  # so the app can ship OTLP straight to it on 4317 (gRPC) / 4318 (HTTP).
+  # UI: http://localhost:16686
+  # See https://www.jaegertracing.io/docs/2.18/
+  jaeger:
+    image: jaegertracing/jaeger:2.18.0
+    ports:
+      - "16686:16686"   # web UI
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP
+    environment:
+      # Tell Jaeger's internal collector to accept OTLP from any host.
+      COLLECTOR_OTLP_ENABLED: "true"
+
 volumes:
   postgres_data:
