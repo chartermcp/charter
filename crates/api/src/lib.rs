@@ -1,9 +1,9 @@
 use axum::{Router, routing::get};
-use sqlx::postgres::PgPool;
+use db::Pool;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: PgPool,
+    pub pool: Pool,
 }
 
 pub fn router() -> Router {

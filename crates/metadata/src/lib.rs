@@ -5,7 +5,7 @@
 
 use axum::Router;
 use axum::routing::get;
-use sqlx::PgPool;
+use db::Pool;
 
 mod error;
 mod fields;
@@ -19,7 +19,7 @@ pub use error::ApiError;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: PgPool,
+    pub pool: Pool,
 }
 
 /// Build a router exposing CRUD over the four registry resources.
@@ -33,7 +33,7 @@ pub struct AppState {
 ///   - `/permissions/:id` — GET, PATCH, DELETE
 ///   - `/webhooks`        — POST, GET (list)
 ///   - `/webhooks/:id`    — GET, PATCH, DELETE
-pub fn router(pool: PgPool) -> Router {
+pub fn router(pool: Pool) -> Router {
     Router::new()
         .route(
             "/resources",

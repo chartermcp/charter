@@ -1,7 +1,5 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use sqlx::error::ErrorKind;
-use sqlx::postgres::PgDatabaseError;
 use validation::{ErrorDocument, ErrorSource, JsonApiError};
 
 /// Errors surfaced by metadata handlers. Every variant maps to a JSON:API
@@ -19,7 +17,7 @@ pub enum ApiError {
     BadRequest(String),
 
     #[error("database error: {0}")]
-    Database(#[from] sqlx::Error),
+    Database(#[from] db::Error),
 
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
@@ -70,24 +68,11 @@ fn simple(
     )
 }
 
-fn map_database_error(err: sqlx::Error) -> (StatusCode, JsonApiError) {
-    let Some(db_err) = err.as_database_error() else {
-        tracing::error!(error = %err, "non-database sqlx error");
-        return simple(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "Internal Server Error",
-            "an internal error occurred".to_string(),
-        );
-    };
-
-    let pg = db_err.try_downcast_ref::<PgDatabaseError>();
-    let detail_line = pg.and_then(|p| p.detail());
-
-    match db_err.kind() {
-        ErrorKind::UniqueViolation => {
+fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
+    match err {
+        db::Error::UniqueViolation { detail, .. } => {
             let status = StatusCode::CONFLICT;
-            let (detail, source) = match detail_line.and_then(parse_key_detail) {
+            let (detail, source) = match detail.as_deref().and_then(parse_key_detail) {
                 Some(KeyDetail { columns, values }) if columns.len() == 1 => (
                     format!(
                         "the value `{}` for `{}` is already in use",
@@ -122,9 +107,9 @@ fn map_database_error(err: sqlx::Error) -> (StatusCode, JsonApiError) {
                 },
             )
         }
-        ErrorKind::ForeignKeyViolation => {
+        db::Error::ForeignKeyViolation { detail, .. } => {
             let status = StatusCode::BAD_REQUEST;
-            let (detail, source) = match detail_line.and_then(parse_key_detail) {
+            let (detail, source) = match detail.as_deref().and_then(parse_key_detail) {
                 Some(KeyDetail { columns, values }) if columns.len() == 1 => (
                     format!(
                         "referenced record for `{}`=`{}` does not exist",
@@ -151,9 +136,9 @@ fn map_database_error(err: sqlx::Error) -> (StatusCode, JsonApiError) {
                 },
             )
         }
-        ErrorKind::NotNullViolation => {
+        db::Error::NotNullViolation { column } => {
             let status = StatusCode::UNPROCESSABLE_ENTITY;
-            let column = pg.and_then(|p| p.column()).unwrap_or("(unknown)");
+            let column = column.as_deref().unwrap_or("(unknown)");
             (
                 status,
                 JsonApiError {
@@ -168,9 +153,9 @@ fn map_database_error(err: sqlx::Error) -> (StatusCode, JsonApiError) {
                 },
             )
         }
-        ErrorKind::CheckViolation => {
+        db::Error::CheckViolation { constraint } => {
             let status = StatusCode::UNPROCESSABLE_ENTITY;
-            let constraint = pg.and_then(|p| p.constraint()).unwrap_or("(unknown)");
+            let constraint = constraint.as_deref().unwrap_or("(unknown)");
             simple(
                 status,
                 "check_violation",
@@ -178,8 +163,8 @@ fn map_database_error(err: sqlx::Error) -> (StatusCode, JsonApiError) {
                 format!("value violates check constraint `{constraint}`"),
             )
         }
-        _ => {
-            tracing::error!(error = %err, "unhandled database error");
+        other => {
+            tracing::error!(error = %other, "unhandled database error");
             simple(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",

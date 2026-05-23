@@ -1,18 +1,29 @@
 use std::env;
 
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::error::ErrorKind;
+use sqlx::postgres::{PgDatabaseError, PgPoolOptions};
 
 mod client;
+mod fields;
 mod manager;
 mod name;
+mod permissions;
 mod record;
+mod resources;
+mod webhooks;
 
 pub use client::Client;
+pub use fields::{CreateField, Fields, FieldsFilter, FieldRow, UpdateField};
 pub use manager::Manager;
 pub use name::safe_table_name;
+pub use permissions::{
+    CreatePermission, Permissions, PermissionsFilter, PermissionRow, UpdatePermission,
+};
 pub use record::Record;
+pub use resources::{CreateResource, ResourceRow, Resources, UpdateResource};
 pub use sqlx::PgPool as Pool;
+pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -20,11 +31,52 @@ pub enum Error {
     EnvMissing(&'static str),
     #[error("invalid jsonb key or path: {0}")]
     InvalidJsonKey(String),
+    #[error("unique violation{}", .constraint.as_deref().map(|c| format!(" on `{c}`")).unwrap_or_default())]
+    UniqueViolation {
+        constraint: Option<String>,
+        detail: Option<String>,
+    },
+    #[error("foreign key violation{}", .constraint.as_deref().map(|c| format!(" on `{c}`")).unwrap_or_default())]
+    ForeignKeyViolation {
+        constraint: Option<String>,
+        detail: Option<String>,
+    },
+    #[error("not-null violation{}", .column.as_deref().map(|c| format!(" on `{c}`")).unwrap_or_default())]
+    NotNullViolation { column: Option<String> },
+    #[error("check violation{}", .constraint.as_deref().map(|c| format!(" on `{c}`")).unwrap_or_default())]
+    CheckViolation { constraint: Option<String> },
     #[error(transparent)]
-    Sqlx(#[from] sqlx::Error),
+    Sqlx(sqlx::Error),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(err: sqlx::Error) -> Self {
+        classify_error(err)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Classify a raw `sqlx::Error` into one of the structured constraint-violation
+/// variants when possible, otherwise wrap it as `Sqlx`. This is the only place
+/// the crate inspects `PgDatabaseError` directly.
+fn classify_error(err: sqlx::Error) -> Error {
+    let Some(db_err) = err.as_database_error() else {
+        return Error::Sqlx(err);
+    };
+    let pg = db_err.try_downcast_ref::<PgDatabaseError>();
+    let constraint = pg.and_then(|p| p.constraint()).map(str::to_string);
+    let detail = pg.and_then(|p| p.detail()).map(str::to_string);
+    let column = pg.and_then(|p| p.column()).map(str::to_string);
+
+    match db_err.kind() {
+        ErrorKind::UniqueViolation => Error::UniqueViolation { constraint, detail },
+        ErrorKind::ForeignKeyViolation => Error::ForeignKeyViolation { constraint, detail },
+        ErrorKind::NotNullViolation => Error::NotNullViolation { column },
+        ErrorKind::CheckViolation => Error::CheckViolation { constraint },
+        _ => Error::Sqlx(err),
+    }
+}
 
 /// Canonical column shape (name, `information_schema.columns.data_type`).
 pub const STANDARD_COLUMNS: &[(&str, &str)] = &[

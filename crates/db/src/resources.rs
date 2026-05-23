@@ -1,0 +1,128 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use uuid::Uuid;
+
+use crate::Result;
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct ResourceRow {
+    pub id: Uuid,
+    pub name: String,
+    pub description: Option<String>,
+    pub enabled: bool,
+    pub read_only: bool,
+    pub enable_soft_delete: bool,
+    pub allow_anonymous_access: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CreateResource {
+    pub name: String,
+    pub description: Option<String>,
+    pub enabled: Option<bool>,
+    pub read_only: Option<bool>,
+    pub enable_soft_delete: Option<bool>,
+    pub allow_anonymous_access: Option<bool>,
+}
+
+/// Outer `Some` means the caller is updating that field; inner `Option` carries
+/// the new value (with `None` meaning "set to NULL"). Bare `Option<bool>` is
+/// used for plain scalar updates where there's no meaningful NULL state.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateResource {
+    pub description: Option<Option<String>>,
+    pub enabled: Option<bool>,
+    pub read_only: Option<bool>,
+    pub enable_soft_delete: Option<bool>,
+    pub allow_anonymous_access: Option<bool>,
+}
+
+const COLUMNS: &str =
+    "id, name, description, enabled, read_only, enable_soft_delete, \
+     allow_anonymous_access, created_at, updated_at";
+
+#[derive(Debug, Clone)]
+pub struct Resources {
+    pool: PgPool,
+}
+
+impl Resources {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn list(&self) -> Result<Vec<ResourceRow>> {
+        let sql = format!("SELECT {COLUMNS} FROM sn_resources ORDER BY name");
+        let rows = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows)
+    }
+
+    pub async fn get(&self, id: Uuid) -> Result<Option<ResourceRow>> {
+        let sql = format!("SELECT {COLUMNS} FROM sn_resources WHERE id = $1");
+        let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn create(&self, input: CreateResource) -> Result<ResourceRow> {
+        let sql = format!(
+            "INSERT INTO sn_resources
+                (name, description, enabled, read_only, enable_soft_delete, allow_anonymous_access)
+             VALUES ($1, $2, COALESCE($3, true), COALESCE($4, false), COALESCE($5, false), COALESCE($6, false))
+             RETURNING {COLUMNS}"
+        );
+        let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
+            .bind(&input.name)
+            .bind(&input.description)
+            .bind(input.enabled)
+            .bind(input.read_only)
+            .bind(input.enable_soft_delete)
+            .bind(input.allow_anonymous_access)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn update(&self, id: Uuid, input: UpdateResource) -> Result<Option<ResourceRow>> {
+        let description_set = input.description.is_some();
+        let description_value = input.description.unwrap_or(None);
+
+        let sql = format!(
+            "UPDATE sn_resources SET
+                description            = CASE WHEN $2 THEN $3 ELSE description END,
+                enabled                = COALESCE($4, enabled),
+                read_only              = COALESCE($5, read_only),
+                enable_soft_delete     = COALESCE($6, enable_soft_delete),
+                allow_anonymous_access = COALESCE($7, allow_anonymous_access),
+                updated_at             = now()
+             WHERE id = $1
+             RETURNING {COLUMNS}"
+        );
+        let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
+            .bind(id)
+            .bind(description_set)
+            .bind(description_value)
+            .bind(input.enabled)
+            .bind(input.read_only)
+            .bind(input.enable_soft_delete)
+            .bind(input.allow_anonymous_access)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<bool> {
+        let result = sqlx::query("DELETE FROM sn_resources WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+}
