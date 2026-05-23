@@ -10,6 +10,7 @@ members = [
     "crates/otel",
     "crates/validation",
     "crates/worker",
+    "tests",
 ]
 default-members = [
     ".",
@@ -35,7 +36,11 @@ auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }
-tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread", "signal"] }
+tokio = { version = "1.52.3", features = [
+    "macros",
+    "rt-multi-thread",
+    "signal",
+] }
 db = { path = "crates/db" }
 config = { path = "crates/config" }
 metadata = { path = "crates/metadata" }
