@@ -1,9 +1,9 @@
 use axum::{Router, routing::get};
-use db::Pool;
+use db::Client;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: Pool,
+    pub client: Client,
 }
 
 /// Base router. Contains routes that don't need any application state — used
