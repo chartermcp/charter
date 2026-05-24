@@ -103,6 +103,22 @@ async fn sign_up_email_rejects_invalid_input() {
             body: json!({ "name": "Alice", "email": "not-an-email", "password": "long-enough-pw" }),
         },
         Case {
+            name: "email missing domain after @",
+            body: json!({ "name": "Alice", "email": "jason@", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "email missing local part",
+            body: json!({ "name": "Alice", "email": "@example.com", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "email domain has no TLD",
+            body: json!({ "name": "Alice", "email": "alice@example", "password": "long-enough-pw" }),
+        },
+        Case {
+            name: "email contains internal whitespace",
+            body: json!({ "name": "Alice", "email": "alice @example.com", "password": "long-enough-pw" }),
+        },
+        Case {
             name: "email is empty string",
             body: json!({ "name": "Alice", "email": "", "password": "long-enough-pw" }),
         },

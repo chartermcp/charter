@@ -77,6 +77,65 @@ pub fn http_url(value: &str) -> Result<(), (&'static str, String)> {
     Ok(())
 }
 
+/// Pragmatic email check — not full RFC 5322.
+///
+/// Requires a single `@`, a non-empty local part, and a domain with at least
+/// one dot and non-empty labels (so `foo@bar` and `foo@` are both rejected).
+/// Whitespace is disallowed anywhere. Callers should already have trimmed and
+/// lowercased the value if they want case-insensitive uniqueness.
+pub fn email(value: &str) -> Result<(), (&'static str, String)> {
+    if value.is_empty() {
+        return Err(("required", "must not be empty".to_owned()));
+    }
+    if value.chars().any(char::is_whitespace) {
+        return Err(("invalid_email", "must not contain whitespace".to_owned()));
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return Err((
+            "invalid_email",
+            "must contain a local part and domain separated by @".to_owned(),
+        ));
+    };
+    if local.is_empty() {
+        return Err(("invalid_email", "missing local part before @".to_owned()));
+    }
+    if domain.is_empty() {
+        return Err(("invalid_email", "missing domain after @".to_owned()));
+    }
+    if domain.contains('@') {
+        return Err(("invalid_email", "must contain exactly one @".to_owned()));
+    }
+    if domain.starts_with('.') || domain.ends_with('.') {
+        return Err((
+            "invalid_email",
+            "domain must not start or end with a dot".to_owned(),
+        ));
+    }
+    let mut labels = domain.split('.');
+    let mut label_count = 0;
+    let mut last_label_len = 0;
+    for label in labels.by_ref() {
+        if label.is_empty() {
+            return Err(("invalid_email", "domain has an empty label".to_owned()));
+        }
+        label_count += 1;
+        last_label_len = label.chars().count();
+    }
+    if label_count < 2 {
+        return Err((
+            "invalid_email",
+            "domain must include a top-level domain".to_owned(),
+        ));
+    }
+    if last_label_len < 2 {
+        return Err((
+            "invalid_email",
+            "top-level domain must be at least 2 characters".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Require that `value` matches one of `allowed`. The error lists the full
 /// allowed set so clients can correct the request without a docs lookup.
 pub fn one_of(value: &str, allowed: &[&str]) -> Result<(), (&'static str, String)> {
@@ -121,6 +180,28 @@ mod tests {
         assert!(http_url("ftp://x.com").is_err());
         assert!(http_url("https://").is_err());
         assert!(http_url("not a url").is_err());
+    }
+
+    #[test]
+    fn email_accepts_valid() {
+        assert!(email("alice@example.com").is_ok());
+        assert!(email("a.b+tag@sub.example.co").is_ok());
+        assert!(email("x@y.io").is_ok());
+    }
+
+    #[test]
+    fn email_rejects_invalid() {
+        assert!(email("").is_err());
+        assert!(email("jason@").is_err());
+        assert!(email("@example.com").is_err());
+        assert!(email("foo@bar").is_err());
+        assert!(email("foo@bar.").is_err());
+        assert!(email("foo@.bar").is_err());
+        assert!(email("foo@bar..com").is_err());
+        assert!(email("foo bar@example.com").is_err());
+        assert!(email("foo@@example.com").is_err());
+        assert!(email("foo@example.c").is_err());
+        assert!(email("not-an-email").is_err());
     }
 
     #[test]

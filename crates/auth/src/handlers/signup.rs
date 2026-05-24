@@ -19,6 +19,7 @@ use chrono::Utc;
 use db::auth::{CreateAccount, CreateSession, CreateUser};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use validation::rules::email as email_rule;
 use validation::{Document, resource};
 
 use crate::cookies;
@@ -49,7 +50,7 @@ pub(crate) async fn handler(
     }
 
     let email = body.email.trim().to_lowercase();
-    if email.is_empty() || !email.contains('@') {
+    if email_rule(&email).is_err() {
         return Err(AuthError::BadRequest("email"));
     }
     if body.name.trim().is_empty() {
