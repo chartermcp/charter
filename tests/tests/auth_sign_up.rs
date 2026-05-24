@@ -227,8 +227,9 @@ async fn sign_up_email_rejects_empty_body() {
 }
 
 #[tokio::test]
-async fn sign_up_email_rejects_duplicate_email() {
-    // Arrange
+async fn sign_up_email_rejects_duplicate_email_without_leaking() {
+    // Arrange — a duplicate signup must look identical to any other rejected
+    // email input, so an unauthenticated caller can't enumerate accounts.
     let app = TestApp::spawn().await;
     let email = format!("dup-{}@example.test", Uuid::new_v4());
     let body = json!({
@@ -254,11 +255,19 @@ async fn sign_up_email_rejects_duplicate_email() {
         .await
         .expect("second request completes");
 
-    // Assert
-    assert_eq!(response.status(), 409, "expected 409 Conflict");
+    // Assert — same envelope as an invalid email format, with no hint that
+    // the address already exists.
+    assert_eq!(response.status(), 400);
     assert_jsonapi_content_type(&response);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("EMAIL_TAKEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("BAD_REQUEST"));
+    assert_eq!(body["errors"][0]["title"].as_str(), Some("Bad Request"));
+    let payload = serde_json::to_string(&body).expect("serialize body");
+    let lower = payload.to_lowercase();
+    assert!(
+        !lower.contains("already") && !lower.contains("taken") && !lower.contains("registered"),
+        "response must not hint at account existence, got {body}"
+    );
 }
 
 #[tokio::test]

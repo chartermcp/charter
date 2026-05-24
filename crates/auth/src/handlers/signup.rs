@@ -61,8 +61,11 @@ pub(crate) async fn handler(
     }
 
     let users = state.users();
+    // Don't differentiate "email already registered" from "email rejected" —
+    // a distinct response here would let an unauthenticated caller enumerate
+    // which addresses already have accounts.
     if users.find_by_email(&email).await?.is_some() {
-        return Err(AuthError::EmailTaken);
+        return Err(AuthError::BadRequest("email"));
     }
 
     let user = users

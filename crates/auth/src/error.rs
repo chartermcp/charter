@@ -16,9 +16,6 @@ pub enum AuthError {
     #[error("invalid credentials")]
     InvalidCredentials,
 
-    #[error("email already registered")]
-    EmailTaken,
-
     #[error("session not found or expired")]
     SessionExpired,
 
@@ -65,11 +62,6 @@ impl AuthError {
                 title: "Invalid Credentials",
                 code: "INVALID_CREDENTIALS",
             },
-            Self::EmailTaken => Mapped {
-                status: StatusCode::CONFLICT,
-                title: "Email Already Registered",
-                code: "EMAIL_TAKEN",
-            },
             Self::SessionExpired => Mapped {
                 status: StatusCode::UNAUTHORIZED,
                 title: "Session Expired",
@@ -90,13 +82,16 @@ impl AuthError {
                 title: "Too Many Requests",
                 code: "RATE_LIMITED",
             },
+            // Don't leak duplicate-email status: a race past the pre-check
+            // collapses into the same generic 400 the handler uses for any
+            // rejected email input, so callers can't enumerate accounts.
             Self::Db(db::Error::UniqueViolation { constraint, .. })
                 if constraint.as_deref() == Some("idx_user_email") =>
             {
                 Mapped {
-                    status: StatusCode::CONFLICT,
-                    title: "Email Already Registered",
-                    code: "EMAIL_TAKEN",
+                    status: StatusCode::BAD_REQUEST,
+                    title: "Bad Request",
+                    code: "BAD_REQUEST",
                 }
             }
             Self::Password | Self::Db(_) => Mapped {
@@ -104,6 +99,29 @@ impl AuthError {
                 title: "Internal Server Error",
                 code: "INTERNAL_ERROR",
             },
+        }
+    }
+
+    /// Public-facing `detail` string. Defaults to `Display`, but variants that
+    /// would leak internals (e.g. a DB constraint name) override it here.
+    fn detail(&self) -> String {
+        match self {
+            Self::Db(db::Error::UniqueViolation { constraint, .. })
+                if constraint.as_deref() == Some("idx_user_email") =>
+            {
+                // Match the BadRequest("email") wording exactly so duplicate
+                // and invalid-format emails produce byte-identical responses.
+                "missing or invalid body field: email".to_owned()
+            }
+            Self::BadRequest(_)
+            | Self::InvalidJson(_)
+            | Self::InvalidCredentials
+            | Self::SessionExpired
+            | Self::Unauthenticated
+            | Self::Forbidden
+            | Self::Password
+            | Self::RateLimited { .. }
+            | Self::Db(_) => self.to_string(),
         }
     }
 
@@ -117,7 +135,6 @@ impl AuthError {
             }),
             Self::BadRequest(_)
             | Self::InvalidCredentials
-            | Self::EmailTaken
             | Self::SessionExpired
             | Self::Unauthenticated
             | Self::Forbidden
@@ -148,7 +165,7 @@ impl IntoResponse for AuthError {
                 status: m.status.as_u16().to_string(),
                 code: m.code,
                 title: m.title,
-                detail: self.to_string(),
+                detail: self.detail(),
                 source,
             }],
         };
