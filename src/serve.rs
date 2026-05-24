@@ -19,6 +19,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
         .disable_metrics()
         .disable_logs()
         .install_tracing_subscriber()
+        .env_filter(default_log_filter())
         .build()
         .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
 
@@ -94,6 +95,17 @@ fn database_host_from_env() -> String {
     // Trim query string.
     let trimmed = after_creds.split('?').next().unwrap_or(after_creds);
     trimmed.to_owned()
+}
+
+/// Honor `RUST_LOG` if set, but default-suppress sqlx's per-statement query
+/// logs unless the user explicitly opted in by naming `sqlx` in `RUST_LOG`.
+fn default_log_filter() -> String {
+    let base = std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_owned());
+    if base.contains("sqlx") {
+        base
+    } else {
+        format!("{base},sqlx=warn")
+    }
 }
 
 fn start_compose() -> io::Result<()> {
