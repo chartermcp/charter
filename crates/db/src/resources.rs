@@ -54,15 +54,24 @@ impl Resources {
     }
 
     pub async fn list(&self) -> Result<Vec<ResourceRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM sn_resources ORDER BY name");
+        let sql = format!("SELECT {COLUMNS} FROM resources ORDER BY name");
         let rows = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
             .fetch_all(&self.pool)
             .await?;
         Ok(rows)
     }
 
+    pub async fn exists_by_name(&self, name: &str) -> Result<bool> {
+        let (exists,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM resources WHERE name = $1)")
+                .bind(name)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(exists)
+    }
+
     pub async fn get(&self, id: Uuid) -> Result<Option<ResourceRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM sn_resources WHERE id = $1");
+        let sql = format!("SELECT {COLUMNS} FROM resources WHERE id = $1");
         let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
@@ -72,7 +81,7 @@ impl Resources {
 
     pub async fn create(&self, input: CreateResource) -> Result<ResourceRow> {
         let sql = format!(
-            "INSERT INTO sn_resources
+            "INSERT INTO resources
                 (name, description, enabled, read_only, allow_anonymous_access)
              VALUES ($1, $2, COALESCE($3, true), COALESCE($4, false), COALESCE($5, false))
              RETURNING {COLUMNS}"
@@ -93,7 +102,7 @@ impl Resources {
         let description_value = input.description.unwrap_or(None);
 
         let sql = format!(
-            "UPDATE sn_resources SET
+            "UPDATE resources SET
                 description            = CASE WHEN $2 THEN $3 ELSE description END,
                 enabled                = COALESCE($4, enabled),
                 read_only              = COALESCE($5, read_only),
@@ -115,7 +124,7 @@ impl Resources {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM sn_resources WHERE id = $1")
+        let result = sqlx::query("DELETE FROM resources WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;

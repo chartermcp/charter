@@ -62,7 +62,7 @@ impl Permissions {
         let rows = match (filter.resource_id, filter.role.as_deref()) {
             (Some(rid), Some(role)) => {
                 let sql = format!(
-                    "SELECT {COLUMNS} FROM sn_permissions \
+                    "SELECT {COLUMNS} FROM permissions \
                      WHERE resource_id = $1 AND role = $2 \
                      ORDER BY action"
                 );
@@ -74,7 +74,7 @@ impl Permissions {
             }
             (Some(rid), None) => {
                 let sql = format!(
-                    "SELECT {COLUMNS} FROM sn_permissions \
+                    "SELECT {COLUMNS} FROM permissions \
                      WHERE resource_id = $1 ORDER BY role, action"
                 );
                 sqlx::query_as::<_, PermissionRow>(AssertSqlSafe(sql))
@@ -84,7 +84,7 @@ impl Permissions {
             }
             (None, Some(role)) => {
                 let sql = format!(
-                    "SELECT {COLUMNS} FROM sn_permissions \
+                    "SELECT {COLUMNS} FROM permissions \
                      WHERE role = $1 ORDER BY resource_id, action"
                 );
                 sqlx::query_as::<_, PermissionRow>(AssertSqlSafe(sql))
@@ -93,9 +93,8 @@ impl Permissions {
                     .await?
             }
             (None, None) => {
-                let sql = format!(
-                    "SELECT {COLUMNS} FROM sn_permissions ORDER BY resource_id, role, action"
-                );
+                let sql =
+                    format!("SELECT {COLUMNS} FROM permissions ORDER BY resource_id, role, action");
                 sqlx::query_as::<_, PermissionRow>(AssertSqlSafe(sql))
                     .fetch_all(&self.pool)
                     .await?
@@ -105,7 +104,7 @@ impl Permissions {
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<PermissionRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM sn_permissions WHERE id = $1");
+        let sql = format!("SELECT {COLUMNS} FROM permissions WHERE id = $1");
         let row = sqlx::query_as::<_, PermissionRow>(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
@@ -115,7 +114,7 @@ impl Permissions {
 
     pub async fn create(&self, input: CreatePermission) -> Result<PermissionRow> {
         let sql = format!(
-            "INSERT INTO sn_permissions (resource_id, role, action, fields, filters, checks)
+            "INSERT INTO permissions (resource_id, role, action, fields, filters, checks)
              VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING {COLUMNS}"
         );
@@ -138,7 +137,7 @@ impl Permissions {
         let checks_value = input.checks.unwrap_or(None);
 
         let sql = format!(
-            "UPDATE sn_permissions SET
+            "UPDATE permissions SET
                 role       = COALESCE($2, role),
                 action     = COALESCE($3, action),
                 fields     = COALESCE($4, fields),
@@ -163,7 +162,7 @@ impl Permissions {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM sn_permissions WHERE id = $1")
+        let result = sqlx::query("DELETE FROM permissions WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;

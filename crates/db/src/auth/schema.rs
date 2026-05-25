@@ -20,8 +20,9 @@ use crate::Result;
 
 /// Create every Better-Auth-compatible table (and the custom `_userInvitations`
 /// table) plus their indexes, idempotently. Wrapped in a single transaction.
+
 #[allow(clippy::too_many_lines)] // sequence of CREATE TABLE/INDEX blocks; splitting just shuffles SQL
-pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
 
     // ---- user (core + admin plugin extensions) -----------------------------
@@ -249,7 +250,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
 }
 
 /// Drop every auth table in dependency order. Used by tests.
-pub async fn drop_schema(pool: &PgPool) -> Result<()> {
+pub(crate) async fn drop_schema(pool: &PgPool) -> Result<()> {
     for sql in [
         r#"DROP TABLE IF EXISTS "_token_throttle" CASCADE"#,
         r#"DROP TABLE IF EXISTS "_userInvitations" CASCADE"#,

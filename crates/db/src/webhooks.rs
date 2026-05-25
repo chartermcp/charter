@@ -56,7 +56,7 @@ impl Webhooks {
     }
 
     pub async fn list(&self) -> Result<Vec<WebhookRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM sn_webhooks ORDER BY name");
+        let sql = format!("SELECT {COLUMNS} FROM webhooks ORDER BY name");
         let rows = sqlx::query_as::<_, WebhookRow>(AssertSqlSafe(sql))
             .fetch_all(&self.pool)
             .await?;
@@ -64,7 +64,7 @@ impl Webhooks {
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<WebhookRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM sn_webhooks WHERE id = $1");
+        let sql = format!("SELECT {COLUMNS} FROM webhooks WHERE id = $1");
         let row = sqlx::query_as::<_, WebhookRow>(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
@@ -74,7 +74,7 @@ impl Webhooks {
 
     pub async fn create(&self, input: CreateWebhook) -> Result<WebhookRow> {
         let sql = format!(
-            "INSERT INTO sn_webhooks
+            "INSERT INTO webhooks
                 (name, url, event_pattern, enabled, headers, retry_config, field_ids)
              VALUES ($1, $2, $3, COALESCE($4, true), $5, $6, $7)
              RETURNING {COLUMNS}"
@@ -101,7 +101,7 @@ impl Webhooks {
         let field_ids_value = input.field_ids.unwrap_or(None);
 
         let sql = format!(
-            "UPDATE sn_webhooks SET
+            "UPDATE webhooks SET
                 url           = COALESCE($2, url),
                 event_pattern = COALESCE($3, event_pattern),
                 enabled       = COALESCE($4, enabled),
@@ -129,7 +129,7 @@ impl Webhooks {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM sn_webhooks WHERE id = $1")
+        let result = sqlx::query("DELETE FROM webhooks WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;

@@ -63,9 +63,7 @@ impl TestApp {
             .await
             .expect("connect to test postgres");
 
-        db::auth::ensure_schema(&pool)
-            .await
-            .expect("apply auth schema");
+        db::ensure_schema(&pool).await.expect("apply schema");
 
         // Bind first so the harness's `base_url` matches the OAuth provider's
         // `callbackURL` allow-list (`base_url` is always trusted).
@@ -89,7 +87,7 @@ impl TestApp {
         mutate(&mut config);
 
         let state = AuthState::new(pool.clone(), config.clone());
-        let app = api::router_with_auth(state);
+        let app = api::router_with_auth(state, pool.clone());
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");

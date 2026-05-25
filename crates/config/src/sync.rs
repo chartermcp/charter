@@ -10,7 +10,7 @@ use crate::{Error, Result};
 
 /// Apply `cfg` to the database.
 ///
-/// Upserts registry rows in `sn_*` tables and (for each enabled resource)
+/// Upserts registry rows in the registry tables and (for each enabled resource)
 /// creates the matching data table via `db::Manager`. Idempotent — re-running
 /// with the same config is a no-op beyond `updated_at` bumps.
 ///
@@ -77,7 +77,7 @@ async fn upsert_resource(
     r: &Resource,
 ) -> Result<Uuid> {
     let id: Uuid = sqlx::query_scalar(
-        r"INSERT INTO sn_resources
+        r"INSERT INTO resources
              (name, description, enabled, read_only, allow_anonymous_access, updated_at)
            VALUES ($1, $2, $3, $4, $5, now())
            ON CONFLICT (name) DO UPDATE SET
@@ -123,7 +123,7 @@ async fn upsert_field(
     };
 
     let id: Uuid = sqlx::query_scalar(
-        r"INSERT INTO sn_fields
+        r"INSERT INTO fields
              (resource_id, name, field_type, required, sortable, searchable, is_unique,
               display_name, description, content_type, default_value, enum_values,
               validations, generated_from, relations, updated_at)
@@ -183,7 +183,7 @@ async fn upsert_permission(
     };
 
     let id: Uuid = sqlx::query_scalar(
-        r"INSERT INTO sn_permissions
+        r"INSERT INTO permissions
              (resource_id, role, action, fields, filters, checks, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, now())
            ON CONFLICT (resource_id, role, action) DO UPDATE SET
@@ -222,7 +222,7 @@ async fn upsert_webhook(
     };
 
     let id: Uuid = sqlx::query_scalar(
-        r"INSERT INTO sn_webhooks
+        r"INSERT INTO webhooks
              (name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, now())
            ON CONFLICT (name) DO UPDATE SET
@@ -250,7 +250,7 @@ async fn upsert_webhook(
 /// Remove a resource (cascades to its fields and permissions) and drop the
 /// underlying data table.
 pub async fn delete_resource(pool: &PgPool, name: &str) -> Result<bool> {
-    let result = sqlx::query("DELETE FROM sn_resources WHERE name = $1")
+    let result = sqlx::query("DELETE FROM resources WHERE name = $1")
         .bind(name)
         .execute(pool)
         .await?;
@@ -263,7 +263,7 @@ pub async fn delete_resource(pool: &PgPool, name: &str) -> Result<bool> {
 
 /// Remove a webhook by name.
 pub async fn delete_webhook(pool: &PgPool, name: &str) -> Result<bool> {
-    let result = sqlx::query("DELETE FROM sn_webhooks WHERE name = $1")
+    let result = sqlx::query("DELETE FROM webhooks WHERE name = $1")
         .bind(name)
         .execute(pool)
         .await?;

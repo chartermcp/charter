@@ -20,7 +20,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
     #[allow(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
     let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = sqlx::query_as(
         r"SELECT id, name, description, enabled, read_only, allow_anonymous_access
-               FROM sn_resources ORDER BY name",
+               FROM resources ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
@@ -42,7 +42,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         r"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
                   display_name, description, content_type, default_value, enum_values,
                   validations, generated_from, relations
-           FROM sn_fields ORDER BY resource_id, name",
+           FROM fields ORDER BY resource_id, name",
     )
     .fetch_all(pool)
     .await?;
@@ -52,7 +52,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         let resource_name = id_to_name
             .get(&row.resource_id)
             .ok_or_else(|| Error::DanglingForeignKey {
-                table: "sn_fields",
+                table: "fields",
                 resource_id: row.resource_id,
             })?
             .clone();
@@ -102,7 +102,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
 
     let permission_rows: Vec<PermissionRow> = sqlx::query_as(
         r"SELECT resource_id, role, action, fields, filters, checks
-           FROM sn_permissions ORDER BY resource_id, role, action",
+           FROM permissions ORDER BY resource_id, role, action",
     )
     .fetch_all(pool)
     .await?;
@@ -112,7 +112,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         let resource_name = id_to_name
             .get(&row.resource_id)
             .ok_or_else(|| Error::DanglingForeignKey {
-                table: "sn_permissions",
+                table: "permissions",
                 resource_id: row.resource_id,
             })?
             .clone();
@@ -140,7 +140,7 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
 
     let webhook_rows: Vec<WebhookRow> = sqlx::query_as(
         r"SELECT name, url, event_pattern, enabled, headers, retry_config, field_ids
-           FROM sn_webhooks ORDER BY name",
+           FROM webhooks ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
@@ -188,7 +188,7 @@ pub async fn export_yaml(pool: &PgPool) -> Result<String> {
     Ok(serde_yaml_ng::to_string(&cfg)?)
 }
 
-#[allow(clippy::struct_excessive_bools)] // mirrors `sn_fields` row 1:1
+#[allow(clippy::struct_excessive_bools)] // mirrors `fields` row 1:1
 #[derive(sqlx::FromRow)]
 struct FieldRow {
     resource_id: Uuid,

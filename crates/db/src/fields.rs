@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::Result;
 
-#[allow(clippy::struct_excessive_bools)] // mirrors the `sn_fields` table columns 1:1
+#[allow(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct FieldRow {
     pub id: Uuid,
@@ -90,14 +90,13 @@ impl Fields {
 
     pub async fn list(&self, filter: FieldsFilter) -> Result<Vec<FieldRow>> {
         let rows = if let Some(rid) = filter.resource_id {
-            let sql =
-                format!("SELECT {COLUMNS} FROM sn_fields WHERE resource_id = $1 ORDER BY name");
+            let sql = format!("SELECT {COLUMNS} FROM fields WHERE resource_id = $1 ORDER BY name");
             sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
                 .bind(rid)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            let sql = format!("SELECT {COLUMNS} FROM sn_fields ORDER BY resource_id, name");
+            let sql = format!("SELECT {COLUMNS} FROM fields ORDER BY resource_id, name");
             sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
                 .fetch_all(&self.pool)
                 .await?
@@ -106,7 +105,7 @@ impl Fields {
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<FieldRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM sn_fields WHERE id = $1");
+        let sql = format!("SELECT {COLUMNS} FROM fields WHERE id = $1");
         let row = sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
@@ -116,7 +115,7 @@ impl Fields {
 
     pub async fn create(&self, input: CreateField) -> Result<FieldRow> {
         let sql = format!(
-            "INSERT INTO sn_fields
+            "INSERT INTO fields
                 (resource_id, name, field_type, required, sortable, searchable, is_unique,
                  display_name, description, content_type, default_value, enum_values,
                  validations, generated_from, relations)
@@ -158,7 +157,7 @@ impl Fields {
         let relations_value = input.relations.unwrap_or(None);
 
         let sql = format!(
-            "UPDATE sn_fields SET
+            "UPDATE fields SET
                 field_type     = COALESCE($2, field_type),
                 required       = COALESCE($3, required),
                 sortable       = COALESCE($4, sortable),
@@ -202,7 +201,7 @@ impl Fields {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM sn_fields WHERE id = $1")
+        let result = sqlx::query("DELETE FROM fields WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;

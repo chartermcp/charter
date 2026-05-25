@@ -223,7 +223,7 @@ struct KeyDetail {
 ///
 ///   `Key (name)=(posts) already exists.`
 ///   `Key (resource_id, name)=(8c3e..., title) already exists.`
-///   `Key (resource_id)=(8c3e...) is not present in table "sn_resources".`
+///   `Key (resource_id)=(8c3e...) is not present in table "resources".`
 ///
 /// Returns `None` if the line doesn't match — callers fall back to a generic
 /// message.
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn fk_violation_shape() {
         let kd = parse_key_detail(
-            r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "sn_resources"."#,
+            r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#,
         )
         .expect("parse");
         assert_eq!(kd.columns, vec!["resource_id"]);

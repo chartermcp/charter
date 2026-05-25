@@ -11,7 +11,7 @@ mod invitation;
 mod oauth_access_token;
 mod oauth_application;
 mod oauth_consent;
-pub mod schema;
+pub(crate) mod schema;
 mod session;
 mod token_throttle;
 mod user;
@@ -26,7 +26,6 @@ pub use invitation::{
 pub use oauth_access_token::{CreateOauthAccessToken, OauthAccessTokenRow, OauthAccessTokens};
 pub use oauth_application::{CreateOauthApplication, OauthApplicationRow, OauthApplications};
 pub use oauth_consent::{CreateOauthConsent, OauthConsentRow, OauthConsents};
-pub use schema::{drop_schema, ensure_schema};
 pub use session::{CreateSession, SessionRow, Sessions};
 pub use token_throttle::{TokenThrottleRow, TokenThrottles};
 pub use user::{CreateUser, UpdateUser, UserRow, Users};

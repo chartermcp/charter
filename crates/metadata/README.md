@@ -1,8 +1,8 @@
 # `metadata`
 
 REST endpoints for managing the Snaapi registry — resources, fields,
-permissions, and webhooks. Reads and writes the `sn_resources`, `sn_fields`,
-`sn_permissions`, and `sn_webhooks` tables managed by the [`config`] crate.
+permissions, and webhooks. Reads and writes the `resources`, `fields`,
+`permissions`, and `webhooks` tables managed by the [`config`] crate.
 
 All responses follow the [JSON:API 1.1](https://jsonapi.org/format/) spec
 (`Content-Type: application/vnd.api+json`). All POST/PATCH endpoints validate

@@ -1,6 +1,9 @@
 //! Snaapi registry config: parse the YAML registry format, store it in
-//! `sn_resources` / `sn_fields` / `sn_permissions` / `sn_webhooks`, and
+//! `resources` / `fields` / `permissions` / `webhooks`, and
 //! reconstruct it back out.
+//!
+//! Schema/DDL lives in the `db` crate (`db::ensure_schema`); this crate is
+//! purely the YAML ↔ database transport layer.
 //!
 //! See the crate-level README for the YAML schema and usage examples.
 
@@ -22,12 +25,10 @@ use std::path::Path;
 use uuid::Uuid;
 
 mod export;
-mod schema;
 mod sync;
 pub mod types;
 
 pub use export::{export, export_yaml};
-pub use schema::{drop_schema, ensure_schema};
 pub use sync::{delete_resource, delete_webhook, import};
 pub use types::*;
 

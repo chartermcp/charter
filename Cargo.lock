@@ -95,7 +95,9 @@ dependencies = [
  "auth",
  "axum",
  "db",
+ "serde",
  "serde_json",
+ "tracing",
  "validation",
 ]
 

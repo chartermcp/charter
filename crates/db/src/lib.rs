@@ -25,6 +25,7 @@ mod name;
 mod permissions;
 mod record;
 mod resources;
+mod schema;
 mod webhooks;
 
 pub use client::Client;
@@ -36,6 +37,7 @@ pub use permissions::{
 };
 pub use record::Record;
 pub use resources::{CreateResource, ResourceRow, Resources, UpdateResource};
+pub use schema::{drop_schema, ensure_schema};
 pub use sqlx::PgPool as Pool;
 pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
 

@@ -1,23 +1,38 @@
 use sqlx::PgPool;
 
 use crate::Result;
+use crate::auth::schema as auth_schema;
 
-/// Create the four registry tables (`sn_resources`, `sn_fields`,
-/// `sn_permissions`, `sn_webhooks`) and their indexes if they don't already
-/// exist. Safe to call repeatedly.
+/// Create every snaapi-managed table (registry + auth) and its indexes if
+/// they don't already exist. Safe to call repeatedly — the runtime entry
+/// point invoked by `snaapi serve` and `snaapi import`.
 ///
-/// Schema layout:
-///   - `sn_resources` is the parent; `sn_fields` and `sn_permissions` carry
-///     `resource_id` foreign keys with `ON DELETE CASCADE`.
-///   - `sn_webhooks` is standalone (events are matched by name/glob).
-///   - Indexes target the dominant access pattern: resource → fields and
-///     resource → permissions, plus a (`resource_id`, role, action) covering
-///     index for permission checks.
+/// Layout:
+///   - Registry tables (`resources`, `fields`, `permissions`, `webhooks`)
+///     describe the user-defined resources. `resources` is the parent;
+///     `fields` and `permissions` carry `resource_id` foreign keys with
+///     `ON DELETE CASCADE`. `webhooks` is standalone.
+///   - Auth tables (`user`, `session`, `account`, …) match Better Auth's
+///     defaults column-for-column.
 pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
+    ensure_registry(pool).await?;
+    auth_schema::ensure_schema(pool).await?;
+    Ok(())
+}
+
+/// Drop every snaapi-managed table (registry + auth). Used by tests and
+/// `snaapi config reset`. Cascades remove FK-dependent rows.
+pub async fn drop_schema(pool: &PgPool) -> Result<()> {
+    auth_schema::drop_schema(pool).await?;
+    drop_registry(pool).await?;
+    Ok(())
+}
+
+async fn ensure_registry(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS sn_resources (
+        r"CREATE TABLE IF NOT EXISTS resources (
             id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name                   text NOT NULL UNIQUE,
             description            text,
@@ -31,14 +46,10 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query("ALTER TABLE sn_resources DROP COLUMN IF EXISTS enable_soft_delete")
-        .execute(&mut *tx)
-        .await?;
-
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS sn_fields (
+        r"CREATE TABLE IF NOT EXISTS fields (
             id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            resource_id     uuid NOT NULL REFERENCES sn_resources(id) ON DELETE CASCADE,
+            resource_id     uuid NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
             name            text NOT NULL,
             field_type      text NOT NULL,
             required        boolean NOT NULL DEFAULT false,
@@ -62,9 +73,9 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS sn_permissions (
+        r"CREATE TABLE IF NOT EXISTS permissions (
             id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            resource_id  uuid NOT NULL REFERENCES sn_resources(id) ON DELETE CASCADE,
+            resource_id  uuid NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
             role         text NOT NULL,
             action       text NOT NULL,
             fields       jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -79,7 +90,7 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS sn_webhooks (
+        r"CREATE TABLE IF NOT EXISTS webhooks (
             id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name           text NOT NULL UNIQUE,
             url            text NOT NULL,
@@ -97,11 +108,11 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     for sql in [
-        "CREATE INDEX IF NOT EXISTS idx_sn_fields_resource_id ON sn_fields (resource_id)",
-        "CREATE INDEX IF NOT EXISTS idx_sn_permissions_resource_id ON sn_permissions (resource_id)",
-        "CREATE INDEX IF NOT EXISTS idx_sn_permissions_role ON sn_permissions (role)",
-        "CREATE INDEX IF NOT EXISTS idx_sn_permissions_lookup ON sn_permissions (resource_id, role, action)",
-        "CREATE INDEX IF NOT EXISTS idx_sn_webhooks_enabled ON sn_webhooks (enabled)",
+        "CREATE INDEX IF NOT EXISTS idx_fields_resource_id ON fields (resource_id)",
+        "CREATE INDEX IF NOT EXISTS idx_permissions_resource_id ON permissions (resource_id)",
+        "CREATE INDEX IF NOT EXISTS idx_permissions_role ON permissions (role)",
+        "CREATE INDEX IF NOT EXISTS idx_permissions_lookup ON permissions (resource_id, role, action)",
+        "CREATE INDEX IF NOT EXISTS idx_webhooks_enabled ON webhooks (enabled)",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -110,14 +121,12 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Drop every registry table (in dependency order). Used by tests and
-/// `snaapi config reset`. Cascades remove any FK-dependent rows.
-pub async fn drop_schema(pool: &PgPool) -> Result<()> {
+async fn drop_registry(pool: &PgPool) -> Result<()> {
     for sql in [
-        "DROP TABLE IF EXISTS sn_permissions CASCADE",
-        "DROP TABLE IF EXISTS sn_fields CASCADE",
-        "DROP TABLE IF EXISTS sn_webhooks CASCADE",
-        "DROP TABLE IF EXISTS sn_resources CASCADE",
+        "DROP TABLE IF EXISTS permissions CASCADE",
+        "DROP TABLE IF EXISTS fields CASCADE",
+        "DROP TABLE IF EXISTS webhooks CASCADE",
+        "DROP TABLE IF EXISTS resources CASCADE",
     ] {
         sqlx::query(sql).execute(pool).await?;
     }

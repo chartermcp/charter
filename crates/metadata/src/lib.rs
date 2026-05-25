@@ -1,5 +1,5 @@
-//! REST endpoints for managing the registry tables (`sn_resources`,
-//! `sn_fields`, `sn_permissions`, `sn_webhooks`).
+//! REST endpoints for managing the registry tables (`resources`,
+//! `fields`, `permissions`, `webhooks`).
 //!
 //! Mount with [`router`], passing a `PgPool` and a [`SetupState`] seed.
 

@@ -12,10 +12,13 @@
 )]
 
 use axum::http::StatusCode;
+use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::{Router, routing::get};
-use db::Client;
+use db::{Client, Pool};
 use validation::ErrorDocument;
+
+mod handlers;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -35,12 +38,26 @@ pub fn router() -> Router {
         .method_not_allowed_fallback(method_not_allowed)
 }
 
-/// `snaapi serve` builder. Composes the base router with the auth subrouter
-/// mounted at `/api/auth` so existing Snaapi clients can hit the same path
-/// they did against the Deno binary.
-pub fn router_with_auth(auth_state: auth::AuthState) -> Router {
+/// `snaapi serve` builder.
+///
+/// Composes the base router with the auth subrouter mounted at `/api/auth` so
+/// existing Snaapi clients can hit the same path they did against the Deno
+/// binary, and `/v1/{resource}` for record reads.
+pub fn router_with_auth(auth_state: auth::AuthState, pool: Pool) -> Router {
+    let app_state = AppState {
+        client: Client::new(pool),
+    };
+    let v1 = Router::new()
+        .route("/v1/{resource}", get(handlers::get::list))
+        .layer(from_fn_with_state(
+            app_state.clone(),
+            handlers::middleware::require_resource_exists,
+        ))
+        .with_state(app_state);
+
     Router::new()
         .route("/", get(hello))
+        .merge(v1)
         .nest("/api/auth", auth::router(auth_state))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)

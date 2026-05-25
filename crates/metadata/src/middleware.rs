@@ -3,7 +3,7 @@
 //! generic 500s.
 //!
 //! Path: if the cached `SetupState` says ready, pass through. Otherwise
-//! re-probe with `db::Manager::table_exists("sn_resources")` — `snaapi import`
+//! re-probe with `db::Manager::table_exists("resources")` — `snaapi import`
 //! may have run while the server was up, in which case we flip the flag and
 //! pass through. If the probe still says no, return `ApiError::SetupRequired`.
 
@@ -15,7 +15,7 @@ use db::Manager;
 use crate::AppState;
 use crate::error::ApiError;
 
-const CANARY_TABLE: &str = "sn_resources";
+const CANARY_TABLE: &str = "resources";
 
 pub(crate) async fn require_setup(
     State(state): State<AppState>,

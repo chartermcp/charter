@@ -29,7 +29,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
 
     let db_host = database_host_from_env();
 
-    let setup = match config::ensure_schema(&pool).await {
+    let setup = match db::ensure_schema(&pool).await {
         Ok(()) => {
             println!("schema initialized on {db_host}");
             SetupState::new(true)
@@ -43,17 +43,11 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
         }
     };
 
-    if let Err(err) = db::auth::ensure_schema(&pool).await {
-        eprintln!("warning: auth schema setup failed on {db_host}: {err}");
-    } else {
-        println!("auth schema initialized on {db_host}");
-    }
-
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
 
     let app = otel.instrument(
         Router::new()
-            .merge(api::router_with_auth(auth_state))
+            .merge(api::router_with_auth(auth_state, pool.clone()))
             .nest("/v1/metadata", metadata::router(pool, setup)),
     );
 
