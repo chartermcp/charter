@@ -1,45 +1,19 @@
 use std::fs;
-use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::CliError;
 
 /// Optionally load environment variables from a .env file, then verify that
 /// every name in `required` is present in the process environment.
 ///
-/// Resolution order:
-///   1. If `explicit` is `Some`, that file is loaded with no prompt.
-///   2. Otherwise, if `.env` is present in the cwd: load it without asking
-///      when `allow_read` is true, else prompt for consent (Deno-style).
-///   3. Otherwise, only the inherited process env is used.
-pub(crate) fn ensure(
-    explicit: Option<&Path>,
-    allow_read: bool,
-    required: &[&str],
-) -> Result<(), CliError> {
+/// A file is only loaded when `explicit` is `Some` — callers must opt in by
+/// passing `--env-file <path>`. There is no auto-detection of `.env` in the
+/// current directory.
+pub(crate) fn ensure(explicit: Option<&Path>, required: &[&str]) -> Result<(), CliError> {
     if let Some(path) = explicit {
         apply(path)?;
-    } else {
-        let default = PathBuf::from(".env");
-        if default.exists() {
-            let approved = allow_read || prompt_consent(&default)?;
-            if approved {
-                apply(&default)?;
-            }
-        }
     }
     require(required)
-}
-
-fn prompt_consent(path: &Path) -> io::Result<bool> {
-    println!("⚠ snaapi detected {} in this directory.", path.display());
-    println!("  Read it and load its variables into the environment for this run?");
-    print!("  Allow? [y/N] ");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().lock().read_line(&mut line)?;
-    let answer = line.trim().to_lowercase();
-    Ok(answer == "y" || answer == "yes")
 }
 
 fn apply(path: &Path) -> Result<(), CliError> {
@@ -108,8 +82,7 @@ fn require(vars: &[&str]) -> Result<(), CliError> {
     let list = missing.join(", ");
     Err(format!(
         "missing required environment variable(s): {list}\n  \
-         Set them in your shell or supply a .env file (pass --env-file <path> \
-         or place a .env in the current directory and approve the prompt)."
+         Set them in your shell or pass --env-file <path> (e.g. --env-file=.env)."
     )
     .into())
 }

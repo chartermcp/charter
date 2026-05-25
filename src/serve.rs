@@ -4,6 +4,8 @@ use std::process::Command;
 use axum::Router;
 use metadata::SetupState;
 
+use crate::jobs;
+
 pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     if start {
         start_compose()?;
@@ -44,12 +46,38 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     };
 
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
+    let app_state = api::AppState::new(auth_state);
 
     let app = otel.instrument(
         Router::new()
-            .merge(api::router_with_auth(auth_state, pool.clone()))
-            .nest("/v1/metadata", metadata::router(pool, setup)),
+            .merge(api::router(app_state))
+            .nest("/v1/metadata", metadata::router(pool.clone(), setup)),
     );
+
+    // Optional in-process queue worker. Defaults to ON so a single
+    // `snaapi serve` is a complete environment; set `SNAAPI_INLINE_WORKER=0`
+    // (or `false`/`off`/`no`) when a dedicated `snaapi work` process owns
+    // job consumption.
+    let (worker_shutdown_tx, worker_handle) = if inline_worker_enabled() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let worker = jobs::register(
+            queue::Worker::new(pool.clone()).concurrency(inline_worker_concurrency()),
+        );
+        let handle = tokio::spawn(worker.run(async move {
+            let _ = rx.await;
+        }));
+        println!(
+            "queue worker running in-process \
+             (set SNAAPI_INLINE_WORKER=0 to delegate to a separate `snaapi work`)"
+        );
+        (Some(tx), Some(handle))
+    } else {
+        println!(
+            "queue worker disabled in this process (SNAAPI_INLINE_WORKER=0); \
+             run `snaapi work` elsewhere to consume jobs"
+        );
+        (None, None)
+    };
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
 
@@ -57,18 +85,50 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
 
     let serve = axum::serve(listener, app);
 
-    tokio::select! {
-        res = serve => {
-            otel.shutdown();
-            return res;
-        }
+    let serve_result = tokio::select! {
+        res = serve => Some(res),
         _ = tokio::signal::ctrl_c() => {
-            println!("\nshutdown requested, flushing telemetry…");
+            println!("\nshutdown requested, draining…");
+            None
+        }
+    };
+
+    if let Some(tx) = worker_shutdown_tx {
+        let _ = tx.send(());
+    }
+    if let Some(handle) = worker_handle {
+        match handle.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => eprintln!("queue worker exited with error: {e}"),
+            Err(e) => eprintln!("queue worker task panicked: {e}"),
         }
     }
 
     otel.shutdown();
-    Ok(())
+    serve_result.unwrap_or(Ok(()))
+}
+
+/// `SNAAPI_INLINE_WORKER` controls whether `snaapi serve` also runs a queue
+/// worker in-process. Default: enabled. Recognized falsy values: `0`, `false`,
+/// `off`, `no` (case-insensitive). Anything else, including unset, is enabled.
+fn inline_worker_enabled() -> bool {
+    match std::env::var("SNAAPI_INLINE_WORKER") {
+        Ok(v) => !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+        Err(_) => true,
+    }
+}
+
+/// Optional override for the in-process worker's concurrency. Default 4,
+/// matching the `--concurrency` flag on `snaapi work`.
+fn inline_worker_concurrency() -> usize {
+    std::env::var("SNAAPI_INLINE_WORKER_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|n: &usize| *n > 0)
+        .unwrap_or(4)
 }
 
 /// Best-effort extraction of the `host[:port]/dbname` for log messages so

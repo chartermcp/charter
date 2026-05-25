@@ -9,6 +9,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 api = { path = "../api" }
+db = { path = "../db" }
+auth = { path = "../auth" }
 axum = { version = "0.8.9", default-features = false }
 console_error_panic_hook = "0.1"
 tower-service = "0.3"

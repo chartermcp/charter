@@ -11,11 +11,13 @@
     )
 )]
 
+use auth::AuthState;
+use axum::extract::FromRef;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::{Router, routing::get};
-use db::{Client, Pool};
+use db::Client;
 use queue::Queue;
 use validation::ErrorDocument;
 
@@ -23,51 +25,51 @@ mod handlers;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub auth: AuthState,
     pub client: Client,
     pub queue: Queue,
 }
 
-/// Base router with routes that don't need application state.
-///
-/// Used by both `snaapi serve` (after `router_with_auth` is applied) and the
-/// Cloudflare Worker target. Every 404 / 405 produced under this router is
-/// rendered as a JSON:API `ErrorDocument` so API clients never get
-/// `text/plain`.
-pub fn router() -> Router {
-    Router::new()
-        .route("/", get(hello))
-        .fallback(not_found)
-        .method_not_allowed_fallback(method_not_allowed)
+impl AppState {
+    /// Build the unified state from an already-constructed `AuthState`. The
+    /// DB client and queue handle are derived from the auth state's pool so
+    /// every component shares a single connection pool.
+    pub fn new(auth: AuthState) -> Self {
+        let pool = auth.pool.clone();
+        Self {
+            auth,
+            client: Client::new(pool.clone()),
+            queue: Queue::new(pool),
+        }
+    }
 }
 
-/// `snaapi serve` builder.
-///
-/// Composes the base router with the auth subrouter mounted at `/api/auth` so
+// Lets handlers on the v1 router (which uses `State<AppState>`) use the
+// `Principal` extractor and anything else parameterized on `AuthState`,
+// without auth needing to know AppState exists.
+impl FromRef<AppState> for AuthState {
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.clone()
+    }
+}
+
+/// Compose the base router with the auth subrouter mounted at `/api/auth` so
 /// existing Snaapi clients can hit the same path they did against the Deno
 /// binary, and `/v1/{resource}` for record reads.
-pub fn router_with_auth(auth_state: auth::AuthState, pool: Pool) -> Router {
-    let app_state = AppState {
-        client: Client::new(pool.clone()),
-        queue: Queue::new(pool),
-    };
+pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route("/v1/{resource}", get(handlers::get::list))
         .layer(from_fn_with_state(
-            app_state.clone(),
+            state.clone(),
             handlers::middleware::require_resource_exists,
         ))
-        .with_state(app_state);
+        .with_state(state.clone());
 
     Router::new()
-        .route("/", get(hello))
         .merge(v1)
-        .nest("/api/auth", auth::router(auth_state))
+        .nest("/api/auth", auth::router(state.auth))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
-}
-
-async fn hello() -> &'static str {
-    "Hello, World!"
 }
 
 /// JSON:API 404 for any unmatched route. Replaces axum's default `text/plain`

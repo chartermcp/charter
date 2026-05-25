@@ -86,8 +86,8 @@ impl TestApp {
         };
         mutate(&mut config);
 
-        let state = AuthState::new(pool.clone(), config.clone());
-        let app = api::router_with_auth(state, pool.clone());
+        let auth_state = AuthState::new(pool.clone(), config.clone());
+        let app = api::router(api::AppState::new(auth_state));
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");

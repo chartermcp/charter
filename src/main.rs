@@ -29,13 +29,9 @@ pub type CliError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Parser)]
 #[command(name = "snaapi", version, about = "snaapi CLI")]
 struct Cli {
-    /// Load env vars from this file (skips the .env consent prompt)
+    /// Load env vars from this file (e.g. --env-file=.env)
     #[arg(long, value_name = "PATH", global = true)]
     env_file: Option<PathBuf>,
-
-    /// Auto-approve filesystem read prompts (e.g. loading .env without asking)
-    #[arg(long, global = true)]
-    allow_read: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -80,24 +76,23 @@ enum Command {
 async fn main() -> Result<(), CliError> {
     let cli = Cli::parse();
     let env_file = cli.env_file.as_deref();
-    let allow_read = cli.allow_read;
 
     match cli.command {
         Command::Init => init::run().map_err(Into::into),
         Command::Import { file } => {
-            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
+            env::ensure(env_file, &["DATABASE_URL"])?;
             import::run(&file).await
         }
         Command::Export { output } => {
-            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
+            env::ensure(env_file, &["DATABASE_URL"])?;
             export::run(output).await
         }
         Command::Serve { addr, start } => {
-            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
+            env::ensure(env_file, &["DATABASE_URL"])?;
             serve::run(&addr, start).await.map_err(Into::into)
         }
         Command::Work { queue, concurrency } => {
-            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
+            env::ensure(env_file, &["DATABASE_URL"])?;
             work::run(queue, concurrency).await.map_err(Into::into)
         }
     }
