@@ -15,29 +15,21 @@ use crate::Result;
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct OauthAccessTokenRow {
     pub id: Uuid,
-    #[sqlx(rename = "accessToken")]
     #[serde(rename = "accessToken")]
     pub access_token: String,
-    #[sqlx(rename = "refreshToken")]
     #[serde(rename = "refreshToken")]
     pub refresh_token: String,
-    #[sqlx(rename = "accessTokenExpiresAt")]
     #[serde(rename = "accessTokenExpiresAt")]
     pub access_token_expires_at: DateTime<Utc>,
-    #[sqlx(rename = "refreshTokenExpiresAt")]
     #[serde(rename = "refreshTokenExpiresAt")]
     pub refresh_token_expires_at: DateTime<Utc>,
-    #[sqlx(rename = "clientId")]
     #[serde(rename = "clientId")]
     pub client_id: String,
-    #[sqlx(rename = "userId")]
     #[serde(rename = "userId")]
     pub user_id: Option<Uuid>,
     pub scopes: String,
-    #[sqlx(rename = "createdAt")]
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
-    #[sqlx(rename = "updatedAt")]
     #[serde(rename = "updatedAt")]
     pub updated_at: DateTime<Utc>,
     /// Resource URI this token is bound to (RFC 8707). NULL means unbound.
@@ -56,7 +48,8 @@ pub struct CreateOauthAccessToken {
     pub audience: Option<String>,
 }
 
-const SELECT_COLS: &str = r#"id, "accessToken", "refreshToken", "accessTokenExpiresAt", "refreshTokenExpiresAt", "clientId", "userId", scopes, "createdAt", "updatedAt", audience"#;
+const SELECT_COLS: &str = "id, access_token, refresh_token, access_token_expires_at, \
+     refresh_token_expires_at, client_id, user_id, scopes, created_at, updated_at, audience";
 
 #[derive(Debug, Clone)]
 pub struct OauthAccessTokens {
@@ -70,7 +63,7 @@ impl OauthAccessTokens {
 
     pub async fn find_by_access_token(&self, token: &str) -> Result<Option<OauthAccessTokenRow>> {
         let row = sqlx::query_as::<_, OauthAccessTokenRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM "oauthAccessToken" WHERE "accessToken" = $1"#
+            "SELECT {SELECT_COLS} FROM oauth_access_tokens WHERE access_token = $1"
         )))
         .bind(token)
         .fetch_optional(&self.pool)
@@ -80,7 +73,7 @@ impl OauthAccessTokens {
 
     pub async fn find_by_refresh_token(&self, token: &str) -> Result<Option<OauthAccessTokenRow>> {
         let row = sqlx::query_as::<_, OauthAccessTokenRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM "oauthAccessToken" WHERE "refreshToken" = $1"#
+            "SELECT {SELECT_COLS} FROM oauth_access_tokens WHERE refresh_token = $1"
         )))
         .bind(token)
         .fetch_optional(&self.pool)
@@ -90,12 +83,12 @@ impl OauthAccessTokens {
 
     pub async fn create(&self, input: CreateOauthAccessToken) -> Result<OauthAccessTokenRow> {
         let row = sqlx::query_as::<_, OauthAccessTokenRow>(AssertSqlSafe(format!(
-            r#"INSERT INTO "oauthAccessToken"
-                 ("accessToken", "refreshToken",
-                  "accessTokenExpiresAt", "refreshTokenExpiresAt",
-                  "clientId", "userId", scopes, audience)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-               RETURNING {SELECT_COLS}"#
+            "INSERT INTO oauth_access_tokens
+                 (access_token, refresh_token,
+                  access_token_expires_at, refresh_token_expires_at,
+                  client_id, user_id, scopes, audience)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING {SELECT_COLS}"
         )))
         .bind(&input.access_token)
         .bind(&input.refresh_token)
@@ -112,12 +105,12 @@ impl OauthAccessTokens {
 
     /// US-006: bind the issued token to an audience after issuance. The MCP
     /// plugin doesn't write the audience itself, so the after-hook on
-    /// `/mcp/token` calls this. Matches by `accessToken` (the plaintext value)
-    /// to mirror the Deno hook's behavior exactly.
+    /// `/mcp/token` calls this. Matches by `access_token` (the plaintext
+    /// value) to mirror the Deno hook's behavior exactly.
     pub async fn set_audience(&self, access_token: &str, audience: &str) -> Result<bool> {
         let result = sqlx::query(
-            r#"UPDATE "oauthAccessToken" SET audience = $2, "updatedAt" = now()
-               WHERE "accessToken" = $1"#,
+            "UPDATE oauth_access_tokens SET audience = $2, updated_at = now()
+             WHERE access_token = $1",
         )
         .bind(access_token)
         .bind(audience)
@@ -127,7 +120,7 @@ impl OauthAccessTokens {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(r#"DELETE FROM "oauthAccessToken" WHERE id = $1"#)
+        let result = sqlx::query("DELETE FROM oauth_access_tokens WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -135,7 +128,7 @@ impl OauthAccessTokens {
     }
 
     pub async fn delete_by_access_token(&self, token: &str) -> Result<bool> {
-        let result = sqlx::query(r#"DELETE FROM "oauthAccessToken" WHERE "accessToken" = $1"#)
+        let result = sqlx::query("DELETE FROM oauth_access_tokens WHERE access_token = $1")
             .bind(token)
             .execute(&self.pool)
             .await?;
@@ -143,12 +136,10 @@ impl OauthAccessTokens {
     }
 
     pub async fn purge_expired(&self) -> Result<u64> {
-        let result = sqlx::query(
-            r#"DELETE FROM "oauthAccessToken"
-               WHERE "refreshTokenExpiresAt" < now()"#,
-        )
-        .execute(&self.pool)
-        .await?;
+        let result =
+            sqlx::query("DELETE FROM oauth_access_tokens WHERE refresh_token_expires_at < now()")
+                .execute(&self.pool)
+                .await?;
         Ok(result.rows_affected())
     }
 }

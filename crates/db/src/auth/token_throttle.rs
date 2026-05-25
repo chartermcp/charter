@@ -12,15 +12,13 @@ pub struct TokenThrottleRow {
     pub scope: String,
     pub ip: String,
     pub count: i32,
-    #[sqlx(rename = "windowStart")]
     #[serde(rename = "windowStart")]
     pub window_start: DateTime<Utc>,
-    #[sqlx(rename = "updatedAt")]
     #[serde(rename = "updatedAt")]
     pub updated_at: DateTime<Utc>,
 }
 
-const SELECT_COLS: &str = r#"id, scope, ip, count, "windowStart", "updatedAt""#;
+const SELECT_COLS: &str = "id, scope, ip, count, window_start, updated_at";
 
 #[derive(Debug, Clone)]
 pub struct TokenThrottles {
@@ -35,8 +33,8 @@ impl TokenThrottles {
     /// Return the current row for `(scope, ip)`, if any.
     pub async fn find(&self, scope: &str, ip: &str) -> Result<Option<TokenThrottleRow>> {
         let row = sqlx::query_as::<_, TokenThrottleRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM "_token_throttle"
-               WHERE scope = $1 AND ip = $2"#
+            "SELECT {SELECT_COLS} FROM token_throttles
+             WHERE scope = $1 AND ip = $2"
         )))
         .bind(scope)
         .bind(ip)
@@ -54,25 +52,25 @@ impl TokenThrottles {
         ip: &str,
         window_start_cutoff: DateTime<Utc>,
     ) -> Result<TokenThrottleRow> {
-        // `windowStart` is reset whenever the previous window has rolled
+        // `window_start` is reset whenever the previous window has rolled
         // past the cutoff. Implemented with a single UPSERT so concurrent
         // failures don't undercount.
         let row = sqlx::query_as::<_, TokenThrottleRow>(AssertSqlSafe(format!(
-            r#"INSERT INTO "_token_throttle" (scope, ip, count, "windowStart")
-               VALUES ($1, $2, 1, now())
-               ON CONFLICT (scope, ip) DO UPDATE SET
-                 count         = CASE
-                                   WHEN "_token_throttle"."windowStart" < $3
-                                     THEN 1
-                                   ELSE "_token_throttle".count + 1
-                                 END,
-                 "windowStart" = CASE
-                                   WHEN "_token_throttle"."windowStart" < $3
-                                     THEN now()
-                                   ELSE "_token_throttle"."windowStart"
-                                 END,
-                 "updatedAt"   = now()
-               RETURNING {SELECT_COLS}"#
+            "INSERT INTO token_throttles (scope, ip, count, window_start)
+             VALUES ($1, $2, 1, now())
+             ON CONFLICT (scope, ip) DO UPDATE SET
+               count        = CASE
+                                WHEN token_throttles.window_start < $3
+                                  THEN 1
+                                ELSE token_throttles.count + 1
+                              END,
+               window_start = CASE
+                                WHEN token_throttles.window_start < $3
+                                  THEN now()
+                                ELSE token_throttles.window_start
+                              END,
+               updated_at   = now()
+             RETURNING {SELECT_COLS}"
         )))
         .bind(scope)
         .bind(ip)
@@ -84,7 +82,7 @@ impl TokenThrottles {
 
     /// Reset the counter for `(scope, ip)` after a successful auth.
     pub async fn clear(&self, scope: &str, ip: &str) -> Result<u64> {
-        let result = sqlx::query(r#"DELETE FROM "_token_throttle" WHERE scope = $1 AND ip = $2"#)
+        let result = sqlx::query("DELETE FROM token_throttles WHERE scope = $1 AND ip = $2")
             .bind(scope)
             .bind(ip)
             .execute(&self.pool)
@@ -96,7 +94,7 @@ impl TokenThrottles {
     /// not required for correctness because `record_failure` resets the
     /// window in-place.
     pub async fn purge_expired(&self, cutoff: DateTime<Utc>) -> Result<u64> {
-        let result = sqlx::query(r#"DELETE FROM "_token_throttle" WHERE "windowStart" < $1"#)
+        let result = sqlx::query("DELETE FROM token_throttles WHERE window_start < $1")
             .bind(cutoff)
             .execute(&self.pool)
             .await?;

@@ -2,7 +2,7 @@
 //! Snaapi API key. Mirrors the Deno `registryPlugin.token` endpoint.
 //!
 //! Brute-force protection (H-12): every failed attempt increments a counter
-//! keyed by `(scope, ip)` in `_token_throttle`. After 5 failures in 15 min
+//! keyed by `(scope, ip)` in `token_throttles`. After 5 failures in 15 min
 //! the endpoint returns 429 + `Retry-After` without ever calling argon2 —
 //! so the hash cost itself can't amplify an attack.
 

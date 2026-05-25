@@ -13,13 +13,10 @@ pub struct VerificationRow {
     pub id: Uuid,
     pub identifier: String,
     pub value: String,
-    #[sqlx(rename = "expiresAt")]
     #[serde(rename = "expiresAt")]
     pub expires_at: DateTime<Utc>,
-    #[sqlx(rename = "createdAt")]
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
-    #[sqlx(rename = "updatedAt")]
     #[serde(rename = "updatedAt")]
     pub updated_at: DateTime<Utc>,
 }
@@ -31,7 +28,7 @@ pub struct CreateVerification {
     pub expires_at: DateTime<Utc>,
 }
 
-const SELECT_COLS: &str = r#"id, identifier, value, "expiresAt", "createdAt", "updatedAt""#;
+const SELECT_COLS: &str = "id, identifier, value, expires_at, created_at, updated_at";
 
 #[derive(Debug, Clone)]
 pub struct Verifications {
@@ -45,8 +42,8 @@ impl Verifications {
 
     pub async fn create(&self, input: CreateVerification) -> Result<VerificationRow> {
         let row = sqlx::query_as::<_, VerificationRow>(AssertSqlSafe(format!(
-            r#"INSERT INTO verification (identifier, value, "expiresAt")
-               VALUES ($1, $2, $3) RETURNING {SELECT_COLS}"#
+            "INSERT INTO verifications (identifier, value, expires_at)
+             VALUES ($1, $2, $3) RETURNING {SELECT_COLS}"
         )))
         .bind(&input.identifier)
         .bind(&input.value)
@@ -60,7 +57,7 @@ impl Verifications {
     /// identifier alone — the caller must already know the token.
     pub async fn find_by_value(&self, value: &str) -> Result<Option<VerificationRow>> {
         let row = sqlx::query_as::<_, VerificationRow>(AssertSqlSafe(format!(
-            r"SELECT {SELECT_COLS} FROM verification WHERE value = $1"
+            "SELECT {SELECT_COLS} FROM verifications WHERE value = $1"
         )))
         .bind(value)
         .fetch_optional(&self.pool)
@@ -72,9 +69,9 @@ impl Verifications {
     /// matches and is unexpired, while deleting it in the same statement.
     pub async fn consume(&self, value: &str) -> Result<Option<VerificationRow>> {
         let row = sqlx::query_as::<_, VerificationRow>(AssertSqlSafe(format!(
-            r#"DELETE FROM verification
-               WHERE value = $1 AND "expiresAt" > now()
-               RETURNING {SELECT_COLS}"#
+            "DELETE FROM verifications
+             WHERE value = $1 AND expires_at > now()
+             RETURNING {SELECT_COLS}"
         )))
         .bind(value)
         .fetch_optional(&self.pool)
@@ -83,7 +80,7 @@ impl Verifications {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM verification WHERE id = $1")
+        let result = sqlx::query("DELETE FROM verifications WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -91,7 +88,7 @@ impl Verifications {
     }
 
     pub async fn purge_expired(&self) -> Result<u64> {
-        let result = sqlx::query(r#"DELETE FROM verification WHERE "expiresAt" < now()"#)
+        let result = sqlx::query("DELETE FROM verifications WHERE expires_at < now()")
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected())

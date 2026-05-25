@@ -14,15 +14,12 @@ pub struct OauthApplicationRow {
     pub icon: Option<String>,
     /// JSON-encoded RFC 7591 metadata (text per Better Auth schema).
     pub metadata: Option<String>,
-    #[sqlx(rename = "clientId")]
     #[serde(rename = "clientId")]
     pub client_id: String,
     /// Hashed `client_secret` (e.g. argon2). NULL for public clients.
-    #[sqlx(rename = "clientSecret")]
     #[serde(rename = "clientSecret")]
     pub client_secret: Option<String>,
     /// JSON array of redirect URIs, stored as text per Better Auth schema.
-    #[sqlx(rename = "redirectUrls")]
     #[serde(rename = "redirectUrls")]
     pub redirect_urls: String,
     /// Client type: "web" | "native" | "user-agent-based" | "public".
@@ -30,13 +27,10 @@ pub struct OauthApplicationRow {
     #[serde(rename = "type")]
     pub r#type: String,
     pub disabled: Option<bool>,
-    #[sqlx(rename = "userId")]
     #[serde(rename = "userId")]
     pub user_id: Option<Uuid>,
-    #[sqlx(rename = "createdAt")]
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
-    #[sqlx(rename = "updatedAt")]
     #[serde(rename = "updatedAt")]
     pub updated_at: DateTime<Utc>,
 }
@@ -53,7 +47,8 @@ pub struct CreateOauthApplication {
     pub user_id: Option<Uuid>,
 }
 
-const SELECT_COLS: &str = r#"id, name, icon, metadata, "clientId", "clientSecret", "redirectUrls", type, disabled, "userId", "createdAt", "updatedAt""#;
+const SELECT_COLS: &str = "id, name, icon, metadata, client_id, client_secret, redirect_urls, \
+     type, disabled, user_id, created_at, updated_at";
 
 #[derive(Debug, Clone)]
 pub struct OauthApplications {
@@ -67,7 +62,7 @@ impl OauthApplications {
 
     pub async fn find_by_client_id(&self, client_id: &str) -> Result<Option<OauthApplicationRow>> {
         let row = sqlx::query_as::<_, OauthApplicationRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM "oauthApplication" WHERE "clientId" = $1"#
+            "SELECT {SELECT_COLS} FROM oauth_applications WHERE client_id = $1"
         )))
         .bind(client_id)
         .fetch_optional(&self.pool)
@@ -77,11 +72,11 @@ impl OauthApplications {
 
     pub async fn create(&self, input: CreateOauthApplication) -> Result<OauthApplicationRow> {
         let row = sqlx::query_as::<_, OauthApplicationRow>(AssertSqlSafe(format!(
-            r#"INSERT INTO "oauthApplication"
-                 (name, icon, metadata, "clientId", "clientSecret",
-                  "redirectUrls", type, "userId")
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-               RETURNING {SELECT_COLS}"#
+            "INSERT INTO oauth_applications
+                 (name, icon, metadata, client_id, client_secret,
+                  redirect_urls, type, user_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING {SELECT_COLS}"
         )))
         .bind(&input.name)
         .bind(&input.icon)
@@ -98,7 +93,7 @@ impl OauthApplications {
 
     pub async fn disable(&self, id: Uuid) -> Result<bool> {
         let result = sqlx::query(
-            r#"UPDATE "oauthApplication" SET disabled = true, "updatedAt" = now() WHERE id = $1"#,
+            "UPDATE oauth_applications SET disabled = true, updated_at = now() WHERE id = $1",
         )
         .bind(id)
         .execute(&self.pool)
@@ -107,7 +102,7 @@ impl OauthApplications {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(r#"DELETE FROM "oauthApplication" WHERE id = $1"#)
+        let result = sqlx::query("DELETE FROM oauth_applications WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;

@@ -10,7 +10,7 @@ pub const STATUS_ACCEPTED: &str = "accepted";
 pub const STATUS_CANCELLED: &str = "cancelled";
 pub const STATUS_EXPIRED: &str = "expired";
 
-/// Admin-issued, one-time invitation row. `tokenHash` is the SHA-256(base64url)
+/// Admin-issued, one-time invitation row. `token_hash` is the SHA-256(base64url)
 /// of the plaintext token shipped in the invitation URL.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct InvitationRow {
@@ -20,23 +20,17 @@ pub struct InvitationRow {
     pub role: Option<String>,
     /// JSON-encoded user metadata (text per Better-Auth-style schema).
     pub data: Option<String>,
-    #[sqlx(rename = "tokenHash")]
     #[serde(rename = "tokenHash")]
     pub token_hash: String,
     pub status: String,
-    #[sqlx(rename = "expiresAt")]
     #[serde(rename = "expiresAt")]
     pub expires_at: DateTime<Utc>,
-    #[sqlx(rename = "acceptedAt")]
     #[serde(rename = "acceptedAt")]
     pub accepted_at: Option<DateTime<Utc>>,
-    #[sqlx(rename = "invitedById")]
     #[serde(rename = "invitedById")]
     pub invited_by_id: Option<Uuid>,
-    #[sqlx(rename = "createdAt")]
     #[serde(rename = "createdAt")]
     pub created_at: DateTime<Utc>,
-    #[sqlx(rename = "updatedAt")]
     #[serde(rename = "updatedAt")]
     pub updated_at: DateTime<Utc>,
 }
@@ -52,7 +46,8 @@ pub struct CreateInvitation {
     pub invited_by_id: Option<Uuid>,
 }
 
-const SELECT_COLS: &str = r#"id, email, name, role, data, "tokenHash", status, "expiresAt", "acceptedAt", "invitedById", "createdAt", "updatedAt""#;
+const SELECT_COLS: &str = "id, email, name, role, data, token_hash, status, expires_at, \
+     accepted_at, invited_by_id, created_at, updated_at";
 
 #[derive(Debug, Clone)]
 pub struct Invitations {
@@ -66,7 +61,7 @@ impl Invitations {
 
     pub async fn get(&self, id: Uuid) -> Result<Option<InvitationRow>> {
         let row = sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM "_userInvitations" WHERE id = $1"#
+            "SELECT {SELECT_COLS} FROM invitations WHERE id = $1"
         )))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -76,7 +71,7 @@ impl Invitations {
 
     pub async fn find_by_token_hash(&self, token_hash: &str) -> Result<Option<InvitationRow>> {
         let row = sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-            r#"SELECT {SELECT_COLS} FROM "_userInvitations" WHERE "tokenHash" = $1"#
+            "SELECT {SELECT_COLS} FROM invitations WHERE token_hash = $1"
         )))
         .bind(token_hash)
         .fetch_optional(&self.pool)
@@ -89,26 +84,28 @@ impl Invitations {
     pub async fn list(&self, status: Option<&str>) -> Result<Vec<InvitationRow>> {
         let rows = match status {
             Some(s) => sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-                r#"SELECT {SELECT_COLS} FROM "_userInvitations" WHERE status = $1 ORDER BY "createdAt" DESC"#
+                "SELECT {SELECT_COLS} FROM invitations WHERE status = $1 ORDER BY created_at DESC"
             )))
             .bind(s)
             .fetch_all(&self.pool)
             .await?,
-            None => sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-                r#"SELECT {SELECT_COLS} FROM "_userInvitations" ORDER BY "createdAt" DESC"#
-            )))
-            .fetch_all(&self.pool)
-            .await?,
+            None => {
+                sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
+                    "SELECT {SELECT_COLS} FROM invitations ORDER BY created_at DESC"
+                )))
+                .fetch_all(&self.pool)
+                .await?
+            }
         };
         Ok(rows)
     }
 
     pub async fn create(&self, input: CreateInvitation) -> Result<InvitationRow> {
         let row = sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-            r#"INSERT INTO "_userInvitations"
-                 (email, name, role, data, "tokenHash", "expiresAt", "invitedById")
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
-               RETURNING {SELECT_COLS}"#
+            "INSERT INTO invitations
+                 (email, name, role, data, token_hash, expires_at, invited_by_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING {SELECT_COLS}"
         )))
         .bind(input.email.to_lowercase())
         .bind(&input.name)
@@ -131,10 +128,10 @@ impl Invitations {
         new_expires_at: DateTime<Utc>,
     ) -> Result<Option<InvitationRow>> {
         let row = sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-            r#"UPDATE "_userInvitations"
-               SET "tokenHash" = $2, "expiresAt" = $3, "updatedAt" = now(),
-                   status = '{STATUS_PENDING}'
-               WHERE id = $1 RETURNING {SELECT_COLS}"#
+            "UPDATE invitations
+             SET token_hash = $2, expires_at = $3, updated_at = now(),
+                 status = '{STATUS_PENDING}'
+             WHERE id = $1 RETURNING {SELECT_COLS}"
         )))
         .bind(id)
         .bind(new_token_hash)
@@ -146,10 +143,10 @@ impl Invitations {
 
     pub async fn mark_accepted(&self, id: Uuid) -> Result<Option<InvitationRow>> {
         let row = sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-            r#"UPDATE "_userInvitations"
-               SET status = '{STATUS_ACCEPTED}', "acceptedAt" = now(), "updatedAt" = now()
-               WHERE id = $1 AND status = '{STATUS_PENDING}'
-               RETURNING {SELECT_COLS}"#
+            "UPDATE invitations
+             SET status = '{STATUS_ACCEPTED}', accepted_at = now(), updated_at = now()
+             WHERE id = $1 AND status = '{STATUS_PENDING}'
+             RETURNING {SELECT_COLS}"
         )))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -159,10 +156,10 @@ impl Invitations {
 
     pub async fn mark_cancelled(&self, id: Uuid) -> Result<Option<InvitationRow>> {
         let row = sqlx::query_as::<_, InvitationRow>(AssertSqlSafe(format!(
-            r#"UPDATE "_userInvitations"
-               SET status = '{STATUS_CANCELLED}', "updatedAt" = now()
-               WHERE id = $1 AND status = '{STATUS_PENDING}'
-               RETURNING {SELECT_COLS}"#
+            "UPDATE invitations
+             SET status = '{STATUS_CANCELLED}', updated_at = now()
+             WHERE id = $1 AND status = '{STATUS_PENDING}'
+             RETURNING {SELECT_COLS}"
         )))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -170,13 +167,13 @@ impl Invitations {
         Ok(row)
     }
 
-    /// Sweep `pending` rows whose `expiresAt` has passed into `expired`.
+    /// Sweep `pending` rows whose `expires_at` has passed into `expired`.
     /// Returns the number of rows updated.
     pub async fn mark_expired(&self) -> Result<u64> {
         let result = sqlx::query(AssertSqlSafe(format!(
-            r#"UPDATE "_userInvitations"
-               SET status = '{STATUS_EXPIRED}', "updatedAt" = now()
-               WHERE status = '{STATUS_PENDING}' AND "expiresAt" < now()"#
+            "UPDATE invitations
+             SET status = '{STATUS_EXPIRED}', updated_at = now()
+             WHERE status = '{STATUS_PENDING}' AND expires_at < now()"
         )))
         .execute(&self.pool)
         .await?;
@@ -184,7 +181,7 @@ impl Invitations {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(r#"DELETE FROM "_userInvitations" WHERE id = $1"#)
+        let result = sqlx::query("DELETE FROM invitations WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
