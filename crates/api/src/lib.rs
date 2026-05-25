@@ -16,6 +16,7 @@ use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::{Router, routing::get};
 use db::{Client, Pool};
+use queue::Queue;
 use validation::ErrorDocument;
 
 mod handlers;
@@ -23,6 +24,7 @@ mod handlers;
 #[derive(Clone)]
 pub struct AppState {
     pub client: Client,
+    pub queue: Queue,
 }
 
 /// Base router with routes that don't need application state.
@@ -45,7 +47,8 @@ pub fn router() -> Router {
 /// binary, and `/v1/{resource}` for record reads.
 pub fn router_with_auth(auth_state: auth::AuthState, pool: Pool) -> Router {
     let app_state = AppState {
-        client: Client::new(pool),
+        client: Client::new(pool.clone()),
+        queue: Queue::new(pool),
     };
     let v1 = Router::new()
         .route("/v1/{resource}", get(handlers::get::list))

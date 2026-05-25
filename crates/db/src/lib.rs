@@ -23,6 +23,7 @@ mod fields;
 mod manager;
 mod name;
 mod permissions;
+pub mod queue;
 mod record;
 mod resources;
 mod schema;
@@ -35,6 +36,7 @@ pub use name::safe_table_name;
 pub use permissions::{
     CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };
+pub use queue::{ClaimedJob, EnqueueJob, JobRow, Jobs};
 pub use record::Record;
 pub use resources::{CreateResource, ResourceRow, Resources, UpdateResource};
 pub use schema::{drop_schema, ensure_schema};

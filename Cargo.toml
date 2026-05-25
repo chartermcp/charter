@@ -8,6 +8,7 @@ members = [
     "crates/excel",
     "crates/metadata",
     "crates/otel",
+    "crates/queue",
     "crates/validation",
     "crates/worker",
     "tests",
@@ -21,6 +22,7 @@ default-members = [
     "crates/excel",
     "crates/metadata",
     "crates/otel",
+    "crates/queue",
     "crates/validation",
 ]
 resolver = "3"
@@ -112,3 +114,4 @@ db = { path = "crates/db" }
 config = { path = "crates/config" }
 metadata = { path = "crates/metadata" }
 otel = { path = "crates/otel" }
+queue = { path = "crates/queue" }

@@ -2,6 +2,7 @@ use sqlx::PgPool;
 
 use crate::Result;
 use crate::auth::schema as auth_schema;
+use crate::queue::schema as queue_schema;
 
 /// Create every snaapi-managed table (registry + auth) and its indexes if
 /// they don't already exist. Safe to call repeatedly — the runtime entry
@@ -17,12 +18,14 @@ use crate::auth::schema as auth_schema;
 pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     ensure_registry(pool).await?;
     auth_schema::ensure_schema(pool).await?;
+    queue_schema::ensure_schema(pool).await?;
     Ok(())
 }
 
-/// Drop every snaapi-managed table (registry + auth). Used by tests and
-/// `snaapi config reset`. Cascades remove FK-dependent rows.
+/// Drop every snaapi-managed table (registry + auth + queue). Used by tests
+/// and `snaapi config reset`. Cascades remove FK-dependent rows.
 pub async fn drop_schema(pool: &PgPool) -> Result<()> {
+    queue_schema::drop_schema(pool).await?;
     auth_schema::drop_schema(pool).await?;
     drop_registry(pool).await?;
     Ok(())

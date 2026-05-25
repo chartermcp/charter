@@ -16,7 +16,9 @@ mod env;
 mod export;
 mod import;
 mod init;
+mod jobs;
 mod serve;
+mod work;
 
 use std::path::PathBuf;
 
@@ -63,6 +65,15 @@ enum Command {
         #[arg(long)]
         start: bool,
     },
+    /// Run a background-job worker that pulls from `queue_jobs`
+    Work {
+        /// Queues to pull from (repeat the flag for multiple)
+        #[arg(short, long, default_value = "default")]
+        queue: Vec<String>,
+        /// Maximum number of jobs to run concurrently
+        #[arg(short, long, default_value_t = 4)]
+        concurrency: usize,
+    },
 }
 
 #[tokio::main]
@@ -84,6 +95,10 @@ async fn main() -> Result<(), CliError> {
         Command::Serve { addr, start } => {
             env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
             serve::run(&addr, start).await.map_err(Into::into)
+        }
+        Command::Work { queue, concurrency } => {
+            env::ensure(env_file, allow_read, &["DATABASE_URL"])?;
+            work::run(queue, concurrency).await.map_err(Into::into)
         }
     }
 }

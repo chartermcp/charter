@@ -281,7 +281,7 @@ async fn callback_creates_user_and_session() {
 
     // 3. Database: user + account rows exist.
     let user_row: (Uuid, bool, Option<String>) =
-        sqlx::query_as(r#"SELECT id, "emailVerified", role FROM "user" WHERE email = $1"#)
+        sqlx::query_as(r#"SELECT id, "email_verified", role FROM "user" WHERE email = $1"#)
             .bind(&email)
             .fetch_one(&app.pool)
             .await

@@ -10,6 +10,7 @@ axum = { version = "0.8.9", default-features = false, features = [
 ] }
 auth = { path = "../auth" }
 db = { path = "../db" }
+queue = { path = "../queue" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"

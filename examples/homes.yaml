@@ -1,0 +1,447 @@
+resources:
+  - name: users
+    description: "User profiles (synced from auth, read-only)"
+    readOnly: true
+    enabled: true
+
+  - name: properties
+    description: "Real estate property listings"
+    enabled: true
+
+  - name: favorites
+    description: "User-saved favorite properties"
+    enabled: true
+
+fields:
+  # Fields for users (read-only, synced from auth)
+  - resourceName: users
+    name: name
+    type: string
+    required: false
+    sortable: true
+    searchable: true
+    unique: false
+    contentType: full_name
+
+  - resourceName: users
+    name: email
+    type: string
+    required: false
+    sortable: false
+    searchable: false
+    unique: false
+    contentType: email
+
+  - resourceName: users
+    name: image
+    type: string
+    required: false
+    sortable: false
+    searchable: false
+    unique: false
+    contentType: image_url
+
+  - resourceName: users
+    name: primary_role
+    type: string
+    required: false
+    sortable: true
+    searchable: false
+    unique: false
+
+  # Fields for properties
+  - resourceName: properties
+    name: title
+    type: string
+    required: true
+    sortable: true
+    searchable: true
+    unique: false
+    validations:
+      - rule: minLength
+        value: 3
+
+  - resourceName: properties
+    name: description
+    type: text
+    required: false
+    sortable: false
+    searchable: true
+    unique: false
+    contentType: description
+
+  - resourceName: properties
+    name: price
+    type: number
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    contentType: currency
+
+  - resourceName: properties
+    name: bedrooms
+    type: number
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    contentType: quantity
+    validations:
+      - rule: integer
+
+  - resourceName: properties
+    name: bathrooms
+    type: number
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    contentType: quantity
+    validations:
+      - rule: integer
+
+  - resourceName: properties
+    name: sqft
+    type: number
+    required: false
+    sortable: true
+    searchable: false
+    unique: false
+    contentType: quantity
+
+  - resourceName: properties
+    name: property_type
+    type: enum
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    enumValues:
+      - house
+      - condo
+      - townhouse
+      - apartment
+
+  - resourceName: properties
+    name: status
+    type: enum
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    defaultValue: active
+    enumValues:
+      - active
+      - pending
+      - sold
+
+  - resourceName: properties
+    name: image_url
+    type: string
+    required: false
+    sortable: false
+    searchable: false
+    unique: false
+    contentType: image_url
+
+  - resourceName: properties
+    name: address
+    type: string
+    required: true
+    sortable: false
+    searchable: true
+    unique: false
+    contentType: address
+
+  - resourceName: properties
+    name: city
+    type: string
+    required: true
+    sortable: true
+    searchable: true
+    unique: false
+    contentType: city
+
+  - resourceName: properties
+    name: state
+    type: enum
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    contentType: state
+    enumValues:
+      - AL
+      - AK
+      - AZ
+      - AR
+      - CA
+      - CO
+      - CT
+      - DE
+      - FL
+      - GA
+      - HI
+      - ID
+      - IL
+      - IN
+      - IA
+      - KS
+      - KY
+      - LA
+      - ME
+      - MD
+      - MA
+      - MI
+      - MN
+      - MS
+      - MO
+      - MT
+      - NE
+      - NV
+      - NH
+      - NJ
+      - NM
+      - NY
+      - NC
+      - ND
+      - OH
+      - OK
+      - OR
+      - PA
+      - RI
+      - SC
+      - SD
+      - TN
+      - TX
+      - UT
+      - VT
+      - VA
+      - WA
+      - WV
+      - WI
+      - WY
+
+  - resourceName: properties
+    name: zip_code
+    type: string
+    required: true
+    sortable: false
+    searchable: false
+    unique: false
+    contentType: zip_code
+
+  - resourceName: properties
+    name: listed_by
+    type: relation
+    required: false
+    sortable: false
+    searchable: false
+    unique: false
+    relations:
+      resource: users
+      field: id
+      type: many-to-one
+
+  # Fields for favorites
+  - resourceName: favorites
+    name: property_id
+    type: relation
+    required: true
+    sortable: true
+    searchable: false
+    unique: false
+    relations:
+      resource: properties
+      field: id
+      type: many-to-one
+
+  - resourceName: favorites
+    name: user_id
+    type: uuid
+    required: true
+    sortable: false
+    searchable: false
+    unique: false
+
+permissions:
+  # Users — public can read name and image
+  - resourceName: users
+    role: public
+    action: read
+    fields:
+      - name
+      - image
+      - primary_role
+
+  # Users — authenticated users can also see email
+  - resourceName: users
+    role: user
+    action: read
+    fields:
+      - name
+      - email
+      - image
+      - primary_role
+
+  # Users — agents can read all user fields
+  - resourceName: users
+    role: agent
+    action: read
+    fields:
+      - name
+      - email
+      - image
+      - primary_role
+
+  # Properties — public can read
+  - resourceName: properties
+    role: public
+    action: read
+    fields:
+      - title
+      - description
+      - price
+      - bedrooms
+      - bathrooms
+      - sqft
+      - property_type
+      - status
+      - image_url
+      - address
+      - city
+      - state
+      - zip_code
+      - listed_by
+
+  # Properties — user can read
+  - resourceName: properties
+    role: user
+    action: read
+    fields:
+      - title
+      - description
+      - price
+      - bedrooms
+      - bathrooms
+      - sqft
+      - property_type
+      - status
+      - image_url
+      - address
+      - city
+      - state
+      - zip_code
+      - listed_by
+
+  # Properties — agent can create (listed_by auto-injected)
+  - resourceName: properties
+    role: agent
+    action: create
+    fields:
+      - title
+      - description
+      - price
+      - bedrooms
+      - bathrooms
+      - sqft
+      - property_type
+      - status
+      - image_url
+      - address
+      - city
+      - state
+      - zip_code
+      - listed_by
+    checks:
+      - field: listed_by
+        operator: eq
+        claim: id
+
+  # Properties — agent can read all
+  - resourceName: properties
+    role: agent
+    action: read
+    fields:
+      - title
+      - description
+      - price
+      - bedrooms
+      - bathrooms
+      - sqft
+      - property_type
+      - status
+      - image_url
+      - address
+      - city
+      - state
+      - zip_code
+      - listed_by
+
+  # Properties — agent can update own listings
+  - resourceName: properties
+    role: agent
+    action: update
+    fields:
+      - title
+      - description
+      - price
+      - bedrooms
+      - bathrooms
+      - sqft
+      - property_type
+      - status
+      - image_url
+      - address
+      - city
+      - state
+      - zip_code
+    filters:
+      - field: listed_by
+        operator: eq
+        claim: id
+
+  # Properties — agent can delete own listings
+  - resourceName: properties
+    role: agent
+    action: delete
+    fields: []
+    filters:
+      - field: listed_by
+        operator: eq
+        claim: id
+
+  # Favorites — user can create (user_id auto-injected)
+  - resourceName: favorites
+    role: user
+    action: create
+    fields:
+      - property_id
+      - user_id
+    checks:
+      - field: user_id
+        operator: eq
+        claim: id
+
+  # Favorites — user can read own
+  - resourceName: favorites
+    role: user
+    action: read
+    fields:
+      - property_id
+      - user_id
+    filters:
+      - field: user_id
+        operator: eq
+        claim: id
+
+  # Favorites — user can delete own
+  - resourceName: favorites
+    role: user
+    action: delete
+    fields: []
+    filters:
+      - field: user_id
+        operator: eq
+        claim: id

@@ -1,0 +1,55 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use db::Pool;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use uuid::Uuid;
+
+use crate::backoff;
+use crate::error::JobError;
+use crate::queue::Queue;
+
+/// User-defined background work.
+///
+/// A `Job` is just a `Serialize + DeserializeOwned` struct — the payload that
+/// gets stored in `queue_jobs.payload`. Implementors define `handle` (what to
+/// actually do) and the worker drives the lifecycle:
+///
+/// 1. Dispatcher serializes the job and writes a row.
+/// 2. Worker claims it via `FOR UPDATE SKIP LOCKED` and calls `handle`.
+/// 3. `Ok(())` → row deleted. `Err(JobError)` → either retried with
+///    [`Job::backoff`] delay, or moved to `queue_failed_jobs` once
+///    `MAX_ATTEMPTS` is exhausted.
+#[async_trait]
+pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
+    /// String discriminator stored in `queue_jobs.job_type`. Must be stable
+    /// across deploys and unique per `Job` impl.
+    const JOB_TYPE: &'static str;
+
+    /// Default queue this job lands on. Override per-dispatch with
+    /// [`Queue::dispatch_on`](crate::Queue::dispatch_on).
+    const QUEUE: &'static str = "default";
+
+    /// Total attempts before the job is permanently failed.
+    const MAX_ATTEMPTS: i32 = 3;
+
+    async fn handle(self, ctx: JobContext) -> Result<(), JobError>;
+
+    /// Delay before retrying after the given (1-based) attempt failed.
+    fn backoff(attempt: u32) -> Duration {
+        backoff::exponential(attempt)
+    }
+}
+
+/// Per-execution context handed to [`Job::handle`]. Exposes the DB pool and a
+/// [`Queue`] handle so a job can persist results or enqueue follow-up work.
+#[derive(Clone)]
+pub struct JobContext {
+    pub job_id: Uuid,
+    pub queue: String,
+    pub attempt: u32,
+    pub max_attempts: u32,
+    pub pool: Pool,
+    pub queue_handle: Queue,
+}
