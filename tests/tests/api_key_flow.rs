@@ -133,8 +133,9 @@ async fn api_key_create_requires_authentication() {
 async fn api_key_list_only_shows_callers_own_keys() {
     let app = TestApp::spawn().await;
 
-    // User A: mint two keys.
-    drop(signup_and_mint_key(&app).await); // first key
+    // User A: signup auto-mints an "Initial key", helper mints one more,
+    // then we explicitly mint a third.
+    drop(signup_and_mint_key(&app).await);
 
     drop(
         app.client
@@ -154,7 +155,7 @@ async fn api_key_list_only_shows_callers_own_keys() {
     assert_eq!(list_a.status(), 200);
     let body_a: Value = list_a.json().await.expect("json body");
     let count_a = body_a["data"].as_array().expect("data is an array").len();
-    assert_eq!(count_a, 2, "user A should see both of their keys");
+    assert_eq!(count_a, 3, "user A should see all of their keys");
 
     // User B: separate client (no shared cookies), separate signup.
     let client_b = reqwest::Client::builder()
@@ -180,7 +181,8 @@ async fn api_key_list_only_shows_callers_own_keys() {
         .expect("list-B completes");
     let body_b: Value = list_b.json().await.expect("json body");
     let count_b = body_b["data"].as_array().expect("data is an array").len();
-    assert_eq!(count_b, 0, "user B should see none of user A's keys");
+    // B sees only their signup-minted "Initial key" — none of A's.
+    assert_eq!(count_b, 1, "user B should see only their own initial key");
 }
 
 #[tokio::test]

@@ -13,15 +13,19 @@
 )]
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::time::Duration;
 
 use auth::{AuthConfig, AuthState, OAuthProviders};
 use db::Pool;
+use db::auth::{UpdateUser, Users};
+use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt};
 use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
+use uuid::Uuid;
 
 pub struct TestApp {
     pub address: SocketAddr,
@@ -113,5 +117,56 @@ impl TestApp {
 
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base_url)
+    }
+
+    /// Parse a registry YAML file and apply it to this app's database using
+    /// the exact `config::from_path` + `config::import` pair the production
+    /// `snaapi import` CLI uses (`src/import.rs`).
+    pub async fn import_registry(&self, yaml_path: &Path) {
+        let cfg = config::from_path(yaml_path).expect("parse registry yaml");
+        config::import(&self.pool, &cfg)
+            .await
+            .expect("import registry");
+    }
+
+    /// POST `/api/auth/sign-up/email` on the given client and return the new
+    /// user's id. Cookies are stored on the client (assuming `cookie_store`
+    /// is enabled), so subsequent requests on it are authenticated.
+    pub async fn signup(
+        &self,
+        client: &reqwest::Client,
+        name: &str,
+        email: &str,
+        password: &str,
+    ) -> Uuid {
+        let response = client
+            .post(self.url("/api/auth/sign-up/email"))
+            .json(&json!({ "name": name, "email": email, "password": password }))
+            .send()
+            .await
+            .expect("signup request completes");
+        assert_eq!(response.status(), 200, "signup should succeed for {email}");
+        let body: Value = response.json().await.expect("signup json");
+        body["data"]["id"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .expect("signup response carries user id")
+    }
+
+    /// Promote a user to a non-default role. Signup always assigns the
+    /// `default_role` ("user"); higher-privilege roles like `agent` only
+    /// exist by direct DB update.
+    pub async fn set_role(&self, user_id: Uuid, role: &str) {
+        Users::new(self.pool.clone())
+            .update(
+                user_id,
+                UpdateUser {
+                    role: Some(Some(role.to_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("update user role")
+            .expect("user exists");
     }
 }

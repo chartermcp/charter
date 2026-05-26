@@ -3040,6 +3040,7 @@ dependencies = [
  "async-trait",
  "auth",
  "axum",
+ "config",
  "db",
  "queue",
  "reqwest",

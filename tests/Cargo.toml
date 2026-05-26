@@ -10,6 +10,7 @@ path = "src/lib.rs"
 [dependencies]
 api = { path = "../crates/api" }
 auth = { path = "../crates/auth" }
+config = { path = "../crates/config" }
 db = { path = "../crates/db" }
 queue = { path = "../crates/queue" }
 
