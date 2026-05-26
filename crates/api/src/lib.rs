@@ -58,7 +58,8 @@ impl FromRef<AppState> for AuthState {
 /// binary, and `/v1/{resource}` for record reads.
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
-        .route("/v1/{resource}", get(handlers::get::list))
+        .route("/v1/{resource}", get(handlers::get::index))
+        .route("/v1/{resource}/{id}", get(handlers::get::show))
         .layer(from_fn_with_state(
             state.clone(),
             handlers::middleware::require_resource_exists,
