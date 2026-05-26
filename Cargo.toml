@@ -57,7 +57,6 @@ pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
 
-implicit_return = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
