@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{FieldRow, Fields, FieldsFilter, PermissionRow, Permissions, PermissionsFilter, Result};
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct ResourceRow {
@@ -43,6 +43,19 @@ pub struct UpdateResource {
 const COLUMNS: &str = "id, name, description, enabled, read_only, \
      allow_anonymous_access, created_at, updated_at";
 
+/// A resource together with its fields and permissions, returned by
+/// `Resources::find`.
+///
+/// Authorization-aware projection (which fields/permissions a particular
+/// caller may see) is done by the callers — this struct is the raw,
+/// unfiltered view.
+#[derive(Debug, Clone)]
+pub struct ResourceWithRelations {
+    pub resource: ResourceRow,
+    pub fields: Vec<FieldRow>,
+    pub permissions: Vec<PermissionRow>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Resources {
     pool: PgPool,
@@ -77,6 +90,44 @@ impl Resources {
             .fetch_optional(&self.pool)
             .await?;
         Ok(row)
+    }
+
+    /// Look up a resource by UUID or by name, then load its fields and
+    /// permissions. `id_or_name` is treated as a UUID when it parses as one;
+    /// otherwise it's matched against `resources.name`. Returns `None` if no
+    /// resource matches.
+    pub async fn find(&self, id_or_name: &str) -> Result<Option<ResourceWithRelations>> {
+        let resource = if let Ok(id) = Uuid::parse_str(id_or_name) {
+            self.get(id).await?
+        } else {
+            let sql = format!("SELECT {COLUMNS} FROM resources WHERE name = $1");
+            sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
+                .bind(id_or_name)
+                .fetch_optional(&self.pool)
+                .await?
+        };
+
+        let Some(resource) = resource else {
+            return Ok(None);
+        };
+
+        let fields = Fields::new(self.pool.clone())
+            .list(FieldsFilter {
+                resource_id: Some(resource.id),
+            })
+            .await?;
+        let permissions = Permissions::new(self.pool.clone())
+            .list(PermissionsFilter {
+                resource_id: Some(resource.id),
+                role: None,
+            })
+            .await?;
+
+        Ok(Some(ResourceWithRelations {
+            resource,
+            fields,
+            permissions,
+        }))
     }
 
     pub async fn create(&self, input: CreateResource) -> Result<ResourceRow> {

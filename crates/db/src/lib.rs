@@ -38,7 +38,7 @@ pub use permissions::{
 };
 pub use queue::{ClaimedJob, EnqueueJob, JobRow, Jobs};
 pub use record::Record;
-pub use resources::{CreateResource, ResourceRow, Resources, UpdateResource};
+pub use resources::{CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource};
 pub use schema::{drop_schema, ensure_schema};
 pub use sqlx::PgPool as Pool;
 pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};

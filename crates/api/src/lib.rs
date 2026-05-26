@@ -21,6 +21,7 @@ use db::Client;
 use queue::Queue;
 use validation::ErrorDocument;
 
+mod context;
 mod handlers;
 
 #[derive(Clone)]
@@ -59,10 +60,11 @@ impl FromRef<AppState> for AuthState {
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route("/v1/{resource}", get(handlers::get::index))
+        .route("/v1/{resource}", post(handlers::post::create))
         .route("/v1/{resource}/{id}", get(handlers::get::show))
         .layer(from_fn_with_state(
             state.clone(),
-            handlers::middleware::require_resource_exists,
+            handlers::middleware::resource_context,
         ))
         .with_state(state.clone());
 
