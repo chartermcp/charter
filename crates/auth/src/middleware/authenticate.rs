@@ -82,11 +82,20 @@ fn bearer_token(parts: &Parts) -> Option<String> {
 
 async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
     let hashed = tokens::hash_api_key(plaintext);
+    let hash_prefix: String = hashed.chars().take(8).collect();
 
     // Cache hit → no DB roundtrip.
     if let Some(cached) = state.cache.get(&hashed).await
         && cached.expires_at > Utc::now()
     {
+        tracing::debug!(
+            auth.kind = "api_key",
+            auth.source = "cache",
+            auth.hash_prefix = %hash_prefix,
+            auth.key_id = %cached.key_id,
+            auth.user_id = %cached.user.id,
+            "bearer resolved from cache",
+        );
         return Ok(Principal::ApiKey {
             user: cached.user,
             key_id: cached.key_id,
@@ -95,23 +104,40 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
     }
 
     // Cache miss → look up the row, hydrate the user, populate the cache.
-    let row = state
-        .api_keys()
-        .find_by_hash(&hashed)
-        .await?
-        .ok_or(AuthError::InvalidCredentials)?;
+    let Some(row) = state.api_keys().find_by_hash(&hashed).await? else {
+        tracing::warn!(
+            auth.kind = "api_key",
+            auth.outcome = "not_found",
+            auth.hash_prefix = %hash_prefix,
+            "bearer token did not match any api_keys row \
+             (note: session tokens are not api keys — they go via the signed cookie)",
+        );
+        return Err(AuthError::InvalidCredentials);
+    };
 
     if let Some(expires_at) = row.expires_at
         && expires_at <= Utc::now()
     {
+        tracing::warn!(
+            auth.kind = "api_key",
+            auth.outcome = "expired",
+            auth.key_id = %row.id,
+            auth.expires_at = %expires_at,
+            "bearer api key is past its expires_at",
+        );
         return Err(AuthError::SessionExpired);
     }
 
-    let user = state
-        .users()
-        .get(row.reference_id)
-        .await?
-        .ok_or(AuthError::InvalidCredentials)?;
+    let Some(user) = state.users().get(row.reference_id).await? else {
+        tracing::warn!(
+            auth.kind = "api_key",
+            auth.outcome = "user_missing",
+            auth.key_id = %row.id,
+            auth.user_id = %row.reference_id,
+            "api key references a user that no longer exists",
+        );
+        return Err(AuthError::InvalidCredentials);
+    };
 
     let permissions = row
         .permissions
@@ -145,6 +171,14 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
     // spawning. Errors are intentionally swallowed — it's a usage counter.
     drop(state.api_keys().touch(row.id).await);
 
+    tracing::debug!(
+        auth.kind = "api_key",
+        auth.source = "db",
+        auth.key_id = %row.id,
+        auth.user_id = %user.id,
+        "bearer resolved from db (cache populated)",
+    );
+
     Ok(Principal::ApiKey {
         user,
         key_id: row.id,
@@ -153,23 +187,47 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
 }
 
 async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, AuthError> {
-    let session = state
-        .sessions()
-        .find_by_token(token)
-        .await?
-        .ok_or(AuthError::SessionExpired)?;
+    let Some(session) = state.sessions().find_by_token(token).await? else {
+        tracing::warn!(
+            auth.kind = "session",
+            auth.outcome = "not_found",
+            "signed-cookie session token did not match any session row",
+        );
+        return Err(AuthError::SessionExpired);
+    };
 
     if session.expires_at <= Utc::now() {
+        tracing::warn!(
+            auth.kind = "session",
+            auth.outcome = "expired",
+            auth.session_id = %session.id,
+            auth.user_id = %session.user_id,
+            auth.expires_at = %session.expires_at,
+            "session token is past its expires_at",
+        );
         // Best-effort cleanup.
         drop(state.sessions().delete(session.id).await);
         return Err(AuthError::SessionExpired);
     }
 
-    let user = state
-        .users()
-        .get(session.user_id)
-        .await?
-        .ok_or(AuthError::Unauthenticated)?;
+    let Some(user) = state.users().get(session.user_id).await? else {
+        tracing::warn!(
+            auth.kind = "session",
+            auth.outcome = "user_missing",
+            auth.session_id = %session.id,
+            auth.user_id = %session.user_id,
+            "session references a user that no longer exists",
+        );
+        return Err(AuthError::Unauthenticated);
+    };
+
+    tracing::debug!(
+        auth.kind = "session",
+        auth.session_id = %session.id,
+        auth.user_id = %user.id,
+        "session resolved",
+    );
 
     Ok(Principal::Session { user, session })
 }
+

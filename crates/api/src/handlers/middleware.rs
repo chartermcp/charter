@@ -59,9 +59,22 @@ pub(crate) async fn resource_context(
     };
 
     // Resolve the caller's role. A missing/invalid Principal is treated as
-    // anonymous and only allowed when the resource opts in.
+    // anonymous and only allowed when the resource opts in. The auth error
+    // itself is logged here — without this, an unknown bearer disappears
+    // into `.ok()` and the caller only sees a generic 401.
     let (mut parts, body) = req.into_parts();
-    let principal = Principal::from_request_parts(&mut parts, &state.auth).await.ok();
+    let principal = match Principal::from_request_parts(&mut parts, &state.auth).await {
+        Ok(p) => Some(p),
+        Err(err) => {
+            tracing::warn!(
+                resource = %resource_param,
+                action = action.as_str(),
+                auth.error = %err,
+                "principal resolution failed; falling back to anonymous",
+            );
+            None
+        }
+    };
     req = Request::from_parts(parts, body);
 
     let role = principal
@@ -70,6 +83,11 @@ pub(crate) async fn resource_context(
         .unwrap_or_else(|| "anonymous".to_owned());
 
     if principal.is_none() && !loaded.resource.allow_anonymous_access {
+        tracing::warn!(
+            resource = %resource_param,
+            action = action.as_str(),
+            "rejecting unauthenticated request to resource that disallows anonymous access",
+        );
         return ErrorDocument::single(
             StatusCode::UNAUTHORIZED,
             "UNAUTHENTICATED",

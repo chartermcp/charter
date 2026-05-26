@@ -6,17 +6,25 @@
 //! ```json
 //! {
 //!   "data": { "type": "user", "id": "<uuid>", "attributes": { ... } },
-//!   "meta": { "token": "...", "session": { ... }, "url": null }
+//!   "meta": {
+//!     "token":   "...",   // session token (also Set-Cookie'd)
+//!     "apiKey":  "sna_…", // bearer token for API-first clients; shown ONCE
+//!     "session": { ... },
+//!     "url":     null
+//!   }
 //! }
 //! ```
-//! Carries a `Set-Cookie` header for the signed session cookie.
+//! Carries a `Set-Cookie` header for the signed session cookie. The `apiKey`
+//! is the canonical credential for non-browser callers — sign-up is the only
+//! response that returns it implicitly; otherwise it's minted via
+//! `POST /api/auth/api-key`.
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use db::auth::{CreateAccount, CreateSession, CreateUser};
+use db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use validation::rules::email as email_rule;
@@ -116,11 +124,36 @@ pub(crate) async fn handler(
         })
         .await?;
 
+    // Mint an API key alongside the session so CLI/script callers have a
+    // bearer credential out of the box. Plaintext is returned in `meta.apiKey`
+    // exactly once; the table stores only the hash.
+    let api_key_plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
+    let api_key_hash = tokens::hash_api_key(&api_key_plaintext);
+    let api_key_start = Some(tokens::key_prefix_hint(&api_key_plaintext, 6));
+    state
+        .api_keys()
+        .create(CreateApiKey {
+            user_id: user.id,
+            name: Some("Initial key".to_owned()),
+            prefix: Some(tokens::DEFAULT_API_KEY_PREFIX.to_owned()),
+            start: api_key_start,
+            key_hash: api_key_hash,
+            config_id: None,
+            expires_at: None,
+            permissions: None,
+            metadata: None,
+            rate_limit_enabled: None,
+            rate_limit_max: None,
+            rate_limit_time_window: None,
+        })
+        .await?;
+
     let jar = cookies::set_session(jar, token.clone(), expires_at, state.config.cookie_secure);
 
     let user_id = user.id;
     let doc: Document<Value> = Document::new(resource("user", user_id, &user)).with_meta(json!({
         "token": token,
+        "apiKey": api_key_plaintext,
         "session": session,
         "url": body.callback_url,
     }));
