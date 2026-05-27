@@ -79,9 +79,12 @@ pub fn resource(type_: &'static str, id: impl ToString, attributes: impl Seriali
 
 /// One failed check tied to a specific input field.
 ///
-/// The `field` value uses dotted/bracketed notation (`relations.resource`,
-/// `enum_values[0]`); the `IntoResponse` impl converts it to a JSON Pointer
-/// for the wire format.
+/// `field` is normally dotted/bracketed notation relative to the resource's
+/// attributes (`relations.resource`, `enum_values[0]`); the `IntoResponse`
+/// impl prefixes `/data/attributes/` when converting to a JSON Pointer. As
+/// an escape hatch for envelope-level errors (e.g. unknown members of `data`
+/// itself), pass a value that already starts with `/` and it will be used
+/// verbatim as the JSON Pointer.
 #[derive(Debug, Clone)]
 pub struct FieldError {
     pub field: String,
@@ -95,6 +98,19 @@ pub struct FieldError {
 #[error("validation failed: {} error(s)", errors.len())]
 pub struct ValidationErrors {
     pub errors: Vec<FieldError>,
+}
+
+/// One failed check tied to a query parameter (rendered with
+/// `source.parameter` instead of `source.pointer`).
+///
+/// `parameter` is the query key as the caller wrote it (`_sort`, `fields`,
+/// `price__gte`, …). `code` is a stable machine identifier and `detail` is
+/// a human-readable explanation that names the offending field/value.
+#[derive(Debug, Clone)]
+pub struct ParamError {
+    pub parameter: String,
+    pub code: &'static str,
+    pub detail: String,
 }
 
 /// JSON:API error object (one entry under top-level `errors`).
@@ -140,6 +156,27 @@ impl ErrorDocument {
         }
     }
 
+    /// Build a 400 document from a list of query-parameter errors. Each
+    /// `ParamError` becomes one JSON:API error object with `source.parameter`
+    /// set to the offending key (e.g. `_sort`, `fields`, `price__gte`).
+    pub fn from_param_errors(errors: Vec<ParamError>) -> Self {
+        let status_str = StatusCode::BAD_REQUEST.as_u16().to_string();
+        let errors = errors
+            .into_iter()
+            .map(|e| JsonApiError {
+                status: status_str.clone(),
+                code: e.code,
+                title: "Bad Request",
+                detail: e.detail,
+                source: Some(ErrorSource {
+                    pointer: None,
+                    parameter: Some(e.parameter),
+                }),
+            })
+            .collect();
+        Self { errors }
+    }
+
     pub fn into_response_with(self, status: StatusCode) -> Response {
         let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"errors\":[]}".to_vec());
         let mut resp = Response::new(body.into());
@@ -158,15 +195,22 @@ impl IntoResponse for ValidationErrors {
         let errors = self
             .errors
             .into_iter()
-            .map(|e| JsonApiError {
-                status: status.as_u16().to_string(),
-                code: e.code,
-                title: "Validation Error",
-                detail: e.message,
-                source: Some(ErrorSource {
-                    pointer: Some(field_to_pointer(&e.field)),
-                    parameter: None,
-                }),
+            .map(|e| {
+                let pointer = if e.field.starts_with('/') {
+                    e.field
+                } else {
+                    field_to_pointer(&e.field)
+                };
+                JsonApiError {
+                    status: status.as_u16().to_string(),
+                    code: e.code,
+                    title: "Validation Error",
+                    detail: e.message,
+                    source: Some(ErrorSource {
+                        pointer: Some(pointer),
+                        parameter: None,
+                    }),
+                }
             })
             .collect();
         ErrorDocument { errors }.into_response_with(status)
@@ -176,10 +220,28 @@ impl IntoResponse for ValidationErrors {
 /// Convert a dotted/bracketed field path (`relations.resource`,
 /// `enum_values[0]`) into a JSON Pointer rooted at the request resource's
 /// attributes (`/data/attributes/relations/resource`,
-/// `/data/attributes/enum_values/0`). Per RFC 6901, embedded `~` and `/`
-/// inside a segment are escaped to `~0` and `~1`.
+/// `/data/attributes/enum_values/0`).
 pub(crate) fn field_to_pointer(field: &str) -> String {
-    let mut out = String::from("/data/attributes");
+    let suffix = path_to_pointer(field);
+    if suffix.is_empty() {
+        "/data/attributes".to_owned()
+    } else {
+        format!("/data/attributes{suffix}")
+    }
+}
+
+/// Convert a dotted/bracketed path (`data.attributes.title`, `tags[0]`) into a
+/// JSON Pointer rooted at the request body (`/data/attributes/title`,
+/// `/tags/0`). Returns `""` for an empty/root path. Per RFC 6901, embedded `~`
+/// and `/` inside a segment are escaped to `~0` and `~1`.
+///
+/// Used both for resource-field errors (via [`field_to_pointer`]) and for
+/// envelope-level parse errors surfaced by `serde_path_to_error`.
+pub(crate) fn path_to_pointer(path: &str) -> String {
+    if path.is_empty() || path == "." {
+        return String::new();
+    }
+    let mut out = String::new();
     let mut current = String::new();
     let flush = |buf: &mut String, out: &mut String| {
         if !buf.is_empty() {
@@ -194,7 +256,7 @@ pub(crate) fn field_to_pointer(field: &str) -> String {
             buf.clear();
         }
     };
-    let mut chars = field.chars();
+    let mut chars = path.chars();
     while let Some(c) = chars.next() {
         match c {
             '.' => flush(&mut current, &mut out),
@@ -217,11 +279,28 @@ pub(crate) fn field_to_pointer(field: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::field_to_pointer;
+    use super::{field_to_pointer, path_to_pointer};
 
     #[test]
     fn plain_field() {
         assert_eq!(field_to_pointer("name"), "/data/attributes/name");
+    }
+
+    #[test]
+    fn path_to_pointer_root_is_empty() {
+        assert_eq!(path_to_pointer(""), "");
+        assert_eq!(path_to_pointer("."), "");
+    }
+
+    #[test]
+    fn path_to_pointer_envelope_paths() {
+        assert_eq!(path_to_pointer("data"), "/data");
+        assert_eq!(path_to_pointer("data.type"), "/data/type");
+        assert_eq!(
+            path_to_pointer("data.attributes.title"),
+            "/data/attributes/title"
+        );
+        assert_eq!(path_to_pointer("tags[0]"), "/tags/0");
     }
 
     #[test]

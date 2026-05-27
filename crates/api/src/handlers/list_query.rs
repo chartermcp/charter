@@ -1,0 +1,371 @@
+//! Parse the user-facing `?_limit=&_offset=&_sort=&fields=&field__op=value`
+//! grammar into a `ListOptions` the GET handler can hand to the DB layer.
+//!
+//! Validation is field-aware: every referenced name must be in the caller's
+//! permitted read set (`ResourceContext.allowed_fields`), `_sort` requires
+//! `sortable: true`, `like`/`ilike` require `searchable: true`, and values
+//! are coerced against each field's declared type. Errors are aggregated so
+//! the client sees the full picture rather than the first failure.
+
+use std::collections::HashMap;
+
+use db::{
+    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, FieldRow,
+};
+use serde_json::Value;
+use validation::ParamError;
+
+use crate::context::ResourceContext;
+
+const DEFAULT_LIMIT: i64 = 100;
+const MAX_LIMIT: i64 = 1000;
+
+#[derive(Debug, Clone)]
+pub(crate) struct ListOptions {
+    pub(crate) filters: Vec<DbFilter>,
+    pub(crate) sort: Option<DbSort>,
+    /// `None` means "no projection; use the role-allowed fields as-is."
+    pub(crate) select: Option<Vec<String>>,
+    pub(crate) limit: i64,
+    pub(crate) offset: i64,
+}
+
+impl ListOptions {
+    pub(crate) fn to_db(&self) -> DbListQuery {
+        DbListQuery {
+            filters: self.filters.clone(),
+            sort: self.sort.clone(),
+            limit: self.limit,
+            offset: self.offset,
+        }
+    }
+}
+
+/// Parse the raw query map. Returns `Err(errors)` when any param fails
+/// validation; in that case the handler renders a 400 JSON:API document.
+pub(crate) fn parse(
+    raw: &HashMap<String, String>,
+    ctx: &ResourceContext,
+) -> Result<ListOptions, Vec<ParamError>> {
+    let mut state = ParseState::new();
+    let allowed: HashMap<&str, &FieldRow> = ctx
+        .allowed_fields
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    let resource = ctx.resource.name.as_str();
+
+    // Deterministic order is nice for tests and humans reading errors.
+    let mut entries: Vec<(&String, &String)> = raw.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+
+    for (key, value) in entries {
+        dispatch(&mut state, key, value, &allowed, resource);
+    }
+
+    state.finish()
+}
+
+struct ParseState {
+    errors: Vec<ParamError>,
+    filters: Vec<DbFilter>,
+    sort: Option<DbSort>,
+    select: Option<Vec<String>>,
+    limit: i64,
+    offset: i64,
+}
+
+impl ParseState {
+    const fn new() -> Self {
+        Self {
+            errors: Vec::new(),
+            filters: Vec::new(),
+            sort: None,
+            select: None,
+            limit: DEFAULT_LIMIT,
+            offset: 0,
+        }
+    }
+
+    fn push_err(&mut self, parameter: &str, code: &'static str, detail: String) {
+        self.errors.push(ParamError {
+            parameter: parameter.to_owned(),
+            code,
+            detail,
+        });
+    }
+
+    fn finish(self) -> Result<ListOptions, Vec<ParamError>> {
+        if self.errors.is_empty() {
+            Ok(ListOptions {
+                filters: self.filters,
+                sort: self.sort,
+                select: self.select,
+                limit: self.limit,
+                offset: self.offset,
+            })
+        } else {
+            Err(self.errors)
+        }
+    }
+}
+
+fn dispatch(
+    state: &mut ParseState,
+    key: &str,
+    value: &str,
+    allowed: &HashMap<&str, &FieldRow>,
+    resource: &str,
+) {
+    match key {
+        "_limit" => parse_limit(state, key, value),
+        "_offset" => parse_offset(state, key, value),
+        "_sort" => parse_sort(state, key, value, allowed, resource),
+        "fields" => parse_fields(state, key, value, allowed, resource),
+        k if k.contains("__") => parse_filter(state, key, value, allowed, resource),
+        _ => state.push_err(
+            key,
+            "INVALID_QUERY_PARAM",
+            format!("unknown query parameter {key:?}"),
+        ),
+    }
+}
+
+fn parse_limit(state: &mut ParseState, key: &str, value: &str) {
+    match value.parse::<i64>() {
+        // Above the documented max silently clamps so a caller probing for
+        // "give me everything" doesn't 400. Sub-one is an error since asking
+        // for zero or fewer records is almost certainly a bug.
+        Ok(n) if n >= 1 => state.limit = n.min(MAX_LIMIT),
+        Ok(_) => state.push_err(
+            key,
+            "LIMIT_OUT_OF_RANGE",
+            format!("_limit must be at least 1 (got {value})"),
+        ),
+        Err(_) => state.push_err(
+            key,
+            "INVALID_VALUE",
+            format!("_limit must be an integer (got {value:?})"),
+        ),
+    }
+}
+
+fn parse_offset(state: &mut ParseState, key: &str, value: &str) {
+    match value.parse::<i64>() {
+        Ok(n) if n >= 0 => state.offset = n,
+        _ => state.push_err(
+            key,
+            "INVALID_VALUE",
+            format!("_offset must be a non-negative integer (got {value:?})"),
+        ),
+    }
+}
+
+fn parse_sort(
+    state: &mut ParseState,
+    key: &str,
+    value: &str,
+    allowed: &HashMap<&str, &FieldRow>,
+    resource: &str,
+) {
+    let (direction, name) = value
+        .strip_prefix('-')
+        .map_or((DbDirection::Asc, value), |stripped| {
+            (DbDirection::Desc, stripped)
+        });
+    if name.is_empty() {
+        state.push_err(key, "INVALID_VALUE", "_sort must name a field".to_owned());
+        return;
+    }
+    match allowed.get(name) {
+        None => state.push_err(
+            key,
+            "UNKNOWN_FIELD",
+            format!("field {name:?} is not a readable attribute of {resource:?}"),
+        ),
+        Some(field) if !field.sortable => state.push_err(
+            key,
+            "FIELD_NOT_SORTABLE",
+            format!("field {name:?} is not sortable"),
+        ),
+        Some(field) => {
+            state.sort = Some(DbSort {
+                field: field.name.clone(),
+                kind: kind_of(&field.field_type),
+                direction,
+            });
+        }
+    }
+}
+
+fn parse_fields(
+    state: &mut ParseState,
+    key: &str,
+    value: &str,
+    allowed: &HashMap<&str, &FieldRow>,
+    resource: &str,
+) {
+    let mut names: Vec<String> = Vec::new();
+    for raw_name in value.split(',') {
+        let name = raw_name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if allowed.contains_key(name) {
+            names.push(name.to_owned());
+        } else {
+            state.push_err(
+                key,
+                "UNKNOWN_FIELD",
+                format!("field {name:?} is not a readable attribute of {resource:?}"),
+            );
+        }
+    }
+    if !names.is_empty() {
+        state.select = Some(names);
+    }
+}
+
+fn parse_filter(
+    state: &mut ParseState,
+    key: &str,
+    value: &str,
+    allowed: &HashMap<&str, &FieldRow>,
+    resource: &str,
+) {
+    let Some((field_name, op_str)) = key.rsplit_once("__") else {
+        return;
+    };
+    let Some(field) = allowed.get(field_name) else {
+        state.push_err(
+            key,
+            "UNKNOWN_FIELD",
+            format!("field {field_name:?} is not a readable attribute of {resource:?}"),
+        );
+        return;
+    };
+    let Some(op) = parse_op(op_str) else {
+        state.push_err(
+            key,
+            "UNKNOWN_OPERATOR",
+            format!(
+                "operator {op_str:?} is not supported; valid: \
+                eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null, like, ilike"
+            ),
+        );
+        return;
+    };
+    if matches!(op, DbFilterOp::Like | DbFilterOp::ILike) && !field.searchable {
+        state.push_err(
+            key,
+            "FIELD_NOT_SEARCHABLE",
+            format!(
+                "field {field_name:?} does not support \"like\"/\"ilike\" \
+                (mark it `searchable: true` in the registry)"
+            ),
+        );
+        return;
+    }
+    let kind = kind_of(&field.field_type);
+    match build_filter_value(op, kind, value) {
+        Ok(v) => state.filters.push(DbFilter {
+            field: field.name.clone(),
+            kind,
+            op,
+            value: v,
+        }),
+        Err(detail) => state.push_err(key, "INVALID_VALUE", detail),
+    }
+}
+
+fn parse_op(s: &str) -> Option<DbFilterOp> {
+    Some(match s {
+        "eq" => DbFilterOp::Eq,
+        "neq" => DbFilterOp::Neq,
+        "gt" => DbFilterOp::Gt,
+        "gte" => DbFilterOp::Gte,
+        "lt" => DbFilterOp::Lt,
+        "lte" => DbFilterOp::Lte,
+        "in" => DbFilterOp::In,
+        "nin" => DbFilterOp::Nin,
+        "is_null" => DbFilterOp::IsNull,
+        "is_not_null" => DbFilterOp::IsNotNull,
+        "like" => DbFilterOp::Like,
+        "ilike" => DbFilterOp::ILike,
+        _ => return None,
+    })
+}
+
+/// Map a `FieldRow.field_type` string (deserialized from the YAML `type:`)
+/// to the SQL cast kind. Unknown types fall back to text — the parser will
+/// still produce safe SQL, just without numeric/boolean operators.
+fn kind_of(field_type: &str) -> FieldKind {
+    match field_type {
+        "number" => FieldKind::Number,
+        "boolean" => FieldKind::Boolean,
+        "datetime" | "timestamp" => FieldKind::Timestamp,
+        _ => FieldKind::Text,
+    }
+}
+
+fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
+    match op {
+        DbFilterOp::IsNull | DbFilterOp::IsNotNull => match raw {
+            "true" | "false" | "1" | "0" => Ok(DbFilterValue::None),
+            _ => Err(format!(
+                "is_null / is_not_null take true|false (got {raw:?})"
+            )),
+        },
+        DbFilterOp::In | DbFilterOp::Nin => parse_list(kind, raw),
+        DbFilterOp::Like | DbFilterOp::ILike => Ok(DbFilterValue::Text(raw.to_owned())),
+        DbFilterOp::Eq
+        | DbFilterOp::Neq
+        | DbFilterOp::Gt
+        | DbFilterOp::Gte
+        | DbFilterOp::Lt
+        | DbFilterOp::Lte => parse_scalar(kind, raw),
+    }
+}
+
+fn parse_scalar(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
+    match kind {
+        FieldKind::Text | FieldKind::Timestamp => Ok(DbFilterValue::Text(raw.to_owned())),
+        FieldKind::Number => raw
+            .parse::<f64>()
+            .map(DbFilterValue::Number)
+            .map_err(|_| format!("expected a number, got {raw:?}")),
+        FieldKind::Boolean => match raw {
+            "true" | "1" => Ok(DbFilterValue::Bool(true)),
+            "false" | "0" => Ok(DbFilterValue::Bool(false)),
+            _ => Err(format!("expected true|false, got {raw:?}")),
+        },
+    }
+}
+
+fn parse_list(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
+    let parsed: Value = serde_json::from_str(raw)
+        .map_err(|_| format!("in/nin value must be a JSON array, got {raw:?}"))?;
+    let Value::Array(items) = parsed else {
+        return Err(format!("in/nin value must be a JSON array, got {raw:?}"));
+    };
+    let mut out: Vec<String> = Vec::with_capacity(items.len());
+    for (i, v) in items.into_iter().enumerate() {
+        let s = match (kind, &v) {
+            (_, Value::String(s)) => s.clone(),
+            (FieldKind::Number | FieldKind::Text | FieldKind::Timestamp, Value::Number(n)) => {
+                n.to_string()
+            }
+            (FieldKind::Boolean, Value::Bool(b)) => b.to_string(),
+            _ => {
+                return Err(format!(
+                    "in/nin item at index {i} is not compatible with the field type"
+                ));
+            }
+        };
+        out.push(s);
+    }
+    if out.is_empty() {
+        return Err("in/nin value must not be empty".to_owned());
+    }
+    Ok(DbFilterValue::List(out))
+}

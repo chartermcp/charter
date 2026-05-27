@@ -136,6 +136,37 @@ pub fn email(value: &str) -> Result<(), (&'static str, String)> {
     Ok(())
 }
 
+/// Require that the JSON number `value` has no fractional component.
+///
+/// Accepts integer-valued floats (`3.0`) — what we reject is true non-integers
+/// like `1.5`. Used to enforce `validations: [{ rule: integer }]` on numeric
+/// resource fields.
+pub fn integer(value: f64) -> Result<(), (&'static str, String)> {
+    if value.is_finite() && value.fract() == 0.0 {
+        Ok(())
+    } else {
+        Err(("not_integer", "must be an integer".to_owned()))
+    }
+}
+
+/// Require `value >= min`.
+pub fn min(value: f64, min: f64) -> Result<(), (&'static str, String)> {
+    if value >= min {
+        Ok(())
+    } else {
+        Err(("min", format!("must be at least {min}")))
+    }
+}
+
+/// Require `value <= max`.
+pub fn max(value: f64, max: f64) -> Result<(), (&'static str, String)> {
+    if value <= max {
+        Ok(())
+    } else {
+        Err(("max", format!("must be at most {max}")))
+    }
+}
+
 /// Require that `value` matches one of `allowed`. The error lists the full
 /// allowed set so clients can correct the request without a docs lookup.
 pub fn one_of(value: &str, allowed: &[&str]) -> Result<(), (&'static str, String)> {
@@ -208,5 +239,28 @@ mod tests {
     fn one_of_works() {
         assert!(one_of("read", &["create", "read"]).is_ok());
         assert!(one_of("nope", &["create", "read"]).is_err());
+    }
+
+    #[test]
+    fn integer_accepts_whole_numbers() {
+        assert!(integer(0.0).is_ok());
+        assert!(integer(3.0).is_ok());
+        assert!(integer(-7.0).is_ok());
+    }
+
+    #[test]
+    fn integer_rejects_fractions_and_non_finite() {
+        assert!(integer(1.5).is_err());
+        assert!(integer(-0.1).is_err());
+        assert!(integer(f64::NAN).is_err());
+        assert!(integer(f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn min_max_bounds() {
+        assert!(min(5.0, 5.0).is_ok());
+        assert!(min(5.0, 6.0).is_err());
+        assert!(max(5.0, 5.0).is_ok());
+        assert!(max(5.0, 4.0).is_err());
     }
 }

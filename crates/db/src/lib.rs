@@ -23,6 +23,7 @@ mod fields;
 mod manager;
 mod name;
 mod permissions;
+mod query;
 pub mod queue;
 mod record;
 mod resources;
@@ -36,9 +37,12 @@ pub use name::safe_table_name;
 pub use permissions::{
     CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };
+pub use query::{DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind};
 pub use queue::{ClaimedJob, EnqueueJob, JobRow, Jobs};
 pub use record::Record;
-pub use resources::{CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource};
+pub use resources::{
+    CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
+};
 pub use schema::{drop_schema, ensure_schema};
 pub use sqlx::PgPool as Pool;
 pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};

@@ -230,4 +230,3 @@ async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, Aut
 
     Ok(Principal::Session { user, session })
 }
-

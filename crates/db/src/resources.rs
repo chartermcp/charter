@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::{FieldRow, Fields, FieldsFilter, PermissionRow, Permissions, PermissionsFilter, Result};
+use crate::{
+    FieldRow, Fields, FieldsFilter, PermissionRow, Permissions, PermissionsFilter, Result,
+};
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct ResourceRow {

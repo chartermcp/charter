@@ -102,7 +102,10 @@ pub(crate) async fn resource_context(
             StatusCode::FORBIDDEN,
             "FORBIDDEN",
             "Forbidden",
-            format!("role `{role}` may not {} `{resource_param}`", action.as_str()),
+            format!(
+                "role `{role}` may not {} `{resource_param}`",
+                action.as_str()
+            ),
         )
         .into_response_with(StatusCode::FORBIDDEN);
     };

@@ -31,7 +31,7 @@ pub mod rules;
 
 pub use error::{
     Document, ErrorDocument, ErrorSource, FieldError, JSONAPI_CONTENT_TYPE, JsonApiError,
-    ValidationErrors, resource,
+    ParamError, ValidationErrors, resource,
 };
 pub use extractor::Valid;
 

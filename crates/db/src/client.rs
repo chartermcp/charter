@@ -2,6 +2,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
+use crate::query::{self, DbListQuery};
 use crate::{Record, Result, safe_table_name};
 
 /// DML surface: insert / select / update / delete against tables in the
@@ -63,6 +64,13 @@ impl Client {
             .fetch_all(&self.pool)
             .await?;
         Ok(rows)
+    }
+
+    /// List with structured filters / sort / pagination. Field names in
+    /// `opts` are inlined into the SQL after a strict identifier check;
+    /// values bind as parameters via `sqlx::QueryBuilder`.
+    pub async fn list_filtered(&self, table: &str, opts: &DbListQuery) -> Result<Vec<Record>> {
+        query::run_list(&self.pool, table, opts).await
     }
 
     /// Match rows whose `data` contains `filter` (jsonb `@>`).

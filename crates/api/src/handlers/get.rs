@@ -1,39 +1,48 @@
+use std::collections::HashMap;
+
 use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use db::{FieldRow, Record};
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use validation::{Document, ErrorDocument};
 
 use crate::AppState;
 use crate::context::ResourceContext;
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct ListQuery {
-    pub limit: Option<u32>,
-    pub offset: Option<u32>,
-}
+use crate::handlers::list_query;
 
 /// `GET /v1/{resource}` — list records in `resource`'s table as a JSON:API
-/// collection, projected to the fields the caller's role is permitted to see
-/// (per the `ResourceContext` injected by the `resource_context` middleware).
+/// collection, honoring the documented `?_limit / _offset / _sort / fields /
+/// field__op=value` grammar and projecting attributes to the role-allowed
+/// fields (and, if the request narrows it further via `?fields=`, to that
+/// intersection).
 pub(crate) async fn index(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
-    Query(query): Query<ListQuery>,
+    Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
-    let limit = i64::from(query.limit.unwrap_or(100).min(1000));
-    let offset = i64::from(query.offset.unwrap_or(0));
-    let resource_name = ctx.resource.name.as_str();
+    let opts = match list_query::parse(&raw, &ctx) {
+        Ok(opts) => opts,
+        Err(errors) => {
+            return ErrorDocument::from_param_errors(errors)
+                .into_response_with(StatusCode::BAD_REQUEST);
+        }
+    };
 
-    match state.client.list(resource_name, limit, offset).await {
+    let resource_name = ctx.resource.name.as_str();
+    let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
+
+    match state
+        .client
+        .list_filtered(resource_name, &opts.to_db())
+        .await
+    {
         Ok(rows) => {
             let data: Vec<Value> = rows
                 .into_iter()
-                .map(|r| to_resource_object(resource_name, r, &ctx.allowed_fields))
+                .map(|r| to_resource_object(resource_name, r, &attribute_fields))
                 .collect();
             Document::new(data).into_response()
         }
@@ -83,14 +92,29 @@ pub(crate) async fn show(
     }
 }
 
-fn to_resource_object(resource: &str, record: Record, allowed_fields: &[FieldRow]) -> Value {
+/// Narrow `allowed_fields` to those explicitly requested via `?fields=...`,
+/// preserving the order from the registry (not the request). When no
+/// `fields` param was given, the full allowed set is returned.
+fn select_attribute_fields(allowed: &[FieldRow], requested: Option<&[String]>) -> Vec<FieldRow> {
+    let Some(requested) = requested else {
+        return allowed.to_vec();
+    };
+    let want: std::collections::HashSet<&str> = requested.iter().map(String::as_str).collect();
+    allowed
+        .iter()
+        .filter(|f| want.contains(f.name.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn to_resource_object(resource: &str, record: Record, attribute_fields: &[FieldRow]) -> Value {
     let source = if let Value::Object(map) = record.data {
         map
     } else {
         Map::new()
     };
     let mut attributes = Map::new();
-    for field in allowed_fields {
+    for field in attribute_fields {
         if let Some(v) = source.get(&field.name) {
             attributes.insert(field.name.clone(), v.clone());
         }

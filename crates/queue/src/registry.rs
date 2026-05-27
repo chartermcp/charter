@@ -38,10 +38,11 @@ impl Registry {
                 let attempt = ctx.attempt;
                 let max_attempts = ctx.max_attempts;
 
-                let outcome: Result<(), JobError> = match serde_json::from_value::<J>(claimed.payload) {
-                    Ok(job) => job.handle(ctx).await,
-                    Err(e) => Err(JobError::Deserialize(e.to_string())),
-                };
+                let outcome: Result<(), JobError> =
+                    match serde_json::from_value::<J>(claimed.payload) {
+                        Ok(job) => job.handle(ctx).await,
+                        Err(e) => Err(JobError::Deserialize(e.to_string())),
+                    };
 
                 match outcome {
                     Ok(()) => {
