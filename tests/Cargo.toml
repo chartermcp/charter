@@ -11,8 +11,10 @@ path = "src/lib.rs"
 api = { path = "../crates/api" }
 auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
+csv_import = { path = "../crates/csv_import" }
 db = { path = "../crates/db" }
 metadata = { path = "../crates/metadata" }
+otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
 
 async-trait = "0.1"
@@ -28,6 +30,7 @@ tokio = { version = "1.52.3", features = [
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "cookies",
+    "multipart",
     "rustls-tls",
 ] }
 serde_json = "1"

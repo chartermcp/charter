@@ -7,10 +7,15 @@ edition = "2024"
 async-trait = "0.1"
 axum = { version = "0.8.9", default-features = false, features = [
     "json",
+    "matched-path",
+    "multipart",
     "query",
 ] }
 auth = { path = "../auth" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+csv_import = { path = "../csv_import" }
 db = { path = "../db" }
+otel = { path = "../otel" }
 queue = { path = "../queue" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

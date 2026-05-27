@@ -46,7 +46,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     };
 
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
-    let app_state = api::AppState::new(auth_state.clone());
+    let app_state = api::AppState::new(auth_state.clone(), otel.clone());
 
     let app = otel.instrument(
         Router::new()
@@ -64,7 +64,9 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     let (worker_shutdown_tx, worker_handle) = if inline_worker_enabled() {
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let worker = jobs::register(
-            queue::Worker::new(pool.clone()).concurrency(inline_worker_concurrency()),
+            queue::Worker::new(pool.clone())
+                .concurrency(inline_worker_concurrency())
+                .with_otel(otel.clone()),
         );
         let handle = tokio::spawn(worker.run(async move {
             let _ = rx.await;
@@ -115,13 +117,12 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
 /// worker in-process. Default: enabled. Recognized falsy values: `0`, `false`,
 /// `off`, `no` (case-insensitive). Anything else, including unset, is enabled.
 fn inline_worker_enabled() -> bool {
-    match std::env::var("SNAAPI_RUN_QUEUE") {
-        Ok(v) => !matches!(
+    std::env::var("SNAAPI_RUN_QUEUE").map_or(true, |v| {
+        !matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no"
-        ),
-        Err(_) => true,
-    }
+        )
+    })
 }
 
 /// Optional override for the in-process worker's concurrency. Default 4,

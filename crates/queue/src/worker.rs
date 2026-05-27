@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use db::{Jobs, Pool};
+use db::{Batches, Jobs, Pool};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -32,6 +32,7 @@ pub struct Worker {
     visibility_secs: f64,
     worker_id: String,
     registry: Registry,
+    otel: Option<otel::Otel>,
 }
 
 impl Worker {
@@ -43,7 +44,17 @@ impl Worker {
             visibility_secs: DEFAULT_VISIBILITY_SECS,
             worker_id: format!("worker-{}", Uuid::new_v4()),
             registry: Registry::default(),
+            otel: None,
         }
+    }
+
+    /// Attach an [`otel::Otel`] handle so job handlers can emit metrics via
+    /// `ctx.otel`. Optional — without this the handle is `None` and jobs
+    /// should skip metric emission.
+    #[must_use]
+    pub fn with_otel(mut self, otel: otel::Otel) -> Self {
+        self.otel = Some(otel);
+        self
     }
 
     #[must_use]
@@ -85,9 +96,11 @@ impl Worker {
             visibility_secs,
             worker_id,
             registry,
+            otel,
         } = self;
 
         let jobs = Jobs::new(pool.clone());
+        let batches = Batches::new(pool.clone());
         let queue_handle = Queue::new(pool.clone());
         let semaphore = Arc::new(Semaphore::new(concurrency));
         let mut in_flight: JoinSet<()> = JoinSet::new();
@@ -147,14 +160,49 @@ impl Worker {
 
             idle_backoff = IDLE_INITIAL_BACKOFF;
 
+            // Drop jobs whose batch was cancelled while they were waiting.
+            // `complete` deletes the row without invoking the handler, and
+            // the batch counters are already settled (cancellation freezes
+            // them), so this keeps `queue_jobs` from growing unbounded.
+            if let Some(batch_id) = claimed.batch_id {
+                match batches.is_cancelled(batch_id).await {
+                    Ok(true) => {
+                        tracing::info!(
+                            job_id = %claimed.id,
+                            %batch_id,
+                            "queue.worker: skipping job — batch cancelled"
+                        );
+                        if let Err(e) = jobs.complete(claimed.id).await {
+                            tracing::error!(error = %e, "queue.worker: complete failed");
+                        }
+                        drop(permit);
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %e, %batch_id,
+                            "queue.worker: batch cancellation check failed; running job anyway");
+                    }
+                }
+            }
+
             let Some(runner) = registry.get(&claimed.job_type).cloned() else {
                 let msg = format!("no handler registered for `{}`", claimed.job_type);
                 tracing::error!(job_id = %claimed.id, job_type = %claimed.job_type,
                     "queue.worker: unknown job_type, failing job");
                 // Treat as a non-retryable failure so it lands in
-                // queue_failed_jobs and stops occupying the hot path.
-                if let Err(e) = jobs.fail(claimed.id, &msg, None).await {
+                // queue_failed_jobs and stops occupying the hot path. The
+                // batch (if any) records this as a terminal failure.
+                let batch_id_for_unknown = claimed.batch_id;
+                let id = claimed.id;
+                if let Err(e) = jobs.fail(id, &msg, None).await {
                     tracing::error!(error = %e, "queue.worker: fail update failed");
+                }
+                if let Some(batch_id) = batch_id_for_unknown {
+                    if let Err(e) = batches.record_failure(batch_id, id).await {
+                        tracing::error!(error = %e, %batch_id,
+                            "queue.worker: batch record_failure failed");
+                    }
                 }
                 drop(permit);
                 continue;
@@ -165,8 +213,10 @@ impl Worker {
                 queue: claimed.queue.clone(),
                 attempt: u32::try_from(claimed.attempts).unwrap_or(u32::MAX),
                 max_attempts: u32::try_from(claimed.max_attempts).unwrap_or(u32::MAX),
+                batch_id: claimed.batch_id,
                 pool: pool.clone(),
                 queue_handle: queue_handle.clone(),
+                otel: otel.clone(),
             };
             let span = tracing::info_span!(
                 "queue.job",
@@ -174,14 +224,16 @@ impl Worker {
                 job_type = %claimed.job_type,
                 queue = %claimed.queue,
                 attempt = claimed.attempts,
+                batch_id = ?claimed.batch_id,
             );
             let jobs_for_task = jobs.clone();
+            let batches_for_task = batches.clone();
             let runner = Arc::clone(&runner);
 
             in_flight.spawn(async move {
                 let _permit = permit; // released on task completion
                 let _enter = span.enter();
-                runner(claimed, ctx, jobs_for_task).await;
+                runner(claimed, ctx, jobs_for_task, batches_for_task).await;
             });
 
             // Reap completed tasks opportunistically so JoinSet doesn't grow.

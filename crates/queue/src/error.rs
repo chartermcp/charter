@@ -5,11 +5,20 @@ pub enum Error {
     #[error("database error: {0}")]
     Db(#[from] db::Error),
 
+    #[error("sqlx error: {0}")]
+    Sqlx(#[from] sqlx::Error),
+
     #[error("serialize job payload: {0}")]
     Serialize(#[source] serde_json::Error),
 
     #[error("no handler registered for job_type `{0}`")]
     UnknownJobType(String),
+
+    #[error("dispatch_batch called with an empty job iterator")]
+    EmptyBatch,
+
+    #[error("dispatch_batch size {0} overflows i32 (Postgres total_jobs column)")]
+    BatchTooLarge(usize),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

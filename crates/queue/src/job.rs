@@ -42,14 +42,20 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     }
 }
 
-/// Per-execution context handed to [`Job::handle`]. Exposes the DB pool and a
-/// [`Queue`] handle so a job can persist results or enqueue follow-up work.
+/// Per-execution context handed to [`Job::handle`].
+///
+/// Exposes the DB pool, a [`Queue`] handle (so a job can enqueue follow-up
+/// work), the optional `batch_id` this job belongs to, and an `Otel` handle
+/// for metrics — if the worker was configured without one, callers should
+/// still build their metric pipeline through the no-op default.
 #[derive(Clone)]
 pub struct JobContext {
     pub job_id: Uuid,
     pub queue: String,
     pub attempt: u32,
     pub max_attempts: u32,
+    pub batch_id: Option<Uuid>,
     pub pool: Pool,
     pub queue_handle: Queue,
+    pub otel: Option<otel::Otel>,
 }

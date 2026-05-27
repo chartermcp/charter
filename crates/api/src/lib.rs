@@ -32,18 +32,21 @@ pub struct AppState {
     pub auth: AuthState,
     pub client: Client,
     pub queue: Queue,
+    pub otel: otel::Otel,
 }
 
 impl AppState {
-    /// Build the unified state from an already-constructed `AuthState`. The
-    /// DB client and queue handle are derived from the auth state's pool so
-    /// every component shares a single connection pool.
-    pub fn new(auth: AuthState) -> Self {
+    /// Build the unified state from an already-constructed `AuthState` and an
+    /// `Otel` handle. The DB client and queue handle are derived from the
+    /// auth state's pool so every component shares a single connection pool.
+    /// `otel` lets handlers emit metrics/spans without reaching for a global.
+    pub fn new(auth: AuthState, otel: otel::Otel) -> Self {
         let pool = auth.pool.clone();
         Self {
             auth,
             client: Client::new(pool.clone()),
             queue: Queue::new(pool),
+            otel,
         }
     }
 }
@@ -64,6 +67,7 @@ pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route("/v1/{resource}", get(handlers::get::index))
         .route("/v1/{resource}", post(handlers::post::create))
+        .route("/v1/{resource}/import", post(handlers::import::import))
         .route("/v1/{resource}/{id}", get(handlers::get::show))
         .layer(from_fn_with_state(
             state.clone(),

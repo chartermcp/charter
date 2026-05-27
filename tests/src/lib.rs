@@ -93,7 +93,16 @@ impl TestApp {
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
         let metadata_setup = metadata::SetupState::new(true);
-        let app = api::router(api::AppState::new(auth_state.clone())).nest(
+        // Test harness OTel: in-memory only, no exporter. Handlers and the
+        // worker can still emit metrics; nothing is shipped anywhere.
+        let otel = otel::Otel::builder()
+            .service_name("snaapi-test")
+            .service_version(env!("CARGO_PKG_VERSION"))
+            .disable_metrics()
+            .disable_logs()
+            .build()
+            .expect("build test otel");
+        let app = api::router(api::AppState::new(auth_state.clone(), otel)).nest(
             "/v1/metadata",
             metadata::router(pool.clone(), metadata_setup, auth_state),
         );

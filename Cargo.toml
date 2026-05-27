@@ -4,6 +4,7 @@ members = [
     "crates/api",
     "crates/auth",
     "crates/config",
+    "crates/csv_import",
     "crates/db",
     "crates/excel",
     "crates/metadata",
@@ -18,6 +19,7 @@ default-members = [
     "crates/api",
     "crates/auth",
     "crates/config",
+    "crates/csv_import",
     "crates/db",
     "crates/excel",
     "crates/metadata",
@@ -105,6 +107,7 @@ auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }
+csv_import = { path = "crates/csv_import" }
 tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",

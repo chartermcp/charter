@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use auth::Principal;
-use axum::extract::{FromRequestParts, Path, Request, State};
-use axum::http::StatusCode;
+use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use db::Resources;
@@ -30,7 +30,7 @@ pub(crate) async fn resource_context(
         return internal_error("resource path parameter missing");
     };
 
-    let Some(action) = Action::from_method(req.method()) else {
+    let Some(mut action) = Action::from_method(req.method()) else {
         return ErrorDocument::single(
             StatusCode::METHOD_NOT_ALLOWED,
             "METHOD_NOT_ALLOWED",
@@ -39,6 +39,18 @@ pub(crate) async fn resource_context(
         )
         .into_response_with(StatusCode::METHOD_NOT_ALLOWED);
     };
+
+    // The `/v1/{resource}/import` route is mounted as `POST` (so the verb
+    // → action map gives `Create`), but bulk imports need their own
+    // permission row. Override based on the matched route pattern, not the
+    // raw URI, so trailing slashes or query strings don't fool us.
+    if req.method() == Method::POST {
+        if let Some(matched) = req.extensions().get::<MatchedPath>() {
+            if matched.as_str().ends_with("/import") {
+                action = Action::Import;
+            }
+        }
+    }
 
     let resources = Resources::new(state.auth.pool.clone());
     let loaded = match resources.find(resource_param).await {
@@ -112,6 +124,11 @@ pub(crate) async fn resource_context(
 
     let allowed_fields = project_fields(&loaded.fields, &permission.fields);
 
+    // Stash the resolved Principal so downstream handlers (e.g. import) can
+    // read it without re-running extraction. `None` carries through for
+    // anonymous-allowed resources.
+    req.extensions_mut().insert(MiddlewarePrincipal(principal));
+
     req.extensions_mut().insert(ResourceContext {
         resource: loaded.resource,
         action,
@@ -123,6 +140,13 @@ pub(crate) async fn resource_context(
 
     next.run(req).await
 }
+
+/// Newtype wrapper so `Extension<MiddlewarePrincipal>` is the canonical way
+/// for handlers to read the principal stashed by `resource_context`. Wrapping
+/// keeps the extension keyed on a type local to this crate (rather than the
+/// generic `Option<Principal>` which could collide with future middleware).
+#[derive(Clone)]
+pub(crate) struct MiddlewarePrincipal(pub Option<Principal>);
 
 fn internal_error(detail: &'static str) -> Response {
     ErrorDocument::single(

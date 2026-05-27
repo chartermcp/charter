@@ -27,7 +27,8 @@ pub(crate) async fn run(queues: Vec<String>, concurrency: usize) -> io::Result<(
 
     let worker = queue::Worker::new(pool)
         .queues(queues.clone())
-        .concurrency(concurrency);
+        .concurrency(concurrency)
+        .with_otel(otel.clone());
     let worker = jobs::register(worker);
 
     println!("worker pulling from {queues:?} with concurrency {concurrency}");

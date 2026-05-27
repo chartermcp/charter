@@ -8,9 +8,6 @@
 
 use queue::Worker;
 
-#[allow(clippy::let_and_return, clippy::missing_const_for_fn)] // grows to `.register::<_>()` chains
 pub(crate) fn register(worker: Worker) -> Worker {
-    // No first-party jobs are registered yet — webhook delivery, scheduled
-    // imports, and other follow-ups will land here.
-    worker
+    worker.register::<csv_import::ImportBatchJob>()
 }

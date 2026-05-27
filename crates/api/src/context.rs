@@ -5,7 +5,8 @@ use axum::http::Method;
 use db::{FieldRow, ResourceRow};
 use serde_json::Value;
 
-/// CRUD action derived from the request's HTTP verb. The string form matches
+/// Action derived from the request's HTTP verb (and, for `/import`,
+/// path-suffix override applied in the middleware). The string form matches
 /// the values stored in `permissions.action`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -13,11 +14,16 @@ pub(crate) enum Action {
     Create,
     Update,
     Delete,
+    /// Bulk-import action, only selected by the `/import` sub-route. Distinct
+    /// from `Create` so a role can be allowed to write rows one at a time
+    /// without being allowed to upload a CSV.
+    Import,
 }
 
 impl Action {
     /// `None` for verbs that don't map to a CRUD action (HEAD, OPTIONS, …).
-    /// The middleware turns that into a 405.
+    /// The middleware turns that into a 405. `Import` is selected later by
+    /// the middleware based on the matched route path, not the HTTP verb.
     pub(crate) const fn from_method(method: &Method) -> Option<Self> {
         Some(match *method {
             Method::GET => Self::Read,
@@ -34,6 +40,7 @@ impl Action {
             Self::Create => "create",
             Self::Update => "update",
             Self::Delete => "delete",
+            Self::Import => "import",
         }
     }
 }

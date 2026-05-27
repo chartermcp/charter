@@ -20,6 +20,7 @@ use sqlx::postgres::{PgDatabaseError, PgPoolOptions};
 pub mod auth;
 mod client;
 mod fields;
+mod imports;
 mod manager;
 mod name;
 mod permissions;
@@ -34,13 +35,17 @@ pub use client::Client;
 pub use fields::{
     Cardinality, CreateField, FieldRow, Fields, FieldsFilter, RelationConfig, UpdateField,
 };
+pub use imports::{
+    CreateCsvImport, CreateCsvImportRow, CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate,
+    CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
+};
 pub use manager::Manager;
 pub use name::safe_table_name;
 pub use permissions::{
     CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };
 pub use query::{DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind};
-pub use queue::{ClaimedJob, EnqueueJob, JobRow, Jobs};
+pub use queue::{BatchRow, Batches, ClaimedJob, CreateBatch, EnqueueJob, JobRow, Jobs};
 pub use record::Record;
 pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
