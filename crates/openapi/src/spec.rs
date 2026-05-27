@@ -362,24 +362,26 @@ fn include_parameter(fields: &[&FieldRow]) -> Value {
         .filter(|f| f.field_type == "relation")
         .map(|f| f.name.as_str())
         .collect();
-    let mut schema = json!({
+    let schema = json!({
         "type": "string",
         "description": "Comma-separated relation paths to sideload (depth up to 3)."
     });
-    if !relations.is_empty() {
-        if let Value::Object(map) = &mut schema {
-            map.insert(
-                "example".to_owned(),
-                Value::String(relations.iter().copied().collect::<Vec<_>>().join(",")),
-            );
-        }
-    }
-    json!({
+    let mut param = json!({
         "name": "include",
         "in": "query",
         "required": false,
         "schema": schema,
-    })
+    });
+    if !relations.is_empty() {
+        let example_value = relations.iter().copied().collect::<Vec<_>>().join(",");
+        if let Value::Object(map) = &mut param {
+            map.insert(
+                "examples".to_owned(),
+                json!({ "default": { "value": example_value } }),
+            );
+        }
+    }
+    param
 }
 
 fn id_path_parameter() -> Value {
