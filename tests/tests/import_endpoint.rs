@@ -125,18 +125,6 @@ async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
         .expect("create import permission");
 }
 
-/// Build a multipart form with `action` + `file` fields.
-fn multipart_form(action: &str, csv: &str) -> reqwest::multipart::Form {
-    reqwest::multipart::Form::new()
-        .text("action", action.to_owned())
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(csv.as_bytes().to_vec())
-                .file_name("import.csv")
-                .mime_str("text/csv")
-                .expect("mime"),
-        )
-}
 
 async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duration) {
     let batches = Batches::new(pool.clone());
@@ -169,7 +157,8 @@ async fn preview_reports_mapping_and_diagnostics() {
     let response = roles
         .agent
         .post(app.url("/v1/properties/import"))
-        .multipart(multipart_form("preview", csv))
+        .query(&[("action", "preview")])
+        .body(csv.to_owned())
         .send()
         .await
         .expect("preview request");
@@ -232,7 +221,8 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
     let response = roles
         .agent
         .post(app.url("/v1/properties/import"))
-        .multipart(multipart_form("import", &csv))
+        .query(&[("action", "import")])
+        .body(csv.clone())
         .send()
         .await
         .expect("import request");
@@ -314,7 +304,8 @@ async fn validation_failure_returns_422_with_row_pointers() {
     let response = roles
         .agent
         .post(app.url("/v1/properties/import"))
-        .multipart(multipart_form("import", csv))
+        .query(&[("action", "import")])
+        .body(csv.to_owned())
         .send()
         .await
         .expect("import request");
@@ -362,7 +353,8 @@ async fn forbidden_without_import_permission() {
     let response = roles
         .agent
         .post(app.url("/v1/properties/import"))
-        .multipart(multipart_form("import", csv))
+        .query(&[("action", "import")])
+        .body(csv.to_owned())
         .send()
         .await
         .expect("import request");
@@ -396,7 +388,8 @@ async fn no_jwt_auto_injection_for_user_id() {
     let response = roles
         .user
         .post(app.url("/v1/favorites/import"))
-        .multipart(multipart_form("import", &csv))
+        .query(&[("action", "import")])
+        .body(csv.clone())
         .send()
         .await
         .expect("import request");
@@ -420,7 +413,8 @@ async fn no_jwt_auto_injection_for_user_id() {
     let response = roles
         .user
         .post(app.url("/v1/favorites/import"))
-        .multipart(multipart_form("import", &csv_ok))
+        .query(&[("action", "import")])
+        .body(csv_ok)
         .send()
         .await
         .expect("import request");

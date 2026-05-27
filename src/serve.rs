@@ -65,6 +65,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let worker = jobs::register(
             queue::Worker::new(pool.clone())
+                .queues(vec!["default".to_owned(), "imports".to_owned()])
                 .concurrency(inline_worker_concurrency())
                 .with_otel(otel.clone()),
         );

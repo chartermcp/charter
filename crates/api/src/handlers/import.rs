@@ -1,6 +1,6 @@
-//! `POST /v1/{resource}/import`
+//! `POST /v1/{resource}/import?action=<preview|import>`
 //!
-//! Two actions, multiplexed on a `multipart/form-data` field named `action`:
+//! Two actions selected via the `action` query parameter:
 //!
 //! - `preview` — synchronously analyze the uploaded CSV against the resource
 //!   schema (visible to the caller) and return a structured preview report.
@@ -9,6 +9,8 @@
 //!   `csv_imports`/`csv_import_rows` and dispatch a Laravel-style job batch
 //!   of ≤10-row inserts. Returns `202 Accepted` with the batch id.
 //!
+//! The CSV is expected as the raw request body. Content-Type is not enforced.
+//!
 //! The `resource_context` middleware already mapped this route to
 //! `Action::Import` based on the matched path, so the role/permission check
 //! is done by the time we get here.
@@ -16,12 +18,13 @@
 use std::time::Instant;
 
 use axum::Extension;
-use axum::extract::{Multipart, State};
+use axum::body::Bytes;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use csv_import::{ImportBatchJob, PreviewReport, RowErrors, parse_csv, preview, validate_rows};
 use db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Fields, FieldsFilter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use validation::{Document, ErrorDocument, ErrorSource, JsonApiError};
@@ -38,11 +41,17 @@ const ROW_ERROR_LIMIT: usize = 100;
 /// the docs in both the handler and `ImportBatchJob` together.
 const ROWS_PER_JOB: usize = 10;
 
+#[derive(Deserialize)]
+pub(crate) struct ImportQuery {
+    action: String,
+}
+
 pub(crate) async fn import(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
     Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
-    multipart: Multipart,
+    Query(query): Query<ImportQuery>,
+    body: Bytes,
 ) -> Response {
     let resource_name = ctx.resource.name.clone();
 
@@ -66,12 +75,22 @@ pub(crate) async fn import(
         .into_response_with(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    let MultipartParts { action, file_bytes } = match collect_multipart(multipart).await {
-        Ok(parts) => parts,
-        Err(resp) => return resp,
+    let action = match query.action.trim() {
+        "preview" => ImportAction::Preview,
+        "import" => ImportAction::Import,
+        other => {
+            return bad_request(
+                "INVALID_ACTION",
+                format!("`action` must be `preview` or `import`, got `{other}`"),
+            );
+        }
     };
 
-    let parsed = match parse_csv(&file_bytes[..]) {
+    if body.is_empty() {
+        return bad_request("MISSING_FILE", "request body must contain the CSV data");
+    }
+
+    let parsed = match parse_csv(&body[..]) {
         Ok(p) => p,
         Err(err) => {
             return ErrorDocument::single(
@@ -93,72 +112,10 @@ pub(crate) async fn import(
     }
 }
 
-struct MultipartParts {
-    action: ImportAction,
-    file_bytes: Vec<u8>,
-}
-
 #[derive(Debug, Clone, Copy)]
 enum ImportAction {
     Preview,
     Import,
-}
-
-async fn collect_multipart(mut multipart: Multipart) -> Result<MultipartParts, Response> {
-    let mut action_raw: Option<String> = None;
-    let mut file_bytes: Option<Vec<u8>> = None;
-
-    loop {
-        let field = match multipart.next_field().await {
-            Ok(Some(f)) => f,
-            Ok(None) => break,
-            Err(err) => return Err(bad_request("INVALID_MULTIPART", err.to_string())),
-        };
-        match field.name() {
-            Some("action") => {
-                action_raw = match field.text().await {
-                    Ok(t) => Some(t),
-                    Err(err) => return Err(bad_request("INVALID_MULTIPART", err.to_string())),
-                };
-            }
-            Some("file") => {
-                file_bytes = match field.bytes().await {
-                    Ok(b) => Some(b.to_vec()),
-                    Err(err) => return Err(bad_request("INVALID_MULTIPART", err.to_string())),
-                };
-            }
-            _ => {
-                // Unknown field: drain and ignore so the wire format stays
-                // forward-compatible.
-                drop(field.bytes().await);
-            }
-        }
-    }
-
-    let Some(action_raw) = action_raw else {
-        return Err(bad_request(
-            "MISSING_ACTION",
-            "multipart form must include an `action` field (preview|import)",
-        ));
-    };
-    let action = match action_raw.trim() {
-        "preview" => ImportAction::Preview,
-        "import" => ImportAction::Import,
-        other => {
-            return Err(bad_request(
-                "INVALID_ACTION",
-                format!("`action` must be `preview` or `import`, got `{other}`"),
-            ));
-        }
-    };
-    let Some(file_bytes) = file_bytes else {
-        return Err(bad_request(
-            "MISSING_FILE",
-            "multipart form must include a `file` field with the CSV body",
-        ));
-    };
-
-    Ok(MultipartParts { action, file_bytes })
 }
 
 fn bad_request(code: &'static str, detail: impl Into<String>) -> Response {

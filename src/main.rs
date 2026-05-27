@@ -64,7 +64,7 @@ enum Command {
     /// Run a background-job worker that pulls from `queue_jobs`
     Work {
         /// Queues to pull from (repeat the flag for multiple)
-        #[arg(short, long, default_value = "default")]
+        #[arg(short, long, default_values = ["default", "imports"])]
         queue: Vec<String>,
         /// Maximum number of jobs to run concurrently
         #[arg(short, long, default_value_t = 4)]

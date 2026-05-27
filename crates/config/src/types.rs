@@ -154,6 +154,7 @@ pub enum Action {
     Read,
     Update,
     Delete,
+    Import,
 }
 
 impl Action {
@@ -163,6 +164,7 @@ impl Action {
             Self::Read => "read",
             Self::Update => "update",
             Self::Delete => "delete",
+            Self::Import => "import",
         }
     }
 
@@ -172,6 +174,7 @@ impl Action {
             "read" => Self::Read,
             "update" => Self::Update,
             "delete" => Self::Delete,
+            "import" => Self::Import,
             _ => return None,
         })
     }

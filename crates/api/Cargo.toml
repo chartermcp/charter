@@ -8,7 +8,6 @@ async-trait = "0.1"
 axum = { version = "0.8.9", default-features = false, features = [
     "json",
     "matched-path",
-    "multipart",
     "query",
 ] }
 auth = { path = "../auth" }

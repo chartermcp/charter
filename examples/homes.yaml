@@ -412,6 +412,26 @@ permissions:
         operator: eq
         claim: id
 
+  # Properties — agent can bulk-import (listed_by must be explicit in CSV, not auto-injected)
+  - resourceName: properties
+    role: agent
+    action: import
+    fields:
+      - title
+      - description
+      - price
+      - bedrooms
+      - bathrooms
+      - sqft
+      - property_type
+      - status
+      - image_url
+      - address
+      - city
+      - state
+      - zip_code
+      - listed_by
+
   # Favorites — user can create (user_id auto-injected)
   - resourceName: favorites
     role: user
