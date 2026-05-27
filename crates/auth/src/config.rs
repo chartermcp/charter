@@ -20,6 +20,10 @@ pub struct AuthConfig {
     pub require_email_verification: bool,
     /// Role assigned to new users when no other role is specified.
     pub default_role: String,
+    /// Role required to access `/v1/metadata` endpoints. Defaults to
+    /// `"admin"`; override with `SNAAPI_ADMIN_ROLE` for environments where
+    /// the privileged role goes by a different name.
+    pub admin_role: String,
     /// Public base URL of *this* server. Used to build the OAuth
     /// `redirect_uri` and the default post-login redirect target.
     /// Mirrors `BETTER_AUTH_URL`.
@@ -83,6 +87,9 @@ impl AuthConfig {
         let default_role =
             std::env::var("SNAAPI_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
 
+        let admin_role =
+            std::env::var("SNAAPI_ADMIN_ROLE").unwrap_or_else(|_| "admin".to_owned());
+
         let base_url =
             std::env::var("BETTER_AUTH_URL").unwrap_or_else(|_| "http://localhost:8000".into());
 
@@ -103,6 +110,7 @@ impl AuthConfig {
             email_password_enabled,
             require_email_verification,
             default_role,
+            admin_role,
             base_url,
             trusted_origins,
             providers: OAuthProviders::from_env(),
@@ -182,6 +190,7 @@ mod tests {
             email_password_enabled: true,
             require_email_verification: false,
             default_role: "user".into(),
+            admin_role: "admin".into(),
             base_url: base.into(),
             trusted_origins: trusted.into_iter().map(String::from).collect(),
             providers: OAuthProviders::default(),

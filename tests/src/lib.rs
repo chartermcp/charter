@@ -84,6 +84,7 @@ impl TestApp {
             email_password_enabled: true,
             require_email_verification: false,
             default_role: "user".into(),
+            admin_role: "admin".into(),
             base_url: base_url.clone(),
             trusted_origins: vec![],
             providers: OAuthProviders::default(),
@@ -91,7 +92,11 @@ impl TestApp {
         mutate(&mut config);
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
-        let app = api::router(api::AppState::new(auth_state));
+        let metadata_setup = metadata::SetupState::new(true);
+        let app = api::router(api::AppState::new(auth_state.clone())).nest(
+            "/v1/metadata",
+            metadata::router(pool.clone(), metadata_setup, auth_state),
+        );
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");

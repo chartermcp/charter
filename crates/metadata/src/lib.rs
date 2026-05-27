@@ -16,7 +16,9 @@
     )
 )]
 
+use auth::AuthState;
 use axum::Router;
+use axum::extract::FromRef;
 use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use db::Pool;
@@ -38,6 +40,15 @@ pub use setup::SetupState;
 pub struct AppState {
     pub pool: Pool,
     pub setup: SetupState,
+    pub auth: AuthState,
+}
+
+// Required so middleware that hold `State<AppState>` can still use the
+// `Principal` extractor, which is parameterized on `AuthState`.
+impl FromRef<AppState> for AuthState {
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.clone()
+    }
 }
 
 /// Build a router exposing CRUD over the four registry resources.
@@ -56,8 +67,8 @@ pub struct AppState {
 ///   - `/permissions/:id` — GET, PATCH, DELETE
 ///   - `/webhooks`        — POST, GET (list)
 ///   - `/webhooks/:id`    — GET, PATCH, DELETE
-pub fn router(pool: Pool, setup: SetupState) -> Router {
-    let state = AppState { pool, setup };
+pub fn router(pool: Pool, setup: SetupState, auth: AuthState) -> Router {
+    let state = AppState { pool, setup, auth };
     Router::new()
         .route("/resources", get(resources::list).post(resources::create))
         .route(
@@ -91,5 +102,6 @@ pub fn router(pool: Pool, setup: SetupState) -> Router {
                 .delete(webhooks::delete),
         )
         .layer(from_fn_with_state(state.clone(), middleware::require_setup))
+        .layer(from_fn_with_state(state.clone(), middleware::require_admin))
         .with_state(state)
 }

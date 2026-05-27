@@ -46,16 +46,19 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     };
 
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
-    let app_state = api::AppState::new(auth_state);
+    let app_state = api::AppState::new(auth_state.clone());
 
     let app = otel.instrument(
         Router::new()
             .merge(api::router(app_state))
-            .nest("/v1/metadata", metadata::router(pool.clone(), setup)),
+            .nest(
+                "/v1/metadata",
+                metadata::router(pool.clone(), setup, auth_state),
+            ),
     );
 
     // Optional in-process queue worker. Defaults to ON so a single
-    // `snaapi serve` is a complete environment; set `SNAAPI_INLINE_WORKER=0`
+    // `snaapi serve` is a complete environment; set `SNAAPI_RUN_QUEUE=0`
     // (or `false`/`off`/`no`) when a dedicated `snaapi work` process owns
     // job consumption.
     let (worker_shutdown_tx, worker_handle) = if inline_worker_enabled() {
@@ -68,12 +71,12 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
         }));
         println!(
             "queue worker running in-process \
-             (set SNAAPI_INLINE_WORKER=0 to delegate to a separate `snaapi work`)"
+             (set SNAAPI_RUN_QUEUE=0 to delegate to a separate `snaapi work`)"
         );
         (Some(tx), Some(handle))
     } else {
         println!(
-            "queue worker disabled in this process (SNAAPI_INLINE_WORKER=0); \
+            "queue worker disabled in this process (SNAAPI_RUN_QUEUE=0); \
              run `snaapi work` elsewhere to consume jobs"
         );
         (None, None)
@@ -108,11 +111,11 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     serve_result.unwrap_or(Ok(()))
 }
 
-/// `SNAAPI_INLINE_WORKER` controls whether `snaapi serve` also runs a queue
+/// `SNAAPI_RUN_QUEUE` controls whether `snaapi serve` also runs a queue
 /// worker in-process. Default: enabled. Recognized falsy values: `0`, `false`,
 /// `off`, `no` (case-insensitive). Anything else, including unset, is enabled.
 fn inline_worker_enabled() -> bool {
-    match std::env::var("SNAAPI_INLINE_WORKER") {
+    match std::env::var("SNAAPI_RUN_QUEUE") {
         Ok(v) => !matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no"
@@ -124,7 +127,7 @@ fn inline_worker_enabled() -> bool {
 /// Optional override for the in-process worker's concurrency. Default 4,
 /// matching the `--concurrency` flag on `snaapi work`.
 fn inline_worker_concurrency() -> usize {
-    std::env::var("SNAAPI_INLINE_WORKER_CONCURRENCY")
+    std::env::var("SNAAPI_RUN_QUEUE_CONCURRENCY")
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .filter(|n: &usize| *n > 0)

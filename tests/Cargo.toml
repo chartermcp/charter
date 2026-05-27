@@ -12,6 +12,7 @@ api = { path = "../crates/api" }
 auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
 db = { path = "../crates/db" }
+metadata = { path = "../crates/metadata" }
 queue = { path = "../crates/queue" }
 
 async-trait = "0.1"

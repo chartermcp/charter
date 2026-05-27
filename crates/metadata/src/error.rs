@@ -24,6 +24,12 @@ pub enum ApiError {
 
     #[error("the database schema is not initialized")]
     SetupRequired,
+
+    #[error("authentication required")]
+    Unauthorized,
+
+    #[error("admin role required")]
+    Forbidden,
 }
 
 impl IntoResponse for ApiError {
@@ -66,6 +72,18 @@ impl ApiError {
                 "the database schema is not initialized \
                  — check server logs for the startup error"
                     .to_owned(),
+            ),
+            Self::Unauthorized => simple(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "Unauthorized",
+                self.to_string(),
+            ),
+            Self::Forbidden => simple(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Forbidden",
+                self.to_string(),
             ),
         }
     }
