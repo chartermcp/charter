@@ -73,6 +73,26 @@ impl Client {
         query::run_list(&self.pool, table, opts).await
     }
 
+    /// Bulk-fetch rows by primary id (soft-deleted rows excluded). The
+    /// returned `Vec` length MAY be less than `ids.len()` — missing or
+    /// soft-deleted rows are silently dropped, and callers must tolerate
+    /// gaps when correlating back to the input set.
+    pub async fn list_by_ids(&self, table: &str, ids: &[Uuid]) -> Result<Vec<Record>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let t = safe_table_name(table);
+        let sql = format!(
+            r#"SELECT id, created_at, updated_at, deleted_at, data
+               FROM "{t}" WHERE id = ANY($1) AND deleted_at IS NULL"#
+        );
+        let rows = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows)
+    }
+
     /// Match rows whose `data` contains `filter` (jsonb `@>`).
     pub async fn find(&self, table: &str, filter: &Value, limit: i64) -> Result<Vec<Record>> {
         let t = safe_table_name(table);

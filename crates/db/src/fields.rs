@@ -29,6 +29,53 @@ pub struct FieldRow {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Cardinality declared by a `relation`-typed field.
+///
+/// Exhaustive so the include resolver can match without a string fallback.
+/// `Unknown` carries the raw value through for diagnostics; the resolver
+/// in v1 only accepts `ManyToOne`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cardinality {
+    ManyToOne,
+    OneToMany,
+    ManyToMany,
+    Unknown(String),
+}
+
+/// Typed view of `FieldRow.relations` JSON. Built by `FieldRow::relation()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelationConfig {
+    pub resource: String,
+    pub field: String,
+    pub cardinality: Cardinality,
+}
+
+impl FieldRow {
+    /// Parse `self.relations` if this is a `relation`-typed field. Returns
+    /// `None` when `field_type != "relation"` or when the JSON shape is
+    /// missing required keys.
+    pub fn relation(&self) -> Option<RelationConfig> {
+        if self.field_type != "relation" {
+            return None;
+        }
+        let obj = self.relations.as_ref()?.as_object()?;
+        let resource = obj.get("resource")?.as_str()?.to_owned();
+        let field = obj.get("field")?.as_str()?.to_owned();
+        let cardinality = match obj.get("type").and_then(Value::as_str) {
+            Some("many-to-one") => Cardinality::ManyToOne,
+            Some("one-to-many") => Cardinality::OneToMany,
+            Some("many-to-many") => Cardinality::ManyToMany,
+            Some(other) => Cardinality::Unknown(other.to_owned()),
+            None => return None,
+        };
+        Some(RelationConfig {
+            resource,
+            field,
+            cardinality,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CreateField {
     pub resource_id: Uuid,
@@ -206,5 +253,83 @@ impl Fields {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cardinality, FieldRow, RelationConfig};
+    use chrono::Utc;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    fn relation_row(field_type: &str, relations: Option<serde_json::Value>) -> FieldRow {
+        FieldRow {
+            id: Uuid::nil(),
+            resource_id: Uuid::nil(),
+            name: "x".to_owned(),
+            field_type: field_type.to_owned(),
+            required: false,
+            sortable: false,
+            searchable: false,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn parses_many_to_one() {
+        let f = relation_row(
+            "relation",
+            Some(json!({ "resource": "users", "field": "id", "type": "many-to-one" })),
+        );
+        assert_eq!(
+            f.relation(),
+            Some(RelationConfig {
+                resource: "users".to_owned(),
+                field: "id".to_owned(),
+                cardinality: Cardinality::ManyToOne,
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_cardinality_kept_for_diagnostics() {
+        let f = relation_row(
+            "relation",
+            Some(json!({ "resource": "u", "field": "id", "type": "weird" })),
+        );
+        let rel = f.relation().expect("parses");
+        assert_eq!(rel.cardinality, Cardinality::Unknown("weird".to_owned()));
+    }
+
+    #[test]
+    fn non_relation_field_returns_none() {
+        let f = relation_row(
+            "string",
+            Some(json!({ "resource": "u", "field": "id", "type": "many-to-one" })),
+        );
+        assert_eq!(f.relation(), None);
+    }
+
+    #[test]
+    fn missing_keys_return_none() {
+        let f = relation_row("relation", Some(json!({ "resource": "u" })));
+        assert_eq!(f.relation(), None);
+    }
+
+    #[test]
+    fn null_relations_returns_none() {
+        let f = relation_row("relation", None);
+        assert_eq!(f.relation(), None);
     }
 }

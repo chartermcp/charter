@@ -5,12 +5,12 @@ use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
-use db::{FieldRow, PermissionRow, Resources};
-use serde_json::Value;
+use db::Resources;
 use validation::ErrorDocument;
 
 use crate::AppState;
 use crate::context::{Action, ResourceContext};
+use crate::handlers::read_helpers::{pick_permission, project_fields};
 
 /// Load the resource named by the `resource` path param along with its fields
 /// and permissions, decide the caller's `Action` from the HTTP verb, pick the
@@ -122,33 +122,6 @@ pub(crate) async fn resource_context(
     });
 
     next.run(req).await
-}
-
-fn pick_permission<'a>(
-    permissions: &'a [PermissionRow],
-    role: &str,
-    action: Action,
-) -> Option<&'a PermissionRow> {
-    permissions
-        .iter()
-        .find(|p| p.role == role && p.action == action.as_str())
-}
-
-/// Intersect the resource's field rows with the names listed in the
-/// permission's `fields` jsonb array. A permission `fields` value that isn't
-/// a JSON array (or is empty) yields an empty allowed set — "no fields
-/// visible" — never "all fields visible."
-fn project_fields(fields: &[FieldRow], permission_fields: &Value) -> Vec<FieldRow> {
-    let Some(allowed) = permission_fields.as_array() else {
-        return Vec::new();
-    };
-    let allowed_names: std::collections::HashSet<&str> =
-        allowed.iter().filter_map(|v| v.as_str()).collect();
-    fields
-        .iter()
-        .filter(|f| allowed_names.contains(f.name.as_str()))
-        .cloned()
-        .collect()
 }
 
 fn internal_error(detail: &'static str) -> Response {

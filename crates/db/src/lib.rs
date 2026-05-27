@@ -31,7 +31,9 @@ mod schema;
 mod webhooks;
 
 pub use client::Client;
-pub use fields::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField};
+pub use fields::{
+    Cardinality, CreateField, FieldRow, Fields, FieldsFilter, RelationConfig, UpdateField,
+};
 pub use manager::Manager;
 pub use name::safe_table_name;
 pub use permissions::{

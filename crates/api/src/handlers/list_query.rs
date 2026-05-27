@@ -16,6 +16,7 @@ use serde_json::Value;
 use validation::ParamError;
 
 use crate::context::ResourceContext;
+use crate::handlers::include_query::{self, IncludeTree};
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
@@ -28,6 +29,8 @@ pub(crate) struct ListOptions {
     pub(crate) select: Option<Vec<String>>,
     pub(crate) limit: i64,
     pub(crate) offset: i64,
+    /// JSON:API include tree. Empty when no `?include=` was passed.
+    pub(crate) include: IncludeTree,
 }
 
 impl ListOptions {
@@ -73,6 +76,7 @@ struct ParseState {
     select: Option<Vec<String>>,
     limit: i64,
     offset: i64,
+    include: IncludeTree,
 }
 
 impl ParseState {
@@ -84,6 +88,7 @@ impl ParseState {
             select: None,
             limit: DEFAULT_LIMIT,
             offset: 0,
+            include: IncludeTree::new(),
         }
     }
 
@@ -103,6 +108,7 @@ impl ParseState {
                 select: self.select,
                 limit: self.limit,
                 offset: self.offset,
+                include: self.include,
             })
         } else {
             Err(self.errors)
@@ -122,12 +128,25 @@ fn dispatch(
         "_offset" => parse_offset(state, key, value),
         "_sort" => parse_sort(state, key, value, allowed, resource),
         "fields" => parse_fields(state, key, value, allowed, resource),
+        "include" => parse_include(state, value, allowed, resource),
         k if k.contains("__") => parse_filter(state, key, value, allowed, resource),
         _ => state.push_err(
             key,
             "INVALID_QUERY_PARAM",
             format!("unknown query parameter {key:?}"),
         ),
+    }
+}
+
+fn parse_include(
+    state: &mut ParseState,
+    value: &str,
+    allowed: &HashMap<&str, &FieldRow>,
+    resource: &str,
+) {
+    match include_query::parse_include(value, allowed, resource) {
+        Ok(tree) => state.include = tree,
+        Err(errs) => state.errors.extend(errs),
     }
 }
 
