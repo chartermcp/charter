@@ -3,13 +3,20 @@ use db::FieldRow;
 use crate::coerce::{Coerced, coerce};
 use crate::parse::ParsedCsv;
 
-/// Lightweight projection of a `FieldRow` for `PreviewReport`. Holds only the
-/// pieces the client needs to render a mapping UI.
+/// Lightweight projection of a `FieldRow` for `PreviewReport`. Holds the
+/// pieces the client needs to render a mapping UI and decide how to prepare
+/// the CSV.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldRef {
     pub name: String,
     pub field_type: String,
     pub required: bool,
+    pub sortable: bool,
+    pub searchable: bool,
+    pub unique: bool,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub content_type: Option<String>,
 }
 
 impl FieldRef {
@@ -18,6 +25,12 @@ impl FieldRef {
             name: field.name.clone(),
             field_type: field.field_type.clone(),
             required: field.required,
+            sortable: field.sortable,
+            searchable: field.searchable,
+            unique: field.is_unique,
+            display_name: field.display_name.clone(),
+            description: field.description.clone(),
+            content_type: field.content_type.clone(),
         }
     }
 }

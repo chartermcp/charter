@@ -193,6 +193,22 @@ async fn preview_reports_mapping_and_diagnostics() {
         "bedrooms flagged as a type mismatch"
     );
 
+    // A mapped column carries the full field metadata shape.
+    let title_mapping = attrs["mapping"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["header"].as_str() == Some("title"))
+        .expect("title column in mapping");
+    assert_eq!(title_mapping["field"].as_str(), Some("title"));
+    assert_eq!(title_mapping["field_type"].as_str(), Some("string"));
+    assert_eq!(title_mapping["required"].as_bool(), Some(true));
+    assert_eq!(title_mapping["sortable"].as_bool(), Some(true));
+    assert_eq!(title_mapping["searchable"].as_bool(), Some(true));
+    assert_eq!(title_mapping["unique"].as_bool(), Some(false));
+    // Optional fields are null when unset (no display_name on `title` in homes.yaml).
+    assert!(title_mapping["display_name"].is_null());
+
     // The handler stages NO rows for a preview.
     let (stage_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
         .fetch_one(&app.pool)

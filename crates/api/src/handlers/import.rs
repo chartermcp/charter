@@ -148,6 +148,12 @@ fn preview_response(resource_name: &str, report: &PreviewReport) -> Response {
         field: Option<&'a str>,
         field_type: Option<&'a str>,
         required: Option<bool>,
+        sortable: Option<bool>,
+        searchable: Option<bool>,
+        unique: Option<bool>,
+        display_name: Option<&'a str>,
+        description: Option<&'a str>,
+        content_type: Option<&'a str>,
     }
 
     let mapping: Vec<PreviewMapping<'_>> = report
@@ -158,6 +164,12 @@ fn preview_response(resource_name: &str, report: &PreviewReport) -> Response {
             field: m.field.as_ref().map(|f| f.name.as_str()),
             field_type: m.field.as_ref().map(|f| f.field_type.as_str()),
             required: m.field.as_ref().map(|f| f.required),
+            sortable: m.field.as_ref().map(|f| f.sortable),
+            searchable: m.field.as_ref().map(|f| f.searchable),
+            unique: m.field.as_ref().map(|f| f.unique),
+            display_name: m.field.as_ref().and_then(|f| f.display_name.as_deref()),
+            description: m.field.as_ref().and_then(|f| f.description.as_deref()),
+            content_type: m.field.as_ref().and_then(|f| f.content_type.as_deref()),
         })
         .collect();
 
