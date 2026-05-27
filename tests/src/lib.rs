@@ -37,6 +37,25 @@ pub struct TestApp {
     _server: tokio::task::JoinHandle<()>,
 }
 
+/// Per-test app options that aren't part of `AuthConfig`. Add new fields
+/// (with sensible defaults) rather than introducing new `spawn_*` functions.
+#[derive(Debug, Clone)]
+pub struct SpawnOptions {
+    /// Mounts `/openapi.json` and `/openapi.yaml`. Default: `true` so most
+    /// tests don't need to opt in; the disable-flag test flips this off so
+    /// it doesn't have to mutate process env vars (which would race against
+    /// other parallel tests).
+    pub openapi_enabled: bool,
+}
+
+impl Default for SpawnOptions {
+    fn default() -> Self {
+        Self {
+            openapi_enabled: true,
+        }
+    }
+}
+
 impl TestApp {
     pub async fn spawn() -> Self {
         Self::spawn_with(|_| {}).await
@@ -47,6 +66,18 @@ impl TestApp {
     /// a `wiremock::MockServer`, and by future tests that need a custom TTL,
     /// secure-cookie flag, etc.
     pub async fn spawn_with<F: FnOnce(&mut AuthConfig)>(mutate: F) -> Self {
+        Self::spawn_full(mutate, SpawnOptions::default()).await
+    }
+
+    /// Spawn with both an `AuthConfig` mutator and explicit `SpawnOptions`.
+    /// Use this when a test needs to toggle a router-level flag (e.g. the
+    /// `OpenAPI` endpoints) without poisoning process env for other parallel
+    /// tests.
+    pub async fn spawn_opts(options: SpawnOptions) -> Self {
+        Self::spawn_full(|_| {}, options).await
+    }
+
+    async fn spawn_full<F: FnOnce(&mut AuthConfig)>(mutate: F, options: SpawnOptions) -> Self {
         let container = Postgres::default()
             .with_tag("17-alpine")
             .start()
@@ -102,10 +133,14 @@ impl TestApp {
             .disable_logs()
             .build()
             .expect("build test otel");
-        let app = api::router(api::AppState::new(auth_state.clone(), otel)).nest(
-            "/v1/metadata",
-            metadata::router(pool.clone(), metadata_setup, auth_state),
-        );
+        let api_options = api::RouterOptions {
+            openapi_enabled: options.openapi_enabled,
+        };
+        let app = api::router_with(api::AppState::new(auth_state.clone(), otel), api_options)
+            .nest(
+                "/v1/metadata",
+                metadata::router(pool.clone(), metadata_setup, auth_state),
+            );
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");

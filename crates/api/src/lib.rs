@@ -60,10 +60,40 @@ impl FromRef<AppState> for AuthState {
     }
 }
 
+/// Per-router toggles that `router_with` consumes to decide which optional
+/// features get mounted.
+///
+/// Defaults match the env-var behavior in production (`router(state)`), so
+/// plain test code keeps working without changes.
+#[derive(Debug, Clone, Copy)]
+pub struct RouterOptions {
+    /// Mounts `/openapi.json` and `/openapi.yaml`. Production callers
+    /// usually pass [`handlers::openapi::disabled_from_env`] here; tests
+    /// flip this off without touching process env.
+    pub openapi_enabled: bool,
+}
+
+impl Default for RouterOptions {
+    fn default() -> Self {
+        Self {
+            openapi_enabled: !handlers::openapi::disabled_from_env(),
+        }
+    }
+}
+
 /// Compose the base router with the auth subrouter mounted at `/api/auth` so
 /// existing Snaapi clients can hit the same path they did against the Deno
 /// binary, and `/v1/{resource}` for record reads.
+///
+/// Defaults to the env-var-driven options; see [`router_with`] when a caller
+/// needs to override (e.g. integration tests toggling the `OpenAPI` endpoints).
 pub fn router(state: AppState) -> Router {
+    router_with(state, RouterOptions::default())
+}
+
+/// Explicit-options variant of [`router`]. Prefer this when one of the
+/// optional sub-routers needs to be toggled independently of env vars.
+pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     let v1 = Router::new()
         .route("/v1/{resource}", get(handlers::get::index))
         .route("/v1/{resource}", post(handlers::post::create))
@@ -75,10 +105,15 @@ pub fn router(state: AppState) -> Router {
         ))
         .with_state(state.clone());
 
-    Router::new()
+    let mut root = Router::new()
         .merge(v1)
-        .nest("/api/auth", auth::router(state.auth))
-        .fallback(not_found)
+        .nest("/api/auth", auth::router(state.auth.clone()));
+
+    if options.openapi_enabled {
+        root = root.merge(handlers::openapi::router(state));
+    }
+
+    root.fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
 }
 

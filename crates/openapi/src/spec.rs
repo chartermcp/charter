@@ -1,0 +1,853 @@
+//! Pure `OpenAPI` 3.1 generator: `(resources, fields, permissions)` → JSON.
+//!
+//! No DB, no Axum types — just `serde_json::Value`. That makes the bulk of
+//! the spec testable as a unit test (no testcontainers needed) and keeps
+//! the on-wire format trivial to inspect.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use db::{FieldRow, PermissionRow, ResourceRow};
+use serde_json::{Map, Value, json};
+
+use crate::schemas;
+
+const OPENAPI_VERSION: &str = "3.1.0";
+
+/// Build the full `OpenAPI` document. When `include_registry` is true, append
+/// the `/v1/metadata/*` paths (admin-only) so the spec exposes registry
+/// management alongside resource access.
+pub fn build_spec(
+    resources: &[ResourceRow],
+    fields: &[FieldRow],
+    permissions: &[PermissionRow],
+    include_registry: bool,
+) -> Value {
+    let by_resource = group_by_resource(resources, fields, permissions);
+
+    let mut paths = Map::new();
+    for (resource, fields, permissions) in by_resource {
+        if !resource.enabled {
+            continue;
+        }
+        add_resource_paths(&mut paths, resource, &fields, &permissions);
+    }
+
+    if include_registry {
+        add_registry_paths(&mut paths);
+    }
+
+    json!({
+        "openapi": OPENAPI_VERSION,
+        "info": info(),
+        "servers": [{ "url": "/" }],
+        "paths": Value::Object(paths),
+        "components": schemas::components(),
+    })
+}
+
+fn info() -> Value {
+    json!({
+        "title": "Snaapi",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": info_description(),
+    })
+}
+
+const fn info_description() -> &'static str {
+    // Spec consumers shouldn't assume the Deno-era webhooks, ask, or
+    // SSE streaming features are wired up here — call out what's missing
+    // alongside the standard intro blurb. PATCH/DELETE on items are
+    // omitted entirely from `paths`, but mention them here too so users
+    // looking for them know it isn't a bug in the spec generator.
+    "Auto-generated OpenAPI description of the Snaapi instance. Paths under \
+     `/v1/{resource}` are derived from the live registry tables; pass \
+     `?registry=true` to also include the `/v1/metadata/*` registry-management \
+     routes (admin-only).\n\n\
+     **Not implemented in this build:** webhook delivery, the `/ask` endpoint, \
+     SSE streaming, and PATCH/DELETE for individual records. These features \
+     exist in the Deno reference implementation but are not yet ported."
+}
+
+// ---------------------------------------------------------------------------
+// Grouping
+// ---------------------------------------------------------------------------
+
+type ResourceEntry<'a> = (
+    &'a ResourceRow,
+    Vec<&'a FieldRow>,
+    Vec<&'a PermissionRow>,
+);
+
+fn group_by_resource<'a>(
+    resources: &'a [ResourceRow],
+    fields: &'a [FieldRow],
+    permissions: &'a [PermissionRow],
+) -> Vec<ResourceEntry<'a>> {
+    let mut out: Vec<ResourceEntry<'a>> = resources
+        .iter()
+        .map(|r| (r, Vec::new(), Vec::new()))
+        .collect();
+
+    for field in fields {
+        if let Some(entry) = out.iter_mut().find(|(r, _, _)| r.id == field.resource_id) {
+            entry.1.push(field);
+        }
+    }
+    for perm in permissions {
+        if let Some(entry) = out.iter_mut().find(|(r, _, _)| r.id == perm.resource_id) {
+            entry.2.push(perm);
+        }
+    }
+    // Stable, alphabetical path order so the generated spec is reproducible
+    // — important for tests and human-readable diffs.
+    out.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Per-resource path emission
+// ---------------------------------------------------------------------------
+
+fn add_resource_paths(
+    paths: &mut Map<String, Value>,
+    resource: &ResourceRow,
+    fields: &[&FieldRow],
+    permissions: &[&PermissionRow],
+) {
+    let name = resource.name.as_str();
+    let tag = name.to_owned();
+
+    // Collection path: GET (always — even if no role currently has `read`,
+    // the route exists) + POST (only when at least one role has `create`).
+    let has_create = permissions.iter().any(|p| p.action == "create");
+    let has_import = permissions.iter().any(|p| p.action == "import");
+    let writable = !resource.read_only;
+
+    let mut collection_ops = Map::new();
+    collection_ops.insert(
+        "get".to_owned(),
+        list_operation(name, &tag, fields, resource),
+    );
+    if writable && has_create {
+        collection_ops.insert(
+            "post".to_owned(),
+            create_operation(name, &tag, fields, resource),
+        );
+    }
+    paths.insert(format!("/v1/{name}"), Value::Object(collection_ops));
+
+    // Item path: GET only (no PATCH/DELETE handlers exist yet).
+    let mut item_ops = Map::new();
+    item_ops.insert("get".to_owned(), show_operation(name, &tag, fields));
+    paths.insert(format!("/v1/{name}/{{id}}"), Value::Object(item_ops));
+
+    // Bulk-import path: only when at least one role has the `import`
+    // permission (`POST /v1/{name}/import?action=preview|import`).
+    if writable && has_import {
+        let mut import_ops = Map::new();
+        import_ops.insert("post".to_owned(), import_operation(name, &tag));
+        paths.insert(format!("/v1/{name}/import"), Value::Object(import_ops));
+    }
+}
+
+fn list_operation(
+    resource_name: &str,
+    tag: &str,
+    fields: &[&FieldRow],
+    resource: &ResourceRow,
+) -> Value {
+    let parameters = list_query_parameters(fields);
+    json!({
+        "summary": format!("List {resource_name}"),
+        "description": list_description(resource_name, resource),
+        "tags": [tag],
+        "parameters": parameters,
+        "responses": {
+            "200": {
+                "description": format!("A page of {resource_name} records as a JSON:API document"),
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": collection_response_schema(resource_name, fields)
+                    }
+                }
+            },
+            "400": error_ref("Invalid query parameters"),
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to read this resource"),
+        }
+    })
+}
+
+fn show_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "summary": format!("Fetch a single {resource_name} by id"),
+        "tags": [tag],
+        "parameters": [
+            id_path_parameter(),
+            include_parameter(fields),
+        ],
+        "responses": {
+            "200": {
+                "description": format!("A single {resource_name} record"),
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": single_response_schema(resource_name, fields)
+                    }
+                }
+            },
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to read this resource"),
+            "404": error_ref("No record with this id"),
+        }
+    })
+}
+
+fn create_operation(
+    resource_name: &str,
+    tag: &str,
+    fields: &[&FieldRow],
+    resource: &ResourceRow,
+) -> Value {
+    json!({
+        "summary": format!("Create a {resource_name}"),
+        "description": create_description(resource_name, resource),
+        "tags": [tag],
+        "requestBody": {
+            "required": true,
+            "content": {
+                schemas::JSONAPI_MEDIA_TYPE: {
+                    "schema": create_request_schema(resource_name, fields)
+                }
+            }
+        },
+        "responses": {
+            "201": {
+                "description": format!("The newly-created {resource_name}"),
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": single_response_schema(resource_name, fields)
+                    }
+                }
+            },
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to create this resource"),
+            "409": error_ref("`data.type` does not match the URL resource"),
+            "422": error_ref("Validation failed"),
+        }
+    })
+}
+
+fn import_operation(resource_name: &str, tag: &str) -> Value {
+    json!({
+        "summary": format!("Bulk-import {resource_name} from CSV"),
+        "description": "Two-phase import: `?action=preview` parses and validates \
+            the CSV synchronously and returns a structured report; \
+            `?action=import` stages the rows in `csv_imports`/`csv_import_rows` \
+            and dispatches an async job batch (one job per ten rows).",
+        "tags": [tag],
+        "parameters": [{
+            "name": "action",
+            "in": "query",
+            "required": true,
+            "schema": {
+                "type": "string",
+                "enum": ["preview", "import"]
+            }
+        }],
+        "requestBody": {
+            "required": true,
+            "content": {
+                "text/csv": {
+                    "schema": { "type": "string" }
+                }
+            }
+        },
+        "responses": {
+            "200": {
+                "description": "Preview report (when `action=preview`)",
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": { "type": "object" }
+                    }
+                }
+            },
+            "202": {
+                "description": "Import batch accepted (when `action=import`)",
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": { "type": "object" }
+                    }
+                }
+            },
+            "400": error_ref("Invalid action or CSV"),
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to import this resource"),
+            "422": error_ref("One or more rows failed validation"),
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Query parameters for the list endpoint
+// ---------------------------------------------------------------------------
+
+fn list_query_parameters(fields: &[&FieldRow]) -> Vec<Value> {
+    let mut params = vec![
+        json!({
+            "name": "_limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 }
+        }),
+        json!({
+            "name": "_offset",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 0, "default": 0 }
+        }),
+        json!({
+            "name": "_sort",
+            "in": "query",
+            "required": false,
+            "description": "Field name to sort by; prefix with `-` for descending",
+            "schema": sort_schema(fields)
+        }),
+        json!({
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated field projection",
+            "schema": { "type": "string" }
+        }),
+    ];
+
+    if fields.iter().any(|f| f.field_type == "relation") {
+        params.push(include_parameter(fields));
+    }
+
+    // Per-field filter operators. Sorted by field name + op so tests can
+    // assert on stable param ordering and humans see a tidy list.
+    let mut filter_params: Vec<Value> = Vec::new();
+    for field in fields {
+        for op in operators_for(field) {
+            filter_params.push(json!({
+                "name": format!("{}__{op}", field.name),
+                "in": "query",
+                "required": false,
+                "description": filter_description(field, op),
+                "schema": filter_schema(field, op)
+            }));
+        }
+    }
+    filter_params.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    params.extend(filter_params);
+    params
+}
+
+fn sort_schema(fields: &[&FieldRow]) -> Value {
+    let sortable: BTreeSet<String> = fields
+        .iter()
+        .filter(|f| f.sortable)
+        .flat_map(|f| [f.name.clone(), format!("-{}", f.name)])
+        .collect();
+    if sortable.is_empty() {
+        return json!({ "type": "string" });
+    }
+    json!({ "type": "string", "enum": sortable.into_iter().collect::<Vec<_>>() })
+}
+
+fn include_parameter(fields: &[&FieldRow]) -> Value {
+    let relations: BTreeSet<&str> = fields
+        .iter()
+        .filter(|f| f.field_type == "relation")
+        .map(|f| f.name.as_str())
+        .collect();
+    let mut schema = json!({
+        "type": "string",
+        "description": "Comma-separated relation paths to sideload (depth up to 3)."
+    });
+    if !relations.is_empty() {
+        if let Value::Object(map) = &mut schema {
+            map.insert(
+                "example".to_owned(),
+                Value::String(relations.iter().copied().collect::<Vec<_>>().join(",")),
+            );
+        }
+    }
+    json!({
+        "name": "include",
+        "in": "query",
+        "required": false,
+        "schema": schema,
+    })
+}
+
+fn id_path_parameter() -> Value {
+    json!({
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "format": "uuid" }
+    })
+}
+
+/// Available filter operators for a field. Mirrors `parse_op` in
+/// `list_query.rs`; keep the two in sync.
+fn operators_for(field: &FieldRow) -> Vec<&'static str> {
+    let mut ops = vec!["eq", "neq", "gt", "gte", "lt", "lte", "in", "nin", "is_null", "is_not_null"];
+    if field.searchable && matches!(field.field_type.as_str(), "string" | "text") {
+        ops.push("like");
+        ops.push("ilike");
+    }
+    ops
+}
+
+fn filter_description(field: &FieldRow, op: &str) -> String {
+    format!("Filter `{}` by `{op}`", field.name)
+}
+
+fn filter_schema(field: &FieldRow, op: &str) -> Value {
+    match op {
+        "is_null" | "is_not_null" => json!({ "type": "boolean" }),
+        "in" | "nin" => json!({
+            "type": "string",
+            "description": "JSON array of values matching the field type"
+        }),
+        _ => attribute_schema(field, AttributeContext::Filter),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Response and request schemas
+// ---------------------------------------------------------------------------
+
+fn collection_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": {
+                "type": "array",
+                "items": resource_object_schema(resource_name, fields)
+            },
+            "included": {
+                "type": "array",
+                "items": { "type": "object" }
+            }
+        }
+    })
+}
+
+fn single_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": resource_object_schema(resource_name, fields),
+            "included": {
+                "type": "array",
+                "items": { "type": "object" }
+            }
+        }
+    })
+}
+
+fn create_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": {
+                "type": "object",
+                "required": ["type", "attributes"],
+                "properties": {
+                    "type": { "type": "string", "const": resource_name },
+                    "attributes": attributes_schema(fields, AttributeContext::Request)
+                }
+            }
+        }
+    })
+}
+
+fn resource_object_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "type": "object",
+        "required": ["type", "id", "attributes"],
+        "properties": {
+            "type": { "type": "string", "const": resource_name },
+            "id": { "type": "string", "format": "uuid" },
+            "attributes": attributes_schema(fields, AttributeContext::Response),
+            "relationships": { "type": "object" }
+        }
+    })
+}
+
+/// Whether we're building the schema for a request body (only the field-
+/// defined attributes) or a response (those plus the server-managed
+/// `created_at` / `updated_at` timestamps).
+#[derive(Clone, Copy)]
+enum AttributeContext {
+    Request,
+    Response,
+    Filter,
+}
+
+fn attributes_schema(fields: &[&FieldRow], context: AttributeContext) -> Value {
+    let mut properties = Map::new();
+    let mut required: Vec<Value> = Vec::new();
+    for field in fields {
+        properties.insert(field.name.clone(), attribute_schema(field, context));
+        if matches!(context, AttributeContext::Request)
+            && field.required
+            && !has_default(field)
+        {
+            required.push(Value::String(field.name.clone()));
+        }
+    }
+    if matches!(context, AttributeContext::Response) {
+        properties.insert(
+            "created_at".to_owned(),
+            json!({ "type": "string", "format": "date-time" }),
+        );
+        properties.insert(
+            "updated_at".to_owned(),
+            json!({ "type": "string", "format": "date-time" }),
+        );
+    }
+
+    let mut schema = Map::new();
+    schema.insert("type".to_owned(), Value::String("object".to_owned()));
+    schema.insert("properties".to_owned(), Value::Object(properties));
+    if !required.is_empty() {
+        schema.insert("required".to_owned(), Value::Array(required));
+    }
+    Value::Object(schema)
+}
+
+/// Map a single field to its JSON Schema. Used both for the attribute object
+/// and for individual filter parameters (which want the same type info but
+/// no nested constraints).
+fn attribute_schema(field: &FieldRow, context: AttributeContext) -> Value {
+    let mut schema = base_schema_for_type(field);
+    apply_declared_validations(&mut schema, field);
+    if matches!(context, AttributeContext::Request | AttributeContext::Response) {
+        if let Some(default) = field.default_value.as_ref() {
+            if !default.is_null() {
+                if let Value::Object(map) = &mut schema {
+                    map.insert("default".to_owned(), default.clone());
+                }
+            }
+        }
+        if let Some(desc) = field.description.as_ref() {
+            if let Value::Object(map) = &mut schema {
+                map.insert("description".to_owned(), Value::String(desc.clone()));
+            }
+        }
+    }
+    schema
+}
+
+fn base_schema_for_type(field: &FieldRow) -> Value {
+    match field.field_type.as_str() {
+        "string" => json!({ "type": "string", "maxLength": 255 }),
+        "text" => json!({ "type": "string", "maxLength": 65_536 }),
+        "number" => json!({ "type": "number" }),
+        "boolean" => json!({ "type": "boolean" }),
+        "datetime" | "timestamp" => json!({ "type": "string", "format": "date-time" }),
+        "uuid" | "relation" => json!({ "type": "string", "format": "uuid" }),
+        "enum" => {
+            let values: Vec<Value> = field
+                .enum_values
+                .as_ref()
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            json!({ "type": "string", "enum": values })
+        }
+        "json" => json!({}),
+        other => json!({ "type": "string", "x-snaapi-unknown-type": other }),
+    }
+}
+
+/// Translate the per-field `validations` array into JSON Schema constraints
+/// (`minLength`, `maxLength`, `minimum`, `maximum`). The `integer` validation
+/// rule promotes `type: number` to `type: integer` so consumers generate the
+/// right code.
+fn apply_declared_validations(schema: &mut Value, field: &FieldRow) {
+    let Some(rules) = field.validations.as_ref().and_then(Value::as_array) else {
+        return;
+    };
+    let Value::Object(map) = schema else {
+        return;
+    };
+    for rule in rules {
+        let Some(obj) = rule.as_object() else {
+            continue;
+        };
+        let Some(rule_name) = obj.get("rule").and_then(Value::as_str) else {
+            continue;
+        };
+        match rule_name {
+            "minLength" => {
+                if let Some(n) = obj.get("value").and_then(Value::as_u64) {
+                    map.insert("minLength".to_owned(), Value::from(n));
+                }
+            }
+            "maxLength" => {
+                if let Some(n) = obj.get("value").and_then(Value::as_u64) {
+                    map.insert("maxLength".to_owned(), Value::from(n));
+                }
+            }
+            "min" => {
+                if let Some(n) = obj.get("value").and_then(Value::as_f64) {
+                    map.insert("minimum".to_owned(), Value::from(n));
+                }
+            }
+            "max" => {
+                if let Some(n) = obj.get("value").and_then(Value::as_f64) {
+                    map.insert("maximum".to_owned(), Value::from(n));
+                }
+            }
+            // Only meaningful when the base type was `number`; otherwise
+            // leave the existing type alone so consumers don't see e.g.
+            // `type: integer` on a string column.
+            "integer" if map.get("type").and_then(Value::as_str) == Some("number") => {
+                map.insert("type".to_owned(), Value::String("integer".to_owned()));
+            }
+            _ => {}
+        }
+    }
+}
+
+const fn has_default(field: &FieldRow) -> bool {
+    !matches!(field.default_value, None | Some(Value::Null))
+}
+
+fn list_description(resource_name: &str, resource: &ResourceRow) -> String {
+    if resource.allow_anonymous_access {
+        format!(
+            "List {resource_name} records. Public reads are permitted; the response \
+             is projected to the role-allowed field set."
+        )
+    } else {
+        format!(
+            "List {resource_name} records. Requires an authenticated caller; the \
+             response is projected to the role-allowed field set."
+        )
+    }
+}
+
+fn create_description(resource_name: &str, resource: &ResourceRow) -> String {
+    let mut text = format!(
+        "Create a single {resource_name}. Body follows the JSON:API resource \
+         object envelope: `{{ data: {{ type: \"{resource_name}\", attributes: {{...}} }} }}`. \
+         Attributes are validated against the registry definition; unknown \
+         attribute keys are rejected as `unknown_field`."
+    );
+    if resource.read_only {
+        text.push_str(" *(This resource is marked read-only; this endpoint is \
+            disabled.)*");
+    }
+    text
+}
+
+fn error_ref(description: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {
+            schemas::JSONAPI_MEDIA_TYPE: {
+                "schema": { "$ref": "#/components/schemas/ErrorDocument" }
+            }
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Registry routes (admin-only, opt-in via `?registry=true`)
+// ---------------------------------------------------------------------------
+
+fn add_registry_paths(paths: &mut Map<String, Value>) {
+    // Mirror the routes declared in `crates/metadata/src/lib.rs::router`.
+    // Webhook routes exist in the metadata crate but the actual delivery
+    // pipeline isn't wired up — describe the endpoints anyway so admins
+    // can manage the table, but call the limitation out in the description.
+    let security = json!([{ "BearerAuth": [] }]);
+    for key in ["resources", "fields", "permissions", "webhooks"] {
+        let collection = json!({
+            "get": registry_op(&format!("List {key}"), key, &security),
+            "post": registry_op(&format!("Create a {key} entry"), key, &security),
+        });
+        let item = json!({
+            "get": registry_op(&format!("Fetch a {key} entry"), key, &security),
+            "patch": registry_op(&format!("Update a {key} entry"), key, &security),
+            "delete": registry_op(&format!("Delete a {key} entry"), key, &security),
+        });
+        paths.insert(format!("/v1/metadata/{key}"), collection);
+        paths.insert(format!("/v1/metadata/{key}/{{id}}"), item);
+    }
+}
+
+fn registry_op(summary: &str, tag: &str, security: &Value) -> Value {
+    let mut note = String::new();
+    if tag == "webhooks" {
+        note.push_str(" Webhook delivery is not implemented in this build; \
+                       these endpoints manage the registry rows only.");
+    }
+    json!({
+        "summary": summary,
+        "description": format!("Admin-only registry endpoint.{note}"),
+        "tags": ["metadata", tag],
+        "security": security.clone(),
+        "responses": registry_responses(),
+    })
+}
+
+fn registry_responses() -> BTreeMap<&'static str, Value> {
+    let mut out: BTreeMap<&'static str, Value> = BTreeMap::new();
+    out.insert(
+        "200",
+        json!({
+            "description": "Registry document",
+            "content": {
+                schemas::JSONAPI_MEDIA_TYPE: { "schema": { "type": "object" } }
+            }
+        }),
+    );
+    for (code, body) in schemas::standard_error_responses() {
+        out.insert(code, body);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use db::{FieldRow, PermissionRow, ResourceRow};
+    use uuid::Uuid;
+
+    fn resource(name: &str, enabled: bool, read_only: bool) -> ResourceRow {
+        ResourceRow {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            description: None,
+            enabled,
+            read_only,
+            allow_anonymous_access: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn field(resource_id: Uuid, name: &str, field_type: &str) -> FieldRow {
+        FieldRow {
+            id: Uuid::new_v4(),
+            resource_id,
+            name: name.to_owned(),
+            field_type: field_type.to_owned(),
+            required: false,
+            sortable: false,
+            searchable: false,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn permission(resource_id: Uuid, role: &str, action: &str) -> PermissionRow {
+        PermissionRow {
+            id: Uuid::new_v4(),
+            resource_id,
+            role: role.to_owned(),
+            action: action.to_owned(),
+            fields: json!([]),
+            filters: None,
+            checks: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn disabled_resources_are_omitted() {
+        let r = resource("disabled_thing", false, false);
+        let spec = build_spec(&[r], &[], &[], false);
+        assert!(spec["paths"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn read_only_resource_has_no_post() {
+        let r = resource("things", true, true);
+        let p = permission(r.id, "agent", "create");
+        let spec = build_spec(&[r], &[], &[p], false);
+        let path = &spec["paths"]["/v1/things"];
+        assert!(path["get"].is_object());
+        assert!(path["post"].is_null(), "read_only resource must not expose POST");
+    }
+
+    #[test]
+    fn import_path_appears_only_with_import_permission() {
+        let r = resource("things", true, false);
+        let p = permission(r.id, "agent", "import");
+        let spec = build_spec(&[r], &[], &[p], false);
+        assert!(spec["paths"]["/v1/things/import"]["post"].is_object());
+
+        let r2 = resource("other", true, false);
+        let spec2 = build_spec(&[r2], &[], &[], false);
+        assert!(spec2["paths"]["/v1/other/import"].is_null());
+    }
+
+    #[test]
+    fn registry_paths_only_when_opted_in() {
+        let r = resource("things", true, false);
+        let off = build_spec(std::slice::from_ref(&r), &[], &[], false);
+        assert!(off["paths"]["/v1/metadata/resources"].is_null());
+        let on = build_spec(&[r], &[], &[], true);
+        assert!(on["paths"]["/v1/metadata/resources"]["get"].is_object());
+        // Each registry op carries BearerAuth.
+        let security = &on["paths"]["/v1/metadata/resources"]["get"]["security"];
+        assert!(
+            security[0].get("BearerAuth").is_some(),
+            "registry ops must require BearerAuth"
+        );
+    }
+
+    #[test]
+    fn enum_field_emits_enum_schema() {
+        let r = resource("things", true, false);
+        let mut f = field(r.id, "color", "enum");
+        f.required = true;
+        f.enum_values = Some(json!(["red", "blue"]));
+        let create = permission(r.id, "agent", "create");
+        let spec = build_spec(&[r], &[f], &[create], false);
+        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]
+            ["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"]["properties"]["attributes"];
+        assert_eq!(attrs["properties"]["color"]["type"].as_str(), Some("string"));
+        let enums = attrs["properties"]["color"]["enum"].as_array().unwrap();
+        assert_eq!(enums.len(), 2);
+        let req = attrs["required"].as_array().unwrap();
+        assert!(req.iter().any(|v| v.as_str() == Some("color")));
+    }
+
+    #[test]
+    fn integer_rule_promotes_number_to_integer() {
+        let r = resource("things", true, false);
+        let mut f = field(r.id, "count", "number");
+        f.validations = Some(json!([{ "rule": "integer" }]));
+        let create = permission(r.id, "agent", "create");
+        let spec = build_spec(&[r], &[f], &[create], false);
+        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]
+            ["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"]["properties"]["attributes"];
+        assert_eq!(attrs["properties"]["count"]["type"].as_str(), Some("integer"));
+    }
+}
