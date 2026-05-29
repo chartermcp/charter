@@ -97,7 +97,7 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     let v1 = Router::new()
         .route("/v1/{resource}", get(handlers::resources::index))
         .route("/v1/{resource}", post(handlers::resources::store))
-        .route("/v1/{resource}/import", post(handlers::import::import))
+        .route("/v1/{resource}/import", post(handlers::resources::import))
         .route("/v1/{resource}/{id}", get(handlers::resources::show))
         .layer(from_fn_with_state(
             state.clone(),
