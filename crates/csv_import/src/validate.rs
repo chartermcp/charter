@@ -114,7 +114,7 @@ pub fn validate_rows(
     }
 }
 
-/// Mirrors `crates/api/src/handlers/post.rs::has_default`. A field has a
+/// Mirrors `crates/api/src/handlers/resources.rs::has_default`. A field has a
 /// usable default when `default_value` is `Some(non-null)`.
 const fn has_usable_default(field: &FieldRow) -> bool {
     !matches!(field.default_value, None | Some(Value::Null))

@@ -73,6 +73,13 @@ impl Client {
         query::run_list(&self.pool, table, opts).await
     }
 
+    /// Count rows matching the filters in `opts`, ignoring `limit`/`offset`/`sort`.
+    /// Pairs with `list_filtered` to populate JSON:API `meta.total` for paged
+    /// list responses.
+    pub async fn count_filtered(&self, table: &str, opts: &DbListQuery) -> Result<i64> {
+        query::run_count(&self.pool, table, opts).await
+    }
+
     /// Bulk-fetch rows by primary id (soft-deleted rows excluded). The
     /// returned `Vec` length MAY be less than `ids.len()` — missing or
     /// soft-deleted rows are silently dropped, and callers must tolerate

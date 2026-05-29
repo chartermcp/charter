@@ -1106,6 +1106,182 @@ async fn get_properties_filter_ilike_works_on_searchable_field() {
     assert_eq!(titles, vec!["Birch Bungalow"]);
 }
 
+/// Three properties with predictable, distinct, mixed-case addresses so the
+/// text-search tests can pin down both case-sensitivity (`like` vs `ilike`)
+/// and the substring/prefix/suffix split (`contains`/`starts_with`/`ends_with`).
+async fn seed_three_addresses(app: &TestApp, roles: &Roles) {
+    create_property_with(
+        app,
+        roles,
+        json!({ "title": "Aaa", "address": "456 MAIN St" }),
+    )
+    .await;
+    create_property_with(
+        app,
+        roles,
+        json!({ "title": "Bbb", "address": "789 main Blvd" }),
+    )
+    .await;
+    create_property_with(
+        app,
+        roles,
+        json!({ "title": "Ccc", "address": "101 Oak Ave" }),
+    )
+    .await;
+}
+
+/// Pull the `title` attribute off every row in a list response, in the order
+/// the server returned them.
+fn titles_of(body: &Value) -> Vec<&str> {
+    body["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| row["attributes"]["title"].as_str().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn get_properties_filter_ilike_on_address_matches_case_insensitively() {
+    let (app, roles) = setup().await;
+    seed_three_addresses(&app, &roles).await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?address__ilike=%25main%25&_sort=title"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(titles_of(&body), vec!["Aaa", "Bbb"]);
+}
+
+#[tokio::test]
+async fn get_properties_filter_like_on_address_is_case_sensitive() {
+    let (app, roles) = setup().await;
+    seed_three_addresses(&app, &roles).await;
+
+    // `like` is case-sensitive — only the lowercase `main` should match.
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?address__like=%25main%25&_sort=title"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(titles_of(&body), vec!["Bbb"]);
+}
+
+#[tokio::test]
+async fn get_properties_filter_contains_matches_case_insensitively() {
+    let (app, roles) = setup().await;
+    seed_three_addresses(&app, &roles).await;
+
+    // The user sends a plain literal — no `%` wildcards, no URL-encoded `%25`.
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?address__contains=main&_sort=title"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(titles_of(&body), vec!["Aaa", "Bbb"]);
+}
+
+#[tokio::test]
+async fn get_properties_filter_starts_with_anchors_at_start() {
+    let (app, roles) = setup().await;
+    seed_three_addresses(&app, &roles).await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?address__starts_with=456"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(titles_of(&body), vec!["Aaa"]);
+}
+
+#[tokio::test]
+async fn get_properties_filter_ends_with_anchors_at_end() {
+    let (app, roles) = setup().await;
+    seed_three_addresses(&app, &roles).await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?address__ends_with=Ave"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(titles_of(&body), vec!["Ccc"]);
+}
+
+#[tokio::test]
+async fn get_properties_filter_contains_escapes_wildcards() {
+    let (app, roles) = setup().await;
+    // Both addresses share the `50` prefix, but only one contains a literal
+    // `%`. The escape proof: `?address__contains=50%25` (URL-encoded literal
+    // `%`) must match only the "50% off" row — not "50X off". Without the
+    // escape in `build_filter_value`, the `%` would degenerate into a
+    // wildcard and both would match.
+    create_property_with(
+        &app,
+        &roles,
+        json!({ "title": "Discount", "address": "50% off Main" }),
+    )
+    .await;
+    create_property_with(
+        &app,
+        &roles,
+        json!({ "title": "Other", "address": "50X off Main" }),
+    )
+    .await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?address__contains=50%25&_sort=title"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(
+        titles_of(&body),
+        vec!["Discount"],
+        "literal `%` must not act as a wildcard"
+    );
+}
+
+#[tokio::test]
+async fn get_properties_filter_contains_on_non_searchable_returns_400() {
+    let (app, roles) = setup().await;
+
+    // `status` is `searchable: false` — the contains/starts_with/ends_with
+    // family must reject just like `like`/`ilike` do.
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?status__contains=active"))
+        .send()
+        .await
+        .expect("user list properties");
+    let body = assert_json_api_error(response, 400).await;
+    assert_eq!(
+        body["errors"][0]["code"].as_str(),
+        Some("FIELD_NOT_SEARCHABLE")
+    );
+    assert_eq!(
+        body["errors"][0]["source"]["parameter"].as_str(),
+        Some("status__contains")
+    );
+}
+
 #[tokio::test]
 async fn get_properties_filter_ilike_on_non_searchable_returns_400() {
     let (app, roles) = setup().await;
@@ -1143,5 +1319,89 @@ async fn get_properties_filter_unknown_operator_returns_400() {
     assert_eq!(
         body["errors"][0]["source"]["parameter"].as_str(),
         Some("price__zzz")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// GET list pagination meta
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn get_properties_meta_defaults() {
+    let (app, roles) = setup().await;
+    seed_three(&app, &roles).await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(body["meta"]["limit"], json!(100));
+    assert_eq!(body["meta"]["offset"], json!(0));
+    assert_eq!(body["meta"]["total"], json!(3));
+    assert_eq!(body["meta"]["pages"], json!(1));
+    assert_eq!(body["meta"]["currentPage"], json!(1));
+}
+
+#[tokio::test]
+async fn get_properties_meta_with_limit_and_offset() {
+    let (app, roles) = setup().await;
+    seed_three(&app, &roles).await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?_limit=2&_offset=2"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(body["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["meta"]["limit"], json!(2));
+    assert_eq!(body["meta"]["offset"], json!(2));
+    assert_eq!(body["meta"]["total"], json!(3));
+    assert_eq!(body["meta"]["pages"], json!(2));
+    assert_eq!(body["meta"]["currentPage"], json!(2));
+}
+
+#[tokio::test]
+async fn get_properties_meta_total_respects_filters() {
+    let (app, roles) = setup().await;
+    seed_three(&app, &roles).await;
+
+    // `?status__eq=active` matches two of the three seeds; `meta.total` must
+    // reflect the filtered set, not the table-wide row count.
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?status__eq=active&_limit=1"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(body["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["meta"]["total"], json!(2));
+    assert_eq!(body["meta"]["pages"], json!(2));
+}
+
+#[tokio::test]
+async fn get_property_by_id_omits_pagination_meta() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .user
+        .get(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("user show property");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("show json");
+    assert!(
+        body.get("meta").is_none(),
+        "single-row response has no pagination meta: {body}"
     );
 }

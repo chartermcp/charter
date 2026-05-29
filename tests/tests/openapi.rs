@@ -271,10 +271,60 @@ async fn openapi_list_query_documents_filters_sort_and_pagination() {
         );
     }
 
-    // ilike/like only on searchable string fields. `title` is searchable;
-    // `price` is not.
-    assert!(names.contains(&"title__ilike"));
-    assert!(!names.contains(&"price__ilike"));
+    // ilike/like + the semantic family only on searchable string fields.
+    // `title` is searchable; `price` is not.
+    for op in ["title__ilike", "title__contains", "title__starts_with", "title__ends_with"] {
+        assert!(names.contains(&op), "expected `{op}` in {names:?}");
+    }
+    for op in [
+        "price__ilike",
+        "price__contains",
+        "price__starts_with",
+        "price__ends_with",
+    ] {
+        assert!(!names.contains(&op), "text-search op `{op}` should not be on a non-searchable field");
+    }
+}
+
+#[tokio::test]
+async fn openapi_list_response_documents_pagination_meta() {
+    let spec = fetch_spec("").await;
+    let body = &spec.body;
+
+    let schema = walk(
+        body,
+        &[
+            "paths",
+            "/v1/properties",
+            "get",
+            "responses",
+            "200",
+            "content",
+            "application/vnd.api+json",
+            "schema",
+        ],
+    )
+    .expect("list 200 response schema");
+
+    let meta = schema
+        .get("properties")
+        .and_then(|p| p.get("meta"))
+        .expect("response schema documents a `meta` property");
+
+    let props = meta
+        .get("properties")
+        .and_then(Value::as_object)
+        .expect("meta has a properties object");
+    for key in ["limit", "offset", "total", "pages", "currentPage"] {
+        let field = props
+            .get(key)
+            .unwrap_or_else(|| panic!("meta.{key} documented, got {props:?}"));
+        assert_eq!(
+            field["type"].as_str(),
+            Some("integer"),
+            "meta.{key} is an integer: {field}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

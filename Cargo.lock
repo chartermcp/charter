@@ -886,7 +886,7 @@ dependencies = [
 
 [[package]]
 name = "db"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "snaapi"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "api",
  "auth",

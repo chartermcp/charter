@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Extension;
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use db::{FieldRow, Record};
@@ -13,9 +13,211 @@ use validation::{Document, ErrorDocument, Valid, Validate, ValidationErrors, Val
 
 use crate::AppState;
 use crate::context::ResourceContext;
+use crate::handlers::list_query::{self, ListOptions};
+use crate::handlers::read_helpers::to_resource_object;
+use crate::handlers::sideload::{self, Sideload, SideloadError};
 
 const STRING_MAX: usize = 255;
 const TEXT_MAX: usize = 65_536;
+
+/// `GET /v1/{resource}` — list records in `resource`'s table as a JSON:API
+/// collection, honoring the documented
+/// `?_limit / _offset / _sort / fields / field__op=value / include=path[,…]`
+/// grammar and projecting attributes to the role-allowed fields (and, if
+/// the request narrows it further via `?fields=`, to that intersection).
+pub(crate) async fn index(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<ResourceContext>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> Response {
+    let opts = match list_query::parse(&raw, &ctx) {
+        Ok(opts) => opts,
+        Err(errors) => {
+            return ErrorDocument::from_param_errors(errors)
+                .into_response_with(StatusCode::BAD_REQUEST);
+        }
+    };
+
+    let resource_name = ctx.resource.name.as_str();
+    let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
+
+    let db_opts = opts.to_db();
+    let rows = match state.client.list_filtered(resource_name, &db_opts).await {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, "list failed");
+            return internal_error("failed to list records");
+        }
+    };
+    let total = match state.client.count_filtered(resource_name, &db_opts).await {
+        Ok(n) => n,
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, "count failed");
+            return internal_error("failed to count records");
+        }
+    };
+
+    let sideload = match resolve_includes(&state, &ctx, &opts, &rows).await {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let data: Vec<Value> = rows
+        .into_iter()
+        .map(|r| build_object(resource_name, r, &attribute_fields, &sideload.by_parent))
+        .collect();
+    let meta = pagination_meta(opts.limit, opts.offset, total);
+    finalize(Value::Array(data), sideload.included, Some(meta)).into_response()
+}
+
+/// `GET /v1/{resource}/{id}` — fetch a single record as a JSON:API resource,
+/// projected to the caller-allowed fields. Accepts the same `?include=`
+/// grammar as `index`; other query params (sort, limit, etc.) are parsed
+/// for envelope consistency but have no effect on a single-row read.
+pub(crate) async fn show(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<ResourceContext>,
+    Path((_, id)): Path<(String, Uuid)>,
+    Query(raw): Query<HashMap<String, String>>,
+) -> Response {
+    let opts = match list_query::parse(&raw, &ctx) {
+        Ok(opts) => opts,
+        Err(errors) => {
+            return ErrorDocument::from_param_errors(errors)
+                .into_response_with(StatusCode::BAD_REQUEST);
+        }
+    };
+
+    let resource_name = ctx.resource.name.as_str();
+    let row = match state.client.get(resource_name, id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return ErrorDocument::single(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "Not Found",
+                "record not found",
+            )
+            .into_response_with(StatusCode::NOT_FOUND);
+        }
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, id = %id, "get failed");
+            return internal_error("failed to get record");
+        }
+    };
+
+    let sideload = match resolve_includes(&state, &ctx, &opts, std::slice::from_ref(&row)).await {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let data = build_object(resource_name, row, &ctx.allowed_fields, &sideload.by_parent);
+    finalize(data, sideload.included, None).into_response()
+}
+
+async fn resolve_includes(
+    state: &AppState,
+    ctx: &ResourceContext,
+    opts: &ListOptions,
+    rows: &[Record],
+) -> Result<Sideload, Response> {
+    if opts.include.is_empty() {
+        return Ok(Sideload {
+            by_parent: HashMap::new(),
+            included: Vec::new(),
+        });
+    }
+    // We deliberately call the resolver even when `rows` is empty so that
+    // include-permission validation runs and an unreadable include target
+    // yields a 400 rather than slipping through as a silent 200 [].
+    match sideload::resolve(state, ctx, rows, &opts.include, &ctx.role).await {
+        Ok(s) => Ok(s),
+        Err(SideloadError::BadRequest(errors)) => {
+            Err(ErrorDocument::from_param_errors(errors)
+                .into_response_with(StatusCode::BAD_REQUEST))
+        }
+        Err(SideloadError::Internal(detail)) => {
+            tracing::error!(detail = %detail, "include resolve failed");
+            Err(internal_error("failed to resolve includes"))
+        }
+    }
+}
+
+fn build_object(
+    resource_name: &str,
+    record: Record,
+    attribute_fields: &[FieldRow],
+    by_parent: &HashMap<Uuid, Map<String, Value>>,
+) -> Value {
+    let id = record.id;
+    let mut obj = to_resource_object(resource_name, record, attribute_fields);
+    if let Some(rels) = by_parent.get(&id)
+        && let Value::Object(map) = &mut obj
+    {
+        map.insert("relationships".to_owned(), Value::Object(rels.clone()));
+    }
+    obj
+}
+
+fn finalize(data: Value, included: Vec<Value>, meta: Option<Value>) -> Document<Value> {
+    let mut doc = Document::new(data);
+    if !included.is_empty() {
+        doc = doc.with_included(included);
+    }
+    if let Some(meta) = meta {
+        doc = doc.with_meta(meta);
+    }
+    doc
+}
+
+/// Pagination state for a JSON:API list response.
+///
+/// `total` is the count of rows matching the query's filters, ignoring
+/// `_limit`/`_offset`, so clients can drive a paged UI from a single request.
+/// `pages` is reported as at least 1 even when `total == 0` so that
+/// `currentPage <= pages` always holds.
+fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
+    let pages = if limit > 0 {
+        ((total + limit - 1) / limit).max(1)
+    } else {
+        1
+    };
+    let current_page = if limit > 0 { offset / limit + 1 } else { 1 };
+    json!({
+        "limit": limit,
+        "offset": offset,
+        "total": total,
+        "pages": pages,
+        "currentPage": current_page,
+    })
+}
+
+fn internal_error(detail: &'static str) -> Response {
+    ErrorDocument::single(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "INTERNAL_ERROR",
+        "Internal Server Error",
+        detail,
+    )
+    .into_response_with(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Narrow `allowed_fields` to those explicitly requested via `?fields=...`,
+/// preserving the order from the registry (not the request). When no
+/// `fields` param was given, the full allowed set is returned.
+fn select_attribute_fields(allowed: &[FieldRow], requested: Option<&[String]>) -> Vec<FieldRow> {
+    let Some(requested) = requested else {
+        return allowed.to_vec();
+    };
+    let want: HashSet<&str> = requested.iter().map(String::as_str).collect();
+    allowed
+        .iter()
+        .filter(|f| want.contains(f.name.as_str()))
+        .cloned()
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// POST /v1/{resource}
+// ---------------------------------------------------------------------------
 
 /// JSON:API request envelope for `POST /v1/{resource}`:
 ///
@@ -27,8 +229,8 @@ const TEXT_MAX: usize = 65_536;
 /// enum membership) depend on the per-request `ResourceContext` and are run
 /// in the handler.
 #[derive(Debug, Deserialize)]
-pub(crate) struct CreateRequest {
-    pub data: CreateData,
+pub(crate) struct StoreRequest {
+    pub data: StoreData,
 }
 
 /// JSON:API resource object envelope for `POST /v1/{resource}`. The named
@@ -38,7 +240,7 @@ pub(crate) struct CreateRequest {
 /// else falls into `extras` via `#[serde(flatten)]` and is surfaced as a
 /// per-key `unknown_field` validation error pointing at `/data/<key>`.
 #[derive(Debug, Deserialize)]
-pub(crate) struct CreateData {
+pub(crate) struct StoreData {
     #[serde(rename = "type")]
     pub type_name: Option<String>,
     #[serde(default)]
@@ -61,7 +263,7 @@ pub(crate) struct CreateData {
     pub extras: Map<String, Value>,
 }
 
-impl Validate for CreateRequest {
+impl Validate for StoreRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
         Ok(())
     }
@@ -72,10 +274,10 @@ impl Validate for CreateRequest {
 /// against each field's declared `field_type`, `required`, and `enum_values`,
 /// then inserted via the shared `Client`. Returns the freshly-created
 /// resource object with status 201.
-pub(crate) async fn create(
+pub(crate) async fn store(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
-    Valid(body): Valid<CreateRequest>,
+    Valid(body): Valid<StoreRequest>,
 ) -> Response {
     let resource_name = ctx.resource.name.as_str();
 
@@ -111,13 +313,7 @@ pub(crate) async fn create(
         }
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, "insert failed");
-            ErrorDocument::single(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR",
-                "Internal Server Error",
-                "failed to create record",
-            )
-            .into_response_with(StatusCode::INTERNAL_SERVER_ERROR)
+            internal_error("failed to create record")
         }
     }
 }
@@ -366,25 +562,4 @@ fn apply_declared_validations(v: &mut Validator, field: &FieldRow, value: &Value
 fn rule_usize(obj: &Map<String, Value>) -> Option<usize> {
     let n = obj.get("value")?.as_u64()?;
     usize::try_from(n).ok()
-}
-
-fn to_resource_object(resource: &str, record: Record, allowed_fields: &[FieldRow]) -> Value {
-    let source = if let Value::Object(map) = record.data {
-        map
-    } else {
-        Map::new()
-    };
-    let mut attributes = Map::new();
-    for field in allowed_fields {
-        if let Some(value) = source.get(&field.name) {
-            attributes.insert(field.name.clone(), value.clone());
-        }
-    }
-    attributes.insert("created_at".into(), json!(record.created_at));
-    attributes.insert("updated_at".into(), json!(record.updated_at));
-    json!({
-        "type": resource,
-        "id": record.id.to_string(),
-        "attributes": attributes,
-    })
 }

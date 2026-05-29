@@ -37,6 +37,14 @@ pub enum DbFilterOp {
     IsNotNull,
     Like,
     ILike,
+    /// Case-insensitive substring match. The parser escapes `%`/`_`/`\` in
+    /// the user value and wraps it with `%…%`, so callers send literals
+    /// (`?title__contains=foo`) and SQL wildcards never bleed in from the URL.
+    Contains,
+    /// Case-insensitive prefix match (`?title__starts_with=Foo` → ILIKE `Foo%`).
+    StartsWith,
+    /// Case-insensitive suffix match (`?title__ends_with=Ave` → ILIKE `%Ave`).
+    EndsWith,
 }
 
 /// Value side of a filter. Lists are kept as strings; the SQL casts the
@@ -152,7 +160,10 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) {
         | DbFilterOp::In
         | DbFilterOp::Nin
         | DbFilterOp::Like
-        | DbFilterOp::ILike => {}
+        | DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => {}
     }
 
     let accessor = field_accessor(&filter.field, filter.kind);
@@ -187,7 +198,10 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) {
             qb.push(" LIKE ");
             push_scalar(qb, filter);
         }
-        DbFilterOp::ILike => {
+        DbFilterOp::ILike | DbFilterOp::Contains | DbFilterOp::StartsWith | DbFilterOp::EndsWith => {
+            // The parser has already escaped `%`/`_`/`\` and wrapped the
+            // value for the three semantic ops, so all four share the same
+            // ILIKE arm.
             qb.push(" ILIKE ");
             push_scalar(qb, filter);
         }
@@ -267,9 +281,7 @@ pub(crate) async fn run_list(
         r#"SELECT id, created_at, updated_at, deleted_at, data FROM "{t}" WHERE deleted_at IS NULL"#
     ));
 
-    for filter in &opts.filters {
-        push_filter(&mut qb, filter);
-    }
+    push_filters(&mut qb, &opts.filters);
 
     qb.push(" ORDER BY ");
     if let Some(sort) = &opts.sort {
@@ -283,6 +295,38 @@ pub(crate) async fn run_list(
 
     let rows = qb.build_query_as::<Record>().fetch_all(pool).await?;
     Ok(rows)
+}
+
+/// Count rows matching the filters in `opts`, ignoring `limit`/`offset`/`sort`.
+/// Used to populate the `meta.total` field on JSON:API list responses so
+/// callers can compute pagination state without a follow-up request.
+pub(crate) async fn run_count(
+    pool: &sqlx::PgPool,
+    table: &str,
+    opts: &DbListQuery,
+) -> Result<i64> {
+    let t = safe_table_name(table);
+
+    for filter in &opts.filters {
+        if !is_safe_field_name(&filter.field) {
+            return Err(Error::InvalidJsonKey(filter.field.clone()));
+        }
+    }
+
+    let mut qb = QueryBuilder::<Postgres>::new(format!(
+        r#"SELECT COUNT(*) FROM "{t}" WHERE deleted_at IS NULL"#
+    ));
+
+    push_filters(&mut qb, &opts.filters);
+
+    let (count,): (i64,) = qb.build_query_as().fetch_one(pool).await?;
+    Ok(count)
+}
+
+fn push_filters(qb: &mut QueryBuilder<Postgres>, filters: &[DbFilter]) {
+    for filter in filters {
+        push_filter(qb, filter);
+    }
 }
 
 #[cfg(test)]

@@ -95,10 +95,10 @@ pub fn router(state: AppState) -> Router {
 /// optional sub-routers needs to be toggled independently of env vars.
 pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     let v1 = Router::new()
-        .route("/v1/{resource}", get(handlers::get::index))
-        .route("/v1/{resource}", post(handlers::post::create))
+        .route("/v1/{resource}", get(handlers::resources::index))
+        .route("/v1/{resource}", post(handlers::resources::store))
         .route("/v1/{resource}/import", post(handlers::import::import))
-        .route("/v1/{resource}/{id}", get(handlers::get::show))
+        .route("/v1/{resource}/{id}", get(handlers::resources::show))
         .layer(from_fn_with_state(
             state.clone(),
             handlers::middleware::resource_context,

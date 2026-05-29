@@ -269,17 +269,19 @@ fn parse_filter(
             "UNKNOWN_OPERATOR",
             format!(
                 "operator {op_str:?} is not supported; valid: \
-                eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null, like, ilike"
+                eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null, \
+                like, ilike, contains, starts_with, ends_with"
             ),
         );
         return;
     };
-    if matches!(op, DbFilterOp::Like | DbFilterOp::ILike) && !field.searchable {
+    if is_text_search_op(op) && !field.searchable {
         state.push_err(
             key,
             "FIELD_NOT_SEARCHABLE",
             format!(
-                "field {field_name:?} does not support \"like\"/\"ilike\" \
+                "field {field_name:?} does not support text-search operators \
+                (like, ilike, contains, starts_with, ends_with) \
                 (mark it `searchable: true` in the registry)"
             ),
         );
@@ -311,8 +313,39 @@ fn parse_op(s: &str) -> Option<DbFilterOp> {
         "is_not_null" => DbFilterOp::IsNotNull,
         "like" => DbFilterOp::Like,
         "ilike" => DbFilterOp::ILike,
+        "contains" => DbFilterOp::Contains,
+        "starts_with" => DbFilterOp::StartsWith,
+        "ends_with" => DbFilterOp::EndsWith,
         _ => return None,
     })
+}
+
+/// Operators that need `searchable: true` on the field — i.e. any
+/// pattern-match against the text representation.
+const fn is_text_search_op(op: DbFilterOp) -> bool {
+    matches!(
+        op,
+        DbFilterOp::Like
+            | DbFilterOp::ILike
+            | DbFilterOp::Contains
+            | DbFilterOp::StartsWith
+            | DbFilterOp::EndsWith
+    )
+}
+
+/// Escape `%`, `_`, and `\` in a user-supplied value so it is treated as a
+/// literal substring by Postgres LIKE/ILIKE (whose default escape character
+/// is `\`). Used by the `contains` / `starts_with` / `ends_with` operators so
+/// callers never have to know SQL wildcard syntax.
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Map a `FieldRow.field_type` string (deserialized from the YAML `type:`)
@@ -336,7 +369,20 @@ fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFi
             )),
         },
         DbFilterOp::In | DbFilterOp::Nin => parse_list(kind, raw),
+        // `like`/`ilike` are pass-through for backward compatibility — the
+        // caller owns the SQL pattern syntax (and the burden of escaping).
+        // New code should prefer `contains`/`starts_with`/`ends_with`.
         DbFilterOp::Like | DbFilterOp::ILike => Ok(DbFilterValue::Text(raw.to_owned())),
+        DbFilterOp::Contains => Ok(DbFilterValue::Text(format!(
+            "%{}%",
+            escape_like_pattern(raw)
+        ))),
+        DbFilterOp::StartsWith => {
+            Ok(DbFilterValue::Text(format!("{}%", escape_like_pattern(raw))))
+        }
+        DbFilterOp::EndsWith => {
+            Ok(DbFilterValue::Text(format!("%{}", escape_like_pattern(raw))))
+        }
         DbFilterOp::Eq
         | DbFilterOp::Neq
         | DbFilterOp::Gt

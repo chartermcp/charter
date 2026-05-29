@@ -400,6 +400,9 @@ fn operators_for(field: &FieldRow) -> Vec<&'static str> {
     if field.searchable && matches!(field.field_type.as_str(), "string" | "text") {
         ops.push("like");
         ops.push("ilike");
+        ops.push("contains");
+        ops.push("starts_with");
+        ops.push("ends_with");
     }
     ops
 }
@@ -426,15 +429,50 @@ fn filter_schema(field: &FieldRow, op: &str) -> Value {
 fn collection_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     json!({
         "type": "object",
-        "required": ["data"],
+        "required": ["data", "meta"],
         "properties": {
             "data": {
                 "type": "array",
                 "items": resource_object_schema(resource_name, fields)
             },
+            "meta": collection_meta_schema(),
             "included": {
                 "type": "array",
                 "items": { "type": "object" }
+            }
+        }
+    })
+}
+
+fn collection_meta_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["limit", "offset", "total", "pages", "currentPage"],
+        "properties": {
+            "limit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The `_limit` applied to this response (default 100, max 1000)."
+            },
+            "offset": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The `_offset` applied to this response."
+            },
+            "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total rows matching the request's filters, ignoring `_limit`/`_offset`."
+            },
+            "pages": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total pages (`ceil(total / limit)`); always at least 1."
+            },
+            "currentPage": {
+                "type": "integer",
+                "format": "int64",
+                "description": "1-based index of the current page (`offset / limit + 1`)."
             }
         }
     })
@@ -680,6 +718,7 @@ fn add_registry_paths(paths: &mut Map<String, Value>) {
             "post": registry_op(&format!("Create a {key} entry"), key, &security),
         });
         let item = json!({
+            "parameters": [id_path_parameter()],
             "get": registry_op(&format!("Fetch a {key} entry"), key, &security),
             "patch": registry_op(&format!("Update a {key} entry"), key, &security),
             "delete": registry_op(&format!("Delete a {key} entry"), key, &security),
