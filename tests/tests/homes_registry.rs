@@ -1405,3 +1405,458 @@ async fn get_property_by_id_omits_pagination_meta() {
         "single-row response has no pagination meta: {body}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// PATCH coverage — partial update via `data || $2`
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn patch_property_updates_only_provided_attributes() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    // Send just `title`; everything else (price, bedrooms, status, …) must
+    // stay untouched. Verifies the PATCH semantics — partial merge, not full
+    // replacement.
+    let response = roles
+        .agent
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "title": "Patched Title" },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent patch property");
+    assert_eq!(
+        response.status(),
+        200,
+        "patch must succeed: {:?}",
+        response.text().await.ok()
+    );
+    let body: Value = response.json().await.expect("patch json");
+    assert_eq!(body["data"]["attributes"]["title"], json!("Patched Title"));
+    // price was 750_000 from `create_property`'s defaults — must survive
+    // the partial merge.
+    assert_eq!(body["data"]["attributes"]["price"], json!(750_000));
+    assert_eq!(body["data"]["id"].as_str(), Some(id.to_string().as_str()));
+}
+
+#[tokio::test]
+async fn put_property_replaces_attributes() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    // PUT must accept a complete attribute set and persist it. Compared to
+    // PATCH, the test asserts the response carries the supplied values
+    // verbatim — without claiming anything about whether absent fields are
+    // wiped or kept (covered separately).
+    let full = json!({
+        "title": "Replaced Title",
+        "price": 800_000,
+        "bedrooms": 4,
+        "bathrooms": 3,
+        "property_type": "house",
+        "status": "active",
+        "address": "999 Replaced Ave",
+        "city": "Austin",
+        "state": "TX",
+        "zip_code": "78702",
+    });
+    let response = roles
+        .agent
+        .put(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": { "type": "properties", "attributes": full },
+        }))
+        .send()
+        .await
+        .expect("agent put property");
+    assert_eq!(
+        response.status(),
+        200,
+        "put must succeed: {:?}",
+        response.text().await.ok()
+    );
+    let body: Value = response.json().await.expect("put json");
+    assert_eq!(body["data"]["attributes"]["title"], json!("Replaced Title"));
+    assert_eq!(body["data"]["attributes"]["price"], json!(800_000));
+    assert_eq!(body["data"]["attributes"]["address"], json!("999 Replaced Ave"));
+}
+
+// ---------------------------------------------------------------------------
+// DELETE coverage — soft delete via `deleted_at = now()`
+// ---------------------------------------------------------------------------
+
+/// Spin up a second agent cookie client + id, distinct from `roles.agent`.
+/// Used by the row-ownership tests where Agent A creates a listing and
+/// Agent B must not be able to mutate it.
+async fn make_second_agent(app: &TestApp) -> (reqwest::Client, Uuid) {
+    let client = cookie_client();
+    let id = app
+        .signup(
+            &client,
+            "Agent Other",
+            &format!("agent-{}@example.test", Uuid::new_v4()),
+            "correct-horse-battery-staple",
+        )
+        .await;
+    app.set_role(id, "agent").await;
+    (client, id)
+}
+
+#[tokio::test]
+async fn patch_property_type_mismatch_returns_409() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .agent
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "rabbits",
+                "attributes": { "title": "x" },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent patch property");
+    let body = assert_json_api_error(response, 409).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("TYPE_MISMATCH"));
+}
+
+#[tokio::test]
+async fn patch_property_rejects_unknown_field() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    // `listed_by` is not in the agent's `update` field set (only the
+    // `create` permission lists it). Attempts to overwrite it must be
+    // refused as `unknown_field`.
+    let response = roles
+        .agent
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "listed_by": Uuid::new_v4().to_string() },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent patch property");
+    let body = assert_json_api_error(response, 422).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unknown_field"));
+}
+
+#[tokio::test]
+async fn patch_property_rejects_invalid_enum_value() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .agent
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "status": "haunted" },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent patch property");
+    let body = assert_json_api_error(response, 422).await;
+    let codes: Vec<&str> = body["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e["code"].as_str())
+        .collect();
+    assert!(codes.iter().any(|c| *c == "invalid_value"), "got {codes:?}");
+}
+
+#[tokio::test]
+async fn patch_property_not_found_returns_404() {
+    let (app, roles) = setup().await;
+    let response = roles
+        .agent
+        .patch(app.url(&format!("/v1/properties/{}", Uuid::new_v4())))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "title": "doesnt matter" },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent patch unknown property");
+    assert_json_api_error(response, 404).await;
+}
+
+#[tokio::test]
+async fn patch_property_forbids_user_role() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .user
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "title": "no thanks" },
+            }
+        }))
+        .send()
+        .await
+        .expect("user patch property");
+    let body = assert_json_api_error(response, 403).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+}
+
+#[tokio::test]
+async fn patch_property_rejects_anonymous() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .public
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "title": "no thanks" },
+            }
+        }))
+        .send()
+        .await
+        .expect("anon patch property");
+    let body = assert_json_api_error(response, 401).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+}
+
+#[tokio::test]
+async fn patch_property_other_agents_listing_returns_404() {
+    let (app, roles) = setup().await;
+    // Agent A (from `setup`) lists the property.
+    let id = create_property(&app, &roles).await;
+    // Agent B is a second, unrelated agent.
+    let (agent_b, _agent_b_id) = make_second_agent(&app).await;
+
+    // The update permission carries `filters: [listed_by==claim:id]`, so the
+    // handler must reject before mutating — 404 (not 403), to avoid leaking
+    // that the row exists.
+    let response = agent_b
+        .patch(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": { "title": "hijack" },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent-b patch property");
+    assert_json_api_error(response, 404).await;
+
+    // Confirm the original wasn't touched.
+    let after: Value = roles
+        .agent
+        .get(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("agent-a re-read")
+        .json()
+        .await
+        .expect("get json");
+    assert_eq!(after["data"]["attributes"]["title"], json!("Sunny 3BR"));
+}
+
+#[tokio::test]
+async fn put_property_missing_required_returns_422() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    // PUT is a full replacement — leaving out `title` must fail, even though
+    // PATCH-ing the same body would succeed.
+    let response = roles
+        .agent
+        .put(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": {
+                    "price": 1,
+                    "bedrooms": 1,
+                    "bathrooms": 1,
+                    "property_type": "house",
+                    "address": "1 A St",
+                    "city": "Austin",
+                    "state": "TX",
+                    "zip_code": "78701",
+                },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent put property");
+    let body = assert_json_api_error(response, 422).await;
+    let codes: Vec<&str> = body["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e["code"].as_str())
+        .collect();
+    assert!(codes.iter().any(|c| *c == "required"), "got {codes:?}");
+}
+
+#[tokio::test]
+async fn put_property_forbids_user_role() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .user
+        .put(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": { "type": "properties", "attributes": {} },
+        }))
+        .send()
+        .await
+        .expect("user put property");
+    let body = assert_json_api_error(response, 403).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+}
+
+#[tokio::test]
+async fn put_property_not_found_returns_404() {
+    let (app, roles) = setup().await;
+    let response = roles
+        .agent
+        .put(app.url(&format!("/v1/properties/{}", Uuid::new_v4())))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": {
+                    "title": "ghost",
+                    "price": 1,
+                    "bedrooms": 1,
+                    "bathrooms": 1,
+                    "property_type": "house",
+                    "address": "1 A St",
+                    "city": "Austin",
+                    "state": "TX",
+                    "zip_code": "78701",
+                },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent put unknown property");
+    assert_json_api_error(response, 404).await;
+}
+
+#[tokio::test]
+async fn delete_property_soft_deletes_so_subsequent_get_is_404() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let delete_response = roles
+        .agent
+        .delete(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("agent delete property");
+    assert_eq!(
+        delete_response.status(),
+        204,
+        "delete returns 204 No Content"
+    );
+    assert!(
+        delete_response
+            .bytes()
+            .await
+            .map(|b| b.is_empty())
+            .unwrap_or(false),
+        "204 has no body"
+    );
+
+    // The row is soft-deleted; the GET layer filters on `deleted_at IS NULL`
+    // and must surface it as missing.
+    let get_response = roles
+        .agent
+        .get(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("agent show deleted property");
+    assert_eq!(get_response.status(), 404);
+}
+
+#[tokio::test]
+async fn delete_property_not_found_returns_404() {
+    let (app, roles) = setup().await;
+    let response = roles
+        .agent
+        .delete(app.url(&format!("/v1/properties/{}", Uuid::new_v4())))
+        .send()
+        .await
+        .expect("agent delete unknown property");
+    assert_json_api_error(response, 404).await;
+}
+
+#[tokio::test]
+async fn delete_property_forbids_user_role() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .user
+        .delete(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("user delete property");
+    let body = assert_json_api_error(response, 403).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+}
+
+#[tokio::test]
+async fn delete_property_rejects_anonymous() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+
+    let response = roles
+        .public
+        .delete(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("anon delete property");
+    let body = assert_json_api_error(response, 401).await;
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+}
+
+#[tokio::test]
+async fn delete_property_other_agents_listing_returns_404() {
+    let (app, roles) = setup().await;
+    let id = create_property(&app, &roles).await;
+    let (agent_b, _agent_b_id) = make_second_agent(&app).await;
+
+    let response = agent_b
+        .delete(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("agent-b delete property");
+    assert_json_api_error(response, 404).await;
+
+    // The original owner can still see it — the soft-delete did NOT happen.
+    let still_there = roles
+        .agent
+        .get(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("agent-a re-read");
+    assert_eq!(still_there.status(), 200);
+}

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use auth::Principal;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -336,6 +337,260 @@ pub(crate) async fn store(
     }
 }
 
+/// `PUT /v1/{resource}/{id}` — full replacement of a record's attributes.
+/// Runs the same validation pipeline as `store` (every required field must
+/// be present unless it has a default), then writes via `Client::update`
+/// which clobbers the row's `data` JSONB. Returns the post-write resource
+/// object with status 200.
+pub(crate) async fn replace(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<ResourceContext>,
+    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Path((_, id)): Path<(String, Uuid)>,
+    Valid(body): Valid<StoreRequest>,
+) -> Response {
+    let resource_name = ctx.resource.name.as_str();
+
+    if let Some(resp) = check_type(body.data.type_name.as_deref(), resource_name) {
+        return resp;
+    }
+
+    // Load the existing row so the row-ownership filter can be evaluated
+    // *before* spending validation cycles on the body.
+    let existing = match load_writable_row(&state, &ctx, principal.as_ref(), id).await {
+        Ok(record) => record,
+        Err(resp) => return resp,
+    };
+
+    let attributes = match project_and_validate(
+        &body.data.attributes,
+        &body.data.extras,
+        &ctx.allowed_fields,
+    ) {
+        Ok(attrs) => attrs,
+        Err(errors) => return errors.into_response(),
+    };
+
+    match state
+        .client
+        .update(resource_name, existing.id, &Value::Object(attributes))
+        .await
+    {
+        Ok(Some(record)) => updated_response(resource_name, record, &ctx.allowed_fields),
+        Ok(None) => not_found_response(),
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, %id, "replace failed");
+            internal_error("failed to replace record")
+        }
+    }
+}
+
+/// `PATCH /v1/{resource}/{id}` — partial update. Only the attributes
+/// supplied in the body are validated and merged into the row's `data`
+/// JSONB via `Client::patch` (the SQL `||` operator); absent fields are
+/// preserved, so the required-field check is skipped.
+pub(crate) async fn update(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<ResourceContext>,
+    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Path((_, id)): Path<(String, Uuid)>,
+    Valid(body): Valid<StoreRequest>,
+) -> Response {
+    let resource_name = ctx.resource.name.as_str();
+
+    if let Some(resp) = check_type(body.data.type_name.as_deref(), resource_name) {
+        return resp;
+    }
+
+    let existing = match load_writable_row(&state, &ctx, principal.as_ref(), id).await {
+        Ok(record) => record,
+        Err(resp) => return resp,
+    };
+
+    let attributes = match project_partial(
+        &body.data.attributes,
+        &body.data.extras,
+        &ctx.allowed_fields,
+    ) {
+        Ok(attrs) => attrs,
+        Err(errors) => return errors.into_response(),
+    };
+
+    match state
+        .client
+        .patch(resource_name, existing.id, &Value::Object(attributes))
+        .await
+    {
+        Ok(Some(record)) => updated_response(resource_name, record, &ctx.allowed_fields),
+        Ok(None) => not_found_response(),
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, %id, "patch failed");
+            internal_error("failed to update record")
+        }
+    }
+}
+
+/// `DELETE /v1/{resource}/{id}` — soft-delete a record (sets `deleted_at`).
+/// Responds 204 with an empty body. Rows the caller can't see (missing,
+/// already deleted, or filtered out by the permission's row-filter) yield
+/// 404 — never 403 — to avoid leaking row existence.
+pub(crate) async fn destroy(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<ResourceContext>,
+    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Path((_, id)): Path<(String, Uuid)>,
+) -> Response {
+    let resource_name = ctx.resource.name.as_str();
+
+    let existing = match load_writable_row(&state, &ctx, principal.as_ref(), id).await {
+        Ok(record) => record,
+        Err(resp) => return resp,
+    };
+
+    match state.client.delete(resource_name, existing.id).await {
+        Ok(true) => Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(axum::body::Body::empty())
+            .unwrap_or_else(|_| internal_error("failed to build 204")),
+        // A `false` here means another request slipped in between the load
+        // and the delete; treat it the same as a fresh 404 so the caller
+        // doesn't have to differentiate.
+        Ok(false) => not_found_response(),
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, %id, "delete failed");
+            internal_error("failed to delete record")
+        }
+    }
+}
+
+/// Type-check the `data.type` envelope against the path resource name and
+/// produce a 409 response if they disagree. `None` means the client omitted
+/// `type`, which is permitted (matches the POST behavior).
+fn check_type(type_name: Option<&str>, resource_name: &str) -> Option<Response> {
+    let name = type_name?;
+    if name == resource_name {
+        return None;
+    }
+    Some(
+        ErrorDocument::single(
+            StatusCode::CONFLICT,
+            "TYPE_MISMATCH",
+            "Conflict",
+            format!("`data.type` must be `{resource_name}`"),
+        )
+        .into_response_with(StatusCode::CONFLICT),
+    )
+}
+
+/// Load the row by id, then evaluate the permission's row-level `filters`
+/// against it (e.g. "agent can only update properties where `listed_by` ==
+/// `principal.id`"). Returns the row on success, or a ready-to-send response
+/// on missing / not-owned. Both rejection cases use 404 so a caller can't
+/// probe which ids exist outside their scope.
+async fn load_writable_row(
+    state: &AppState,
+    ctx: &ResourceContext,
+    principal: Option<&Principal>,
+    id: Uuid,
+) -> Result<Record, Response> {
+    let resource_name = ctx.resource.name.as_str();
+    let row = match state.client.get(resource_name, id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return Err(not_found_response()),
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_name, %id, "load failed");
+            return Err(internal_error("failed to load record"));
+        }
+    };
+    if !row_matches_filters(&row, ctx.filters.as_ref(), principal) {
+        // Deliberately a 404 (not 403): exposing "exists but you can't touch
+        // it" is an information leak. Audit logs still capture the role and
+        // principal upstream of this point.
+        tracing::debug!(
+            resource = %resource_name,
+            %id,
+            role = %ctx.role,
+            "row-filter rejected write",
+        );
+        return Err(not_found_response());
+    }
+    Ok(row)
+}
+
+/// Evaluate the JSONB `filters` array from a permission row against a
+/// fetched record. `None` filters (no row-level constraint configured) is
+/// always a match. Each filter is `{field, operator, claim}`; today we only
+/// support `operator: eq` and `claim: id`, which covers the
+/// "row-belongs-to-caller" pattern. Unknown operators or claims fail closed.
+fn row_matches_filters(
+    record: &Record,
+    filters: Option<&Value>,
+    principal: Option<&Principal>,
+) -> bool {
+    let Some(filter_array) = filters.and_then(Value::as_array) else {
+        return true;
+    };
+    if filter_array.is_empty() {
+        return true;
+    }
+    for filter in filter_array {
+        let Some(obj) = filter.as_object() else {
+            tracing::warn!(?filter, "permission filter is not an object — rejecting");
+            return false;
+        };
+        let field = obj.get("field").and_then(Value::as_str).unwrap_or("");
+        let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
+        let claim = obj.get("claim").and_then(Value::as_str);
+        let expected = claim.and_then(|c| resolve_claim(c, principal));
+        let actual = record.data.get(field);
+        if !filter_op_matches(operator, actual, expected.as_ref()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Resolve a `claim:` reference to a concrete `serde_json::Value` from the
+/// authenticated principal. Today only `id` is supported (the user's UUID
+/// rendered as a string, matching how relation fields are stored). New
+/// claims should be added here as the registry grows.
+fn resolve_claim(claim: &str, principal: Option<&Principal>) -> Option<Value> {
+    let principal = principal?;
+    if claim == "id" {
+        return Some(Value::String(principal.user().id.to_string()));
+    }
+    tracing::warn!(claim = claim, "unknown permission claim — failing closed");
+    None
+}
+
+fn filter_op_matches(op: &str, actual: Option<&Value>, expected: Option<&Value>) -> bool {
+    match op {
+        "eq" => match (actual, expected) {
+            (Some(a), Some(e)) => a == e,
+            _ => false,
+        },
+        other => {
+            tracing::warn!(op = other, "unsupported row-filter operator — failing closed");
+            false
+        }
+    }
+}
+
+fn not_found_response() -> Response {
+    ErrorDocument::single(
+        StatusCode::NOT_FOUND,
+        "NOT_FOUND",
+        "Not Found",
+        "record not found",
+    )
+    .into_response_with(StatusCode::NOT_FOUND)
+}
+
+fn updated_response(resource_name: &str, record: Record, allowed_fields: &[FieldRow]) -> Response {
+    let data = to_resource_object(resource_name, record, allowed_fields);
+    Document::new(data).into_response()
+}
+
 /// Validate the JSON:API envelope and the resource attributes together,
 /// aggregating every failure into one response.
 ///
@@ -388,6 +643,56 @@ fn project_and_validate(
                 out.insert(field.name.clone(), value.clone());
             }
         }
+    }
+
+    v.finish().map(|()| out)
+}
+
+/// PATCH-flavored variant of `project_and_validate`: only the attributes the
+/// client actually sent are projected and type-checked. A required field
+/// that isn't present in the request body is preserved — that's the whole
+/// point of a partial update. Envelope-level unknowns and unknown attribute
+/// names are still flagged with the same pointers as the create path.
+fn project_partial(
+    attributes: &Map<String, Value>,
+    envelope_extras: &Map<String, Value>,
+    allowed_fields: &[FieldRow],
+) -> Result<Map<String, Value>, ValidationErrors> {
+    let mut v = Validator::new();
+    let mut out = Map::new();
+    let allowed: HashMap<&str, &FieldRow> =
+        allowed_fields.iter().map(|f| (f.name.as_str(), f)).collect();
+
+    for key in envelope_extras.keys() {
+        v.push(
+            data_pointer_for(key),
+            "unknown_field",
+            format!("`{key}` is not a permitted member of `data`"),
+        );
+    }
+
+    for (key, value) in attributes {
+        let Some(field) = allowed.get(key.as_str()) else {
+            v.push(
+                key.clone(),
+                "unknown_field",
+                format!("field `{key}` is not allowed"),
+            );
+            continue;
+        };
+        // PATCH semantics for a literal-null on a required field: callers
+        // can't blank out a required column via partial update. Allow null
+        // through only for optional fields so JSONB merge stores it.
+        if matches!(value, Value::Null) {
+            if field.required {
+                v.push(&field.name, "required", "must not be empty");
+                continue;
+            }
+            out.insert(field.name.clone(), Value::Null);
+            continue;
+        }
+        validate_field_value(&mut v, field, value);
+        out.insert(field.name.clone(), value.clone());
     }
 
     v.finish().map(|()| out)

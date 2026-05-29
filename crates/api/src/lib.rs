@@ -18,7 +18,7 @@ use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{delete, get, patch, post, put},
 };
 use db::Client;
 use queue::Queue;
@@ -99,6 +99,9 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
         .route("/v1/{resource}", post(handlers::resources::store))
         .route("/v1/{resource}/import", post(handlers::resources::import))
         .route("/v1/{resource}/{id}", get(handlers::resources::show))
+        .route("/v1/{resource}/{id}", put(handlers::resources::replace))
+        .route("/v1/{resource}/{id}", patch(handlers::resources::update))
+        .route("/v1/{resource}/{id}", delete(handlers::resources::destroy))
         .layer(from_fn_with_state(
             state.clone(),
             handlers::middleware::resource_context,
