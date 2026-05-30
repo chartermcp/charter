@@ -11,6 +11,7 @@ members = [
     "crates/openapi",
     "crates/otel",
     "crates/queue",
+    "crates/setup",
     "crates/validation",
     "crates/worker",
     "tests",

@@ -33,6 +33,10 @@ struct Cli {
     #[arg(long, value_name = "PATH", global = true)]
     env_file: Option<PathBuf>,
 
+    /// The endpoint to use for the HTTP server (e.g. --endpoint=http://localhost:3000)
+    #[arg(long, value_name = "URL", global = true)]
+    endpoint: Option<String>,
+
     #[command(subcommand)]
     command: Command,
 }

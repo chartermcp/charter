@@ -15,16 +15,21 @@ use crate::queue::schema as queue_schema;
 ///     `ON DELETE CASCADE`. `webhooks` is standalone.
 ///   - Auth tables (`user`, `session`, `account`, …) match Better Auth's
 ///     defaults column-for-column.
+///   - The `setup` singleton records the first-run installation state. It
+///     carries an `installed_by` FK into `users`, so it is created last,
+///     after the auth schema exists.
 pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
     ensure_registry(pool).await?;
     auth_schema::ensure_schema(pool).await?;
     queue_schema::ensure_schema(pool).await?;
+    ensure_setup(pool).await?;
     Ok(())
 }
 
-/// Drop every snaapi-managed table (registry + auth + queue). Used by tests
-/// and `snaapi config reset`. Cascades remove FK-dependent rows.
+/// Drop every snaapi-managed table (registry + auth + queue + setup). Used by
+/// tests and `snaapi config reset`. Cascades remove FK-dependent rows.
 pub async fn drop_schema(pool: &PgPool) -> Result<()> {
+    drop_setup(pool).await?;
     queue_schema::drop_schema(pool).await?;
     auth_schema::drop_schema(pool).await?;
     drop_registry(pool).await?;
@@ -133,5 +138,51 @@ async fn drop_registry(pool: &PgPool) -> Result<()> {
     ] {
         sqlx::query(sql).execute(pool).await?;
     }
+    Ok(())
+}
+
+/// Create the `setup` singleton table that records the first-run installation
+/// flow behind `/v1/metadata/setup`. `installed_by` references the first admin
+/// in `users`, so this must run after the auth schema exists.
+///
+/// Singleton invariant: the partial unique index `_setup_singleton` indexes the
+/// constant expression `(true)`, so every row collides on the same key and a
+/// second insert is rejected. The setup handler still serializes writes with an
+/// advisory lock; the index is a backstop, not the primary mechanism.
+///
+/// `installed_at` is stamped only when the wizard completes; `installed_version`
+/// records the Snaapi version installed so future schema migrations can gate on
+/// it.
+async fn ensure_setup(pool: &PgPool) -> Result<()> {
+    let mut tx = pool.begin().await?;
+
+    sqlx::query(
+        r"CREATE TABLE IF NOT EXISTS setup (
+            id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            installed_at       date,
+            started_at         date,
+            installed_by       uuid REFERENCES users(id) ON DELETE SET NULL,
+            installed_version  text,
+            api_name           text,
+            api_description    text,
+            created_at         timestamptz NOT NULL DEFAULT now(),
+            updated_at         timestamptz NOT NULL DEFAULT now()
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS _setup_singleton ON setup ((true))")
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn drop_setup(pool: &PgPool) -> Result<()> {
+    sqlx::query("DROP TABLE IF EXISTS setup CASCADE")
+        .execute(pool)
+        .await?;
     Ok(())
 }
