@@ -34,10 +34,7 @@ impl queue::Job for ImportBatchJob {
     const MAX_ATTEMPTS: i32 = 3;
 
     async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
-        let import = match CsvImports::new(ctx.pool.clone())
-            .find(self.import_id)
-            .await
-        {
+        let import = match CsvImports::new(ctx.pool.clone()).find(self.import_id).await {
             Ok(Some(run)) => run,
             Ok(None) => {
                 // Parent import row disappeared — treat as a permanent
@@ -83,9 +80,7 @@ impl queue::Job for ImportBatchJob {
         {
             Ok(rs) => rs,
             Err(err) => {
-                return Err(queue::JobError::msg(format!(
-                    "load csv_import_rows: {err}"
-                )));
+                return Err(queue::JobError::msg(format!("load csv_import_rows: {err}")));
             }
         };
 

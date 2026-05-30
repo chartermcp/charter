@@ -136,11 +136,10 @@ impl TestApp {
         let api_options = api::RouterOptions {
             openapi_enabled: options.openapi_enabled,
         };
-        let app = api::router_with(api::AppState::new(auth_state.clone(), otel), api_options)
-            .nest(
-                "/v1/metadata",
-                metadata::router(pool.clone(), metadata_setup, auth_state),
-            );
+        let app = api::router_with(api::AppState::new(auth_state.clone(), otel), api_options).nest(
+            "/v1/metadata",
+            metadata::router(pool.clone(), metadata_setup, auth_state),
+        );
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");
@@ -166,6 +165,40 @@ impl TestApp {
 
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base_url)
+    }
+
+    /// A fresh `reqwest` client that keeps cookies (so a session set by
+    /// `signup`/`signup_with_role` sticks) and surfaces redirects instead of
+    /// following them. Each role in a test wants its own client so their
+    /// sessions don't bleed together.
+    pub fn cookie_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("build cookie client")
+    }
+
+    /// Spin up a brand-new cookie client, sign a user up on it, and — when
+    /// `role` is `Some` — promote them past the default `user` role. Returns
+    /// the authenticated client alongside the new user's id.
+    ///
+    /// This folds the `cookie_client` + `signup` + `set_role` dance that every
+    /// role-matrix test repeats into one call. Pass `None` to keep the default
+    /// `user` role; pass `Some("agent")`/`Some("admin")`/… to elevate.
+    pub async fn signup_with_role(
+        &self,
+        name: &str,
+        email: &str,
+        password: &str,
+        role: Option<&str>,
+    ) -> (reqwest::Client, Uuid) {
+        let client = Self::cookie_client();
+        let id = self.signup(&client, name, email, password).await;
+        if let Some(role) = role {
+            self.set_role(id, role).await;
+        }
+        (client, id)
     }
 
     /// Parse a registry YAML file and apply it to this app's database using

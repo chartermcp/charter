@@ -27,11 +27,7 @@ const TEXT_MAX: usize = 65_536;
 
 /// Try to interpret `cell` for a field of type `field_type`. `enum_values` is
 /// the field's `enum_values` JSONB (`Some(arr)` only for `field_type == "enum"`).
-pub(crate) fn coerce(
-    cell: &str,
-    field_type: &str,
-    enum_values: Option<&Value>,
-) -> Coerced {
+pub(crate) fn coerce(cell: &str, field_type: &str, enum_values: Option<&Value>) -> Coerced {
     if cell.trim().is_empty() {
         return Coerced::Empty;
     }

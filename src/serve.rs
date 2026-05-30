@@ -48,14 +48,10 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
     let app_state = api::AppState::new(auth_state.clone(), otel.clone());
 
-    let app = otel.instrument(
-        Router::new()
-            .merge(api::router(app_state))
-            .nest(
-                "/v1/metadata",
-                metadata::router(pool.clone(), setup, auth_state),
-            ),
-    );
+    let app = otel.instrument(Router::new().merge(api::router(app_state)).nest(
+        "/v1/metadata",
+        metadata::router(pool.clone(), setup, auth_state),
+    ));
 
     // Optional in-process queue worker. Defaults to ON so a single
     // `snaapi serve` is a complete environment; set `SNAAPI_RUN_QUEUE=0`

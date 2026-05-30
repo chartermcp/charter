@@ -173,8 +173,7 @@ mod tests {
     fn parses_nested_path() {
         let property_id = relation_field("property_id");
         let allowed = HashMap::from([("property_id", &property_id)]);
-        let tree =
-            parse_include("property_id.listed_by", &allowed, "favorites").expect("parses");
+        let tree = parse_include("property_id.listed_by", &allowed, "favorites").expect("parses");
         assert!(tree["property_id"].0.contains_key("listed_by"));
     }
 

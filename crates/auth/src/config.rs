@@ -87,8 +87,7 @@ impl AuthConfig {
         let default_role =
             std::env::var("SNAAPI_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
 
-        let admin_role =
-            std::env::var("SNAAPI_ADMIN_ROLE").unwrap_or_else(|_| "admin".to_owned());
+        let admin_role = std::env::var("SNAAPI_ADMIN_ROLE").unwrap_or_else(|_| "admin".to_owned());
 
         let base_url =
             std::env::var("BETTER_AUTH_URL").unwrap_or_else(|_| "http://localhost:8000".into());

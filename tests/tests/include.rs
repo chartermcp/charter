@@ -318,9 +318,7 @@ async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
 /// separate data table (`_users`) from auth's `users` table.
 async fn soft_delete_registry_user(app: &TestApp, id: Uuid) {
     app.pool
-        .execute(
-            sqlx::query(r#"UPDATE "_users" SET deleted_at = now() WHERE id = $1"#).bind(id),
-        )
+        .execute(sqlx::query(r#"UPDATE "_users" SET deleted_at = now() WHERE id = $1"#).bind(id))
         .await
         .expect("soft-delete registry user");
 }
@@ -531,9 +529,7 @@ async fn include_fk_null_emits_null_linkage() {
         "linkage data is null: {body}"
     );
     assert!(
-        body["included"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
+        body["included"].as_array().is_none_or(Vec::is_empty),
         "included omitted or empty: {body}"
     );
 }
@@ -621,9 +617,7 @@ async fn include_with_empty_parent_set() {
     let body: Value = response.json().await.expect("list json");
     assert_eq!(body["data"], json!([]), "empty parent: {body}");
     assert!(
-        body["included"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
+        body["included"].as_array().is_none_or(Vec::is_empty),
         "no included for empty parent: {body}"
     );
 }
@@ -687,9 +681,7 @@ async fn include_target_unreadable_returns_400() {
         "properties",
         "limited",
         "read",
-        json!([
-            "title", "price", "listed_by"
-        ]),
+        json!(["title", "price", "listed_by"]),
         None,
     )
     .await;

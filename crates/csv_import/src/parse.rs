@@ -27,11 +27,7 @@ pub fn parse_csv<R: io::Read>(reader: R) -> Result<ParsedCsv, ImportError> {
         .flexible(true)
         .from_reader(reader);
 
-    let headers: Vec<String> = rdr
-        .headers()?
-        .iter()
-        .map(|s| s.trim().to_owned())
-        .collect();
+    let headers: Vec<String> = rdr.headers()?.iter().map(|s| s.trim().to_owned()).collect();
 
     if headers.is_empty() || headers.iter().all(String::is_empty) {
         return Err(ImportError::Empty);

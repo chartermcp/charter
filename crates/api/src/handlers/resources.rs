@@ -9,8 +9,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use csv_import::{ImportBatchJob, PreviewReport, RowErrors, parse_csv, preview, validate_rows};
 use db::{
-    CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Fields, FieldsFilter,
-    FieldRow, Record,
+    CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, FieldRow, Fields, FieldsFilter,
+    Record,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -570,7 +570,10 @@ fn filter_op_matches(op: &str, actual: Option<&Value>, expected: Option<&Value>)
             _ => false,
         },
         other => {
-            tracing::warn!(op = other, "unsupported row-filter operator — failing closed");
+            tracing::warn!(
+                op = other,
+                "unsupported row-filter operator — failing closed"
+            );
             false
         }
     }
@@ -660,8 +663,10 @@ fn project_partial(
 ) -> Result<Map<String, Value>, ValidationErrors> {
     let mut v = Validator::new();
     let mut out = Map::new();
-    let allowed: HashMap<&str, &FieldRow> =
-        allowed_fields.iter().map(|f| (f.name.as_str(), f)).collect();
+    let allowed: HashMap<&str, &FieldRow> = allowed_fields
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
 
     for key in envelope_extras.keys() {
         v.push(

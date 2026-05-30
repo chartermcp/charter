@@ -192,7 +192,10 @@ async fn openapi_attribute_schema_reflects_enum_and_required() {
     );
 
     // title has a `minLength: 3` declared validation -> reflected in schema.
-    assert_eq!(attributes["properties"]["title"]["type"].as_str(), Some("string"));
+    assert_eq!(
+        attributes["properties"]["title"]["type"].as_str(),
+        Some("string")
+    );
     assert_eq!(
         attributes["properties"]["title"]["minLength"].as_u64(),
         Some(3)
@@ -246,14 +249,11 @@ async fn openapi_list_query_documents_filters_sort_and_pagination() {
     let body = &spec.body;
 
     let params = walk(body, &["paths", "/v1/properties", "get", "parameters"])
-    .expect("list parameters")
-    .as_array()
-    .expect("parameters array");
+        .expect("list parameters")
+        .as_array()
+        .expect("parameters array");
 
-    let names: Vec<&str> = params
-        .iter()
-        .filter_map(|p| p["name"].as_str())
-        .collect();
+    let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
 
     for expected in ["_limit", "_offset", "_sort", "fields", "include"] {
         assert!(
@@ -273,7 +273,12 @@ async fn openapi_list_query_documents_filters_sort_and_pagination() {
 
     // ilike/like + the semantic family only on searchable string fields.
     // `title` is searchable; `price` is not.
-    for op in ["title__ilike", "title__contains", "title__starts_with", "title__ends_with"] {
+    for op in [
+        "title__ilike",
+        "title__contains",
+        "title__starts_with",
+        "title__ends_with",
+    ] {
         assert!(names.contains(&op), "expected `{op}` in {names:?}");
     }
     for op in [
@@ -282,7 +287,10 @@ async fn openapi_list_query_documents_filters_sort_and_pagination() {
         "price__starts_with",
         "price__ends_with",
     ] {
-        assert!(!names.contains(&op), "text-search op `{op}` should not be on a non-searchable field");
+        assert!(
+            !names.contains(&op),
+            "text-search op `{op}` should not be on a non-searchable field"
+        );
     }
 }
 
@@ -387,15 +395,15 @@ async fn openapi_includes_metadata_paths_when_registry_true() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn openapi_describes_unimplemented_features_in_description() {
+async fn openapi_documents_item_verbs_and_calls_out_unimplemented_features() {
     let spec = fetch_spec("registry=true").await;
     let body = &spec.body;
     let description = body["info"]["description"]
         .as_str()
         .expect("info.description present");
-    // The Snaapi reference exposes webhooks and ask, but those routes
-    // aren't wired up in this build yet. The spec must call that out so
-    // consumers don't assume they're supported.
+    // Webhook delivery and the `/ask` endpoint genuinely aren't wired up in
+    // this build; the description must still call that out so consumers don't
+    // assume they're supported.
     assert!(
         description.to_ascii_lowercase().contains("webhook"),
         "info.description should call out that webhooks are not implemented; got: {description}"
@@ -405,16 +413,27 @@ async fn openapi_describes_unimplemented_features_in_description() {
         "info.description should call out that ask is not implemented; got: {description}"
     );
 
-    // PATCH/DELETE on resource items also aren't implemented yet — the spec
-    // shouldn't claim they exist.
-    let item = &body["paths"]["/v1/properties/{id}"];
+    // PUT/PATCH/DELETE on resource items ARE implemented now (see the resource
+    // router + homes_registry coverage). The description must not still claim
+    // otherwise, and the item path must document the verbs `properties` serves
+    // (agent has update + delete permissions).
     assert!(
-        item["patch"].is_null(),
-        "PATCH /v1/{{resource}}/{{id}} isn't implemented; spec must not include it"
+        !description.to_ascii_lowercase().contains("patch/delete"),
+        "info.description still claims PATCH/DELETE are unimplemented; got: {description}"
+    );
+    let item = &body["paths"]["/v1/properties/{id}"];
+    assert!(item["get"].is_object(), "GET on item path is documented");
+    assert!(
+        item["put"].is_object(),
+        "PUT /v1/properties/{{id}} is implemented; spec must document it"
     );
     assert!(
-        item["delete"].is_null(),
-        "DELETE /v1/{{resource}}/{{id}} isn't implemented; spec must not include it"
+        item["patch"].is_object(),
+        "PATCH /v1/properties/{{id}} is implemented; spec must document it"
+    );
+    assert!(
+        item["delete"].is_object(),
+        "DELETE /v1/properties/{{id}} is implemented; spec must document it"
     );
 }
 

@@ -56,27 +56,22 @@ fn info() -> Value {
 const fn info_description() -> &'static str {
     // Spec consumers shouldn't assume the Deno-era webhooks, ask, or
     // SSE streaming features are wired up here — call out what's missing
-    // alongside the standard intro blurb. PATCH/DELETE on items are
-    // omitted entirely from `paths`, but mention them here too so users
-    // looking for them know it isn't a bug in the spec generator.
+    // alongside the standard intro blurb. (Item-level PUT/PATCH/DELETE ARE
+    // implemented now and appear in `paths`, so they're no longer listed here.)
     "Auto-generated OpenAPI description of the Snaapi instance. Paths under \
      `/v1/{resource}` are derived from the live registry tables; pass \
      `?registry=true` to also include the `/v1/metadata/*` registry-management \
      routes (admin-only).\n\n\
      **Not implemented in this build:** webhook delivery, the `/ask` endpoint, \
-     SSE streaming, and PATCH/DELETE for individual records. These features \
-     exist in the Deno reference implementation but are not yet ported."
+     and SSE streaming. These features exist in the Deno reference \
+     implementation but are not yet ported."
 }
 
 // ---------------------------------------------------------------------------
 // Grouping
 // ---------------------------------------------------------------------------
 
-type ResourceEntry<'a> = (
-    &'a ResourceRow,
-    Vec<&'a FieldRow>,
-    Vec<&'a PermissionRow>,
-);
+type ResourceEntry<'a> = (&'a ResourceRow, Vec<&'a FieldRow>, Vec<&'a PermissionRow>);
 
 fn group_by_resource<'a>(
     resources: &'a [ResourceRow],
@@ -136,9 +131,22 @@ fn add_resource_paths(
     }
     paths.insert(format!("/v1/{name}"), Value::Object(collection_ops));
 
-    // Item path: GET only (no PATCH/DELETE handlers exist yet).
+    // Item path: GET is always present. PUT/PATCH (replace/update) appear when a
+    // role can `update`, and DELETE when a role can `delete` — and only for
+    // writable resources. This mirrors the collection POST gating: advertise an
+    // operation when at least one role can perform it, not merely because the
+    // route is wired.
+    let has_update = permissions.iter().any(|p| p.action == "update");
+    let has_delete = permissions.iter().any(|p| p.action == "delete");
     let mut item_ops = Map::new();
     item_ops.insert("get".to_owned(), show_operation(name, &tag, fields));
+    if writable && has_update {
+        item_ops.insert("put".to_owned(), replace_operation(name, &tag, fields));
+        item_ops.insert("patch".to_owned(), update_operation(name, &tag, fields));
+    }
+    if writable && has_delete {
+        item_ops.insert("delete".to_owned(), delete_operation(name, &tag));
+    }
     paths.insert(format!("/v1/{name}/{{id}}"), Value::Object(item_ops));
 
     // Bulk-import path: only when at least one role has the `import`
@@ -233,6 +241,96 @@ fn create_operation(
             "403": error_ref("Caller is not permitted to create this resource"),
             "409": error_ref("`data.type` does not match the URL resource"),
             "422": error_ref("Validation failed"),
+        }
+    })
+}
+
+fn replace_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "summary": format!("Replace a {resource_name}"),
+        "description": format!(
+            "Full replacement of a single {resource_name} (PUT semantics): the \
+             request must carry the complete attribute set, and any required \
+             attribute that is omitted fails validation."
+        ),
+        "tags": [tag],
+        "parameters": [id_path_parameter()],
+        "requestBody": {
+            "required": true,
+            "content": {
+                schemas::JSONAPI_MEDIA_TYPE: {
+                    "schema": create_request_schema(resource_name, fields)
+                }
+            }
+        },
+        "responses": {
+            "200": {
+                "description": format!("The updated {resource_name}"),
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": single_response_schema(resource_name, fields)
+                    }
+                }
+            },
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to update this resource"),
+            "404": error_ref("No record with this id"),
+            "409": error_ref("`data.type` does not match the URL resource"),
+            "422": error_ref("Validation failed"),
+        }
+    })
+}
+
+fn update_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "summary": format!("Update a {resource_name}"),
+        "description": format!(
+            "Partial update of a single {resource_name} (PATCH semantics): only \
+             the attributes present in the request body are changed; omitted \
+             attributes are left untouched. Unknown attribute keys are rejected \
+             as `unknown_field`."
+        ),
+        "tags": [tag],
+        "parameters": [id_path_parameter()],
+        "requestBody": {
+            "required": true,
+            "content": {
+                schemas::JSONAPI_MEDIA_TYPE: {
+                    "schema": patch_request_schema(resource_name, fields)
+                }
+            }
+        },
+        "responses": {
+            "200": {
+                "description": format!("The updated {resource_name}"),
+                "content": {
+                    schemas::JSONAPI_MEDIA_TYPE: {
+                        "schema": single_response_schema(resource_name, fields)
+                    }
+                }
+            },
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to update this resource"),
+            "404": error_ref("No record with this id"),
+            "409": error_ref("`data.type` does not match the URL resource"),
+            "422": error_ref("Validation failed"),
+        }
+    })
+}
+
+fn delete_operation(resource_name: &str, tag: &str) -> Value {
+    json!({
+        "summary": format!("Delete a {resource_name}"),
+        "description": format!(
+            "Soft-delete a single {resource_name}; subsequent reads return 404."
+        ),
+        "tags": [tag],
+        "parameters": [id_path_parameter()],
+        "responses": {
+            "204": { "description": format!("The {resource_name} was deleted") },
+            "401": error_ref("Authentication required"),
+            "403": error_ref("Caller is not permitted to delete this resource"),
+            "404": error_ref("No record with this id"),
         }
     })
 }
@@ -396,7 +494,18 @@ fn id_path_parameter() -> Value {
 /// Available filter operators for a field. Mirrors `parse_op` in
 /// `list_query.rs`; keep the two in sync.
 fn operators_for(field: &FieldRow) -> Vec<&'static str> {
-    let mut ops = vec!["eq", "neq", "gt", "gte", "lt", "lte", "in", "nin", "is_null", "is_not_null"];
+    let mut ops = vec![
+        "eq",
+        "neq",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "in",
+        "nin",
+        "is_null",
+        "is_not_null",
+    ];
     if field.searchable && matches!(field.field_type.as_str(), "string" | "text") {
         ops.push("like");
         ops.push("ilike");
@@ -509,6 +618,23 @@ fn create_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     })
 }
 
+fn patch_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                    "type": { "type": "string", "const": resource_name },
+                    "attributes": attributes_schema(fields, AttributeContext::PartialRequest)
+                }
+            }
+        }
+    })
+}
+
 fn resource_object_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     json!({
         "type": "object",
@@ -524,10 +650,13 @@ fn resource_object_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
 
 /// Whether we're building the schema for a request body (only the field-
 /// defined attributes) or a response (those plus the server-managed
-/// `created_at` / `updated_at` timestamps).
+/// `created_at` / `updated_at` timestamps). `PartialRequest` is the PATCH
+/// variant: same attributes as `Request` but nothing is marked `required`,
+/// since a partial update may omit any field.
 #[derive(Clone, Copy)]
 enum AttributeContext {
     Request,
+    PartialRequest,
     Response,
     Filter,
 }
@@ -537,10 +666,7 @@ fn attributes_schema(fields: &[&FieldRow], context: AttributeContext) -> Value {
     let mut required: Vec<Value> = Vec::new();
     for field in fields {
         properties.insert(field.name.clone(), attribute_schema(field, context));
-        if matches!(context, AttributeContext::Request)
-            && field.required
-            && !has_default(field)
-        {
+        if matches!(context, AttributeContext::Request) && field.required && !has_default(field) {
             required.push(Value::String(field.name.clone()));
         }
     }
@@ -570,7 +696,10 @@ fn attributes_schema(fields: &[&FieldRow], context: AttributeContext) -> Value {
 fn attribute_schema(field: &FieldRow, context: AttributeContext) -> Value {
     let mut schema = base_schema_for_type(field);
     apply_declared_validations(&mut schema, field);
-    if matches!(context, AttributeContext::Request | AttributeContext::Response) {
+    if matches!(
+        context,
+        AttributeContext::Request | AttributeContext::PartialRequest | AttributeContext::Response
+    ) {
         if let Some(default) = field.default_value.as_ref() {
             if !default.is_null() {
                 if let Value::Object(map) = &mut schema {
@@ -685,8 +814,10 @@ fn create_description(resource_name: &str, resource: &ResourceRow) -> String {
          attribute keys are rejected as `unknown_field`."
     );
     if resource.read_only {
-        text.push_str(" *(This resource is marked read-only; this endpoint is \
-            disabled.)*");
+        text.push_str(
+            " *(This resource is marked read-only; this endpoint is \
+            disabled.)*",
+        );
     }
     text
 }
@@ -731,8 +862,10 @@ fn add_registry_paths(paths: &mut Map<String, Value>) {
 fn registry_op(summary: &str, tag: &str, security: &Value) -> Value {
     let mut note = String::new();
     if tag == "webhooks" {
-        note.push_str(" Webhook delivery is not implemented in this build; \
-                       these endpoints manage the registry rows only.");
+        note.push_str(
+            " Webhook delivery is not implemented in this build; \
+                       these endpoints manage the registry rows only.",
+        );
     }
     json!({
         "summary": summary,
@@ -831,7 +964,10 @@ mod tests {
         let spec = build_spec(&[r], &[], &[p], false);
         let path = &spec["paths"]["/v1/things"];
         assert!(path["get"].is_object());
-        assert!(path["post"].is_null(), "read_only resource must not expose POST");
+        assert!(
+            path["post"].is_null(),
+            "read_only resource must not expose POST"
+        );
     }
 
     #[test]
@@ -862,6 +998,72 @@ mod tests {
     }
 
     #[test]
+    fn item_verbs_track_update_and_delete_permissions() {
+        // A writable resource whose roles can update + delete exposes
+        // PUT/PATCH/DELETE on the item path alongside GET.
+        let r = resource("things", true, false);
+        let perms = [
+            permission(r.id, "agent", "update"),
+            permission(r.id, "agent", "delete"),
+        ];
+        let spec = build_spec(&[r], &[], &perms, false);
+        let item = &spec["paths"]["/v1/things/{id}"];
+        assert!(item["get"].is_object(), "GET always present");
+        assert!(
+            item["put"].is_object(),
+            "PUT present with update permission"
+        );
+        assert!(
+            item["patch"].is_object(),
+            "PATCH present with update permission"
+        );
+        assert!(
+            item["delete"].is_object(),
+            "DELETE present with delete permission"
+        );
+    }
+
+    #[test]
+    fn item_verbs_absent_without_write_permissions() {
+        // Read-only resource (and no update/delete perms): item path is GET-only.
+        let r = resource("things", true, true);
+        let p = permission(r.id, "user", "read");
+        let spec = build_spec(&[r], &[], &[p], false);
+        let item = &spec["paths"]["/v1/things/{id}"];
+        assert!(item["get"].is_object(), "GET present");
+        assert!(item["put"].is_null(), "no PUT without update permission");
+        assert!(
+            item["patch"].is_null(),
+            "no PATCH without update permission"
+        );
+        assert!(
+            item["delete"].is_null(),
+            "no DELETE without delete permission"
+        );
+    }
+
+    #[test]
+    fn patch_body_marks_no_attribute_required() {
+        // PATCH is a partial update — even a YAML-required field must not be
+        // listed as required in the PATCH request schema.
+        let r = resource("things", true, false);
+        let mut f = field(r.id, "title", "string");
+        f.required = true;
+        let perms = [permission(r.id, "agent", "update")];
+        let spec = build_spec(&[r], &[f], &perms, false);
+        let attrs = &spec["paths"]["/v1/things/{id}"]["patch"]["requestBody"]["content"]["application/vnd.api+json"]
+            ["schema"]["properties"]["data"]["properties"]["attributes"];
+        assert!(
+            attrs.get("required").is_none(),
+            "PATCH attributes must not declare required fields, got {attrs}"
+        );
+        assert!(
+            attrs["properties"]["title"].is_object(),
+            "the field still appears as an optional property"
+        );
+    }
+
+    #[test]
     fn enum_field_emits_enum_schema() {
         let r = resource("things", true, false);
         let mut f = field(r.id, "color", "enum");
@@ -869,10 +1071,12 @@ mod tests {
         f.enum_values = Some(json!(["red", "blue"]));
         let create = permission(r.id, "agent", "create");
         let spec = build_spec(&[r], &[f], &[create], false);
-        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]
-            ["content"]["application/vnd.api+json"]["schema"]
-            ["properties"]["data"]["properties"]["attributes"];
-        assert_eq!(attrs["properties"]["color"]["type"].as_str(), Some("string"));
+        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
+            ["schema"]["properties"]["data"]["properties"]["attributes"];
+        assert_eq!(
+            attrs["properties"]["color"]["type"].as_str(),
+            Some("string")
+        );
         let enums = attrs["properties"]["color"]["enum"].as_array().unwrap();
         assert_eq!(enums.len(), 2);
         let req = attrs["required"].as_array().unwrap();
@@ -886,9 +1090,11 @@ mod tests {
         f.validations = Some(json!([{ "rule": "integer" }]));
         let create = permission(r.id, "agent", "create");
         let spec = build_spec(&[r], &[f], &[create], false);
-        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]
-            ["content"]["application/vnd.api+json"]["schema"]
-            ["properties"]["data"]["properties"]["attributes"];
-        assert_eq!(attrs["properties"]["count"]["type"].as_str(), Some("integer"));
+        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
+            ["schema"]["properties"]["data"]["properties"]["attributes"];
+        assert_eq!(
+            attrs["properties"]["count"]["type"].as_str(),
+            Some("integer")
+        );
     }
 }

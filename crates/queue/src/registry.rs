@@ -11,9 +11,8 @@ use crate::job::{Job, JobContext};
 /// handler invocation, the `complete`/`fail` finalization, and (for batched
 /// jobs) the matching batch-counter update so the worker loop only has to
 /// look up the runner by `job_type` and spawn it.
-pub(crate) type Runner = Arc<
-    dyn Fn(ClaimedJob, JobContext, Jobs, Batches) -> BoxFuture<'static, ()> + Send + Sync,
->;
+pub(crate) type Runner =
+    Arc<dyn Fn(ClaimedJob, JobContext, Jobs, Batches) -> BoxFuture<'static, ()> + Send + Sync>;
 
 #[derive(Default, Clone)]
 pub(crate) struct Registry {

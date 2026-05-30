@@ -125,7 +125,6 @@ async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
         .expect("create import permission");
 }
 
-
 async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duration) {
     let batches = Batches::new(pool.clone());
     let deadline = Instant::now() + timeout;
@@ -223,8 +222,9 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
     add_import_permission(&app, "properties", "agent").await;
 
     // 25 rows so the handler produces ceil(25/10) = 3 batched jobs.
-    let mut csv =
-        String::from("title,price,bedrooms,bathrooms,property_type,status,address,city,state,zip_code\n");
+    let mut csv = String::from(
+        "title,price,bedrooms,bathrooms,property_type,status,address,city,state,zip_code\n",
+    );
     for i in 0..25_u32 {
         let _ = writeln!(
             csv,
@@ -265,11 +265,12 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
     assert_eq!(row_count, 25);
 
     // Queue has 3 batched jobs.
-    let (job_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_jobs WHERE batch_id = $1")
-        .bind(batch_id)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
+    let (job_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM queue_jobs WHERE batch_id = $1")
+            .bind(batch_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
     assert_eq!(job_count, 3);
 
     // Start a worker, drain the batch, then assert the property rows landed.
@@ -289,10 +290,11 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
 
     wait_for_batch_finish(&app.pool, batch_id, Duration::from_secs(30)).await;
 
-    let (inserted,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_import_rows WHERE status = 'inserted'")
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
+    let (inserted,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM csv_import_rows WHERE status = 'inserted'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
     assert_eq!(inserted, 25, "every staged row should be inserted");
 
     // Resource tables are mounted under `safe_table_name("properties")` =
@@ -301,7 +303,10 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
         .fetch_one(&app.pool)
         .await
         .unwrap();
-    assert_eq!(props, 25, "every imported row should land in the properties table");
+    assert_eq!(
+        props, 25,
+        "every imported row should land in the properties table"
+    );
 
     tx.send(()).unwrap();
     handle.await.unwrap();
@@ -338,9 +343,7 @@ async fn validation_failure_returns_422_with_row_pointers() {
         "missing zip_code pointer surfaced: {pointers:?}"
     );
     assert!(
-        pointers
-            .iter()
-            .any(|p| p == "/data/rows/0/property_type"),
+        pointers.iter().any(|p| p == "/data/rows/0/property_type"),
         "row 0 property_type pointer surfaced: {pointers:?}"
     );
 

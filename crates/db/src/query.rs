@@ -198,7 +198,10 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) {
             qb.push(" LIKE ");
             push_scalar(qb, filter);
         }
-        DbFilterOp::ILike | DbFilterOp::Contains | DbFilterOp::StartsWith | DbFilterOp::EndsWith => {
+        DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => {
             // The parser has already escaped `%`/`_`/`\` and wrapped the
             // value for the three semantic ops, so all four share the same
             // ILIKE arm.
@@ -300,11 +303,7 @@ pub(crate) async fn run_list(
 /// Count rows matching the filters in `opts`, ignoring `limit`/`offset`/`sort`.
 /// Used to populate the `meta.total` field on JSON:API list responses so
 /// callers can compute pagination state without a follow-up request.
-pub(crate) async fn run_count(
-    pool: &sqlx::PgPool,
-    table: &str,
-    opts: &DbListQuery,
-) -> Result<i64> {
+pub(crate) async fn run_count(pool: &sqlx::PgPool, table: &str, opts: &DbListQuery) -> Result<i64> {
     let t = safe_table_name(table);
 
     for filter in &opts.filters {

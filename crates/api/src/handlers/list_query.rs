@@ -377,12 +377,14 @@ fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFi
             "%{}%",
             escape_like_pattern(raw)
         ))),
-        DbFilterOp::StartsWith => {
-            Ok(DbFilterValue::Text(format!("{}%", escape_like_pattern(raw))))
-        }
-        DbFilterOp::EndsWith => {
-            Ok(DbFilterValue::Text(format!("%{}", escape_like_pattern(raw))))
-        }
+        DbFilterOp::StartsWith => Ok(DbFilterValue::Text(format!(
+            "{}%",
+            escape_like_pattern(raw)
+        ))),
+        DbFilterOp::EndsWith => Ok(DbFilterValue::Text(format!(
+            "%{}",
+            escape_like_pattern(raw)
+        ))),
         DbFilterOp::Eq
         | DbFilterOp::Neq
         | DbFilterOp::Gt

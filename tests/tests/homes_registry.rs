@@ -1483,7 +1483,10 @@ async fn put_property_replaces_attributes() {
     let body: Value = response.json().await.expect("put json");
     assert_eq!(body["data"]["attributes"]["title"], json!("Replaced Title"));
     assert_eq!(body["data"]["attributes"]["price"], json!(800_000));
-    assert_eq!(body["data"]["attributes"]["address"], json!("999 Replaced Ave"));
+    assert_eq!(
+        body["data"]["attributes"]["address"],
+        json!("999 Replaced Ave")
+    );
 }
 
 // ---------------------------------------------------------------------------

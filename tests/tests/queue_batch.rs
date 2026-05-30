@@ -103,7 +103,10 @@ impl Job for BatchedJob {
 
     async fn handle(self, _ctx: JobContext) -> Result<(), JobError> {
         if self.fail {
-            Err(JobError::msg(format!("intentional failure for value={}", self.value)))
+            Err(JobError::msg(format!(
+                "intentional failure for value={}",
+                self.value
+            )))
         } else {
             Ok(())
         }
@@ -156,7 +159,10 @@ async fn dispatch_batch_finalizes_counters() {
     wait_for_batch_finish(&batches, dispatched.batch_id, Duration::from_secs(15)).await;
 
     let final_row = batches.find(dispatched.batch_id).await.unwrap().unwrap();
-    assert_eq!(final_row.pending_jobs, 0, "every job should have terminated");
+    assert_eq!(
+        final_row.pending_jobs, 0,
+        "every job should have terminated"
+    );
     assert_eq!(final_row.failed_jobs, expected_failures);
     let failed_ids = final_row.failed_job_ids.as_array().expect("failed_job_ids");
     assert_eq!(
@@ -233,13 +239,12 @@ async fn cancelled_batch_skips_remaining_jobs() {
     // immediately without running the handler).
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        let (pending,): (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM queue_jobs WHERE batch_id = $1",
-        )
-        .bind(dispatched.batch_id)
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+        let (pending,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM queue_jobs WHERE batch_id = $1")
+                .bind(dispatched.batch_id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
         if pending == 0 {
             break;
         }
