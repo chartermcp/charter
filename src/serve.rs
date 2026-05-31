@@ -31,14 +31,34 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
 
     let db_host = database_host_from_env();
 
+    // Apply migrations on every start. Schema readiness is a startup concern;
+    // it is distinct from "setup", which is whether the first user has been
+    // created. Once migrations are applied, seed the `/v1/metadata` gate from
+    // the setup table so those routes stay closed (503) until setup completes.
     let setup = match db::ensure_schema(&pool).await {
         Ok(()) => {
-            println!("schema initialized on {db_host}");
-            SetupState::new(true)
+            println!("migrations applied on {db_host}");
+            match setup::Setup::new(pool.clone()).is_installed().await {
+                Ok(result) if result.is_installed => {
+                    println!("setup complete; /v1/metadata is open");
+                    SetupState::new(true)
+                }
+                Ok(_) => {
+                    println!(
+                        "setup incomplete; /v1/metadata returns 503 \
+                         until the first user is created"
+                    );
+                    SetupState::new(false)
+                }
+                Err(err) => {
+                    eprintln!("warning: setup probe failed on {db_host}: {err}");
+                    SetupState::new(false)
+                }
+            }
         }
         Err(err) => {
             eprintln!(
-                "warning: schema setup failed on {db_host}: {err}\n\
+                "warning: applying migrations failed on {db_host}: {err}\n\
                  requests under /v1/metadata will return 503 until the schema is initialized"
             );
             SetupState::new(false)

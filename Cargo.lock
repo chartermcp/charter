@@ -1921,6 +1921,7 @@ dependencies = [
  "indexmap 2.14.0",
  "serde",
  "serde_json",
+ "setup",
  "thiserror",
  "tracing",
  "uuid",
@@ -3099,6 +3100,7 @@ dependencies = [
  "metadata",
  "otel",
  "queue",
+ "setup",
  "tokio",
 ]
 

@@ -33,9 +33,20 @@ struct Cli {
     #[arg(long, value_name = "PATH", global = true)]
     env_file: Option<PathBuf>,
 
-    /// The endpoint to use for the HTTP server (e.g. --endpoint=http://localhost:3000)
-    #[arg(long, value_name = "URL", global = true)]
-    endpoint: Option<String>,
+    /// API endpoint that client subcommands talk to (e.g. listing webhooks,
+    /// roles). Falls back to $SNAAPI_ENDPOINT, then to http://localhost:3000.
+    #[arg(
+        long,
+        value_name = "URL",
+        env = "SNAAPI_ENDPOINT",
+        default_value = "http://localhost:3000",
+        global = true
+    )]
+    endpoint: String,
+
+    /// Api Key to use for authentication
+    #[arg(long, value_name = "KEY", env = "SNAAPI_API_KEY")]
+    api_key: Option<String>,
 
     #[command(subcommand)]
     command: Command,

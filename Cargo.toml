@@ -109,7 +109,7 @@ api = { path = "crates/api" }
 auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 csv_import = { path = "crates/csv_import" }
 tokio = { version = "1.52.3", features = [
     "macros",
@@ -121,3 +121,4 @@ config = { path = "crates/config" }
 metadata = { path = "crates/metadata" }
 otel = { path = "crates/otel" }
 queue = { path = "crates/queue" }
+setup = { path = "crates/setup" }

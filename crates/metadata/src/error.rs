@@ -22,7 +22,7 @@ pub enum ApiError {
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("the database schema is not initialized")]
+    #[error("the api has not been initialized")]
     SetupRequired,
 
     #[error("authentication required")]

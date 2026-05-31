@@ -33,8 +33,8 @@ mod resources;
 mod setup;
 mod webhooks;
 
+pub use crate::setup::SetupState;
 pub use error::ApiError;
-pub use setup::SetupState;
 
 #[derive(Clone)]
 pub struct AppState {
