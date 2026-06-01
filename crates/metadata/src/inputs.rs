@@ -9,17 +9,15 @@
 //!   - Unknown JSON keys are dropped by the [`Valid`](validation::Valid)
 //!     extractor before we ever see the struct.
 
-use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
-use validation::rules::{http_url, identifier, max_length, one_of, required_str};
+use validation::rules::{identifier, max_length, one_of, required_str};
 use validation::{Validate, ValidationErrors, Validator};
 
 const NAME_MAX: usize = 63; // matches Postgres identifier limit
 const SHORT_TEXT_MAX: usize = 255;
 const LONG_TEXT_MAX: usize = 4096;
-const URL_MAX: usize = 2048;
 
 const FIELD_TYPES: &[&str] = &[
     "string",
@@ -259,117 +257,5 @@ impl Validate for UpdatePermission {
             }
         }
         v.finish()
-    }
-}
-
-// -- Webhooks ------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct CreateWebhook {
-    pub name: String,
-    pub url: String,
-    pub event_pattern: String,
-    pub enabled: Option<bool>,
-    pub headers: Option<IndexMap<String, String>>,
-    pub retry_config: Option<RetryConfigInput>,
-    pub field_ids: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct RetryConfigInput {
-    pub max_attempts: u32,
-    pub backoff_multiplier: f64,
-    pub initial_delay_ms: u64,
-    pub max_delay_ms: u64,
-}
-
-impl Validate for CreateWebhook {
-    fn validate(&self) -> Result<(), ValidationErrors> {
-        let mut v = Validator::new();
-        v.check("name", &self.name.as_str(), |s| required_str(s))
-            .check("name", &self.name.as_str(), |s| max_length(s, NAME_MAX))
-            .check("url", &self.url.as_str(), |s| required_str(s))
-            .check("url", &self.url.as_str(), |s| max_length(s, URL_MAX))
-            .check("url", &self.url.as_str(), |s| http_url(s))
-            .check("event_pattern", &self.event_pattern.as_str(), |s| {
-                required_str(s)
-            })
-            .check("event_pattern", &self.event_pattern.as_str(), |s| {
-                max_length(s, SHORT_TEXT_MAX)
-            });
-        if let Some(rc) = &self.retry_config {
-            validate_retry_config(&mut v, rc);
-        }
-        v.finish()
-    }
-}
-
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
-#[derive(Debug, Deserialize)]
-pub(crate) struct UpdateWebhook {
-    pub url: Option<String>,
-    pub event_pattern: Option<String>,
-    pub enabled: Option<bool>,
-    pub headers: Option<Option<IndexMap<String, String>>>,
-    pub retry_config: Option<Option<RetryConfigInput>>,
-    pub field_ids: Option<Option<Vec<String>>>,
-}
-
-impl Validate for UpdateWebhook {
-    fn validate(&self) -> Result<(), ValidationErrors> {
-        let mut v = Validator::new();
-        if let Some(u) = &self.url {
-            v.check("url", &u.as_str(), |s| required_str(s))
-                .check("url", &u.as_str(), |s| max_length(s, URL_MAX))
-                .check("url", &u.as_str(), |s| http_url(s));
-        }
-        if let Some(p) = &self.event_pattern {
-            v.check("event_pattern", &p.as_str(), |s| required_str(s))
-                .check("event_pattern", &p.as_str(), |s| {
-                    max_length(s, SHORT_TEXT_MAX)
-                });
-        }
-        if let Some(Some(rc)) = &self.retry_config {
-            validate_retry_config(&mut v, rc);
-        }
-        v.finish()
-    }
-}
-
-fn validate_retry_config(v: &mut Validator, rc: &RetryConfigInput) {
-    if rc.max_attempts == 0 {
-        v.push(
-            "retry_config.max_attempts",
-            "out_of_range",
-            "must be at least 1",
-        );
-    }
-    if rc.max_attempts > 50 {
-        v.push(
-            "retry_config.max_attempts",
-            "out_of_range",
-            "must be at most 50",
-        );
-    }
-    if !(rc.backoff_multiplier >= 1.0 && rc.backoff_multiplier <= 10.0) {
-        v.push(
-            "retry_config.backoff_multiplier",
-            "out_of_range",
-            "must be between 1.0 and 10.0",
-        );
-    }
-    if rc.initial_delay_ms == 0 {
-        v.push(
-            "retry_config.initial_delay_ms",
-            "out_of_range",
-            "must be at least 1",
-        );
-    }
-    if rc.max_delay_ms < rc.initial_delay_ms {
-        v.push(
-            "retry_config.max_delay_ms",
-            "out_of_range",
-            "must be greater than or equal to initial_delay_ms",
-        );
     }
 }

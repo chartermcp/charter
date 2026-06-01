@@ -17,6 +17,7 @@ mod export;
 mod import;
 mod init;
 mod jobs;
+mod resource;
 mod serve;
 mod work;
 
@@ -34,7 +35,7 @@ struct Cli {
     env_file: Option<PathBuf>,
 
     /// API endpoint that client subcommands talk to (e.g. listing webhooks,
-    /// roles). Falls back to $SNAAPI_ENDPOINT, then to http://localhost:3000.
+    /// roles). Falls back to `$SNAAPI_ENDPOINT`, then to <http://localhost:3000>.
     #[arg(
         long,
         value_name = "URL",
@@ -45,7 +46,7 @@ struct Cli {
     endpoint: String,
 
     /// Api Key to use for authentication
-    #[arg(long, value_name = "KEY", env = "SNAAPI_API_KEY")]
+    #[arg(long, value_name = "KEY", env = "SNAAPI_API_KEY", global = true)]
     api_key: Option<String>,
 
     #[command(subcommand)]
@@ -85,6 +86,11 @@ enum Command {
         #[arg(short, long, default_value_t = 4)]
         concurrency: usize,
     },
+    /// Manage resources via the API (uses --endpoint / --api-key)
+    Resource {
+        #[command(subcommand)]
+        command: resource::ResourceCommand,
+    },
 }
 
 #[tokio::main]
@@ -109,6 +115,11 @@ async fn main() -> Result<(), CliError> {
         Command::Work { queue, concurrency } => {
             env::ensure(env_file, &["DATABASE_URL"])?;
             work::run(queue, concurrency).await.map_err(Into::into)
+        }
+        // A pure HTTP client: it talks to a running server via --endpoint /
+        // --api-key and never touches the database, so no DATABASE_URL gate.
+        Command::Resource { command } => {
+            resource::run(command, &cli.endpoint, cli.api_key.as_deref()).await
         }
     }
 }

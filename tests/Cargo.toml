@@ -16,6 +16,7 @@ db = { path = "../crates/db" }
 metadata = { path = "../crates/metadata" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
+webhooks = { path = "../crates/webhooks" }
 
 async-trait = "0.1"
 axum = "0.8.9"

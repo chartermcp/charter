@@ -55,7 +55,7 @@ async fn fresh_db() -> DbHarness {
         .connect(&url)
         .await
         .expect("connect pg");
-    db::ensure_schema(&pool).await.expect("ensure schema");
+    db::ensure_schema(&pool, &[]).await.expect("ensure schema");
     DbHarness {
         pool,
         _container: container,

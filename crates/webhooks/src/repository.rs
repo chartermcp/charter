@@ -1,57 +1,26 @@
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+//! Postgres CRUD for the `webhooks` table.
+//!
+//! Moved verbatim from the `db` crate as part of the webhooks bounded-context
+//! extraction; uses `db`'s `Pool`/`Error`/`Result` so error classification
+//! (unique/FK/etc.) stays consistent with the rest of the app.
+
+use db::{Pool, Result};
+use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
-use crate::Result;
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct WebhookRow {
-    pub id: Uuid,
-    pub name: String,
-    pub url: String,
-    pub event_pattern: String,
-    pub enabled: bool,
-    pub headers: Option<Value>,
-    pub retry_config: Option<Value>,
-    pub field_ids: Option<Value>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct CreateWebhook {
-    pub name: String,
-    pub url: String,
-    pub event_pattern: String,
-    pub enabled: Option<bool>,
-    pub headers: Option<Value>,
-    pub retry_config: Option<Value>,
-    pub field_ids: Option<Value>,
-}
-
-#[allow(clippy::option_option)] // outer Some = "update this column"; inner Option = SQL NULL
-#[derive(Debug, Clone, Default)]
-pub struct UpdateWebhook {
-    pub url: Option<String>,
-    pub event_pattern: Option<String>,
-    pub enabled: Option<bool>,
-    pub headers: Option<Option<Value>>,
-    pub retry_config: Option<Option<Value>>,
-    pub field_ids: Option<Option<Value>>,
-}
+use crate::types::{CreateWebhook, UpdateWebhook, WebhookRow};
 
 const COLUMNS: &str = "id, name, url, event_pattern, enabled, headers, retry_config, \
-     field_ids, created_at, updated_at";
+     field_ids, secret, created_at, updated_at";
 
+/// Query builder over the `webhooks` table. Cheap to construct per request.
 #[derive(Debug, Clone)]
 pub struct Webhooks {
-    pool: PgPool,
+    pool: Pool,
 }
 
 impl Webhooks {
-    pub const fn new(pool: PgPool) -> Self {
+    pub const fn new(pool: Pool) -> Self {
         Self { pool }
     }
 

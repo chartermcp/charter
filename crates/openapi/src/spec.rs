@@ -839,9 +839,10 @@ fn error_ref(description: &str) -> Value {
 
 fn add_registry_paths(paths: &mut Map<String, Value>) {
     // Mirror the routes declared in `crates/metadata/src/lib.rs::router`.
-    // Webhook routes exist in the metadata crate but the actual delivery
-    // pipeline isn't wired up — describe the endpoints anyway so admins
-    // can manage the table, but call the limitation out in the description.
+    // Webhook routes are served by the `webhooks` crate (merged under
+    // `/v1/metadata`); the delivery job exists but nothing dispatches it yet —
+    // describe the endpoints anyway so admins can manage the table, but call
+    // the limitation out in the description.
     let security = json!([{ "BearerAuth": [] }]);
     for key in ["resources", "fields", "permissions", "webhooks"] {
         let collection = json!({

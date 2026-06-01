@@ -1,4 +1,4 @@
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::Result;
 use crate::auth::schema as auth_schema;
@@ -8,31 +8,54 @@ use crate::queue::schema as queue_schema;
 /// they don't already exist. Safe to call repeatedly — the runtime entry
 /// point invoked by `snaapi serve` and `snaapi import`.
 ///
+/// `extra` is DDL owned by domain crates that live *above* `db` in the
+/// dependency graph (e.g. `webhooks::STATEMENTS`) and therefore can't be
+/// referenced from here without a cycle. Each statement must be idempotent
+/// (`CREATE … IF NOT EXISTS`); they run after the core schema. Pass `&[]` when
+/// a caller only needs the core tables (e.g. queue-only tests).
+///
 /// Layout:
-///   - Registry tables (`resources`, `fields`, `permissions`, `webhooks`)
-///     describe the user-defined resources. `resources` is the parent;
-///     `fields` and `permissions` carry `resource_id` foreign keys with
-///     `ON DELETE CASCADE`. `webhooks` is standalone.
+///   - Registry tables (`resources`, `fields`, `permissions`) describe the
+///     user-defined resources. `resources` is the parent; `fields` and
+///     `permissions` carry `resource_id` foreign keys with `ON DELETE CASCADE`.
 ///   - Auth tables (`user`, `session`, `account`, …) match Better Auth's
 ///     defaults column-for-column.
 ///   - The `setup` singleton records the first-run installation state. It
 ///     carries an `installed_by` FK into `users`, so it is created last,
 ///     after the auth schema exists.
-pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
+pub async fn ensure_schema(pool: &PgPool, extra: &[&str]) -> Result<()> {
     ensure_registry(pool).await?;
     auth_schema::ensure_schema(pool).await?;
     queue_schema::ensure_schema(pool).await?;
     ensure_setup(pool).await?;
+    apply_statements(pool, extra).await?;
     Ok(())
 }
 
 /// Drop every snaapi-managed table (registry + auth + queue + setup). Used by
 /// tests and `snaapi config reset`. Cascades remove FK-dependent rows.
-pub async fn drop_schema(pool: &PgPool) -> Result<()> {
+///
+/// `extra` is the matching teardown DDL for domain crates (e.g.
+/// `webhooks::DROP_STATEMENTS`); it runs first, before the core tables, in case
+/// a module table references one of them.
+pub async fn drop_schema(pool: &PgPool, extra: &[&str]) -> Result<()> {
+    apply_statements(pool, extra).await?;
     drop_setup(pool).await?;
     queue_schema::drop_schema(pool).await?;
     auth_schema::drop_schema(pool).await?;
     drop_registry(pool).await?;
+    Ok(())
+}
+
+/// Execute caller-supplied DDL statements in order, one per call. The SQL is
+/// owned (`AssertSqlSafe`) because a `&Pool` executor future is `'static`, so a
+/// borrowed `&str` of non-`'static` lifetime can't be passed through.
+async fn apply_statements(pool: &PgPool, statements: &[&str]) -> Result<()> {
+    for &sql in statements {
+        sqlx::query(AssertSqlSafe(sql.to_owned()))
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -97,30 +120,11 @@ async fn ensure_registry(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS webhooks (
-            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            name           text NOT NULL UNIQUE,
-            url            text NOT NULL,
-            event_pattern  text NOT NULL,
-            enabled        boolean NOT NULL DEFAULT true,
-            headers        jsonb,
-            retry_config   jsonb,
-            field_ids      jsonb,
-            secret         text,
-            created_at     timestamptz NOT NULL DEFAULT now(),
-            updated_at     timestamptz NOT NULL DEFAULT now()
-        )",
-    )
-    .execute(&mut *tx)
-    .await?;
-
     for sql in [
         "CREATE INDEX IF NOT EXISTS idx_fields_resource_id ON fields (resource_id)",
         "CREATE INDEX IF NOT EXISTS idx_permissions_resource_id ON permissions (resource_id)",
         "CREATE INDEX IF NOT EXISTS idx_permissions_role ON permissions (role)",
         "CREATE INDEX IF NOT EXISTS idx_permissions_lookup ON permissions (resource_id, role, action)",
-        "CREATE INDEX IF NOT EXISTS idx_webhooks_enabled ON webhooks (enabled)",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -133,7 +137,6 @@ async fn drop_registry(pool: &PgPool) -> Result<()> {
     for sql in [
         "DROP TABLE IF EXISTS permissions CASCADE",
         "DROP TABLE IF EXISTS fields CASCADE",
-        "DROP TABLE IF EXISTS webhooks CASCADE",
         "DROP TABLE IF EXISTS resources CASCADE",
     ] {
         sqlx::query(sql).execute(pool).await?;

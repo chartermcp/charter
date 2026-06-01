@@ -1918,7 +1918,6 @@ dependencies = [
  "chrono",
  "config",
  "db",
- "indexmap 2.14.0",
  "serde",
  "serde_json",
  "setup",
@@ -1926,6 +1925,7 @@ dependencies = [
  "tracing",
  "uuid",
  "validation",
+ "webhooks",
 ]
 
 [[package]]
@@ -3100,8 +3100,12 @@ dependencies = [
  "metadata",
  "otel",
  "queue",
+ "reqwest",
+ "serde_json",
  "setup",
  "tokio",
+ "uuid",
+ "webhooks",
 ]
 
 [[package]]
@@ -3128,6 +3132,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "webhooks",
  "wiremock",
 ]
 
@@ -4141,6 +4146,28 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webhooks"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "db",
+ "hmac 0.12.1",
+ "indexmap 2.14.0",
+ "queue",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "thiserror",
+ "tracing",
+ "uuid",
+ "validation",
 ]
 
 [[package]]

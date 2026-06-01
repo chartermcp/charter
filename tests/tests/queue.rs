@@ -51,7 +51,7 @@ async fn fresh_db() -> DbHarness {
         .connect(&url)
         .await
         .expect("connect pg");
-    db::ensure_schema(&pool).await.expect("ensure schema");
+    db::ensure_schema(&pool, &[]).await.expect("ensure schema");
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS job_runs (
             id    bigserial PRIMARY KEY,

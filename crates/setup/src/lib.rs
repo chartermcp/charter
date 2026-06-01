@@ -110,7 +110,7 @@ mod tests {
             .connect(&url)
             .await
             .expect("connect");
-        db::ensure_schema(&pool).await.expect("schema");
+        db::ensure_schema(&pool, &[]).await.expect("schema");
         (pool, container)
     }
 

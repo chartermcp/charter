@@ -9,5 +9,7 @@
 use queue::Worker;
 
 pub(crate) fn register(worker: Worker) -> Worker {
-    worker.register::<csv_import::ImportBatchJob>()
+    worker
+        .register::<csv_import::ImportBatchJob>()
+        .register::<webhooks::WebhookDeliveryJob>()
 }

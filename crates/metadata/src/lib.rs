@@ -31,7 +31,6 @@ mod middleware;
 mod permissions;
 mod resources;
 mod setup;
-mod webhooks;
 
 pub use crate::setup::SetupState;
 pub use error::ApiError;
@@ -48,6 +47,14 @@ pub struct AppState {
 impl FromRef<AppState> for AuthState {
     fn from_ref(state: &AppState) -> Self {
         state.auth.clone()
+    }
+}
+
+// Lets the `webhooks` crate's handlers extract `State<Pool>` from our
+// `AppState` when its router is merged in below.
+impl FromRef<AppState> for Pool {
+    fn from_ref(state: &AppState) -> Self {
+        state.pool.clone()
     }
 }
 
@@ -94,13 +101,7 @@ pub fn router(pool: Pool, setup: SetupState, auth: AuthState) -> Router {
                 .patch(permissions::update)
                 .delete(permissions::delete),
         )
-        .route("/webhooks", get(webhooks::list).post(webhooks::create))
-        .route(
-            "/webhooks/{id}",
-            get(webhooks::get)
-                .patch(webhooks::update)
-                .delete(webhooks::delete),
-        )
+        .merge(webhooks::routes::<AppState>())
         .layer(from_fn_with_state(state.clone(), middleware::require_setup))
         .layer(from_fn_with_state(state.clone(), middleware::require_admin))
         .with_state(state)

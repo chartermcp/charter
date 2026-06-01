@@ -29,7 +29,6 @@ pub mod queue;
 mod record;
 mod resources;
 mod schema;
-mod webhooks;
 
 pub use client::Client;
 pub use fields::{
@@ -52,7 +51,6 @@ pub use resources::{
 };
 pub use schema::{drop_schema, ensure_schema};
 pub use sqlx::PgPool as Pool;
-pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
