@@ -3125,6 +3125,7 @@ dependencies = [
  "csv_import",
  "db",
  "fields",
+ "kernel",
  "metadata",
  "otel",
  "queue",

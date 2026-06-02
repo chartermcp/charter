@@ -1,6 +1,7 @@
 use std::io;
 
 use crate::jobs;
+use kernel::connect_from_env;
 
 pub(crate) async fn run(queues: Vec<String>, concurrency: usize) -> io::Result<()> {
     let otel = otel::Otel::builder()
@@ -14,7 +15,7 @@ pub(crate) async fn run(queues: Vec<String>, concurrency: usize) -> io::Result<(
         .build()
         .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
 
-    let pool = db::connect_from_env()
+    let pool = connect_from_env()
         .await
         .map_err(|e| io::Error::other(format!("connect to database: {e}")))?;
 

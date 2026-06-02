@@ -2,6 +2,7 @@ use std::io;
 use std::process::Command;
 
 use axum::Router;
+use kernel::connect_from_env;
 use metadata::SetupState;
 
 use crate::jobs;
@@ -25,7 +26,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
         .build()
         .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
 
-    let pool = db::connect_from_env()
+    let pool = connect_from_env()
         .await
         .map_err(|e| io::Error::other(format!("connect to database: {e}")))?;
 
