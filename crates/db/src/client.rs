@@ -25,6 +25,8 @@ impl Client {
         &self.pool
     }
 
+    /// Creates a new record in the table, returning the inserted row. Validation
+    /// should be performed outside of this call.
     pub async fn insert(&self, table: &str, data: &Value) -> Result<Record> {
         let t = safe_table_name(table);
         let sql = format!(
@@ -38,6 +40,8 @@ impl Client {
         Ok(row)
     }
 
+    /// Retrieves a record by its ID, only if it exists and is not deleted. There
+    /// is not a way to currently retrieve a deleted record.
     pub async fn get(&self, table: &str, id: Uuid) -> Result<Option<Record>> {
         let t = safe_table_name(table);
         let sql = format!(
@@ -51,6 +55,7 @@ impl Client {
         Ok(row)
     }
 
+    /// Lists all records in the table, excluding deleted ones, with pagination.
     pub async fn list(&self, table: &str, limit: i64, offset: i64) -> Result<Vec<Record>> {
         let t = safe_table_name(table);
         let sql = format!(

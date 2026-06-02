@@ -50,6 +50,7 @@ impl Manager {
         Ok(safe)
     }
 
+    /// Drops the table, only if it exists.
     pub async fn drop_table(&self, name: &str) -> Result<()> {
         let safe = safe_table_name(name);
         let sql = format!(r#"DROP TABLE IF EXISTS "{safe}""#);
@@ -57,6 +58,7 @@ impl Manager {
         Ok(())
     }
 
+    /// Checks if the table exists already.
     pub async fn table_exists(&self, name: &str) -> Result<bool> {
         let safe = safe_table_name(name);
         let (exists,): (bool,) = sqlx::query_as(
@@ -72,7 +74,7 @@ impl Manager {
         Ok(exists)
     }
 
-    /// True iff the table exists and every column in `STANDARD_COLUMNS` is
+    /// True if the table exists and every column in `STANDARD_COLUMNS` is
     /// present with the expected data type.
     pub async fn table_is_current(&self, name: &str) -> Result<bool> {
         let safe = safe_table_name(name);
