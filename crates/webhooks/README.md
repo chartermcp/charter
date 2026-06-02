@@ -10,7 +10,7 @@ Postgres schema, the admin CRUD HTTP API, and the queue delivery job.
   as plain `&str` consts. The crate never opens a connection; the composition
   root applies them:
   ```rust
-  db::ensure_schema(&pool, webhooks::STATEMENTS).await?;
+  db::ensure_schema(&pool, &[webhooks::STATEMENTS]).await?;
   ```
 - **Repository** (`repository.rs`) — `Webhooks::new(pool)` with `list`/`get`/
   `create`/`update`/`delete`.

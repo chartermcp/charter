@@ -1,0 +1,155 @@
+//! Admin CRUD handlers for `/fields`.
+//!
+//! Each handler extracts a [`kernel::Pool`] (via `State`, so the crate composes
+//! into any app state that can yield one), runs the repository, and returns a
+//! JSON:API document built with the shared [`validation`] helpers. Inputs are
+//! parsed + validated by the [`Valid`](validation::Valid) extractor.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use kernel::Pool;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+use validation::{Document, Valid};
+
+use crate::error::Error;
+use crate::inputs::{CreateFieldInput, UpdateFieldInput};
+use crate::repository::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField};
+
+/// Build the JSON:API resource object for a field row, including the `resource`
+/// relationship (which `validation::resource()` does not emit).
+fn to_resource(f: &FieldRow) -> Value {
+    json!({
+        "type": crate::TYPE_NAME,
+        "id": f.id.to_string(),
+        "attributes": {
+            "name": f.name,
+            "type": f.field_type,
+            "required": f.required,
+            "sortable": f.sortable,
+            "searchable": f.searchable,
+            "unique": f.is_unique,
+            "display_name": f.display_name,
+            "description": f.description,
+            "content_type": f.content_type,
+            "default_value": f.default_value,
+            "enum_values": f.enum_values,
+            "validations": f.validations,
+            "generated_from": f.generated_from,
+            "relations": f.relations,
+            "created_at": f.created_at,
+            "updated_at": f.updated_at,
+        },
+        "relationships": {
+            "resource": {
+                "data": { "type": crate::RESOURCE_TYPE, "id": f.resource_id.to_string() }
+            }
+        }
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ListQuery {
+    resource_id: Option<Uuid>,
+}
+
+pub(crate) async fn index(
+    State(pool): State<Pool>,
+    Query(q): Query<ListQuery>,
+) -> Result<impl IntoResponse, Error> {
+    let rows = Fields::new(pool)
+        .list(FieldsFilter {
+            resource_id: q.resource_id,
+        })
+        .await?;
+    let data: Vec<Value> = rows.iter().map(to_resource).collect();
+    Ok(Document::new(data))
+}
+
+pub(crate) async fn show(
+    State(pool): State<Pool>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, Error> {
+    let row = Fields::new(pool).get(id).await?.ok_or(Error::NotFound)?;
+    Ok(Document::new(to_resource(&row)))
+}
+
+pub(crate) async fn store(
+    State(pool): State<Pool>,
+    Valid(body): Valid<CreateFieldInput>,
+) -> Result<impl IntoResponse, Error> {
+    let enum_values = match body.enum_values.as_ref() {
+        Some(v) => Some(serde_json::to_value(v)?),
+        None => None,
+    };
+    let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
+
+    let row = Fields::new(pool)
+        .create(CreateField {
+            resource_id: body.resource_id,
+            name: body.name,
+            field_type: body.field_type,
+            required: body.required,
+            sortable: body.sortable,
+            searchable: body.searchable,
+            is_unique: body.unique,
+            display_name: body.display_name,
+            description: body.description,
+            content_type: body.content_type,
+            default_value: body.default_value,
+            enum_values,
+            validations,
+            generated_from: body.generated_from,
+            relations: body.relations,
+        })
+        .await?;
+    Ok(Document::new(to_resource(&row)).into_response_with(StatusCode::CREATED))
+}
+
+pub(crate) async fn update(
+    State(pool): State<Pool>,
+    Path(id): Path<Uuid>,
+    Valid(body): Valid<UpdateFieldInput>,
+) -> Result<impl IntoResponse, Error> {
+    let enum_values = match body.enum_values.as_ref() {
+        Some(v) => Some(serde_json::to_value(v)?),
+        None => None,
+    };
+    let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
+
+    let row = Fields::new(pool)
+        .update(
+            id,
+            UpdateField {
+                field_type: body.field_type,
+                required: body.required,
+                sortable: body.sortable,
+                searchable: body.searchable,
+                is_unique: body.unique,
+                display_name: body.display_name,
+                description: body.description,
+                content_type: body.content_type,
+                default_value: body.default_value,
+                enum_values,
+                validations,
+                generated_from: body.generated_from,
+                relations: body.relations,
+            },
+        )
+        .await?
+        .ok_or(Error::NotFound)?;
+    Ok(Document::new(to_resource(&row)))
+}
+
+pub(crate) async fn destroy(
+    State(pool): State<Pool>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Error> {
+    if Fields::new(pool).delete(id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Error::NotFound)
+    }
+}

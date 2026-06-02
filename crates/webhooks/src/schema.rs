@@ -4,7 +4,7 @@
 //! these statements alongside the core schema, e.g.:
 //!
 //! ```ignore
-//! db::ensure_schema(&pool, webhooks::STATEMENTS).await?;
+//! db::ensure_schema(&pool, &[webhooks::STATEMENTS]).await?;
 //! ```
 //!
 //! `db` cannot own this DDL: `webhooks → queue → db`, so a `db → webhooks`
@@ -30,9 +30,9 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS webhooks (
 pub const INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_webhooks_enabled ON webhooks (enabled)";
 
 /// Every statement needed to create the table and its indexes, in order.
-/// Pass to `db::ensure_schema(pool, webhooks::STATEMENTS)`.
+/// Pass to `db::ensure_schema(pool, &[webhooks::STATEMENTS])`.
 pub const STATEMENTS: &[&str] = &[SCHEMA, INDEX];
 
 /// Teardown statements (tests / `snaapi config reset`). Pass to
-/// `db::drop_schema(pool, webhooks::DROP_STATEMENTS)`.
+/// `db::drop_schema(pool, &[webhooks::DROP_STATEMENTS])`.
 pub const DROP_STATEMENTS: &[&str] = &["DROP TABLE IF EXISTS webhooks CASCADE"];

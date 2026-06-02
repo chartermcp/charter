@@ -7,6 +7,8 @@ members = [
     "crates/csv_import",
     "crates/db",
     "crates/excel",
+    "crates/fields",
+    "crates/kernel",
     "crates/metadata",
     "crates/openapi",
     "crates/otel",
@@ -25,6 +27,8 @@ default-members = [
     "crates/csv_import",
     "crates/db",
     "crates/excel",
+    "crates/fields",
+    "crates/kernel",
     "crates/metadata",
     "crates/openapi",
     "crates/otel",
@@ -119,6 +123,7 @@ tokio = { version = "1.52.3", features = [
     "signal",
 ] }
 db = { path = "crates/db" }
+fields = { path = "crates/fields" }
 config = { path = "crates/config" }
 metadata = { path = "crates/metadata" }
 otel = { path = "crates/otel" }

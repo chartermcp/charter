@@ -6,7 +6,7 @@
 //! `axum`), never on sibling domain crates. The schema is exposed as plain
 //! `&str` consts ([`STATEMENTS`]); the crate never opens a database connection
 //! itself — the composition root applies them, e.g.
-//! `db::ensure_schema(&pool, webhooks::STATEMENTS)`.
+//! `db::ensure_schema(&pool, &[webhooks::STATEMENTS])`.
 //!
 //! Mount the HTTP API with [`routes`]; the caller supplies the auth/setup
 //! guards (this crate is unaware of them).

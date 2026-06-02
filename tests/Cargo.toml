@@ -13,6 +13,7 @@ auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
 csv_import = { path = "../crates/csv_import" }
 db = { path = "../crates/db" }
+fields = { path = "../crates/fields" }
 metadata = { path = "../crates/metadata" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }

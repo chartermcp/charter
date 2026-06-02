@@ -889,6 +889,8 @@ name = "db"
 version = "1.0.0"
 dependencies = [
  "chrono",
+ "fields",
+ "kernel",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -1086,6 +1088,22 @@ dependencies = [
  "portable-atomic",
  "rand 0.10.1",
  "web-time",
+]
+
+[[package]]
+name = "fields"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "kernel",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tracing",
+ "uuid",
+ "validation",
 ]
 
 [[package]]
@@ -1806,6 +1824,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel"
+version = "1.0.0"
+dependencies = [
+ "sqlx",
+ "thiserror",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1918,6 +1944,7 @@ dependencies = [
  "chrono",
  "config",
  "db",
+ "fields",
  "serde",
  "serde_json",
  "setup",
@@ -3097,6 +3124,7 @@ dependencies = [
  "config",
  "csv_import",
  "db",
+ "fields",
  "metadata",
  "otel",
  "queue",
@@ -3119,6 +3147,7 @@ dependencies = [
  "config",
  "csv_import",
  "db",
+ "fields",
  "metadata",
  "otel",
  "queue",

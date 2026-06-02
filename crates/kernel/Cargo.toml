@@ -1,0 +1,14 @@
+[package]
+name = "kernel"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+sqlx = { version = "0.9.0", default-features = false, features = [
+    "runtime-tokio",
+    "postgres",
+] }
+thiserror = "2"
+
+[lints]
+workspace = true

@@ -18,7 +18,7 @@ pub(crate) async fn run(queues: Vec<String>, concurrency: usize) -> io::Result<(
         .await
         .map_err(|e| io::Error::other(format!("connect to database: {e}")))?;
 
-    if let Err(err) = db::ensure_schema(&pool, webhooks::STATEMENTS).await {
+    if let Err(err) = db::ensure_schema(&pool, &[webhooks::STATEMENTS, fields::STATEMENTS]).await {
         eprintln!(
             "warning: schema setup failed: {err}\n\
              worker will retry on every claim until the schema is initialized"

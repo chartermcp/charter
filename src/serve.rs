@@ -35,7 +35,7 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     // it is distinct from "setup", which is whether the first user has been
     // created. Once migrations are applied, seed the `/v1/metadata` gate from
     // the setup table so those routes stay closed (503) until setup completes.
-    let setup = match db::ensure_schema(&pool, webhooks::STATEMENTS).await {
+    let setup = match db::ensure_schema(&pool, &[webhooks::STATEMENTS, fields::STATEMENTS]).await {
         Ok(()) => {
             println!("migrations applied on {db_host}");
             match setup::Setup::new(pool.clone()).is_installed().await {

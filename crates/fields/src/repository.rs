@@ -1,10 +1,15 @@
+//! Field persistence: the [`FieldRow`] shape and the [`Fields`] repository.
+//!
+//! Moved here from the `db` crate so the fields bounded context owns its own
+//! storage. Depends only on [`kernel`] for the pool and error types.
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::Result;
+use kernel::Result;
 
 #[allow(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]

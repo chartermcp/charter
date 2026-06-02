@@ -24,7 +24,6 @@ use axum::routing::get;
 use db::Pool;
 
 mod error;
-mod fields;
 mod inputs;
 mod jsonapi;
 mod middleware;
@@ -84,13 +83,6 @@ pub fn router(pool: Pool, setup: SetupState, auth: AuthState) -> Router {
                 .patch(resources::update)
                 .delete(resources::delete),
         )
-        .route("/fields", get(fields::list).post(fields::create))
-        .route(
-            "/fields/{id}",
-            get(fields::get)
-                .patch(fields::update)
-                .delete(fields::delete),
-        )
         .route(
             "/permissions",
             get(permissions::list).post(permissions::create),
@@ -101,6 +93,7 @@ pub fn router(pool: Pool, setup: SetupState, auth: AuthState) -> Router {
                 .patch(permissions::update)
                 .delete(permissions::delete),
         )
+        .merge(fields::routes::<AppState>())
         .merge(webhooks::routes::<AppState>())
         .layer(from_fn_with_state(state.clone(), middleware::require_setup))
         .layer(from_fn_with_state(state.clone(), middleware::require_admin))

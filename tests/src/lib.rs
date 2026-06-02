@@ -98,7 +98,7 @@ impl TestApp {
             .await
             .expect("connect to test postgres");
 
-        db::ensure_schema(&pool, webhooks::STATEMENTS)
+        db::ensure_schema(&pool, &[webhooks::STATEMENTS, fields::STATEMENTS])
             .await
             .expect("apply schema");
 
