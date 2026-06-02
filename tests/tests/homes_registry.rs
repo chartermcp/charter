@@ -1579,7 +1579,7 @@ async fn patch_property_rejects_invalid_enum_value() {
         .flatten()
         .filter_map(|e| e["code"].as_str())
         .collect();
-    assert!(codes.iter().any(|c| *c == "invalid_value"), "got {codes:?}");
+    assert!(codes.contains(&"invalid_value"), "got {codes:?}");
 }
 
 #[tokio::test]
@@ -1714,7 +1714,7 @@ async fn put_property_missing_required_returns_422() {
         .flatten()
         .filter_map(|e| e["code"].as_str())
         .collect();
-    assert!(codes.iter().any(|c| *c == "required"), "got {codes:?}");
+    assert!(codes.contains(&"required"), "got {codes:?}");
 }
 
 #[tokio::test]
@@ -1783,8 +1783,7 @@ async fn delete_property_soft_deletes_so_subsequent_get_is_404() {
         delete_response
             .bytes()
             .await
-            .map(|b| b.is_empty())
-            .unwrap_or(false),
+            .is_ok_and(|b| b.is_empty()),
         "204 has no body"
     );
 

@@ -7,6 +7,7 @@ use crate::parse::ParsedCsv;
 /// pieces the client needs to render a mapping UI and decide how to prepare
 /// the CSV.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // mirrors FieldRow columns 1:1
 pub struct FieldRef {
     pub name: String,
     pub field_type: String,

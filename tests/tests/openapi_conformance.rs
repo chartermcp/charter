@@ -178,6 +178,7 @@ async fn item_path_documents_every_routed_verb() {
     // Assert: any verb the router actually serves (status != 405) MUST be
     // documented on the spec's item path. This fails the moment a handler is
     // added without updating the generator.
+    #[allow(clippy::literal_string_with_formatting_args)] // URL path template, not a format string
     let spec_item = &spec["paths"]["/v1/properties/{id}"];
     for (verb, result) in probes {
         let status = result.unwrap_or_else(|e| panic!("{verb} probe transport error: {e}"));
