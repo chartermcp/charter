@@ -1,0 +1,821 @@
+//! Parses the generated `OpenAPI` spec (`serde_json::Value`) into the
+//! [`crate::model`] view-models the templates render.
+//!
+//! Pure: `(spec, resources, fields) -> models`. The spec is the source of
+//! truth for *what* is documented (which paths/verbs/schemas exist); the
+//! typed [`FieldRow`]s only supply declaration order and `display_name`, which
+//! the spec drops. Unit-testable with hand-built rows + `openapi::build_spec`.
+//!
+//! Type/constraint and operator handling mirrors `crates/openapi/src/spec.rs`
+//! (`base_schema_for_type`, `apply_declared_validations`, `operators_for`);
+//! keep the two in sync.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use db::{FieldRow, ResourceRow};
+use serde_json::{Map, Value};
+
+use crate::example;
+use crate::model::{
+    ErrorResponse, ExampleDoc, FilterGroup, FilterParam, NavItem, OperationDoc, PropertyDoc,
+    ResourceDoc, StructuralParam, TocItem,
+};
+
+/// JSON:API media type the spec keys request/response content under.
+const JSONAPI: &str = "application/vnd.api+json";
+
+/// Canonical operator order for a tidy filter list (mirrors `operators_for`).
+const OP_ORDER: &[&str] = &[
+    "eq",
+    "neq",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "in",
+    "nin",
+    "is_null",
+    "is_not_null",
+    "like",
+    "ilike",
+    "contains",
+    "starts_with",
+    "ends_with",
+];
+
+/// Structural (non-filter) list query parameters, in display order.
+const STRUCTURAL: &[&str] = &["_limit", "_offset", "_sort", "fields", "include"];
+
+/// Each documented operation: (anchor id, label, method, path suffix, verb key).
+/// `{r}` is replaced by the resource name. Order is the page/TOC order.
+const OPERATIONS: &[(&str, &str, &str, &str, &str)] = &[
+    ("list", "List", "GET", "/v1/{r}", "get"),
+    ("create", "Create", "POST", "/v1/{r}", "post"),
+    ("show", "Fetch", "GET", "/v1/{r}/{id}", "get"),
+    ("replace", "Replace", "PUT", "/v1/{r}/{id}", "put"),
+    ("update", "Update", "PATCH", "/v1/{r}/{id}", "patch"),
+    ("delete", "Delete", "DELETE", "/v1/{r}/{id}", "delete"),
+    ("import", "Import", "POST", "/v1/{r}/import", "post"),
+];
+
+/// The set of documented resource names, derived from the spec's path keys
+/// (first segment after `/v1/`, excluding `/v1/metadata/*`).
+pub(crate) fn resource_names(spec: &Value) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    if let Some(paths) = spec.get("paths").and_then(Value::as_object) {
+        for key in paths.keys() {
+            if let Some(rest) = key.strip_prefix("/v1/") {
+                let segment = rest.split('/').next().unwrap_or_default();
+                if !segment.is_empty() && segment != "metadata" {
+                    names.insert(segment.to_owned());
+                }
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// The spec's `info.description`, for the landing page (may be empty).
+pub(crate) fn spec_description(spec: &Value) -> String {
+    spec.get("info")
+        .and_then(|info| info.get("description"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Left-nav / landing-grid entries for every documented resource.
+pub(crate) fn nav(spec: &Value) -> Vec<NavItem> {
+    resource_names(spec)
+        .into_iter()
+        .map(|name| NavItem {
+            label: humanize(&name),
+            href: format!("/docs/{name}"),
+            name,
+            active: false,
+        })
+        .collect()
+}
+
+/// Build the full page model for one resource, or `None` if it isn't in the
+/// spec.
+pub(crate) fn resource_doc(
+    spec: &Value,
+    resources: &[ResourceRow],
+    fields: &[FieldRow],
+    name: &str,
+) -> Option<ResourceDoc> {
+    let coll_key = format!("/v1/{name}");
+    let paths = spec.get("paths")?;
+    // Must be a documented resource.
+    paths.get(&coll_key)?;
+
+    let resource = resources.iter().find(|r| r.name == name);
+    let description = resource.and_then(|r| r.description.clone());
+    let field_order: Vec<&FieldRow> = resource.map_or_else(Vec::new, |r| {
+        fields.iter().filter(|f| f.resource_id == r.id).collect()
+    });
+
+    let response_props = attributes_props(paths, &coll_key, "get", "responses", "200");
+    let request_props = attributes_props(paths, &coll_key, "post", "requestBody", "");
+    let required = required_set(paths, &coll_key);
+
+    let (properties, system_properties) =
+        build_properties(&response_props, &field_order, &required);
+    let (filter_groups, structural_params) = build_filters(paths.get(&coll_key), &field_order);
+    let operations = build_operations(paths, name, &request_props, &response_props);
+
+    Some(ResourceDoc {
+        label: humanize(name),
+        name: name.to_owned(),
+        description,
+        properties,
+        system_properties,
+        filter_groups,
+        structural_params,
+        operations,
+    })
+}
+
+/// The "On this page" anchors for a resource page.
+pub(crate) fn resource_toc(doc: &ResourceDoc) -> Vec<TocItem> {
+    let mut toc = Vec::new();
+    if !doc.properties.is_empty() || !doc.system_properties.is_empty() {
+        toc.push(toc_item("properties", "Properties"));
+    }
+    if !doc.filter_groups.is_empty() {
+        toc.push(toc_item("filters", "Filters"));
+    }
+    for op in &doc.operations {
+        toc.push(TocItem {
+            anchor: format!("op-{}", op.id),
+            label: op.label.clone(),
+            level: 1,
+        });
+    }
+    toc
+}
+
+fn toc_item(anchor: &str, label: &str) -> TocItem {
+    TocItem {
+        anchor: anchor.to_owned(),
+        label: label.to_owned(),
+        level: 1,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Properties
+// ---------------------------------------------------------------------------
+
+fn build_properties(
+    response_props: &Map<String, Value>,
+    field_order: &[&FieldRow],
+    required: &BTreeSet<String>,
+) -> (Vec<PropertyDoc>, Vec<PropertyDoc>) {
+    let mut properties = Vec::new();
+    let mut system = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    // Declared fields first, in DB order, labelled with `display_name`.
+    for field in field_order {
+        if let Some(schema) = response_props.get(&field.name) {
+            let label = field
+                .display_name
+                .clone()
+                .unwrap_or_else(|| humanize(&field.name));
+            properties.push(property_doc(
+                &field.name,
+                schema,
+                label,
+                required.contains(&field.name),
+            ));
+            seen.insert(field.name.clone());
+        }
+    }
+
+    // Anything else the spec exposes: server-managed timestamps go to the
+    // system table; the rest (defensive — shouldn't normally happen) are
+    // appended in alphabetical order.
+    for (name, schema) in response_props {
+        if seen.contains(name) {
+            continue;
+        }
+        if name == "created_at" || name == "updated_at" {
+            system.push(property_doc(name, schema, humanize(name), false));
+        } else {
+            properties.push(property_doc(
+                name,
+                schema,
+                humanize(name),
+                required.contains(name),
+            ));
+        }
+    }
+
+    (properties, system)
+}
+
+fn property_doc(name: &str, schema: &Value, label: String, required: bool) -> PropertyDoc {
+    PropertyDoc {
+        name: name.to_owned(),
+        label,
+        type_label: type_label(schema),
+        required,
+        default: schema
+            .get("default")
+            .filter(|v| !v.is_null())
+            .map(render_value),
+        constraints: constraints(schema),
+        enum_values: enum_values(schema),
+        description: schema
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }
+}
+
+fn type_label(schema: &Value) -> String {
+    if schema.get("enum").is_some() {
+        return "enum".to_owned();
+    }
+    match schema.get("type").and_then(Value::as_str) {
+        Some("string") => schema
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("string")
+            .to_owned(),
+        Some(other) => other.to_owned(),
+        None => "json".to_owned(),
+    }
+}
+
+fn constraints(schema: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(v) = schema.get("maxLength") {
+        out.push(format!("max length {v}"));
+    }
+    if let Some(v) = schema.get("minLength") {
+        out.push(format!("min length {v}"));
+    }
+    if let Some(v) = schema.get("minimum") {
+        out.push(format!("\u{2265} {v}"));
+    }
+    if let Some(v) = schema.get("maximum") {
+        out.push(format!("\u{2264} {v}"));
+    }
+    out
+}
+
+fn enum_values(schema: &Value) -> Vec<String> {
+    schema
+        .get("enum")
+        .and_then(Value::as_array)
+        .map(|values| values.iter().map(render_value).collect())
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Filters
+// ---------------------------------------------------------------------------
+
+fn build_filters(
+    coll: Option<&Value>,
+    field_order: &[&FieldRow],
+) -> (Vec<FilterGroup>, Vec<StructuralParam>) {
+    let params = coll
+        .and_then(|c| c.get("get"))
+        .and_then(|g| g.get("parameters"))
+        .and_then(Value::as_array);
+    let Some(params) = params else {
+        return (Vec::new(), Vec::new());
+    };
+
+    let mut groups: BTreeMap<String, Vec<FilterParam>> = BTreeMap::new();
+    let mut structural: BTreeMap<String, String> = BTreeMap::new();
+
+    for param in params {
+        let Some(name) = param.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some((field, op)) = name.split_once("__") {
+            let kind = param.get("schema").map_or_else(
+                || value_kind(op, &Value::Null),
+                |schema| value_kind(op, schema),
+            );
+            groups
+                .entry(field.to_owned())
+                .or_default()
+                .push(FilterParam {
+                    name: name.to_owned(),
+                    op: op.to_owned(),
+                    value_kind: kind,
+                    description: param_description(param),
+                });
+        } else {
+            structural.insert(name.to_owned(), structural_description(name, param));
+        }
+    }
+
+    // Sort each group's operators canonically.
+    for params in groups.values_mut() {
+        params.sort_by_key(|p| op_rank(&p.op));
+    }
+
+    // Emit groups in field-declaration order, then any leftovers alphabetically.
+    let mut filter_groups = Vec::new();
+    for field in field_order {
+        if let Some(params) = groups.remove(&field.name) {
+            filter_groups.push(FilterGroup {
+                field: field.name.clone(),
+                params,
+            });
+        }
+    }
+    for (field, params) in groups {
+        filter_groups.push(FilterGroup { field, params });
+    }
+
+    // Structural params in their canonical display order.
+    let structural_params = STRUCTURAL
+        .iter()
+        .filter_map(|name| {
+            structural.get(*name).map(|description| StructuralParam {
+                name: (*name).to_owned(),
+                description: description.clone(),
+            })
+        })
+        .collect();
+
+    (filter_groups, structural_params)
+}
+
+fn value_kind(op: &str, schema: &Value) -> String {
+    match op {
+        "is_null" | "is_not_null" => "boolean".to_owned(),
+        "in" | "nin" => "JSON array".to_owned(),
+        _ => type_label(schema),
+    }
+}
+
+fn op_rank(op: &str) -> usize {
+    OP_ORDER
+        .iter()
+        .position(|o| *o == op)
+        .unwrap_or(OP_ORDER.len())
+}
+
+fn param_description(param: &Value) -> String {
+    param
+        .get("description")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            param
+                .get("schema")
+                .and_then(|s| s.get("description"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn structural_description(name: &str, param: &Value) -> String {
+    let described = param_description(param);
+    if !described.is_empty() {
+        return described;
+    }
+    match name {
+        "_limit" => "Maximum number of rows to return (default 100, max 1000).",
+        "_offset" => "Number of rows to skip before collecting results (default 0).",
+        "_sort" => "Field to sort by; prefix with `-` for descending.",
+        "fields" => "Comma-separated list of fields to include in the response.",
+        "include" => "Comma-separated relation paths to sideload.",
+        _ => "",
+    }
+    .to_owned()
+}
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+
+fn build_operations(
+    paths: &Value,
+    name: &str,
+    request_props: &Map<String, Value>,
+    response_props: &Map<String, Value>,
+) -> Vec<OperationDoc> {
+    let mut out = Vec::new();
+    for (id, label, method, suffix, verb) in OPERATIONS {
+        let path = suffix.replace("{r}", name);
+        let Some(op) = paths.get(&path).and_then(|p| p.get(verb)) else {
+            continue;
+        };
+        let (request, responses) = examples_for(id, name, request_props, response_props);
+        out.push(OperationDoc {
+            id: (*id).to_owned(),
+            label: (*label).to_owned(),
+            method: (*method).to_owned(),
+            path,
+            summary: op
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            description: op
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            request,
+            responses,
+            errors: error_responses(op),
+        });
+    }
+    out
+}
+
+fn examples_for(
+    id: &str,
+    name: &str,
+    request_props: &Map<String, Value>,
+    response_props: &Map<String, Value>,
+) -> (Option<ExampleDoc>, Vec<ExampleDoc>) {
+    let jsonapi = |label: &str, body: &Value| ExampleDoc {
+        label: label.to_owned(),
+        media_type: JSONAPI.to_owned(),
+        body: example::pretty(body),
+    };
+    match id {
+        "list" => (
+            None,
+            vec![jsonapi(
+                "200 OK",
+                &example::collection_envelope(name, response_props),
+            )],
+        ),
+        "create" => (
+            Some(jsonapi(
+                "Request",
+                &example::request_envelope(name, request_props),
+            )),
+            vec![jsonapi(
+                "201 Created",
+                &example::single_envelope(name, response_props),
+            )],
+        ),
+        "show" => (
+            None,
+            vec![jsonapi(
+                "200 OK",
+                &example::single_envelope(name, response_props),
+            )],
+        ),
+        "replace" => (
+            Some(jsonapi(
+                "Request",
+                &example::request_envelope(name, request_props),
+            )),
+            vec![jsonapi(
+                "200 OK",
+                &example::single_envelope(name, response_props),
+            )],
+        ),
+        "update" => (
+            Some(jsonapi(
+                "Request (partial)",
+                &example::request_envelope(name, &subset(request_props, 2)),
+            )),
+            vec![jsonapi(
+                "200 OK",
+                &example::single_envelope(name, response_props),
+            )],
+        ),
+        "import" => (
+            Some(ExampleDoc {
+                label: "Request (CSV)".to_owned(),
+                media_type: "text/csv".to_owned(),
+                body: example::csv_example(request_props),
+            }),
+            Vec::new(),
+        ),
+        // delete (204) and any unknown: no bodies.
+        _ => (None, Vec::new()),
+    }
+}
+
+fn error_responses(op: &Value) -> Vec<ErrorResponse> {
+    let mut out = Vec::new();
+    if let Some(responses) = op.get("responses").and_then(Value::as_object) {
+        // `responses` is a BTreeMap, so keys arrive in ascending status order.
+        for (status, body) in responses {
+            if status.starts_with('2') {
+                continue;
+            }
+            out.push(ErrorResponse {
+                status: status.clone(),
+                description: body
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Spec navigation helpers
+// ---------------------------------------------------------------------------
+
+/// Drill to an operation's attributes `properties` map. `container` is
+/// `"responses"` (then `status`) or `"requestBody"` (then `status` is unused).
+fn attributes_props(
+    paths: &Value,
+    path_key: &str,
+    verb: &str,
+    container: &str,
+    status: &str,
+) -> Map<String, Value> {
+    let schema = paths
+        .get(path_key)
+        .and_then(|p| p.get(verb))
+        .and_then(|op| {
+            let content = if container == "responses" {
+                op.get("responses").and_then(|r| r.get(status))
+            } else {
+                op.get("requestBody")
+            };
+            content
+                .and_then(|c| c.get("content"))
+                .and_then(|c| c.get(JSONAPI))
+                .and_then(|m| m.get("schema"))
+        });
+    let Some(schema) = schema else {
+        return Map::new();
+    };
+
+    // Response schemas wrap the resource object in `data.items` (collection)
+    // or `data` (single); the create request uses `data` directly.
+    let data = schema.get("properties").and_then(|p| p.get("data"));
+    let Some(resource_object) = data.and_then(|d| d.get("items")).or(data) else {
+        return Map::new();
+    };
+
+    resource_object
+        .get("properties")
+        .and_then(|p| p.get("attributes"))
+        .and_then(|a| a.get("properties"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn required_set(paths: &Value, coll_key: &str) -> BTreeSet<String> {
+    paths
+        .get(coll_key)
+        .and_then(|p| p.get("post"))
+        .and_then(|op| op.get("requestBody"))
+        .and_then(|b| b.get("content"))
+        .and_then(|c| c.get(JSONAPI))
+        .and_then(|m| m.get("schema"))
+        .and_then(|s| s.get("properties"))
+        .and_then(|p| p.get("data"))
+        .and_then(|d| d.get("properties"))
+        .and_then(|p| p.get("attributes"))
+        .and_then(|a| a.get("required"))
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn subset(props: &Map<String, Value>, n: usize) -> Map<String, Value> {
+    props
+        .iter()
+        .take(n)
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------
+
+fn render_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+            value.to_string()
+        }
+    }
+}
+
+/// Turn a snake/kebab field name into a Title-Cased label.
+fn humanize(name: &str) -> String {
+    name.split(['_', '-'])
+        .filter(|s| !s.is_empty())
+        .map(capitalize)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use db::{PermissionRow, ResourceRow};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    fn resource(id: Uuid, name: &str, read_only: bool) -> ResourceRow {
+        ResourceRow {
+            id,
+            name: name.to_owned(),
+            description: Some(format!("The {name} resource.")),
+            enabled: true,
+            read_only,
+            allow_anonymous_access: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn field(resource_id: Uuid, name: &str, field_type: &str) -> FieldRow {
+        FieldRow {
+            id: Uuid::new_v4(),
+            resource_id,
+            name: name.to_owned(),
+            field_type: field_type.to_owned(),
+            required: false,
+            sortable: true,
+            searchable: false,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn permission(resource_id: Uuid, action: &str) -> PermissionRow {
+        PermissionRow {
+            id: Uuid::new_v4(),
+            resource_id,
+            role: "agent".to_owned(),
+            action: action.to_owned(),
+            fields: json!([]),
+            filters: None,
+            checks: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn fixture() -> (Value, Vec<ResourceRow>, Vec<FieldRow>) {
+        let id = Uuid::new_v4();
+        let r = resource(id, "things", false);
+        let mut title = field(id, "title", "string");
+        title.required = true;
+        title.searchable = true;
+        title.display_name = Some("Title".to_owned());
+        let count = field(id, "count", "number");
+        let resources = vec![r];
+        let fields = vec![title, count];
+        let perms = vec![
+            permission(id, "create"),
+            permission(id, "update"),
+            permission(id, "delete"),
+            permission(id, "import"),
+        ];
+        let spec = openapi::build_spec(&resources, &fields, &perms, false);
+        (spec, resources, fields)
+    }
+
+    #[test]
+    fn resource_names_from_paths() {
+        let (spec, ..) = fixture();
+        assert_eq!(resource_names(&spec), vec!["things".to_owned()]);
+    }
+
+    #[test]
+    fn operations_match_spec_verbs() {
+        // The op set the docs render must equal the verbs the spec exposes.
+        let (spec, resources, fields) = fixture();
+        let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
+        let ids: Vec<&str> = doc.operations.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "list", "create", "show", "replace", "update", "delete", "import"
+            ]
+        );
+    }
+
+    #[test]
+    fn read_only_resource_has_only_reads() {
+        let id = Uuid::new_v4();
+        let r = resource(id, "things", true);
+        let f = field(id, "title", "string");
+        let perms = vec![permission(id, "read")];
+        let spec = openapi::build_spec(
+            std::slice::from_ref(&r),
+            std::slice::from_ref(&f),
+            &perms,
+            false,
+        );
+        let doc = resource_doc(&spec, &[r], &[f], "things").unwrap();
+        let ids: Vec<&str> = doc.operations.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, vec!["list", "show"]);
+    }
+
+    #[test]
+    fn properties_use_declared_order_and_display_name() {
+        let (spec, resources, fields) = fixture();
+        let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
+        let names: Vec<&str> = doc.properties.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["title", "count"],
+            "declared (DB) order preserved"
+        );
+        let title = &doc.properties[0];
+        assert_eq!(title.label, "Title");
+        assert!(title.required);
+        assert!(!doc.properties[1].required);
+        let sys: Vec<&str> = doc
+            .system_properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(sys, vec!["created_at", "updated_at"]);
+    }
+
+    #[test]
+    fn searchable_string_has_text_operators() {
+        let (spec, resources, fields) = fixture();
+        let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
+        let title_group = doc
+            .filter_groups
+            .iter()
+            .find(|g| g.field == "title")
+            .unwrap();
+        let ops: Vec<&str> = title_group.params.iter().map(|p| p.op.as_str()).collect();
+        assert!(ops.contains(&"ilike"), "searchable string exposes ilike");
+        assert!(ops.contains(&"eq"));
+    }
+
+    #[test]
+    fn structural_params_present_and_ordered() {
+        let (spec, resources, fields) = fixture();
+        let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
+        let names: Vec<&str> = doc
+            .structural_params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(names.first(), Some(&"_limit"));
+        assert!(names.contains(&"_sort"));
+    }
+
+    #[test]
+    fn create_example_has_request_and_response() {
+        let (spec, resources, fields) = fixture();
+        let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
+        let create = doc.operations.iter().find(|o| o.id == "create").unwrap();
+        let req = create.request.as_ref().unwrap();
+        assert!(req.body.contains("\"type\": \"things\""));
+        assert!(req.body.contains("\"title\""));
+        assert!(!create.responses.is_empty());
+    }
+
+    #[test]
+    fn unknown_resource_is_none() {
+        let (spec, resources, fields) = fixture();
+        assert!(resource_doc(&spec, &resources, &fields, "nope").is_none());
+    }
+
+    #[test]
+    fn humanize_titlecases() {
+        assert_eq!(humanize("image_url"), "Image Url");
+        assert_eq!(humanize("zip_code"), "Zip Code");
+    }
+}

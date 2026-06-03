@@ -1,0 +1,19 @@
+[package]
+name = "docs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+askama = "0.16"
+axum = "0.8.9"
+db = { path = "../db" }
+openapi = { path = "../openapi" }
+serde_json = "1"
+tracing = "0.1"
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
+
+[lints]
+workspace = true

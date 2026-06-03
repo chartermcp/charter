@@ -69,10 +69,21 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
     let app_state = api::AppState::new(auth_state.clone(), otel.clone());
 
-    let app = otel.instrument(Router::new().merge(api::router(app_state)).nest(
+    let mut app = Router::new().merge(api::router(app_state)).nest(
         "/v1/metadata",
         metadata::router(pool.clone(), setup, auth_state),
-    ));
+    );
+
+    // Server-rendered docs site at `/docs`, powered by the same OpenAPI spec
+    // the API serves. Opt out with `SNAAPI_DISABLE_DOCS=1`.
+    if docs::disabled_from_env() {
+        println!("docs site disabled (SNAAPI_DISABLE_DOCS)");
+    } else {
+        app = app.merge(docs::router(pool.clone(), env!("CARGO_PKG_VERSION")));
+        println!("docs site mounted at /docs (set SNAAPI_DISABLE_DOCS=1 to disable)");
+    }
+
+    let app = otel.instrument(app);
 
     // Optional in-process queue worker. Defaults to ON so a single
     // `snaapi serve` is a complete environment; set `SNAAPI_RUN_QUEUE=0`

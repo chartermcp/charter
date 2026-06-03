@@ -1,0 +1,87 @@
+//! Axum handlers for the docs site.
+//!
+//! Each page handler loads the registry once, regenerates the spec, builds the
+//! view-model, and renders an askama template. The CSS is embedded and served
+//! from `/docs/assets/style.css`.
+
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+
+use crate::build;
+use crate::error::DocsError;
+use crate::load::{self, Loaded};
+use crate::model::TocItem;
+use crate::state::DocsState;
+use crate::views::{self, LandingTemplate, NotFoundTemplate, ResourceTemplate, Shell};
+
+/// `GET /docs` — the introduction page and resource index.
+pub(crate) async fn landing(State(state): State<DocsState>) -> Result<Response, DocsError> {
+    let Loaded { spec, .. } = load::load(&state.pool).await?;
+    let template = LandingTemplate {
+        toc: landing_toc(),
+        description: build::spec_description(&spec),
+        resources: build::nav(&spec),
+        shell: Shell::new(&spec, None, state.version),
+    };
+    views::render(&template, StatusCode::OK)
+}
+
+/// `GET /docs/{resource}` — a single resource's reference page, or a 404 page.
+pub(crate) async fn resource(
+    State(state): State<DocsState>,
+    Path(name): Path<String>,
+) -> Result<Response, DocsError> {
+    let Loaded {
+        spec,
+        resources,
+        fields,
+    } = load::load(&state.pool).await?;
+
+    if let Some(doc) = build::resource_doc(&spec, &resources, &fields, &name) {
+        let template = ResourceTemplate {
+            toc: build::resource_toc(&doc),
+            shell: Shell::new(&spec, Some(name), state.version),
+            resource: doc,
+        };
+        views::render(&template, StatusCode::OK)
+    } else {
+        let template = NotFoundTemplate {
+            shell: Shell::new(&spec, None, state.version),
+            toc: Vec::new(),
+            message: format!("No resource named \u{201c}{name}\u{201d} is documented."),
+        };
+        views::render(&template, StatusCode::NOT_FOUND)
+    }
+}
+
+/// `GET /docs/assets/style.css` — the embedded stylesheet.
+pub(crate) async fn style_css() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("text/css; charset=utf-8"),
+        )],
+        include_str!("../assets/style.css"),
+    )
+}
+
+/// Static "On this page" anchors for the landing page, matching its section
+/// ids in `landing.html`.
+fn landing_toc() -> Vec<TocItem> {
+    [
+        ("introduction", "Introduction"),
+        ("base-url", "Base URL"),
+        ("authentication", "Authentication"),
+        ("pagination", "Pagination"),
+        ("filtering", "Filtering & sorting"),
+        ("resources", "Resources"),
+    ]
+    .into_iter()
+    .map(|(anchor, label)| TocItem {
+        anchor: anchor.to_owned(),
+        label: label.to_owned(),
+        level: 1,
+    })
+    .collect()
+}

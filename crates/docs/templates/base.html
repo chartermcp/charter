@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ shell.brand }} API Documentation{% endblock %}</title>
+  <link rel="stylesheet" href="/docs/assets/style.css">
+</head>
+<body>
+  <!-- CSS-only mobile nav: the label toggles this checkbox; no JavaScript. -->
+  <input type="checkbox" id="nav-toggle" class="nav-toggle" hidden>
+
+  <header class="topbar">
+    <label for="nav-toggle" class="menu-button" aria-label="Toggle navigation">
+      <span></span><span></span><span></span>
+    </label>
+    <a class="brand" href="/docs">{{ shell.brand }}</a>
+    {% if !shell.version.is_empty() %}<span class="version">v{{ shell.version }}</span>{% endif %}
+    <span class="spacer"></span>
+    <a class="spec-link" href="/openapi.json">openapi.json</a>
+  </header>
+
+  <div class="layout">
+    <label for="nav-toggle" class="scrim" aria-hidden="true"></label>
+
+    <aside class="sidebar">
+      <nav>
+        <a class="nav-link{% if shell.current.is_none() %} active{% endif %}" href="/docs">Introduction</a>
+        <p class="nav-heading">Resources</p>
+        {% for item in shell.nav %}
+        <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
+        {% endfor %}
+      </nav>
+    </aside>
+
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+
+    <aside class="toc">
+      {% block toc %}
+      {% if !toc.is_empty() %}
+      <p class="toc-heading">On this page</p>
+      <ul class="toc-list">
+        {% for item in toc %}
+        <li class="toc-l{{ item.level }}"><a href="#{{ item.anchor }}">{{ item.label }}</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% endblock %}
+    </aside>
+  </div>
+</body>
+</html>

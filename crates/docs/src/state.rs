@@ -1,0 +1,17 @@
+//! Shared state for the docs router.
+
+use db::Pool;
+
+/// Router state: the shared connection pool plus the Snaapi application
+/// version (the `snaapi` crate version, passed in by the composition root).
+/// Handlers load the registry rows per request and regenerate the spec, so the
+/// docs always reflect the live schema (same freshness tradeoff as
+/// `/openapi.json`).
+#[derive(Clone)]
+pub(crate) struct DocsState {
+    pub pool: Pool,
+    /// Displayed in the header. Sourced from the binary's `CARGO_PKG_VERSION`
+    /// rather than the spec's `info.version` (which is the `openapi` crate's
+    /// own version).
+    pub version: &'static str,
+}
