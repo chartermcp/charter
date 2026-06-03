@@ -1780,10 +1780,7 @@ async fn delete_property_soft_deletes_so_subsequent_get_is_404() {
         "delete returns 204 No Content"
     );
     assert!(
-        delete_response
-            .bytes()
-            .await
-            .is_ok_and(|b| b.is_empty()),
+        delete_response.bytes().await.is_ok_and(|b| b.is_empty()),
         "204 has no body"
     );
 

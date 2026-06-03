@@ -9,6 +9,7 @@ members = [
     "crates/excel",
     "crates/fields",
     "crates/kernel",
+    "crates/ledger",
     "crates/metadata",
     "crates/openapi",
     "crates/otel",
@@ -30,6 +31,7 @@ default-members = [
     "crates/excel",
     "crates/fields",
     "crates/kernel",
+    "crates/ledger",
     "crates/metadata",
     "crates/openapi",
     "crates/otel",
@@ -127,6 +129,7 @@ tokio = { version = "1.52.3", features = [
 db = { path = "crates/db" }
 fields = { path = "crates/fields" }
 kernel = { path = "crates/kernel" }
+ledger = { path = "crates/ledger" }
 config = { path = "crates/config" }
 metadata = { path = "crates/metadata" }
 otel = { path = "crates/otel" }

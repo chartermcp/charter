@@ -1,5 +1,5 @@
 //! REST endpoints for managing the registry tables (`resources`,
-//! `fields`, `permissions`, `webhooks`).
+//! `fields`, `permissions`, `webhooks`) and reading the audit `ledger`.
 //!
 //! Mount with [`router`], passing a `PgPool` and a [`SetupState`] seed.
 
@@ -73,6 +73,9 @@ impl FromRef<AppState> for Pool {
 ///   - `/permissions/:id` — GET, PATCH, DELETE
 ///   - `/webhooks`        — POST, GET (list)
 ///   - `/webhooks/:id`    — GET, PATCH, DELETE
+///   - `/ledger`          — GET (list; filters `?action=`, `?subject_type=`,
+///     `?subject_id=`, and `?_limit=`/`?_offset=` pagination)
+///   - `/ledger/:id`      — GET (no writes; records are appended in-process)
 pub fn router(pool: Pool, setup: SetupState, auth: AuthState) -> Router {
     let state = AppState { pool, setup, auth };
     Router::new()
@@ -95,6 +98,7 @@ pub fn router(pool: Pool, setup: SetupState, auth: AuthState) -> Router {
         )
         .merge(fields::routes::<AppState>())
         .merge(webhooks::routes::<AppState>())
+        .merge(ledger::routes::<AppState>())
         .layer(from_fn_with_state(state.clone(), middleware::require_setup))
         .layer(from_fn_with_state(state.clone(), middleware::require_admin))
         .with_state(state)
