@@ -202,24 +202,29 @@ pre.code code {
 .toc-l2 { padding-left: 0.75rem; }
 
 /* ---------- Tables ---------- */
-table { border-collapse: collapse; width: 100%; margin: 0.5rem 0 1rem; font-size: 0.9rem; }
+table { border-collapse: collapse; width: 100%; margin: 0; font-size: 0.9rem; }
 th, td {
   text-align: left;
   vertical-align: top;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
 }
 th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
 
+/* Tables scroll horizontally inside this wrapper instead of squashing their
+   columns — on a narrow screen squashed columns break words letter-by-letter. */
+.table-wrap { overflow-x: auto; margin: 0.5rem 0 1rem; }
+
 /* Fixed layout so a wide cell (e.g. a long enum list) wraps within its column
-   instead of stretching the table past the content area. */
-.props { table-layout: fixed; }
+   rather than stretching the table. `min-width` keeps all five columns legible;
+   the wrapper scrolls when the viewport is narrower than that. */
+.props { table-layout: fixed; min-width: 34rem; }
 .props th:nth-child(1) { width: 22%; }
 .props th:nth-child(2) { width: 12%; }
 .props th:nth-child(3) { width: 12%; }
 .props th:nth-child(4) { width: 30%; }
 .props th:nth-child(5) { width: 24%; }
+.params { min-width: 20rem; }
 .prop-label { display: block; font-size: 0.75rem; color: var(--fg-muted); margin-top: 0.15rem; }
 .constraint { font-size: 0.82rem; color: var(--fg-muted); }
 .enums {
@@ -290,7 +295,7 @@ details.filter summary {
   user-select: none;
 }
 details.filter[open] summary { border-bottom: 1px solid var(--border); }
-details.filter table { margin: 0; }
+details.filter .table-wrap { margin: 0; }
 details.filter td { padding: 0.4rem 0.9rem; }
 
 /* ---------- Cards ---------- */
@@ -348,4 +353,61 @@ details.filter td { padding: 0.4rem 0.9rem; }
     background: rgba(0, 0, 0, 0.4);
     z-index: 40;
   }
+}
+
+/* ---------- Properties table → cards on phones ----------
+   Five columns can't fit a phone even with the scroll-wrap, so stack each row
+   into a labeled card (the column name comes from each cell's data-label). The
+   table fits its wrapper once it's display:block, so .table-wrap never scrolls
+   here; other tables keep the scroll fallback above. */
+@media (max-width: 640px) {
+  .props { min-width: 0; }
+  .props, .props tbody, .props tr, .props td { display: block; }
+
+  /* Visually hide the header row; data-label replaces it per cell. */
+  .props thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .props tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-soft);
+    padding: 0.25rem 0.9rem 0.45rem;
+    margin: 0 0 0.75rem;
+  }
+
+  .props td {
+    position: relative;
+    border-bottom: 0;
+    padding: 0.4rem 0 0.4rem 7rem;
+    min-height: 1.5rem;
+  }
+  .props td + td { border-top: 1px solid var(--border); }
+  .props td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    top: 0.4rem;
+    width: 6.25rem;
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-muted);
+  }
+  /* Cells with no content (e.g. no constraints/description) collapse instead of
+     showing a lone label. Relies on the template emitting truly empty <td>s. */
+  .props td:empty { display: none; }
+  /* The merged "server-managed" cell spans the full width with no label. */
+  .props td[colspan] { padding-left: 0; }
+  .props td[colspan]::before { content: none; }
 }

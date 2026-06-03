@@ -16,49 +16,49 @@
   {% if resource.properties.is_empty() && resource.system_properties.is_empty() %}
   <p class="muted">This resource has no documented fields.</p>
   {% else %}
-  <table class="props">
-    <thead>
-      <tr><th>Field</th><th>Type</th><th>Required</th><th>Constraints</th><th>Description</th></tr>
-    </thead>
-    <tbody>
-      {% for prop in resource.properties %}
-      <tr>
-        <td>
-          <code>{{ prop.name }}</code>
-          {% if prop.label != prop.name %}<span class="prop-label">{{ prop.label }}</span>{% endif %}
-        </td>
-        <td><span class="type">{{ prop.type_label }}</span></td>
-        <td>
-          {% if prop.required %}<span class="req">required</span>
-          {% else %}<span class="opt">optional</span>{% endif %}
-        </td>
-        <td>
-          {% if let Some(default) = prop.default %}<div>default <code>{{ default }}</code></div>{% endif %}
-          {% for c in prop.constraints %}<div class="constraint">{{ c }}</div>{% endfor %}
-          {% if !prop.enum_values.is_empty() %}
-          <div class="enums">{% for v in prop.enum_values %}<code>{{ v }}</code>{% endfor %}</div>
-          {% endif %}
-        </td>
-        <td>{% if let Some(desc) = prop.description %}{{ desc }}{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table class="props">
+      <thead>
+        <tr><th>Field</th><th>Type</th><th>Required</th><th>Constraints</th><th>Description</th></tr>
+      </thead>
+      <tbody>
+        {% for prop in resource.properties %}
+        <tr>
+          <td data-label="Field">
+            <code>{{ prop.name }}</code>
+            {% if prop.label != prop.name %}<span class="prop-label">{{ prop.label }}</span>{% endif %}
+          </td>
+          <td data-label="Type"><span class="type">{{ prop.type_label }}</span></td>
+          <td data-label="Required">
+            {% if prop.required %}<span class="req">required</span>
+            {% else %}<span class="opt">optional</span>{% endif %}
+          </td>
+          {# Kept on one line with no surrounding whitespace so an empty cell is
+             truly :empty and the mobile card layout can hide it. #}
+          <td data-label="Constraints">{% if let Some(default) = prop.default %}<div>default <code>{{ default }}</code></div>{% endif %}{% for c in prop.constraints %}<div class="constraint">{{ c }}</div>{% endfor %}{% if !prop.enum_values.is_empty() %}<div class="enums">{% for v in prop.enum_values %}<code>{{ v }}</code>{% endfor %}</div>{% endif %}</td>
+          <td data-label="Description">{% if let Some(desc) = prop.description %}{{ desc }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 
   {% if !resource.system_properties.is_empty() %}
   <h3 class="sub">System fields</h3>
-  <table class="props">
-    <tbody>
-      {% for prop in resource.system_properties %}
-      <tr>
-        <td><code>{{ prop.name }}</code></td>
-        <td><span class="type">{{ prop.type_label }}</span></td>
-        <td colspan="2" class="muted">server-managed</td>
-        <td>{% if let Some(desc) = prop.description %}{{ desc }}{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table class="props">
+      <tbody>
+        {% for prop in resource.system_properties %}
+        <tr>
+          <td data-label="Field"><code>{{ prop.name }}</code></td>
+          <td data-label="Type"><span class="type">{{ prop.type_label }}</span></td>
+          <td colspan="2" class="muted">server-managed</td>
+          <td data-label="Description">{% if let Some(desc) = prop.description %}{{ desc }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% endif %}
   {% endif %}
 </section>
@@ -67,30 +67,34 @@
 <section id="filters">
   <h2>Filters</h2>
   {% if !resource.structural_params.is_empty() %}
-  <table class="params">
-    <thead><tr><th>Parameter</th><th>Description</th></tr></thead>
-    <tbody>
-      {% for p in resource.structural_params %}
-      <tr><td><code>{{ p.name }}</code></td><td>{{ p.description }}</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table class="params">
+      <thead><tr><th>Parameter</th><th>Description</th></tr></thead>
+      <tbody>
+        {% for p in resource.structural_params %}
+        <tr><td><code>{{ p.name }}</code></td><td>{{ p.description }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% endif %}
   <p class="muted">Per-field filter operators (expand a field to see its operators):</p>
   {% for group in resource.filter_groups %}
   <details class="filter">
     <summary><code>{{ group.field }}</code> <span class="muted">{{ group.params.len() }} operators</span></summary>
-    <table class="params">
-      <tbody>
-        {% for p in group.params %}
-        <tr>
-          <td><code>{{ p.name }}</code></td>
-          <td><span class="type">{{ p.value_kind }}</span></td>
-          <td>{{ p.description }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table class="params">
+        <tbody>
+          {% for p in group.params %}
+          <tr>
+            <td><code>{{ p.name }}</code></td>
+            <td><span class="type">{{ p.value_kind }}</span></td>
+            <td>{{ p.description }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </details>
   {% endfor %}
 </section>
@@ -121,13 +125,15 @@
 
     {% if !op.errors.is_empty() %}
     <h4>Errors</h4>
-    <table class="params">
-      <tbody>
-        {% for e in op.errors %}
-        <tr><td><code>{{ e.status }}</code></td><td>{{ e.description }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table class="params">
+        <tbody>
+          {% for e in op.errors %}
+          <tr><td><code>{{ e.status }}</code></td><td>{{ e.description }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
     {% endif %}
   </article>
   {% endfor %}
