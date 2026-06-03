@@ -1,3 +1,4 @@
+pub(crate) mod health;
 pub(crate) mod include_query;
 pub(crate) mod list_query;
 pub(crate) mod middleware;

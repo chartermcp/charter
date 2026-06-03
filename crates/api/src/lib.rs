@@ -109,6 +109,7 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
         .with_state(state.clone());
 
     let mut root = Router::new()
+        .merge(handlers::health::router(state.clone()))
         .merge(v1)
         .nest("/api/auth", auth::router(state.auth.clone()));
 

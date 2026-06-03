@@ -25,6 +25,14 @@ impl Client {
         &self.pool
     }
 
+    /// Round-trip a trivial `SELECT 1` to confirm the pool can reach Postgres.
+    /// Backs the `/readyz` readiness probe; touches no tables so it works
+    /// before any schema exists.
+    pub async fn ping(&self) -> Result<()> {
+        sqlx::query("SELECT 1").execute(&self.pool).await?;
+        Ok(())
+    }
+
     /// Creates a new record in the table, returning the inserted row. Validation
     /// should be performed outside of this call.
     pub async fn insert(&self, table: &str, data: &Value) -> Result<Record> {

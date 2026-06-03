@@ -14,6 +14,7 @@
 
 mod env;
 mod export;
+mod health;
 mod import;
 mod init;
 mod jobs;
@@ -91,6 +92,13 @@ enum Command {
         #[command(subcommand)]
         command: resource::ResourceCommand,
     },
+    /// Probe a running server's health endpoint (used by the container HEALTHCHECK)
+    Health {
+        /// Check readiness (`/readyz`, includes a database ping) instead of
+        /// liveness (`/healthz`)
+        #[arg(long)]
+        ready: bool,
+    },
 }
 
 #[tokio::main]
@@ -121,5 +129,8 @@ async fn main() -> Result<(), CliError> {
         Command::Resource { command } => {
             resource::run(command, &cli.endpoint, cli.api_key.as_deref()).await
         }
+        // Also a pure HTTP client (hits the server's own /healthz|/readyz over
+        // --endpoint), so no DATABASE_URL gate.
+        Command::Health { ready } => health::run(&cli.endpoint, ready).await,
     }
 }
