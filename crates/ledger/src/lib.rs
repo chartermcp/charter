@@ -37,7 +37,7 @@ mod repository;
 mod schema;
 
 pub use error::{Error, Result};
-pub use repository::{AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord};
+pub use repository::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord};
 pub use schema::{DROP_STATEMENTS, INDEXES, SCHEMA, STATEMENTS};
 
 /// JSON:API `type` and the URL collection segment for ledger records.

@@ -23,6 +23,7 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use db::Pool;
 
+mod audit;
 mod error;
 mod inputs;
 mod jsonapi;

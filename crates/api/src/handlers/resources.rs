@@ -9,8 +9,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use csv_import::{ImportBatchJob, PreviewReport, RowErrors, parse_csv, preview, validate_rows};
 use db::{
-    CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, FieldRow, Fields, FieldsFilter,
-    Record,
+    AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Entity, FieldRow,
+    Fields, FieldsFilter, Record,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -288,6 +288,42 @@ impl Validate for StoreRequest {
     }
 }
 
+/// The acting-user subject for an audit entry. Callers `.map` this over the
+/// optional principal — a `None` principal (a resource that opts into
+/// `allow_anonymous_access`) records no subject.
+fn user_subject(principal: &Principal) -> Entity {
+    let user = principal.user();
+    Entity {
+        kind: "user".to_owned(),
+        id: user.id.to_string(),
+        label: Some(user.name.clone()),
+    }
+}
+
+/// Append a best-effort audit record for a record mutation. A ledger failure is
+/// logged and swallowed — it must never turn a successful write into an error.
+async fn audit(
+    state: &AppState,
+    action: String,
+    subject: Option<Entity>,
+    object: Entity,
+    data: Value,
+) {
+    if let Err(err) = state
+        .ledger
+        .append(AppendRecord {
+            action,
+            subject,
+            object: Some(object),
+            data: Some(data),
+            ..Default::default()
+        })
+        .await
+    {
+        tracing::warn!(error = %err, "ledger append failed");
+    }
+}
+
 /// `POST /v1/{resource}` — create a single record. The body is parsed as a
 /// JSON:API document, projected to the caller-allowed fields, validated
 /// against each field's declared `field_type`, `required`, and `enum_values`,
@@ -296,6 +332,7 @@ impl Validate for StoreRequest {
 pub(crate) async fn store(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
+    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     let resource_name = ctx.resource.name.as_str();
@@ -327,6 +364,18 @@ pub(crate) async fn store(
         .await
     {
         Ok(record) => {
+            audit(
+                &state,
+                format!("{resource_name}.created"),
+                principal.as_ref().map(user_subject),
+                Entity {
+                    kind: resource_name.to_owned(),
+                    id: record.id.to_string(),
+                    label: None,
+                },
+                json!({ "after": record.data.clone() }),
+            )
+            .await;
             let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
             Document::new(data).into_response_with(StatusCode::CREATED)
         }
@@ -376,7 +425,21 @@ pub(crate) async fn replace(
         .update(resource_name, existing.id, &Value::Object(attributes))
         .await
     {
-        Ok(Some(record)) => updated_response(resource_name, record, &ctx.allowed_fields),
+        Ok(Some(record)) => {
+            audit(
+                &state,
+                format!("{resource_name}.replaced"),
+                principal.as_ref().map(user_subject),
+                Entity {
+                    kind: resource_name.to_owned(),
+                    id: record.id.to_string(),
+                    label: None,
+                },
+                json!({ "before": existing.data, "after": record.data.clone() }),
+            )
+            .await;
+            updated_response(resource_name, record, &ctx.allowed_fields)
+        }
         Ok(None) => not_found_response(),
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, %id, "replace failed");
@@ -421,7 +484,21 @@ pub(crate) async fn update(
         .patch(resource_name, existing.id, &Value::Object(attributes))
         .await
     {
-        Ok(Some(record)) => updated_response(resource_name, record, &ctx.allowed_fields),
+        Ok(Some(record)) => {
+            audit(
+                &state,
+                format!("{resource_name}.updated"),
+                principal.as_ref().map(user_subject),
+                Entity {
+                    kind: resource_name.to_owned(),
+                    id: record.id.to_string(),
+                    label: None,
+                },
+                json!({ "before": existing.data, "after": record.data.clone() }),
+            )
+            .await;
+            updated_response(resource_name, record, &ctx.allowed_fields)
+        }
         Ok(None) => not_found_response(),
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, %id, "patch failed");
@@ -448,10 +525,24 @@ pub(crate) async fn destroy(
     };
 
     match state.client.delete(resource_name, existing.id).await {
-        Ok(true) => Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .body(axum::body::Body::empty())
-            .unwrap_or_else(|_| internal_error("failed to build 204")),
+        Ok(true) => {
+            audit(
+                &state,
+                format!("{resource_name}.deleted"),
+                principal.as_ref().map(user_subject),
+                Entity {
+                    kind: resource_name.to_owned(),
+                    id: existing.id.to_string(),
+                    label: None,
+                },
+                json!({ "before": existing.data }),
+            )
+            .await;
+            Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| internal_error("failed to build 204"))
+        }
         // A `false` here means another request slipped in between the load
         // and the delete; treat it the same as a fresh 404 so the caller
         // doesn't have to differentiate.

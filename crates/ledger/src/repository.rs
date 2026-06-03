@@ -22,6 +22,16 @@ pub struct Entity {
     pub label: Option<String>,
 }
 
+/// The resolved acting principal for a request, carrying the subject [`Entity`]
+/// to stamp on audit records.
+///
+/// An upstream auth layer (which knows about the `auth` crate) resolves the
+/// caller and stashes this in the request extensions, so audit-writing handlers
+/// in crates that must not depend on `auth` (e.g. `fields`, which `db` depends
+/// on) can name a subject by extracting `Option<Extension<Actor>>`.
+#[derive(Debug, Clone)]
+pub struct Actor(pub Entity);
+
 /// One immutable audit record to append.
 ///
 /// `action` is required; everything else is optional. `at` defaults to the

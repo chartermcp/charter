@@ -14,8 +14,12 @@
 use std::time::Instant;
 
 use async_trait::async_trait;
-use db::{Client, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Resources};
+use db::{
+    AppendRecord, Client, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Entity,
+    Ledger, Resources,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 /// Payload for `csv.import.batch` jobs. Carries only row ids — the actual
@@ -86,6 +90,13 @@ impl queue::Job for ImportBatchJob {
 
         let client = Client::new(ctx.pool.clone());
         let import_rows = CsvImportRows::new(ctx.pool.clone());
+        let ledger = Ledger::new(ctx.pool.clone());
+        // The actor is whoever created the import run; `None` if unknown.
+        let subject = import.created_by.map(|uid| Entity {
+            kind: "user".to_owned(),
+            id: uid.to_string(),
+            label: None,
+        });
         let start = Instant::now();
 
         for row in rows {
@@ -112,6 +123,37 @@ impl queue::Job for ImportBatchJob {
                         otel.counter("csv.import.rows.success")
                             .attr("resource", resource_name.clone())
                             .inc();
+                    }
+                    // Best-effort audit entry. `idempotency_key = row.id` makes
+                    // a whole-batch retry safe: the row is already stamped
+                    // `Inserted` (so it won't re-insert), and a re-append with
+                    // the same key is a no-op. A ledger failure must not turn a
+                    // successful insert into a lost/duplicated entry, so we log
+                    // and continue rather than returning `Err`.
+                    if let Err(err) = ledger
+                        .append(AppendRecord {
+                            action: format!("{resource_name}.created"),
+                            subject: subject.clone(),
+                            object: Some(Entity {
+                                kind: resource_name.clone(),
+                                id: record.id.to_string(),
+                                label: None,
+                            }),
+                            data: Some(json!({ "after": record.data })),
+                            context: Some(json!({
+                                "source": "csv.import",
+                                "import_id": self.import_id,
+                            })),
+                            idempotency_key: Some(row.id.to_string()),
+                            ..Default::default()
+                        })
+                        .await
+                    {
+                        tracing::warn!(
+                            error = %err,
+                            row_id = %row.id,
+                            "ledger append failed"
+                        );
                     }
                 }
                 Err(err) => {

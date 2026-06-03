@@ -5,10 +5,11 @@
 //! JSON:API document built with the shared [`validation`] helpers. Inputs are
 //! parsed + validated by the [`Valid`](validation::Valid) extractor.
 
+use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::Pool;
+use db::{Actor, AppendRecord, Entity, Ledger, Pool};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use validation::{Document, Valid, resource};
@@ -17,6 +18,35 @@ use crate::error::Error;
 use crate::inputs::{CreateWebhookInput, RetryConfigInput, UpdateWebhookInput};
 use crate::repository::Webhooks;
 use crate::types::{CreateWebhook, UpdateWebhook, WebhookRow};
+
+/// Append a best-effort audit entry for a webhook mutation. The subject is the
+/// admin resolved by the parent router and stashed as a [`db::Actor`] request
+/// extension. `after` is the secret-free JSON:API view of the row (never the
+/// raw row, which carries `secret`). Ledger failures are logged and swallowed.
+async fn audit(
+    pool: &Pool,
+    actor: Option<Actor>,
+    action: &str,
+    id: String,
+    after: Option<Value>,
+) {
+    let result = Ledger::new(pool.clone())
+        .append(AppendRecord {
+            action: action.to_owned(),
+            subject: actor.map(|a| a.0),
+            object: Some(Entity {
+                kind: "webhook".to_owned(),
+                id,
+                label: None,
+            }),
+            data: after.map(|v| json!({ "after": v })),
+            ..Default::default()
+        })
+        .await;
+    if let Err(err) = result {
+        tracing::warn!(error = %err, action, "ledger append failed");
+    }
+}
 
 /// Build the JSON:API resource object for a row. `secret` is intentionally
 /// never included.
@@ -65,6 +95,7 @@ pub(crate) async fn show(
 
 pub(crate) async fn store(
     State(pool): State<Pool>,
+    actor: Option<Extension<Actor>>,
     Valid(body): Valid<CreateWebhookInput>,
 ) -> Result<impl IntoResponse, Error> {
     let headers = match body.headers.as_ref() {
@@ -77,7 +108,7 @@ pub(crate) async fn store(
         None => None,
     };
 
-    let row = Webhooks::new(pool)
+    let row = Webhooks::new(pool.clone())
         .create(CreateWebhook {
             name: body.name,
             url: body.url,
@@ -88,11 +119,20 @@ pub(crate) async fn store(
             field_ids,
         })
         .await?;
+    audit(
+        &pool,
+        actor.map(|Extension(a)| a),
+        "webhook.created",
+        row.id.to_string(),
+        Some(to_resource(&row)),
+    )
+    .await;
     Ok(Document::new(to_resource(&row)).into_response_with(StatusCode::CREATED))
 }
 
 pub(crate) async fn update(
     State(pool): State<Pool>,
+    actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateWebhookInput>,
 ) -> Result<impl IntoResponse, Error> {
@@ -110,7 +150,7 @@ pub(crate) async fn update(
         None => None,
     };
 
-    let row = Webhooks::new(pool)
+    let row = Webhooks::new(pool.clone())
         .update(
             id,
             UpdateWebhook {
@@ -124,14 +164,31 @@ pub(crate) async fn update(
         )
         .await?
         .ok_or(Error::NotFound)?;
+    audit(
+        &pool,
+        actor.map(|Extension(a)| a),
+        "webhook.updated",
+        row.id.to_string(),
+        Some(to_resource(&row)),
+    )
+    .await;
     Ok(Document::new(to_resource(&row)))
 }
 
 pub(crate) async fn destroy(
     State(pool): State<Pool>,
+    actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, Error> {
-    if Webhooks::new(pool).delete(id).await? {
+    if Webhooks::new(pool.clone()).delete(id).await? {
+        audit(
+            &pool,
+            actor.map(|Extension(a)| a),
+            "webhook.deleted",
+            id.to_string(),
+            None,
+        )
+        .await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Error::NotFound)

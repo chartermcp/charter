@@ -20,6 +20,7 @@ use auth::Principal;
 use axum::extract::{FromRequestParts, Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use ledger::{Actor, Entity};
 use setup::Setup;
 
 use crate::AppState;
@@ -61,6 +62,17 @@ pub(crate) async fn require_admin(
     if principal.user().role.as_deref() != Some(state.auth.config.admin_role.as_str()) {
         return ApiError::Forbidden.into_response();
     }
+
+    // Stash the resolved admin as a ledger `Actor` so the registry write
+    // handlers — including those in the `fields`/`webhooks` crates, which must
+    // not depend on `auth` — can record who made the change without re-running
+    // auth resolution.
+    let user = principal.user();
+    parts.extensions.insert(Actor(Entity {
+        kind: "user".to_owned(),
+        id: user.id.to_string(),
+        label: Some(user.name.clone()),
+    }));
 
     next.run(Request::from_parts(parts, body)).await
 }

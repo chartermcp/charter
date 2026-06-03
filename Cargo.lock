@@ -1174,6 +1174,7 @@ dependencies = [
  "axum",
  "chrono",
  "kernel",
+ "ledger",
  "serde",
  "serde_json",
  "sqlx",

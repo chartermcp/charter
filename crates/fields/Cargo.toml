@@ -6,6 +6,10 @@ edition = "2024"
 [dependencies]
 axum = "0.8.9"
 kernel = { path = "../kernel" }
+# `ledger` (audit log) only — NOT `db`/`auth`, which would cycle (`db` depends
+# on `fields`). The acting admin is supplied as a `ledger::Actor` request
+# extension by the parent router's auth layer.
+ledger = { path = "../ledger" }
 validation = { path = "../validation" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

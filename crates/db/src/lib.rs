@@ -32,7 +32,7 @@ pub use imports::{
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
 };
 pub use kernel::{Error, Pool, Result, STANDARD_COLUMNS, connect_from_env};
-pub use ledger::{AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord};
+pub use ledger::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord};
 pub use manager::Manager;
 pub use name::safe_table_name;
 pub use permissions::{

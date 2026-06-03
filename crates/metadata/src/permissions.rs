@@ -1,3 +1,4 @@
+use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -5,12 +6,14 @@ use db::{
     CreatePermission as DbCreate, PermissionRow, Permissions, PermissionsFilter,
     UpdatePermission as DbUpdate,
 };
+use ledger::Actor;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use validation::Valid;
 
 use crate::AppState;
+use crate::audit;
 use crate::error::ApiError;
 use crate::inputs::{CreatePermission, UpdatePermission};
 use crate::jsonapi::{AsResource, Collection, Created, Document, Resource, one_relationship};
@@ -75,6 +78,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
+    actor: Option<Extension<Actor>>,
     Valid(body): Valid<CreatePermission>,
 ) -> Result<impl IntoResponse, ApiError> {
     let fields = serde_json::to_value(&body.fields)?;
@@ -91,6 +95,14 @@ pub(crate) async fn create(
             checks,
         })
         .await?;
+    audit::record(
+        &state.pool,
+        actor.map(|Extension(a)| a),
+        "permission.created",
+        audit::object("permission", row.id),
+        serde_json::to_value(&row).ok(),
+    )
+    .await;
     Ok(Created(Document {
         data: row.as_resource(),
     }))
@@ -98,6 +110,7 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
+    actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdatePermission>,
 ) -> Result<Document, ApiError> {
@@ -119,18 +132,35 @@ pub(crate) async fn update(
                 checks,
             },
         )
-        .await?;
-    row.map(|r| Document {
-        data: r.as_resource(),
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    audit::record(
+        &state.pool,
+        actor.map(|Extension(a)| a),
+        "permission.updated",
+        audit::object("permission", row.id),
+        serde_json::to_value(&row).ok(),
+    )
+    .await;
+    Ok(Document {
+        data: row.as_resource(),
     })
-    .ok_or(ApiError::NotFound)
 }
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
+    actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     if Permissions::new(state.pool.clone()).delete(id).await? {
+        audit::record(
+            &state.pool,
+            actor.map(|Extension(a)| a),
+            "permission.deleted",
+            audit::object("permission", id),
+            None,
+        )
+        .await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::NotFound)

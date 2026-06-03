@@ -20,8 +20,9 @@ use axum::{
     Router,
     routing::{delete, get, patch, post, put},
 };
-use db::Client;
+use db::{Client, Ledger};
 use queue::Queue;
+use serde_json::json;
 use validation::ErrorDocument;
 
 mod context;
@@ -31,6 +32,7 @@ mod handlers;
 pub struct AppState {
     pub auth: AuthState,
     pub client: Client,
+    pub ledger: Ledger,
     pub queue: Queue,
     pub otel: otel::Otel,
 }
@@ -45,6 +47,7 @@ impl AppState {
         Self {
             auth,
             client: Client::new(pool.clone()),
+            ledger: Ledger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
             queue: Queue::new(pool),
             otel,
         }

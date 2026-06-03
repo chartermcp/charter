@@ -5,10 +5,12 @@
 //! JSON:API document built with the shared [`validation`] helpers. Inputs are
 //! parsed + validated by the [`Valid`](validation::Valid) extractor.
 
+use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::Pool;
+use ledger::{Actor, AppendRecord, Entity, Ledger};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -17,6 +19,34 @@ use validation::{Document, Valid};
 use crate::error::Error;
 use crate::inputs::{CreateFieldInput, UpdateFieldInput};
 use crate::repository::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField};
+
+/// Append a best-effort audit entry for a field mutation. The subject is the
+/// admin resolved by the parent router and stashed as a [`ledger::Actor`]
+/// request extension. Ledger failures are logged and swallowed.
+async fn audit(
+    pool: &Pool,
+    actor: Option<Actor>,
+    action: &str,
+    id: String,
+    after: Option<Value>,
+) {
+    let result = Ledger::new(pool.clone())
+        .append(AppendRecord {
+            action: action.to_owned(),
+            subject: actor.map(|a| a.0),
+            object: Some(Entity {
+                kind: "field".to_owned(),
+                id,
+                label: None,
+            }),
+            data: after.map(|v| json!({ "after": v })),
+            ..Default::default()
+        })
+        .await;
+    if let Err(err) = result {
+        tracing::warn!(error = %err, action, "ledger append failed");
+    }
+}
 
 /// Build the JSON:API resource object for a field row, including the `resource`
 /// relationship (which `validation::resource()` does not emit).
@@ -78,6 +108,7 @@ pub(crate) async fn show(
 
 pub(crate) async fn store(
     State(pool): State<Pool>,
+    actor: Option<Extension<Actor>>,
     Valid(body): Valid<CreateFieldInput>,
 ) -> Result<impl IntoResponse, Error> {
     let enum_values = match body.enum_values.as_ref() {
@@ -86,7 +117,7 @@ pub(crate) async fn store(
     };
     let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row = Fields::new(pool)
+    let row = Fields::new(pool.clone())
         .create(CreateField {
             resource_id: body.resource_id,
             name: body.name,
@@ -105,11 +136,20 @@ pub(crate) async fn store(
             relations: body.relations,
         })
         .await?;
+    audit(
+        &pool,
+        actor.map(|Extension(a)| a),
+        "field.created",
+        row.id.to_string(),
+        serde_json::to_value(&row).ok(),
+    )
+    .await;
     Ok(Document::new(to_resource(&row)).into_response_with(StatusCode::CREATED))
 }
 
 pub(crate) async fn update(
     State(pool): State<Pool>,
+    actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateFieldInput>,
 ) -> Result<impl IntoResponse, Error> {
@@ -119,7 +159,7 @@ pub(crate) async fn update(
     };
     let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row = Fields::new(pool)
+    let row = Fields::new(pool.clone())
         .update(
             id,
             UpdateField {
@@ -140,14 +180,31 @@ pub(crate) async fn update(
         )
         .await?
         .ok_or(Error::NotFound)?;
+    audit(
+        &pool,
+        actor.map(|Extension(a)| a),
+        "field.updated",
+        row.id.to_string(),
+        serde_json::to_value(&row).ok(),
+    )
+    .await;
     Ok(Document::new(to_resource(&row)))
 }
 
 pub(crate) async fn destroy(
     State(pool): State<Pool>,
+    actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, Error> {
-    if Fields::new(pool).delete(id).await? {
+    if Fields::new(pool.clone()).delete(id).await? {
+        audit(
+            &pool,
+            actor.map(|Extension(a)| a),
+            "field.deleted",
+            id.to_string(),
+            None,
+        )
+        .await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Error::NotFound)
