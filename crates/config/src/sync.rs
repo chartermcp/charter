@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use db::Manager;
-use serde_json::Value;
+use db::{AppendRecord, Entity, Ledger, Manager};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -11,8 +11,12 @@ use crate::{Error, Result};
 /// Apply `cfg` to the database.
 ///
 /// Upserts registry rows in the registry tables and (for each enabled resource)
-/// creates the matching data table via `db::Manager`. Idempotent — re-running
-/// with the same config is a no-op beyond `updated_at` bumps.
+/// creates the matching data table via `db::Manager`. Idempotent — each upsert's
+/// `DO UPDATE` is gated on a real difference, so re-running with an unchanged
+/// config touches no rows (no `updated_at` bump) and writes no ledger entries.
+///
+/// Every actual create/update is recorded in the audit ledger (best-effort,
+/// after the registry commit), attributed to a synthetic `config-import` actor.
 ///
 /// Pruning is intentionally not done here: rows present in the database but
 /// absent from `cfg` are left alone. Use `delete_resource` / `delete_webhook`
@@ -21,30 +25,67 @@ pub async fn import(pool: &PgPool, cfg: &Config) -> Result<()> {
     let mut tx = pool.begin().await?;
 
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
+    let mut changes: Vec<Change> = Vec::new();
+
     for r in &cfg.resources {
-        let id = upsert_resource(&mut tx, r).await?;
+        let (id, outcome) = upsert_resource(&mut tx, r).await?;
         resource_ids.insert(r.name.clone(), id);
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("resource.{verb}"),
+                object: entity("resource", id, Some(r.name.clone())),
+                after: serde_json::to_value(r)?,
+            });
+        }
     }
 
     for f in &cfg.fields {
         let resource_id = *resource_ids
             .get(&f.resource_name)
             .ok_or_else(|| Error::UnknownResource(f.resource_name.clone()))?;
-        upsert_field(&mut tx, resource_id, f).await?;
+        let (id, outcome) = upsert_field(&mut tx, resource_id, f).await?;
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("field.{verb}"),
+                object: entity("field", id, Some(f.name.clone())),
+                after: serde_json::to_value(f)?,
+            });
+        }
     }
 
     for p in &cfg.permissions {
         let resource_id = *resource_ids
             .get(&p.resource_name)
             .ok_or_else(|| Error::UnknownResource(p.resource_name.clone()))?;
-        upsert_permission(&mut tx, resource_id, p).await?;
+        let (id, outcome) = upsert_permission(&mut tx, resource_id, p).await?;
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("permission.{verb}"),
+                object: entity(
+                    "permission",
+                    id,
+                    Some(format!("{} {}", p.role, p.action.as_str())),
+                ),
+                after: serde_json::to_value(p)?,
+            });
+        }
     }
 
     for w in &cfg.webhooks {
-        upsert_webhook(&mut tx, w).await?;
+        let (id, outcome) = upsert_webhook(&mut tx, w).await?;
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("webhook.{verb}"),
+                object: entity("webhook", id, Some(w.name.clone())),
+                after: serde_json::to_value(w)?,
+            });
+        }
     }
 
     tx.commit().await?;
+
+    // Registry rows are committed; record what actually changed in the ledger.
+    record_changes(pool, changes).await;
 
     // Data tables (separate from the registry commit so a partial failure
     // here doesn't roll back metadata that was correctly stored).
@@ -68,6 +109,85 @@ pub async fn import(pool: &PgPool, cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Whether an upsert inserted a new row, updated an existing one, or matched an
+/// existing row that needed no change. Derived from each upsert's conditional
+/// `DO UPDATE ... WHERE` + `RETURNING ... (xmax::text::bigint = 0)`.
+#[derive(Clone, Copy)]
+enum Outcome {
+    Created,
+    Updated,
+    Unchanged,
+}
+
+impl Outcome {
+    /// Classify an upsert that returned a row: `inserted` (from `xmax = 0`) is
+    /// true for a fresh insert, false for an actual update. The no-row case
+    /// (an existing row that matched exactly) is [`Outcome::Unchanged`],
+    /// determined by the caller.
+    const fn from_insert(inserted: bool) -> Self {
+        if inserted { Self::Created } else { Self::Updated }
+    }
+
+    /// The ledger action verb for this outcome, or `None` for a no-op (which is
+    /// not recorded — re-importing an unchanged config writes no ledger rows).
+    const fn verb(self) -> Option<&'static str> {
+        match self {
+            Self::Created => Some("created"),
+            Self::Updated => Some("updated"),
+            Self::Unchanged => None,
+        }
+    }
+}
+
+/// One audited registry change captured during [`import`].
+struct Change {
+    action: String,
+    object: Entity,
+    after: Value,
+}
+
+/// The affected-row [`Entity`] for an audit record.
+fn entity(kind: &str, id: Uuid, label: Option<String>) -> Entity {
+    Entity {
+        kind: kind.to_owned(),
+        id: id.to_string(),
+        label,
+    }
+}
+
+/// Append the captured registry changes to the audit ledger, attributed to a
+/// synthetic `system`/`config-import` actor.
+///
+/// Best-effort: the registry rows are already committed, so a ledger failure is
+/// logged and swallowed rather than failing the import. Uses the pool (the
+/// import transaction is already committed).
+async fn record_changes(pool: &PgPool, changes: Vec<Change>) {
+    if changes.is_empty() {
+        return;
+    }
+    let ledger = Ledger::new(pool.clone());
+    let subject = Entity {
+        kind: "system".to_owned(),
+        id: "config-import".to_owned(),
+        label: None,
+    };
+    for change in changes {
+        let result = ledger
+            .append(AppendRecord {
+                action: change.action,
+                subject: Some(subject.clone()),
+                object: Some(change.object),
+                data: Some(json!({ "after": change.after })),
+                context: Some(json!({ "source": "config.import" })),
+                ..Default::default()
+            })
+            .await;
+        if let Err(err) = result {
+            tracing::warn!(error = %err, "config import: ledger append failed");
+        }
+    }
+}
+
 const fn needs_jsonb_key_index(f: &Field) -> bool {
     f.unique || f.sortable || matches!(f.ty, FieldType::Relation)
 }
@@ -75,8 +195,12 @@ const fn needs_jsonb_key_index(f: &Field) -> bool {
 async fn upsert_resource(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     r: &Resource,
-) -> Result<Uuid> {
-    let id: Uuid = sqlx::query_scalar(
+) -> Result<(Uuid, Outcome)> {
+    // The `WHERE` gates the `DO UPDATE` on a real difference, so an unchanged
+    // re-import neither bumps `updated_at` nor returns a row. `(xmax = 0)`
+    // (cast via text to dodge the `xid`/int operator ambiguity) is true for a
+    // fresh insert, false for an update.
+    let upserted: Option<(Uuid, bool)> = sqlx::query_as(
         r"INSERT INTO resources
              (name, description, enabled, read_only, allow_anonymous_access, updated_at)
            VALUES ($1, $2, $3, $4, $5, now())
@@ -86,23 +210,37 @@ async fn upsert_resource(
              read_only              = EXCLUDED.read_only,
              allow_anonymous_access = EXCLUDED.allow_anonymous_access,
              updated_at             = now()
-           RETURNING id",
+           WHERE resources.description            IS DISTINCT FROM EXCLUDED.description
+              OR resources.enabled                IS DISTINCT FROM EXCLUDED.enabled
+              OR resources.read_only              IS DISTINCT FROM EXCLUDED.read_only
+              OR resources.allow_anonymous_access IS DISTINCT FROM EXCLUDED.allow_anonymous_access
+           RETURNING id, (xmax::text::bigint = 0)",
     )
     .bind(&r.name)
     .bind(&r.description)
     .bind(r.enabled)
     .bind(r.read_only)
     .bind(r.allow_anonymous_access)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(id)
+
+    if let Some((id, inserted)) = upserted {
+        Ok((id, Outcome::from_insert(inserted)))
+    } else {
+        // Existing row matched exactly — fetch its id for FK resolution.
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM resources WHERE name = $1")
+            .bind(&r.name)
+            .fetch_one(&mut **tx)
+            .await?;
+        Ok((id, Outcome::Unchanged))
+    }
 }
 
 async fn upsert_field(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     resource_id: Uuid,
     f: &Field,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Outcome)> {
     let enum_values = if f.enum_values.is_empty() {
         Value::Null
     } else {
@@ -122,7 +260,7 @@ async fn upsert_field(
         None => Value::Null,
     };
 
-    let id: Uuid = sqlx::query_scalar(
+    let upserted: Option<(Uuid, bool)> = sqlx::query_as(
         r"INSERT INTO fields
              (resource_id, name, field_type, required, sortable, searchable, is_unique,
               display_name, description, content_type, default_value, enum_values,
@@ -143,7 +281,20 @@ async fn upsert_field(
              generated_from = EXCLUDED.generated_from,
              relations      = EXCLUDED.relations,
              updated_at     = now()
-           RETURNING id",
+           WHERE fields.field_type     IS DISTINCT FROM EXCLUDED.field_type
+              OR fields.required       IS DISTINCT FROM EXCLUDED.required
+              OR fields.sortable       IS DISTINCT FROM EXCLUDED.sortable
+              OR fields.searchable     IS DISTINCT FROM EXCLUDED.searchable
+              OR fields.is_unique      IS DISTINCT FROM EXCLUDED.is_unique
+              OR fields.display_name   IS DISTINCT FROM EXCLUDED.display_name
+              OR fields.description    IS DISTINCT FROM EXCLUDED.description
+              OR fields.content_type   IS DISTINCT FROM EXCLUDED.content_type
+              OR fields.default_value  IS DISTINCT FROM EXCLUDED.default_value
+              OR fields.enum_values    IS DISTINCT FROM EXCLUDED.enum_values
+              OR fields.validations    IS DISTINCT FROM EXCLUDED.validations
+              OR fields.generated_from IS DISTINCT FROM EXCLUDED.generated_from
+              OR fields.relations      IS DISTINCT FROM EXCLUDED.relations
+           RETURNING id, (xmax::text::bigint = 0)",
     )
     .bind(resource_id)
     .bind(&f.name)
@@ -160,16 +311,27 @@ async fn upsert_field(
     .bind(&validations)
     .bind(&generated_from)
     .bind(&relations)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(id)
+
+    if let Some((id, inserted)) = upserted {
+        Ok((id, Outcome::from_insert(inserted)))
+    } else {
+        let id: Uuid =
+            sqlx::query_scalar("SELECT id FROM fields WHERE resource_id = $1 AND name = $2")
+                .bind(resource_id)
+                .bind(&f.name)
+                .fetch_one(&mut **tx)
+                .await?;
+        Ok((id, Outcome::Unchanged))
+    }
 }
 
 async fn upsert_permission(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     resource_id: Uuid,
     p: &Permission,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Outcome)> {
     let fields = serde_json::to_value(&p.fields)?;
     let filters = if p.filters.is_empty() {
         Value::Null
@@ -182,7 +344,7 @@ async fn upsert_permission(
         Value::Array(p.checks.clone())
     };
 
-    let id: Uuid = sqlx::query_scalar(
+    let upserted: Option<(Uuid, bool)> = sqlx::query_as(
         r"INSERT INTO permissions
              (resource_id, role, action, fields, filters, checks, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, now())
@@ -191,7 +353,10 @@ async fn upsert_permission(
              filters    = EXCLUDED.filters,
              checks     = EXCLUDED.checks,
              updated_at = now()
-           RETURNING id",
+           WHERE permissions.fields  IS DISTINCT FROM EXCLUDED.fields
+              OR permissions.filters IS DISTINCT FROM EXCLUDED.filters
+              OR permissions.checks  IS DISTINCT FROM EXCLUDED.checks
+           RETURNING id, (xmax::text::bigint = 0)",
     )
     .bind(resource_id)
     .bind(&p.role)
@@ -199,15 +364,28 @@ async fn upsert_permission(
     .bind(&fields)
     .bind(&filters)
     .bind(&checks)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(id)
+
+    if let Some((id, inserted)) = upserted {
+        Ok((id, Outcome::from_insert(inserted)))
+    } else {
+        let id: Uuid = sqlx::query_scalar(
+            "SELECT id FROM permissions WHERE resource_id = $1 AND role = $2 AND action = $3",
+        )
+        .bind(resource_id)
+        .bind(&p.role)
+        .bind(p.action.as_str())
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok((id, Outcome::Unchanged))
+    }
 }
 
 async fn upsert_webhook(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     w: &Webhook,
-) -> Result<Uuid> {
+) -> Result<(Uuid, Outcome)> {
     let headers = match &w.headers {
         Some(h) => serde_json::to_value(h)?,
         None => Value::Null,
@@ -221,7 +399,7 @@ async fn upsert_webhook(
         None => Value::Null,
     };
 
-    let id: Uuid = sqlx::query_scalar(
+    let upserted: Option<(Uuid, bool)> = sqlx::query_as(
         r"INSERT INTO webhooks
              (name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, now())
@@ -233,7 +411,13 @@ async fn upsert_webhook(
              retry_config  = EXCLUDED.retry_config,
              field_ids     = EXCLUDED.field_ids,
              updated_at    = now()
-           RETURNING id",
+           WHERE webhooks.url           IS DISTINCT FROM EXCLUDED.url
+              OR webhooks.event_pattern IS DISTINCT FROM EXCLUDED.event_pattern
+              OR webhooks.enabled       IS DISTINCT FROM EXCLUDED.enabled
+              OR webhooks.headers       IS DISTINCT FROM EXCLUDED.headers
+              OR webhooks.retry_config  IS DISTINCT FROM EXCLUDED.retry_config
+              OR webhooks.field_ids     IS DISTINCT FROM EXCLUDED.field_ids
+           RETURNING id, (xmax::text::bigint = 0)",
     )
     .bind(&w.name)
     .bind(&w.url)
@@ -242,9 +426,18 @@ async fn upsert_webhook(
     .bind(&headers)
     .bind(&retry_config)
     .bind(&field_ids)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(id)
+
+    if let Some((id, inserted)) = upserted {
+        Ok((id, Outcome::from_insert(inserted)))
+    } else {
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM webhooks WHERE name = $1")
+            .bind(&w.name)
+            .fetch_one(&mut **tx)
+            .await?;
+        Ok((id, Outcome::Unchanged))
+    }
 }
 
 /// Remove a resource (cascades to its fields and permissions) and drop the

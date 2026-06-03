@@ -689,6 +689,7 @@ dependencies = [
  "serde_yaml_ng",
  "sqlx",
  "thiserror",
+ "tracing",
  "uuid",
 ]
 
