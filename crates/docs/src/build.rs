@@ -496,7 +496,16 @@ fn examples_for(
                 media_type: "text/csv".to_owned(),
                 body: example::csv_example(request_props),
             }),
-            Vec::new(),
+            vec![
+                jsonapi(
+                    "200 Preview (action=preview)",
+                    &example::import_preview_envelope(name, request_props),
+                ),
+                jsonapi(
+                    "202 Accepted (action=import)",
+                    &example::import_accepted_envelope(),
+                ),
+            ],
         ),
         // delete (204) and any unknown: no bodies.
         _ => (None, Vec::new()),
@@ -805,6 +814,49 @@ mod tests {
         assert!(req.body.contains("\"type\": \"things\""));
         assert!(req.body.contains("\"title\""));
         assert!(!create.responses.is_empty());
+    }
+
+    #[test]
+    fn import_operation_documents_request_and_responses() {
+        let (spec, resources, fields) = fixture();
+        let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
+        let import = doc.operations.iter().find(|o| o.id == "import").unwrap();
+
+        // CSV request example.
+        let req = import.request.as_ref().expect("import has a CSV request");
+        assert_eq!(req.media_type, "text/csv");
+
+        // Both preview (200) and accepted (202) response bodies are rendered.
+        let labels: Vec<&str> = import.responses.iter().map(|r| r.label.as_str()).collect();
+        assert!(
+            labels.iter().any(|l| l.contains("200")),
+            "import documents the preview response: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l.contains("202")),
+            "import documents the accepted response: {labels:?}"
+        );
+        let preview = import
+            .responses
+            .iter()
+            .find(|r| r.label.contains("200"))
+            .unwrap();
+        assert_eq!(preview.media_type, JSONAPI);
+        assert!(
+            preview.body.contains("csv_import_preview"),
+            "preview body shows the report envelope: {}",
+            preview.body
+        );
+        let accepted = import
+            .responses
+            .iter()
+            .find(|r| r.label.contains("202"))
+            .unwrap();
+        assert!(
+            accepted.body.contains("batch_id"),
+            "accepted body shows the batch descriptor: {}",
+            accepted.body
+        );
     }
 
     #[test]

@@ -10,6 +10,9 @@ use serde_json::{Map, Value, json};
 /// A stable sample UUID (the canonical `OpenAPI` example value) so generated
 /// docs don't churn between requests.
 const SAMPLE_UUID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
+/// A second stable sample UUID for the import `batch_id`, distinct from
+/// [`SAMPLE_UUID`] so the import id and batch id read as different resources.
+const SAMPLE_BATCH_UUID: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 /// A stable sample timestamp for `date-time` fields.
 const SAMPLE_DATETIME: &str = "2024-01-01T00:00:00Z";
 
@@ -98,6 +101,114 @@ pub(crate) fn collection_envelope(type_name: &str, props: &Map<String, Value>) -
         },
         "included": [],
     })
+}
+
+/// The `csv_import_preview` (200) body for `?action=preview`. Mirrors the
+/// shape in `openapi::spec::import_preview_response_schema`: maps the first
+/// couple of writable columns, then shows one unknown header and one sampled
+/// type mismatch so every section of the report is illustrated. `props` are
+/// the resource's writable (create-request) fields.
+pub(crate) fn import_preview_envelope(type_name: &str, props: &Map<String, Value>) -> Value {
+    // A few real columns mapped to their fields, in declared order.
+    let mut mapping: Vec<Value> = props
+        .iter()
+        .take(2)
+        .map(|(name, schema)| {
+            json!({
+                "header": name,
+                "field": name,
+                "field_type": field_type_label(schema),
+                "required": true,
+                "sortable": true,
+                "searchable": false,
+                "unique": false,
+                "display_name": Value::Null,
+                "description": Value::Null,
+                "content_type": Value::Null,
+            })
+        })
+        .collect();
+    // One header that matched no writable field — null field + metadata.
+    mapping.push(json!({
+        "header": "extra_column",
+        "field": Value::Null,
+        "field_type": Value::Null,
+        "required": Value::Null,
+        "sortable": Value::Null,
+        "searchable": Value::Null,
+        "unique": Value::Null,
+        "display_name": Value::Null,
+        "description": Value::Null,
+        "content_type": Value::Null,
+    }));
+
+    // A sampled coercion failure on the first mapped column, when there is one.
+    // A mapped column can still surface here: `mapping` records the column→field
+    // match, `type_mismatches` flags that some cell failed to coerce.
+    let type_mismatches: Value = props.iter().next().map_or_else(
+        || json!([]),
+        |(name, schema)| {
+            json!([{
+                "header": name,
+                "expected": field_type_label(schema),
+                "sample_row": 3,
+                "sample_value": "not-a-valid-value",
+            }])
+        },
+    );
+
+    json!({
+        "data": {
+            "type": "csv_import_preview",
+            "id": type_name,
+            "attributes": {
+                "mapping": mapping,
+                "unknown_headers": ["extra_column"],
+                "missing_required": [],
+                "type_mismatches": type_mismatches,
+                "total_rows": 25,
+            }
+        }
+    })
+}
+
+/// The `csv_import` (202) body for `?action=import`. Mirrors the shape in
+/// `openapi::spec::import_accepted_response_schema`: a staged-batch descriptor
+/// with tracking links. Fully static — the response doesn't vary by resource.
+pub(crate) fn import_accepted_envelope() -> Value {
+    json!({
+        "data": {
+            "type": "csv_import",
+            "id": SAMPLE_UUID,
+            "attributes": {
+                "batch_id": SAMPLE_BATCH_UUID,
+                "total_rows": 25,
+                "batch_count": 3,
+                "rows_per_job": 10,
+                "status": "pending",
+            }
+        }
+    })
+}
+
+/// Best-effort resource field-type label for a request-property schema, used
+/// in the synthetic preview `mapping`. Inverts
+/// `openapi::spec::base_schema_for_type` closely enough for an example.
+fn field_type_label(schema: &Value) -> &'static str {
+    if schema.get("enum").is_some() {
+        return "enum";
+    }
+    match schema.get("format").and_then(Value::as_str) {
+        Some("uuid") => return "uuid",
+        Some("date-time") => return "datetime",
+        _ => {}
+    }
+    match schema.get("type").and_then(Value::as_str) {
+        Some("string") => "string",
+        Some("integer" | "number") => "number",
+        Some("boolean") => "boolean",
+        _ => "json",
+    }
 }
 
 /// A two-line CSV sample (header + one row) for the bulk-import endpoint.
@@ -191,6 +302,80 @@ mod tests {
         }
         assert!(env["data"].is_array());
         assert!(env["included"].is_array());
+    }
+
+    #[test]
+    fn import_preview_envelope_shape() {
+        let mut props = Map::new();
+        props.insert("title".to_owned(), json!({ "type": "string" }));
+        props.insert("price".to_owned(), json!({ "type": "number" }));
+        let env = import_preview_envelope("properties", &props);
+
+        assert_eq!(env["data"]["type"], json!("csv_import_preview"));
+        assert_eq!(env["data"]["id"], json!("properties"));
+        let attrs = &env["data"]["attributes"];
+
+        // Real columns map to their fields; the synthetic unknown column has a
+        // null field and is echoed in `unknown_headers`.
+        let mapping = attrs["mapping"].as_array().unwrap();
+        assert!(
+            mapping
+                .iter()
+                .any(|m| m["header"] == json!("title") && m["field"] == json!("title")),
+            "title column is mapped"
+        );
+        let unknown = mapping
+            .iter()
+            .find(|m| m["header"] == json!("extra_column"))
+            .expect("unknown column present");
+        assert!(unknown["field"].is_null(), "unknown column has null field");
+        assert_eq!(attrs["unknown_headers"], json!(["extra_column"]));
+        assert!(attrs["missing_required"].as_array().unwrap().is_empty());
+
+        // The sampled mismatch carries the full entry shape.
+        let mismatch = &attrs["type_mismatches"][0];
+        assert!(mismatch["header"].is_string());
+        assert!(mismatch["sample_row"].is_number());
+        assert!(mismatch["sample_value"].is_string());
+        assert_eq!(attrs["total_rows"], json!(25));
+    }
+
+    #[test]
+    fn import_accepted_envelope_shape() {
+        let env = import_accepted_envelope();
+        assert_eq!(env["data"]["type"], json!("csv_import"));
+        let attrs = &env["data"]["attributes"];
+        for key in [
+            "batch_id",
+            "total_rows",
+            "batch_count",
+            "rows_per_job",
+            "status",
+        ] {
+            assert!(attrs.get(key).is_some(), "attributes missing `{key}`");
+        }
+        assert_eq!(attrs["status"], json!("pending"));
+        // No `links`: the import/batch tracking routes aren't served, so we
+        // don't advertise dangling URIs.
+        assert!(
+            env["data"].get("links").is_none(),
+            "import response carries no links block"
+        );
+    }
+
+    #[test]
+    fn field_type_label_maps_schema_to_resource_type() {
+        assert_eq!(field_type_label(&json!({ "type": "string" })), "string");
+        assert_eq!(field_type_label(&json!({ "type": "number" })), "number");
+        assert_eq!(
+            field_type_label(&json!({ "type": "string", "format": "uuid" })),
+            "uuid"
+        );
+        assert_eq!(
+            field_type_label(&json!({ "type": "string", "enum": ["a"] })),
+            "enum"
+        );
+        assert_eq!(field_type_label(&json!({})), "json");
     }
 
     #[test]

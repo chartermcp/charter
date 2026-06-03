@@ -362,18 +362,23 @@ fn import_operation(resource_name: &str, tag: &str) -> Value {
         },
         "responses": {
             "200": {
-                "description": "Preview report (when `action=preview`)",
+                "description": "Preview report (when `action=preview`). No rows are \
+                    staged; the report describes how the CSV columns map onto the \
+                    resource's writable fields and which rows would fail.",
                 "content": {
                     schemas::JSONAPI_MEDIA_TYPE: {
-                        "schema": { "type": "object" }
+                        "schema": import_preview_response_schema(resource_name)
                     }
                 }
             },
             "202": {
-                "description": "Import batch accepted (when `action=import`)",
+                "description": "Import batch accepted (when `action=import`). Every \
+                    row validated, was staged in `csv_imports`/`csv_import_rows`, and \
+                    an async job batch was dispatched; the body carries the import id \
+                    and batch tracking links.",
                 "content": {
                     schemas::JSONAPI_MEDIA_TYPE: {
-                        "schema": { "type": "object" }
+                        "schema": import_accepted_response_schema()
                     }
                 }
             },
@@ -381,6 +386,203 @@ fn import_operation(resource_name: &str, tag: &str) -> Value {
             "401": error_ref("Authentication required"),
             "403": error_ref("Caller is not permitted to import this resource"),
             "422": error_ref("One or more rows failed validation"),
+        }
+    })
+}
+
+/// Response body for `POST /v1/{resource}/import?action=preview` (200). Mirrors
+/// `preview_response` in `crates/api/src/handlers/resources.rs`: a JSON:API
+/// document whose `data` is a synthetic `csv_import_preview` resource keyed by
+/// the resource name. Keep the two in sync.
+fn import_preview_response_schema(resource_name: &str) -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": {
+                "type": "object",
+                "required": ["type", "id", "attributes"],
+                "properties": {
+                    "type": { "type": "string", "const": "csv_import_preview" },
+                    "id": {
+                        "type": "string",
+                        "const": resource_name,
+                        "description": "Echoes the target resource name from the URL."
+                    },
+                    "attributes": {
+                        "type": "object",
+                        "required": [
+                            "mapping",
+                            "unknown_headers",
+                            "missing_required",
+                            "type_mismatches",
+                            "total_rows"
+                        ],
+                        "properties": {
+                            "mapping": {
+                                "type": "array",
+                                "description": "One entry per CSV header, in column order.",
+                                "items": import_column_mapping_schema()
+                            },
+                            "unknown_headers": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Headers that match no writable field; \
+                                    silently dropped on import."
+                            },
+                            "missing_required": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Required fields absent from the CSV \
+                                    header row; an import would fail validation."
+                            },
+                            "type_mismatches": {
+                                "type": "array",
+                                "description": "First coercion failure sampled per \
+                                    column (at most one entry per column).",
+                                "items": import_type_mismatch_schema()
+                            },
+                            "total_rows": {
+                                "type": "integer",
+                                "format": "int64",
+                                "minimum": 0,
+                                "description": "Data rows parsed from the CSV \
+                                    (excludes the header row)."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// One `mapping[]` entry. `field` and the metadata fields are `null` when the
+/// header matches no field the caller can write.
+fn import_column_mapping_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": [
+            "header",
+            "field",
+            "field_type",
+            "required",
+            "sortable",
+            "searchable",
+            "unique",
+            "display_name",
+            "description",
+            "content_type"
+        ],
+        "properties": {
+            "header": { "type": "string", "description": "The CSV column header." },
+            "field": {
+                "type": ["string", "null"],
+                "description": "Matched field name, or null for an unmapped column."
+            },
+            "field_type": {
+                "type": ["string", "null"],
+                "description": "The matched field's declared type."
+            },
+            "required": { "type": ["boolean", "null"] },
+            "sortable": { "type": ["boolean", "null"] },
+            "searchable": { "type": ["boolean", "null"] },
+            "unique": { "type": ["boolean", "null"] },
+            "display_name": { "type": ["string", "null"] },
+            "description": { "type": ["string", "null"] },
+            "content_type": { "type": ["string", "null"] }
+        }
+    })
+}
+
+/// One `type_mismatches[]` entry: the first cell in a column that failed to
+/// coerce to the mapped field's type.
+fn import_type_mismatch_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["header", "expected", "sample_row", "sample_value"],
+        "properties": {
+            "header": { "type": "string", "description": "The offending column header." },
+            "expected": {
+                "type": "string",
+                "description": "Field type the value failed to coerce into."
+            },
+            "sample_row": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "description": "Zero-based index of the first row whose value failed."
+            },
+            "sample_value": {
+                "type": "string",
+                "description": "The raw cell value that failed coercion."
+            }
+        }
+    })
+}
+
+/// Response body for `POST /v1/{resource}/import?action=import` (202). Mirrors
+/// the `import_branch` response in `crates/api/src/handlers/resources.rs`: a
+/// JSON:API document whose `data` is a `csv_import` resource describing the
+/// staged batch. Keep the two in sync.
+fn import_accepted_response_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": {
+                "type": "object",
+                "required": ["type", "id", "attributes"],
+                "properties": {
+                    "type": { "type": "string", "const": "csv_import" },
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The `csv_imports` row id tracking this import."
+                    },
+                    "attributes": {
+                        "type": "object",
+                        "required": [
+                            "batch_id",
+                            "total_rows",
+                            "batch_count",
+                            "rows_per_job",
+                            "status"
+                        ],
+                        "properties": {
+                            "batch_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "The dispatched job batch id."
+                            },
+                            "total_rows": {
+                                "type": "integer",
+                                "format": "int32",
+                                "minimum": 0,
+                                "description": "Validated rows staged for insertion."
+                            },
+                            "batch_count": {
+                                "type": "integer",
+                                "format": "int64",
+                                "minimum": 0,
+                                "description": "Jobs in the batch \
+                                    (`ceil(total_rows / rows_per_job)`)."
+                            },
+                            "rows_per_job": {
+                                "type": "integer",
+                                "format": "int64",
+                                "description": "Rows each job inserts (fixed at dispatch)."
+                            },
+                            "status": {
+                                "type": "string",
+                                "enum": ["pending"],
+                                "description": "Always `pending` at dispatch; poll the \
+                                    import record for progress."
+                            }
+                        }
+                    }
+                }
+            }
         }
     })
 }
@@ -981,6 +1183,64 @@ mod tests {
         let r2 = resource("other", true, false);
         let spec2 = build_spec(&[r2], &[], &[], false);
         assert!(spec2["paths"]["/v1/other/import"].is_null());
+    }
+
+    #[test]
+    fn import_responses_have_defined_schemas() {
+        // The preview (200) and import (202) responses must carry structured
+        // schemas, not the old `{ "type": "object" }` placeholder — they're the
+        // contract `crates/api/.../resources.rs` serializes.
+        let r = resource("things", true, false);
+        let p = permission(r.id, "agent", "import");
+        let spec = build_spec(&[r], &[], &[p], false);
+        let import = &spec["paths"]["/v1/things/import"]["post"];
+
+        // Preview (200): JSON:API doc with a `csv_import_preview` resource whose
+        // attributes spell out the report shape.
+        let preview_attrs = &import["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"]["properties"]["attributes"];
+        let preview_props = preview_attrs["properties"].as_object().unwrap();
+        for key in [
+            "mapping",
+            "unknown_headers",
+            "missing_required",
+            "type_mismatches",
+            "total_rows",
+        ] {
+            assert!(
+                preview_props.contains_key(key),
+                "preview attributes must document `{key}`"
+            );
+        }
+        assert_eq!(
+            preview_attrs["properties"]["mapping"]["items"]["properties"]["header"]["type"]
+                .as_str(),
+            Some("string"),
+            "each mapping entry documents its CSV header"
+        );
+
+        // Import (202): a `csv_import` resource with batch-tracking attributes.
+        let accepted = &import["responses"]["202"]["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"];
+        assert_eq!(
+            accepted["properties"]["type"]["const"].as_str(),
+            Some("csv_import")
+        );
+        let accepted_attrs = accepted["properties"]["attributes"]["properties"]
+            .as_object()
+            .unwrap();
+        for key in [
+            "batch_id",
+            "total_rows",
+            "batch_count",
+            "rows_per_job",
+            "status",
+        ] {
+            assert!(
+                accepted_attrs.contains_key(key),
+                "import attributes must document `{key}`"
+            );
+        }
     }
 
     #[test]

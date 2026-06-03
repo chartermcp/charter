@@ -1163,10 +1163,6 @@ async fn import_branch(
             "rows_per_job": ROWS_PER_JOB,
             "status": "pending",
         },
-        "links": {
-            "self": format!("/v1/_imports/{import_id}"),
-            "batch": format!("/v1/_batches/{}", dispatched.batch_id),
-        },
     });
 
     Document::new(response).into_response_with(StatusCode::ACCEPTED)
