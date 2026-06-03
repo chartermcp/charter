@@ -41,7 +41,7 @@ resolver = "3"
 
 [package]
 name = "snaapi"
-version = "0.9.0"
+version = "0.20.0"
 edition = "2024"
 
 [lints]

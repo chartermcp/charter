@@ -3196,7 +3196,7 @@ dependencies = [
 
 [[package]]
 name = "snaapi"
-version = "0.9.0"
+version = "0.20.0"
 dependencies = [
  "api",
  "auth",
