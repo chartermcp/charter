@@ -281,7 +281,7 @@ async fn callback_creates_user_and_session() {
 
     // 3. Database: user + account rows exist.
     let user_row: (Uuid, bool, Option<String>) =
-        sqlx::query_as(r#"SELECT id, "email_verified", role FROM "user" WHERE email = $1"#)
+        sqlx::query_as(r#"SELECT id, email_verified, role FROM users WHERE email = $1"#)
             .bind(&email)
             .fetch_one(&app.pool)
             .await
@@ -291,7 +291,7 @@ async fn callback_creates_user_and_session() {
     assert_eq!(role.as_deref(), Some("user"));
 
     let account_row: (String, String) =
-        sqlx::query_as(r#"SELECT "providerId", "accountId" FROM account WHERE "userId" = $1"#)
+        sqlx::query_as(r#"SELECT provider_id, account_id FROM accounts WHERE user_id = $1"#)
             .bind(user_id)
             .fetch_one(&app.pool)
             .await
@@ -324,7 +324,7 @@ async fn callback_returning_user_keeps_same_account_id() {
         .unwrap();
     assert_eq!(cb1.status(), 302);
 
-    let user_id_1: Uuid = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE email = $1"#)
+    let user_id_1: Uuid = sqlx::query_scalar(r#"SELECT id FROM users WHERE email = $1"#)
         .bind(&email)
         .fetch_one(&app.pool)
         .await
@@ -348,7 +348,7 @@ async fn callback_returning_user_keeps_same_account_id() {
         .unwrap();
     assert_eq!(cb2.status(), 302);
 
-    let user_id_2: Uuid = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE email = $1"#)
+    let user_id_2: Uuid = sqlx::query_scalar(r#"SELECT id FROM users WHERE email = $1"#)
         .bind(&email)
         .fetch_one(&app.pool)
         .await
@@ -359,14 +359,14 @@ async fn callback_returning_user_keeps_same_account_id() {
     );
 
     // Exactly one user row and one account row.
-    let user_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "user" WHERE email = $1"#)
+    let user_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM users WHERE email = $1"#)
         .bind(&email)
         .fetch_one(&app.pool)
         .await
         .unwrap();
     assert_eq!(user_count, 1);
     let account_count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM account WHERE "providerId" = 'google' AND "accountId" = 'google-uid-42'"#,
+        r#"SELECT COUNT(*) FROM accounts WHERE provider_id = 'google' AND account_id = 'google-uid-42'"#,
     )
     .fetch_one(&app.pool)
     .await
@@ -896,7 +896,7 @@ async fn callback_refuses_to_link_unverified_email_to_existing_user() {
 
     // No google account was created against the existing user.
     let linked_count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM account WHERE "providerId" = 'google' AND "accountId" = 'attacker-uid'"#,
+        r#"SELECT COUNT(*) FROM accounts WHERE provider_id = 'google' AND account_id = 'attacker-uid'"#,
     )
     .fetch_one(&app.pool)
     .await
@@ -920,7 +920,7 @@ async fn callback_links_verified_oauth_email_to_existing_user() {
         .send()
         .await
         .unwrap();
-    let existing_id: Uuid = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE email = $1"#)
+    let existing_id: Uuid = sqlx::query_scalar(r#"SELECT id FROM users WHERE email = $1"#)
         .bind(&email)
         .fetch_one(&app.pool)
         .await
@@ -947,7 +947,7 @@ async fn callback_links_verified_oauth_email_to_existing_user() {
 
     // No new user row was created, but an account row now binds the existing
     // user to google.
-    let user_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "user" WHERE email = $1"#)
+    let user_count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM users WHERE email = $1"#)
         .bind(&email)
         .fetch_one(&app.pool)
         .await
@@ -955,7 +955,7 @@ async fn callback_links_verified_oauth_email_to_existing_user() {
     assert_eq!(user_count, 1, "no duplicate user");
 
     let linked_user: Uuid = sqlx::query_scalar(
-        r#"SELECT "userId" FROM account WHERE "providerId" = 'google' AND "accountId" = 'google-verified-uid'"#,
+        r#"SELECT user_id FROM accounts WHERE provider_id = 'google' AND account_id = 'google-verified-uid'"#,
     )
     .fetch_one(&app.pool)
     .await
