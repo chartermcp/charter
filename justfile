@@ -36,10 +36,13 @@ worker-dev:
 deploy:
     cd {{worker_dir}} && wrangler deploy
 
-# Install worker-build if it's missing (prefers cargo-binstall for speed).
+# Install worker-build + the wasm32 target if missing (prefers cargo-binstall for speed).
 _ensure-worker-build:
     #!/usr/bin/env bash
     set -euo pipefail
+    if command -v rustup >/dev/null 2>&1; then
+        rustup target add wasm32-unknown-unknown
+    fi
     if ! command -v worker-build >/dev/null 2>&1; then
         echo "worker-build not found, installing..."
         if command -v cargo-binstall >/dev/null 2>&1; then
@@ -73,6 +76,10 @@ ok: && test
 # Run the test suite.
 test:
     cargo test --workspace --locked
+
+# Full PR gate (run before opening a PR): fmt check + clippy + tests, then the release binary and worker wasm.
+ci: ok build worker-build
+    @echo "✓ ci passed — fmt, clippy, tests, release binary, and worker wasm"
 
 # Open an HTML coverage report (uses the cargo-llvm-cov alias).
 cov:
