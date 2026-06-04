@@ -9,10 +9,10 @@
 
 use sqlx::{Postgres, QueryBuilder};
 
+pub(crate) use shared::query::is_safe_field_name;
 pub use shared::query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
 };
-pub(crate) use shared::query::is_safe_field_name;
 
 use crate::{Error, Record, Result, safe_table_name};
 

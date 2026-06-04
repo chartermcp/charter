@@ -32,11 +32,11 @@ pub mod password;
 pub mod state;
 
 pub use config::AuthConfig;
-pub use shared::tokens;
 pub use error::{AuthError, AuthResult};
 pub use extract::JsonBody;
 pub use middleware::Principal;
 pub use oauth_client::{OAuthProviders, Provider, ProviderConfig};
+pub use shared::tokens;
 pub use state::AuthState;
 
 use axum::Router;

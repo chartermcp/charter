@@ -30,7 +30,10 @@ mod tests {
 
     #[test]
     fn extracts_bearer() {
-        assert_eq!(bearer_token(&map("Bearer abc123")).as_deref(), Some("abc123"));
+        assert_eq!(
+            bearer_token(&map("Bearer abc123")).as_deref(),
+            Some("abc123")
+        );
     }
 
     #[test]

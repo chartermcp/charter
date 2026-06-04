@@ -1,4 +1,6 @@
-use worker::*;
+use worker::{
+    Context, Env, EnvBinding, FormEntry, Method, Request, Response, Result, console_log, event,
+};
 
 #[event(fetch)]
 pub async fn main(mut req: Request, _env: Env, _ctx: Context) -> Result<Response> {
@@ -19,7 +21,7 @@ pub async fn main(mut req: Request, _env: Env, _ctx: Context) -> Result<Response
 
     if let Some(file) = req.form_data().await?.get("file") {
         return match file {
-            FormEntry::File(buf) => Response::ok(&format!("size = {}", buf.bytes().await?.len())),
+            FormEntry::File(buf) => Response::ok(format!("size = {}", buf.bytes().await?.len())),
             _ => Response::error("`file` part of POST form must be a file", 400),
         };
     }

@@ -95,6 +95,10 @@ async fn load_resource(app: &TestApp, name: &str) -> ResourceWithRelations {
 /// role. The middleware maps `POST /v1/{r}/import` to `Action::Import`, so
 /// permissions are looked up separately from `create` even when the field
 /// list is identical.
+///
+/// Idempotent: the registry already seeds some `import` permissions (e.g.
+/// `agent → properties` in `homes.yaml`), so this no-ops when one exists rather
+/// than colliding on the `(resource_id, role, action)` unique key.
 async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
     let permissions = Permissions::new(app.pool.clone());
     let resource = load_resource(app, resource_name).await;
@@ -105,6 +109,9 @@ async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
         })
         .await
         .expect("list perms");
+    if existing.iter().any(|p| p.action == "import") {
+        return;
+    }
     let create = existing
         .iter_mut()
         .find(|p| p.action == "create")
@@ -363,15 +370,16 @@ async fn validation_failure_returns_422_with_row_pointers() {
 #[tokio::test]
 async fn forbidden_without_import_permission() {
     let (app, roles) = setup().await;
-    // Agent has `create` on properties (from homes.yaml) but NOT `import` —
-    // we deliberately skip `add_import_permission` here.
-
-    let csv = "title,price,bedrooms,bathrooms,property_type,status,address,city,state,zip_code\n\
-               Sunny 3BR,750000,3,2,house,active,123 Main,Austin,TX,78701\n";
+    // `user` has `create` on favorites (from homes.yaml) but NOT `import` —
+    // unlike `agent → properties`, the registry does not seed favorites/import,
+    // so we deliberately skip `add_import_permission` here. The request must be
+    // denied at the permission layer.
+    let csv = "property_id,user_id\n\
+               00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000002\n";
 
     let response = roles
-        .agent
-        .post(app.url("/v1/properties/import"))
+        .user
+        .post(app.url("/v1/favorites/import"))
         .query(&[("action", "import")])
         .body(csv.to_owned())
         .send()
@@ -380,7 +388,7 @@ async fn forbidden_without_import_permission() {
     assert_eq!(
         response.status(),
         403,
-        "agent has `create` but not `import`; expect 403"
+        "user has `create` but not `import` on favorites; expect 403"
     );
 
     let body: Value = response.json().await.expect("error json");
