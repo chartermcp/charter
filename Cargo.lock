@@ -695,16 +695,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "console_error_panic_hook"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
-dependencies = [
- "cfg-if",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3296,9 +3286,7 @@ dependencies = [
 name = "snaapi-worker"
 version = "0.1.0"
 dependencies = [
- "console_error_panic_hook",
  "worker",
- "worker-macros",
 ]
 
 [[package]]
@@ -4705,7 +4693,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d3c60a70414db58e1890f3675d02692adace736657cb66994f220ae3780c90d"
 dependencies = [
  "async-trait",
- "axum",
  "bytes",
  "chrono",
  "futures-channel",
