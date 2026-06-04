@@ -1,39 +1,28 @@
-use std::io;
-use tower_service::Service;
-use worker::{Context, Env, HttpRequest, Result, event, wasm_bindgen};
-
-#[event(start)]
-fn start() {
-    console_error_panic_hook::set_once();
-}
+use worker::*;
 
 #[event(fetch)]
-async fn fetch(
-    req: HttpRequest,
-    _env: Env,
-    _ctx: Context,
-) -> Result<axum::http::Response<axum::body::Body>> {
-    let pool = db::connect_from_env()
-        .await
-        .map_err(|e| io::Error::other(format!("connect to database: {e}")))?;
+pub async fn main(mut req: Request, _env: Env, _ctx: Context) -> Result<Response> {
+    console_log!(
+        "{} {}, located at: {:?}, within: {}",
+        req.method().to_string(),
+        req.path(),
+        req.cf().unwrap().coordinates().unwrap_or_default(),
+        req.cf()
+            .unwrap()
+            .region()
+            .unwrap_or("unknown region".into())
+    );
 
-    let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
+    if !matches!(req.method(), Method::Post) {
+        return Response::error("Method Not Allowed", 405);
+    }
 
-    // Cloudflare Workers can't open the OTLP gRPC endpoint, so we hand the
-    // app a no-export OTel handle. Counters and histograms still operate
-    // in-memory; nothing is shipped anywhere.
-    let otel = otel::Otel::builder()
-        .service_name("snaapi-worker")
-        .service_version(env!("CARGO_PKG_VERSION"))
-        .disable_metrics()
-        .disable_logs()
-        .build()
-        .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
+    if let Some(file) = req.form_data().await?.get("file") {
+        return match file {
+            FormEntry::File(buf) => Response::ok(&format!("size = {}", buf.bytes().await?.len())),
+            _ => Response::error("`file` part of POST form must be a file", 400),
+        };
+    }
 
-    // Seed the setup gate as not-ready so the first request re-probes the
-    // database; a Workers instance is short-lived, so the in-process flag is
-    // effectively per-cold-start anyway.
-    let app_state = api::AppState::new(auth_state, otel, api::SetupState::new(false));
-
-    Ok(api::router(app_state).call(req).await?)
+    Response::error("Bad Request", 400)
 }
