@@ -501,6 +501,7 @@ async fn openapi_yaml_endpoint_returns_yaml_with_matching_paths() {
 async fn openapi_endpoint_returns_404_when_disabled() {
     let app = TestApp::spawn_opts(SpawnOptions {
         openapi_enabled: false,
+        ..Default::default()
     })
     .await;
 

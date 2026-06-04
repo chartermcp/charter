@@ -72,11 +72,18 @@ pub(crate) async fn run(addr: &str, start: bool) -> io::Result<()> {
     };
 
     let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
-    let app_state = api::AppState::new(auth_state.clone(), otel.clone());
+    // The same `setup` flag gates the api data-plane/auth surface and the
+    // metadata registry router, so a single install opens both.
+    let app_state = api::AppState::new(auth_state.clone(), otel.clone(), setup.clone());
 
     let mut app = Router::new().merge(api::router(app_state)).nest(
         "/v1/metadata",
-        metadata::router(pool.clone(), setup, auth_state),
+        metadata::router(
+            pool.clone(),
+            setup,
+            auth_state,
+            metadata::InstallConfig::from_env(),
+        ),
     );
 
     // Server-rendered docs site at `/docs`, powered by the same OpenAPI spec

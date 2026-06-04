@@ -23,13 +23,7 @@ use crate::types::{CreateWebhook, UpdateWebhook, WebhookRow};
 /// admin resolved by the parent router and stashed as a [`db::Actor`] request
 /// extension. `after` is the secret-free JSON:API view of the row (never the
 /// raw row, which carries `secret`). Ledger failures are logged and swallowed.
-async fn audit(
-    pool: &Pool,
-    actor: Option<Actor>,
-    action: &str,
-    id: String,
-    after: Option<Value>,
-) {
+async fn audit(pool: &Pool, actor: Option<Actor>, action: &str, id: String, after: Option<Value>) {
     let result = Ledger::new(pool.clone())
         .append(AppendRecord {
             action: action.to_owned(),

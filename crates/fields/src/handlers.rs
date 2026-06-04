@@ -23,13 +23,7 @@ use crate::repository::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField
 /// Append a best-effort audit entry for a field mutation. The subject is the
 /// admin resolved by the parent router and stashed as a [`ledger::Actor`]
 /// request extension. Ledger failures are logged and swallowed.
-async fn audit(
-    pool: &Pool,
-    actor: Option<Actor>,
-    action: &str,
-    id: String,
-    after: Option<Value>,
-) {
+async fn audit(pool: &Pool, actor: Option<Actor>, action: &str, id: String, after: Option<Value>) {
     let result = Ledger::new(pool.clone())
         .append(AppendRecord {
             action: action.to_owned(),

@@ -20,13 +20,18 @@ use axum::{
     Router,
     routing::{delete, get, patch, post, put},
 };
-use db::{Client, Ledger};
+use db::{Client, Ledger, Pool};
 use queue::Queue;
 use serde_json::json;
 use validation::ErrorDocument;
 
 mod context;
 mod handlers;
+
+// Re-export so top-level callers (e.g. the Cloudflare `worker` crate) can seed
+// the setup gate without depending on the `setup` crate directly. Also brings
+// `SetupState` into scope for the `AppState` field and `FromRef` impls below.
+pub use setup::SetupState;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -35,14 +40,19 @@ pub struct AppState {
     pub ledger: Ledger,
     pub queue: Queue,
     pub otel: otel::Otel,
+    /// Shared install-state flag gating the data plane and auth surface. The
+    /// same `SetupState` is handed to the `metadata` router so one install
+    /// opens every gate at once.
+    pub setup: SetupState,
 }
 
 impl AppState {
-    /// Build the unified state from an already-constructed `AuthState` and an
-    /// `Otel` handle. The DB client and queue handle are derived from the
-    /// auth state's pool so every component shares a single connection pool.
-    /// `otel` lets handlers emit metrics/spans without reaching for a global.
-    pub fn new(auth: AuthState, otel: otel::Otel) -> Self {
+    /// Build the unified state from an already-constructed `AuthState`, an
+    /// `Otel` handle, and the shared `SetupState`. The DB client and queue
+    /// handle are derived from the auth state's pool so every component shares
+    /// a single connection pool. `otel` lets handlers emit metrics/spans
+    /// without reaching for a global.
+    pub fn new(auth: AuthState, otel: otel::Otel, setup: SetupState) -> Self {
         let pool = auth.pool.clone();
         Self {
             auth,
@@ -50,6 +60,7 @@ impl AppState {
             ledger: Ledger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
             queue: Queue::new(pool),
             otel,
+            setup,
         }
     }
 }
@@ -60,6 +71,20 @@ impl AppState {
 impl FromRef<AppState> for AuthState {
     fn from_ref(state: &AppState) -> Self {
         state.auth.clone()
+    }
+}
+
+// Both required by the shared `setup::require_setup` gate, which pulls the
+// ready-flag and a pool out of whatever state it's mounted on.
+impl FromRef<AppState> for SetupState {
+    fn from_ref(state: &AppState) -> Self {
+        state.setup.clone()
+    }
+}
+
+impl FromRef<AppState> for Pool {
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.pool.clone()
     }
 }
 
@@ -111,10 +136,20 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
         ))
         .with_state(state.clone());
 
+    // The data plane and the auth surface stay closed (503 `setup_required`)
+    // until the instance is installed. Health and OpenAPI are intentionally
+    // left outside the gate so probes and docs work pre-setup.
+    let gated = Router::new()
+        .merge(v1)
+        .nest("/api/auth", auth::router(state.auth.clone()))
+        .layer(from_fn_with_state(
+            state.clone(),
+            setup::require_setup::<AppState>,
+        ));
+
     let mut root = Router::new()
         .merge(handlers::health::router(state.clone()))
-        .merge(v1)
-        .nest("/api/auth", auth::router(state.auth.clone()));
+        .merge(gated);
 
     if options.openapi_enabled {
         root = root.merge(handlers::openapi::router(state));

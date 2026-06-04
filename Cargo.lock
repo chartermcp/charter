@@ -103,6 +103,7 @@ dependencies = [
  "queue",
  "serde",
  "serde_json",
+ "setup",
  "tracing",
  "uuid",
  "validation",
@@ -1909,6 +1910,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonwebtoken"
+version = "9.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a87cc7a48537badeae96744432de36f4be2b4a34a05a5ef32e9dd8a1c169dde"
+dependencies = [
+ "base64",
+ "js-sys",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kernel"
 version = "1.0.0"
 dependencies = [
@@ -2046,6 +2060,7 @@ dependencies = [
  "config",
  "db",
  "fields",
+ "jsonwebtoken",
  "ledger",
  "serde",
  "serde_json",
@@ -3114,6 +3129,7 @@ dependencies = [
 name = "setup"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "db",
  "sqlx",
@@ -3121,7 +3137,9 @@ dependencies = [
  "testcontainers-modules",
  "thiserror",
  "tokio",
+ "tracing",
  "uuid",
+ "validation",
 ]
 
 [[package]]
@@ -3249,15 +3267,18 @@ dependencies = [
  "async-trait",
  "auth",
  "axum",
+ "base64",
  "config",
  "csv_import",
  "db",
  "fields",
+ "jsonwebtoken",
  "ledger",
  "metadata",
  "otel",
  "queue",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "serde_yaml_ng",

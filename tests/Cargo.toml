@@ -46,6 +46,9 @@ testcontainers-modules = { version = "0.15", features = ["postgres"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 wiremock = "0.6"
+jsonwebtoken = { version = "9", default-features = false }
+ring = "0.17"
+base64 = "0.22"
 
 [lints]
 workspace = true

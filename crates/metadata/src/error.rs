@@ -19,17 +19,38 @@ pub enum ApiError {
     #[error("database error: {0}")]
     Database(#[from] db::Error),
 
+    #[error("setup error: {0}")]
+    Setup(#[from] setup::Error),
+
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
-
-    #[error("the api has not been initialized")]
-    SetupRequired,
 
     #[error("authentication required")]
     Unauthorized,
 
     #[error("admin role required")]
     Forbidden,
+
+    /// Setup already completed — the install endpoint is permanently closed.
+    #[error("the api has already been installed")]
+    AlreadyInstalled,
+
+    /// The console-issued install JWT was missing, malformed, or failed any of
+    /// the signature/issuer/audience/subject/expiry checks. Deliberately
+    /// undifferentiated so callers can't probe which check failed.
+    #[error("invalid or missing install token")]
+    InvalidInstallToken,
+
+    /// `SNAAPI_CONSOLE_URL` / `SNAAPI_API_ID` are unset, so install JWTs can't
+    /// be verified — the endpoint can't operate until the operator configures
+    /// them.
+    #[error("the install endpoint is not configured")]
+    SetupNotConfigured,
+
+    /// Unexpected failure (e.g. password hashing or lock acquisition) that
+    /// isn't a client error. Details are logged, not returned.
+    #[error("an internal error occurred")]
+    Internal,
 }
 
 impl IntoResponse for ApiError {
@@ -56,6 +77,15 @@ impl ApiError {
                 simple(StatusCode::BAD_REQUEST, "bad_request", "Bad Request", msg)
             }
             Self::Database(err) => map_database_error(err),
+            Self::Setup(err) => {
+                tracing::error!(error = %err, "setup store error");
+                simple(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "Internal Server Error",
+                    "an internal error occurred".to_owned(),
+                )
+            }
             Self::Json(err) => {
                 tracing::error!(error = %err, "json serialization error");
                 simple(
@@ -65,14 +95,6 @@ impl ApiError {
                     "an internal error occurred".to_owned(),
                 )
             }
-            Self::SetupRequired => simple(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "setup_required",
-                "Service Unavailable",
-                "the database schema is not initialized \
-                 — check server logs for the startup error"
-                    .to_owned(),
-            ),
             Self::Unauthorized => simple(
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
@@ -83,6 +105,30 @@ impl ApiError {
                 StatusCode::FORBIDDEN,
                 "forbidden",
                 "Forbidden",
+                self.to_string(),
+            ),
+            Self::AlreadyInstalled => simple(
+                StatusCode::CONFLICT,
+                "already_installed",
+                "Conflict",
+                self.to_string(),
+            ),
+            Self::InvalidInstallToken => simple(
+                StatusCode::UNAUTHORIZED,
+                "invalid_install_token",
+                "Unauthorized",
+                self.to_string(),
+            ),
+            Self::SetupNotConfigured => simple(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "setup_not_configured",
+                "Service Unavailable",
+                self.to_string(),
+            ),
+            Self::Internal => simple(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Internal Server Error",
                 self.to_string(),
             ),
         }
@@ -261,23 +307,7 @@ fn parse_key_detail(detail: &str) -> Option<KeyDetail> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApiError, parse_key_detail};
-    use axum::http::StatusCode;
-
-    #[test]
-    fn setup_required_maps_to_503_jsonapi() {
-        let (status, err) = ApiError::SetupRequired.into_jsonapi_error();
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(err.status, "503");
-        assert_eq!(err.code, "setup_required");
-        assert_eq!(err.title, "Service Unavailable");
-        assert!(
-            err.detail.contains("not initialized"),
-            "detail should mention initialization: got {:?}",
-            err.detail
-        );
-        assert!(err.source.is_none());
-    }
+    use super::parse_key_detail;
 
     #[test]
     fn single_column_unique() {

@@ -46,12 +46,22 @@ pub struct SpawnOptions {
     /// it doesn't have to mutate process env vars (which would race against
     /// other parallel tests).
     pub openapi_enabled: bool,
+    /// Seeds the `/v1/metadata` setup gate. Default: `true` so existing tests
+    /// (which never call `/setup`) keep their open registry. The setup-endpoint
+    /// tests flip this to `false` to exercise the install flow from scratch.
+    pub setup_initially_ready: bool,
+    /// Console-verification config for the `/v1/metadata/setup` endpoint.
+    /// Default: empty (endpoint returns 503 `setup_not_configured`). The setup
+    /// tests inject a `console_url` pointing at a wiremock JWKS server.
+    pub install_config: metadata::InstallConfig,
 }
 
 impl Default for SpawnOptions {
     fn default() -> Self {
         Self {
             openapi_enabled: true,
+            setup_initially_ready: true,
+            install_config: metadata::InstallConfig::default(),
         }
     }
 }
@@ -128,7 +138,7 @@ impl TestApp {
         mutate(&mut config);
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
-        let metadata_setup = metadata::SetupState::new(true);
+        let metadata_setup = metadata::SetupState::new(options.setup_initially_ready);
         // Test harness OTel: in-memory only, no exporter. Handlers and the
         // worker can still emit metrics; nothing is shipped anywhere.
         let otel = otel::Otel::builder()
@@ -141,9 +151,18 @@ impl TestApp {
         let api_options = api::RouterOptions {
             openapi_enabled: options.openapi_enabled,
         };
-        let app = api::router_with(api::AppState::new(auth_state.clone(), otel), api_options).nest(
+        let app = api::router_with(
+            api::AppState::new(auth_state.clone(), otel, metadata_setup.clone()),
+            api_options,
+        )
+        .nest(
             "/v1/metadata",
-            metadata::router(pool.clone(), metadata_setup, auth_state),
+            metadata::router(
+                pool.clone(),
+                metadata_setup,
+                auth_state,
+                options.install_config.clone(),
+            ),
         );
 
         let server = tokio::spawn(async move {

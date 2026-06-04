@@ -30,7 +30,10 @@ async fn fetch(
         .build()
         .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
 
-    let app_state = api::AppState::new(auth_state, otel);
+    // Seed the setup gate as not-ready so the first request re-probes the
+    // database; a Workers instance is short-lived, so the in-process flag is
+    // effectively per-cold-start anyway.
+    let app_state = api::AppState::new(auth_state, otel, api::SetupState::new(false));
 
     Ok(api::router(app_state).call(req).await?)
 }

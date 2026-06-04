@@ -125,7 +125,11 @@ impl Outcome {
     /// (an existing row that matched exactly) is [`Outcome::Unchanged`],
     /// determined by the caller.
     const fn from_insert(inserted: bool) -> Self {
-        if inserted { Self::Created } else { Self::Updated }
+        if inserted {
+            Self::Created
+        } else {
+            Self::Updated
+        }
     }
 
     /// The ledger action verb for this outcome, or `None` for a no-op (which is

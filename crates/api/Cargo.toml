@@ -22,6 +22,7 @@ serde_json = "1"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 validation = { path = "../validation" }
+setup = { version = "0.1.0", path = "../setup" }
 
 [dev-dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
