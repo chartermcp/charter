@@ -15,6 +15,7 @@ members = [
     "crates/otel",
     "crates/queue",
     "crates/setup",
+    "crates/shared",
     "crates/validation",
     "crates/webhooks",
     "crates/worker",
@@ -36,6 +37,7 @@ default-members = [
     "crates/openapi",
     "crates/otel",
     "crates/queue",
+    "crates/shared",
     "crates/validation",
     "crates/webhooks",
 ]

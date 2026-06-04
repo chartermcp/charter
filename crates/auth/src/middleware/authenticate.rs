@@ -52,7 +52,7 @@ impl FromRequestParts<AuthState> for Principal {
 
     async fn from_request_parts(parts: &mut Parts, state: &AuthState) -> Result<Self, AuthError> {
         // ---- 1. Bearer (API key) ------------------------------------------
-        if let Some(token) = bearer_token(parts) {
+        if let Some(token) = shared::headers::bearer_token(&parts.headers) {
             return resolve_bearer(state, &token).await;
         }
 
@@ -68,16 +68,6 @@ impl FromRequestParts<AuthState> for Principal {
 
         Err(AuthError::Unauthenticated)
     }
-}
-
-fn bearer_token(parts: &Parts) -> Option<String> {
-    let header = parts.headers.get(axum::http::header::AUTHORIZATION)?;
-    let value = header.to_str().ok()?;
-    let rest = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))?;
-    let trimmed = rest.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {

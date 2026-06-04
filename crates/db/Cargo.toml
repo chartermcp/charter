@@ -7,6 +7,7 @@ edition = "2024"
 kernel = { path = "../kernel" }
 fields = { path = "../fields" }
 ledger = { path = "../ledger" }
+shared = { path = "../shared" }
 sqlx = { version = "0.9.0", default-features = false, features = [
     "runtime-tokio",
     "postgres",
