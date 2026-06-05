@@ -1,30 +1,37 @@
-use worker::{
-    Context, Env, EnvBinding, FormEntry, Method, Request, Response, Result, console_log, event,
-};
+use axum::{Router, routing::get};
+use tower_service::Service;
+use worker::*;
+
+/// AppState's readonly fields are all `Arc<T>` for safe sharing between threads
+#[derive(Clone)]
+struct AppState {
+    _something: String,
+}
+
+fn router(_env: Env) -> Router {
+    let app_state = AppState {
+        _something: "Hello, World!".to_string(),
+    };
+
+    Router::new()
+        .route("/", get(root))
+        .route("/foo", get(foo))
+        .with_state(app_state)
+}
 
 #[event(fetch)]
-pub async fn main(mut req: Request, _env: Env, _ctx: Context) -> Result<Response> {
-    console_log!(
-        "{} {}, located at: {:?}, within: {}",
-        req.method().to_string(),
-        req.path(),
-        req.cf().unwrap().coordinates().unwrap_or_default(),
-        req.cf()
-            .unwrap()
-            .region()
-            .unwrap_or("unknown region".into())
-    );
+async fn fetch(
+    req: HttpRequest,
+    env: Env,
+    _ctx: Context,
+) -> Result<axum::http::Response<axum::body::Body>> {
+    Ok(router(env).call(req).await?)
+}
 
-    if !matches!(req.method(), Method::Post) {
-        return Response::error("Method Not Allowed", 405);
-    }
+pub async fn root() -> &'static str {
+    "Hello Axum!"
+}
 
-    if let Some(file) = req.form_data().await?.get("file") {
-        return match file {
-            FormEntry::File(buf) => Response::ok(format!("size = {}", buf.bytes().await?.len())),
-            _ => Response::error("`file` part of POST form must be a file", 400),
-        };
-    }
-
-    Response::error("Bad Request", 400)
+pub async fn foo() -> &'static str {
+    "Hello, Foo!"
 }

@@ -3301,6 +3301,8 @@ dependencies = [
 name = "snaapi-worker"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "tower-service",
  "worker",
 ]
 
@@ -4708,6 +4710,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d3c60a70414db58e1890f3675d02692adace736657cb66994f220ae3780c90d"
 dependencies = [
  "async-trait",
+ "axum",
  "bytes",
  "chrono",
  "futures-channel",
