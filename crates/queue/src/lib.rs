@@ -66,5 +66,5 @@ mod worker;
 
 pub use error::{Error, JobError, Result};
 pub use job::{Job, JobContext};
-pub use queue::Queue;
+pub use queue::DatabaseQueue;
 pub use worker::Worker;

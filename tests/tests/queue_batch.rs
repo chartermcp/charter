@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use db::{Batches, Pool};
-use queue::{Job, JobContext, JobError, Queue, Worker};
+use queue::{Job, JobContext, JobError, DatabaseQueue, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -116,7 +116,7 @@ impl Job for BatchedJob {
 #[tokio::test]
 async fn dispatch_batch_finalizes_counters() {
     let db = fresh_db().await;
-    let queue = Queue::new(db.pool.clone());
+    let queue = DatabaseQueue::new(db.pool.clone());
     let batches = Batches::new(db.pool.clone());
 
     // 25 jobs, every 7th fails → 4 failures, 21 successes.
@@ -206,7 +206,7 @@ async fn cancelled_batch_skips_remaining_jobs() {
         .await
         .expect("create cancel_runs");
 
-    let queue = Queue::new(db.pool.clone());
+    let queue = DatabaseQueue::new(db.pool.clone());
     let batches = Batches::new(db.pool.clone());
 
     let jobs: Vec<CancellableJob> = (0..10).map(|_| CancellableJob).collect();

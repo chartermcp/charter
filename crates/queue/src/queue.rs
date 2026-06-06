@@ -11,7 +11,7 @@ use crate::job::Job;
 /// Dispatcher handle. Cheap to clone (wraps a [`Pool`]); typically lives on
 /// the HTTP application state so handlers can `state.queue.dispatch(job)`.
 #[derive(Debug, Clone)]
-pub struct Queue {
+pub struct DatabaseQueue {
     jobs: Jobs,
     batches: Batches,
     pool: Pool,
@@ -25,7 +25,7 @@ pub struct DispatchedBatch {
     pub job_ids: Vec<Uuid>,
 }
 
-impl Queue {
+impl DatabaseQueue {
     pub fn new(pool: Pool) -> Self {
         Self {
             jobs: Jobs::new(pool.clone()),

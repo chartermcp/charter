@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use db::Pool;
-use queue::{Job, JobContext, JobError, Queue, Worker};
+use queue::{DatabaseQueue, Job, JobContext, JobError, Worker};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::ContainerAsync;
@@ -149,7 +149,7 @@ impl Job for FlakyJob {
 #[tokio::test]
 async fn dispatches_and_runs_jobs() {
     let db = fresh_db().await;
-    let queue = Queue::new(db.pool.clone());
+    let queue = DatabaseQueue::new(db.pool.clone());
 
     for v in 0..10 {
         queue
@@ -188,7 +188,7 @@ async fn retries_with_backoff_then_succeeds() {
     FLAKY_ATTEMPTS.store(0, Ordering::SeqCst);
 
     let db = fresh_db().await;
-    let queue = Queue::new(db.pool.clone());
+    let queue = DatabaseQueue::new(db.pool.clone());
 
     queue.dispatch(FlakyJob).await.expect("dispatch");
 
@@ -233,7 +233,7 @@ const N_FOR_TWO_WORKERS: i64 = 100;
 #[tokio::test]
 async fn two_workers_never_double_process() {
     let db = fresh_db().await;
-    let queue = Queue::new(db.pool.clone());
+    let queue = DatabaseQueue::new(db.pool.clone());
 
     for v in 0..N_FOR_TWO_WORKERS {
         queue
