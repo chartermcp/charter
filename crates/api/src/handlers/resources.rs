@@ -61,14 +61,14 @@ pub(crate) async fn index(
     let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
 
     let db_opts = opts.to_db();
-    let rows = match state.client.list_filtered(resource_name, &db_opts).await {
+    let rows = match state.client.list(resource_name, &db_opts).await {
         Ok(r) => r,
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, "list failed");
             return internal_error("failed to list records");
         }
     };
-    let total = match state.client.count_filtered(resource_name, &db_opts).await {
+    let total = match state.client.count(resource_name, Some(&db_opts)).await {
         Ok(n) => n,
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, "count failed");
@@ -479,9 +479,18 @@ pub(crate) async fn update(
         Err(errors) => return errors.into_response(),
     };
 
+    // PATCH = shallow-merge the partial over the existing row's data (top-level
+    // keys overwrite, identical to the old jsonb `||`), then replace wholesale.
+    // `existing` is already loaded above, so this adds no extra round-trip.
+    let mut merged = if let Value::Object(map) = existing.data.clone() {
+        map
+    } else {
+        Map::new()
+    };
+    merged.extend(attributes);
     match state
         .client
-        .patch(resource_name, existing.id, &Value::Object(attributes))
+        .update(resource_name, existing.id, &Value::Object(merged))
         .await
     {
         Ok(Some(record)) => {

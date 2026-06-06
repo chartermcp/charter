@@ -14,7 +14,9 @@ pub use shared::query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
 };
 
-use crate::{Error, Record, Result, safe_table_name};
+use store::{Error, Record, Result};
+
+use crate::safe_table_name;
 
 /// `(data->>'name')` with the appropriate cast appended.
 fn field_accessor(name: &str, kind: FieldKind) -> String {

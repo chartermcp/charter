@@ -20,9 +20,12 @@ use axum::{
     Router,
     routing::{delete, get, patch, post, put},
 };
+use std::sync::Arc;
+
 use db::{Client, Ledger, Pool};
 use queue::Queue;
 use serde_json::json;
+use store::Store;
 use validation::ErrorDocument;
 
 mod context;
@@ -36,7 +39,9 @@ pub use setup::SetupState;
 #[derive(Clone)]
 pub struct AppState {
     pub auth: AuthState,
-    pub client: Client,
+    /// Storage port behind a trait object so handlers stay backend-agnostic
+    /// (Postgres `db::Client` today; a D1-backed impl on the Worker later).
+    pub client: Arc<dyn Store>,
     pub ledger: Ledger,
     pub queue: Queue,
     pub otel: otel::Otel,
@@ -56,7 +61,7 @@ impl AppState {
         let pool = auth.pool.clone();
         Self {
             auth,
-            client: Client::new(pool.clone()),
+            client: Arc::new(Client::new(pool.clone())),
             ledger: Ledger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
             queue: Queue::new(pool),
             otel,

@@ -14,6 +14,7 @@
 use std::time::Instant;
 
 use async_trait::async_trait;
+use db::Store as _;
 use db::{
     AppendRecord, Client, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports,
     Entity, Ledger, Resources,
@@ -208,14 +209,13 @@ impl queue::Job for ImportBatchJob {
 
 /// Coarse error bucket for the per-row `csv.import.rows.failed` counter.
 /// Keeps cardinality bounded (no SQL state strings in the attribute value).
-const fn classify_db_error(err: &db::Error) -> &'static str {
+const fn classify_db_error(err: &store::Error) -> &'static str {
     match err {
-        db::Error::UniqueViolation { .. } => "unique_violation",
-        db::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
-        db::Error::NotNullViolation { .. } => "not_null_violation",
-        db::Error::CheckViolation { .. } => "check_violation",
-        db::Error::InvalidJsonKey(_) => "invalid_json_key",
-        db::Error::EnvMissing(_) => "env_missing",
-        db::Error::Sqlx(_) => "sqlx",
+        store::Error::UniqueViolation { .. } => "unique_violation",
+        store::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
+        store::Error::NotNullViolation { .. } => "not_null_violation",
+        store::Error::CheckViolation { .. } => "check_violation",
+        store::Error::InvalidJsonKey(_) => "invalid_json_key",
+        store::Error::Backend(_) => "backend",
     }
 }

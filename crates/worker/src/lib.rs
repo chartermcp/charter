@@ -1,23 +1,8 @@
-use axum::{Router, routing::get};
 use tower_service::Service;
-use worker::*;
+use worker::{ok::Ok, *};
 
-/// AppState's readonly fields are all `Arc<T>` for safe sharing between threads
 #[derive(Clone)]
-struct AppState {
-    _something: String,
-}
-
-fn router(_env: Env) -> Router {
-    let app_state = AppState {
-        _something: "Hello, World!".to_string(),
-    };
-
-    Router::new()
-        .route("/", get(root))
-        .route("/foo", get(foo))
-        .with_state(app_state)
-}
+struct AppState {}
 
 #[event(fetch)]
 async fn fetch(
@@ -25,7 +10,7 @@ async fn fetch(
     env: Env,
     _ctx: Context,
 ) -> Result<axum::http::Response<axum::body::Body>> {
-    Ok(router(env).call(req).await?)
+    return Ok(axum::http::Response::new(axum::body::Body::from("dddd")));
 }
 
 pub async fn root() -> &'static str {

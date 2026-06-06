@@ -19,7 +19,6 @@ mod name;
 mod permissions;
 mod query;
 pub mod queue;
-mod record;
 mod resources;
 mod schema;
 
@@ -40,7 +39,7 @@ pub use permissions::{
 };
 pub use query::{DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind};
 pub use queue::{BatchRow, Batches, ClaimedJob, CreateBatch, EnqueueJob, JobRow, Jobs};
-pub use record::Record;
+pub use store::{Record, Store};
 pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
 };
