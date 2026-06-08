@@ -77,6 +77,12 @@ enum Command {
         /// Start the compose.yaml database before serving
         #[arg(long)]
         start: bool,
+        /// Static token accepted by `POST /v1/metadata/setup` to bootstrap the
+        /// first admin when no management console is configured. If omitted and
+        /// the instance isn't installed yet, a one-time token is generated and
+        /// printed at startup.
+        #[arg(long, value_name = "TOKEN", env = "SNAAPI_SETUP_TOKEN")]
+        setup_token: Option<String>,
     },
     /// Run a background-job worker that pulls from `queue_jobs`
     Work {
@@ -116,9 +122,15 @@ async fn main() -> Result<(), CliError> {
             env::ensure(env_file, &["DATABASE_URL"])?;
             export::run(output).await
         }
-        Command::Serve { addr, start } => {
+        Command::Serve {
+            addr,
+            start,
+            setup_token,
+        } => {
             env::ensure(env_file, &["DATABASE_URL"])?;
-            serve::run(&addr, start).await.map_err(Into::into)
+            serve::run(&addr, start, setup_token)
+                .await
+                .map_err(Into::into)
         }
         Command::Work { queue, concurrency } => {
             env::ensure(env_file, &["DATABASE_URL"])?;

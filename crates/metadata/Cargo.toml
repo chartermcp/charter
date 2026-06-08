@@ -18,6 +18,7 @@ ledger = { path = "../ledger" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 setup = { path = "../setup" }
+subtle = "2"
 thiserror = "2"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }

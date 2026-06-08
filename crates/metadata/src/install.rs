@@ -21,6 +21,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
 use serde_json::json;
 use setup::{CompleteInstall, Setup};
+use subtle::ConstantTimeEq;
 use uuid::Uuid;
 use validation::rules::email as email_rule;
 use validation::{Document, resource};
@@ -37,21 +38,35 @@ const EXPECTED_ISSUER: &str = "snaapi-console";
 /// tokens (e.g. a hypothetical `"migrate"`).
 const EXPECTED_SUBJECT: &str = "install";
 
-/// Console verification config, seeded from the environment at startup.
+/// Install verification config, seeded from the environment at startup.
+///
+/// Two independent mechanisms can authorize a `/setup` call:
+///   - the console flow (`console_url` + `api_id`), which verifies an `EdDSA`
+///     JWT against the console's JWKS, and
+///   - a static `setup_token`, an operator-provided shared secret accepted as
+///     the bearer credential — the standalone bootstrap path when no console is
+///     reachable.
+///
+/// The endpoint is operable when *either* is configured; it returns 503
+/// `setup_not_configured` only when neither is.
 #[derive(Debug, Clone, Default)]
 pub struct InstallConfig {
     /// Base URL of the management console. JWKS is fetched from
-    /// `{console_url}/.well-known/jwks.json`. `None` disables the endpoint.
+    /// `{console_url}/.well-known/jwks.json`. `None` disables the console flow.
     pub console_url: Option<String>,
     /// UUID identifying this API instance; must equal the JWT `aud` claim.
-    /// `None` disables the endpoint.
+    /// `None` disables the console flow.
     pub api_id: Option<Uuid>,
+    /// Static bootstrap token accepted as the install bearer credential, as an
+    /// alternative to the console JWT. `None` disables the static-token path.
+    pub setup_token: Option<String>,
 }
 
 impl InstallConfig {
-    /// Load `SNAAPI_CONSOLE_URL` and `SNAAPI_API_ID` from the environment. A
-    /// malformed or missing value leaves the corresponding field `None`, which
-    /// makes the endpoint return 503 `setup_not_configured`.
+    /// Load `SNAAPI_CONSOLE_URL`, `SNAAPI_API_ID`, and `SNAAPI_SETUP_TOKEN` from
+    /// the environment. A malformed or missing value leaves the corresponding
+    /// field `None`; if every field ends up `None` the endpoint returns 503
+    /// `setup_not_configured`.
     pub fn from_env() -> Self {
         Self {
             console_url: std::env::var("SNAAPI_CONSOLE_URL")
@@ -61,6 +76,10 @@ impl InstallConfig {
             api_id: std::env::var("SNAAPI_API_ID")
                 .ok()
                 .and_then(|s| Uuid::parse_str(s.trim()).ok()),
+            setup_token: std::env::var("SNAAPI_SETUP_TOKEN")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
         }
     }
 }
@@ -84,11 +103,15 @@ pub(crate) async fn handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    // 1. The endpoint can't operate without console verification config.
-    let (console_url, api_id) = match (&state.install.console_url, state.install.api_id) {
-        (Some(url), Some(id)) => (url.clone(), id),
-        _ => return Err(ApiError::SetupNotConfigured),
+    // 1. The endpoint needs at least one verification mechanism configured:
+    //    the console flow, a static setup token, or both.
+    let console = match (&state.install.console_url, state.install.api_id) {
+        (Some(url), Some(id)) => Some((url.clone(), id)),
+        _ => None,
     };
+    if console.is_none() && state.install.setup_token.is_none() {
+        return Err(ApiError::SetupNotConfigured);
+    }
 
     // 2. Parse + validate the request body.
     let req: SetupRequest = serde_json::from_slice(&body)
@@ -114,8 +137,9 @@ pub(crate) async fn handler(
         )));
     }
 
-    // 3. Verify the console-issued install JWT.
-    verify_install_token(&state, &console_url, api_id, &headers).await?;
+    // 3. Verify the install credential: a matching static setup token, or the
+    //    console-issued install JWT.
+    verify_install_token(&state, console.as_ref(), &headers).await?;
 
     // 4. Fast-path pre-check (no lock contention for the common "already
     //    installed" case).
@@ -224,17 +248,36 @@ pub(crate) async fn handler(
     Ok(doc.into_response_with(StatusCode::CREATED))
 }
 
-/// Verify the bearer install JWT against the console's JWKS. Any failure —
-/// missing header, wrong algorithm, bad signature, wrong issuer/audience/
-/// subject, or expiry — collapses to [`ApiError::InvalidInstallToken`] so a
-/// caller can't probe which check tripped.
+/// Verify the bearer install credential. First the static setup token (when
+/// configured): a constant-time, hashed match short-circuits to success.
+/// Otherwise — when the console is configured — the bearer is verified as an
+/// `EdDSA` install JWT against the console's JWKS. Any failure — missing header,
+/// wrong algorithm, bad signature, wrong issuer/audience/subject, expiry, or a
+/// mismatched static token — collapses to [`ApiError::InvalidInstallToken`] so
+/// a caller can't probe which check tripped.
 async fn verify_install_token(
     state: &AppState,
-    console_url: &str,
-    api_id: Uuid,
+    console: Option<&(String, Uuid)>,
     headers: &HeaderMap,
 ) -> Result<(), ApiError> {
     let token = bearer_token(headers).ok_or(ApiError::InvalidInstallToken)?;
+
+    // Static setup-token path: accept an operator-provided token without
+    // contacting the console. Hash both sides (fixed length, regardless of the
+    // token's length) and compare in constant time to avoid timing leaks.
+    if let Some(expected) = &state.install.setup_token {
+        let provided = tokens::hash_api_key(&token);
+        let expected = tokens::hash_api_key(expected);
+        if bool::from(provided.as_bytes().ct_eq(expected.as_bytes())) {
+            return Ok(());
+        }
+    }
+
+    // Otherwise fall back to the console JWT flow when it's configured.
+    let Some((console_url, api_id)) = console else {
+        return Err(ApiError::InvalidInstallToken);
+    };
+    let api_id = *api_id;
 
     // Read the unverified header to pick the signing key by `kid`.
     let header = decode_header(&token).map_err(|_| ApiError::InvalidInstallToken)?;

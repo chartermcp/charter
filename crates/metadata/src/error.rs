@@ -41,9 +41,10 @@ pub enum ApiError {
     #[error("invalid or missing install token")]
     InvalidInstallToken,
 
-    /// `SNAAPI_CONSOLE_URL` / `SNAAPI_API_ID` are unset, so install JWTs can't
-    /// be verified — the endpoint can't operate until the operator configures
-    /// them.
+    /// No install mechanism is configured: neither the console flow
+    /// (`SNAAPI_CONSOLE_URL` / `SNAAPI_API_ID`) nor a static `SNAAPI_SETUP_TOKEN`
+    /// is set, so install credentials can't be verified — the endpoint can't
+    /// operate until the operator configures one.
     #[error("the install endpoint is not configured")]
     SetupNotConfigured,
 
