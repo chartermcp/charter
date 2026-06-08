@@ -2,6 +2,11 @@
 //!
 //! Body: `{ name, email, password, callbackURL? }`
 //!
+//! The password is checked against the configured `credentials::PasswordPolicy`;
+//! a non-compliant password yields a `422` that lists every failed rule at once.
+//! New registrations can be disabled with `ENABLE_PASSWORD_SIGNUP=false` (→ 403),
+//! independently of whether existing users may still sign in.
+//!
 //! Response 200 (JSON:API):
 //! ```json
 //! {
@@ -56,6 +61,9 @@ pub(crate) async fn handler(
     if !state.config.email_password_enabled {
         return Err(AuthError::Forbidden);
     }
+    if !state.config.password_policy.signup_enabled {
+        return Err(AuthError::Forbidden);
+    }
 
     let email = body.email.trim().to_lowercase();
     if email_rule(&email).is_err() {
@@ -64,9 +72,10 @@ pub(crate) async fn handler(
     if body.name.trim().is_empty() {
         return Err(AuthError::BadRequest("name"));
     }
-    if body.password.len() < 8 {
-        return Err(AuthError::BadRequest("password"));
-    }
+    state
+        .config
+        .password_policy
+        .validate(&body.password, "password")?;
 
     let users = state.users();
     // Don't differentiate "email already registered" from "email rejected" —

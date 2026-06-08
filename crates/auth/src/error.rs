@@ -1,11 +1,17 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use validation::{ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError};
+use validation::{ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError, ValidationErrors};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     #[error("missing or invalid body field: {0}")]
     BadRequest(&'static str),
+
+    /// One or more business-rule violations (e.g. password policy) that should
+    /// be reported together. Rendered as a `422` with the shared multi-error
+    /// JSON:API envelope.
+    #[error(transparent)]
+    Validation(#[from] ValidationErrors),
 
     /// JSON deserialization or content-type rejection. Carries the rejection
     /// message verbatim so clients see exactly which field was missing or
@@ -51,6 +57,13 @@ impl AuthError {
                 status: StatusCode::BAD_REQUEST,
                 title: "Bad Request",
                 code: "BAD_REQUEST",
+            },
+            // Rendered directly via `ValidationErrors::into_response` (see
+            // `into_response` below); this arm only keeps the match exhaustive.
+            Self::Validation(_) => Mapped {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                title: "Validation Error",
+                code: "VALIDATION_ERROR",
             },
             Self::InvalidJson(_) => Mapped {
                 status: StatusCode::BAD_REQUEST,
@@ -114,6 +127,7 @@ impl AuthError {
                 "missing or invalid body field: email".to_owned()
             }
             Self::BadRequest(_)
+            | Self::Validation(_)
             | Self::InvalidJson(_)
             | Self::InvalidCredentials
             | Self::SessionExpired
@@ -134,6 +148,7 @@ impl AuthError {
                 parameter: None,
             }),
             Self::BadRequest(_)
+            | Self::Validation(_)
             | Self::InvalidCredentials
             | Self::SessionExpired
             | Self::Unauthenticated
@@ -147,6 +162,13 @@ impl AuthError {
 
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
+        // Multi-error rule failures (e.g. password policy) are emitted by the
+        // shared validation envelope so every failed rule is reported at once,
+        // each with its own `source.pointer`.
+        if let Self::Validation(errors) = self {
+            return errors.into_response();
+        }
+
         let m = self.mapped();
         let source = self.jsonapi_source();
 

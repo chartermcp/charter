@@ -32,6 +32,11 @@ pub struct AuthConfig {
     /// `callbackURL` values on the OAuth authorize endpoint. The base URL is
     /// always trusted in addition to anything in this list.
     pub trusted_origins: Vec<String>,
+    /// Password requirements + the password-signup toggle, loaded from the
+    /// `PASSWORD_*` and `ENABLE_PASSWORD_SIGNUP` env vars. Note that
+    /// `signup_enabled` gates *only* sign-up, whereas `email_password_enabled`
+    /// above gates both sign-up and sign-in.
+    pub password_policy: credentials::PasswordPolicy,
     /// Per-provider OAuth client config (Google, GitHub, ...).
     pub providers: OAuthProviders,
 }
@@ -112,6 +117,7 @@ impl AuthConfig {
             admin_role,
             base_url,
             trusted_origins,
+            password_policy: credentials::PasswordPolicy::from_env(),
             providers: OAuthProviders::from_env(),
         }
     }
@@ -192,6 +198,7 @@ mod tests {
             admin_role: "admin".into(),
             base_url: base.into(),
             trusted_origins: trusted.into_iter().map(String::from).collect(),
+            password_policy: credentials::PasswordPolicy::default(),
             providers: OAuthProviders::default(),
         }
     }

@@ -2,6 +2,9 @@
 //!
 //! Body: `{ currentPassword, newPassword, revokeOtherSessions? }`
 //!
+//! `newPassword` is checked against the configured `credentials::PasswordPolicy`;
+//! a non-compliant password yields a `422` listing every failed rule at once.
+//!
 //! Response (JSON:API):
 //! ```json
 //! {
@@ -39,9 +42,10 @@ pub(crate) async fn handler(
     jar: SignedCookieJar,
     JsonBody(body): JsonBody<ChangePasswordRequest>,
 ) -> AuthResult<impl IntoResponse> {
-    if body.new_password.len() < 8 {
-        return Err(AuthError::BadRequest("newPassword"));
-    }
+    state
+        .config
+        .password_policy
+        .validate(&body.new_password, "newPassword")?;
 
     let token = cookies::read_session(&jar).ok_or(AuthError::Unauthenticated)?;
 
