@@ -3309,8 +3309,6 @@ dependencies = [
 name = "snaapi-worker"
 version = "0.1.0"
 dependencies = [
- "api",
- "auth",
  "axum",
  "tower-service",
  "worker",

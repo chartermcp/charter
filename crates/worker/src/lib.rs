@@ -7,10 +7,16 @@ struct AppState {}
 #[event(fetch)]
 async fn fetch(
     req: HttpRequest,
-    env: Env,
+    _env: Env,
     _ctx: Context,
 ) -> Result<axum::http::Response<axum::body::Body>> {
-    return Ok(axum::http::Response::new(axum::body::Body::from("dddd")));
+    let mut router = axum::Router::new()
+        .route("/", axum::routing::get(root))
+        .route("/foo", axum::routing::get(foo));
+
+    let response = router.call(axum::http::Request::new(req)).await?;
+
+    Ok(response)
 }
 
 pub async fn root() -> &'static str {
