@@ -1,4 +1,4 @@
-//! Parameterized SQL builders for `Client::list_filtered`.
+//! Parameterized SQL builders for `Postgres::list`/`Postgres::count`.
 //!
 //! Handlers parse the user-facing `?field__op=value&_sort=...&_limit=...`
 //! grammar against the field registry and build a [`DbListQuery`] (the value
@@ -9,14 +9,12 @@
 
 use sqlx::{Postgres, QueryBuilder};
 
-pub(crate) use shared::query::is_safe_field_name;
-pub use shared::query::{
+use shared::query::is_safe_field_name;
+use shared::query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
 };
 
-use store::{Error, Record, Result};
-
-use crate::safe_table_name;
+use crate::{DatabaseError as Error, DatabaseResult as Result, Record, safe_table_name};
 
 /// `(data->>'name')` with the appropriate cast appended.
 fn field_accessor(name: &str, kind: FieldKind) -> String {

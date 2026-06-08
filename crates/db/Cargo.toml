@@ -3,14 +3,22 @@ name = "db"
 version = "1.0.0"
 edition = "2024"
 
+# Always compiled (wasm-safe core: the `Database` port + row/error/name + query AST).
 [dependencies]
 async-trait = "0.1"
-kernel = { path = "../kernel" }
-fields = { path = "../fields" }
-ledger = { path = "../ledger" }
 shared = { path = "../shared" }
-store = { path = "../store", features = ["sqlx"] }
-sqlx = { version = "0.9.0", default-features = false, features = [
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.0"
+thiserror = "2"
+uuid = { version = "1", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+
+# Native (sqlx) Postgres backend — enabled by the default `sqlx` feature.
+kernel = { path = "../kernel", optional = true }
+fields = { path = "../fields", optional = true }
+ledger = { path = "../ledger", optional = true }
+sqlx = { version = "0.9.0", default-features = false, optional = true, features = [
     "runtime-tokio",
     "postgres",
     "uuid",
@@ -18,12 +26,25 @@ sqlx = { version = "0.9.0", default-features = false, features = [
     "json",
     "macros",
 ] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.11.0"
-thiserror = "2"
-uuid = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", default-features = false, features = ["serde"] }
+
+# Cloudflare Workers (tokio-postgres) backend — enabled by the `cloudflare`
+# feature. The tokio-postgres spec matches what `worker`'s own `tokio-postgres`
+# feature pulls, so `worker::postgres_tls::PassthroughTls`'s `TlsConnect` impl
+# applies to our client. `default-features = false` keeps tokio `net`/`mio` out
+# of the wasm build.
+worker = { version = "0.8.3", optional = true, features = ["tokio-postgres"] }
+tokio-postgres = { version = "0.7", optional = true, default-features = false, features = [
+    "js",
+    "with-chrono-0_4",
+    "with-uuid-1",
+    "with-serde_json-1",
+] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+
+[features]
+default = ["sqlx"]
+sqlx = ["dep:sqlx", "dep:kernel", "dep:fields", "dep:ledger"]
+cloudflare = ["dep:worker", "dep:tokio-postgres", "dep:wasm-bindgen-futures"]
 
 [lints]
 workspace = true

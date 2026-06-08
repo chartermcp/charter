@@ -4,26 +4,25 @@ use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 use shared::query::DbListQuery;
-use store::{Record, Result, Store};
 
-use crate::safe_table_name;
+use crate::{Database, DatabaseResult as Result, Record, safe_table_name};
 
-/// Postgres-backed [`Store`].
+/// Postgres-backed [`Database`] (native, sqlx).
 ///
-/// Wraps a `PgPool`; the portable DML lives in the `Store` impl below, and a few
-/// Postgres-only extras (jsonb containment search, restore, hard delete) stay as
-/// inherent methods off the port.
+/// Wraps a `PgPool`; the portable DML lives in the `Database` impl below, and a
+/// few Postgres-only extras (jsonb containment search, restore, hard delete) stay
+/// as inherent methods off the port.
 ///
 /// All read/update/delete operations transparently filter out soft-deleted rows
 /// (`deleted_at IS NULL`). Use `restore` or `hard_delete` to operate on
-/// soft-deleted rows directly. `Client` never mutates the schema — use `Manager`
+/// soft-deleted rows directly. `Postgres` never mutates the schema — use `Manager`
 /// for that.
 #[derive(Debug, Clone)]
-pub struct Client {
+pub struct Postgres {
     pool: PgPool,
 }
 
-impl Client {
+impl Postgres {
     pub const fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -76,7 +75,7 @@ impl Client {
 }
 
 #[async_trait]
-impl Store for Client {
+impl Database for Postgres {
     /// Round-trip a trivial `SELECT 1` to confirm the pool can reach Postgres.
     /// Touches no tables so it works before any schema exists.
     async fn ping(&self) -> Result<()> {

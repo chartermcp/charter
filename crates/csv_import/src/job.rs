@@ -2,7 +2,7 @@
 //!
 //! The API handler stages every validated row into `csv_import_rows`, then
 //! dispatches one [`ImportBatchJob`] per chunk of ≤10 rows. The worker reads
-//! the rows back out, calls `db::Client::insert` once per row, and stamps the
+//! the rows back out, calls `db::Postgres::insert` once per row, and stamps the
 //! outcome on each `csv_import_rows` row.
 //!
 //! Per-row insert failures do **not** fail the job — they're recorded on
@@ -14,10 +14,10 @@
 use std::time::Instant;
 
 use async_trait::async_trait;
-use db::Store as _;
+use db::Database as _;
 use db::{
-    AppendRecord, Client, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports,
-    Entity, Ledger, Resources,
+    AppendRecord, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Entity, Ledger,
+    Postgres, Resources,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -89,7 +89,7 @@ impl queue::Job for ImportBatchJob {
             }
         };
 
-        let client = Client::new(ctx.pool.clone());
+        let client = Postgres::new(ctx.pool.clone());
         let import_rows = CsvImportRows::new(ctx.pool.clone());
         let ledger = Ledger::new(ctx.pool.clone());
         // The actor is whoever created the import run; `None` if unknown.
@@ -209,13 +209,13 @@ impl queue::Job for ImportBatchJob {
 
 /// Coarse error bucket for the per-row `csv.import.rows.failed` counter.
 /// Keeps cardinality bounded (no SQL state strings in the attribute value).
-const fn classify_db_error(err: &store::Error) -> &'static str {
+const fn classify_db_error(err: &db::DatabaseError) -> &'static str {
     match err {
-        store::Error::UniqueViolation { .. } => "unique_violation",
-        store::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
-        store::Error::NotNullViolation { .. } => "not_null_violation",
-        store::Error::CheckViolation { .. } => "check_violation",
-        store::Error::InvalidJsonKey(_) => "invalid_json_key",
-        store::Error::Backend(_) => "backend",
+        db::DatabaseError::UniqueViolation { .. } => "unique_violation",
+        db::DatabaseError::ForeignKeyViolation { .. } => "foreign_key_violation",
+        db::DatabaseError::NotNullViolation { .. } => "not_null_violation",
+        db::DatabaseError::CheckViolation { .. } => "check_violation",
+        db::DatabaseError::InvalidJsonKey(_) => "invalid_json_key",
+        db::DatabaseError::Backend(_) => "backend",
     }
 }

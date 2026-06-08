@@ -11,7 +11,6 @@ otel = { path = "../otel" }
 queue = { path = "../queue" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-store = { path = "../store" }
 thiserror = "2"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }

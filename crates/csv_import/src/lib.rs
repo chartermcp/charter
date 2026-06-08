@@ -2,7 +2,7 @@
 //! fields, validate every row, and process row inserts as a background job.
 //!
 //! Parsing/validation is pure logic (no HTTP); the [`ImportBatchJob`] uses
-//! `db::Client` directly. The `api` crate calls into the parse + validate
+//! `db::Postgres` directly. The `api` crate calls into the parse + validate
 //! surface from the `/v1/{resource}/import` handler, and `src/jobs.rs`
 //! registers `ImportBatchJob` with the worker.
 //!

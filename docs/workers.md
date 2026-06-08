@@ -260,6 +260,19 @@ Ordered smallest-first so each phase yields a sharper compile error than the las
 - [ ] **Phase 3 — Data layer (the big one).** Execute the chosen Option (A recommended):
       Hyperdrive binding + `tokio-postgres` over `worker::Socket`, rewriting
       `kernel::connect_from_env` and the query layer (B1).
+      - **Done — storage half:** `crates/db` now exposes a `Database` port with two
+        feature-selected backends: `Postgres` (sqlx, default) and `Cloudflare`
+        (`tokio-postgres` over `worker::Socket` + `worker::postgres_tls::PassthroughTls`).
+        `cargo build -p db --no-default-features --features cloudflare --target
+        wasm32-unknown-unknown` builds with **no `mio`/`sqlx`** in the graph (verified
+        via `cargo tree`). The connection string is supplied by the caller (the
+        `worker` crate resolves it from a Hyperdrive binding and passes it to
+        `db::Cloudflare::connect`).
+      - **Remaining:** `kernel`, `auth`, `queue`, `ledger`, `fields`, and `otel` are
+        still sqlx-bound, so the full `worker` crate (which pulls them transitively)
+        does not yet compile to wasm. Wire `worker` to construct `db::Cloudflare`
+        (with `db`'s `cloudflare` feature, **not** `sqlx`) once those are gated
+        (B1 remainder + B2/B4–B6).
 - [ ] **Phase 4 — Size + deploy.** Build, then `gzip -c …/*.wasm | wc -c` vs 3/10 MiB;
       `wrangler deploy`.
 
