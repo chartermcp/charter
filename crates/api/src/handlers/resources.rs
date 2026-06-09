@@ -61,14 +61,14 @@ pub(crate) async fn index(
     let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
 
     let db_opts = opts.to_db();
-    let rows = match state.client.list(resource_name, &db_opts).await {
+    let rows = match state.db.list(resource_name, &db_opts).await {
         Ok(r) => r,
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, "list failed");
             return internal_error("failed to list records");
         }
     };
-    let total = match state.client.count(resource_name, Some(&db_opts)).await {
+    let total = match state.db.count(resource_name, Some(&db_opts)).await {
         Ok(n) => n,
         Err(err) => {
             tracing::error!(error = %err, resource = %resource_name, "count failed");
@@ -107,7 +107,7 @@ pub(crate) async fn show(
     };
 
     let resource_name = ctx.resource.name.as_str();
-    let row = match state.client.get(resource_name, id).await {
+    let row = match state.db.get(resource_name, id).await {
         Ok(Some(row)) => row,
         Ok(None) => {
             return ErrorDocument::single(
@@ -359,7 +359,7 @@ pub(crate) async fn store(
     };
 
     match state
-        .client
+        .db
         .insert(resource_name, &Value::Object(attributes))
         .await
     {
@@ -421,7 +421,7 @@ pub(crate) async fn replace(
     };
 
     match state
-        .client
+        .db
         .update(resource_name, existing.id, &Value::Object(attributes))
         .await
     {
@@ -489,7 +489,7 @@ pub(crate) async fn update(
     };
     merged.extend(attributes);
     match state
-        .client
+        .db
         .update(resource_name, existing.id, &Value::Object(merged))
         .await
     {
@@ -533,7 +533,7 @@ pub(crate) async fn destroy(
         Err(resp) => return resp,
     };
 
-    match state.client.delete(resource_name, existing.id).await {
+    match state.db.delete(resource_name, existing.id).await {
         Ok(true) => {
             audit(
                 &state,
@@ -594,7 +594,7 @@ async fn load_writable_row(
     id: Uuid,
 ) -> Result<Record, Response> {
     let resource_name = ctx.resource.name.as_str();
-    let row = match state.client.get(resource_name, id).await {
+    let row = match state.db.get(resource_name, id).await {
         Ok(Some(row)) => row,
         Ok(None) => return Err(not_found_response()),
         Err(err) => {

@@ -228,7 +228,7 @@ async fn process_relation(
     // Bulk-load by id, then apply permission row-filters in-memory.
     let ids: Vec<Uuid> = id_set.iter().copied().collect();
     let loaded = state
-        .client
+        .db
         .list_by_ids(target_type, &ids)
         .await
         .map_err(|e| StepError::Fatal(format!("list_by_ids {target_type:?}: {e}")))?;

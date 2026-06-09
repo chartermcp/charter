@@ -38,9 +38,7 @@ pub use setup::SetupState;
 #[derive(Clone)]
 pub struct AppState {
     pub auth: AuthState,
-    /// Storage port behind a trait object so handlers stay backend-agnostic
-    /// (Postgres `db::Postgres` today; a `db::Cloudflare` impl on the Worker later).
-    pub client: Arc<dyn Database>,
+    pub db: Arc<dyn Database>,
     pub ledger: Ledger,
     pub queue: DatabaseQueue,
     pub otel: otel::Otel,
@@ -60,7 +58,7 @@ impl AppState {
         let pool = auth.pool.clone();
         Self {
             auth,
-            client: Arc::new(Postgres::new(pool.clone())),
+            db: Arc::new(Postgres::new(pool.clone())),
             ledger: Ledger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
             queue: DatabaseQueue::new(pool),
             otel,
