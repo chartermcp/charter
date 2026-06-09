@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use db::Database as _;
 use db::{
     AppendRecord, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Entity, Ledger,
-    Postgres, Resources,
+    Postgres, PostgresLedger, Resources,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -91,7 +91,7 @@ impl queue::Job for ImportBatchJob {
 
         let client = Postgres::new(ctx.pool.clone());
         let import_rows = CsvImportRows::new(ctx.pool.clone());
-        let ledger = Ledger::new(ctx.pool.clone());
+        let ledger = PostgresLedger::new(ctx.pool.clone());
         // The actor is whoever created the import run; `None` if unknown.
         let subject = import.created_by.map(|uid| Entity {
             kind: "user".to_owned(),

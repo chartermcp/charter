@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use db::{AppendRecord, Entity, Ledger, Manager};
+use db::{AppendRecord, Entity, Ledger, Manager, PostgresLedger};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -169,7 +169,7 @@ async fn record_changes(pool: &PgPool, changes: Vec<Change>) {
     if changes.is_empty() {
         return;
     }
-    let ledger = Ledger::new(pool.clone());
+    let ledger = PostgresLedger::new(pool.clone());
     let subject = Entity {
         kind: "system".to_owned(),
         id: "config-import".to_owned(),

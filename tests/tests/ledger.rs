@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use db::Pool;
-use ledger::{AppendRecord, Entity, Ledger};
+use ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::ContainerAsync;
@@ -59,7 +59,7 @@ async fn fresh_db() -> DbHarness {
 #[tokio::test]
 async fn append_round_trips_and_merges_enrich() {
     let harness = fresh_db().await;
-    let ledger = Ledger::new(harness.pool.clone())
+    let ledger = PostgresLedger::new(harness.pool.clone())
         .with_enrich(json!({ "service": "billing-api", "env": "prod" }));
 
     let record = ledger
@@ -104,7 +104,7 @@ async fn append_round_trips_and_merges_enrich() {
 #[tokio::test]
 async fn idempotency_key_dedupes() {
     let harness = fresh_db().await;
-    let ledger = Ledger::new(harness.pool.clone());
+    let ledger = PostgresLedger::new(harness.pool.clone());
 
     let make = || AppendRecord {
         action: "order.paid".to_owned(),

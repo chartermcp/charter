@@ -13,7 +13,7 @@
     clippy::str_to_string
 )]
 
-use ledger::{AppendRecord, Entity, Ledger};
+use ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
 use serde_json::{Value, json};
 use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ fn user(kind: &str, id: &str) -> Entity {
 /// admin client, and the id of the `subscription.created` record.
 async fn setup() -> (TestApp, reqwest::Client, Uuid) {
     let app = TestApp::spawn().await;
-    let ledger = Ledger::new(app.pool.clone());
+    let ledger = PostgresLedger::new(app.pool.clone());
 
     ledger
         .append(AppendRecord {

@@ -17,7 +17,7 @@ chrono = { version = "0.4", default-features = false, features = ["serde"] }
 # Native (sqlx) Postgres backend — enabled by the default `sqlx` feature.
 kernel = { path = "../kernel", optional = true }
 fields = { path = "../fields", optional = true }
-ledger = { path = "../ledger", optional = true }
+ledger = { path = "../ledger", optional = true, default-features = false }
 sqlx = { version = "0.9.0", default-features = false, optional = true, features = [
     "runtime-tokio",
     "postgres",
@@ -43,8 +43,13 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 
 [features]
 default = ["sqlx"]
-sqlx = ["dep:sqlx", "dep:kernel", "dep:fields", "dep:ledger"]
-cloudflare = ["dep:worker", "dep:tokio-postgres", "dep:wasm-bindgen-futures"]
+sqlx = ["dep:sqlx", "dep:kernel", "dep:fields", "ledger/sqlx"]
+cloudflare = [
+    "dep:worker",
+    "dep:tokio-postgres",
+    "dep:wasm-bindgen-futures",
+    "ledger/cloudflare",
+]
 
 [lints]
 workspace = true

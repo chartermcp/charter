@@ -1,12 +1,17 @@
-//! Ledger persistence: the record types and the append-only [`Ledger`] repo.
+//! Ledger core: the wasm-safe record types, the shared SQL, and the
+//! backend-agnostic [`Ledger`] port.
 //!
-//! Depends only on [`kernel`] for the pool and error types, so `db` can
-//! re-export this crate without a dependency cycle.
+//! This module compiles for `wasm32-unknown-unknown` with no sqlx — it only
+//! uses `serde`/`serde_json`/`chrono`/`uuid` — so both the native
+//! [`crate::PostgresLedger`] (sqlx) and the [`crate::CloudflareLedger`]
+//! (`tokio-postgres` over
+//! `worker::Socket`, under the `cloudflare` feature) backends can satisfy the
+//! same contract. The two backends run identical SQL via the shared
+//! [`COLUMNS`]/[`FILTER_CLAUSE`] consts.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -57,7 +62,12 @@ pub struct AppendRecord {
 }
 
 /// A persisted ledger row, mirroring the `ledger` table columns 1:1.
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+///
+/// The `sqlx::FromRow` derive lets the native [`crate::PostgresLedger`] backend
+/// `query_as` directly into it; the `cloudflare` backend builds it from a
+/// `tokio_postgres::Row` via [`LedgerRecord::from_row`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
 pub struct LedgerRecord {
     pub id: Uuid,
     pub action: String,
@@ -71,7 +81,31 @@ pub struct LedgerRecord {
     pub created_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str = "id, action, subject, object, scope, data, context, \
+#[cfg(feature = "cloudflare")]
+impl LedgerRecord {
+    /// Map a `tokio_postgres::Row` carrying the ten ledger columns into a
+    /// `LedgerRecord`. The Cloudflare backend always selects them by name (see
+    /// [`COLUMNS`]), so column-name lookups are stable. (The sqlx backend uses
+    /// the `FromRow` derive above instead.)
+    pub(crate) fn from_row(row: &tokio_postgres::Row) -> Self {
+        Self {
+            id: row.get("id"),
+            action: row.get("action"),
+            subject: row.get("subject"),
+            object: row.get("object"),
+            scope: row.get("scope"),
+            data: row.get("data"),
+            context: row.get("context"),
+            idempotency_key: row.get("idempotency_key"),
+            at: row.get("at"),
+            created_at: row.get("created_at"),
+        }
+    }
+}
+
+/// The ledger column list, in table order. Shared by both backends so their
+/// `RETURNING`/`SELECT` clauses (and [`LedgerRecord::from_row`]) stay in step.
+pub(crate) const COLUMNS: &str = "id, action, subject, object, scope, data, context, \
      idempotency_key, at, created_at";
 
 /// Read filter for [`Ledger::list`] / [`Ledger::count`]. A `None` field is not
@@ -87,143 +121,75 @@ pub struct LedgerFilter {
 /// Shared `WHERE` clause for list and count, so both honor identical filters.
 /// Each predicate is a no-op when its bound parameter is NULL, keeping the
 /// parameter positions fixed regardless of which filters are set.
-const FILTER_CLAUSE: &str = "WHERE ($1::text IS NULL OR action = $1)
+pub(crate) const FILTER_CLAUSE: &str = "WHERE ($1::text IS NULL OR action = $1)
        AND ($2::text IS NULL OR subject->>'type' = $2)
        AND ($3::text IS NULL OR subject->>'id' = $3)";
 
-/// Append-only audit-record store backed by Postgres.
+/// Backend-appropriate marker for the [`Ledger`] supertrait bound.
 ///
-/// Cheap to clone (wraps a [`kernel::Pool`]). Optionally carries `enrich` data
-/// merged under the `context` of every appended record (e.g. service name,
-/// environment) — set it once with [`Ledger::with_enrich`].
-#[derive(Debug, Clone)]
-pub struct Ledger {
-    pool: PgPool,
-    enrich: Value,
-}
+/// The native (sqlx) build runs on a multi-threaded tokio runtime and hands an
+/// `Arc<dyn Ledger>` to axum, which requires `Send + Sync`. The Cloudflare
+/// (wasm) build is single-threaded and the tokio-postgres client rides a `!Send`
+/// `worker::Socket`, so the bound is dropped there.
+#[cfg(not(feature = "cloudflare"))]
+pub trait MaybeSendSync: Send + Sync {}
+#[cfg(not(feature = "cloudflare"))]
+impl<T: Send + Sync + ?Sized> MaybeSendSync for T {}
 
-impl Ledger {
-    pub const fn new(pool: PgPool) -> Self {
-        Self {
-            pool,
-            enrich: Value::Null,
-        }
-    }
+#[cfg(feature = "cloudflare")]
+pub trait MaybeSendSync {}
+#[cfg(feature = "cloudflare")]
+impl<T: ?Sized> MaybeSendSync for T {}
 
-    /// Context merged into every appended record. The record's own `context`
-    /// keys win over `enrich` keys. Pass a JSON object.
-    #[must_use]
-    pub fn with_enrich(mut self, enrich: Value) -> Self {
-        self.enrich = enrich;
-        self
-    }
-
+/// Append-only audit-record store, agnostic to the backing store.
+///
+/// Writes go through [`Ledger::append`], which stores an immutable
+/// [`AppendRecord`] and is idempotent on `idempotency_key`. Records are never
+/// updated or deleted; the read side is a paginated, filterable [`Ledger::list`]
+/// plus a single-record [`Ledger::get`]. Construction (and the `enrich` context
+/// merged into every record) is an inherent concern of each concrete backend.
+#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
+#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+pub trait Ledger: MaybeSendSync {
     /// Append one immutable record and return the persisted row.
     ///
     /// When `record.idempotency_key` is set and already present, no new row is
     /// written and the original record is returned, so retries are safe.
-    pub async fn append(&self, record: AppendRecord) -> Result<LedgerRecord> {
-        let subject = optional_entity(record.subject)?;
-        let object = optional_entity(record.object)?;
-        let data = record.data.unwrap_or_else(empty_object);
-        let context = merge_context(&self.enrich, record.context);
-
-        let sql = format!(
-            "INSERT INTO ledger
-                (action, subject, object, scope, data, context, idempotency_key, at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, now()))
-             ON CONFLICT (idempotency_key) DO NOTHING
-             RETURNING {COLUMNS}"
-        );
-        let inserted = sqlx::query_as::<_, LedgerRecord>(AssertSqlSafe(sql))
-            .bind(&record.action)
-            .bind(&subject)
-            .bind(&object)
-            .bind(&record.scope)
-            .bind(&data)
-            .bind(&context)
-            .bind(&record.idempotency_key)
-            .bind(record.at)
-            .fetch_optional(&self.pool)
-            .await?;
-
-        if let Some(row) = inserted {
-            return Ok(row);
-        }
-
-        // `DO NOTHING` returns no row only when the idempotency key collided;
-        // fetch the original so the append stays idempotent.
-        let sql = format!("SELECT {COLUMNS} FROM ledger WHERE idempotency_key = $1");
-        let existing = sqlx::query_as::<_, LedgerRecord>(AssertSqlSafe(sql))
-            .bind(&record.idempotency_key)
-            .fetch_one(&self.pool)
-            .await?;
-        Ok(existing)
-    }
+    async fn append(&self, record: AppendRecord) -> Result<LedgerRecord>;
 
     /// List records matching `filter`, newest first, paginated by `limit` /
     /// `offset`. The caller is responsible for clamping `limit`/`offset`.
-    pub async fn list(
+    async fn list(
         &self,
         filter: &LedgerFilter,
         limit: i64,
         offset: i64,
-    ) -> Result<Vec<LedgerRecord>> {
-        let sql = format!(
-            "SELECT {COLUMNS} FROM ledger {FILTER_CLAUSE}
-             ORDER BY at DESC, id DESC
-             LIMIT $4 OFFSET $5"
-        );
-        let rows = sqlx::query_as::<_, LedgerRecord>(AssertSqlSafe(sql))
-            .bind(&filter.action)
-            .bind(&filter.subject_type)
-            .bind(&filter.subject_id)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&self.pool)
-            .await?;
-        Ok(rows)
-    }
+    ) -> Result<Vec<LedgerRecord>>;
 
     /// Count records matching `filter`, ignoring pagination — drives the
     /// `total` in the list response's pagination meta.
-    pub async fn count(&self, filter: &LedgerFilter) -> Result<i64> {
-        let sql = format!("SELECT count(*) FROM ledger {FILTER_CLAUSE}");
-        let (total,): (i64,) = sqlx::query_as(AssertSqlSafe(sql))
-            .bind(&filter.action)
-            .bind(&filter.subject_type)
-            .bind(&filter.subject_id)
-            .fetch_one(&self.pool)
-            .await?;
-        Ok(total)
-    }
+    async fn count(&self, filter: &LedgerFilter) -> Result<i64>;
 
     /// Fetch a single record by id.
-    pub async fn get(&self, id: Uuid) -> Result<Option<LedgerRecord>> {
-        let sql = format!("SELECT {COLUMNS} FROM ledger WHERE id = $1");
-        let row = sqlx::query_as::<_, LedgerRecord>(AssertSqlSafe(sql))
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(row)
-    }
+    async fn get(&self, id: Uuid) -> Result<Option<LedgerRecord>>;
 }
 
-fn optional_entity(entity: Option<Entity>) -> Result<Option<Value>> {
+/// Serialize an optional [`Entity`] into its jsonb [`Value`] for binding.
+pub(crate) fn optional_entity(entity: Option<Entity>) -> Result<Option<Value>> {
     entity
         .map(serde_json::to_value)
         .transpose()
         .map_err(Error::Serialize)
 }
 
-fn empty_object() -> Value {
+pub(crate) fn empty_object() -> Value {
     Value::Object(Map::new())
 }
 
 /// Merge `enrich` (the base) with a record's `context` (which wins on key
 /// conflicts). Both are treated as JSON objects; a non-object `context` is
 /// passed through only when there is no enrichment to merge into.
-fn merge_context(enrich: &Value, context: Option<Value>) -> Value {
+pub(crate) fn merge_context(enrich: &Value, context: Option<Value>) -> Value {
     let mut map = match enrich {
         Value::Object(m) => m.clone(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {

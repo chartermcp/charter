@@ -15,6 +15,7 @@ use uuid::Uuid;
 use validation::{Document, resource};
 
 use crate::error::Error;
+use crate::postgres::PostgresLedger;
 use crate::repository::{Ledger, LedgerFilter, LedgerRecord};
 
 /// Pagination defaults, matching the data-plane list grammar (`_limit`,
@@ -85,7 +86,7 @@ pub(crate) async fn index(
         subject_id: q.subject_id,
     };
 
-    let ledger = Ledger::new(pool);
+    let ledger = PostgresLedger::new(pool);
     let rows = ledger.list(&filter, limit, offset).await?;
     let total = ledger.count(&filter).await?;
 
@@ -97,6 +98,6 @@ pub(crate) async fn show(
     State(pool): State<Pool>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, Error> {
-    let row = Ledger::new(pool).get(id).await?.ok_or(Error::NotFound)?;
+    let row = PostgresLedger::new(pool).get(id).await?.ok_or(Error::NotFound)?;
     Ok(Document::new(to_resource(&row)))
 }

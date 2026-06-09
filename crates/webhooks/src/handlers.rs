@@ -9,7 +9,7 @@ use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{Actor, AppendRecord, Entity, Ledger, Pool};
+use db::{Actor, AppendRecord, Entity, Ledger, Pool, PostgresLedger};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use validation::{Document, Valid, resource};
@@ -24,7 +24,7 @@ use crate::types::{CreateWebhook, UpdateWebhook, WebhookRow};
 /// extension. `after` is the secret-free JSON:API view of the row (never the
 /// raw row, which carries `secret`). Ledger failures are logged and swallowed.
 async fn audit(pool: &Pool, actor: Option<Actor>, action: &str, id: String, after: Option<Value>) {
-    let result = Ledger::new(pool.clone())
+    let result = PostgresLedger::new(pool.clone())
         .append(AppendRecord {
             action: action.to_owned(),
             subject: actor.map(|a| a.0),

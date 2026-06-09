@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::Pool;
-use ledger::{Actor, AppendRecord, Entity, Ledger};
+use ledger::{Actor, AppendRecord, Entity, Ledger, PostgresLedger};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -24,7 +24,7 @@ use crate::repository::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField
 /// admin resolved by the parent router and stashed as a [`ledger::Actor`]
 /// request extension. Ledger failures are logged and swallowed.
 async fn audit(pool: &Pool, actor: Option<Actor>, action: &str, id: String, after: Option<Value>) {
-    let result = Ledger::new(pool.clone())
+    let result = PostgresLedger::new(pool.clone())
         .append(AppendRecord {
             action: action.to_owned(),
             subject: actor.map(|a| a.0),
