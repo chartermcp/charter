@@ -17,5 +17,13 @@ tokio = { version = "1.52.3", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[features]
+default = []
+# Phase 2: a Cloudflare Workers (wasm) backend. Today this only switches the
+# `Queue`/`QueueExt` port to its single-threaded (`?Send`) shape and drops the
+# `Send + Sync` marker bound; it wires in no backend yet. See `crates/ledger`
+# for the full sqlx/cloudflare split this will grow into.
+cloudflare = []
+
 [lints]
 workspace = true

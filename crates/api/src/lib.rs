@@ -23,7 +23,7 @@ use axum::{
 use std::sync::Arc;
 
 use db::{Database, Ledger, Pool, Postgres, PostgresLedger};
-use queue::DatabaseQueue;
+use queue::{PostgresQueue, Queue};
 use serde_json::json;
 use validation::ErrorDocument;
 
@@ -40,7 +40,7 @@ pub struct AppState {
     pub auth: AuthState,
     pub db: Arc<dyn Database>,
     pub ledger: Arc<dyn Ledger>,
-    pub queue: DatabaseQueue,
+    pub queue: Arc<dyn Queue>,
     pub otel: otel::Otel,
     /// Shared install-state flag gating the data plane and auth surface. The
     /// same `SetupState` is handed to the `metadata` router so one install
@@ -62,7 +62,7 @@ impl AppState {
             ledger: Arc::new(
                 PostgresLedger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
             ),
-            queue: DatabaseQueue::new(pool),
+            queue: Arc::new(PostgresQueue::new(pool)),
             otel,
             setup,
         }

@@ -66,35 +66,8 @@ mod worker;
 
 pub use error::{Error, JobError, Result};
 pub use job::{Job, JobContext};
-pub use queue::DatabaseQueue;
-use serde_json::Value;
-use uuid::Uuid;
+pub use queue::{BatchSpec, DispatchedBatch, EnqueueSpec, Queue, QueueExt};
 pub use worker::Worker;
 
-/// Outcome of `Queue::dispatch_batch`. Holds the new batch id and every job
-/// id that was enqueued, in dispatch order.
-#[derive(Debug, Clone)]
-pub struct DispatchedBatch {
-    pub batch_id: Uuid,
-    pub job_ids: Vec<Uuid>,
-}
-
-#[async_trait::async_trait]
-pub trait Queue: Send + Sync {
-    /// Dispatches a job to the queue.
-    async fn dispatch<J: Job>(&self, job: J) -> Result<Uuid>;
-
-    /// Dispatches a job to the queue if the condition is true.
-    async fn dispatch_if<J: Job>(&self, condition: bool, job: J) -> Result<Uuid>;
-
-    /// Dispatches a job to the queue after a delay (using a time duration).
-    async fn dispatch_after<J: Job>(&self, delay: std::time::Duration, job: J) -> Result<Uuid>;
-
-    /// Dispatches a batch of jobs to the queue.
-    async fn dispatch_batch<J, I>(
-        &self,
-        name: &str,
-        jobs: I,
-        options: Value,
-    ) -> Result<DispatchedBatch>;
-}
+mod postgres;
+pub use postgres::PostgresQueue;

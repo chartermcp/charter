@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::backoff;
 use crate::error::JobError;
-use crate::queue::DatabaseQueue;
+use crate::postgres::PostgresQueue;
 
 /// User-defined background work.
 ///
@@ -56,6 +56,6 @@ pub struct JobContext {
     pub max_attempts: u32,
     pub batch_id: Option<Uuid>,
     pub pool: Pool,
-    pub queue_handle: DatabaseQueue,
+    pub queue_handle: PostgresQueue,
     pub otel: Option<otel::Otel>,
 }

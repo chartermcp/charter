@@ -23,7 +23,7 @@ created by `db::ensure_schema`, so a fresh install needs no extra setup.
 ```rust
 use std::time::Duration;
 use serde::{Serialize, Deserialize};
-use queue::{Job, JobContext, JobError, Queue, Worker};
+use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 
 #[derive(Serialize, Deserialize)]
 struct SendEmail {
@@ -53,8 +53,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = db::connect_from_env().await?;
     db::ensure_schema(&pool).await?;
 
-    // 1. Dispatch from anywhere that has a pool.
-    let queue = Queue::new(pool.clone());
+    // 1. Dispatch from anywhere that has a pool. The `dispatch*` helpers live on
+    //    the `QueueExt` extension trait (imported above).
+    let queue = PostgresQueue::new(pool.clone());
     queue.dispatch(SendEmail {
         to: "a@b.com".into(),
         subject: "hi".into(),
@@ -98,12 +99,18 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 | `attempt`       | 1-based attempt number (the one currently running)   |
 | `max_attempts`  | What `J::MAX_ATTEMPTS` was at dispatch time          |
 | `pool`          | `db::Pool` — for the job's own DB work               |
-| `queue_handle`  | `queue::Queue` — to dispatch follow-up jobs          |
+| `queue_handle`  | `PostgresQueue` — dispatch follow-up jobs (`use queue::QueueExt`) |
 
 ## Dispatching
 
+The `dispatch*` methods come from the `QueueExt` extension trait, so a
+`use queue::QueueExt;` must be in scope (this is also what lets you call them on a
+stored `Arc<dyn Queue>`).
+
 ```rust
-let q = Queue::new(pool);
+use queue::QueueExt;
+
+let q = PostgresQueue::new(pool);
 
 // Run as soon as a worker is free.
 q.dispatch(MyJob { … }).await?;

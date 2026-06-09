@@ -134,6 +134,7 @@ impl TestApp {
             base_url: base_url.clone(),
             trusted_origins: vec![],
             providers: OAuthProviders::default(),
+            password_policy: credentials::PasswordPolicy::default(),
         };
         mutate(&mut config);
 

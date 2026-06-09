@@ -11,6 +11,7 @@ path = "src/lib.rs"
 api = { path = "../crates/api" }
 auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
+credentials = { path = "../crates/credentials" }
 csv_import = { path = "../crates/csv_import" }
 db = { path = "../crates/db" }
 fields = { path = "../crates/fields" }

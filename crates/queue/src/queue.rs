@@ -1,23 +1,59 @@
+//! The backend-agnostic [`Queue`] port plus the ergonomic [`QueueExt`] dispatch
+//! surface.
+//!
+//! [`Queue`] is intentionally object-safe — its methods are non-generic and take
+//! concrete `*Spec` arguments — so it can live behind `Arc<dyn Queue>` and be
+//! swapped per backend (Postgres today via [`crate::PostgresQueue`], Cloudflare
+//! /wasm later). The generic, Laravel-style `dispatch*` helpers that callers
+//! actually reach for ride on [`QueueExt`], a blanket-implemented extension
+//! trait: each serializes a [`Job`] into a spec and delegates to the object-safe
+//! core, so they stay callable on a `dyn Queue`.
+
 use std::time::Duration;
 
-use chrono::Utc;
-use db::{Batches, CreateBatch, EnqueueJob, Jobs, Pool};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::job::Job;
 
-/// Dispatcher handle. Cheap to clone (wraps a [`Pool`]); typically lives on
-/// the HTTP application state so handlers can `state.queue.dispatch(job)`.
+/// Backend-appropriate marker for the [`Queue`] supertrait bound.
+///
+/// The native (sqlx) build hands an `Arc<dyn Queue>` to axum on a multi-threaded
+/// runtime, which requires `Send + Sync`. The Cloudflare (wasm) build is
+/// single-threaded with a `!Send` socket, so the bound is dropped there. Mirrors
+/// `ledger`'s marker of the same name.
+#[cfg(not(feature = "cloudflare"))]
+pub trait MaybeSendSync: Send + Sync {}
+#[cfg(not(feature = "cloudflare"))]
+impl<T: Send + Sync + ?Sized> MaybeSendSync for T {}
+
+#[cfg(feature = "cloudflare")]
+pub trait MaybeSendSync {}
+#[cfg(feature = "cloudflare")]
+impl<T: ?Sized> MaybeSendSync for T {}
+
+/// One already-serialized job, ready for a backend to persist. Backend-agnostic:
+/// carries no `sqlx`/`db` types, so the [`Queue`] port stays wasm-safe.
 #[derive(Debug, Clone)]
-pub struct DatabaseQueue {
-    jobs: Jobs,
-    batches: Batches,
-    pool: Pool,
+pub struct EnqueueSpec {
+    pub queue: String,
+    pub job_type: String,
+    pub payload: Value,
+    pub max_attempts: i32,
+    /// Delay before the job becomes claimable; `Duration::ZERO` means "now".
+    pub delay: Duration,
 }
 
-/// Outcome of `Queue::dispatch_batch`. Holds the new batch id and every job
+/// A set of [`EnqueueSpec`]s to persist together under one batch row.
+#[derive(Debug, Clone)]
+pub struct BatchSpec {
+    pub name: String,
+    pub options: Value,
+    pub jobs: Vec<EnqueueSpec>,
+}
+
+/// Outcome of [`QueueExt::dispatch_batch`]. Holds the new batch id and every job
 /// id that was enqueued, in dispatch order.
 #[derive(Debug, Clone)]
 pub struct DispatchedBatch {
@@ -25,56 +61,60 @@ pub struct DispatchedBatch {
     pub job_ids: Vec<Uuid>,
 }
 
-impl DatabaseQueue {
-    pub fn new(pool: Pool) -> Self {
-        Self {
-            jobs: Jobs::new(pool.clone()),
-            batches: Batches::new(pool.clone()),
-            pool,
-        }
-    }
+/// Object-safe enqueue port. Implemented per backend and stored as
+/// `Arc<dyn Queue>`.
+///
+/// Callers normally reach for the generic [`QueueExt`] helpers rather than these
+/// two methods directly.
+#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
+#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+pub trait Queue: MaybeSendSync {
+    /// Persist one job and return its id.
+    async fn enqueue(&self, spec: EnqueueSpec) -> Result<Uuid>;
 
+    /// Persist a batch of jobs under one batch row, atomically, returning the
+    /// batch id with every enqueued job id in dispatch order.
+    async fn enqueue_batch(&self, spec: BatchSpec) -> Result<DispatchedBatch>;
+}
+
+/// Ergonomic, Laravel-style dispatch surface over any [`Queue`].
+///
+/// Blanket-implemented for every `Queue` (including `dyn Queue`), so these are
+/// callable on `Arc<dyn Queue>` once `QueueExt` is in scope. Each method
+/// serializes the [`Job`] into an [`EnqueueSpec`] and delegates to the
+/// object-safe core.
+#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
+#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+pub trait QueueExt: Queue {
     /// Run as soon as a worker is free.
-    pub async fn dispatch<J: Job>(&self, job: J) -> Result<Uuid> {
-        self.enqueue::<J>(J::QUEUE, &job, Duration::ZERO).await
+    async fn dispatch<J: Job>(&self, job: J) -> Result<Uuid> {
+        self.enqueue(spec_for::<J>(J::QUEUE, &job, Duration::ZERO)?)
+            .await
     }
 
-    /// Run on a specific queue name (overrides `J::QUEUE`).
-    pub async fn dispatch_on<J: Job>(&self, queue: &str, job: J) -> Result<Uuid> {
-        self.enqueue::<J>(queue, &job, Duration::ZERO).await
+    /// Run on a specific queue name (overrides [`Job::QUEUE`]).
+    async fn dispatch_on<J: Job>(&self, queue: &str, job: J) -> Result<Uuid> {
+        self.enqueue(spec_for::<J>(queue, &job, Duration::ZERO)?)
+            .await
     }
 
     /// Delay before the job becomes claimable.
-    pub async fn dispatch_after<J: Job>(&self, job: J, delay: Duration) -> Result<Uuid> {
-        self.enqueue::<J>(J::QUEUE, &job, delay).await
+    async fn dispatch_after<J: Job>(&self, job: J, delay: Duration) -> Result<Uuid> {
+        self.enqueue(spec_for::<J>(J::QUEUE, &job, delay)?).await
     }
 
-    async fn enqueue<J: Job>(&self, queue: &str, job: &J, delay: Duration) -> Result<Uuid> {
-        let payload = serde_json::to_value(job).map_err(Error::Serialize)?;
-        let available_at = Utc::now()
-            + chrono::Duration::from_std(delay).unwrap_or_else(|_| chrono::Duration::zero());
-
-        let id = self
-            .jobs
-            .enqueue(EnqueueJob {
-                queue: queue.to_owned(),
-                job_type: J::JOB_TYPE.to_owned(),
-                payload,
-                max_attempts: J::MAX_ATTEMPTS,
-                available_at,
-                batch_id: None,
-            })
-            .await?;
-
-        tracing::debug!(job_type = J::JOB_TYPE, %id, queue, "queue.dispatch");
-        Ok(id)
+    /// Dispatch only when `condition` holds; otherwise a no-op returning
+    /// [`Uuid::nil`].
+    async fn dispatch_if<J: Job>(&self, condition: bool, job: J) -> Result<Uuid> {
+        if condition {
+            self.dispatch(job).await
+        } else {
+            Ok(Uuid::nil())
+        }
     }
 
-    /// Dispatch every job in `jobs` as part of one Laravel-style batch.
-    /// Creates a `queue_job_batches` row first, then enqueues every job with
-    /// its `batch_id` set, all inside a single transaction so a worker can
-    /// never see a batch with `pending_jobs < jobs_enqueued`.
-    pub async fn dispatch_batch<J, I>(
+    /// Dispatch every job in `jobs` as one batch (see [`Queue::enqueue_batch`]).
+    async fn dispatch_batch<J, I>(
         &self,
         name: &str,
         jobs: I,
@@ -82,74 +122,31 @@ impl DatabaseQueue {
     ) -> Result<DispatchedBatch>
     where
         J: Job,
-        I: IntoIterator<Item = J>,
+        I: IntoIterator<Item = J> + Send,
     {
-        let jobs: Vec<J> = jobs.into_iter().collect();
-        let total_jobs = i32::try_from(jobs.len()).map_err(|_| Error::BatchTooLarge(jobs.len()))?;
-        if total_jobs == 0 {
-            return Err(Error::EmptyBatch);
-        }
-
-        let mut tx = self.pool.begin().await?;
-
-        let batch_id = self
-            .batches
-            .create_in(
-                &mut tx,
-                &CreateBatch {
-                    name: name.to_owned(),
-                    total_jobs,
-                    options,
-                },
-            )
-            .await?;
-
-        let available_at = Utc::now();
-        let mut job_ids = Vec::with_capacity(jobs.len());
-
-        for job in &jobs {
-            let payload = serde_json::to_value(job).map_err(Error::Serialize)?;
-            let id = self
-                .jobs
-                .enqueue_in(
-                    &mut tx,
-                    EnqueueJob {
-                        queue: J::QUEUE.to_owned(),
-                        job_type: J::JOB_TYPE.to_owned(),
-                        payload,
-                        max_attempts: J::MAX_ATTEMPTS,
-                        available_at,
-                        batch_id: Some(batch_id),
-                    },
-                )
-                .await?;
-            job_ids.push(id);
-        }
-
-        tx.commit().await?;
-
-        tracing::debug!(
-            job_type = J::JOB_TYPE,
-            %batch_id,
-            total_jobs,
-            "queue.dispatch_batch"
-        );
-
-        Ok(DispatchedBatch { batch_id, job_ids })
+        let jobs = jobs
+            .into_iter()
+            .map(|job| spec_for::<J>(J::QUEUE, &job, Duration::ZERO))
+            .collect::<Result<Vec<_>>>()?;
+        self.enqueue_batch(BatchSpec {
+            name: name.to_owned(),
+            options,
+            jobs,
+        })
+        .await
     }
+}
 
-    /// Underlying [`Jobs`] handle. Exposed for tests and operator tooling.
-    pub const fn jobs(&self) -> &Jobs {
-        &self.jobs
-    }
+impl<T: Queue + ?Sized> QueueExt for T {}
 
-    /// Underlying [`Batches`] handle. Exposed so handlers can poll batch
-    /// status without needing a separate pool clone.
-    pub const fn batches(&self) -> &Batches {
-        &self.batches
-    }
-
-    pub const fn pool(&self) -> &Pool {
-        &self.pool
-    }
+/// Serialize `job` into an [`EnqueueSpec`] for `queue`, tagged with `J`'s type
+/// discriminator and retry budget.
+fn spec_for<J: Job>(queue: &str, job: &J, delay: Duration) -> Result<EnqueueSpec> {
+    Ok(EnqueueSpec {
+        queue: queue.to_owned(),
+        job_type: J::JOB_TYPE.to_owned(),
+        payload: serde_json::to_value(job).map_err(Error::Serialize)?,
+        max_attempts: J::MAX_ATTEMPTS,
+        delay,
+    })
 }

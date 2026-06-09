@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::error::Result;
 use crate::job::{Job, JobContext};
-use crate::queue::DatabaseQueue;
+use crate::postgres::PostgresQueue;
 use crate::registry::Registry;
 
 /// Hard upper bound on how long a single attempt may take before it becomes
@@ -101,7 +101,7 @@ impl Worker {
 
         let jobs = Jobs::new(pool.clone());
         let batches = Batches::new(pool.clone());
-        let queue_handle = DatabaseQueue::new(pool.clone());
+        let queue_handle = PostgresQueue::new(pool.clone());
         let semaphore = Arc::new(Semaphore::new(concurrency));
         let mut in_flight: JoinSet<()> = JoinSet::new();
         let mut idle_backoff = IDLE_INITIAL_BACKOFF;

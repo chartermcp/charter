@@ -3387,6 +3387,7 @@ dependencies = [
  "axum",
  "base64",
  "config",
+ "credentials",
  "csv_import",
  "db",
  "fields",

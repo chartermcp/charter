@@ -12,6 +12,7 @@ use db::{
     AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Entity, FieldRow,
     Fields, FieldsFilter, Record,
 };
+use queue::QueueExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
