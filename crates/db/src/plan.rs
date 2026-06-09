@@ -135,7 +135,10 @@ fn push_filter(b: &mut Builder, filter: &DbFilter) {
         DbFilterOp::Like => push_scalar(b, filter, " LIKE "),
         // The parser has already escaped/wrapped the value for the three
         // semantic ops, so all four share the same ILIKE arm.
-        DbFilterOp::ILike | DbFilterOp::Contains | DbFilterOp::StartsWith | DbFilterOp::EndsWith => {
+        DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => {
             push_scalar(b, filter, " ILIKE ");
         }
         DbFilterOp::In => {

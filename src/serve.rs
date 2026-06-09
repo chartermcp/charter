@@ -7,11 +7,7 @@ use metadata::SetupState;
 
 use crate::jobs;
 
-pub(crate) async fn run(
-    addr: &str,
-    start: bool,
-    setup_token: Option<String>,
-) -> io::Result<()> {
+pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) -> io::Result<()> {
     if start {
         start_compose()?;
     }

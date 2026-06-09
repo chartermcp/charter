@@ -92,7 +92,10 @@ impl Database for Cloudflare {
 
     async fn list(&self, table: &str, query: &DbListQuery) -> DatabaseResult<Vec<Record>> {
         let planned = plan_list(table, query)?;
-        let rows = self.client.query(&planned.sql, &planned.param_refs()).await?;
+        let rows = self
+            .client
+            .query(&planned.sql, &planned.param_refs())
+            .await?;
         Ok(rows.iter().map(Record::from_row).collect())
     }
 
@@ -112,7 +115,10 @@ impl Database for Cloudflare {
     async fn count(&self, table: &str, filter: Option<&DbListQuery>) -> DatabaseResult<i64> {
         if let Some(opts) = filter {
             let planned = plan_count(table, opts)?;
-            let row = self.client.query_one(&planned.sql, &planned.param_refs()).await?;
+            let row = self
+                .client
+                .query_one(&planned.sql, &planned.param_refs())
+                .await?;
             return Ok(row.get::<_, i64>(0));
         }
         let t = safe_table_name(table);
@@ -121,12 +127,7 @@ impl Database for Cloudflare {
         Ok(row.get::<_, i64>(0))
     }
 
-    async fn update(
-        &self,
-        table: &str,
-        id: Uuid,
-        data: &Value,
-    ) -> DatabaseResult<Option<Record>> {
+    async fn update(&self, table: &str, id: Uuid, data: &Value) -> DatabaseResult<Option<Record>> {
         let t = safe_table_name(table);
         let sql = format!(
             r#"UPDATE "{t}" SET data = $2, updated_at = now()

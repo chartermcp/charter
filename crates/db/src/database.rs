@@ -60,8 +60,7 @@ pub trait Database: MaybeSendSync {
     async fn count(&self, table: &str, filter: Option<&DbListQuery>) -> DatabaseResult<i64>;
 
     /// Replace a live row's `data` wholesale.
-    async fn update(&self, table: &str, id: Uuid, data: &Value)
-    -> DatabaseResult<Option<Record>>;
+    async fn update(&self, table: &str, id: Uuid, data: &Value) -> DatabaseResult<Option<Record>>;
 
     /// Soft-delete a live row (sets `deleted_at`). Returns whether a row changed.
     async fn delete(&self, table: &str, id: Uuid) -> DatabaseResult<bool>;

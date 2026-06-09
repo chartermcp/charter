@@ -100,14 +100,12 @@ pub use imports::{
 pub use kernel::{Error, Pool, Result, STANDARD_COLUMNS, connect_from_env};
 // The `Ledger` port and its record types are wasm-safe and re-exported in both
 // builds; the concrete backend differs by feature.
-#[cfg(feature = "sqlx")]
-pub use ledger::{
-    Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger,
-};
 #[cfg(feature = "cloudflare")]
 pub use ledger::{
     Actor, AppendRecord, CloudflareLedger, Entity, Ledger, LedgerFilter, LedgerRecord,
 };
+#[cfg(feature = "sqlx")]
+pub use ledger::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger};
 #[cfg(feature = "sqlx")]
 pub use manager::Manager;
 #[cfg(feature = "sqlx")]

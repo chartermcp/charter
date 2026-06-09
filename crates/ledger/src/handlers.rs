@@ -98,6 +98,9 @@ pub(crate) async fn show(
     State(pool): State<Pool>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, Error> {
-    let row = PostgresLedger::new(pool).get(id).await?.ok_or(Error::NotFound)?;
+    let row = PostgresLedger::new(pool)
+        .get(id)
+        .await?
+        .ok_or(Error::NotFound)?;
     Ok(Document::new(to_resource(&row)))
 }

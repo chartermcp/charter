@@ -93,8 +93,7 @@ impl PasswordPolicy {
         let require_number = std::env::var("PASSWORD_REQUIRE_NUMBER").is_ok_and(|v| v == "true");
         let require_special = std::env::var("PASSWORD_REQUIRE_SPECIAL").is_ok_and(|v| v == "true");
 
-        let signup_enabled =
-            std::env::var("ENABLE_PASSWORD_SIGNUP").map_or(true, |v| v != "false");
+        let signup_enabled = std::env::var("ENABLE_PASSWORD_SIGNUP").map_or(true, |v| v != "false");
 
         Self {
             min_length,

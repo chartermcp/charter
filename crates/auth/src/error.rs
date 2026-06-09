@@ -1,6 +1,8 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use validation::{ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError, ValidationErrors};
+use validation::{
+    ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError, ValidationErrors,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
