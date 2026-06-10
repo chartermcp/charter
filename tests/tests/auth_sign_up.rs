@@ -87,60 +87,85 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
     assert!(!row.1, "email should not be verified on signup");
 }
 
-/// Table-driven validation: each case is rejected by the handler with a 400
-/// JSON:API error envelope. Cases share a single `TestApp` because spinning
+/// Table-driven validation: each case is rejected by the handler with a 422
+/// JSON:API validation envelope carrying a specific `code` + `source.pointer`
+/// for the offending field. Cases share a single `TestApp` because spinning
 /// up a Postgres container per case would be wasteful.
 #[tokio::test]
 async fn sign_up_email_rejects_invalid_input() {
     struct Case {
         name: &'static str,
         body: Value,
+        code: &'static str,
+        pointer: &'static str,
     }
 
     let cases = [
         Case {
             name: "email missing @",
             body: json!({ "name": "Alice", "email": "not-an-email", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "email missing domain after @",
             body: json!({ "name": "Alice", "email": "jason@", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "email missing local part",
             body: json!({ "name": "Alice", "email": "@example.com", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "email domain has no TLD",
             body: json!({ "name": "Alice", "email": "alice@example", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "email contains internal whitespace",
             body: json!({ "name": "Alice", "email": "alice @example.com", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "email is empty string",
             body: json!({ "name": "Alice", "email": "", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "email is only whitespace",
             body: json!({ "name": "Alice", "email": "   ", "password": "long-enough-pw" }),
+            code: "invalid_email",
+            pointer: "/data/attributes/email",
         },
         Case {
             name: "name is empty string",
             body: json!({ "name": "", "email": "alice@example.test", "password": "long-enough-pw" }),
+            code: "required",
+            pointer: "/data/attributes/name",
         },
         Case {
             name: "name is only whitespace",
             body: json!({ "name": "   ", "email": "alice@example.test", "password": "long-enough-pw" }),
+            code: "required",
+            pointer: "/data/attributes/name",
         },
         Case {
             name: "password shorter than 8 chars",
             body: json!({ "name": "Alice", "email": "alice@example.test", "password": "short" }),
+            code: "min_length",
+            pointer: "/data/attributes/password",
         },
         Case {
             name: "password is empty string",
             body: json!({ "name": "Alice", "email": "alice@example.test", "password": "" }),
+            code: "min_length",
+            pointer: "/data/attributes/password",
         },
     ];
 
@@ -162,15 +187,29 @@ async fn sign_up_email_rejects_invalid_input() {
         assert_jsonapi_content_type(&response);
         let body: Value = response.json().await.expect("json body");
         assert_eq!(
-            status, 400,
-            "case {:?}: expected 400, got {} (body={body})",
+            status, 422,
+            "case {:?}: expected 422, got {} (body={body})",
             case.name, status
         );
         assert_eq!(
-            body["errors"][0]["code"].as_str(),
-            Some("BAD_REQUEST"),
-            "case {:?}: expected code BAD_REQUEST (body={body})",
+            body["errors"][0]["status"].as_str(),
+            Some("422"),
+            "case {:?}: status field (body={body})",
             case.name
+        );
+        assert_eq!(
+            body["errors"][0]["code"].as_str(),
+            Some(case.code),
+            "case {:?}: expected code {} (body={body})",
+            case.name,
+            case.code
+        );
+        assert_eq!(
+            body["errors"][0]["source"]["pointer"].as_str(),
+            Some(case.pointer),
+            "case {:?}: expected pointer {} (body={body})",
+            case.name,
+            case.pointer
         );
     }
 }
@@ -257,11 +296,18 @@ async fn sign_up_email_rejects_duplicate_email_without_leaking() {
 
     // Assert — same envelope as an invalid email format, with no hint that
     // the address already exists.
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 422);
     assert_jsonapi_content_type(&response);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("BAD_REQUEST"));
-    assert_eq!(body["errors"][0]["title"].as_str(), Some("Bad Request"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("invalid_email"));
+    assert_eq!(
+        body["errors"][0]["title"].as_str(),
+        Some("Validation Error")
+    );
+    assert_eq!(
+        body["errors"][0]["source"]["pointer"].as_str(),
+        Some("/data/attributes/email")
+    );
     let payload = serde_json::to_string(&body).expect("serialize body");
     let lower = payload.to_lowercase();
     assert!(

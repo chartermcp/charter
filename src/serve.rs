@@ -15,16 +15,16 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // Jaeger v2's default config only accepts traces over OTLP — disable
     // the metrics and logs exporters to avoid noisy `Unimplemented` errors.
     // Swap Jaeger for a full OTel Collector pipeline to re-enable them.
-    let otel = otel::Otel::builder()
-        .service_name("snaapi")
-        .service_version(env!("CARGO_PKG_VERSION"))
-        .otlp_endpoint_from_env()
-        .disable_metrics()
-        .disable_logs()
-        .install_tracing_subscriber()
-        .env_filter(default_log_filter())
-        .build()
-        .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
+    // let otel = otel::Otel::builder()
+    //     .service_name("snaapi")
+    //     .service_version(env!("CARGO_PKG_VERSION"))
+    //     .otlp_endpoint_from_env()
+    //     .disable_metrics()
+    //     .disable_logs()
+    //     .install_tracing_subscriber()
+    //     .env_filter(default_log_filter())
+    //     .build()
+    //     .map_err(|e| io::Error::other(format!("init otel: {e}")))?;
 
     let pool = connect_from_env()
         .await
@@ -82,7 +82,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
 
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
-    let app_state = api::AppState::new(auth_state.clone(), otel.clone(), setup.clone());
+    let app_state = api::AppState::new(auth_state.clone(), setup.clone());
 
     let mut app = Router::new().merge(api::router(app_state)).nest(
         "/v1/metadata",

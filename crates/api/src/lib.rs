@@ -41,20 +41,14 @@ pub struct AppState {
     pub db: Arc<dyn Database>,
     pub ledger: Arc<dyn Ledger>,
     pub queue: Arc<dyn Queue>,
-    pub otel: otel::Otel,
-    /// Shared install-state flag gating the data plane and auth surface. The
-    /// same `SetupState` is handed to the `metadata` router so one install
-    /// opens every gate at once.
     pub setup: SetupState,
 }
 
 impl AppState {
-    /// Build the unified state from an already-constructed `AuthState`, an
-    /// `Otel` handle, and the shared `SetupState`. The DB client and queue
-    /// handle are derived from the auth state's pool so every component shares
-    /// a single connection pool. `otel` lets handlers emit metrics/spans
-    /// without reaching for a global.
-    pub fn new(auth: AuthState, otel: otel::Otel, setup: SetupState) -> Self {
+    /// Build the unified state from an already-constructed `AuthState` and the shared `SetupState`.
+    /// The DB client and queue handle are derived from the auth state's pool so every component
+    /// shares a single connection pool.
+    pub fn new(auth: AuthState, setup: SetupState) -> Self {
         let pool = auth.pool.clone();
         Self {
             auth,
@@ -63,7 +57,6 @@ impl AppState {
                 PostgresLedger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
             ),
             queue: Arc::new(PostgresQueue::new(pool)),
-            otel,
             setup,
         }
     }
@@ -145,7 +138,31 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     // left outside the gate so probes and docs work pre-setup.
     let gated = Router::new()
         .merge(v1)
-        .nest("/api/auth", auth::router(state.auth.clone()))
+        .route("/api/auth/sign-up/email", post(handlers::auth::signup))
+        .route("/api/auth/sign-in/email", post(handlers::auth::signin))
+        .route("/api/auth/sign-out", post(handlers::auth::signout))
+        .route("/api/auth/get-session", get(handlers::auth::session))
+        .route(
+            "/api/auth/change-password",
+            post(handlers::auth::change_password),
+        )
+        // bearer / api-key
+        .route(
+            "/api/auth/api-key",
+            post(handlers::auth::create_api_key).get(handlers::auth::list_api_keys),
+        )
+        .route(
+            "/api/auth/api-key/{id}",
+            delete(handlers::auth::revoke_api_key),
+        )
+        .route("/api/auth/whoami", get(handlers::auth::whoami))
+        .route("/api/auth/token", post(handlers::auth::token))
+        // oauth routes
+        .route(
+            "/oauth/{provider}/authorize",
+            get(handlers::oauth::authorize),
+        )
+        .route("/oauth/{provider}/callback", get(handlers::oauth::callback))
         .layer(from_fn_with_state(
             state.clone(),
             setup::require_setup::<AppState>,

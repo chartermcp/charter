@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 use auth::Principal;
 use axum::Extension;
@@ -1026,11 +1025,11 @@ pub(crate) async fn import(
 ) -> Response {
     let resource_name = ctx.resource.name.clone();
 
-    state
-        .otel
-        .counter("csv.import.requests")
-        .attr("resource", resource_name.clone())
-        .inc();
+    // state
+    //     .otel
+    //     .counter("csv.import.requests")
+    //     .attr("resource", resource_name.clone())
+    //     .inc();
 
     if ctx.action != Action::Import {
         tracing::error!(
@@ -1089,20 +1088,20 @@ fn bad_request(code: &'static str, detail: impl Into<String>) -> Response {
 }
 
 fn preview_branch(
-    state: &AppState,
+    _state: &AppState,
     ctx: &ResourceContext,
     parsed: &csv_import::ParsedCsv,
     resource_name: &str,
 ) -> Response {
-    let start = Instant::now();
+    // let start = Instant::now();
     let report = preview(parsed, &ctx.allowed_fields);
     #[allow(clippy::cast_precision_loss)]
-    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-    state
-        .otel
-        .histogram("csv.import.preview.duration_ms")
-        .attr("resource", resource_name.to_owned())
-        .record(elapsed_ms);
+    // let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    // state
+    //     .otel
+    //     .histogram("csv.import.preview.duration_ms")
+    //     .attr("resource", resource_name.to_owned())
+    //     .record(elapsed_ms);
     preview_response(resource_name, &report)
 }
 
@@ -1182,11 +1181,11 @@ async fn import_branch(
     let validated = match validate_rows(&parsed, &ctx.allowed_fields) {
         Ok(v) => v,
         Err(errs) => {
-            state
-                .otel
-                .counter("csv.import.validation.failed")
-                .attr("resource", resource_name.clone())
-                .add(u64::try_from(errs.len()).unwrap_or(u64::MAX));
+            // state
+            //     .otel
+            //     .counter("csv.import.validation.failed")
+            //     .attr("resource", resource_name.clone())
+            //     .add(u64::try_from(errs.len()).unwrap_or(u64::MAX));
             return validation_failed_response(&errs);
         }
     };
@@ -1243,16 +1242,16 @@ async fn import_branch(
         return resp;
     }
 
-    state
-        .otel
-        .counter("csv.import.batches.dispatched")
-        .attr("resource", resource_name.clone())
-        .inc();
-    state
-        .otel
-        .histogram("csv.import.rows.queued")
-        .attr("resource", resource_name.clone())
-        .record(f64::from(total_rows));
+    // state
+    //     .otel
+    //     .counter("csv.import.batches.dispatched")
+    //     .attr("resource", resource_name.clone())
+    //     .inc();
+    // state
+    //     .otel
+    //     .histogram("csv.import.rows.queued")
+    //     .attr("resource", resource_name.clone())
+    //     .record(f64::from(total_rows));
 
     let response = json!({
         "type": "csv_import",

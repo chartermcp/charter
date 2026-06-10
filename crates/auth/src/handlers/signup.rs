@@ -32,8 +32,8 @@ use chrono::Utc;
 use db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use validation::rules::email as email_rule;
-use validation::{Document, resource};
+use validation::rules::{email as email_rule, required_str};
+use validation::{Document, FieldError, ValidationErrors, Validator, resource};
 
 use crate::cookies;
 use crate::error::{AuthError, AuthResult};
@@ -53,6 +53,23 @@ pub(crate) struct SignUpRequest {
     pub callback_url: Option<String>,
 }
 
+/// Machine `code` + human `detail` for every rejected-email response. Kept
+/// generic on purpose so an invalid format, an already-registered address, and
+/// the unique-index race are byte-identical (no account enumeration).
+const EMAIL_REJECTED_CODE: &str = "invalid_email";
+const EMAIL_REJECTED_DETAIL: &str = "must be a valid email address";
+
+/// The single 422 email error every rejection path funnels through.
+fn email_rejected() -> AuthError {
+    AuthError::Validation(ValidationErrors {
+        errors: vec![FieldError {
+            field: "email".to_owned(),
+            code: EMAIL_REJECTED_CODE,
+            message: EMAIL_REJECTED_DETAIL.to_owned(),
+        }],
+    })
+}
+
 pub(crate) async fn handler(
     State(state): State<AuthState>,
     jar: SignedCookieJar,
@@ -66,26 +83,36 @@ pub(crate) async fn handler(
     }
 
     let email = body.email.trim().to_lowercase();
+
+    // All field problems land in one 422 JSON:API envelope, listing every
+    // failed rule at once (email, name, then the password policy's rules). The
+    // email error is deliberately generic — it never says *why* the address was
+    // rejected — so a malformed address and an already-registered one are
+    // indistinguishable, and callers can't enumerate accounts.
+    let mut errors = Validator::new();
     if email_rule(&email).is_err() {
-        return Err(AuthError::BadRequest("email"));
+        errors.push("email", EMAIL_REJECTED_CODE, EMAIL_REJECTED_DETAIL);
     }
-    if body.name.trim().is_empty() {
-        return Err(AuthError::BadRequest("name"));
-    }
-    state
+    errors.check("name", &body.name, |n| required_str(n));
+    if let Err(policy) = state
         .config
         .password_policy
-        .validate(&body.password, "password")?;
+        .validate(&body.password, "password")
+    {
+        for e in policy.errors {
+            errors.push(e.field, e.code, e.message);
+        }
+    }
+    errors.finish()?;
 
     let users = state.users();
-    // Don't differentiate "email already registered" from "email rejected" —
-    // a distinct response here would let an unauthenticated caller enumerate
-    // which addresses already have accounts.
+    // A duplicate signup returns the exact same email error as an invalid
+    // address (see `email_rejected`) so account existence can't be probed.
     if users.find_by_email(&email).await?.is_some() {
-        return Err(AuthError::BadRequest("email"));
+        return Err(email_rejected());
     }
 
-    let user = users
+    let user = match users
         .create(CreateUser {
             name: body.name.trim().to_owned(),
             email: email.clone(),
@@ -93,7 +120,18 @@ pub(crate) async fn handler(
             image: None,
             role: Some(state.config.default_role.clone()),
         })
-        .await?;
+        .await
+    {
+        Ok(user) => user,
+        // The unique-index race past the pre-check collapses into that same
+        // generic email error, byte-identical to every other rejection.
+        Err(db::Error::UniqueViolation { constraint, .. })
+            if constraint.as_deref() == Some("idx_user_email") =>
+        {
+            return Err(email_rejected());
+        }
+        Err(e) => return Err(AuthError::from(e)),
+    };
 
     let hashed = password::hash(&body.password)?;
 
