@@ -1,9 +1,6 @@
 use tower_service::Service;
 use worker::{ok::Ok, *};
 
-#[derive(Clone)]
-struct AppState {}
-
 #[event(fetch)]
 async fn fetch(
     req: HttpRequest,

@@ -29,7 +29,10 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     let pool = connect_from_env()
         .await
         .map_err(|e| io::Error::other(format!("connect to database: {e}")))?;
-
+    let db = Arc::new(Postgres::new(pool.clone()));
+    let ledger =
+        Arc::new(PostgresLedger::new(pool.clone()).with_enrich(json!({ "service": "api" })));
+    let queue = Arc::new(PostgresQueue::new(pool));
     let db_host = database_host_from_env();
 
     // Apply migrations on every start. Schema readiness is a startup concern;
@@ -71,8 +74,6 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
         }
     };
 
-    let auth_state = auth::AuthState::new(pool.clone(), auth::AuthConfig::from_env());
-
     // Install verification config. Env first; the `--setup-token` flag overrides
     // the `SNAAPI_SETUP_TOKEN` env fallback. When the instance isn't installed
     // yet and no install mechanism is configured, mint a one-time bootstrap
@@ -82,7 +83,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
 
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
-    let app_state = api::AppState::new(auth_state.clone(), setup.clone());
+    let app_state = api::AppState::new(db.clone(), ledger.clone(), queue.clone());
 
     let mut app = Router::new().merge(api::router(app_state)).nest(
         "/v1/metadata",
@@ -98,7 +99,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
         println!("docs site mounted at /docs (set SNAAPI_DISABLE_DOCS=1 to disable)");
     }
 
-    let app = otel.instrument(app);
+    // let app = otel.instrument(app);
 
     // Optional in-process queue worker. Defaults to ON so a single
     // `snaapi serve` is a complete environment; set `SNAAPI_RUN_QUEUE=0`
@@ -113,8 +114,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
                     "imports".to_owned(),
                     "webhooks".to_owned(),
                 ])
-                .concurrency(inline_worker_concurrency())
-                .with_otel(otel.clone()),
+                .concurrency(inline_worker_concurrency()), //.with_otel(otel.clone()),
         );
         let handle = tokio::spawn(worker.run(async move {
             let _ = rx.await;
@@ -157,7 +157,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
         }
     }
 
-    otel.shutdown();
+    // otel.shutdown();
     serve_result.unwrap_or(Ok(()))
 }
 

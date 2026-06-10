@@ -13,6 +13,7 @@
 use serde_json::Value;
 use tokio_postgres::Client;
 use tokio_postgres::config::Host;
+use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 use worker::Socket;
 use worker::postgres_tls::PassthroughTls;
@@ -146,5 +147,32 @@ impl Database for Cloudflare {
         );
         let affected = self.client.execute(&sql, &[&id]).await?;
         Ok(affected > 0)
+    }
+
+    /// Bind `params` positionally and read column 0 of each row as jsonb. Values
+    /// are bound through tokio-postgres parameters, never interpolated into `sql`.
+    async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
+        // Own each native param so the `&(dyn ToSql + Sync)` slice can borrow them.
+        let owned: Vec<Box<dyn ToSql + Sync>> = params.iter().map(json_to_sql).collect();
+        let refs: Vec<&(dyn ToSql + Sync)> = owned.iter().map(AsRef::as_ref).collect();
+        let rows = self.client.query(sql, &refs).await?;
+        rows.iter()
+            .map(|row| Ok(row.try_get::<_, Value>(0)?))
+            .collect()
+    }
+}
+
+/// Map a JSON value to an owned native Postgres param, mirroring the sqlx backend
+/// (string→text, number→int/float, bool→bool, null→NULL, array/object→jsonb).
+fn json_to_sql(value: &Value) -> Box<dyn ToSql + Sync> {
+    match value {
+        Value::Null => Box::new(Option::<String>::None),
+        Value::Bool(b) => Box::new(*b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => Box::new(i),
+            None => Box::new(n.as_f64().unwrap_or_default()),
+        },
+        Value::String(s) => Box::new(s.clone()),
+        other => Box::new(other.clone()),
     }
 }

@@ -11,8 +11,6 @@
     )
 )]
 
-use auth::AuthState;
-use axum::extract::FromRef;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
@@ -22,9 +20,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use db::{Database, Ledger, Pool, Postgres, PostgresLedger};
-use queue::{PostgresQueue, Queue};
-use serde_json::json;
+use db::{Database, Ledger};
+use queue::Queue;
 use validation::ErrorDocument;
 
 mod context;
@@ -37,51 +34,14 @@ pub use setup::SetupState;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub auth: AuthState,
     pub db: Arc<dyn Database>,
     pub ledger: Arc<dyn Ledger>,
     pub queue: Arc<dyn Queue>,
-    pub setup: SetupState,
 }
 
 impl AppState {
-    /// Build the unified state from an already-constructed `AuthState` and the shared `SetupState`.
-    /// The DB client and queue handle are derived from the auth state's pool so every component
-    /// shares a single connection pool.
-    pub fn new(auth: AuthState, setup: SetupState) -> Self {
-        let pool = auth.pool.clone();
-        Self {
-            auth,
-            db: Arc::new(Postgres::new(pool.clone())),
-            ledger: Arc::new(
-                PostgresLedger::new(pool.clone()).with_enrich(json!({ "service": "api" })),
-            ),
-            queue: Arc::new(PostgresQueue::new(pool)),
-            setup,
-        }
-    }
-}
-
-// Lets handlers on the v1 router (which uses `State<AppState>`) use the
-// `Principal` extractor and anything else parameterized on `AuthState`,
-// without auth needing to know AppState exists.
-impl FromRef<AppState> for AuthState {
-    fn from_ref(state: &AppState) -> Self {
-        state.auth.clone()
-    }
-}
-
-// Both required by the shared `setup::require_setup` gate, which pulls the
-// ready-flag and a pool out of whatever state it's mounted on.
-impl FromRef<AppState> for SetupState {
-    fn from_ref(state: &AppState) -> Self {
-        state.setup.clone()
-    }
-}
-
-impl FromRef<AppState> for Pool {
-    fn from_ref(state: &AppState) -> Self {
-        state.auth.pool.clone()
+    pub fn new(db: Arc<dyn Database>, ledger: Arc<dyn Ledger>, queue: Arc<dyn Queue>) -> Self {
+        Self { db, ledger, queue }
     }
 }
 
@@ -162,11 +122,7 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
             "/oauth/{provider}/authorize",
             get(handlers::oauth::authorize),
         )
-        .route("/oauth/{provider}/callback", get(handlers::oauth::callback))
-        .layer(from_fn_with_state(
-            state.clone(),
-            setup::require_setup::<AppState>,
-        ));
+        .route("/oauth/{provider}/callback", get(handlers::oauth::callback));
 
     let mut root = Router::new()
         .merge(handlers::health::router(state.clone()))

@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow};
 use uuid::Uuid;
 
 use crate::{
-    FieldRow, Fields, FieldsFilter, PermissionRow, Permissions, PermissionsFilter, Result,
+    Database, FieldRow, Fields, FieldsFilter, PermissionRow, Permissions, PermissionsFilter, Result,
 };
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -58,14 +60,14 @@ pub struct ResourceWithRelations {
     pub permissions: Vec<PermissionRow>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Resources {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl Resources {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn list(&self) -> Result<Vec<ResourceRow>> {

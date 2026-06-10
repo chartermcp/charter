@@ -43,7 +43,7 @@ mod error;
 mod name;
 mod record;
 
-pub use database::Database;
+pub use database::{Database, DatabaseExt};
 pub use error::{DatabaseError, DatabaseResult};
 pub use name::safe_table_name;
 pub use record::Record;

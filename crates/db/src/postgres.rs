@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, PgPool, Row};
 use uuid::Uuid;
 
 use shared::query::DbListQuery;
@@ -171,5 +171,29 @@ impl Database for Postgres {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    /// Bind `params` positionally and read column 0 of each row as jsonb. The
+    /// runtime string goes through `AssertSqlSafe` (sqlx's vetted-query gate) and
+    /// values are bound, never interpolated.
+    async fn execute(&self, sql: &str, params: &[Value]) -> Result<Vec<Value>> {
+        let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
+        for param in params {
+            q = match param {
+                Value::Null => q.bind(Option::<String>::None),
+                Value::Bool(b) => q.bind(*b),
+                Value::Number(n) => match n.as_i64() {
+                    Some(i) => q.bind(i),
+                    None => q.bind(n.as_f64().unwrap_or_default()),
+                },
+                Value::String(s) => q.bind(s.clone()),
+                // Arrays and objects bind as jsonb.
+                other => q.bind(other.clone()),
+            };
+        }
+        let rows = q.fetch_all(&self.pool).await?;
+        rows.iter()
+            .map(|row| row.try_get::<Value, _>(0).map_err(Into::into))
+            .collect()
     }
 }

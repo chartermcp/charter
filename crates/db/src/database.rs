@@ -6,11 +6,12 @@
 //! trait and its row/error types compile for `wasm32-unknown-unknown` with no
 //! sqlx, so the Cloudflare Worker backend can satisfy the same contract.
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shared::query::DbListQuery;
 use uuid::Uuid;
 
-use crate::{DatabaseResult, Record};
+use crate::{DatabaseError, DatabaseResult, Record};
 
 /// Backend-appropriate marker for the [`Database`] supertrait bound.
 ///
@@ -64,4 +65,51 @@ pub trait Database: MaybeSendSync {
 
     /// Soft-delete a live row (sets `deleted_at`). Returns whether a row changed.
     async fn delete(&self, table: &str, id: Uuid) -> DatabaseResult<bool>;
+
+    /// Run a parameterized statement, returning each result row as a JSON object.
+    ///
+    /// The statement MUST project exactly one `jsonb` column per row — e.g.
+    /// `SELECT to_jsonb(t) FROM t WHERE id = $1::uuid`, or `… RETURNING to_jsonb(t)`
+    /// for writes. Reading a single jsonb column keeps the port free of per-column
+    /// type dispatch and behaves identically on both backends; callers deserialize
+    /// the rows into their own types (see [`DatabaseExt::query_as`]).
+    ///
+    /// `params` are bound positionally (`$1`, `$2`, …) and never interpolated, so
+    /// callers can't inject SQL through bound values. Each [`Value`] is bound as the
+    /// native Postgres type matching its JSON kind (string→text, number→int/float,
+    /// bool→bool, null→NULL, array/object→jsonb); columns whose type isn't one of
+    /// those — uuid, timestamptz — take an explicit cast in the SQL (`$1::uuid`).
+    /// Identifiers built from user input must still be passed through
+    /// [`crate::safe_table_name`] by the caller.
+    async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 }
+
+/// Ergonomic, typed layer over [`Database::execute`].
+///
+/// Kept separate from [`Database`] because its generic method would make the base
+/// trait not object-safe (and `Arc<dyn Database>` is handed to axum). The blanket
+/// impl below means `query_as` is callable on any `Database` — including
+/// `dyn Database` — while the dynamic dispatch stays on the non-generic `execute`.
+#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
+#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+pub trait DatabaseExt: Database {
+    /// Run a statement and deserialize each (single-jsonb-column) row into `T`.
+    ///
+    /// A deserialization failure surfaces as [`DatabaseError::Backend`] — it means
+    /// the projected row shape didn't match `T`, which is a query/programming bug,
+    /// not a database fault.
+    async fn query_as<T: DeserializeOwned>(
+        &self,
+        sql: &str,
+        params: &[Value],
+    ) -> DatabaseResult<Vec<T>> {
+        self.execute(sql, params)
+            .await?
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<Vec<T>, _>>()
+            .map_err(|e| DatabaseError::Backend(e.to_string()))
+    }
+}
+
+impl<D: Database + ?Sized> DatabaseExt for D {}
