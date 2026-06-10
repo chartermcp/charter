@@ -2,14 +2,12 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::{
-    Database, FieldRow, Fields, FieldsFilter, PermissionRow, Permissions, PermissionsFilter, Result,
-};
+use crate::{Database, DatabaseError, DatabaseExt, FieldRow, PermissionRow, Result};
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResourceRow {
     pub id: Uuid,
     pub name: String,
@@ -44,9 +42,6 @@ pub struct UpdateResource {
     pub allow_anonymous_access: Option<bool>,
 }
 
-const COLUMNS: &str = "id, name, description, enabled, read_only, \
-     allow_anonymous_access, created_at, updated_at";
-
 /// A resource together with its fields and permissions, returned by
 /// `Resources::find`.
 ///
@@ -71,29 +66,33 @@ impl Resources {
     }
 
     pub async fn list(&self) -> Result<Vec<ResourceRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM resources ORDER BY name");
-        let rows = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
-            .fetch_all(&self.pool)
+        let rows = self
+            .db
+            .query_as::<ResourceRow>("SELECT to_jsonb(r) FROM resources r ORDER BY r.name", &[])
             .await?;
         Ok(rows)
     }
 
     pub async fn exists_by_name(&self, name: &str) -> Result<bool> {
-        let (exists,): (bool,) =
-            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM resources WHERE name = $1)")
-                .bind(name)
-                .fetch_one(&self.pool)
-                .await?;
-        Ok(exists)
+        let rows = self
+            .db
+            .query_as::<bool>(
+                "SELECT to_jsonb(EXISTS (SELECT 1 FROM resources WHERE name = $1))",
+                &[json!(name)],
+            )
+            .await?;
+        Ok(rows.first().copied().unwrap_or(false))
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<ResourceRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM resources WHERE id = $1");
-        let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
-            .bind(id)
-            .fetch_optional(&self.pool)
+        let rows = self
+            .db
+            .query_as::<ResourceRow>(
+                "SELECT to_jsonb(r) FROM resources r WHERE r.id = $1::uuid",
+                &[json!(id)],
+            )
             .await?;
-        Ok(row)
+        Ok(rows.into_iter().next())
     }
 
     /// Look up a resource by UUID or by name, then load its fields and
@@ -104,27 +103,34 @@ impl Resources {
         let resource = if let Ok(id) = Uuid::parse_str(id_or_name) {
             self.get(id).await?
         } else {
-            let sql = format!("SELECT {COLUMNS} FROM resources WHERE name = $1");
-            sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
-                .bind(id_or_name)
-                .fetch_optional(&self.pool)
+            self.db
+                .query_as::<ResourceRow>(
+                    "SELECT to_jsonb(r) FROM resources r WHERE r.name = $1",
+                    &[json!(id_or_name)],
+                )
                 .await?
+                .into_iter()
+                .next()
         };
 
         let Some(resource) = resource else {
             return Ok(None);
         };
 
-        let fields = Fields::new(self.pool.clone())
-            .list(FieldsFilter {
-                resource_id: Some(resource.id),
-            })
+        let fields = self
+            .db
+            .query_as::<FieldRow>(
+                "SELECT to_jsonb(f) FROM fields f WHERE f.resource_id = $1::uuid ORDER BY f.name",
+                &[json!(resource.id)],
+            )
             .await?;
-        let permissions = Permissions::new(self.pool.clone())
-            .list(PermissionsFilter {
-                resource_id: Some(resource.id),
-                role: None,
-            })
+        let permissions = self
+            .db
+            .query_as::<PermissionRow>(
+                "SELECT to_jsonb(p) FROM permissions p \
+                 WHERE p.resource_id = $1::uuid ORDER BY p.role, p.action",
+                &[json!(resource.id)],
+            )
             .await?;
 
         Ok(Some(ResourceWithRelations {
@@ -135,54 +141,77 @@ impl Resources {
     }
 
     pub async fn create(&self, input: CreateResource) -> Result<ResourceRow> {
-        let sql = format!(
-            "INSERT INTO resources
-                (name, description, enabled, read_only, allow_anonymous_access)
-             VALUES ($1, $2, COALESCE($3, true), COALESCE($4, false), COALESCE($5, false))
-             RETURNING {COLUMNS}"
-        );
-        let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
-            .bind(&input.name)
-            .bind(&input.description)
-            .bind(input.enabled)
-            .bind(input.read_only)
-            .bind(input.allow_anonymous_access)
-            .fetch_one(&self.pool)
+        // Resolve the column defaults here so every param binds as a concrete
+        // value — binding a null bool would leave COALESCE's type ambiguous.
+        let enabled = input.enabled.unwrap_or(true);
+        let read_only = input.read_only.unwrap_or(false);
+        let allow_anonymous_access = input.allow_anonymous_access.unwrap_or(false);
+
+        let rows = self
+            .db
+            .query_as::<ResourceRow>(
+                "WITH inserted AS (
+                     INSERT INTO resources
+                         (name, description, enabled, read_only, allow_anonymous_access)
+                     VALUES ($1, $2, $3, $4, $5)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.name),
+                    json!(input.description),
+                    json!(enabled),
+                    json!(read_only),
+                    json!(allow_anonymous_access),
+                ],
+            )
             .await?;
-        Ok(row)
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateResource) -> Result<Option<ResourceRow>> {
         let description_set = input.description.is_some();
         let description_value = input.description.unwrap_or(None);
 
-        let sql = format!(
-            "UPDATE resources SET
-                description            = CASE WHEN $2 THEN $3 ELSE description END,
-                enabled                = COALESCE($4, enabled),
-                read_only              = COALESCE($5, read_only),
-                allow_anonymous_access = COALESCE($6, allow_anonymous_access),
-                updated_at             = now()
-             WHERE id = $1
-             RETURNING {COLUMNS}"
-        );
-        let row = sqlx::query_as::<_, ResourceRow>(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(description_set)
-            .bind(description_value)
-            .bind(input.enabled)
-            .bind(input.read_only)
-            .bind(input.allow_anonymous_access)
-            .fetch_optional(&self.pool)
+        let rows = self
+            .db
+            .query_as::<ResourceRow>(
+                "WITH updated AS (
+                     UPDATE resources SET
+                         description            = CASE WHEN $2 THEN $3 ELSE description END,
+                         enabled                = COALESCE($4::boolean, enabled),
+                         read_only              = COALESCE($5::boolean, read_only),
+                         allow_anonymous_access = COALESCE($6::boolean, allow_anonymous_access),
+                         updated_at             = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[
+                    json!(id),
+                    json!(description_set),
+                    json!(description_value),
+                    json!(input.enabled),
+                    json!(input.read_only),
+                    json!(input.allow_anonymous_access),
+                ],
+            )
             .await?;
-        Ok(row)
+
+        Ok(rows.into_iter().next())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM resources WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM resources WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 }

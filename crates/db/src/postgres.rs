@@ -188,7 +188,7 @@ impl Database for Postgres {
                 },
                 Value::String(s) => q.bind(s.clone()),
                 // Arrays and objects bind as jsonb.
-                other => q.bind(other.clone()),
+                other @ (Value::Array(_) | Value::Object(_)) => q.bind(other.clone()),
             };
         }
         let rows = q.fetch_all(&self.pool).await?;

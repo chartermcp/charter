@@ -61,6 +61,31 @@ impl From<sqlx::Error> for DatabaseError {
     }
 }
 
+/// Lift a port error back into the crate's `kernel::Error`, so the typed
+/// repositories (which return `kernel::Result`) can `?` on `Database` calls.
+///
+/// Structured constraint violations map 1:1 — that's what lets callers keep
+/// classifying them (e.g. a unique violation → HTTP 409). The unstructured
+/// [`DatabaseError::Backend`] case has no `kernel::Error` analogue, so it rides
+/// in as `Sqlx(Protocol)` (the same catch-all bucket a raw driver error lands in).
+#[cfg(feature = "sqlx")]
+impl From<DatabaseError> for kernel::Error {
+    fn from(err: DatabaseError) -> Self {
+        match err {
+            DatabaseError::InvalidJsonKey(key) => Self::InvalidJsonKey(key),
+            DatabaseError::UniqueViolation { constraint, detail } => {
+                Self::UniqueViolation { constraint, detail }
+            }
+            DatabaseError::ForeignKeyViolation { constraint, detail } => {
+                Self::ForeignKeyViolation { constraint, detail }
+            }
+            DatabaseError::NotNullViolation { column } => Self::NotNullViolation { column },
+            DatabaseError::CheckViolation { constraint } => Self::CheckViolation { constraint },
+            DatabaseError::Backend(msg) => Self::Sqlx(sqlx::Error::Protocol(msg)),
+        }
+    }
+}
+
 /// Classify a `tokio_postgres::Error` the same way, by SQLSTATE. This is the
 /// Cloudflare backend's analogue of the sqlx conversion above.
 #[cfg(feature = "cloudflare")]

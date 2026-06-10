@@ -173,6 +173,7 @@ fn json_to_sql(value: &Value) -> Box<dyn ToSql + Sync> {
             None => Box::new(n.as_f64().unwrap_or_default()),
         },
         Value::String(s) => Box::new(s.clone()),
-        other => Box::new(other.clone()),
+        // Arrays and objects bind as jsonb.
+        other @ (Value::Array(_) | Value::Object(_)) => Box::new(other.clone()),
     }
 }
