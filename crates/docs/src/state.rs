@@ -1,6 +1,8 @@
 //! Shared state for the docs router.
 
-use db::Pool;
+use std::sync::Arc;
+
+use db::Database;
 
 /// Router state: the shared connection pool plus the Snaapi application
 /// version (the `snaapi` crate version, passed in by the composition root).
@@ -9,7 +11,9 @@ use db::Pool;
 /// `/openapi.json`).
 #[derive(Clone)]
 pub(crate) struct DocsState {
-    pub pool: Pool,
+    pub db: Arc<dyn Database>,
+    /// Displayed in the header.
+    pub display_name: String,
     /// Displayed in the header. Sourced from the binary's `CARGO_PKG_VERSION`
     /// rather than the spec's `info.version` (which is the `openapi` crate's
     /// own version).

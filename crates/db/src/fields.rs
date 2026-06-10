@@ -1,18 +1,21 @@
 //! Field persistence: the [`FieldRow`] shape and the [`Fields`] repository.
 //!
-//! Moved here from the `db` crate so the fields bounded context owns its own
-//! storage. Depends only on [`kernel`] for the pool and error types.
+//! Persistence goes through the backend-agnostic [`crate::Database`] port (not a
+//! concrete `PgPool`), so the same repository runs on the native Postgres binary
+//! and the Cloudflare Worker.
+
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use kernel::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use kernel::Result;
+use crate::{Database, DatabaseError, DatabaseExt};
 
 #[allow(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldRow {
     pub id: Uuid,
     pub resource_id: Uuid,
@@ -126,74 +129,96 @@ pub struct FieldsFilter {
     pub resource_id: Option<Uuid>,
 }
 
-const COLUMNS: &str = "id, resource_id, name, field_type, required, sortable, searchable, \
-     is_unique, display_name, description, content_type, default_value, \
-     enum_values, validations, generated_from, relations, created_at, updated_at";
+/// Encode a jsonb-column value for the [`crate::Database`] port: serialize the
+/// JSON to text so it can be bound as a plain string and re-parsed with an
+/// explicit `$n::jsonb` cast. The port binds a bare `Value::String`/number/bool
+/// as the matching *native* type, which a `jsonb` column would reject — this
+/// keeps scalars (e.g. a `default_value` of `42`) round-tripping correctly.
+/// `None` becomes a SQL NULL.
+fn jsonb_param(value: Option<&Value>) -> Value {
+    value.map_or(Value::Null, |v| Value::String(v.to_string()))
+}
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Fields {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl Fields {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn list(&self, filter: FieldsFilter) -> Result<Vec<FieldRow>> {
         let rows = if let Some(rid) = filter.resource_id {
-            let sql = format!("SELECT {COLUMNS} FROM fields WHERE resource_id = $1 ORDER BY name");
-            sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-                .bind(rid)
-                .fetch_all(&self.pool)
+            self.db
+                .query_as::<FieldRow>(
+                    "SELECT to_jsonb(f) FROM fields f \
+                     WHERE f.resource_id = $1::uuid ORDER BY f.name",
+                    &[json!(rid)],
+                )
                 .await?
         } else {
-            let sql = format!("SELECT {COLUMNS} FROM fields ORDER BY resource_id, name");
-            sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-                .fetch_all(&self.pool)
+            self.db
+                .query_as::<FieldRow>(
+                    "SELECT to_jsonb(f) FROM fields f ORDER BY f.resource_id, f.name",
+                    &[],
+                )
                 .await?
         };
         Ok(rows)
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<FieldRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM fields WHERE id = $1");
-        let row = sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-            .bind(id)
-            .fetch_optional(&self.pool)
+        let rows = self
+            .db
+            .query_as::<FieldRow>(
+                "SELECT to_jsonb(f) FROM fields f WHERE f.id = $1::uuid",
+                &[json!(id)],
+            )
             .await?;
-        Ok(row)
+        Ok(rows.into_iter().next())
     }
 
     pub async fn create(&self, input: CreateField) -> Result<FieldRow> {
-        let sql = format!(
-            "INSERT INTO fields
-                (resource_id, name, field_type, required, sortable, searchable, is_unique,
-                 display_name, description, content_type, default_value, enum_values,
-                 validations, generated_from, relations)
-             VALUES ($1, $2, $3, COALESCE($4, false), COALESCE($5, false), COALESCE($6, false),
-                     COALESCE($7, false), $8, $9, $10, $11, $12, $13, $14, $15)
-             RETURNING {COLUMNS}"
-        );
-        let row = sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-            .bind(input.resource_id)
-            .bind(&input.name)
-            .bind(&input.field_type)
-            .bind(input.required)
-            .bind(input.sortable)
-            .bind(input.searchable)
-            .bind(input.is_unique)
-            .bind(&input.display_name)
-            .bind(&input.description)
-            .bind(&input.content_type)
-            .bind(&input.default_value)
-            .bind(&input.enum_values)
-            .bind(&input.validations)
-            .bind(&input.generated_from)
-            .bind(&input.relations)
-            .fetch_one(&self.pool)
+        // Resolve the boolean defaults here so each param binds as a concrete
+        // value; jsonb columns are serialized + cast via `$n::jsonb`.
+        let rows = self
+            .db
+            .query_as::<FieldRow>(
+                "WITH inserted AS (
+                     INSERT INTO fields
+                         (resource_id, name, field_type, required, sortable, searchable,
+                          is_unique, display_name, description, content_type, default_value,
+                          enum_values, validations, generated_from, relations)
+                     VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                             $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.resource_id),
+                    json!(input.name),
+                    json!(input.field_type),
+                    json!(input.required.unwrap_or(false)),
+                    json!(input.sortable.unwrap_or(false)),
+                    json!(input.searchable.unwrap_or(false)),
+                    json!(input.is_unique.unwrap_or(false)),
+                    json!(input.display_name),
+                    json!(input.description),
+                    json!(input.content_type),
+                    jsonb_param(input.default_value.as_ref()),
+                    jsonb_param(input.enum_values.as_ref()),
+                    jsonb_param(input.validations.as_ref()),
+                    jsonb_param(input.generated_from.as_ref()),
+                    jsonb_param(input.relations.as_ref()),
+                ],
+            )
             .await?;
-        Ok(row)
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateField) -> Result<Option<FieldRow>> {
@@ -208,56 +233,65 @@ impl Fields {
         let relations_set = input.relations.is_some();
         let relations_value = input.relations.unwrap_or(None);
 
-        let sql = format!(
-            "UPDATE fields SET
-                field_type     = COALESCE($2, field_type),
-                required       = COALESCE($3, required),
-                sortable       = COALESCE($4, sortable),
-                searchable     = COALESCE($5, searchable),
-                is_unique      = COALESCE($6, is_unique),
-                display_name   = CASE WHEN $7 THEN $8 ELSE display_name END,
-                description    = CASE WHEN $9 THEN $10 ELSE description END,
-                content_type   = CASE WHEN $11 THEN $12 ELSE content_type END,
-                default_value  = COALESCE($13, default_value),
-                enum_values    = COALESCE($14, enum_values),
-                validations    = COALESCE($15, validations),
-                generated_from = CASE WHEN $16 THEN $17 ELSE generated_from END,
-                relations      = CASE WHEN $18 THEN $19 ELSE relations END,
-                updated_at     = now()
-             WHERE id = $1
-             RETURNING {COLUMNS}"
-        );
-        let row = sqlx::query_as::<_, FieldRow>(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(&input.field_type)
-            .bind(input.required)
-            .bind(input.sortable)
-            .bind(input.searchable)
-            .bind(input.is_unique)
-            .bind(display_name_set)
-            .bind(display_name_value)
-            .bind(description_set)
-            .bind(description_value)
-            .bind(content_type_set)
-            .bind(content_type_value)
-            .bind(&input.default_value)
-            .bind(&input.enum_values)
-            .bind(&input.validations)
-            .bind(generated_from_set)
-            .bind(generated_from_value)
-            .bind(relations_set)
-            .bind(relations_value)
-            .fetch_optional(&self.pool)
+        let rows = self
+            .db
+            .query_as::<FieldRow>(
+                "WITH updated AS (
+                     UPDATE fields SET
+                         field_type     = COALESCE($2, field_type),
+                         required       = COALESCE($3::boolean, required),
+                         sortable       = COALESCE($4::boolean, sortable),
+                         searchable     = COALESCE($5::boolean, searchable),
+                         is_unique      = COALESCE($6::boolean, is_unique),
+                         display_name   = CASE WHEN $7 THEN $8 ELSE display_name END,
+                         description    = CASE WHEN $9 THEN $10 ELSE description END,
+                         content_type   = CASE WHEN $11 THEN $12 ELSE content_type END,
+                         default_value  = COALESCE($13::jsonb, default_value),
+                         enum_values    = COALESCE($14::jsonb, enum_values),
+                         validations    = COALESCE($15::jsonb, validations),
+                         generated_from = CASE WHEN $16 THEN $17::jsonb ELSE generated_from END,
+                         relations      = CASE WHEN $18 THEN $19::jsonb ELSE relations END,
+                         updated_at     = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[
+                    json!(id),
+                    json!(input.field_type),
+                    json!(input.required),
+                    json!(input.sortable),
+                    json!(input.searchable),
+                    json!(input.is_unique),
+                    json!(display_name_set),
+                    json!(display_name_value),
+                    json!(description_set),
+                    json!(description_value),
+                    json!(content_type_set),
+                    json!(content_type_value),
+                    jsonb_param(input.default_value.as_ref()),
+                    jsonb_param(input.enum_values.as_ref()),
+                    jsonb_param(input.validations.as_ref()),
+                    json!(generated_from_set),
+                    jsonb_param(generated_from_value.as_ref()),
+                    json!(relations_set),
+                    jsonb_param(relations_value.as_ref()),
+                ],
+            )
             .await?;
-        Ok(row)
+
+        Ok(rows.into_iter().next())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM fields WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM fields WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 }
 

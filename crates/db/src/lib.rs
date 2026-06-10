@@ -35,9 +35,9 @@ compile_error!(
      enable at most one (cloudflare requires --no-default-features)."
 );
 
-// Always compiled (wasm-safe): the `Database` port, its row/error types, the
-// table-name guard, and the query AST. This subset is what the `cloudflare`
-// feature builds for `wasm32-unknown-unknown`.
+// Always compiled (wasm-safe): the `Database` port, its row/error types, and the
+// table-name guard. This subset is what the `cloudflare` feature builds for
+// `wasm32-unknown-unknown`.
 mod database;
 mod error;
 mod name;
@@ -47,8 +47,7 @@ pub use database::{Database, DatabaseExt};
 pub use error::{DatabaseError, DatabaseResult};
 pub use name::safe_table_name;
 pub use record::Record;
-// Re-exported straight from the wasm-safe `shared` crate (not via the sqlx-only
-// `query` module) so the query AST is available in both builds.
+// The query AST is wasm-safe and lives in `shared` (re-exported in both builds).
 pub use shared::query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
 };
@@ -72,6 +71,8 @@ pub use cloudflare::Cloudflare;
 // gated out of the wasm build.
 #[cfg(feature = "sqlx")]
 pub mod auth;
+#[cfg(feature = "sqlx")]
+mod fields;
 #[cfg(feature = "sqlx")]
 mod imports;
 #[cfg(feature = "sqlx")]

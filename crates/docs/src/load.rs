@@ -4,8 +4,11 @@
 //! endpoint loads (`crates/api/src/handlers/openapi.rs`) and regenerates the
 //! spec via `openapi::build_spec`. Everything downstream is pure.
 
+use std::sync::Arc;
+
 use db::{
-    FieldRow, Fields, FieldsFilter, Permissions, PermissionsFilter, Pool, ResourceRow, Resources,
+    Database, FieldRow, Fields, FieldsFilter, Permissions, PermissionsFilter, ResourceRow,
+    Resources,
 };
 use serde_json::Value;
 
@@ -20,12 +23,12 @@ pub(crate) struct Loaded {
 }
 
 /// Load the registry and build the public spec (registry routes excluded).
-pub(crate) async fn load(pool: &Pool) -> Result<Loaded, DocsError> {
-    let resources = Resources::new(pool.clone()).list().await?;
-    let fields = Fields::new(pool.clone())
+pub(crate) async fn load(db: &Arc<dyn Database>) -> Result<Loaded, DocsError> {
+    let resources = Resources::new(db.clone()).list().await?;
+    let fields = Fields::new(db.clone())
         .list(FieldsFilter::default())
         .await?;
-    let permissions = Permissions::new(pool.clone())
+    let permissions = Permissions::new(db.clone())
         .list(PermissionsFilter::default())
         .await?;
     let spec = openapi::build_spec(&resources, &fields, &permissions, false);

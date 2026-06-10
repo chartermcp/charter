@@ -33,9 +33,11 @@ mod model;
 mod state;
 mod views;
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::routing::get;
-use db::Pool;
+use db::Database;
 
 use crate::state::DocsState;
 
@@ -50,12 +52,16 @@ use crate::state::DocsState;
 ///   - `/docs`                    — introduction + resource index
 ///   - `/docs/{resource}`         — per-resource reference page
 ///   - `/docs/assets/style.css`   — embedded stylesheet
-pub fn router(pool: Pool, version: &'static str) -> Router {
+pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str) -> Router {
     Router::new()
         .route("/docs", get(handlers::landing))
         .route("/docs/assets/style.css", get(handlers::style_css))
         .route("/docs/{resource}", get(handlers::resource))
-        .with_state(DocsState { pool, version })
+        .with_state(DocsState {
+            db,
+            display_name,
+            version,
+        })
 }
 
 /// Honor `SNAAPI_DISABLE_DOCS` (opt-out). Truthy values (`1`/`true`/`on`/`yes`)

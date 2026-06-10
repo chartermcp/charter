@@ -1,14 +1,14 @@
-//! Fields bounded context: domain + persistence types, the Postgres schema (as
-//! `const`s), and the admin CRUD HTTP API — all in one self-contained crate.
+//! Fields admin surface: the Postgres schema (as `const`s) and the CRUD HTTP API.
 //!
-//! Depends only on infrastructure crates ([`kernel`], `validation`, `axum`),
-//! never on sibling domain crates. The schema is exposed as plain `&str` consts
-//! ([`STATEMENTS`]); the crate never opens a database connection itself — the
-//! composition root applies them, e.g.
+//! Persistence is the [`db::Fields`] repository over the [`db::Database`] port;
+//! this crate is the HTTP + schema layer on top of it. The schema is exposed as
+//! plain `&str` consts ([`STATEMENTS`]); the crate never opens a database
+//! connection itself — the composition root applies them, e.g.
 //! `db::ensure_schema(&pool, &[fields::STATEMENTS])`.
 //!
 //! Mount the HTTP API with [`routes`]; the caller supplies the auth/setup
-//! guards (this crate is unaware of them).
+//! guards (this crate is unaware of them) and the [`db::Database`] handle + pool
+//! via router state.
 
 #![cfg_attr(
     test,
@@ -23,21 +23,20 @@
     )
 )]
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::extract::FromRef;
 use axum::routing::get;
+use db::Database;
 use kernel::Pool;
 
 mod error;
 mod handlers;
 mod inputs;
-mod repository;
 mod schema;
 
 pub use error::Error;
-pub use repository::{
-    Cardinality, CreateField, FieldRow, Fields, FieldsFilter, RelationConfig, UpdateField,
-};
 pub use schema::{DROP_STATEMENTS, INDEX, SCHEMA, STATEMENTS};
 
 /// JSON:API `type` and the URL collection segment for fields.
@@ -48,9 +47,10 @@ pub(crate) const RESOURCE_TYPE: &str = "resources";
 
 /// CRUD routes for `/fields` and `/fields/{id}`.
 ///
-/// Generic over any router state a [`kernel::Pool`] can be extracted from.
-/// Intended to be merged under `/v1/metadata` by a parent router that owns the
-/// admin/setup guards.
+/// Generic over any router state that yields both the [`shared::Database`] port
+/// (used by every handler) and a [`kernel::Pool`] (used by the mutating handlers
+/// for the ledger audit). Intended to be merged under `/v1/metadata` by a parent
+/// router that owns the admin/setup guards.
 ///
 /// Routes:
 ///   - `/fields`        — GET (list, supports `?resource_id=`), POST (create)
@@ -58,6 +58,7 @@ pub(crate) const RESOURCE_TYPE: &str = "resources";
 pub fn routes<S>() -> Router<S>
 where
     Pool: FromRef<S>,
+    Arc<dyn Database>: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
     Router::new()

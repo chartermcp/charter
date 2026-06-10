@@ -61,7 +61,7 @@ impl From<sqlx::Error> for DatabaseError {
     }
 }
 
-/// Lift a port error back into the crate's `kernel::Error`, so the typed
+/// Lift a port error into the Postgres `kernel::Error`, so the typed
 /// repositories (which return `kernel::Result`) can `?` on `Database` calls.
 ///
 /// Structured constraint violations map 1:1 — that's what lets callers keep

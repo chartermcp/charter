@@ -1,14 +1,19 @@
 //! Admin CRUD handlers for `/fields`.
 //!
-//! Each handler extracts a [`kernel::Pool`] (via `State`, so the crate composes
-//! into any app state that can yield one), runs the repository, and returns a
-//! JSON:API document built with the shared [`validation`] helpers. Inputs are
-//! parsed + validated by the [`Valid`](validation::Valid) extractor.
+//! Each handler extracts the [`shared::Database`] port (via `State`, so the
+//! crate composes into any app state that can yield one) to drive the
+//! repository; mutating handlers also extract a [`kernel::Pool`] for the
+//! best-effort ledger audit. Responses are JSON:API documents built with the
+//! shared [`validation`] helpers; inputs are parsed + validated by the
+//! [`Valid`](validation::Valid) extractor.
+
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use db::{CreateField, Database, FieldRow, Fields, FieldsFilter, UpdateField};
 use kernel::Pool;
 use ledger::{Actor, AppendRecord, Entity, Ledger, PostgresLedger};
 use serde::Deserialize;
@@ -18,7 +23,6 @@ use validation::{Document, Valid};
 
 use crate::error::Error;
 use crate::inputs::{CreateFieldInput, UpdateFieldInput};
-use crate::repository::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField};
 
 /// Append a best-effort audit entry for a field mutation. The subject is the
 /// admin resolved by the parent router and stashed as a [`ledger::Actor`]
@@ -80,10 +84,10 @@ pub(crate) struct ListQuery {
 }
 
 pub(crate) async fn index(
-    State(pool): State<Pool>,
+    State(db): State<Arc<dyn Database>>,
     Query(q): Query<ListQuery>,
 ) -> Result<impl IntoResponse, Error> {
-    let rows = Fields::new(pool)
+    let rows = Fields::new(db)
         .list(FieldsFilter {
             resource_id: q.resource_id,
         })
@@ -93,14 +97,15 @@ pub(crate) async fn index(
 }
 
 pub(crate) async fn show(
-    State(pool): State<Pool>,
+    State(db): State<Arc<dyn Database>>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, Error> {
-    let row = Fields::new(pool).get(id).await?.ok_or(Error::NotFound)?;
+    let row = Fields::new(db).get(id).await?.ok_or(Error::NotFound)?;
     Ok(Document::new(to_resource(&row)))
 }
 
 pub(crate) async fn store(
+    State(db): State<Arc<dyn Database>>,
     State(pool): State<Pool>,
     actor: Option<Extension<Actor>>,
     Valid(body): Valid<CreateFieldInput>,
@@ -111,7 +116,7 @@ pub(crate) async fn store(
     };
     let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row = Fields::new(pool.clone())
+    let row = Fields::new(db)
         .create(CreateField {
             resource_id: body.resource_id,
             name: body.name,
@@ -142,6 +147,7 @@ pub(crate) async fn store(
 }
 
 pub(crate) async fn update(
+    State(db): State<Arc<dyn Database>>,
     State(pool): State<Pool>,
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
@@ -153,7 +159,7 @@ pub(crate) async fn update(
     };
     let validations = body.validations.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row = Fields::new(pool.clone())
+    let row = Fields::new(db)
         .update(
             id,
             UpdateField {
@@ -186,11 +192,12 @@ pub(crate) async fn update(
 }
 
 pub(crate) async fn destroy(
+    State(db): State<Arc<dyn Database>>,
     State(pool): State<Pool>,
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, Error> {
-    if Fields::new(pool.clone()).delete(id).await? {
+    if Fields::new(db).delete(id).await? {
         audit(
             &pool,
             actor.map(|Extension(a)| a),
