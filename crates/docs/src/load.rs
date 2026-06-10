@@ -24,11 +24,11 @@ pub(crate) struct Loaded {
 
 /// Load the registry and build the public spec (registry routes excluded).
 pub(crate) async fn load(db: &Arc<dyn Database>) -> Result<Loaded, DocsError> {
-    let resources = Resources::new(db.clone()).list().await?;
-    let fields = Fields::new(db.clone())
+    let resources = Resources::new(Arc::clone(db)).list().await?;
+    let fields = Fields::new(Arc::clone(db))
         .list(FieldsFilter::default())
         .await?;
-    let permissions = Permissions::new(db.clone())
+    let permissions = Permissions::new(Arc::clone(db))
         .list(PermissionsFilter::default())
         .await?;
     let spec = openapi::build_spec(&resources, &fields, &permissions, false);

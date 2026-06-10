@@ -12,6 +12,7 @@
 //! retry), mirroring how `csv_import`'s job treats a vanished parent.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,10 @@ impl queue::Job for WebhookDeliveryJob {
     const MAX_ATTEMPTS: i32 = 5;
 
     async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
-        let webhook = match Webhooks::new(ctx.pool.clone()).get(self.webhook_id).await {
+        let webhook = match Webhooks::new(Arc::clone(&ctx.db))
+            .get(self.webhook_id)
+            .await
+        {
             Ok(Some(w)) => w,
             Ok(None) => {
                 tracing::warn!(webhook_id = %self.webhook_id, "webhook not found, dropping delivery");

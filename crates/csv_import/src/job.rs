@@ -2,8 +2,8 @@
 //!
 //! The API handler stages every validated row into `csv_import_rows`, then
 //! dispatches one [`ImportBatchJob`] per chunk of ≤10 rows. The worker reads
-//! the rows back out, calls `db::Postgres::insert` once per row, and stamps the
-//! outcome on each `csv_import_rows` row.
+//! the rows back out, calls the [`db::Database`] port's `insert` once per row,
+//! and stamps the outcome on each `csv_import_rows` row.
 //!
 //! Per-row insert failures do **not** fail the job — they're recorded on
 //! `csv_import_rows.status = 'failed'` and the job returns `Ok(())`. The job
@@ -11,13 +11,13 @@
 //! issue), so the queue retries the whole batch via its normal exponential
 //! backoff.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use db::Database as _;
 use db::{
     AppendRecord, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Entity,
-    Ledger, Postgres, PostgresLedger, Resources,
+    Ledger, PostgresLedger, Resources,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -56,7 +56,7 @@ impl queue::Job for ImportBatchJob {
             }
         };
 
-        let resources = Resources::new(ctx.pool.clone());
+        let resources = Resources::new(Arc::clone(&ctx.db));
         let resource = match resources.find(&import.resource_id.to_string()).await {
             Ok(Some(r)) => r,
             Ok(None) => {
@@ -89,7 +89,6 @@ impl queue::Job for ImportBatchJob {
             }
         };
 
-        let client = Postgres::new(ctx.pool.clone());
         let import_rows = CsvImportRows::new(ctx.pool.clone());
         let ledger = PostgresLedger::new(ctx.pool.clone());
         // The actor is whoever created the import run; `None` if unknown.
@@ -101,7 +100,7 @@ impl queue::Job for ImportBatchJob {
         let start = Instant::now();
 
         for row in rows {
-            match client.insert(&resource_name, &row.payload).await {
+            match ctx.db.insert(&resource_name, &row.payload).await {
                 Ok(record) => {
                     if let Err(err) = import_rows
                         .record_outcome(

@@ -17,7 +17,7 @@ use crate::views::{self, LandingTemplate, NotFoundTemplate, ResourceTemplate, Sh
 
 /// `GET /docs` — the introduction page and resource index.
 pub(crate) async fn landing(State(state): State<DocsState>) -> Result<Response, DocsError> {
-    let Loaded { spec, .. } = load::load(&state.db.clone()).await?;
+    let Loaded { spec, .. } = load::load(&state.db).await?;
     let template = LandingTemplate {
         toc: landing_toc(),
         description: build::spec_description(&spec),
@@ -36,7 +36,7 @@ pub(crate) async fn resource(
         spec,
         resources,
         fields,
-    } = load::load(&state.pool).await?;
+    } = load::load(&state.db).await?;
 
     if let Some(doc) = build::resource_doc(&spec, &resources, &fields, &name) {
         let template = ResourceTemplate {

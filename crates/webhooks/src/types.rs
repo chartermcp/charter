@@ -9,15 +9,16 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::FromRow;
 use uuid::Uuid;
 
 /// A webhook row.
 ///
-/// `secret` is read from the column for delivery-time signing but is
-/// `#[serde(skip)]`ped so it never leaks through a serialized response; the
-/// HTTP handlers build their `attributes` object explicitly regardless.
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+/// Deserialized from the `Database` port's `to_jsonb(row)` projection, so
+/// `secret` is read back from the column for delivery-time signing. It is
+/// `#[serde(skip_serializing)]` — deserialized in, but never written out — so
+/// it can't leak through a serialized response; the HTTP handlers build their
+/// `attributes` object explicitly regardless.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhookRow {
     pub id: Uuid,
     pub name: String,
@@ -27,7 +28,7 @@ pub struct WebhookRow {
     pub headers: Option<Value>,
     pub retry_config: Option<Value>,
     pub field_ids: Option<Value>,
-    #[serde(skip)]
+    #[serde(skip_serializing)]
     pub secret: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

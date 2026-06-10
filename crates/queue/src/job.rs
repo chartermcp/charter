@@ -1,7 +1,8 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use db::Pool;
+use db::Database;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -44,10 +45,12 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 
 /// Per-execution context handed to [`Job::handle`].
 ///
-/// Exposes the DB pool, a [`Queue`] handle (so a job can enqueue follow-up
-/// work), the optional `batch_id` this job belongs to, and an `Otel` handle
-/// for metrics — if the worker was configured without one, callers should
-/// still build their metric pipeline through the no-op default.
+/// Exposes the backend-agnostic [`Database`] port (for record DML) plus the raw
+/// [`Pool`] still used by repositories not yet ported to it, a [`Queue`] handle
+/// (so a job can enqueue follow-up work), the optional `batch_id` this job
+/// belongs to, and an `Otel` handle for metrics — if the worker was configured
+/// without one, callers should still build their metric pipeline through the
+/// no-op default.
 #[derive(Clone)]
 pub struct JobContext {
     pub job_id: Uuid,
@@ -55,7 +58,7 @@ pub struct JobContext {
     pub attempt: u32,
     pub max_attempts: u32,
     pub batch_id: Option<Uuid>,
-    pub pool: Pool,
+    pub db: Arc<dyn Database>,
     pub queue_handle: PostgresQueue,
     pub otel: Option<otel::Otel>,
 }

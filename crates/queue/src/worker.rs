@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use db::{Batches, Jobs, Pool};
+use db::{Batches, Database, Jobs, Pool, Postgres};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -102,6 +102,9 @@ impl Worker {
         let jobs = Jobs::new(pool.clone());
         let batches = Batches::new(pool.clone());
         let queue_handle = PostgresQueue::new(pool.clone());
+        // Wrap the pool in the `Database` port once; each job context takes a
+        // cheap `Arc` clone. Repositories not yet ported still take `pool`.
+        let db: Arc<dyn Database> = Arc::new(Postgres::new(pool.clone()));
         let semaphore = Arc::new(Semaphore::new(concurrency));
         let mut in_flight: JoinSet<()> = JoinSet::new();
         let mut idle_backoff = IDLE_INITIAL_BACKOFF;
@@ -214,7 +217,7 @@ impl Worker {
                 attempt: u32::try_from(claimed.attempts).unwrap_or(u32::MAX),
                 max_attempts: u32::try_from(claimed.max_attempts).unwrap_or(u32::MAX),
                 batch_id: claimed.batch_id,
-                pool: pool.clone(),
+                db: Arc::clone(&db),
                 queue_handle: queue_handle.clone(),
                 otel: otel.clone(),
             };

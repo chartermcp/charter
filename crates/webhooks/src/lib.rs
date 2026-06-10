@@ -24,10 +24,12 @@
     )
 )]
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::extract::FromRef;
 use axum::routing::get;
-use db::Pool;
+use db::{Database, Pool};
 
 mod error;
 mod handlers;
@@ -48,9 +50,10 @@ pub(crate) const TYPE_NAME: &str = "webhooks";
 
 /// CRUD routes for `/webhooks` and `/webhooks/{id}`.
 ///
-/// Generic over any router state a [`db::Pool`] can be extracted from. Intended
-/// to be merged under `/v1/metadata` by a parent router that owns the
-/// admin/setup guards.
+/// Generic over any router state that yields both the [`db::Database`] port
+/// (used by every handler's repository) and a [`db::Pool`] (used by the mutating
+/// handlers for the ledger audit). Intended to be merged under `/v1/metadata` by
+/// a parent router that owns the admin/setup guards.
 ///
 /// Routes:
 ///   - `/webhooks`        — GET (list), POST (create)
@@ -58,6 +61,7 @@ pub(crate) const TYPE_NAME: &str = "webhooks";
 pub fn routes<S>() -> Router<S>
 where
     Pool: FromRef<S>,
+    Arc<dyn Database>: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
     Router::new()

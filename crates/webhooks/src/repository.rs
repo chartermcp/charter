@@ -1,64 +1,85 @@
-//! Postgres CRUD for the `webhooks` table.
+//! CRUD for the `webhooks` table over the backend-agnostic [`db::Database`] port.
 //!
 //! Moved verbatim from the `db` crate as part of the webhooks bounded-context
-//! extraction; uses `db`'s `Pool`/`Error`/`Result` so error classification
-//! (unique/FK/etc.) stays consistent with the rest of the app.
+//! extraction, then ported off a concrete `PgPool` onto [`db::Database`] (like
+//! the `resources`/`fields` repositories) so the same code runs on the native
+//! Postgres binary and the Cloudflare Worker. Errors still classify through
+//! `db`'s `Result`/`Error` (unique/FK/etc.) so behavior stays consistent with
+//! the rest of the app.
 
-use db::{Pool, Result};
-use sqlx::AssertSqlSafe;
+use std::sync::Arc;
+
+use db::{Database, DatabaseError, DatabaseExt, Result};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::types::{CreateWebhook, UpdateWebhook, WebhookRow};
 
-const COLUMNS: &str = "id, name, url, event_pattern, enabled, headers, retry_config, \
-     field_ids, secret, created_at, updated_at";
+/// Encode a jsonb-column value for the [`db::Database`] port: serialize to text
+/// so it binds as a string and re-parses under an explicit `$n::jsonb` cast (the
+/// port binds bare scalars as native types, which a `jsonb` column rejects).
+/// `None` becomes a SQL NULL.
+fn jsonb_param(value: Option<&Value>) -> Value {
+    value.map_or(Value::Null, |v| Value::String(v.to_string()))
+}
 
 /// Query builder over the `webhooks` table. Cheap to construct per request.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Webhooks {
-    pool: Pool,
+    db: Arc<dyn Database>,
 }
 
 impl Webhooks {
-    pub const fn new(pool: Pool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn list(&self) -> Result<Vec<WebhookRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM webhooks ORDER BY name");
-        let rows = sqlx::query_as::<_, WebhookRow>(AssertSqlSafe(sql))
-            .fetch_all(&self.pool)
+        let rows = self
+            .db
+            .query_as::<WebhookRow>("SELECT to_jsonb(w) FROM webhooks w ORDER BY w.name", &[])
             .await?;
         Ok(rows)
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<WebhookRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM webhooks WHERE id = $1");
-        let row = sqlx::query_as::<_, WebhookRow>(AssertSqlSafe(sql))
-            .bind(id)
-            .fetch_optional(&self.pool)
+        let rows = self
+            .db
+            .query_as::<WebhookRow>(
+                "SELECT to_jsonb(w) FROM webhooks w WHERE w.id = $1::uuid",
+                &[json!(id)],
+            )
             .await?;
-        Ok(row)
+        Ok(rows.into_iter().next())
     }
 
     pub async fn create(&self, input: CreateWebhook) -> Result<WebhookRow> {
-        let sql = format!(
-            "INSERT INTO webhooks
-                (name, url, event_pattern, enabled, headers, retry_config, field_ids)
-             VALUES ($1, $2, $3, COALESCE($4, true), $5, $6, $7)
-             RETURNING {COLUMNS}"
-        );
-        let row = sqlx::query_as::<_, WebhookRow>(AssertSqlSafe(sql))
-            .bind(&input.name)
-            .bind(&input.url)
-            .bind(&input.event_pattern)
-            .bind(input.enabled)
-            .bind(&input.headers)
-            .bind(&input.retry_config)
-            .bind(&input.field_ids)
-            .fetch_one(&self.pool)
+        let rows = self
+            .db
+            .query_as::<WebhookRow>(
+                "WITH inserted AS (
+                     INSERT INTO webhooks
+                         (name, url, event_pattern, enabled, headers, retry_config, field_ids)
+                     VALUES
+                         ($1, $2, $3, COALESCE($4::boolean, true), $5::jsonb, $6::jsonb, $7::jsonb)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.name),
+                    json!(input.url),
+                    json!(input.event_pattern),
+                    json!(input.enabled),
+                    jsonb_param(input.headers.as_ref()),
+                    jsonb_param(input.retry_config.as_ref()),
+                    jsonb_param(input.field_ids.as_ref()),
+                ],
+            )
             .await?;
-        Ok(row)
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateWebhook) -> Result<Option<WebhookRow>> {
@@ -69,39 +90,48 @@ impl Webhooks {
         let field_ids_set = input.field_ids.is_some();
         let field_ids_value = input.field_ids.unwrap_or(None);
 
-        let sql = format!(
-            "UPDATE webhooks SET
-                url           = COALESCE($2, url),
-                event_pattern = COALESCE($3, event_pattern),
-                enabled       = COALESCE($4, enabled),
-                headers       = CASE WHEN $5 THEN $6 ELSE headers END,
-                retry_config  = CASE WHEN $7 THEN $8 ELSE retry_config END,
-                field_ids     = CASE WHEN $9 THEN $10 ELSE field_ids END,
-                updated_at    = now()
-             WHERE id = $1
-             RETURNING {COLUMNS}"
-        );
-        let row = sqlx::query_as::<_, WebhookRow>(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(&input.url)
-            .bind(&input.event_pattern)
-            .bind(input.enabled)
-            .bind(headers_set)
-            .bind(&headers_value)
-            .bind(retry_set)
-            .bind(&retry_value)
-            .bind(field_ids_set)
-            .bind(&field_ids_value)
-            .fetch_optional(&self.pool)
+        let rows = self
+            .db
+            .query_as::<WebhookRow>(
+                "WITH updated AS (
+                     UPDATE webhooks SET
+                         url           = COALESCE($2, url),
+                         event_pattern = COALESCE($3, event_pattern),
+                         enabled       = COALESCE($4::boolean, enabled),
+                         headers       = CASE WHEN $5 THEN $6::jsonb ELSE headers END,
+                         retry_config  = CASE WHEN $7 THEN $8::jsonb ELSE retry_config END,
+                         field_ids     = CASE WHEN $9 THEN $10::jsonb ELSE field_ids END,
+                         updated_at    = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[
+                    json!(id),
+                    json!(input.url),
+                    json!(input.event_pattern),
+                    json!(input.enabled),
+                    json!(headers_set),
+                    jsonb_param(headers_value.as_ref()),
+                    json!(retry_set),
+                    jsonb_param(retry_value.as_ref()),
+                    json!(field_ids_set),
+                    jsonb_param(field_ids_value.as_ref()),
+                ],
+            )
             .await?;
-        Ok(row)
+
+        Ok(rows.into_iter().next())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM webhooks WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM webhooks WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 }

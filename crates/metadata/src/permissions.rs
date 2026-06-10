@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -54,7 +56,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, ApiError> {
-    let rows = Permissions::new(state.pool.clone())
+    let rows = Permissions::new(Arc::clone(&state.db))
         .list(PermissionsFilter {
             resource_id: q.resource_id,
             role: q.role,
@@ -69,7 +71,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row = Permissions::new(state.pool.clone()).get(id).await?;
+    let row = Permissions::new(Arc::clone(&state.db)).get(id).await?;
     row.map(|r| Document {
         data: r.as_resource(),
     })
@@ -85,7 +87,7 @@ pub(crate) async fn create(
     let filters = body.filters.as_ref().map(|v| Value::Array(v.clone()));
     let checks = body.checks.as_ref().map(|v| Value::Array(v.clone()));
 
-    let row = Permissions::new(state.pool.clone())
+    let row = Permissions::new(Arc::clone(&state.db))
         .create(DbCreate {
             resource_id: body.resource_id,
             role: body.role,
@@ -121,7 +123,7 @@ pub(crate) async fn update(
     let filters = body.filters.map(|opt| opt.map(Value::Array));
     let checks = body.checks.map(|opt| opt.map(Value::Array));
 
-    let row = Permissions::new(state.pool.clone())
+    let row = Permissions::new(Arc::clone(&state.db))
         .update(
             id,
             DbUpdate {
@@ -152,7 +154,7 @@ pub(crate) async fn delete(
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if Permissions::new(state.pool.clone()).delete(id).await? {
+    if Permissions::new(Arc::clone(&state.db)).delete(id).await? {
         audit::record(
             &state.pool,
             actor.map(|Extension(a)| a),

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -36,7 +38,7 @@ impl AsResource for ResourceRow {
 }
 
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
-    let rows = Resources::new(state.pool.clone()).list().await?;
+    let rows = Resources::new(Arc::clone(&state.db)).list().await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
     })
@@ -46,7 +48,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row = Resources::new(state.pool.clone()).get(id).await?;
+    let row = Resources::new(Arc::clone(&state.db)).get(id).await?;
     row.map(|r| Document {
         data: r.as_resource(),
     })
@@ -58,7 +60,7 @@ pub(crate) async fn create(
     actor: Option<Extension<Actor>>,
     Valid(body): Valid<CreateResource>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let row = Resources::new(state.pool.clone())
+    let row = Resources::new(Arc::clone(&state.db))
         .create(DbCreate {
             name: body.name,
             description: body.description,
@@ -86,7 +88,7 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateResource>,
 ) -> Result<Document, ApiError> {
-    let row = Resources::new(state.pool.clone())
+    let row = Resources::new(Arc::clone(&state.db))
         .update(
             id,
             DbUpdate {
@@ -116,7 +118,7 @@ pub(crate) async fn delete(
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if Resources::new(state.pool.clone()).delete(id).await? {
+    if Resources::new(Arc::clone(&state.db)).delete(id).await? {
         audit::record(
             &state.pool,
             actor.map(|Extension(a)| a),

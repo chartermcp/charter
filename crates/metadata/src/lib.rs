@@ -16,12 +16,14 @@
     )
 )]
 
+use std::sync::Arc;
+
 use auth::AuthState;
 use axum::Router;
 use axum::extract::FromRef;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
-use db::Pool;
+use db::{Database, Pool};
 
 mod audit;
 mod error;
@@ -41,6 +43,7 @@ pub use setup::SetupState;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub db: Arc<dyn Database>,
     pub pool: Pool,
     pub setup: SetupState,
     pub auth: AuthState,
@@ -55,8 +58,18 @@ impl FromRef<AppState> for AuthState {
     }
 }
 
-// Lets the `webhooks` crate's handlers extract `State<Pool>` from our
-// `AppState` when its router is merged in below.
+// Lets the registry handlers (resources, permissions, and the merged `fields`
+// crate) extract `State<Arc<dyn Database>>` — the backend-agnostic `db::Database`
+// port their repositories are built on.
+impl FromRef<AppState> for Arc<dyn Database> {
+    fn from_ref(state: &AppState) -> Self {
+        Arc::clone(&state.db)
+    }
+}
+
+// Lets the `webhooks`/`ledger` crates' handlers (and the `fields` audit writes)
+// extract `State<Pool>` from our `AppState` when their routers are merged in
+// below. These still talk to Postgres directly rather than through the port.
 impl FromRef<AppState> for Pool {
     fn from_ref(state: &AppState) -> Self {
         state.pool.clone()
@@ -93,7 +106,13 @@ impl FromRef<AppState> for SetupState {
 ///     `?subject_id=`, and `?_limit=`/`?_offset=` pagination)
 ///   - `/ledger/:id`      — GET (no writes; records are appended in-process)
 pub fn router(pool: Pool, setup: SetupState, auth: AuthState, install: InstallConfig) -> Router {
+    // The registry repositories depend on the backend-agnostic `Database` port;
+    // wrap the native sqlx pool in the `Postgres` backend to satisfy it. `pool`
+    // is also kept on `AppState` for the parts not yet ported (ledger audit,
+    // setup, and the merged `webhooks`/`ledger` routers).
+    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
     let state = AppState {
+        db,
         pool,
         setup,
         auth,

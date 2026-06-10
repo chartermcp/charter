@@ -1,15 +1,19 @@
 //! Admin CRUD handlers for `/webhooks`.
 //!
-//! Each handler extracts a [`db::Pool`] (via `State`, so the crate composes
-//! into any app state that can yield one), runs the repository, and returns a
-//! JSON:API document built with the shared [`validation`] helpers. Inputs are
-//! parsed + validated by the [`Valid`](validation::Valid) extractor.
+//! Each handler extracts the [`db::Database`] port (via `State`, so the crate
+//! composes into any app state that can yield one) for the repository, plus a
+//! [`db::Pool`] on the mutating handlers for the ledger audit. It runs the
+//! repository and returns a JSON:API document built with the shared
+//! [`validation`] helpers. Inputs are parsed + validated by the
+//! [`Valid`](validation::Valid) extractor.
+
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{Actor, AppendRecord, Entity, Ledger, Pool, PostgresLedger};
+use db::{Actor, AppendRecord, Database, Entity, Ledger, Pool, PostgresLedger};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use validation::{Document, Valid, resource};
@@ -73,21 +77,22 @@ fn retry_config_to_value(rc: &RetryConfigInput) -> Value {
     })
 }
 
-pub(crate) async fn index(State(pool): State<Pool>) -> Result<impl IntoResponse, Error> {
-    let rows = Webhooks::new(pool).list().await?;
+pub(crate) async fn index(State(db): State<Arc<dyn Database>>) -> Result<impl IntoResponse, Error> {
+    let rows = Webhooks::new(db).list().await?;
     let data: Vec<Value> = rows.iter().map(to_resource).collect();
     Ok(Document::new(data))
 }
 
 pub(crate) async fn show(
-    State(pool): State<Pool>,
+    State(db): State<Arc<dyn Database>>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, Error> {
-    let row = Webhooks::new(pool).get(id).await?.ok_or(Error::NotFound)?;
+    let row = Webhooks::new(db).get(id).await?.ok_or(Error::NotFound)?;
     Ok(Document::new(to_resource(&row)))
 }
 
 pub(crate) async fn store(
+    State(db): State<Arc<dyn Database>>,
     State(pool): State<Pool>,
     actor: Option<Extension<Actor>>,
     Valid(body): Valid<CreateWebhookInput>,
@@ -102,7 +107,7 @@ pub(crate) async fn store(
         None => None,
     };
 
-    let row = Webhooks::new(pool.clone())
+    let row = Webhooks::new(db)
         .create(CreateWebhook {
             name: body.name,
             url: body.url,
@@ -125,6 +130,7 @@ pub(crate) async fn store(
 }
 
 pub(crate) async fn update(
+    State(db): State<Arc<dyn Database>>,
     State(pool): State<Pool>,
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
@@ -144,7 +150,7 @@ pub(crate) async fn update(
         None => None,
     };
 
-    let row = Webhooks::new(pool.clone())
+    let row = Webhooks::new(db)
         .update(
             id,
             UpdateWebhook {
@@ -170,11 +176,12 @@ pub(crate) async fn update(
 }
 
 pub(crate) async fn destroy(
+    State(db): State<Arc<dyn Database>>,
     State(pool): State<Pool>,
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, Error> {
-    if Webhooks::new(pool.clone()).delete(id).await? {
+    if Webhooks::new(db).delete(id).await? {
         audit(
             &pool,
             actor.map(|Extension(a)| a),
