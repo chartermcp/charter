@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use auth::Principal;
 use axum::Extension;
@@ -8,8 +9,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use csv_import::{ImportBatchJob, PreviewReport, RowErrors, parse_csv, preview, validate_rows};
 use db::{
-    AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Entity, FieldRow,
-    Fields, FieldsFilter, Record,
+    AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Database, Entity,
+    FieldRow, Fields, FieldsFilter, Record,
 };
 use queue::QueueExt;
 use serde::{Deserialize, Serialize};
@@ -1168,7 +1169,7 @@ async fn import_branch(
     // CSV that targets a field the caller can't write); validation only uses
     // the role-writable subset already on `ctx.allowed_fields`. The load
     // costs ~one query and keeps us honest about field state.
-    if let Err(err) = Fields::new(state.auth.pool.clone())
+    if let Err(err) = Fields::new(state.db.clone())
         .list(FieldsFilter {
             resource_id: Some(ctx.resource.id),
         })
@@ -1204,9 +1205,9 @@ async fn import_branch(
         .into_response_with(StatusCode::PAYLOAD_TOO_LARGE);
     };
 
-    let pool = state.auth.pool.clone();
+    let db = state.db.clone();
     let (import_id, row_ids) =
-        match stage_rows(&pool, ctx.resource.id, created_by, total_rows, validated).await {
+        match stage_rows(&db, ctx.resource.id, created_by, total_rows, validated).await {
             Ok(out) => out,
             Err(resp) => return resp,
         };
@@ -1238,7 +1239,7 @@ async fn import_branch(
         }
     };
 
-    if let Err(resp) = stamp_batch_id(&pool, import_id, dispatched.batch_id).await {
+    if let Err(resp) = stamp_batch_id(&db, import_id, dispatched.batch_id).await {
         return resp;
     }
 
@@ -1272,14 +1273,14 @@ async fn import_branch(
 /// rows in a single transaction. Returns `(import_id, row_ids)` in row-index
 /// order so callers can chunk the ids into per-job slices.
 async fn stage_rows(
-    pool: &db::Pool,
+    db: Arc<dyn Database>,
     resource_id: Uuid,
     created_by: Option<Uuid>,
     total_rows: i32,
     validated: Vec<csv_import::ValidatedRow>,
 ) -> Result<(Uuid, Vec<Uuid>), Response> {
-    let imports = CsvImports::new(pool.clone());
-    let import_rows = CsvImportRows::new(pool.clone());
+    let imports = CsvImports::new(db.clone());
+    let import_rows = CsvImportRows::new(db.clone());
 
     let mut tx = pool.begin().await.map_err(|err| {
         tracing::error!(error = %err, "begin transaction failed");
@@ -1328,8 +1329,12 @@ async fn stage_rows(
 /// Stamp `csv_imports.batch_id` after the queue accepts the batch. Separate
 /// transaction so the dispatcher can fail without leaving a half-staged
 /// import row.
-async fn stamp_batch_id(pool: &db::Pool, import_id: Uuid, batch_id: Uuid) -> Result<(), Response> {
-    let imports = CsvImports::new(pool.clone());
+async fn stamp_batch_id(
+    db: Arc<dyn Database>,
+    import_id: Uuid,
+    batch_id: Uuid,
+) -> Result<(), Response> {
+    let imports = CsvImports::new(db.clone());
     let mut tx = pool.begin().await.map_err(|err| {
         tracing::error!(error = %err, "batch-id-stamp begin failed");
         internal_error("import failed")

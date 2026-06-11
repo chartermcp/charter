@@ -187,7 +187,7 @@ async fn process_relation(
     let target_type = rel.resource.as_str();
 
     if !cache.contains_key(target_type) {
-        let loaded = Resources::new(state.auth.pool.clone())
+        let loaded = Resources::new(state.db.clone())
             .find(target_type)
             .await
             .map_err(|e| StepError::Fatal(format!("load target {target_type:?}: {e}")))?

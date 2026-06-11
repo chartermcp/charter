@@ -52,7 +52,7 @@ pub(crate) async fn resource_context(
         }
     }
 
-    let resources = Resources::new(state.auth.pool.clone());
+    let resources = Resources::new(state.db.clone());
     let loaded = match resources.find(resource_param).await {
         Ok(Some(loaded)) => loaded,
         Ok(None) => {
