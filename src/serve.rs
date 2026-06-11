@@ -36,7 +36,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     let db = Arc::new(Postgres::new(pool.clone()));
     let ledger =
         Arc::new(PostgresLedger::new(pool.clone()).with_enrich(json!({ "service": "api" })));
-    let queue = Arc::new(PostgresQueue::new(pool));
+    let queue = Arc::new(PostgresQueue::new(pool.clone()));
     let db_host = database_host_from_env();
 
     // Apply migrations on every start. Schema readiness is a startup concern;
@@ -85,11 +85,17 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // token lives only in memory and is regenerated on every start.
     let install = build_install_config(addr, setup_token, setup.is_ready());
     let auth_config = AuthConfig::from_env();
-    let auth_state = AuthState::new(pool, auth_config);
+    let auth_state = AuthState::new(pool.clone(), auth_config);
 
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
-    let app_state = api::AppState::new(db.clone(), ledger.clone(), queue.clone(), auth_state);
+    let app_state = api::AppState::new(
+        db.clone(),
+        ledger.clone(),
+        queue.clone(),
+        auth_state.clone(),
+        setup.clone(),
+    );
 
     let mut app = Router::new().merge(api::router(app_state)).nest(
         "/v1/metadata",

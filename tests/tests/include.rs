@@ -189,7 +189,7 @@ async fn create_favorite(app: &TestApp, roles: &Roles, property_id: Uuid) -> Uui
 }
 
 async fn resource_id(app: &TestApp, name: &str) -> Uuid {
-    Resources::new(app.pool.clone())
+    Resources::new(app.db())
         .find(name)
         .await
         .expect("find resource")
@@ -207,7 +207,7 @@ async fn add_permission(
     filters: Option<Value>,
 ) {
     let rid = resource_id(app, resource).await;
-    Permissions::new(app.pool.clone())
+    Permissions::new(app.db())
         .create(CreatePermission {
             resource_id: rid,
             role: role.to_owned(),
@@ -222,7 +222,7 @@ async fn add_permission(
 
 async fn override_users_user_read_filter(app: &TestApp, filter: Value) {
     let rid = resource_id(app, "users").await;
-    let perms = Permissions::new(app.pool.clone())
+    let perms = Permissions::new(app.db())
         .list(PermissionsFilter {
             resource_id: Some(rid),
             role: Some("user".to_owned()),
@@ -233,7 +233,7 @@ async fn override_users_user_read_filter(app: &TestApp, filter: Value) {
         .into_iter()
         .find(|p| p.action == "read")
         .expect("user.users.read exists from yaml");
-    Permissions::new(app.pool.clone())
+    Permissions::new(app.db())
         .update(
             perm.id,
             UpdatePermission {
@@ -254,7 +254,7 @@ async fn add_relation_field(
     target_field: &str,
 ) {
     let rid = resource_id(app, resource).await;
-    Fields::new(app.pool.clone())
+    Fields::new(app.db())
         .create(CreateField {
             resource_id: rid,
             name: name.to_owned(),
@@ -275,7 +275,7 @@ async fn add_relation_field(
 /// for the include path to resolve.
 async fn grant_field_read(app: &TestApp, role: &str, resource: &str, new_field: &str) {
     let rid = resource_id(app, resource).await;
-    let perms = Permissions::new(app.pool.clone())
+    let perms = Permissions::new(app.db())
         .list(PermissionsFilter {
             resource_id: Some(rid),
             role: Some(role.to_owned()),
@@ -288,7 +288,7 @@ async fn grant_field_read(app: &TestApp, role: &str, resource: &str, new_field: 
         .expect("read perm exists");
     let mut arr = perm.fields.as_array().cloned().unwrap_or_default();
     arr.push(Value::String(new_field.to_owned()));
-    Permissions::new(app.pool.clone())
+    Permissions::new(app.db())
         .update(
             perm.id,
             UpdatePermission {

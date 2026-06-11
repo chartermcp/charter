@@ -190,8 +190,8 @@ impl Job for CancellableJob {
     const MAX_ATTEMPTS: i32 = 1;
 
     async fn handle(self, ctx: JobContext) -> Result<(), JobError> {
-        sqlx::query("INSERT INTO cancel_runs DEFAULT VALUES")
-            .execute(&ctx.pool)
+        ctx.db
+            .execute("INSERT INTO cancel_runs DEFAULT VALUES", &[])
             .await
             .map_err(|e| JobError::msg(e.to_string()))?;
         Ok(())

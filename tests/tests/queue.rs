@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use db::Pool;
 use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::ContainerAsync;
 use testcontainers::ImageExt;
@@ -99,9 +100,11 @@ impl Job for CounterJob {
     const JOB_TYPE: &'static str = "test.counter";
 
     async fn handle(self, ctx: JobContext) -> Result<(), JobError> {
-        sqlx::query("INSERT INTO job_runs (value) VALUES ($1)")
-            .bind(self.value)
-            .execute(&ctx.pool)
+        ctx.db
+            .execute(
+                "INSERT INTO job_runs (value) VALUES ($1)",
+                &[json!(self.value)],
+            )
             .await
             .map_err(|e| JobError::msg(e.to_string()))?;
         Ok(())
@@ -128,9 +131,11 @@ impl Job for FlakyJob {
         if n < 3 {
             return Err(JobError::msg(format!("not yet (attempt {n})")));
         }
-        sqlx::query("INSERT INTO job_runs (value) VALUES ($1)")
-            .bind(i64::from(ctx.attempt))
-            .execute(&ctx.pool)
+        ctx.db
+            .execute(
+                "INSERT INTO job_runs (value) VALUES ($1)",
+                &[json!(ctx.attempt)],
+            )
             .await
             .map_err(|e| JobError::msg(e.to_string()))?;
         Ok(())

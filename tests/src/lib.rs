@@ -14,6 +14,7 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use auth::{AuthConfig, AuthState, OAuthProviders};
@@ -140,20 +141,23 @@ impl TestApp {
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
         let metadata_setup = metadata::SetupState::new(options.setup_initially_ready);
-        // Test harness OTel: in-memory only, no exporter. Handlers and the
-        // worker can still emit metrics; nothing is shipped anywhere.
-        let otel = otel::Otel::builder()
-            .service_name("snaapi-test")
-            .service_version(env!("CARGO_PKG_VERSION"))
-            .disable_metrics()
-            .disable_logs()
-            .build()
-            .expect("build test otel");
+        // Same storage-port wiring as `snaapi serve`: the API works against
+        // the `Database`/`Ledger`/`Queue` traits, backed here by the
+        // per-test Postgres container.
+        let db = Arc::new(db::Postgres::new(pool.clone()));
+        let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
+        let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
         let api_options = api::RouterOptions {
             openapi_enabled: options.openapi_enabled,
         };
         let app = api::router_with(
-            api::AppState::new(auth_state.clone(), otel, metadata_setup.clone()),
+            api::AppState::new(
+                db,
+                app_ledger,
+                queue,
+                auth_state.clone(),
+                metadata_setup.clone(),
+            ),
             api_options,
         )
         .nest(
@@ -190,6 +194,12 @@ impl TestApp {
 
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base_url)
+    }
+
+    /// A `Database` port over this app's pool, for tests that drive the
+    /// registry stores (`Resources`, `Permissions`, `Fields`, …) directly.
+    pub fn db(&self) -> Arc<dyn db::Database> {
+        Arc::new(db::Postgres::new(self.pool.clone()))
     }
 
     /// A fresh `reqwest` client that keeps cookies (so a session set by

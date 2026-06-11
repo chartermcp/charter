@@ -5,7 +5,9 @@ use uuid::Uuid;
 
 use shared::query::DbListQuery;
 
-use crate::{Database, DatabaseError, DatabaseResult as Result, Record, Transaction, safe_table_name};
+use crate::{
+    Database, DatabaseError, DatabaseResult as Result, Record, Transaction, safe_table_name,
+};
 
 /// Bind `params` positionally and read column 0 of each row as jsonb. Shared by
 /// [`Postgres::execute`] (over the pool) and [`PgTransaction::execute`] (over a

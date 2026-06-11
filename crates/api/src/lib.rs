@@ -12,6 +12,7 @@
 )]
 
 use auth::AuthState;
+use axum::extract::FromRef;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
@@ -21,7 +22,7 @@ use axum::{
 };
 use std::sync::Arc;
 
-use db::{Database, Ledger};
+use db::{Database, Ledger, Pool};
 use queue::Queue;
 use validation::ErrorDocument;
 
@@ -39,6 +40,10 @@ pub struct AppState {
     pub ledger: Arc<dyn Ledger>,
     pub queue: Arc<dyn Queue>,
     pub auth: AuthState,
+    /// Shared install-state flag gating the data plane and auth surface. The
+    /// same `SetupState` is handed to the `metadata` router so one install
+    /// opens every gate at once.
+    pub setup: SetupState,
 }
 
 impl AppState {
@@ -47,13 +52,29 @@ impl AppState {
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
         auth: AuthState,
+        setup: SetupState,
     ) -> Self {
         Self {
             db,
             ledger,
             queue,
             auth,
+            setup,
         }
+    }
+}
+
+// Both required by the shared `setup::require_setup` gate, which pulls the
+// ready-flag and a pool out of whatever state it's mounted on.
+impl FromRef<AppState> for SetupState {
+    fn from_ref(state: &AppState) -> Self {
+        state.setup.clone()
+    }
+}
+
+impl FromRef<AppState> for Pool {
+    fn from_ref(state: &AppState) -> Self {
+        state.auth.pool.clone()
     }
 }
 
@@ -110,31 +131,11 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     // left outside the gate so probes and docs work pre-setup.
     let gated = Router::new()
         .merge(v1)
-        .route("/api/auth/sign-up/email", post(handlers::auth::signup))
-        .route("/api/auth/sign-in/email", post(handlers::auth::signin))
-        .route("/api/auth/sign-out", post(handlers::auth::signout))
-        .route("/api/auth/get-session", get(handlers::auth::session))
-        .route(
-            "/api/auth/change-password",
-            post(handlers::auth::change_password),
-        )
-        // bearer / api-key
-        .route(
-            "/api/auth/api-key",
-            post(handlers::auth::create_api_key).get(handlers::auth::list_api_keys),
-        )
-        .route(
-            "/api/auth/api-key/{id}",
-            delete(handlers::auth::revoke_api_key),
-        )
-        .route("/api/auth/whoami", get(handlers::auth::whoami))
-        .route("/api/auth/token", post(handlers::auth::token))
-        // oauth routes
-        .route(
-            "/oauth/{provider}/authorize",
-            get(handlers::oauth::authorize),
-        )
-        .route("/oauth/{provider}/callback", get(handlers::oauth::callback));
+        .nest("/api/auth", auth::router(state.auth.clone()))
+        .layer(from_fn_with_state(
+            state.clone(),
+            setup::require_setup::<AppState>,
+        ));
 
     let mut root = Router::new()
         .merge(handlers::health::router(state.clone()))

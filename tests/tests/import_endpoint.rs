@@ -84,7 +84,7 @@ async fn setup() -> (TestApp, Roles) {
 }
 
 async fn load_resource(app: &TestApp, name: &str) -> ResourceWithRelations {
-    Resources::new(app.pool.clone())
+    Resources::new(app.db())
         .find(name)
         .await
         .expect("find resource")
@@ -100,7 +100,7 @@ async fn load_resource(app: &TestApp, name: &str) -> ResourceWithRelations {
 /// `agent → properties` in `homes.yaml`), so this no-ops when one exists rather
 /// than colliding on the `(resource_id, role, action)` unique key.
 async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
-    let permissions = Permissions::new(app.pool.clone());
+    let permissions = Permissions::new(app.db());
     let resource = load_resource(app, resource_name).await;
     let mut existing = permissions
         .list(PermissionsFilter {
