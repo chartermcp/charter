@@ -2933,10 +2933,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "router"
-version = "1.0.0"
-
-[[package]]
 name = "rust_xlsxwriter"
 version = "0.95.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
