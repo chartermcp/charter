@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 
-{% block title %}{{ shell.brand }} API Documentation{% endblock %}
+{% block title %}{{ shell.display_name }} API Documentation{% endblock %}
 
 {% block content %}
-<h1 id="introduction">{{ shell.brand }} API</h1>
+<h1 id="introduction">{{ shell.display_name }} API</h1>
 <p class="lede">
   A JSON:API-compliant REST interface. Every resource below is generated from
   the live registry, so this documentation always matches the running schema.

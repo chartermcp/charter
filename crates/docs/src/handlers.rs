@@ -22,7 +22,7 @@ pub(crate) async fn landing(State(state): State<DocsState>) -> Result<Response, 
         toc: landing_toc(),
         description: build::spec_description(&spec),
         resources: build::nav(&spec),
-        shell: Shell::new(&spec, None, state.version),
+        shell: Shell::new(&spec, &state.display_name, None, state.version),
     };
     views::render(&template, StatusCode::OK)
 }
@@ -41,13 +41,13 @@ pub(crate) async fn resource(
     if let Some(doc) = build::resource_doc(&spec, &resources, &fields, &name) {
         let template = ResourceTemplate {
             toc: build::resource_toc(&doc),
-            shell: Shell::new(&spec, Some(name), state.version),
+            shell: Shell::new(&spec, &state.display_name, Some(name), state.version),
             resource: doc,
         };
         views::render(&template, StatusCode::OK)
     } else {
         let template = NotFoundTemplate {
-            shell: Shell::new(&spec, None, state.version),
+            shell: Shell::new(&spec, &state.display_name, None, state.version),
             toc: Vec::new(),
             message: format!("No resource named \u{201c}{name}\u{201d} is documented."),
         };

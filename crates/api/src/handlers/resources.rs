@@ -1273,7 +1273,7 @@ async fn import_branch(
 /// rows in a single transaction. Returns `(import_id, row_ids)` in row-index
 /// order so callers can chunk the ids into per-job slices.
 async fn stage_rows(
-    db: Arc<dyn Database>,
+    db: &Arc<dyn Database>,
     resource_id: Uuid,
     created_by: Option<Uuid>,
     total_rows: i32,
@@ -1282,14 +1282,14 @@ async fn stage_rows(
     let imports = CsvImports::new(db.clone());
     let import_rows = CsvImportRows::new(db.clone());
 
-    let mut tx = pool.begin().await.map_err(|err| {
+    let mut tx = db.begin().await.map_err(|err| {
         tracing::error!(error = %err, "begin transaction failed");
         internal_error("import failed")
     })?;
 
     let import_id = imports
         .create_in(
-            &mut tx,
+            &mut *tx,
             &CreateCsvImport {
                 resource_id,
                 created_by,
@@ -1311,7 +1311,7 @@ async fn stage_rows(
         .collect();
 
     let row_ids = import_rows
-        .create_many_in(&mut tx, import_id, &row_inputs)
+        .create_many_in(&mut *tx, import_id, &row_inputs)
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "csv_import_rows bulk insert failed");
@@ -1330,17 +1330,17 @@ async fn stage_rows(
 /// transaction so the dispatcher can fail without leaving a half-staged
 /// import row.
 async fn stamp_batch_id(
-    db: Arc<dyn Database>,
+    db: &Arc<dyn Database>,
     import_id: Uuid,
     batch_id: Uuid,
 ) -> Result<(), Response> {
     let imports = CsvImports::new(db.clone());
-    let mut tx = pool.begin().await.map_err(|err| {
+    let mut tx = db.begin().await.map_err(|err| {
         tracing::error!(error = %err, "batch-id-stamp begin failed");
         internal_error("import failed")
     })?;
     imports
-        .set_batch_id_in(&mut tx, import_id, batch_id)
+        .set_batch_id_in(&mut *tx, import_id, batch_id)
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "csv_imports.batch_id update failed");

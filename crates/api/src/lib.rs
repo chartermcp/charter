@@ -11,6 +11,7 @@
     )
 )]
 
+use auth::AuthState;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
@@ -37,11 +38,22 @@ pub struct AppState {
     pub db: Arc<dyn Database>,
     pub ledger: Arc<dyn Ledger>,
     pub queue: Arc<dyn Queue>,
+    pub auth: AuthState,
 }
 
 impl AppState {
-    pub fn new(db: Arc<dyn Database>, ledger: Arc<dyn Ledger>, queue: Arc<dyn Queue>) -> Self {
-        Self { db, ledger, queue }
+    pub fn new(
+        db: Arc<dyn Database>,
+        ledger: Arc<dyn Ledger>,
+        queue: Arc<dyn Queue>,
+        auth: AuthState,
+    ) -> Self {
+        Self {
+            db,
+            ledger,
+            queue,
+            auth,
+        }
     }
 }
 

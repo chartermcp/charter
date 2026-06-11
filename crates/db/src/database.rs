@@ -29,6 +29,23 @@ pub trait MaybeSendSync {}
 #[cfg(feature = "cloudflare")]
 impl<T: ?Sized> MaybeSendSync for T {}
 
+/// Like [`MaybeSendSync`], but `Send`-only on native.
+///
+/// A [`Transaction`] handle is created and consumed within a single request and
+/// never shared by reference across threads, so it needs `Send` (it's held across
+/// `.await` on axum's multi-threaded runtime) but not `Sync`. `sqlx::Transaction`
+/// is `Send` but not reliably `Sync`, so it can't satisfy `MaybeSendSync`. Because
+/// `Send` is a supertrait here, `dyn Transaction` is itself `Send` on native.
+#[cfg(not(feature = "cloudflare"))]
+pub trait MaybeSend: Send {}
+#[cfg(not(feature = "cloudflare"))]
+impl<T: Send + ?Sized> MaybeSend for T {}
+
+#[cfg(feature = "cloudflare")]
+pub trait MaybeSend {}
+#[cfg(feature = "cloudflare")]
+impl<T: ?Sized> MaybeSend for T {}
+
 /// DML surface over tables in the standard shape, agnostic to the backing store.
 ///
 /// Deliberately small and database-centric so it's easy to fake in tests and to
@@ -82,6 +99,27 @@ pub trait Database: MaybeSendSync {
     /// Identifiers built from user input must still be passed through
     /// [`crate::safe_table_name`] by the caller.
     async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
+
+    /// Begin a transaction, returning a handle that runs statements atomically
+    /// until [`Transaction::commit`]. Dropping the handle without committing rolls
+    /// back. Backends without transaction support return [`DatabaseError::Backend`].
+    async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>>;
+}
+
+/// A transaction handle obtained from [`Database::begin`].
+///
+/// Mirrors [`Database::execute`] so callers can run parameterized statements
+/// atomically without naming the backend's transaction type — keeping the port
+/// object-safe and wasm-safe. Typed reads go through [`TransactionExt::query_as`].
+#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
+#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+pub trait Transaction: MaybeSend {
+    /// Same contract as [`Database::execute`], but inside this transaction.
+    async fn execute(&mut self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
+
+    /// Commit the transaction. After this — or on drop without committing — the
+    /// handle is spent and further calls return [`DatabaseError::Backend`].
+    async fn commit(&mut self) -> DatabaseResult<()>;
 }
 
 /// Ergonomic, typed layer over [`Database::execute`].
@@ -113,3 +151,28 @@ pub trait DatabaseExt: Database {
 }
 
 impl<D: Database + ?Sized> DatabaseExt for D {}
+
+/// Ergonomic, typed layer over [`Transaction::execute`] — the transaction-scoped
+/// twin of [`DatabaseExt`].
+///
+/// Split out for the same object-safety reason: its generic method would
+/// otherwise make [`Transaction`] not object-safe.
+#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
+#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+pub trait TransactionExt: Transaction {
+    /// Run a statement and deserialize each (single-jsonb-column) row into `T`.
+    async fn query_as<T: DeserializeOwned>(
+        &mut self,
+        sql: &str,
+        params: &[Value],
+    ) -> DatabaseResult<Vec<T>> {
+        self.execute(sql, params)
+            .await?
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<Vec<T>, _>>()
+            .map_err(|e| DatabaseError::Backend(e.to_string()))
+    }
+}
+
+impl<X: Transaction + ?Sized> TransactionExt for X {}

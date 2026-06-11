@@ -1,9 +1,13 @@
-use std::io;
 use std::process::Command;
+use std::{io, sync::Arc};
 
+use auth::{AuthConfig, AuthState};
 use axum::Router;
+use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
 use metadata::SetupState;
+use queue::PostgresQueue;
+use serde_json::json;
 
 use crate::jobs;
 
@@ -80,10 +84,12 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // token so a bare `snaapi serve` can still complete setup. The generated
     // token lives only in memory and is regenerated on every start.
     let install = build_install_config(addr, setup_token, setup.is_ready());
+    let auth_config = AuthConfig::from_env();
+    let auth_state = AuthState::new(pool, auth_config);
 
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
-    let app_state = api::AppState::new(db.clone(), ledger.clone(), queue.clone());
+    let app_state = api::AppState::new(db.clone(), ledger.clone(), queue.clone(), auth_state);
 
     let mut app = Router::new().merge(api::router(app_state)).nest(
         "/v1/metadata",
@@ -95,7 +101,13 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     if docs::disabled_from_env() {
         println!("docs site disabled (SNAAPI_DISABLE_DOCS)");
     } else {
-        app = app.merge(docs::router(pool.clone(), env!("CARGO_PKG_VERSION")));
+        let api_name = std::env::var("SNAAPI_API_NAME").unwrap_or("snaapi".to_owned());
+
+        app = app.merge(docs::router(
+            db.clone(),
+            api_name,
+            env!("CARGO_PKG_VERSION"),
+        ));
         println!("docs site mounted at /docs (set SNAAPI_DISABLE_DOCS=1 to disable)");
     }
 

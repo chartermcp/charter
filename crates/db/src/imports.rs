@@ -10,10 +10,9 @@ use std::{fmt::Write as _, sync::Arc};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{Database, DatabaseExt, Result};
+use crate::{Database, DatabaseError, DatabaseExt, Result, Transaction, TransactionExt};
 
 /// Lifecycle of a `csv_imports` row.
 ///
@@ -137,35 +136,39 @@ impl CsvImports {
     /// transaction so a worker never sees a half-populated import.
     pub async fn create_in(
         &self,
-        tx: &mut Transaction<'_, Postgres>,
+        tx: &mut dyn Transaction,
         input: &CreateCsvImport,
     ) -> Result<Uuid> {
-        let (id,): (Uuid,) = sqlx::query_as(
-            r"INSERT INTO csv_imports (resource_id, created_by, total_rows, status)
-              VALUES ($1, $2, $3, 'pending')
-              RETURNING id",
-        )
-        .bind(input.resource_id)
-        .bind(input.created_by)
-        .bind(input.total_rows)
-        .fetch_one(&mut **tx)
-        .await?;
-        Ok(id)
+        let ids: Vec<Uuid> = tx
+            .query_as(
+                r"INSERT INTO csv_imports (resource_id, created_by, total_rows, status)
+                  VALUES ($1::uuid, $2::uuid, $3::int, 'pending')
+                  RETURNING to_jsonb(id)",
+                &[
+                    json!(input.resource_id),
+                    json!(input.created_by),
+                    json!(input.total_rows),
+                ],
+            )
+            .await?;
+        ids.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("csv_imports insert returned no id".to_owned()).into()
+        })
     }
 
     /// Attach the batch id once the queue has accepted it. Separate from
     /// `create_in` so the batch row can be created first.
     pub async fn set_batch_id_in(
         &self,
-        tx: &mut Transaction<'_, Postgres>,
+        tx: &mut dyn Transaction,
         import_id: Uuid,
         batch_id: Uuid,
     ) -> Result<()> {
-        sqlx::query("UPDATE csv_imports SET batch_id = $2 WHERE id = $1")
-            .bind(import_id)
-            .bind(batch_id)
-            .execute(&mut **tx)
-            .await?;
+        tx.execute(
+            r"UPDATE csv_imports SET batch_id = $2::uuid WHERE id = $1::uuid",
+            &[json!(import_id), json!(batch_id)],
+        )
+        .await?;
         Ok(())
     }
 
@@ -218,7 +221,7 @@ impl CsvImportRows {
     /// per-job `ImportBatchJob` payloads.
     pub async fn create_many_in(
         &self,
-        tx: &mut Transaction<'_, Postgres>,
+        tx: &mut dyn Transaction,
         import_id: Uuid,
         rows: &[CreateCsvImportRow],
     ) -> Result<Vec<Uuid>> {
@@ -226,23 +229,27 @@ impl CsvImportRows {
             return Ok(Vec::new());
         }
 
-        let indexes: Vec<i32> = rows.iter().map(|r| r.row_index).collect();
-        let payloads: Vec<Value> = rows.iter().map(|r| r.payload.clone()).collect();
+        // The port binds a JSON array as a single jsonb value (not a Postgres
+        // `int[]`/`jsonb[]`), so pass one jsonb array of `{idx, payload}` objects
+        // and expand it server-side with `jsonb_array_elements` — keeping the bulk
+        // insert to one round trip. (Same jsonb-expansion pattern as `list` below.)
+        let elems: Vec<Value> = rows
+            .iter()
+            .map(|r| json!({ "idx": r.row_index, "payload": r.payload }))
+            .collect();
 
-        let ids: Vec<(Uuid,)> = sqlx::query_as(
-            r"INSERT INTO csv_import_rows (import_id, row_index, payload)
-              SELECT $1, idx, payload
-              FROM UNNEST($2::int[], $3::jsonb[]) AS t(idx, payload)
-              ORDER BY idx
-              RETURNING id",
-        )
-        .bind(import_id)
-        .bind(&indexes)
-        .bind(&payloads)
-        .fetch_all(&mut **tx)
-        .await?;
+        let ids: Vec<Uuid> = tx
+            .query_as(
+                r"INSERT INTO csv_import_rows (import_id, row_index, payload)
+                  SELECT $1::uuid, (e->>'idx')::int, e->'payload'
+                  FROM jsonb_array_elements($2::jsonb) AS e
+                  ORDER BY (e->>'idx')::int
+                  RETURNING to_jsonb(id)",
+                &[json!(import_id), Value::Array(elems)],
+            )
+            .await?;
 
-        Ok(ids.into_iter().map(|(id,)| id).collect())
+        Ok(ids)
     }
 
     pub async fn list(&self, filter: CsvImportRowsFilter) -> Result<Vec<CsvImportRow>> {

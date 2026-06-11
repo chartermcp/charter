@@ -21,7 +21,7 @@ use worker::postgres_tls::PassthroughTls;
 use shared::query::DbListQuery;
 
 use crate::plan::{plan_count, plan_list};
-use crate::{Database, DatabaseError, DatabaseResult, Record, safe_table_name};
+use crate::{Database, DatabaseError, DatabaseResult, Record, Transaction, safe_table_name};
 
 /// tokio-postgres-backed [`Database`] for the Cloudflare Worker (wasm) runtime.
 ///
@@ -159,6 +159,15 @@ impl Database for Cloudflare {
         rows.iter()
             .map(|row| Ok(row.try_get::<_, Value>(0)?))
             .collect()
+    }
+
+    /// Not yet supported on the Worker backend. tokio-postgres transactions borrow
+    /// the `&mut Client`, which doesn't fit the shared-`&self` port; the CSV import
+    /// path that needs transactions runs on the native queue worker. (Phase 2.)
+    async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>> {
+        Err(DatabaseError::Backend(
+            "transactions are not supported on the cloudflare backend".to_owned(),
+        ))
     }
 }
 

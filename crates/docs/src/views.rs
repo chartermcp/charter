@@ -1,7 +1,7 @@
 //! Askama template wrappers and the shared page "shell".
 //!
-//! Every page embeds a [`Shell`] (brand, version, nav, active resource) so the
-//! header and left sidebar render identically across pages — `base.html`
+//! Every page embeds a [`Shell`] (display name, version, nav, active resource)
+//! so the header and left sidebar render identically across pages — `base.html`
 //! references `{{ shell.* }}` and each page struct supplies it.
 
 use axum::http::StatusCode;
@@ -14,7 +14,7 @@ use crate::model::NavItem;
 
 /// Chrome shared by every page: built once per request in the handler.
 pub(crate) struct Shell {
-    pub(crate) brand: String,
+    pub(crate) display_name: String,
     pub(crate) version: String,
     pub(crate) nav: Vec<NavItem>,
     /// The active resource name, or `None` on the landing page.
@@ -22,11 +22,17 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
-    /// Build the shell from the spec's `info` block and resource list, marking
-    /// the active nav entry. `version` is the Snaapi application version
-    /// supplied by the router (the spec's `info.version` is the `openapi`
-    /// crate's version, so it's intentionally not used here).
-    pub(crate) fn new(spec: &Value, current: Option<String>, version: &str) -> Self {
+    /// Build the shell from the resource list, marking the active nav entry.
+    /// `display_name` and `version` are the Snaapi application name and version
+    /// supplied by the router; the spec's own `info` block is intentionally not
+    /// used for either (its `title`/`version` come from the `openapi` crate, not
+    /// the operator's configuration).
+    pub(crate) fn new(
+        spec: &Value,
+        display_name: &str,
+        current: Option<String>,
+        version: &str,
+    ) -> Self {
         let mut nav = build::nav(spec);
         if let Some(active) = current.as_deref() {
             for item in &mut nav {
@@ -34,20 +40,12 @@ impl Shell {
             }
         }
         Self {
-            brand: info_str(spec, "title", "API"),
+            display_name: display_name.to_owned(),
             version: version.to_owned(),
             nav,
             current,
         }
     }
-}
-
-fn info_str(spec: &Value, key: &str, default: &str) -> String {
-    spec.get("info")
-        .and_then(|info| info.get(key))
-        .and_then(Value::as_str)
-        .unwrap_or(default)
-        .to_owned()
 }
 
 /// Render a template into an HTML response with the given status.

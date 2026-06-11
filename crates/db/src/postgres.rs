@@ -1,11 +1,40 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, PgPool, Row};
+use sqlx::{AssertSqlSafe, Executor, PgPool, Row};
 use uuid::Uuid;
 
 use shared::query::DbListQuery;
 
-use crate::{Database, DatabaseResult as Result, Record, safe_table_name};
+use crate::{Database, DatabaseError, DatabaseResult as Result, Record, Transaction, safe_table_name};
+
+/// Bind `params` positionally and read column 0 of each row as jsonb. Shared by
+/// [`Postgres::execute`] (over the pool) and [`PgTransaction::execute`] (over a
+/// transaction's connection) so the binding/decoding rules stay identical. The
+/// runtime string goes through `AssertSqlSafe` (sqlx's vetted-query gate) and
+/// values are bound, never interpolated.
+async fn run_execute<'e, E>(executor: E, sql: &str, params: &[Value]) -> Result<Vec<Value>>
+where
+    E: Executor<'e, Database = sqlx::Postgres>,
+{
+    let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
+    for param in params {
+        q = match param {
+            Value::Null => q.bind(Option::<String>::None),
+            Value::Bool(b) => q.bind(*b),
+            Value::Number(n) => match n.as_i64() {
+                Some(i) => q.bind(i),
+                None => q.bind(n.as_f64().unwrap_or_default()),
+            },
+            Value::String(s) => q.bind(s.clone()),
+            // Arrays and objects bind as jsonb.
+            other @ (Value::Array(_) | Value::Object(_)) => q.bind(other.clone()),
+        };
+    }
+    let rows = q.fetch_all(executor).await?;
+    rows.iter()
+        .map(|row| row.try_get::<Value, _>(0).map_err(Into::into))
+        .collect()
+}
 
 /// Postgres-backed [`Database`] (native, sqlx).
 ///
@@ -173,27 +202,43 @@ impl Database for Postgres {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Bind `params` positionally and read column 0 of each row as jsonb. The
-    /// runtime string goes through `AssertSqlSafe` (sqlx's vetted-query gate) and
-    /// values are bound, never interpolated.
+    /// Bind `params` positionally and read column 0 of each row as jsonb. See
+    /// [`run_execute`] for the binding rules.
     async fn execute(&self, sql: &str, params: &[Value]) -> Result<Vec<Value>> {
-        let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
-        for param in params {
-            q = match param {
-                Value::Null => q.bind(Option::<String>::None),
-                Value::Bool(b) => q.bind(*b),
-                Value::Number(n) => match n.as_i64() {
-                    Some(i) => q.bind(i),
-                    None => q.bind(n.as_f64().unwrap_or_default()),
-                },
-                Value::String(s) => q.bind(s.clone()),
-                // Arrays and objects bind as jsonb.
-                other @ (Value::Array(_) | Value::Object(_)) => q.bind(other.clone()),
-            };
-        }
-        let rows = q.fetch_all(&self.pool).await?;
-        rows.iter()
-            .map(|row| row.try_get::<Value, _>(0).map_err(Into::into))
-            .collect()
+        run_execute(&self.pool, sql, params).await
+    }
+
+    async fn begin(&self) -> Result<Box<dyn Transaction>> {
+        let tx = self.pool.begin().await?;
+        Ok(Box::new(PgTransaction { tx: Some(tx) }))
+    }
+}
+
+/// Concrete [`Transaction`] handle wrapping an owned sqlx transaction.
+///
+/// The transaction is held in an `Option` so [`Transaction::commit`] can move it
+/// out by value (sqlx's `commit` consumes `self`) while keeping the object-safe
+/// `&mut self` receiver. Dropping the handle without committing rolls back.
+struct PgTransaction {
+    tx: Option<sqlx::Transaction<'static, sqlx::Postgres>>,
+}
+
+#[async_trait]
+impl Transaction for PgTransaction {
+    async fn execute(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Value>> {
+        let conn = self
+            .tx
+            .as_deref_mut()
+            .ok_or_else(|| DatabaseError::Backend("transaction already finished".to_owned()))?;
+        run_execute(conn, sql, params).await
+    }
+
+    async fn commit(&mut self) -> Result<()> {
+        self.tx
+            .take()
+            .ok_or_else(|| DatabaseError::Backend("transaction already finished".to_owned()))?
+            .commit()
+            .await?;
+        Ok(())
     }
 }
