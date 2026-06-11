@@ -39,7 +39,7 @@ impl queue::Job for ImportBatchJob {
     const MAX_ATTEMPTS: i32 = 3;
 
     async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
-        let import = match CsvImports::new(ctx.pool.clone()).find(self.import_id).await {
+        let import = match CsvImports::new(ctx.db.clone()).find(self.import_id).await {
             Ok(Some(run)) => run,
             Ok(None) => {
                 // Parent import row disappeared — treat as a permanent
@@ -75,7 +75,7 @@ impl queue::Job for ImportBatchJob {
         };
         let resource_name = resource.resource.name;
 
-        let rows = match CsvImportRows::new(ctx.pool.clone())
+        let rows = match CsvImportRows::new(ctx.db.clone())
             .list(db::CsvImportRowsFilter {
                 import_id: Some(self.import_id),
                 ids: Some(self.row_ids.clone()),
@@ -89,8 +89,8 @@ impl queue::Job for ImportBatchJob {
             }
         };
 
-        let import_rows = CsvImportRows::new(ctx.pool.clone());
-        let ledger = PostgresLedger::new(ctx.pool.clone());
+        let import_rows = CsvImportRows::new(ctx.db.clone());
+        let ledger = PostgresLedger::new(ctx.db.clone());
         // The actor is whoever created the import run; `None` if unknown.
         let subject = import.created_by.map(|uid| Entity {
             kind: "user".to_owned(),

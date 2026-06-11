@@ -5,14 +5,15 @@
 //! CSV row in JSONB form; the queue worker reads them in slices of ≤10 and
 //! inserts them into the target resource table.
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool, Postgres, Transaction};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Database, DatabaseExt, Result};
 
 /// Lifecycle of a `csv_imports` row.
 ///
@@ -67,7 +68,7 @@ impl CsvImportRowStatus {
     }
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CsvImportRun {
     pub id: Uuid,
     pub resource_id: Uuid,
@@ -79,12 +80,12 @@ pub struct CsvImportRun {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CsvImportRow {
     pub id: Uuid,
     pub import_id: Uuid,
     pub row_index: i32,
-    pub payload: serde_json::Value,
+    pub payload: Value,
     pub status: String,
     pub error: Option<String>,
     pub inserted_record_id: Option<Uuid>,
@@ -101,7 +102,7 @@ pub struct CreateCsvImport {
 #[derive(Debug, Clone)]
 pub struct CreateCsvImportRow {
     pub row_index: i32,
-    pub payload: serde_json::Value,
+    pub payload: Value,
 }
 
 /// Update applied to a `csv_import_rows` row after the worker tries the
@@ -121,18 +122,14 @@ pub struct CsvImportRowsFilter {
     pub status: Option<CsvImportRowStatus>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CsvImports {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl CsvImports {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
-    }
-
-    pub const fn pool(&self) -> &PgPool {
-        &self.pool
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     /// Insert a parent `csv_imports` row inside an existing transaction. The
@@ -173,16 +170,14 @@ impl CsvImports {
     }
 
     pub async fn find(&self, id: Uuid) -> Result<Option<CsvImportRun>> {
-        let row = sqlx::query_as::<_, CsvImportRun>(
-            r"SELECT id, resource_id, batch_id, created_by, total_rows, status,
-                     created_at, finished_at
-              FROM csv_imports
-              WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<CsvImportRun>(
+                r"SELECT to_jsonb(i) FROM csv_imports i WHERE i.id = $1::uuid",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     /// Update the run's status (`running`, `succeeded`, `partial`, `failed`,
@@ -195,33 +190,27 @@ impl CsvImports {
                 | CsvImportStatus::Failed
                 | CsvImportStatus::Cancelled
         );
-        sqlx::query(
-            r"UPDATE csv_imports
-              SET status = $2,
-                  finished_at = CASE WHEN $3 THEN now() ELSE finished_at END
-              WHERE id = $1",
-        )
-        .bind(id)
-        .bind(status.as_str())
-        .bind(finished)
-        .execute(&self.pool)
-        .await?;
+        self.db
+            .execute(
+                r"UPDATE csv_imports
+                  SET status = $2,
+                      finished_at = CASE WHEN $3 THEN now() ELSE finished_at END
+                  WHERE id = $1::uuid",
+                &[json!(id), json!(status.as_str()), json!(finished)],
+            )
+            .await?;
         Ok(())
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CsvImportRows {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl CsvImportRows {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
-    }
-
-    pub const fn pool(&self) -> &PgPool {
-        &self.pool
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     /// Bulk-insert validated rows in one round trip via UNNEST. Returns the
@@ -238,7 +227,7 @@ impl CsvImportRows {
         }
 
         let indexes: Vec<i32> = rows.iter().map(|r| r.row_index).collect();
-        let payloads: Vec<serde_json::Value> = rows.iter().map(|r| r.payload.clone()).collect();
+        let payloads: Vec<Value> = rows.iter().map(|r| r.payload.clone()).collect();
 
         let ids: Vec<(Uuid,)> = sqlx::query_as(
             r"INSERT INTO csv_import_rows (import_id, row_index, payload)
@@ -257,81 +246,69 @@ impl CsvImportRows {
     }
 
     pub async fn list(&self, filter: CsvImportRowsFilter) -> Result<Vec<CsvImportRow>> {
-        let mut sql = String::from(
-            "SELECT id, import_id, row_index, payload, status, error, \
-             inserted_record_id, created_at FROM csv_import_rows WHERE 1=1",
-        );
-        let mut binds: Vec<Bind> = Vec::new();
-        if filter.import_id.is_some() {
-            binds.push(Bind::Uuid(filter.import_id));
-            let _ = write!(sql, " AND import_id = ${}", binds.len());
+        let mut sql = String::from("SELECT to_jsonb(r) FROM csv_import_rows r WHERE 1=1");
+        let mut params: Vec<Value> = Vec::new();
+        if let Some(import_id) = filter.import_id {
+            params.push(json!(import_id));
+            let _ = write!(sql, " AND r.import_id = ${}::uuid", params.len());
         }
-        if filter.ids.is_some() {
-            binds.push(Bind::UuidArray(filter.ids.clone()));
-            let _ = write!(sql, " AND id = ANY(${})", binds.len());
+        if let Some(ids) = filter.ids {
+            // `ids` binds as a jsonb array of uuid strings; expand it to a
+            // `uuid[]` so `= ANY(...)` can match the `id` column.
+            params.push(json!(ids));
+            let _ = write!(
+                sql,
+                " AND r.id = ANY(ARRAY(SELECT jsonb_array_elements_text(${}::jsonb)::uuid))",
+                params.len()
+            );
         }
         if let Some(status) = filter.status {
-            binds.push(Bind::Text(Some(status.as_str().to_owned())));
-            let _ = write!(sql, " AND status = ${}", binds.len());
+            params.push(json!(status.as_str()));
+            let _ = write!(sql, " AND r.status = ${}", params.len());
         }
-        sql.push_str(" ORDER BY row_index");
+        sql.push_str(" ORDER BY r.row_index");
 
-        // The query is fully parameterized — every `WHERE` clause uses a
-        // bind, and the SQL we splice together only contains parameter
-        // placeholders, never any caller-controlled text. `AssertSqlSafe`
-        // is the documented escape hatch for this pattern.
-        let mut q = sqlx::query_as::<_, CsvImportRow>(AssertSqlSafe(sql));
-        for b in binds {
-            q = match b {
-                Bind::Uuid(v) => q.bind(v),
-                Bind::UuidArray(v) => q.bind(v),
-                Bind::Text(v) => q.bind(v),
-            };
-        }
-        let rows = q.fetch_all(&self.pool).await?;
+        let rows = self.db.query_as::<CsvImportRow>(&sql, &params).await?;
         Ok(rows)
     }
 
     /// Stamp the outcome of one row's insert attempt.
     pub async fn record_outcome(&self, id: Uuid, update: &CsvImportRowUpdate) -> Result<()> {
-        sqlx::query(
-            r"UPDATE csv_import_rows
-              SET status = $2,
-                  error = $3,
-                  inserted_record_id = $4
-              WHERE id = $1",
-        )
-        .bind(id)
-        .bind(update.status.as_str())
-        .bind(update.error.as_deref())
-        .bind(update.inserted_record_id)
-        .execute(&self.pool)
-        .await?;
+        self.db
+            .execute(
+                r"UPDATE csv_import_rows
+                  SET status = $2,
+                      error = $3,
+                      inserted_record_id = $4::uuid
+                  WHERE id = $1::uuid",
+                &[
+                    json!(id),
+                    json!(update.status.as_str()),
+                    json!(update.error),
+                    json!(update.inserted_record_id),
+                ],
+            )
+            .await?;
         Ok(())
     }
 
     /// `(inserted, failed)` counts for a single import. Used to decide the
     /// final `csv_imports.status` once the batch finishes.
     pub async fn outcome_counts(&self, import_id: Uuid) -> Result<(i64, i64)> {
-        let (inserted, failed): (i64, i64) = sqlx::query_as(
-            r"SELECT
-                COUNT(*) FILTER (WHERE status = 'inserted')::bigint,
-                COUNT(*) FILTER (WHERE status = 'failed')::bigint
-              FROM csv_import_rows
-              WHERE import_id = $1",
-        )
-        .bind(import_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok((inserted, failed))
+        // The port reads one jsonb column per row, so pack both counts into a
+        // single jsonb array and deserialize it as a tuple.
+        let rows = self
+            .db
+            .query_as::<(i64, i64)>(
+                r"SELECT jsonb_build_array(
+                        COUNT(*) FILTER (WHERE status = 'inserted')::bigint,
+                        COUNT(*) FILTER (WHERE status = 'failed')::bigint
+                    )
+                  FROM csv_import_rows
+                  WHERE import_id = $1::uuid",
+                &[json!(import_id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next().unwrap_or((0, 0)))
     }
-}
-
-/// Tiny enum so `list`'s dynamic SQL can bind heterogeneous values without
-/// pulling in `QueryBuilder` machinery for what is effectively three optional
-/// `WHERE` clauses.
-enum Bind {
-    Uuid(Option<Uuid>),
-    UuidArray(Option<Vec<Uuid>>),
-    Text(Option<String>),
 }
