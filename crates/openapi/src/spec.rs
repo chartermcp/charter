@@ -36,6 +36,10 @@ pub fn build_spec(
         add_registry_paths(&mut paths);
     }
 
+    // The auth surface is mounted unconditionally by the api crate, so its
+    // paths are always part of the spec.
+    crate::auth::add_auth_paths(&mut paths);
+
     json!({
         "openapi": OPENAPI_VERSION,
         "info": info(),
@@ -61,7 +65,8 @@ const fn info_description() -> &'static str {
     "Auto-generated OpenAPI description of the Snaapi instance. Paths under \
      `/v1/{resource}` are derived from the live registry tables; pass \
      `?registry=true` to also include the `/v1/metadata/*` registry-management \
-     routes (admin-only).\n\n\
+     routes (admin-only). Authentication endpoints (sign-up, sign-in, API \
+     keys) live under `/api/auth`.\n\n\
      **Not implemented in this build:** webhook delivery, the `/ask` endpoint, \
      and SSE streaming. These features exist in the Deno reference \
      implementation but are not yet ported."
@@ -1024,16 +1029,7 @@ fn create_description(resource_name: &str, resource: &ResourceRow) -> String {
     text
 }
 
-fn error_ref(description: &str) -> Value {
-    json!({
-        "description": description,
-        "content": {
-            schemas::JSONAPI_MEDIA_TYPE: {
-                "schema": { "$ref": "#/components/schemas/ErrorDocument" }
-            }
-        }
-    })
-}
+use crate::schemas::error_response as error_ref;
 
 // ---------------------------------------------------------------------------
 // Registry routes (admin-only, opt-in via `?registry=true`)
@@ -1155,9 +1151,17 @@ mod tests {
 
     #[test]
     fn disabled_resources_are_omitted() {
+        // The spec always carries the static `/api/auth/*` paths, so assert
+        // specifically that no resource (`/v1/*`) path was emitted.
         let r = resource("disabled_thing", false, false);
         let spec = build_spec(&[r], &[], &[], false);
-        assert!(spec["paths"].as_object().unwrap().is_empty());
+        assert!(
+            !spec["paths"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|k| k.starts_with("/v1/"))
+        );
     }
 
     #[test]

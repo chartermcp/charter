@@ -27,6 +27,16 @@ pub(crate) struct TocItem {
     pub(crate) level: u8,
 }
 
+/// Everything needed to render one `/docs/auth/{group}` page.
+pub(crate) struct AuthPageDoc {
+    /// Human page title, e.g. `Users & Sessions`.
+    pub(crate) label: String,
+    /// Static lede paragraph for the page.
+    pub(crate) intro: String,
+    /// Operations on the page, in display order.
+    pub(crate) operations: Vec<OperationDoc>,
+}
+
 /// Everything needed to render a single `/docs/{resource}` page.
 pub(crate) struct ResourceDoc {
     pub(crate) name: String,

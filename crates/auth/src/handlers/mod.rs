@@ -1,4 +1,8 @@
 //! Handler modules + the nested `Router` builder mounted by `lib::router`.
+//!
+//! These routes are documented by hand in `crates/openapi/src/auth.rs`
+//! (which feeds `/openapi.json` and the `/docs` site); keep the two in sync
+//! when adding or changing a route.
 
 pub(crate) mod api_key;
 pub(crate) mod change_password;

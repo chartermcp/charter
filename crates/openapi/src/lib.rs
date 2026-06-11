@@ -29,6 +29,7 @@
     )
 )]
 
+mod auth;
 mod schemas;
 mod spec;
 

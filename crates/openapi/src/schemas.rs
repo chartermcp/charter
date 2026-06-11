@@ -82,7 +82,10 @@ pub(crate) fn standard_error_responses() -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn error_response(description: &str) -> Value {
+/// An error response body: the shared JSON:API `ErrorDocument` with a
+/// per-status description. Used by the resource, registry, and auth path
+/// generators.
+pub(crate) fn error_response(description: &str) -> Value {
     json!({
         "description": description,
         "content": {

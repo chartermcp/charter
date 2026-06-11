@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 
 use crate::example;
 use crate::model::{
-    ErrorResponse, ExampleDoc, FilterGroup, FilterParam, NavItem, OperationDoc, PropertyDoc,
-    ResourceDoc, StructuralParam, TocItem,
+    AuthPageDoc, ErrorResponse, ExampleDoc, FilterGroup, FilterParam, NavItem, OperationDoc,
+    PropertyDoc, ResourceDoc, StructuralParam, TocItem,
 };
 
 /// JSON:API media type the spec keys request/response content under.
@@ -56,6 +56,74 @@ const OPERATIONS: &[(&str, &str, &str, &str, &str)] = &[
     ("update", "Update", "PATCH", "/v1/{r}/{id}", "patch"),
     ("delete", "Delete", "DELETE", "/v1/{r}/{id}", "delete"),
     ("import", "Import", "POST", "/v1/{r}/import", "post"),
+];
+
+/// One documented auth operation: (anchor id, label, METHOD, spec path).
+/// Paths must match the keys emitted by `crates/openapi/src/auth.rs`.
+type AuthOp = (&'static str, &'static str, &'static str, &'static str);
+
+/// The `/docs/auth/{slug}` pages: (slug, page label, lede, operations).
+/// Order is the sidebar/page/TOC order.
+const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
+    (
+        "sessions",
+        "Users & Sessions",
+        "Register users and manage browser sessions. Requests are plain JSON; \
+         responses are JSON:API documents, and the sign-up/sign-in/OAuth flows \
+         also set a signed session cookie.",
+        SESSION_OPS,
+    ),
+    (
+        "api-keys",
+        "API Keys",
+        "Bearer credentials for API-first callers. Send a key (or session \
+         token) as `Authorization: Bearer <token>`; plaintext keys are \
+         returned exactly once when minted.",
+        API_KEY_OPS,
+    ),
+];
+
+const SESSION_OPS: &[AuthOp] = &[
+    ("sign-up", "Sign up", "POST", "/api/auth/sign-up/email"),
+    ("sign-in", "Sign in", "POST", "/api/auth/sign-in/email"),
+    ("sign-out", "Sign out", "POST", "/api/auth/sign-out"),
+    ("get-session", "Get session", "GET", "/api/auth/get-session"),
+    (
+        "change-password",
+        "Change password",
+        "POST",
+        "/api/auth/change-password",
+    ),
+    (
+        "oauth-authorize",
+        "OAuth: authorize",
+        "GET",
+        "/api/auth/oauth/{provider}/authorize",
+    ),
+    (
+        "oauth-callback",
+        "OAuth: callback",
+        "GET",
+        "/api/auth/oauth/{provider}/callback",
+    ),
+];
+
+const API_KEY_OPS: &[AuthOp] = &[
+    (
+        "api-key-create",
+        "Create API key",
+        "POST",
+        "/api/auth/api-key",
+    ),
+    ("api-key-list", "List API keys", "GET", "/api/auth/api-key"),
+    (
+        "api-key-revoke",
+        "Revoke API key",
+        "DELETE",
+        "/api/auth/api-key/{id}",
+    ),
+    ("token", "Exchange credentials", "POST", "/api/auth/token"),
+    ("whoami", "Who am I", "GET", "/api/auth/whoami"),
 ];
 
 /// The set of documented resource names, derived from the spec's path keys
@@ -534,6 +602,137 @@ fn error_responses(op: &Value) -> Vec<ErrorResponse> {
 }
 
 // ---------------------------------------------------------------------------
+// Auth pages
+// ---------------------------------------------------------------------------
+
+/// Static sidebar entries for the Authentication section. `name` carries a
+/// `/` (`auth/{slug}`) so it can never collide with a resource name.
+pub(crate) fn auth_nav() -> Vec<NavItem> {
+    AUTH_GROUPS
+        .iter()
+        .map(|(slug, label, ..)| NavItem {
+            name: format!("auth/{slug}"),
+            label: (*label).to_owned(),
+            href: format!("/docs/auth/{slug}"),
+            active: false,
+        })
+        .collect()
+}
+
+/// Build the page model for `/docs/auth/{slug}`, or `None` when the slug is
+/// unknown. Operations whose path/verb the spec doesn't carry are skipped
+/// (defensive — the auth paths are always emitted).
+pub(crate) fn auth_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
+    let (_, label, intro, ops) = AUTH_GROUPS.iter().find(|(s, ..)| *s == slug)?;
+    let paths = spec.get("paths")?;
+    Some(AuthPageDoc {
+        label: (*label).to_owned(),
+        intro: (*intro).to_owned(),
+        operations: ops
+            .iter()
+            .filter_map(|op| auth_operation(paths, op))
+            .collect(),
+    })
+}
+
+/// The "On this page" anchors for an auth page.
+pub(crate) fn auth_toc(page: &AuthPageDoc) -> Vec<TocItem> {
+    page.operations
+        .iter()
+        .map(|op| TocItem {
+            anchor: format!("op-{}", op.id),
+            label: op.label.clone(),
+            level: 1,
+        })
+        .collect()
+}
+
+/// Build one auth `OperationDoc` from the spec. Unlike resource operations,
+/// the examples are embedded in the spec (`content.<media>.example`) rather
+/// than synthesized, and the errors table keeps only 4xx/5xx statuses so the
+/// OAuth `302`s stay out of it (their redirect behavior is described in the
+/// operation text).
+fn auth_operation(paths: &Value, (id, label, method, path): &AuthOp) -> Option<OperationDoc> {
+    let op = paths.get(*path)?.get(method.to_lowercase())?;
+    Some(OperationDoc {
+        id: (*id).to_owned(),
+        label: (*label).to_owned(),
+        method: (*method).to_owned(),
+        path: (*path).to_owned(),
+        summary: op
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        description: op
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        request: embedded_request_example(op),
+        responses: embedded_response_examples(op),
+        errors: client_server_errors(op),
+    })
+}
+
+/// The request body's embedded example, when the operation takes a body.
+fn embedded_request_example(op: &Value) -> Option<ExampleDoc> {
+    let content = op.get("requestBody")?.get("content")?.as_object()?;
+    let (media_type, body) = content.iter().next()?;
+    Some(ExampleDoc {
+        label: "Request".to_owned(),
+        media_type: media_type.clone(),
+        body: example::pretty(body.get("example")?),
+    })
+}
+
+/// Embedded examples for every 2xx response, in ascending status order.
+fn embedded_response_examples(op: &Value) -> Vec<ExampleDoc> {
+    let Some(responses) = op.get("responses").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (status, body) in responses {
+        if !status.starts_with('2') {
+            continue;
+        }
+        let Some(content) = body.get("content").and_then(Value::as_object) else {
+            continue;
+        };
+        for (media_type, media) in content {
+            if let Some(example) = media.get("example") {
+                out.push(ExampleDoc {
+                    label: status_label(status),
+                    media_type: media_type.clone(),
+                    body: example::pretty(example),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Documented 4xx/5xx responses (status + description). Stricter than
+/// [`error_responses`], which keeps everything non-2xx — that would file the
+/// OAuth redirects under "Errors".
+fn client_server_errors(op: &Value) -> Vec<ErrorResponse> {
+    error_responses(op)
+        .into_iter()
+        .filter(|e| e.status.starts_with('4') || e.status.starts_with('5'))
+        .collect()
+}
+
+/// `"200"` → `"200 OK"` for the well-known success statuses.
+fn status_label(status: &str) -> String {
+    match status {
+        "200" => "200 OK".to_owned(),
+        "201" => "201 Created".to_owned(),
+        "202" => "202 Accepted".to_owned(),
+        "204" => "204 No Content".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Spec navigation helpers
 // ---------------------------------------------------------------------------
 
@@ -863,6 +1062,91 @@ mod tests {
     fn unknown_resource_is_none() {
         let (spec, resources, fields) = fixture();
         assert!(resource_doc(&spec, &resources, &fields, "nope").is_none());
+    }
+
+    #[test]
+    fn auth_pages_built_for_both_groups() {
+        let (spec, ..) = fixture();
+        for (slug, _, _, ops) in AUTH_GROUPS {
+            let page = auth_page(&spec, slug).unwrap();
+            let ids: Vec<&str> = page.operations.iter().map(|o| o.id.as_str()).collect();
+            let expected: Vec<&str> = ops.iter().map(|(id, ..)| *id).collect();
+            assert_eq!(ids, expected, "every declared op renders, in order");
+        }
+        assert!(auth_page(&spec, "nope").is_none());
+    }
+
+    #[test]
+    fn auth_examples_come_from_spec() {
+        let (spec, ..) = fixture();
+        let page = auth_page(&spec, "sessions").unwrap();
+
+        let sign_up = page.operations.iter().find(|o| o.id == "sign-up").unwrap();
+        let req = sign_up.request.as_ref().expect("sign-up has a request");
+        assert_eq!(req.media_type, "application/json");
+        assert!(req.body.contains("\"email\""));
+
+        let sign_in = page.operations.iter().find(|o| o.id == "sign-in").unwrap();
+        let ok = sign_in
+            .responses
+            .iter()
+            .find(|r| r.label == "200 OK")
+            .unwrap();
+        assert_eq!(ok.media_type, JSONAPI);
+        assert!(ok.body.contains("\"token\""));
+
+        // api-key create renders its 201 with the plaintext key in meta.
+        let keys = auth_page(&spec, "api-keys").unwrap();
+        let create = keys
+            .operations
+            .iter()
+            .find(|o| o.id == "api-key-create")
+            .unwrap();
+        let created = create
+            .responses
+            .iter()
+            .find(|r| r.label == "201 Created")
+            .unwrap();
+        assert!(created.body.contains("\"key\""));
+    }
+
+    #[test]
+    fn auth_errors_exclude_redirects() {
+        let (spec, ..) = fixture();
+        let page = auth_page(&spec, "sessions").unwrap();
+        let authorize = page
+            .operations
+            .iter()
+            .find(|o| o.id == "oauth-authorize")
+            .unwrap();
+        assert!(
+            authorize.errors.iter().all(|e| !e.status.starts_with('3')),
+            "the OAuth 302 must not appear under Errors"
+        );
+        assert!(
+            authorize.responses.is_empty(),
+            "a content-less 302 yields no example blocks"
+        );
+    }
+
+    #[test]
+    fn resource_names_ignore_auth_paths() {
+        // The spec now always carries /api/auth/* — resource nav must not
+        // pick those up.
+        let (spec, ..) = fixture();
+        assert_eq!(resource_names(&spec), vec!["things".to_owned()]);
+        let empty = openapi::build_spec(&[], &[], &[], false);
+        assert!(resource_names(&empty).is_empty());
+    }
+
+    #[test]
+    fn auth_nav_targets_auth_routes() {
+        let hrefs: Vec<String> = auth_nav().into_iter().map(|i| i.href).collect();
+        assert_eq!(hrefs, vec!["/docs/auth/sessions", "/docs/auth/api-keys"]);
+        assert!(
+            auth_nav().iter().all(|i| i.name.contains('/')),
+            "auth nav names carry a `/` so they can't collide with resources"
+        );
     }
 
     #[test]

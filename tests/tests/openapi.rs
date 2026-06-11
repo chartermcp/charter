@@ -104,6 +104,30 @@ async fn openapi_json_returns_3_1_envelope_and_resource_paths() {
 }
 
 #[tokio::test]
+async fn openapi_documents_auth_endpoints() {
+    // The /api/auth surface is always mounted, so its hand-written paths
+    // (crates/openapi/src/auth.rs) must always be in the served spec.
+    let spec = fetch_spec("").await;
+    let paths = &spec.body["paths"];
+
+    assert!(
+        paths["/api/auth/sign-up/email"]["post"].is_object(),
+        "expected POST /api/auth/sign-up/email"
+    );
+    let create_key = &paths["/api/auth/api-key"]["post"];
+    assert!(
+        create_key["responses"]["201"].is_object(),
+        "api-key create documents its 201"
+    );
+    assert!(
+        create_key["responses"]["201"]["content"]["application/vnd.api+json"]["example"]["meta"]
+            ["key"]
+            .is_string(),
+        "api-key create embeds an example with the plaintext key in meta"
+    );
+}
+
+#[tokio::test]
 async fn openapi_paths_reflect_per_resource_operations() {
     let spec = fetch_spec("").await;
     let body = &spec.body;

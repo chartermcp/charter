@@ -13,7 +13,9 @@ use crate::error::DocsError;
 use crate::load::{self, Loaded};
 use crate::model::TocItem;
 use crate::state::DocsState;
-use crate::views::{self, LandingTemplate, NotFoundTemplate, ResourceTemplate, Shell};
+use crate::views::{
+    self, AuthTemplate, LandingTemplate, NotFoundTemplate, ResourceTemplate, Shell,
+};
 
 /// `GET /docs` — the introduction page and resource index.
 pub(crate) async fn landing(State(state): State<DocsState>) -> Result<Response, DocsError> {
@@ -50,6 +52,35 @@ pub(crate) async fn resource(
             shell: Shell::new(&spec, &state.display_name, None, state.version),
             toc: Vec::new(),
             message: format!("No resource named \u{201c}{name}\u{201d} is documented."),
+        };
+        views::render(&template, StatusCode::NOT_FOUND)
+    }
+}
+
+/// `GET /docs/auth/{group}` — one auth reference page, or a 404 page.
+pub(crate) async fn auth_page(
+    State(state): State<DocsState>,
+    Path(group): Path<String>,
+) -> Result<Response, DocsError> {
+    let Loaded { spec, .. } = load::load(&state.db).await?;
+
+    if let Some(page) = build::auth_page(&spec, &group) {
+        let template = AuthTemplate {
+            toc: build::auth_toc(&page),
+            shell: Shell::new(
+                &spec,
+                &state.display_name,
+                Some(format!("auth/{group}")),
+                state.version,
+            ),
+            page,
+        };
+        views::render(&template, StatusCode::OK)
+    } else {
+        let template = NotFoundTemplate {
+            shell: Shell::new(&spec, &state.display_name, None, state.version),
+            toc: Vec::new(),
+            message: format!("No authentication page named \u{201c}{group}\u{201d} is documented."),
         };
         views::render(&template, StatusCode::NOT_FOUND)
     }
