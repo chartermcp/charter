@@ -1,5 +1,6 @@
 //! Per-request resource context built by the `resource_context` middleware
-//! and consumed by handlers via `axum::Extension<ResourceContext>`.
+//! and consumed by the dynamic resource handlers/service via
+//! `axum::Extension<ResourceContext>`.
 
 use axum::http::Method;
 use db::{FieldRow, ResourceRow};
@@ -48,22 +49,17 @@ impl Action {
 /// Resolved, role-scoped view of the resource targeted by the current
 /// request. The middleware builds one of these and pushes it onto
 /// `request.extensions_mut()`; handlers pull it out with `Extension<Self>`.
-///
-/// `action`, `role`, `filters`, and `checks` are populated for downstream
-/// handlers (create/update/delete + row-level filter enforcement) that the
-/// read handlers don't consume yet — hence `dead_code` on those fields.
 #[derive(Debug, Clone)]
 pub(crate) struct ResourceContext {
     pub(crate) resource: ResourceRow,
-    #[allow(dead_code)]
     pub(crate) action: Action,
-    #[allow(dead_code)]
     pub(crate) role: String,
     /// `resource.fields` ∩ `permission.fields` (the rows whose `name` appears
     /// in the matched permission's allowed-fields list).
     pub(crate) allowed_fields: Vec<FieldRow>,
-    #[allow(dead_code)]
     pub(crate) filters: Option<Value>,
+    /// Row-level check array from the matched permission. Carried for parity
+    /// with the registry shape; not consumed by the current handlers.
     #[allow(dead_code)]
     pub(crate) checks: Option<Value>,
 }

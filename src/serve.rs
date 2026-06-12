@@ -5,9 +5,9 @@ use auth::{AuthConfig, AuthState};
 use axum::Router;
 use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
-use metadata::SetupState;
 use queue::PostgresQueue;
 use serde_json::json;
+use web::SetupState;
 
 use crate::jobs;
 
@@ -89,18 +89,17 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
 
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
-    let app_state = api::AppState::new(
+    let app_state = web::AppState::new(
         db.clone(),
+        pool.clone(),
         ledger.clone(),
         queue.clone(),
-        auth_state.clone(),
-        setup.clone(),
+        auth_state,
+        setup,
+        install,
     );
 
-    let mut app = Router::new().merge(api::router(app_state)).nest(
-        "/v1/metadata",
-        metadata::router(pool.clone(), setup, auth_state, install),
-    );
+    let mut app = Router::new().merge(web::router(app_state));
 
     // Server-rendered docs site at `/docs`, powered by the same OpenAPI spec
     // the API serves. Opt out with `SNAAPI_DISABLE_DOCS=1`.
@@ -190,8 +189,8 @@ fn build_install_config(
     addr: &str,
     setup_token: Option<String>,
     installed: bool,
-) -> metadata::InstallConfig {
-    let mut install = metadata::InstallConfig::from_env();
+) -> web::InstallConfig {
+    let mut install = web::InstallConfig::from_env();
     if let Some(token) = setup_token {
         install.setup_token = Some(token);
     }
@@ -271,17 +270,6 @@ fn database_host_from_env() -> String {
     // Trim query string.
     let trimmed = after_creds.split('?').next().unwrap_or(after_creds);
     trimmed.to_owned()
-}
-
-/// Honor `RUST_LOG` if set, but default-suppress sqlx's per-statement query
-/// logs unless the user explicitly opted in by naming `sqlx` in `RUST_LOG`.
-fn default_log_filter() -> String {
-    let base = std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_owned());
-    if base.contains("sqlx") {
-        base
-    } else {
-        format!("{base},sqlx=warn")
-    }
 }
 
 fn start_compose() -> io::Result<()> {

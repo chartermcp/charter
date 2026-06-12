@@ -1,11 +1,13 @@
-//! Parser for the JSON:API `?include=path[,path...]` query parameter.
+//! `?include=` path parser for JSON:API sideloading.
+//!
+//! Ported from `api/src/handlers/include_query.rs` in Phase 2 (Track A).
 //!
 //! Each path is a dot-separated chain of relation field names rooted at
 //! the request's resource. The parser validates the **top-level** name
 //! against the caller's allowed relation fields and rejects anything
 //! deeper than [`MAX_DEPTH`]; deeper names are resolved by the BFS in
-//! `sideload::resolve` because the relation target's own field set isn't
-//! known until then.
+//! `crate::services::resource`'s sideloader because the relation target's own
+//! field set isn't known until then.
 
 use std::collections::{BTreeMap, HashMap};
 

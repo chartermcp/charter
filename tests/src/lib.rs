@@ -54,7 +54,7 @@ pub struct SpawnOptions {
     /// Console-verification config for the `/v1/metadata/setup` endpoint.
     /// Default: empty (endpoint returns 503 `setup_not_configured`). The setup
     /// tests inject a `console_url` pointing at a wiremock JWKS server.
-    pub install_config: metadata::InstallConfig,
+    pub install_config: web::InstallConfig,
 }
 
 impl Default for SpawnOptions {
@@ -62,7 +62,7 @@ impl Default for SpawnOptions {
         Self {
             openapi_enabled: true,
             setup_initially_ready: true,
-            install_config: metadata::InstallConfig::default(),
+            install_config: web::InstallConfig::default(),
         }
     }
 }
@@ -140,34 +140,27 @@ impl TestApp {
         mutate(&mut config);
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
-        let metadata_setup = metadata::SetupState::new(options.setup_initially_ready);
+        let setup_state = web::SetupState::new(options.setup_initially_ready);
         // Same storage-port wiring as `snaapi serve`: the API works against
         // the `Database`/`Ledger`/`Queue` traits, backed here by the
         // per-test Postgres container.
         let db = Arc::new(db::Postgres::new(pool.clone()));
         let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
         let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
-        let api_options = api::RouterOptions {
+        let router_options = web::RouterOptions {
             openapi_enabled: options.openapi_enabled,
         };
-        let app = api::router_with(
-            api::AppState::new(
+        let app = web::router_with(
+            web::AppState::new(
                 db,
+                pool.clone(),
                 app_ledger,
                 queue,
-                auth_state.clone(),
-                metadata_setup.clone(),
-            ),
-            api_options,
-        )
-        .nest(
-            "/v1/metadata",
-            metadata::router(
-                pool.clone(),
-                metadata_setup,
                 auth_state,
+                setup_state,
                 options.install_config.clone(),
             ),
+            router_options,
         );
 
         let server = tokio::spawn(async move {

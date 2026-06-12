@@ -1,7 +1,6 @@
 [workspace]
 members = [
     ".",
-    "crates/api",
     "crates/auth",
     "crates/config",
     "crates/credentials",
@@ -12,20 +11,19 @@ members = [
     "crates/fields",
     "crates/kernel",
     "crates/ledger",
-    "crates/metadata",
     "crates/openapi",
     "crates/otel",
     "crates/queue",
     "crates/setup",
     "crates/shared",
     "crates/validation",
+    "crates/web",
     "crates/webhooks",
     "crates/worker",
     "tests",
 ]
 default-members = [
     ".",
-    "crates/api",
     "crates/auth",
     "crates/config",
     "crates/credentials",
@@ -36,13 +34,14 @@ default-members = [
     "crates/fields",
     "crates/kernel",
     "crates/ledger",
-    "crates/metadata",
     "crates/openapi",
     "crates/otel",
     "crates/queue",
     "crates/shared",
     "crates/validation",
+    "crates/web",
     "crates/webhooks",
+
 ]
 resolver = "3"
 
@@ -119,7 +118,7 @@ cargo_common_metadata = "allow"
 redundant_pub_crate = "allow"
 
 [dependencies]
-api = { path = "crates/api" }
+web = { path = "crates/web" }
 auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -136,7 +135,6 @@ fields = { path = "crates/fields" }
 kernel = { path = "crates/kernel" }
 ledger = { path = "crates/ledger" }
 config = { path = "crates/config" }
-metadata = { path = "crates/metadata" }
 otel = { path = "crates/otel" }
 queue = { path = "crates/queue" }
 setup = { path = "crates/setup" }

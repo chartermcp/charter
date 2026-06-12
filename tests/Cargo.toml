@@ -8,7 +8,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-api = { path = "../crates/api" }
+web = { path = "../crates/web" }
 auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }
@@ -16,7 +16,6 @@ csv_import = { path = "../crates/csv_import" }
 db = { path = "../crates/db" }
 fields = { path = "../crates/fields" }
 ledger = { path = "../crates/ledger" }
-metadata = { path = "../crates/metadata" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
 webhooks = { path = "../crates/webhooks" }

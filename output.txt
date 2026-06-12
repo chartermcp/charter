@@ -1,0 +1,308 @@
+.
+├── Cargo.lock
+├── Cargo.toml
+├── clippy.toml
+├── compose.yaml
+├── crates
+│   ├── api
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       ├── context.rs
+│   │       ├── handlers
+│   │       │   ├── health.rs
+│   │       │   ├── include_query.rs
+│   │       │   ├── list_query.rs
+│   │       │   ├── middleware.rs
+│   │       │   ├── mod.rs
+│   │       │   ├── openapi.rs
+│   │       │   ├── read_helpers.rs
+│   │       │   ├── resources.rs
+│   │       │   └── sideload.rs
+│   │       └── lib.rs
+│   ├── auth
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       ├── cache.rs
+│   │       ├── config.rs
+│   │       ├── cookies.rs
+│   │       ├── error.rs
+│   │       ├── extract.rs
+│   │       ├── handlers
+│   │       │   ├── api_key.rs
+│   │       │   ├── change_password.rs
+│   │       │   ├── mod.rs
+│   │       │   ├── session.rs
+│   │       │   ├── signin.rs
+│   │       │   ├── signout.rs
+│   │       │   ├── signup.rs
+│   │       │   ├── token.rs
+│   │       │   └── whoami.rs
+│   │       ├── lib.rs
+│   │       ├── middleware
+│   │       │   ├── authenticate.rs
+│   │       │   └── mod.rs
+│   │       ├── oauth_client
+│   │       │   ├── authorize.rs
+│   │       │   ├── callback.rs
+│   │       │   ├── mod.rs
+│   │       │   ├── pkce.rs
+│   │       │   ├── profile.rs
+│   │       │   ├── provider.rs
+│   │       │   └── state.rs
+│   │       ├── password.rs
+│   │       └── state.rs
+│   ├── config
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── export.rs
+│   │       ├── lib.rs
+│   │       ├── sync.rs
+│   │       └── types.rs
+│   ├── credentials
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       ├── lib.rs
+│   │       └── rules.rs
+│   ├── csv_import
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       ├── coerce.rs
+│   │       ├── error.rs
+│   │       ├── job.rs
+│   │       ├── lib.rs
+│   │       ├── parse.rs
+│   │       ├── preview.rs
+│   │       └── validate.rs
+│   ├── db
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── auth
+│   │       │   ├── account.rs
+│   │       │   ├── api_key.rs
+│   │       │   ├── invitation.rs
+│   │       │   ├── mod.rs
+│   │       │   ├── oauth_access_token.rs
+│   │       │   ├── oauth_application.rs
+│   │       │   ├── oauth_consent.rs
+│   │       │   ├── schema.rs
+│   │       │   ├── session.rs
+│   │       │   ├── token_throttle.rs
+│   │       │   ├── user.rs
+│   │       │   └── verification.rs
+│   │       ├── cloudflare.rs
+│   │       ├── database.rs
+│   │       ├── error.rs
+│   │       ├── fields.rs
+│   │       ├── imports.rs
+│   │       ├── lib.rs
+│   │       ├── manager.rs
+│   │       ├── name.rs
+│   │       ├── permissions.rs
+│   │       ├── plan.rs
+│   │       ├── postgres.rs
+│   │       ├── query.rs
+│   │       ├── queue
+│   │       │   ├── mod.rs
+│   │       │   └── schema.rs
+│   │       ├── record.rs
+│   │       ├── resources.rs
+│   │       └── schema.rs
+│   ├── docs
+│   │   ├── assets
+│   │   │   └── style.css
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   ├── src
+│   │   │   ├── build.rs
+│   │   │   ├── error.rs
+│   │   │   ├── example.rs
+│   │   │   ├── handlers.rs
+│   │   │   ├── lib.rs
+│   │   │   ├── load.rs
+│   │   │   ├── model.rs
+│   │   │   ├── state.rs
+│   │   │   └── views.rs
+│   │   └── templates
+│   │       ├── auth.html
+│   │       ├── base.html
+│   │       ├── landing.html
+│   │       ├── not_found.html
+│   │       ├── op_card.html
+│   │       └── resource.html
+│   ├── excel
+│   │   ├── Cargo.toml
+│   │   ├── examples
+│   │   │   └── gen_fixture.rs
+│   │   ├── README.md
+│   │   ├── src
+│   │   │   └── lib.rs
+│   │   └── tests
+│   │       ├── fixtures
+│   │       │   └── sample.xlsx
+│   │       └── parse.rs
+│   ├── fields
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── error.rs
+│   │       ├── handlers.rs
+│   │       ├── inputs.rs
+│   │       ├── lib.rs
+│   │       └── schema.rs
+│   ├── kernel
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       └── lib.rs
+│   ├── ledger
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── cloudflare.rs
+│   │       ├── error.rs
+│   │       ├── handlers.rs
+│   │       ├── lib.rs
+│   │       ├── postgres.rs
+│   │       ├── repository.rs
+│   │       └── schema.rs
+│   ├── metadata
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── audit.rs
+│   │       ├── error.rs
+│   │       ├── inputs.rs
+│   │       ├── install.rs
+│   │       ├── jsonapi.rs
+│   │       ├── lib.rs
+│   │       ├── middleware.rs
+│   │       ├── permissions.rs
+│   │       └── resources.rs
+│   ├── openapi
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       ├── auth.rs
+│   │       ├── lib.rs
+│   │       ├── schemas.rs
+│   │       └── spec.rs
+│   ├── otel
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── builder.rs
+│   │       ├── error.rs
+│   │       ├── lib.rs
+│   │       ├── metrics.rs
+│   │       ├── middleware.rs
+│   │       ├── shutdown.rs
+│   │       └── spans.rs
+│   ├── queue
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── backoff.rs
+│   │       ├── error.rs
+│   │       ├── job.rs
+│   │       ├── lib.rs
+│   │       ├── postgres.rs
+│   │       ├── queue.rs
+│   │       ├── registry.rs
+│   │       └── worker.rs
+│   ├── setup
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── lib.rs
+│   │       ├── middleware.rs
+│   │       └── state.rs
+│   ├── shared
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       ├── headers.rs
+│   │       ├── lib.rs
+│   │       ├── query.rs
+│   │       └── tokens.rs
+│   ├── src
+│   │   └── lib.rs
+│   ├── validation
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── error.rs
+│   │       ├── extractor.rs
+│   │       ├── lib.rs
+│   │       └── rules.rs
+│   ├── web
+│   │   ├── Cargo.toml
+│   │   └── src
+│   │       └── lib.rs
+│   ├── webhooks
+│   │   ├── Cargo.toml
+│   │   ├── README.md
+│   │   └── src
+│   │       ├── error.rs
+│   │       ├── handlers.rs
+│   │       ├── inputs.rs
+│   │       ├── job.rs
+│   │       ├── lib.rs
+│   │       ├── repository.rs
+│   │       ├── schema.rs
+│   │       └── types.rs
+│   └── worker
+│       ├── build
+│       │   ├── index_bg.wasm
+│       │   ├── index.js
+│       │   ├── package.json
+│       │   └── worker
+│       │       └── shim.mjs
+│       ├── Cargo.toml
+│       ├── src
+│       │   └── lib.rs
+│       └── wrangler.toml
+├── depot.json
+├── Dockerfile
+├── docs
+│   ├── users.md
+│   └── workers.md
+├── examples
+│   ├── config.yaml
+│   └── homes.yaml
+├── justfile
+├── output.txt
+├── plan.md
+├── src
+│   ├── env.rs
+│   ├── export.rs
+│   ├── health.rs
+│   ├── import.rs
+│   ├── init.rs
+│   ├── jobs.rs
+│   ├── main.rs
+│   ├── resource.rs
+│   ├── serve.rs
+│   └── work.rs
+└── tests
+    ├── Cargo.toml
+    ├── src
+    │   └── lib.rs
+    └── tests
+        ├── api_key_flow.rs
+        ├── auth_sign_up.rs
+        ├── homes_registry.rs
+        ├── import_endpoint.rs
+        ├── include.rs
+        ├── ledger_api.rs
+        ├── ledger.rs
+        ├── metadata_auth.rs
+        ├── metadata_registry.rs
+        ├── oauth_flow.rs
+        ├── openapi_conformance.rs
+        ├── openapi.rs
+        ├── queue_batch.rs
+        ├── queue.rs
+        ├── setup_install.rs
+        └── token_exchange.rs
+
+64 directories, 242 files

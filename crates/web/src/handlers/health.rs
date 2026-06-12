@@ -1,4 +1,7 @@
-//! Liveness (`/healthz`) and readiness (`/readyz`) probes.
+//! Liveness/readiness probes (`/healthz`, `/readyz`). Intentionally mounted
+//! outside the setup gate so probes work pre-install.
+//!
+//! Filled in by Phase 2 Track A (ported from `api/src/handlers/health.rs`).
 //!
 //! `/healthz` answers 200 as long as the HTTP server is accepting requests — it
 //! touches no dependencies, so a transient database outage never flips it
@@ -7,15 +10,14 @@
 //! signal load balancers / orchestrators want before routing traffic.
 //!
 //! Both routes are mounted unauthenticated and outside the `/v1/metadata` setup
-//! gate, so a probe succeeds before the first user is created. The container
-//! HEALTHCHECK reaches them via `snaapi health` (see `src/health.rs`).
+//! gate, so a probe succeeds before the first user is created.
 
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 
-use crate::AppState;
+use crate::state::AppState;
 
 pub(crate) fn router(state: AppState) -> Router {
     Router::new()

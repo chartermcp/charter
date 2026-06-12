@@ -1,3 +1,15 @@
+//! `resource_context` middleware: loads the targeted resource + the caller's
+//! role-scoped permission, projects the allowed fields, and stashes a
+//! [`ResourceContext`] + [`MiddlewarePrincipal`] on the request extensions for
+//! the dynamic handlers/service.
+//!
+//! Filled in by Phase 2 Track A (ported from `api/src/handlers/middleware.rs`).
+//!
+//! Load the resource named by the `resource` path param along with its fields
+//! and permissions, decide the caller's `Action` from the HTTP verb, pick the
+//! `(role, action)` permission row for the current principal, and stash a
+//! `ResourceContext` on the request for the downstream handler to consume.
+
 use std::collections::HashMap;
 
 use auth::Principal;
@@ -8,9 +20,9 @@ use axum::response::Response;
 use db::Resources;
 use validation::ErrorDocument;
 
-use crate::AppState;
 use crate::context::{Action, ResourceContext};
-use crate::handlers::read_helpers::{pick_permission, project_fields};
+use crate::services::resource::{pick_permission, project_fields};
+use crate::state::AppState;
 
 /// Load the resource named by the `resource` path param along with its fields
 /// and permissions, decide the caller's `Action` from the HTTP verb, pick the

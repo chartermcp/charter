@@ -1,3 +1,8 @@
+//! Query-string parsing for the dynamic resource list/show endpoints
+//! (`_limit`, `_offset`, `_sort`, `fields`, `filter__op`, `include`).
+//!
+//! Ported from `api/src/handlers/list_query.rs` in Phase 2 (Track A).
+//!
 //! Parse the user-facing `?_limit=&_offset=&_sort=&fields=&field__op=value`
 //! grammar into a `ListOptions` the GET handler can hand to the DB layer.
 //!
@@ -16,7 +21,7 @@ use serde_json::Value;
 use validation::ParamError;
 
 use crate::context::ResourceContext;
-use crate::handlers::include_query::{self, IncludeTree};
+use crate::http::include_query::{self, IncludeTree};
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;

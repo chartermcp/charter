@@ -1,6 +1,6 @@
 //! Minimal JSON:API 1.1 response types.
 //!
-//! Each handler converts its DB row type into a [`Resource`] via the
+//! Each registry handler converts its DB row type into a [`Resource`] via the
 //! [`AsResource`] trait, wraps it in [`Document`] (single) or [`Collection`]
 //! (many), and returns. The `IntoResponse` impls set
 //! `Content-Type: application/vnd.api+json` and serialize the JSON:API

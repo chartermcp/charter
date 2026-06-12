@@ -104,7 +104,7 @@ async fn spawn_setup(api_id: Uuid, key: &TestKey) -> (TestApp, MockServer) {
 
     let app = TestApp::spawn_opts(SpawnOptions {
         setup_initially_ready: false,
-        install_config: metadata::InstallConfig {
+        install_config: web::InstallConfig {
             console_url: Some(mock.uri()),
             api_id: Some(api_id),
             ..Default::default()
@@ -447,7 +447,7 @@ const SETUP_TOKEN: &str = "test-bootstrap-token-do-not-reuse";
 async fn spawn_setup_token(token: &str) -> TestApp {
     TestApp::spawn_opts(SpawnOptions {
         setup_initially_ready: false,
-        install_config: metadata::InstallConfig {
+        install_config: web::InstallConfig {
             setup_token: Some(token.to_owned()),
             ..Default::default()
         },
@@ -546,7 +546,7 @@ async fn setup_token_alongside_console_keeps_jwt_path_working() {
 
     let app = TestApp::spawn_opts(SpawnOptions {
         setup_initially_ready: false,
-        install_config: metadata::InstallConfig {
+        install_config: web::InstallConfig {
             console_url: Some(mock.uri()),
             api_id: Some(api_id),
             setup_token: Some(SETUP_TOKEN.to_owned()),

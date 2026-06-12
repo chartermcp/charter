@@ -89,27 +89,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
-name = "api"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "auth",
- "axum",
- "chrono",
- "csv_import",
- "db",
- "openapi",
- "otel",
- "queue",
- "serde",
- "serde_json",
- "setup",
- "tracing",
- "uuid",
- "validation",
-]
-
-[[package]]
 name = "argon2"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2075,29 +2054,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b947ae49db0d222b1dbc6b113ce7248a3fc3a6ca21b696717bfc000ba4484d8"
 
 [[package]]
-name = "metadata"
-version = "0.1.0"
-dependencies = [
- "auth",
- "axum",
- "chrono",
- "config",
- "db",
- "fields",
- "jsonwebtoken",
- "ledger",
- "serde",
- "serde_json",
- "setup",
- "subtle",
- "thiserror",
- "tracing",
- "uuid",
- "validation",
- "webhooks",
-]
-
-[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3349,7 +3305,6 @@ dependencies = [
 name = "snaapi"
 version = "0.20.0"
 dependencies = [
- "api",
  "auth",
  "axum",
  "chrono",
@@ -3361,7 +3316,6 @@ dependencies = [
  "fields",
  "kernel",
  "ledger",
- "metadata",
  "otel",
  "queue",
  "reqwest",
@@ -3369,6 +3323,7 @@ dependencies = [
  "setup",
  "tokio",
  "uuid",
+ "web",
  "webhooks",
 ]
 
@@ -3376,7 +3331,6 @@ dependencies = [
 name = "snaapi-integration-tests"
 version = "0.1.0"
 dependencies = [
- "api",
  "async-trait",
  "auth",
  "axum",
@@ -3388,7 +3342,6 @@ dependencies = [
  "fields",
  "jsonwebtoken",
  "ledger",
- "metadata",
  "otel",
  "queue",
  "reqwest",
@@ -3402,6 +3355,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "web",
  "webhooks",
  "wiremock",
 ]
@@ -3411,6 +3365,7 @@ name = "snaapi-worker"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "db",
  "tower-service",
  "worker",
 ]
@@ -4434,6 +4389,33 @@ dependencies = [
  "hashbrown 0.15.5",
  "indexmap 2.14.0",
  "semver",
+]
+
+[[package]]
+name = "web"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "auth",
+ "axum",
+ "chrono",
+ "config",
+ "csv_import",
+ "db",
+ "fields",
+ "jsonwebtoken",
+ "ledger",
+ "openapi",
+ "queue",
+ "serde",
+ "serde_json",
+ "setup",
+ "subtle",
+ "thiserror",
+ "tracing",
+ "uuid",
+ "validation",
+ "webhooks",
 ]
 
 [[package]]

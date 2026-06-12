@@ -1,14 +1,17 @@
-//! Admin gating for the metadata router.
+//! `require_admin` gate for the `/v1/metadata` registry subtree.
 //!
-//! The setup gate is the shared [`setup::require_setup`] middleware (mounted in
-//! [`crate::router`]); this module owns only the admin check.
+//! Resolves the request's `auth::Principal` (cookie OR bearer) and rejects
+//! anyone whose `role` doesn't match the configured admin role. All
+//! auth-resolution failures collapse to a single 401 `unauthorized` envelope —
+//! the caller doesn't need to distinguish missing vs invalid vs expired
+//! credentials, and the auth crate already logs the specifics via tracing.
 //!
-//! - `require_admin`: resolves the request's `auth::Principal` (cookie OR
-//!   bearer) and rejects anyone whose `role` doesn't match the configured
-//!   admin role. All auth-resolution failures collapse to a single 401
-//!   `unauthorized` envelope — the metadata caller doesn't need to
-//!   distinguish missing vs invalid vs expired credentials, and the auth
-//!   crate already logs the specifics via tracing.
+//! On success it stashes the resolved admin as a `ledger::Actor` on the request
+//! extensions so the registry write handlers (including the merged
+//! `fields`/`webhooks` crates, which must not depend on `auth`) can record who
+//! made the change without re-running auth resolution.
+//!
+//! Ported from `metadata/src/middleware.rs`.
 
 use auth::Principal;
 use axum::extract::{FromRequestParts, Request, State};
@@ -16,8 +19,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ledger::{Actor, Entity};
 
-use crate::AppState;
 use crate::error::ApiError;
+use crate::state::AppState;
 
 pub(crate) async fn require_admin(
     State(state): State<AppState>,
@@ -34,10 +37,6 @@ pub(crate) async fn require_admin(
         return ApiError::Forbidden.into_response();
     }
 
-    // Stash the resolved admin as a ledger `Actor` so the registry write
-    // handlers — including those in the `fields`/`webhooks` crates, which must
-    // not depend on `auth` — can record who made the change without re-running
-    // auth resolution.
     let user = principal.user();
     parts.extensions.insert(Actor(Entity {
         kind: "user".to_owned(),

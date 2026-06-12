@@ -1,8 +1,8 @@
-//! Wire-level input types for every POST/PATCH endpoint.
+//! Wire-level input types for the registry POST/PATCH endpoints.
 //!
 //! Notes on the shape:
 //!   - All Create types use `Option<bool>` for booleans so missing keys fall
-//!     back to the column default at write time. The handlers turn this into
+//!     back to the column default at write time. The services turn this into
 //!     an explicit `COALESCE` to the SQL default.
 //!   - Patch types use `Option<T>` for every field; only the keys present in
 //!     the request body are applied.

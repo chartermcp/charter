@@ -1,20 +1,21 @@
 [package]
-name = "metadata"
+name = "web"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+async-trait = "0.1"
+axum = { version = "0.8.9", features = ["json", "matched-path", "query", "macros"] }
 auth = { path = "../auth" }
-axum = { version = "0.8.9", features = ["macros"] }
-chrono = { version = "0.4", default-features = false, features = [
-    "clock",
-    "serde",
-] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 config = { path = "../config" }
+csv_import = { path = "../csv_import" }
 db = { path = "../db" }
 fields = { path = "../fields" }
 jsonwebtoken = { version = "9", default-features = false }
 ledger = { path = "../ledger" }
+openapi = { path = "../openapi" }
+queue = { path = "../queue" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 setup = { path = "../setup" }
@@ -24,6 +25,9 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 validation = { path = "../validation" }
 webhooks = { path = "../webhooks" }
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 
 [lints]
 workspace = true

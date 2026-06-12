@@ -1,4 +1,7 @@
-//! Axum handlers for `/openapi.json` and `/openapi.yaml`.
+//! OpenAPI document endpoints (`/openapi.json`, `/openapi.yaml`). Mounted
+//! outside the setup gate. Toggled by [`disabled_from_env`].
+//!
+//! Filled in by Phase 2 Track A (ported from `api/src/handlers/openapi.rs`).
 //!
 //! The heavy lifting (spec generation, YAML serialization) lives in the
 //! `openapi` crate; this module is just the HTTP shell — it loads the
@@ -21,7 +24,7 @@ use axum::routing::get;
 use db::{Fields, FieldsFilter, Permissions, PermissionsFilter, Resources};
 use serde_json::Value;
 
-use crate::AppState;
+use crate::state::AppState;
 
 /// Query-param flag toggled by `?registry=true`. Any other value (including
 /// `false`) is treated as off so the canonical "show me everything" call

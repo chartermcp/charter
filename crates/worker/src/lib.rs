@@ -1,15 +1,22 @@
+use std::sync::Arc;
+
 use tower_service::Service;
 use worker::{ok::Ok, *};
 
 #[event(fetch)]
 async fn fetch(
     req: HttpRequest,
-    _env: Env,
+    env: Env,
     _ctx: Context,
 ) -> Result<axum::http::Response<axum::body::Body>> {
-    let mut router = axum::Router::new()
-        .route("/", axum::routing::get(root))
-        .route("/foo", axum::routing::get(foo));
+    // let app_state = api::AppState::new(
+    //     db.clone(),
+    //     ledger.clone(),
+    //     queue.clone(),
+    //     auth_state.clone(),
+    //     setup.clone(),
+    // );
+    let router = Router::new().route("/", root).route("/foo", foo);
 
     let response = router.call(axum::http::Request::new(req)).await?;
 

@@ -1,8 +1,11 @@
+//! JSON:API error type shared by the registry (and install) handlers, ported
+//! from the former `metadata` crate.
+
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use validation::{ErrorDocument, ErrorSource, JsonApiError};
 
-/// Errors surfaced by metadata handlers. Every variant maps to a JSON:API
+/// Errors surfaced by registry handlers. Every variant maps to a JSON:API
 /// error document with a deterministic status code so clients have a stable
 /// contract.
 #[derive(Debug, thiserror::Error)]
