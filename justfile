@@ -37,22 +37,29 @@ docker-run tag=("latest"):
 fmt:
     cargo fmt --all
 
-# CI gate: formatting, lints, and tests must all pass.
-ok: && test
+# Formatting check + clippy lints (no tests).
+lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked
+
+# Fast local gate: formatting, lints, and tests must all pass.
+ok: lint test
 
 # Run the test suite.
 test:
     cargo test --workspace --locked
 
-# Full PR gate (run before opening a PR): fmt check + clippy + tests, then the release binary.
-ci: ok build
-    @echo "✓ ci passed — fmt, clippy, tests, and release binary"
+# Full PR gate (run before opening a PR): fmt check + clippy + coverage (runs tests), then the release binary.
+ci: lint cov-summary build
+    @echo "✓ ci passed — fmt, clippy, coverage, and release binary"
 
 # Open an HTML coverage report (uses the cargo-llvm-cov alias).
 cov:
     cargo cov
+
+# Print a line-coverage summary table to the terminal (instruments + runs the suite).
+cov-summary:
+    cargo llvm-cov --workspace --locked --summary-only
 
 # Remove build artifacts.
 clean:
