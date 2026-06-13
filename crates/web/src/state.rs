@@ -12,6 +12,7 @@ use db::{Database, Ledger, Pool};
 use queue::Queue;
 use setup::SetupState;
 
+use crate::services::field::FieldService;
 use crate::services::install::{InstallConfig, InstallService};
 use crate::services::permission::PermissionService;
 use crate::services::registry_resource::RegistryResourceService;
@@ -40,6 +41,7 @@ pub struct AppState {
     pub(crate) records: ResourceService,
     pub(crate) resources: RegistryResourceService,
     pub(crate) permissions: PermissionService,
+    pub(crate) fields: FieldService,
     pub(crate) installer: InstallService,
 }
 
@@ -57,6 +59,7 @@ impl AppState {
             ResourceService::new(Arc::clone(&db), Arc::clone(&ledger), Arc::clone(&queue));
         let resources = RegistryResourceService::new(Arc::clone(&db), Arc::clone(&ledger));
         let permissions = PermissionService::new(Arc::clone(&db), Arc::clone(&ledger));
+        let fields = FieldService::new(Arc::clone(&db), Arc::clone(&ledger));
         let installer =
             InstallService::new(auth.clone(), pool.clone(), setup.clone(), install.clone());
         Self {
@@ -70,6 +73,7 @@ impl AppState {
             records,
             resources,
             permissions,
+            fields,
             installer,
         }
     }
@@ -89,15 +93,6 @@ impl FromRef<AppState> for AuthState {
 impl FromRef<AppState> for Arc<dyn Database> {
     fn from_ref(state: &AppState) -> Self {
         Arc::clone(&state.db)
-    }
-}
-
-// Lets the merged `fields` crate extract `State<FieldService>`. The service is
-// cheap to build (two `Arc` ports), so it is constructed on demand rather than
-// stored on `AppState`.
-impl FromRef<AppState> for fields::FieldService {
-    fn from_ref(state: &AppState) -> Self {
-        Self::new(Arc::clone(&state.db), Arc::clone(&state.ledger))
     }
 }
 

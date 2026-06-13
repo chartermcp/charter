@@ -21,7 +21,7 @@ pub(crate) async fn run(queues: Vec<String>, concurrency: usize) -> io::Result<(
 
     if let Err(err) = db::ensure_schema(
         &pool,
-        &[webhooks::STATEMENTS, fields::STATEMENTS, ledger::STATEMENTS],
+        &[webhooks::STATEMENTS, ledger::STATEMENTS],
     )
     .await
     {

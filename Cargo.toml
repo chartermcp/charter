@@ -8,7 +8,6 @@ members = [
     "crates/db",
     "crates/docs",
     "crates/excel",
-    "crates/fields",
     "crates/kernel",
     "crates/ledger",
     "crates/openapi",
@@ -29,7 +28,6 @@ default-members = [
     "crates/db",
     "crates/docs",
     "crates/excel",
-    "crates/fields",
     "crates/kernel",
     "crates/ledger",
     "crates/openapi",
@@ -128,7 +126,6 @@ tokio = { version = "1.52.3", features = [
     "signal",
 ] }
 db = { path = "crates/db" }
-fields = { path = "crates/fields" }
 kernel = { path = "crates/kernel" }
 ledger = { path = "crates/ledger" }
 config = { path = "crates/config" }

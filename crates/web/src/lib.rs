@@ -135,7 +135,16 @@ fn metadata_router(state: AppState) -> Router {
                 .patch(handlers::registry::permissions::update)
                 .delete(handlers::registry::permissions::delete),
         )
-        .merge(fields::routes::<AppState>())
+        .route(
+            "/fields",
+            get(handlers::registry::fields::list).post(handlers::registry::fields::create),
+        )
+        .route(
+            "/fields/{id}",
+            get(handlers::registry::fields::get)
+                .patch(handlers::registry::fields::update)
+                .delete(handlers::registry::fields::delete),
+        )
         .merge(webhooks::routes::<AppState>())
         .merge(ledger::routes::<AppState>())
         .layer(from_fn_with_state(

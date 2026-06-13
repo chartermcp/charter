@@ -111,7 +111,7 @@ impl TestApp {
 
         db::ensure_schema(
             &pool,
-            &[webhooks::STATEMENTS, fields::STATEMENTS, ledger::STATEMENTS],
+            &[webhooks::STATEMENTS, ledger::STATEMENTS],
         )
         .await
         .expect("apply schema");

@@ -1,7 +1,6 @@
-//! Static registry handlers under `/v1/metadata`: `resources` and
-//! `permissions`. Thin adapters over the registry services.
-//!
-//! Filled in by Phase 2 Track B (ported from `metadata/src/{resources,permissions}.rs`).
+//! Static registry handlers under `/v1/metadata`: `resources`, `permissions`,
+//! and `fields`. Thin adapters over the registry services.
 
+pub(crate) mod fields;
 pub(crate) mod permissions;
 pub(crate) mod resources;

@@ -45,7 +45,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // the setup table so those routes stay closed (503) until setup completes.
     let setup = match db::ensure_schema(
         &pool,
-        &[webhooks::STATEMENTS, fields::STATEMENTS, ledger::STATEMENTS],
+        &[webhooks::STATEMENTS, ledger::STATEMENTS],
     )
     .await
     {

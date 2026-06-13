@@ -7,7 +7,7 @@ pub(crate) async fn run(path: &Path) -> Result<(), CliError> {
     let pool = db::connect_from_env().await?;
     db::ensure_schema(
         &pool,
-        &[webhooks::STATEMENTS, fields::STATEMENTS, ledger::STATEMENTS],
+        &[webhooks::STATEMENTS, ledger::STATEMENTS],
     )
     .await?;
     config::import(&pool, &cfg).await?;

@@ -1145,23 +1145,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fields"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "db",
- "kernel",
- "ledger",
- "serde",
- "serde_json",
- "thiserror",
- "tracing",
- "uuid",
- "validation",
-]
-
-[[package]]
 name = "filetime"
 version = "0.2.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3181,7 +3164,6 @@ dependencies = [
  "csv_import",
  "db",
  "docs",
- "fields",
  "kernel",
  "ledger",
  "otel",
@@ -3207,7 +3189,6 @@ dependencies = [
  "credentials",
  "csv_import",
  "db",
- "fields",
  "jsonwebtoken",
  "ledger",
  "otel",
@@ -4182,7 +4163,6 @@ dependencies = [
  "config",
  "csv_import",
  "db",
- "fields",
  "jsonwebtoken",
  "ledger",
  "openapi",

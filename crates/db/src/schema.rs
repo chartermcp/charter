@@ -10,17 +10,15 @@ use crate::queue::schema as queue_schema;
 ///
 /// `modules` is a list of per-crate DDL statement lists owned by domain crates
 /// that live *above* `db` in the dependency graph (e.g. `webhooks::STATEMENTS`,
-/// `fields::STATEMENTS`) and therefore can't be referenced from here without a
+/// `ledger::STATEMENTS`) and therefore can't be referenced from here without a
 /// cycle. Each statement must be idempotent (`CREATE … IF NOT EXISTS`); they run
 /// after the core schema, so they may reference the registry tables. Pass `&[]`
 /// when a caller only needs the core tables (e.g. queue-only tests).
 ///
 /// Layout:
-///   - Registry tables (`resources`, `permissions`) describe the user-defined
-///     resources. `resources` is the parent; `permissions` carries a
-///     `resource_id` foreign key with `ON DELETE CASCADE`. The `fields` table
-///     (also a child of `resources`) is supplied as a module by the `fields`
-///     crate, applied after `resources` exists.
+///   - Registry tables (`resources`, `permissions`, `fields`) describe the
+///     user-defined resources. `resources` is the parent; `permissions` and
+///     `fields` each carry a `resource_id` foreign key with `ON DELETE CASCADE`.
 ///   - Auth tables (`user`, `session`, `account`, …) match Better Auth's
 ///     defaults column-for-column.
 ///   - The `setup` singleton records the first-run installation state. It
@@ -39,7 +37,7 @@ pub async fn ensure_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
 /// tests and `snaapi config reset`. Cascades remove FK-dependent rows.
 ///
 /// `modules` is the matching teardown DDL for domain crates (e.g.
-/// `webhooks::DROP_STATEMENTS`, `fields::DROP_STATEMENTS`); it runs first,
+/// `webhooks::DROP_STATEMENTS`, `ledger::DROP_STATEMENTS`); it runs first,
 /// before the core tables, in case a module table references one of them.
 pub async fn drop_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
     apply_statements(pool, modules).await?;
@@ -99,10 +97,37 @@ async fn ensure_registry(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
 
+    sqlx::query(
+        r"CREATE TABLE IF NOT EXISTS fields (
+            id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            resource_id     uuid NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+            name            text NOT NULL,
+            field_type      text NOT NULL,
+            required        boolean NOT NULL DEFAULT false,
+            sortable        boolean NOT NULL DEFAULT false,
+            searchable      boolean NOT NULL DEFAULT false,
+            is_unique       boolean NOT NULL DEFAULT false,
+            display_name    text,
+            description     text,
+            content_type    text,
+            default_value   jsonb,
+            enum_values     jsonb,
+            validations     jsonb,
+            generated_from  jsonb,
+            relations       jsonb,
+            created_at      timestamptz NOT NULL DEFAULT now(),
+            updated_at      timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (resource_id, name)
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
     for sql in [
         "CREATE INDEX IF NOT EXISTS idx_permissions_resource_id ON permissions (resource_id)",
         "CREATE INDEX IF NOT EXISTS idx_permissions_role ON permissions (role)",
         "CREATE INDEX IF NOT EXISTS idx_permissions_lookup ON permissions (resource_id, role, action)",
+        "CREATE INDEX IF NOT EXISTS idx_fields_resource_id ON fields (resource_id)",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -113,6 +138,7 @@ async fn ensure_registry(pool: &PgPool) -> Result<()> {
 
 async fn drop_registry(pool: &PgPool) -> Result<()> {
     for sql in [
+        "DROP TABLE IF EXISTS fields CASCADE",
         "DROP TABLE IF EXISTS permissions CASCADE",
         "DROP TABLE IF EXISTS resources CASCADE",
     ] {

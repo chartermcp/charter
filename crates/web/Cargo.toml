@@ -11,7 +11,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 config = { path = "../config" }
 csv_import = { path = "../csv_import" }
 db = { path = "../db" }
-fields = { path = "../fields" }
 jsonwebtoken = { version = "9", default-features = false }
 ledger = { path = "../ledger" }
 openapi = { path = "../openapi" }

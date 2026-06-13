@@ -3,7 +3,7 @@
 //! Applied by the composition root alongside the core schema:
 //!
 //! ```ignore
-//! db::ensure_schema(&pool, &[fields::STATEMENTS, ledger::STATEMENTS]).await?;
+//! db::ensure_schema(&pool, &[webhooks::STATEMENTS, ledger::STATEMENTS]).await?;
 //! ```
 //!
 //! Append-only: records are inserted and never updated or deleted. The table
