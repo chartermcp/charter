@@ -15,7 +15,7 @@ members = [
     "crates/queue",
     "crates/setup",
     "crates/validation",
-    "crates/web",
+    "crates/api",
     "tests",
 ]
 default-members = [
@@ -33,7 +33,7 @@ default-members = [
     "crates/otel",
     "crates/queue",
     "crates/validation",
-    "crates/web",
+    "crates/api",
 
 ]
 resolver = "3"
@@ -111,7 +111,7 @@ cargo_common_metadata = "allow"
 redundant_pub_crate = "allow"
 
 [dependencies]
-web = { path = "crates/web" }
+api = { path = "crates/api" }
 auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

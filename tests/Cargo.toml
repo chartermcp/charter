@@ -8,7 +8,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-web = { path = "../crates/web" }
+api = { path = "../crates/api" }
 auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }

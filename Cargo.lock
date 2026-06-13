@@ -89,6 +89,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
+name = "api"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "auth",
+ "axum",
+ "chrono",
+ "config",
+ "csv_import",
+ "db",
+ "hmac 0.12.1",
+ "indexmap 2.14.0",
+ "jsonwebtoken",
+ "ledger",
+ "openapi",
+ "queue",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "setup",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror",
+ "tracing",
+ "uuid",
+ "validation",
+]
+
+[[package]]
 name = "argon2"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3152,6 +3181,7 @@ dependencies = [
 name = "snaapi"
 version = "0.20.0"
 dependencies = [
+ "api",
  "auth",
  "axum",
  "chrono",
@@ -3168,13 +3198,13 @@ dependencies = [
  "setup",
  "tokio",
  "uuid",
- "web",
 ]
 
 [[package]]
 name = "snaapi-integration-tests"
 version = "0.1.0"
 dependencies = [
+ "api",
  "async-trait",
  "auth",
  "axum",
@@ -3197,7 +3227,6 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
- "web",
  "wiremock",
 ]
 
@@ -4142,35 +4171,6 @@ dependencies = [
  "hashbrown 0.15.5",
  "indexmap 2.14.0",
  "semver",
-]
-
-[[package]]
-name = "web"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "auth",
- "axum",
- "chrono",
- "config",
- "csv_import",
- "db",
- "hmac 0.12.1",
- "indexmap 2.14.0",
- "jsonwebtoken",
- "ledger",
- "openapi",
- "queue",
- "reqwest",
- "serde",
- "serde_json",
- "setup",
- "sha2 0.10.9",
- "subtle",
- "thiserror",
- "tracing",
- "uuid",
- "validation",
 ]
 
 [[package]]

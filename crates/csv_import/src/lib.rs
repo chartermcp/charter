@@ -3,7 +3,7 @@
 //!
 //! Parsing/validation is pure logic (no HTTP). The `web` crate calls into the
 //! parse + validate surface from the `/v1/{resource}/import` handler, then
-//! stages rows and dispatches `web::jobs::ImportBatchJob` (the background
+//! stages rows and dispatches `api::jobs::ImportBatchJob` (the background
 //! inserter) for the worker to run.
 //!
 //! ## Surface

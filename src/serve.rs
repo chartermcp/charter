@@ -1,13 +1,13 @@
 use std::process::Command;
 use std::{io, sync::Arc};
 
+use api::SetupState;
 use auth::{AuthConfig, AuthState};
 use axum::Router;
 use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
 use queue::PostgresQueue;
 use serde_json::json;
-use web::SetupState;
 
 use crate::jobs;
 
@@ -84,7 +84,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
 
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
-    let app_state = web::AppState::new(
+    let app_state = api::AppState::new(
         db.clone(),
         pool.clone(),
         ledger.clone(),
@@ -94,7 +94,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
         install,
     );
 
-    let mut app = Router::new().merge(web::router(app_state));
+    let mut app = Router::new().merge(api::router(app_state));
 
     // Server-rendered docs site at `/docs`, powered by the same OpenAPI spec
     // the API serves. Opt out with `SNAAPI_DISABLE_DOCS=1`.
@@ -184,8 +184,8 @@ fn build_install_config(
     addr: &str,
     setup_token: Option<String>,
     installed: bool,
-) -> web::InstallConfig {
-    let mut install = web::InstallConfig::from_env();
+) -> api::InstallConfig {
+    let mut install = api::InstallConfig::from_env();
     if let Some(token) = setup_token {
         install.setup_token = Some(token);
     }

@@ -54,7 +54,7 @@ pub struct SpawnOptions {
     /// Console-verification config for the `/v1/metadata/setup` endpoint.
     /// Default: empty (endpoint returns 503 `setup_not_configured`). The setup
     /// tests inject a `console_url` pointing at a wiremock JWKS server.
-    pub install_config: web::InstallConfig,
+    pub install_config: api::InstallConfig,
 }
 
 impl Default for SpawnOptions {
@@ -62,7 +62,7 @@ impl Default for SpawnOptions {
         Self {
             openapi_enabled: true,
             setup_initially_ready: true,
-            install_config: web::InstallConfig::default(),
+            install_config: api::InstallConfig::default(),
         }
     }
 }
@@ -137,18 +137,18 @@ impl TestApp {
         mutate(&mut config);
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
-        let setup_state = web::SetupState::new(options.setup_initially_ready);
+        let setup_state = api::SetupState::new(options.setup_initially_ready);
         // Same storage-port wiring as `snaapi serve`: the API works against
         // the `Database`/`Ledger`/`Queue` traits, backed here by the
         // per-test Postgres container.
         let db = Arc::new(db::Postgres::new(pool.clone()));
         let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
         let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
-        let router_options = web::RouterOptions {
+        let router_options = api::RouterOptions {
             openapi_enabled: options.openapi_enabled,
         };
-        let app = web::router_with(
-            web::AppState::new(
+        let app = api::router_with(
+            api::AppState::new(
                 db,
                 pool.clone(),
                 app_ledger,
