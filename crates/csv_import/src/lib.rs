@@ -1,10 +1,10 @@
 //! CSV import logic: parse a CSV payload, map its columns to a resource's
-//! fields, validate every row, and process row inserts as a background job.
+//! fields, and validate every row.
 //!
-//! Parsing/validation is pure logic (no HTTP); the [`ImportBatchJob`] uses
-//! `db::Postgres` directly. The `api` crate calls into the parse + validate
-//! surface from the `/v1/{resource}/import` handler, and `src/jobs.rs`
-//! registers `ImportBatchJob` with the worker.
+//! Parsing/validation is pure logic (no HTTP). The `web` crate calls into the
+//! parse + validate surface from the `/v1/{resource}/import` handler, then
+//! stages rows and dispatches `web::jobs::ImportBatchJob` (the background
+//! inserter) for the worker to run.
 //!
 //! ## Surface
 //!
@@ -30,13 +30,11 @@
 
 mod coerce;
 mod error;
-mod job;
 mod parse;
 mod preview;
 mod validate;
 
 pub use error::{ImportError, RowError, RowErrors};
-pub use job::ImportBatchJob;
 pub use parse::{ParsedCsv, parse_csv};
 pub use preview::{ColumnMapping, FieldRef, PreviewReport, TypeMismatch, preview};
 pub use validate::{ValidatedRow, validate_rows};

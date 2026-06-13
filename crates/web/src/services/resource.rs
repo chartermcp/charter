@@ -20,9 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use auth::Principal;
-use csv_import::{
-    ImportBatchJob, ParsedCsv, PreviewReport, RowErrors, ValidatedRow, preview, validate_rows,
-};
+use csv_import::{ParsedCsv, PreviewReport, RowErrors, ValidatedRow, preview, validate_rows};
 use db::{
     AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Database, Entity,
     FieldRow, Fields, FieldsFilter, PermissionRow, Record,
@@ -36,6 +34,8 @@ use validation::{ParamError, ValidationErrors, Validator};
 
 use crate::context::{Action, ResourceContext};
 use crate::http::list_query::ListOptions;
+use crate::jobs::ImportBatchJob;
+use crate::services::webhook::WebhookService;
 
 const STRING_MAX: usize = 255;
 const TEXT_MAX: usize = 65_536;
@@ -54,6 +54,8 @@ pub(crate) struct ResourceService {
     pub(crate) db: Arc<dyn Database>,
     pub(crate) ledger: Arc<dyn Ledger>,
     pub(crate) queue: Arc<dyn Queue>,
+    /// Used to fan record mutations out to matching webhooks.
+    pub(crate) webhooks: WebhookService,
 }
 
 // ---------------------------------------------------------------------------
@@ -112,8 +114,14 @@ impl ResourceService {
         db: Arc<dyn Database>,
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
+        webhooks: WebhookService,
     ) -> Self {
-        Self { db, ledger, queue }
+        Self {
+            db,
+            ledger,
+            queue,
+            webhooks,
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -266,6 +274,9 @@ impl ResourceService {
                     json!({ "after": record.data.clone() }),
                 )
                 .await;
+                self.webhooks
+                    .dispatch_event(&format!("{resource_name}.created"), record.data.clone())
+                    .await;
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
@@ -322,6 +333,9 @@ impl ResourceService {
                     json!({ "before": existing.data, "after": record.data.clone() }),
                 )
                 .await;
+                self.webhooks
+                    .dispatch_event(&format!("{resource_name}.replaced"), record.data.clone())
+                    .await;
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
@@ -386,6 +400,9 @@ impl ResourceService {
                     json!({ "before": existing.data, "after": record.data.clone() }),
                 )
                 .await;
+                self.webhooks
+                    .dispatch_event(&format!("{resource_name}.updated"), record.data.clone())
+                    .await;
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
@@ -430,6 +447,12 @@ impl ResourceService {
                     json!({ "before": existing.data }),
                 )
                 .await;
+                self.webhooks
+                    .dispatch_event(
+                        &format!("{resource_name}.deleted"),
+                        json!({ "id": existing.id }),
+                    )
+                    .await;
                 Ok(())
             }
             // A `false` here means another request slipped in between the load

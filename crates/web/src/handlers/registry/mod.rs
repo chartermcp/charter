@@ -4,3 +4,4 @@
 pub(crate) mod fields;
 pub(crate) mod permissions;
 pub(crate) mod resources;
+pub(crate) mod webhooks;

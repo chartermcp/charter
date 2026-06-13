@@ -16,7 +16,6 @@ members = [
     "crates/setup",
     "crates/validation",
     "crates/web",
-    "crates/webhooks",
     "tests",
 ]
 default-members = [
@@ -35,7 +34,6 @@ default-members = [
     "crates/queue",
     "crates/validation",
     "crates/web",
-    "crates/webhooks",
 
 ]
 resolver = "3"
@@ -118,7 +116,6 @@ auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive", "env"] }
-csv_import = { path = "crates/csv_import" }
 docs = { path = "crates/docs" }
 tokio = { version = "1.52.3", features = [
     "macros",
@@ -138,4 +135,3 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 serde_json = "1"
 uuid = "1"
-webhooks = { path = "crates/webhooks" }

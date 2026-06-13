@@ -9,16 +9,17 @@ use crate::queue::schema as queue_schema;
 /// point invoked by `snaapi serve` and `snaapi import`.
 ///
 /// `modules` is a list of per-crate DDL statement lists owned by domain crates
-/// that live *above* `db` in the dependency graph (e.g. `webhooks::STATEMENTS`,
-/// `ledger::STATEMENTS`) and therefore can't be referenced from here without a
-/// cycle. Each statement must be idempotent (`CREATE … IF NOT EXISTS`); they run
-/// after the core schema, so they may reference the registry tables. Pass `&[]`
-/// when a caller only needs the core tables (e.g. queue-only tests).
+/// that live *above* `db` in the dependency graph (e.g. `ledger::STATEMENTS`)
+/// and therefore can't be referenced from here without a cycle. Each statement
+/// must be idempotent (`CREATE … IF NOT EXISTS`); they run after the core
+/// schema, so they may reference the registry tables. Pass `&[]` when a caller
+/// only needs the core tables (e.g. queue-only tests).
 ///
 /// Layout:
 ///   - Registry tables (`resources`, `permissions`, `fields`) describe the
 ///     user-defined resources. `resources` is the parent; `permissions` and
 ///     `fields` each carry a `resource_id` foreign key with `ON DELETE CASCADE`.
+///   - The `webhooks` table backs the admin webhooks surface; it has no FKs.
 ///   - Auth tables (`user`, `session`, `account`, …) match Better Auth's
 ///     defaults column-for-column.
 ///   - The `setup` singleton records the first-run installation state. It
@@ -26,6 +27,7 @@ use crate::queue::schema as queue_schema;
 ///     after the auth schema exists.
 pub async fn ensure_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
     ensure_registry(pool).await?;
+    ensure_webhooks(pool).await?;
     auth_schema::ensure_schema(pool).await?;
     queue_schema::ensure_schema(pool).await?;
     ensure_setup(pool).await?;
@@ -37,13 +39,14 @@ pub async fn ensure_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
 /// tests and `snaapi config reset`. Cascades remove FK-dependent rows.
 ///
 /// `modules` is the matching teardown DDL for domain crates (e.g.
-/// `webhooks::DROP_STATEMENTS`, `ledger::DROP_STATEMENTS`); it runs first,
-/// before the core tables, in case a module table references one of them.
+/// `ledger::DROP_STATEMENTS`); it runs first, before the core tables, in case a
+/// module table references one of them.
 pub async fn drop_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
     apply_statements(pool, modules).await?;
     drop_setup(pool).await?;
     queue_schema::drop_schema(pool).await?;
     auth_schema::drop_schema(pool).await?;
+    drop_webhooks(pool).await?;
     drop_registry(pool).await?;
     Ok(())
 }
@@ -144,6 +147,42 @@ async fn drop_registry(pool: &PgPool) -> Result<()> {
     ] {
         sqlx::query(sql).execute(pool).await?;
     }
+    Ok(())
+}
+
+/// Create the `webhooks` table that backs the `/v1/metadata/webhooks` admin
+/// surface (and the `webhooks.deliver` queue job). It has no foreign keys, so
+/// it can be created in any order relative to the registry tables. The `secret`
+/// column is read back only by the delivery job for HMAC signing.
+async fn ensure_webhooks(pool: &PgPool) -> Result<()> {
+    sqlx::query(
+        r"CREATE TABLE IF NOT EXISTS webhooks (
+            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            name           text NOT NULL UNIQUE,
+            url            text NOT NULL,
+            event_pattern  text NOT NULL,
+            enabled        boolean NOT NULL DEFAULT true,
+            headers        jsonb,
+            retry_config   jsonb,
+            field_ids      jsonb,
+            secret         text,
+            created_at     timestamptz NOT NULL DEFAULT now(),
+            updated_at     timestamptz NOT NULL DEFAULT now()
+        )",
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_webhooks_enabled ON webhooks (enabled)")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn drop_webhooks(pool: &PgPool) -> Result<()> {
+    sqlx::query("DROP TABLE IF EXISTS webhooks CASCADE")
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

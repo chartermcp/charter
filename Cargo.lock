@@ -854,15 +854,11 @@ dependencies = [
 name = "csv_import"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "csv",
  "db",
- "otel",
- "queue",
  "serde",
  "serde_json",
  "thiserror",
- "tracing",
  "uuid",
 ]
 
@@ -3161,7 +3157,6 @@ dependencies = [
  "chrono",
  "clap",
  "config",
- "csv_import",
  "db",
  "docs",
  "kernel",
@@ -3174,7 +3169,6 @@ dependencies = [
  "tokio",
  "uuid",
  "web",
- "webhooks",
 ]
 
 [[package]]
@@ -3187,7 +3181,6 @@ dependencies = [
  "base64",
  "config",
  "credentials",
- "csv_import",
  "db",
  "jsonwebtoken",
  "ledger",
@@ -3205,7 +3198,6 @@ dependencies = [
  "url",
  "uuid",
  "web",
- "webhooks",
  "wiremock",
 ]
 
@@ -4163,19 +4155,22 @@ dependencies = [
  "config",
  "csv_import",
  "db",
+ "hmac 0.12.1",
+ "indexmap 2.14.0",
  "jsonwebtoken",
  "ledger",
  "openapi",
  "queue",
+ "reqwest",
  "serde",
  "serde_json",
  "setup",
+ "sha2 0.10.9",
  "subtle",
  "thiserror",
  "tracing",
  "uuid",
  "validation",
- "webhooks",
 ]
 
 [[package]]
@@ -4196,28 +4191,6 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "webhooks"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "chrono",
- "db",
- "hmac 0.12.1",
- "indexmap 2.14.0",
- "queue",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "thiserror",
- "tracing",
- "uuid",
- "validation",
 ]
 
 [[package]]

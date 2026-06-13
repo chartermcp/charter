@@ -109,12 +109,9 @@ impl TestApp {
             .await
             .expect("connect to test postgres");
 
-        db::ensure_schema(
-            &pool,
-            &[webhooks::STATEMENTS, ledger::STATEMENTS],
-        )
-        .await
-        .expect("apply schema");
+        db::ensure_schema(&pool, &[ledger::STATEMENTS])
+            .await
+            .expect("apply schema");
 
         // Bind first so the harness's `base_url` matches the OAuth provider's
         // `callbackURL` allow-list (`base_url` is always trusted).

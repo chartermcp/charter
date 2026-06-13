@@ -1,22 +1,72 @@
-//! CRUD for the `webhooks` table over the backend-agnostic [`db::Database`] port.
+//! Webhook persistence: the [`WebhookRow`] shape and the [`Webhooks`] repository.
 //!
-//! Moved verbatim from the `db` crate as part of the webhooks bounded-context
-//! extraction, then ported off a concrete `PgPool` onto [`db::Database`] (like
-//! the `resources`/`fields` repositories) so it depends only on the port. Errors
-//! still classify through `db`'s `Result`/`Error` (unique/FK/etc.) so behavior
-//! stays consistent with the rest of the app.
+//! Persistence goes through the backend-agnostic [`crate::Database`] port (not a
+//! concrete `PgPool`), like the `fields`/`resources` repositories, so it depends
+//! only on the port. `secret` is read back from the column for delivery-time
+//! signing but is `#[serde(skip_serializing)]` — it can never leak through a
+//! serialized response.
 
 use std::sync::Arc;
 
-use db::{Database, DatabaseError, DatabaseExt, Result};
+use chrono::{DateTime, Utc};
+use kernel::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::types::{CreateWebhook, UpdateWebhook, WebhookRow};
+use crate::{Database, DatabaseError, DatabaseExt};
 
-/// Encode a jsonb-column value for the [`db::Database`] port: serialize to text
-/// so it binds as a string and re-parses under an explicit `$n::jsonb` cast (the
-/// port binds bare scalars as native types, which a `jsonb` column rejects).
+/// A webhook row.
+///
+/// Deserialized from the `Database` port's `to_jsonb(row)` projection, so
+/// `secret` is read back from the column for delivery-time signing. It is
+/// `#[serde(skip_serializing)]` — deserialized in, but never written out.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookRow {
+    pub id: Uuid,
+    pub name: String,
+    pub url: String,
+    pub event_pattern: String,
+    pub enabled: bool,
+    pub headers: Option<Value>,
+    pub retry_config: Option<Value>,
+    pub field_ids: Option<Value>,
+    #[serde(skip_serializing)]
+    pub secret: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Insert input. `enabled` is `Option` so a missing value falls back to the
+/// column default (`true`) via `COALESCE` at write time.
+#[derive(Debug, Clone, Default)]
+pub struct CreateWebhook {
+    pub name: String,
+    pub url: String,
+    pub event_pattern: String,
+    pub enabled: Option<bool>,
+    pub headers: Option<Value>,
+    pub retry_config: Option<Value>,
+    pub field_ids: Option<Value>,
+}
+
+/// Partial update. Outer `Some` = "write this column"; for the nullable JSON
+/// columns the inner `Option` distinguishes `Some(None)` (set SQL `NULL`) from
+/// `None` (leave untouched).
+#[allow(clippy::option_option)] // outer Some = "update this column"; inner Option = SQL NULL
+#[derive(Debug, Clone, Default)]
+pub struct UpdateWebhook {
+    pub url: Option<String>,
+    pub event_pattern: Option<String>,
+    pub enabled: Option<bool>,
+    pub headers: Option<Option<Value>>,
+    pub retry_config: Option<Option<Value>>,
+    pub field_ids: Option<Option<Value>>,
+}
+
+/// Encode a jsonb-column value for the [`crate::Database`] port: serialize to
+/// text so it binds as a string and re-parses under an explicit `$n::jsonb` cast
+/// (the port binds bare scalars as native types, which a `jsonb` column rejects).
 /// `None` becomes a SQL NULL.
 fn jsonb_param(value: Option<&Value>) -> Value {
     value.map_or(Value::Null, |v| Value::String(v.to_string()))

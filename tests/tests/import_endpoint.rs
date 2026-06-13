@@ -287,7 +287,7 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
         Worker::new(worker_pool)
             .concurrency(2)
             .queues(vec!["imports".to_owned(), "default".to_owned()])
-            .register::<csv_import::ImportBatchJob>()
+            .register::<web::jobs::ImportBatchJob>()
             .run(async move {
                 let _ = rx.await;
             })

@@ -6,20 +6,21 @@
 //! response or a transport error returns `Err`, so the queue retries with its
 //! exponential backoff until `MAX_ATTEMPTS` is exhausted.
 //!
-//! Nothing dispatches this job yet — there is no event bus. It is registered
-//! with the worker (`src/jobs.rs`) so it is ready to run once an event source
-//! enqueues it. A deleted or disabled webhook is a no-op `Ok(())` (drop, not
-//! retry), mirroring how `csv_import`'s job treats a vanished parent.
+//! Dispatched by [`WebhookService::dispatch_event`](crate::services::webhook::WebhookService::dispatch_event)
+//! when a dynamic record changes and a webhook's `event_pattern` matches; it is
+//! registered with the worker in the binary's `src/jobs.rs`. A deleted or
+//! disabled webhook is a no-op `Ok(())` (drop, not retry), mirroring how the
+//! [`ImportBatchJob`](super::import_batch::ImportBatchJob) treats a vanished
+//! parent.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use db::Webhooks;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
-
-use crate::repository::Webhooks;
 
 /// Payload for `webhooks.deliver` jobs.
 ///

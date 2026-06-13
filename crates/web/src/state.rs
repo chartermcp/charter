@@ -17,6 +17,7 @@ use crate::services::install::{InstallConfig, InstallService};
 use crate::services::permission::PermissionService;
 use crate::services::registry_resource::RegistryResourceService;
 use crate::services::resource::ResourceService;
+use crate::services::webhook::WebhookService;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -42,6 +43,7 @@ pub struct AppState {
     pub(crate) resources: RegistryResourceService,
     pub(crate) permissions: PermissionService,
     pub(crate) fields: FieldService,
+    pub(crate) webhooks: WebhookService,
     pub(crate) installer: InstallService,
 }
 
@@ -55,8 +57,14 @@ impl AppState {
         setup: SetupState,
         install: InstallConfig,
     ) -> Self {
-        let records =
-            ResourceService::new(Arc::clone(&db), Arc::clone(&ledger), Arc::clone(&queue));
+        let webhooks =
+            WebhookService::new(Arc::clone(&db), Arc::clone(&ledger), Arc::clone(&queue));
+        let records = ResourceService::new(
+            Arc::clone(&db),
+            Arc::clone(&ledger),
+            Arc::clone(&queue),
+            webhooks.clone(),
+        );
         let resources = RegistryResourceService::new(Arc::clone(&db), Arc::clone(&ledger));
         let permissions = PermissionService::new(Arc::clone(&db), Arc::clone(&ledger));
         let fields = FieldService::new(Arc::clone(&db), Arc::clone(&ledger));
@@ -74,6 +82,7 @@ impl AppState {
             resources,
             permissions,
             fields,
+            webhooks,
             installer,
         }
     }

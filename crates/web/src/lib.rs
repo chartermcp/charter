@@ -32,6 +32,7 @@ mod context;
 mod error;
 mod handlers;
 mod http;
+pub mod jobs;
 mod middleware;
 mod services;
 mod state;
@@ -145,7 +146,16 @@ fn metadata_router(state: AppState) -> Router {
                 .patch(handlers::registry::fields::update)
                 .delete(handlers::registry::fields::delete),
         )
-        .merge(webhooks::routes::<AppState>())
+        .route(
+            "/webhooks",
+            get(handlers::registry::webhooks::list).post(handlers::registry::webhooks::create),
+        )
+        .route(
+            "/webhooks/{id}",
+            get(handlers::registry::webhooks::get)
+                .patch(handlers::registry::webhooks::update)
+                .delete(handlers::registry::webhooks::delete),
+        )
         .merge(ledger::routes::<AppState>())
         .layer(from_fn_with_state(
             state.clone(),

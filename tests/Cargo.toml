@@ -12,12 +12,10 @@ web = { path = "../crates/web" }
 auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }
-csv_import = { path = "../crates/csv_import" }
 db = { path = "../crates/db" }
 ledger = { path = "../crates/ledger" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
-webhooks = { path = "../crates/webhooks" }
 
 async-trait = "0.1"
 axum = "0.8.9"

@@ -1,9 +1,10 @@
 //! Background job that inserts a slice of staged CSV rows.
 //!
 //! The API handler stages every validated row into `csv_import_rows`, then
-//! dispatches one [`ImportBatchJob`] per chunk of ≤10 rows. The worker reads
-//! the rows back out, calls the [`db::Database`] port's `insert` once per row,
-//! and stamps the outcome on each `csv_import_rows` row.
+//! dispatches one [`ImportBatchJob`] per chunk of ≤10 rows (see
+//! [`ResourceService::import_dispatch`](crate::services::resource)). The worker
+//! reads the rows back out, calls the [`db::Database`] port's `insert` once per
+//! row, and stamps the outcome on each `csv_import_rows` row.
 //!
 //! Per-row insert failures do **not** fail the job — they're recorded on
 //! `csv_import_rows.status = 'failed'` and the job returns `Ok(())`. The job
@@ -35,7 +36,10 @@ impl queue::Job for ImportBatchJob {
     const MAX_ATTEMPTS: i32 = 3;
 
     async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
-        let import = match CsvImports::new(ctx.db.clone()).find(self.import_id).await {
+        let import = match CsvImports::new(Arc::clone(&ctx.db))
+            .find(self.import_id)
+            .await
+        {
             Ok(Some(run)) => run,
             Ok(None) => {
                 // Parent import row disappeared — treat as a permanent
@@ -71,7 +75,7 @@ impl queue::Job for ImportBatchJob {
         };
         let resource_name = resource.resource.name;
 
-        let rows = match CsvImportRows::new(ctx.db.clone())
+        let rows = match CsvImportRows::new(Arc::clone(&ctx.db))
             .list(db::CsvImportRowsFilter {
                 import_id: Some(self.import_id),
                 ids: Some(self.row_ids.clone()),
@@ -85,15 +89,7 @@ impl queue::Job for ImportBatchJob {
             }
         };
 
-        let import_rows = CsvImportRows::new(ctx.db.clone());
-        // let ledger = PostgresLedger::new(ctx.db.clone());
-
-        // The actor is whoever created the import run; `None` if unknown.
-        // let subject = import.created_by.map(|uid| Entity {
-        //     kind: "user".to_owned(),
-        //     id: uid.to_string(),
-        //     label: None,
-        // });
+        let import_rows = CsvImportRows::new(Arc::clone(&ctx.db));
         let start = Instant::now();
 
         for row in rows {
@@ -121,37 +117,6 @@ impl queue::Job for ImportBatchJob {
                             .attr("resource", resource_name.clone())
                             .inc();
                     }
-                    // Best-effort audit entry. `idempotency_key = row.id` makes
-                    // a whole-batch retry safe: the row is already stamped
-                    // `Inserted` (so it won't re-insert), and a re-append with
-                    // the same key is a no-op. A ledger failure must not turn a
-                    // successful insert into a lost/duplicated entry, so we log
-                    // and continue rather than returning `Err`.
-                    // if let Err(err) = ledger
-                    //     .append(AppendRecord {
-                    //         action: format!("{resource_name}.created"),
-                    //         subject: subject.clone(),
-                    //         object: Some(Entity {
-                    //             kind: resource_name.clone(),
-                    //             id: record.id.to_string(),
-                    //             label: None,
-                    //         }),
-                    //         data: Some(json!({ "after": record.data })),
-                    //         context: Some(json!({
-                    //             "source": "csv.import",
-                    //             "import_id": self.import_id,
-                    //         })),
-                    //         idempotency_key: Some(row.id.to_string()),
-                    //         ..Default::default()
-                    //     })
-                    //     .await
-                    // {
-                    //     tracing::warn!(
-                    //         error = %err,
-                    //         row_id = %row.id,
-                    //         "ledger append failed"
-                    //     );
-                    // }
                 }
                 Err(err) => {
                     let msg = err.to_string();

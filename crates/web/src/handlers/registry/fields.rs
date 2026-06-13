@@ -82,9 +82,6 @@ pub(crate) async fn delete(
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    state
-        .fields
-        .delete(id, actor.map(|Extension(a)| a))
-        .await?;
+    state.fields.delete(id, actor.map(|Extension(a)| a)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

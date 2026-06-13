@@ -45,6 +45,7 @@ mod query;
 pub mod queue;
 mod resources;
 mod schema;
+mod webhooks;
 
 pub use fields::{
     Cardinality, CreateField, FieldRow, Fields, FieldsFilter, RelationConfig, UpdateField,
@@ -64,3 +65,4 @@ pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
 };
 pub use schema::{drop_schema, ensure_schema};
+pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
