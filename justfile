@@ -1,7 +1,6 @@
 # snaapi task runner — https://github.com/casey/just
 # Run `just` (no args) to list recipes. Recipes are the same locally and in CI.
 
-worker_dir := "crates/worker"
 image := "snaapi"
 
 # Show available recipes.
@@ -21,36 +20,6 @@ build:
 # Run the HTTP server locally (loads .env). Pass --start to bring up the compose.yaml db.
 serve *args:
     cargo run --locked -- --env-file=.env serve {{args}}
-
-# --- cloudflare worker ------------------------------------------------------
-
-# Compile the worker crate to WASM (release). Use this to check the wasm build without deploying.
-worker-build: _ensure-worker-build
-    cd {{worker_dir}} && worker-build --release
-
-# Local worker dev server (Cloudflare runtime via wrangler).
-worker-dev:
-    cd {{worker_dir}} && wrangler dev
-
-# Deploy the worker to Cloudflare. wrangler runs the wasm build itself (see wrangler.toml [build]).
-deploy:
-    cd {{worker_dir}} && wrangler deploy
-
-# Install worker-build + the wasm32 target if missing (prefers cargo-binstall for speed).
-_ensure-worker-build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if command -v rustup >/dev/null 2>&1; then
-        rustup target add wasm32-unknown-unknown
-    fi
-    if ! command -v worker-build >/dev/null 2>&1; then
-        echo "worker-build not found, installing..."
-        if command -v cargo-binstall >/dev/null 2>&1; then
-            cargo binstall -y worker-build
-        else
-            cargo install worker-build
-        fi
-    fi
 
 # --- container --------------------------------------------------------------
 
@@ -77,9 +46,9 @@ ok: && test
 test:
     cargo test --workspace --locked
 
-# Full PR gate (run before opening a PR): fmt check + clippy + tests, then the release binary and worker wasm.
-ci: ok build worker-build
-    @echo "✓ ci passed — fmt, clippy, tests, release binary, and worker wasm"
+# Full PR gate (run before opening a PR): fmt check + clippy + tests, then the release binary.
+ci: ok build
+    @echo "✓ ci passed — fmt, clippy, tests, and release binary"
 
 # Open an HTML coverage report (uses the cargo-llvm-cov alias).
 cov:
@@ -88,4 +57,3 @@ cov:
 # Remove build artifacts.
 clean:
     cargo clean
-    rm -rf {{worker_dir}}/build {{worker_dir}}/.wrangler

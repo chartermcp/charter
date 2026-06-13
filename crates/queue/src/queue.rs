@@ -3,8 +3,8 @@
 //!
 //! [`Queue`] is intentionally object-safe — its methods are non-generic and take
 //! concrete `*Spec` arguments — so it can live behind `Arc<dyn Queue>` and be
-//! swapped per backend (Postgres today via [`crate::PostgresQueue`], Cloudflare
-//! /wasm later). The generic, Laravel-style `dispatch*` helpers that callers
+//! swapped per backend (Postgres today via [`crate::PostgresQueue`]). The
+//! generic, Laravel-style `dispatch*` helpers that callers
 //! actually reach for ride on [`QueueExt`], a blanket-implemented extension
 //! trait: each serializes a [`Job`] into a spec and delegates to the object-safe
 //! core, so they stay callable on a `dyn Queue`.
@@ -16,22 +16,6 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::job::Job;
-
-/// Backend-appropriate marker for the [`Queue`] supertrait bound.
-///
-/// The native (sqlx) build hands an `Arc<dyn Queue>` to axum on a multi-threaded
-/// runtime, which requires `Send + Sync`. The Cloudflare (wasm) build is
-/// single-threaded with a `!Send` socket, so the bound is dropped there. Mirrors
-/// `ledger`'s marker of the same name.
-#[cfg(not(feature = "cloudflare"))]
-pub trait MaybeSendSync: Send + Sync {}
-#[cfg(not(feature = "cloudflare"))]
-impl<T: Send + Sync + ?Sized> MaybeSendSync for T {}
-
-#[cfg(feature = "cloudflare")]
-pub trait MaybeSendSync {}
-#[cfg(feature = "cloudflare")]
-impl<T: ?Sized> MaybeSendSync for T {}
 
 /// One already-serialized job, ready for a backend to persist. Backend-agnostic:
 /// carries no `sqlx`/`db` types, so the [`Queue`] port stays wasm-safe.
@@ -66,9 +50,8 @@ pub struct DispatchedBatch {
 ///
 /// Callers normally reach for the generic [`QueueExt`] helpers rather than these
 /// two methods directly.
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
-pub trait Queue: MaybeSendSync {
+#[async_trait::async_trait]
+pub trait Queue: Send + Sync {
     /// Persist one job and return its id.
     async fn enqueue(&self, spec: EnqueueSpec) -> Result<Uuid>;
 
@@ -83,8 +66,7 @@ pub trait Queue: MaybeSendSync {
 /// callable on `Arc<dyn Queue>` once `QueueExt` is in scope. Each method
 /// serializes the [`Job`] into an [`EnqueueSpec`] and delegates to the
 /// object-safe core.
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+#[async_trait::async_trait]
 pub trait QueueExt: Queue {
     /// Run as soon as a worker is free.
     async fn dispatch<J: Job>(&self, job: J) -> Result<Uuid> {

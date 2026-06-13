@@ -2,7 +2,7 @@
 //!
 //! Handlers parse the user-facing `?field__op=value&_sort=...&_limit=...`
 //! grammar against the field registry and build a [`DbListQuery`] (the value
-//! types now live in the wasm-safe `shared` crate and are re-exported here) out
+//! types live in the `shared` crate and are re-exported here) out
 //! of already-validated names, operators, and typed values. This module only
 //! ever sees identifiers it whitelist-checks and binds every value as a sqlx
 //! parameter — there's no path from raw user input into a SQL fragment.

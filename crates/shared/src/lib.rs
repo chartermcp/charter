@@ -1,9 +1,9 @@
-//! Wasm-safe primitives shared by the native server and the Cloudflare Worker.
+//! Primitives shared across the workspace crates.
 //!
-//! Everything here is pure HTTP/domain logic with **no** dependency on packages
-//! that fail to compile for `wasm32-unknown-unknown` (no sqlx, tokio-net, axum
-//! server, reqwest, moka, or otel). The native crates (`db`, `auth`, …) and the
-//! worker both depend on this crate so the logic lives in exactly one place.
+//! Everything here is pure HTTP/domain logic with no dependency on the storage,
+//! server, or telemetry stacks (no sqlx, axum server, reqwest, moka, or otel).
+//! The crates that need it (`db`, `auth`, …) all depend on this one so the logic
+//! lives in exactly one place.
 
 pub mod headers;
 pub mod query;

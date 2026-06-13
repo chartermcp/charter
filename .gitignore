@@ -1,6 +1,4 @@
 /target
 .env
-crates/worker/build
-crates/worker/.wrangler
 lcov.info
 target/llvm-cov*

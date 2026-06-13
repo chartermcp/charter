@@ -1,10 +1,7 @@
 //! The backend-agnostic [`Database`] port: the DML surface HTTP handlers depend
 //! on instead of a concrete client.
 //!
-//! Implemented by [`crate::Postgres`] (sqlx, native) and — under the `cloudflare`
-//! feature — [`crate::Cloudflare`] (tokio-postgres over `worker::Socket`). The
-//! trait and its row/error types compile for `wasm32-unknown-unknown` with no
-//! sqlx, so the Cloudflare Worker backend can satisfy the same contract.
+//! Implemented by [`crate::Postgres`] (sqlx, native).
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -13,39 +10,6 @@ use uuid::Uuid;
 
 use crate::{DatabaseError, DatabaseResult, Record};
 
-/// Backend-appropriate marker for the [`Database`] supertrait bound.
-///
-/// The native (sqlx) build runs on a multi-threaded tokio runtime and hands the
-/// `Arc<dyn Database>` to axum, which requires `Send + Sync`. The Cloudflare
-/// (wasm) build is single-threaded and the tokio-postgres client rides a `!Send`
-/// `worker::Socket`, so the bound is dropped there.
-#[cfg(not(feature = "cloudflare"))]
-pub trait MaybeSendSync: Send + Sync {}
-#[cfg(not(feature = "cloudflare"))]
-impl<T: Send + Sync + ?Sized> MaybeSendSync for T {}
-
-#[cfg(feature = "cloudflare")]
-pub trait MaybeSendSync {}
-#[cfg(feature = "cloudflare")]
-impl<T: ?Sized> MaybeSendSync for T {}
-
-/// Like [`MaybeSendSync`], but `Send`-only on native.
-///
-/// A [`Transaction`] handle is created and consumed within a single request and
-/// never shared by reference across threads, so it needs `Send` (it's held across
-/// `.await` on axum's multi-threaded runtime) but not `Sync`. `sqlx::Transaction`
-/// is `Send` but not reliably `Sync`, so it can't satisfy `MaybeSendSync`. Because
-/// `Send` is a supertrait here, `dyn Transaction` is itself `Send` on native.
-#[cfg(not(feature = "cloudflare"))]
-pub trait MaybeSend: Send {}
-#[cfg(not(feature = "cloudflare"))]
-impl<T: Send + ?Sized> MaybeSend for T {}
-
-#[cfg(feature = "cloudflare")]
-pub trait MaybeSend {}
-#[cfg(feature = "cloudflare")]
-impl<T: ?Sized> MaybeSend for T {}
-
 /// DML surface over tables in the standard shape, agnostic to the backing store.
 ///
 /// Deliberately small and database-centric so it's easy to fake in tests and to
@@ -53,9 +17,8 @@ impl<T: ?Sized> MaybeSend for T {}
 /// containment search, restore, hard delete) stay off the port as inherent
 /// methods on the concrete client. All read/update/delete operations
 /// transparently skip soft-deleted rows (`deleted_at IS NOT NULL`).
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
-pub trait Database: MaybeSendSync {
+#[async_trait::async_trait]
+pub trait Database: Send + Sync {
     /// Round-trip a trivial connectivity check; backs the readiness probe.
     async fn ping(&self) -> DatabaseResult<()>;
 
@@ -110,10 +73,13 @@ pub trait Database: MaybeSendSync {
 ///
 /// Mirrors [`Database::execute`] so callers can run parameterized statements
 /// atomically without naming the backend's transaction type — keeping the port
-/// object-safe and wasm-safe. Typed reads go through [`TransactionExt::query_as`].
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
-pub trait Transaction: MaybeSend {
+/// object-safe. Typed reads go through [`TransactionExt::query_as`].
+///
+/// A [`Transaction`] handle is created and consumed within a single request and
+/// never shared by reference across threads, so it needs `Send` (it's held across
+/// `.await` on axum's multi-threaded runtime) but not `Sync`.
+#[async_trait::async_trait]
+pub trait Transaction: Send {
     /// Same contract as [`Database::execute`], but inside this transaction.
     async fn execute(&mut self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 
@@ -128,8 +94,7 @@ pub trait Transaction: MaybeSend {
 /// trait not object-safe (and `Arc<dyn Database>` is handed to axum). The blanket
 /// impl below means `query_as` is callable on any `Database` — including
 /// `dyn Database` — while the dynamic dispatch stays on the non-generic `execute`.
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+#[async_trait::async_trait]
 pub trait DatabaseExt: Database {
     /// Run a statement and deserialize each (single-jsonb-column) row into `T`.
     ///
@@ -157,8 +122,7 @@ impl<D: Database + ?Sized> DatabaseExt for D {}
 ///
 /// Split out for the same object-safety reason: its generic method would
 /// otherwise make [`Transaction`] not object-safe.
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
+#[async_trait::async_trait]
 pub trait TransactionExt: Transaction {
     /// Run a statement and deserialize each (single-jsonb-column) row into `T`.
     async fn query_as<T: DeserializeOwned>(

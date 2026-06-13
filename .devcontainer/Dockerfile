@@ -10,5 +10,4 @@ RUN apt-get update \
 
 USER vscode
 
-RUN rustup target add wasm32-unknown-unknown \
-    && rustup component add clippy rustfmt
+RUN rustup component add clippy rustfmt

@@ -1,16 +1,6 @@
-//! Ledger bounded context: a simple, append-only audit-record store, with two
-//! feature-selected backends behind the [`Ledger`] port.
-//!
-//! - **`sqlx`** (default) — [`PostgresLedger`], a native sqlx/`PgPool` backend,
-//!   plus the read-only HTTP surface ([`routes`]).
-//! - **`cloudflare`** — [`CloudflareLedger`], a `tokio-postgres`-over-`worker::Socket`
-//!   backend for Cloudflare Workers, built for `wasm32-unknown-unknown` with
-//!   `--no-default-features --features cloudflare`.
-//!
-//! The two backends are mutually exclusive. The [`Ledger`] trait, the record
-//! types ([`AppendRecord`]/[`LedgerRecord`]/[`Entity`]/…), [`Error`], and the
-//! schema DDL consts compile for both targets; everything sqlx- or axum-specific
-//! is gated behind the `sqlx` feature so it stays out of the wasm build.
+//! Ledger bounded context: a simple, append-only audit-record store behind the
+//! [`Ledger`] port, backed by a single native sqlx/`PgPool` backend
+//! ([`PostgresLedger`]) plus a read-only HTTP surface ([`routes`]).
 //!
 //! Writes go through [`Ledger::append`], which stores an immutable
 //! [`AppendRecord`] (action + optional subject/object/scope/data/context) as a
@@ -36,19 +26,6 @@
     )
 )]
 
-// The `sqlx` (native Postgres) and `cloudflare` (tokio-postgres on Workers)
-// backends are mutually exclusive. `sqlx` is the default, so a naive
-// `--features cloudflare` (without `--no-default-features`) would enable both and
-// fail deep in the sqlx/`mio` tree — turn that into a clear message here instead.
-#[cfg(all(feature = "sqlx", feature = "cloudflare"))]
-compile_error!(
-    "ledger: `sqlx` and `cloudflare` are mutually exclusive backends; \
-     enable at most one (cloudflare requires --no-default-features)."
-);
-
-// Always compiled (wasm-safe): the `Ledger` port, its record/error types, and
-// the schema DDL consts. This subset is what the `cloudflare` feature builds for
-// `wasm32-unknown-unknown`.
 mod error;
 mod repository;
 mod schema;
@@ -58,21 +35,11 @@ pub use repository::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRe
 pub use schema::{DROP_STATEMENTS, INDEXES, SCHEMA, STATEMENTS};
 
 // Native (sqlx) Postgres backend + the read-only HTTP surface.
-#[cfg(feature = "sqlx")]
 mod handlers;
-#[cfg(feature = "sqlx")]
 mod postgres;
-#[cfg(feature = "sqlx")]
 pub use postgres::PostgresLedger;
 
-// Cloudflare Workers (tokio-postgres) backend.
-#[cfg(feature = "cloudflare")]
-mod cloudflare;
-#[cfg(feature = "cloudflare")]
-pub use cloudflare::CloudflareLedger;
-
 /// JSON:API `type` and the URL collection segment for ledger records.
-#[cfg(feature = "sqlx")]
 pub(crate) const TYPE_NAME: &str = "ledger";
 
 /// Read-only routes for `/ledger` and `/ledger/{id}`.
@@ -85,7 +52,6 @@ pub(crate) const TYPE_NAME: &str = "ledger";
 ///   - `/ledger` — list; paginated (`?_limit=`, `?_offset=`) and filterable
 ///     (`?action=`, `?subject_type=`, `?subject_id=`)
 ///   - `/ledger/{id}` — show one record
-#[cfg(feature = "sqlx")]
 pub fn routes<S>() -> axum::Router<S>
 where
     kernel::Pool: axum::extract::FromRef<S>,

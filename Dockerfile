@@ -25,8 +25,8 @@ RUN apt-get update \
         clang \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=planner /app/recipe.json recipe.json
-# Cache the dependency build. Scoped to `--bin snaapi` so the wasm-only worker
-# crate (crates/worker) is never pulled into a host-target build.
+# Cache the dependency build. Scoped to `--bin snaapi` so only the binary's
+# dependency graph is cooked into this layer.
 RUN cargo chef cook --release --recipe-path recipe.json --bin snaapi
 COPY . .
 RUN cargo build --release --locked --bin snaapi \

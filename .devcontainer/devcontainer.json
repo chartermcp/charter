@@ -16,8 +16,7 @@
   },
   "forwardPorts": [
     3000,
-    5432,
-    8787
+    5432
   ],
   "portsAttributes": {
     "3000": {
@@ -25,9 +24,6 @@
     },
     "5432": {
       "label": "postgres"
-    },
-    "8787": {
-      "label": "wrangler dev"
     }
   },
   "postCreateCommand": "bash .devcontainer/post-create.sh",

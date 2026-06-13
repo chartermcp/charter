@@ -3,21 +3,13 @@ name = "shared"
 version = "0.1.0"
 edition = "2024"
 
-# Wasm-safe shared primitives used by both the native server and the Cloudflare
-# Worker. Every dependency here MUST compile for `wasm32-unknown-unknown` — no
-# sqlx, tokio-net, axum server, reqwest, moka, or otel.
+# Shared HTTP/domain primitives. Kept dependency-light on purpose — no sqlx,
+# axum server, reqwest, moka, or otel — so any crate can depend on it.
 [dependencies]
 base64 = "0.22"
 http = "1"
 rand = "0.10.1"
 sha2 = "0.11.0"
-
-# On Cloudflare Workers (wasm32-unknown-unknown) `rand` bottoms out in
-# `getrandom`, which has no default RNG for the bare wasm target. Enable its JS
-# backend (Crypto.getRandomValues via wasm-bindgen) for wasm builds only; native
-# builds use the OS RNG and never pull this in.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [lints]
 workspace = true

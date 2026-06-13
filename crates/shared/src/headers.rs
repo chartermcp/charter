@@ -1,4 +1,4 @@
-//! Pure request-header parsing shared by the native server and the Worker.
+//! Pure request-header parsing shared across the workspace.
 
 use http::HeaderMap;
 use http::header::AUTHORIZATION;
@@ -7,8 +7,7 @@ use http::header::AUTHORIZATION;
 ///
 /// Accepts a `Bearer ` or `bearer ` prefix, trims surrounding whitespace, and
 /// returns `None` for a missing, non-ASCII, or empty token. Operates on a bare
-/// [`HeaderMap`] so it works in any runtime — axum on the native server or the
-/// Workers `Request` on wasm.
+/// [`HeaderMap`] so it works with any HTTP runtime.
 pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let rest = value

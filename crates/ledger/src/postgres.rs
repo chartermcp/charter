@@ -1,8 +1,7 @@
 //! Native sqlx [`Ledger`] backend.
 //!
-//! Wraps a [`kernel::Pool`] and runs the shared ledger SQL via `sqlx`. The SQL
-//! mirrors the [`crate::CloudflareLedger`] backend statement-for-statement (same
-//! [`COLUMNS`]/[`FILTER_CLAUSE`]); only the driver differs.
+//! Wraps a [`kernel::Pool`] and runs the shared ledger SQL via `sqlx`, built
+//! from the shared [`COLUMNS`]/[`FILTER_CLAUSE`] consts.
 
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgPool};

@@ -2,10 +2,9 @@
 //!
 //! Moved verbatim from the `db` crate as part of the webhooks bounded-context
 //! extraction, then ported off a concrete `PgPool` onto [`db::Database`] (like
-//! the `resources`/`fields` repositories) so the same code runs on the native
-//! Postgres binary and the Cloudflare Worker. Errors still classify through
-//! `db`'s `Result`/`Error` (unique/FK/etc.) so behavior stays consistent with
-//! the rest of the app.
+//! the `resources`/`fields` repositories) so it depends only on the port. Errors
+//! still classify through `db`'s `Result`/`Error` (unique/FK/etc.) so behavior
+//! stays consistent with the rest of the app.
 
 use std::sync::Arc;
 

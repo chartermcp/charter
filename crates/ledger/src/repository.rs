@@ -1,13 +1,6 @@
-//! Ledger core: the wasm-safe record types, the shared SQL, and the
-//! backend-agnostic [`Ledger`] port.
-//!
-//! This module compiles for `wasm32-unknown-unknown` with no sqlx — it only
-//! uses `serde`/`serde_json`/`chrono`/`uuid` — so both the native
-//! [`crate::PostgresLedger`] (sqlx) and the [`crate::CloudflareLedger`]
-//! (`tokio-postgres` over
-//! `worker::Socket`, under the `cloudflare` feature) backends can satisfy the
-//! same contract. The two backends run identical SQL via the shared
-//! [`COLUMNS`]/[`FILTER_CLAUSE`] consts.
+//! Ledger core: the record types, the shared SQL, and the backend-agnostic
+//! [`Ledger`] port that the native [`crate::PostgresLedger`] (sqlx) backend
+//! satisfies via the shared [`COLUMNS`]/[`FILTER_CLAUSE`] consts.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -64,10 +57,8 @@ pub struct AppendRecord {
 /// A persisted ledger row, mirroring the `ledger` table columns 1:1.
 ///
 /// The `sqlx::FromRow` derive lets the native [`crate::PostgresLedger`] backend
-/// `query_as` directly into it; the `cloudflare` backend builds it from a
-/// `tokio_postgres::Row` via [`LedgerRecord::from_row`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+/// `query_as` directly into it.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct LedgerRecord {
     pub id: Uuid,
     pub action: String,
@@ -81,30 +72,8 @@ pub struct LedgerRecord {
     pub created_at: DateTime<Utc>,
 }
 
-#[cfg(feature = "cloudflare")]
-impl LedgerRecord {
-    /// Map a `tokio_postgres::Row` carrying the ten ledger columns into a
-    /// `LedgerRecord`. The Cloudflare backend always selects them by name (see
-    /// [`COLUMNS`]), so column-name lookups are stable. (The sqlx backend uses
-    /// the `FromRow` derive above instead.)
-    pub(crate) fn from_row(row: &tokio_postgres::Row) -> Self {
-        Self {
-            id: row.get("id"),
-            action: row.get("action"),
-            subject: row.get("subject"),
-            object: row.get("object"),
-            scope: row.get("scope"),
-            data: row.get("data"),
-            context: row.get("context"),
-            idempotency_key: row.get("idempotency_key"),
-            at: row.get("at"),
-            created_at: row.get("created_at"),
-        }
-    }
-}
-
-/// The ledger column list, in table order. Shared by both backends so their
-/// `RETURNING`/`SELECT` clauses (and [`LedgerRecord::from_row`]) stay in step.
+/// The ledger column list, in table order, keeping the `RETURNING`/`SELECT`
+/// clauses in step.
 pub(crate) const COLUMNS: &str = "id, action, subject, object, scope, data, context, \
      idempotency_key, at, created_at";
 
@@ -125,22 +94,6 @@ pub(crate) const FILTER_CLAUSE: &str = "WHERE ($1::text IS NULL OR action = $1)
        AND ($2::text IS NULL OR subject->>'type' = $2)
        AND ($3::text IS NULL OR subject->>'id' = $3)";
 
-/// Backend-appropriate marker for the [`Ledger`] supertrait bound.
-///
-/// The native (sqlx) build runs on a multi-threaded tokio runtime and hands an
-/// `Arc<dyn Ledger>` to axum, which requires `Send + Sync`. The Cloudflare
-/// (wasm) build is single-threaded and the tokio-postgres client rides a `!Send`
-/// `worker::Socket`, so the bound is dropped there.
-#[cfg(not(feature = "cloudflare"))]
-pub trait MaybeSendSync: Send + Sync {}
-#[cfg(not(feature = "cloudflare"))]
-impl<T: Send + Sync + ?Sized> MaybeSendSync for T {}
-
-#[cfg(feature = "cloudflare")]
-pub trait MaybeSendSync {}
-#[cfg(feature = "cloudflare")]
-impl<T: ?Sized> MaybeSendSync for T {}
-
 /// Append-only audit-record store, agnostic to the backing store.
 ///
 /// Writes go through [`Ledger::append`], which stores an immutable
@@ -148,9 +101,8 @@ impl<T: ?Sized> MaybeSendSync for T {}
 /// updated or deleted; the read side is a paginated, filterable [`Ledger::list`]
 /// plus a single-record [`Ledger::get`]. Construction (and the `enrich` context
 /// merged into every record) is an inherent concern of each concrete backend.
-#[cfg_attr(not(feature = "cloudflare"), async_trait::async_trait)]
-#[cfg_attr(feature = "cloudflare", async_trait::async_trait(?Send))]
-pub trait Ledger: MaybeSendSync {
+#[async_trait::async_trait]
+pub trait Ledger: Send + Sync {
     /// Append one immutable record and return the persisted row.
     ///
     /// When `record.idempotency_key` is set and already present, no new row is

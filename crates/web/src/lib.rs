@@ -39,8 +39,8 @@ mod state;
 pub use crate::services::install::InstallConfig;
 pub use error::ApiError;
 // Re-export the shared setup ready-flag so top-level callers (`serve.rs`, the
-// integration harness, the Cloudflare `worker`) can seed the gate without
-// depending on the `setup` crate directly.
+// integration harness) can seed the gate without depending on the `setup` crate
+// directly.
 pub use setup::SetupState;
 pub use state::AppState;
 

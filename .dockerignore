@@ -1,7 +1,5 @@
 # Keep the build context small and free of secrets / host artifacts.
 target
-crates/worker/build
-crates/worker/.wrangler
 .git
 .env
 .env.*

@@ -1,5 +1,4 @@
-//! Structured list-query value types shared by the native server and the
-//! Cloudflare Worker.
+//! Structured list-query value types shared across the workspace.
 //!
 //! Handlers parse the user-facing `?field__op=value&_sort=...&_limit=...`
 //! grammar against the field registry and build a [`DbListQuery`] out of

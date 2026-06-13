@@ -1,8 +1,7 @@
 //! Field persistence: the [`FieldRow`] shape and the [`Fields`] repository.
 //!
 //! Persistence goes through the backend-agnostic [`crate::Database`] port (not a
-//! concrete `PgPool`), so the same repository runs on the native Postgres binary
-//! and the Cloudflare Worker.
+//! concrete `PgPool`), keeping the repository decoupled from the storage backend.
 
 use std::sync::Arc;
 
