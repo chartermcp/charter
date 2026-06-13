@@ -7,8 +7,8 @@
 //! `db::ensure_schema(&pool, &[fields::STATEMENTS])`.
 //!
 //! Mount the HTTP API with [`routes`]; the caller supplies the auth/setup
-//! guards (this crate is unaware of them) and the [`db::Database`] handle + pool
-//! via router state.
+//! guards (this crate is unaware of them) and a [`FieldService`] via router
+//! state (built from the [`db::Database`] + [`ledger::Ledger`] ports).
 
 #![cfg_attr(
     test,
@@ -23,21 +23,19 @@
     )
 )]
 
-use std::sync::Arc;
-
 use axum::Router;
 use axum::extract::FromRef;
 use axum::routing::get;
-use db::Database;
-use kernel::Pool;
 
 mod error;
 mod handlers;
 mod inputs;
 mod schema;
+mod service;
 
 pub use error::Error;
 pub use schema::{DROP_STATEMENTS, INDEX, SCHEMA, STATEMENTS};
+pub use service::FieldService;
 
 /// JSON:API `type` and the URL collection segment for fields.
 pub(crate) const TYPE_NAME: &str = "fields";
@@ -47,18 +45,17 @@ pub(crate) const RESOURCE_TYPE: &str = "resources";
 
 /// CRUD routes for `/fields` and `/fields/{id}`.
 ///
-/// Generic over any router state that yields both the [`shared::Database`] port
-/// (used by every handler) and a [`kernel::Pool`] (used by the mutating handlers
-/// for the ledger audit). Intended to be merged under `/v1/metadata` by a parent
-/// router that owns the admin/setup guards.
+/// Generic over any router state that yields a [`FieldService`] — the use-case
+/// layer every handler calls (it composes the [`db::Database`] and
+/// [`ledger::Ledger`] ports internally). Intended to be merged under
+/// `/v1/metadata` by a parent router that owns the admin/setup guards.
 ///
 /// Routes:
 ///   - `/fields`        — GET (list, supports `?resource_id=`), POST (create)
 ///   - `/fields/{id}`   — GET, PATCH, DELETE
 pub fn routes<S>() -> Router<S>
 where
-    Pool: FromRef<S>,
-    Arc<dyn Database>: FromRef<S>,
+    FieldService: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
     Router::new()

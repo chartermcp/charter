@@ -83,12 +83,21 @@ impl FromRef<AppState> for AuthState {
     }
 }
 
-// Lets the registry handlers and the merged `fields` crate extract
+// Lets the registry handlers and the merged `webhooks` crate extract
 // `State<Arc<dyn Database>>` — the backend-agnostic port their repositories
 // are built on.
 impl FromRef<AppState> for Arc<dyn Database> {
     fn from_ref(state: &AppState) -> Self {
         Arc::clone(&state.db)
+    }
+}
+
+// Lets the merged `fields` crate extract `State<FieldService>`. The service is
+// cheap to build (two `Arc` ports), so it is constructed on demand rather than
+// stored on `AppState`.
+impl FromRef<AppState> for fields::FieldService {
+    fn from_ref(state: &AppState) -> Self {
+        Self::new(Arc::clone(&state.db), Arc::clone(&state.ledger))
     }
 }
 

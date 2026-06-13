@@ -3,7 +3,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, Executor, PgPool, Row};
 use uuid::Uuid;
 
-use shared::query::DbListQuery;
+use crate::DbListQuery;
 
 use crate::{
     Database, DatabaseError, DatabaseResult as Result, Record, Transaction, safe_table_name,

@@ -26,17 +26,18 @@ pub mod cookies;
 pub mod error;
 pub mod extract;
 mod handlers;
+mod headers;
 pub mod middleware;
 pub mod oauth_client;
 pub mod password;
 pub mod state;
+pub mod tokens;
 
 pub use config::AuthConfig;
 pub use error::{AuthError, AuthResult};
 pub use extract::JsonBody;
 pub use middleware::Principal;
 pub use oauth_client::{OAuthProviders, Provider, ProviderConfig};
-pub use shared::tokens;
 pub use state::AuthState;
 
 use axum::Router;

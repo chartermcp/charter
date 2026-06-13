@@ -1,9 +1,9 @@
-//! Structured list-query value types shared across the workspace.
+//! Structured list-query value types.
 //!
 //! Handlers parse the user-facing `?field__op=value&_sort=...&_limit=...`
 //! grammar against the field registry and build a [`DbListQuery`] out of
 //! already-validated names, operators, and typed values. These are pure data
-//! types with no database or runtime dependency; the `db` crate turns them into
+//! types with no runtime dependency; [`crate::query`] turns them into
 //! parameterized SQL.
 
 /// How a field's JSONB value should be cast in SQL.
@@ -96,12 +96,12 @@ impl Default for DbListQuery {
     }
 }
 
-/// Whitelist check for any field name that the `db` crate will inline into a
+/// Whitelist check for any field name that this crate will inline into a
 /// SQL fragment like `data->>'name'`. Must start with a letter or underscore
 /// and contain only alphanumerics and underscores. Anything else is rejected —
 /// the parser layer is supposed to have already validated this against the
 /// field registry, so a failure downstream means a bug, not user input.
-pub fn is_safe_field_name(name: &str) -> bool {
+pub(crate) fn is_safe_field_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;

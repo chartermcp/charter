@@ -1,14 +1,14 @@
-//! Pure request-header parsing shared across the workspace.
+//! Pure request-header parsing.
 
-use http::HeaderMap;
-use http::header::AUTHORIZATION;
+use axum::http::HeaderMap;
+use axum::http::header::AUTHORIZATION;
 
 /// Extract a bearer token from the `Authorization` header.
 ///
 /// Accepts a `Bearer ` or `bearer ` prefix, trims surrounding whitespace, and
 /// returns `None` for a missing, non-ASCII, or empty token. Operates on a bare
 /// [`HeaderMap`] so it works with any HTTP runtime.
-pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let rest = value
         .strip_prefix("Bearer ")

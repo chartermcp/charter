@@ -5,8 +5,9 @@
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use shared::query::DbListQuery;
 use uuid::Uuid;
+
+use crate::DbListQuery;
 
 use crate::{DatabaseError, DatabaseResult, Record};
 

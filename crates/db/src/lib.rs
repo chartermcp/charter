@@ -18,17 +18,17 @@
 
 mod database;
 mod error;
+mod list_query;
 mod name;
 mod record;
 
 pub use database::{Database, DatabaseExt, Transaction, TransactionExt};
 pub use error::{DatabaseError, DatabaseResult};
-pub use name::safe_table_name;
-pub use record::Record;
-// The query AST lives in `shared`.
-pub use shared::query::{
+pub use list_query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
 };
+pub use name::safe_table_name;
+pub use record::Record;
 
 // Native Postgres backend.
 mod postgres;

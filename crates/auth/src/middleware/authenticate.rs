@@ -52,7 +52,7 @@ impl FromRequestParts<AuthState> for Principal {
 
     async fn from_request_parts(parts: &mut Parts, state: &AuthState) -> Result<Self, AuthError> {
         // ---- 1. Bearer (API key) ------------------------------------------
-        if let Some(token) = shared::headers::bearer_token(&parts.headers) {
+        if let Some(token) = crate::headers::bearer_token(&parts.headers) {
             return resolve_bearer(state, &token).await;
         }
 

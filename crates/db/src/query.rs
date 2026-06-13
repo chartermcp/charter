@@ -2,15 +2,15 @@
 //!
 //! Handlers parse the user-facing `?field__op=value&_sort=...&_limit=...`
 //! grammar against the field registry and build a [`DbListQuery`] (the value
-//! types live in the `shared` crate and are re-exported here) out
-//! of already-validated names, operators, and typed values. This module only
-//! ever sees identifiers it whitelist-checks and binds every value as a sqlx
-//! parameter — there's no path from raw user input into a SQL fragment.
+//! types live in [`crate::list_query`] and are re-exported at the crate root)
+//! out of already-validated names, operators, and typed values. This module
+//! only ever sees identifiers it whitelist-checks and binds every value as a
+//! sqlx parameter — there's no path from raw user input into a SQL fragment.
 
 use sqlx::{Postgres, QueryBuilder};
 
-use shared::query::is_safe_field_name;
-use shared::query::{
+use crate::list_query::is_safe_field_name;
+use crate::list_query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
 };
 
