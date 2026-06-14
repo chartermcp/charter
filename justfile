@@ -1,7 +1,7 @@
 # snaapi task runner — https://github.com/casey/just
 # Run `just` (no args) to list recipes. Recipes are the same locally and in CI.
 
-image := "snaapi"
+image := env_var_or_default("SNAAPI_IMAGE", "snaapi")
 
 # Show available recipes.
 default:
