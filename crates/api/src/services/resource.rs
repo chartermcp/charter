@@ -19,7 +19,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use auth::Principal;
 use csv_import::{ParsedCsv, PreviewReport, RowErrors, ValidatedRow, preview, validate_rows};
 use db::{
     AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Database, Entity,
@@ -35,6 +34,7 @@ use validation::{ParamError, ValidationErrors, Validator};
 use crate::context::{Action, ResourceContext};
 use crate::http::list_query::ListOptions;
 use crate::jobs::ImportBatchJob;
+use crate::middleware::authenticate::Principal;
 use crate::services::webhook::WebhookService;
 
 const STRING_MAX: usize = 255;

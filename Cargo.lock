@@ -92,19 +92,24 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 name = "api"
 version = "1.0.0"
 dependencies = [
+ "argon2",
  "async-trait",
- "auth",
  "axum",
+ "axum-extra",
+ "base64",
  "chrono",
  "config",
+ "credentials",
  "csv_import",
  "db",
  "hmac 0.12.1",
  "indexmap 2.14.0",
  "jsonwebtoken",
  "ledger",
+ "moka",
  "openapi",
  "queue",
+ "rand 0.10.1",
  "reqwest",
  "serde",
  "serde_json",
@@ -112,7 +117,9 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "thiserror",
+ "time",
  "tracing",
+ "urlencoding",
  "uuid",
  "validation",
 ]
@@ -275,33 +282,6 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
-
-[[package]]
-name = "auth"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "axum",
- "axum-extra",
- "base64",
- "chrono",
- "credentials",
- "db",
- "moka",
- "rand 0.10.1",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "subtle",
- "thiserror",
- "time",
- "tower-http",
- "tracing",
- "urlencoding",
- "uuid",
- "validation",
-]
 
 [[package]]
 name = "autocfg"
@@ -3182,7 +3162,6 @@ name = "snaapi"
 version = "0.20.0"
 dependencies = [
  "api",
- "auth",
  "axum",
  "chrono",
  "clap",
@@ -3206,7 +3185,6 @@ version = "0.1.0"
 dependencies = [
  "api",
  "async-trait",
- "auth",
  "axum",
  "base64",
  "config",
@@ -3286,6 +3264,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3296,6 +3275,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3788,7 +3768,6 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
  "url",
 ]
 

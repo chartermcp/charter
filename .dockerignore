@@ -9,3 +9,8 @@ lcov.info
 .devcontainer
 .claude
 examples
+clippy.toml
+compose.yaml
+depot.json
+justfile
+.zed

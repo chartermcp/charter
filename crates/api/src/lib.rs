@@ -37,6 +37,10 @@ mod middleware;
 mod services;
 mod state;
 
+pub use crate::services::auth::config::AuthConfig;
+pub use crate::services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
+pub use crate::services::auth::state::AuthState;
+pub use crate::services::auth::tokens;
 pub use crate::services::install::InstallConfig;
 pub use error::ApiError;
 // Re-export the shared setup ready-flag so top-level callers (`serve.rs`, the
@@ -91,7 +95,7 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     // the gate so probes and docs work pre-setup.
     let data_plane = Router::new()
         .merge(v1)
-        .nest("/api/auth", auth::router(state.auth.clone()))
+        .nest("/api/auth", handlers::auth::router().with_state(state.clone()))
         .layer(from_fn_with_state(
             state.clone(),
             setup::require_setup::<AppState>,

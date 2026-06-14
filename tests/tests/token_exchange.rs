@@ -162,3 +162,46 @@ async fn token_exchange_throttles_after_repeated_failures() {
         .expect("request completes");
     assert_eq!(other_ip.status(), 401, "different IP starts a fresh bucket");
 }
+
+#[tokio::test]
+async fn token_exchange_records_and_clears_throttle_rows() {
+    let app = TestApp::spawn().await;
+    let password = "correct-horse-battery-staple";
+    let email = signup(&app, password).await;
+    let ip = "203.0.113.55";
+    let anon = reqwest::Client::new();
+
+    // Three failures (under the 5-per-window limit) accrue a counter.
+    for _ in 0..3 {
+        let response = anon
+            .post(app.url("/api/auth/token"))
+            .header("x-forwarded-for", ip)
+            .json(&json!({ "email": email, "password": "wrong" }))
+            .send()
+            .await
+            .expect("request completes");
+        assert_eq!(response.status(), 401);
+    }
+    let count: i32 = sqlx::query_scalar("SELECT count FROM token_throttles WHERE ip = $1")
+        .bind(ip)
+        .fetch_one(&app.pool)
+        .await
+        .expect("throttle row recorded");
+    assert_eq!(count, 3, "each failure increments the throttle counter");
+
+    // A successful exchange clears the counter for that (scope, ip).
+    let ok = anon
+        .post(app.url("/api/auth/token"))
+        .header("x-forwarded-for", ip)
+        .json(&json!({ "email": email, "password": password }))
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(ok.status(), 200);
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM token_throttles WHERE ip = $1")
+        .bind(ip)
+        .fetch_one(&app.pool)
+        .await
+        .expect("count throttle rows");
+    assert_eq!(remaining, 0, "successful exchange clears the throttle row");
+}

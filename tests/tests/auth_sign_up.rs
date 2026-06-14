@@ -352,3 +352,61 @@ async fn wrong_method_returns_jsonapi_405() {
         Some("METHOD_NOT_ALLOWED")
     );
 }
+
+/// A successful signup writes a complete footprint: the user, a credential
+/// (`provider_id='credential'`) password row, one session whose token matches
+/// `meta.token`, and one initial api-key owned by the user. Locks the side
+/// effects the handler must preserve.
+#[tokio::test]
+async fn sign_up_email_creates_credential_session_and_initial_key() {
+    let app = TestApp::spawn().await;
+    let email = format!("footprint-{}@example.test", Uuid::new_v4());
+
+    let response = app
+        .client
+        .post(app.url("/api/auth/sign-up/email"))
+        .json(&json!({
+            "name": "Alice Example",
+            "email": email,
+            "password": "correct-horse-battery-staple",
+        }))
+        .send()
+        .await
+        .expect("signup completes");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("json body");
+    let user_id = Uuid::parse_str(body["data"]["id"].as_str().expect("data.id")).unwrap();
+    let meta_token = body["meta"]["token"].as_str().expect("meta.token").to_owned();
+
+    // Credential account row with a non-empty password hash.
+    let hash: String = sqlx::query_scalar(
+        "SELECT password FROM accounts WHERE user_id = $1 AND provider_id = 'credential'",
+    )
+    .bind(user_id)
+    .fetch_one(&app.pool)
+    .await
+    .expect("credential account row exists");
+    assert!(!hash.is_empty(), "credential password hash is stored");
+
+    // Exactly one session, and its token is the one returned to the client.
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&app.pool)
+        .await
+        .expect("count sessions");
+    assert_eq!(sessions, 1, "exactly one session on signup");
+    let db_token: String = sqlx::query_scalar("SELECT token FROM sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&app.pool)
+        .await
+        .expect("session row");
+    assert_eq!(db_token, meta_token, "session token matches meta.token");
+
+    // One initial api-key owned by the new user.
+    let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE reference_id = $1")
+        .bind(user_id)
+        .fetch_one(&app.pool)
+        .await
+        .expect("count api keys");
+    assert_eq!(keys, 1, "signup mints one initial api-key");
+}

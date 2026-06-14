@@ -1,6 +1,6 @@
-//! Shared state passed to every auth handler. Cheap to clone (everything
-//! inside is either a `Pool` clone (`Arc`-backed), a key that owns a small
-//! buffer, or an `Arc` around the moka cache).
+//! Shared auth state passed to the auth service + handlers. Cheap to clone
+//! (everything inside is either a `Pool` clone (`Arc`-backed), a key that owns
+//! a small buffer, or an `Arc` around the moka cache).
 
 use std::time::Duration;
 
@@ -9,8 +9,8 @@ use axum_extra::extract::cookie::Key;
 use db::Pool;
 use db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users, Verifications};
 
-use crate::cache::AuthCache;
-use crate::config::AuthConfig;
+use crate::services::auth::cache::AuthCache;
+use crate::services::auth::config::AuthConfig;
 
 #[derive(Clone)]
 pub struct AuthState {
@@ -32,20 +32,6 @@ impl AuthState {
             .timeout(Duration::from_secs(10))
             .build()
             .expect("reqwest client always builds with default rustls features");
-        Self {
-            pool,
-            config,
-            cookie_key,
-            cache: AuthCache::new(),
-            http,
-        }
-    }
-
-    /// Test-only constructor that lets the harness inject a pre-built
-    /// `reqwest::Client` (for stubbed wiremock providers, custom timeouts,
-    /// or future SSRF guards).
-    pub fn with_http_client(pool: Pool, config: AuthConfig, http: reqwest::Client) -> Self {
-        let cookie_key = Key::from(&config.cookie_signing_key);
         Self {
             pool,
             config,

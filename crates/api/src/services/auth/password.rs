@@ -6,7 +6,7 @@ use argon2::password_hash::SaltString;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 
-use crate::error::{AuthError, AuthResult};
+use crate::error::ApiError;
 
 const MEMORY_KIB: u32 = 19_456;
 const TIME_COST: u32 = 2;
@@ -22,17 +22,17 @@ fn hasher() -> Argon2<'static> {
 }
 
 /// Hash a plaintext password. Returns the standard `$argon2id$...` PHC string.
-pub fn hash(password: &str) -> AuthResult<String> {
+pub(crate) fn hash(password: &str) -> Result<String, ApiError> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = hasher()
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|_| AuthError::Password)?;
+        .map_err(|_| ApiError::Password)?;
     Ok(hash.to_string())
 }
 
 /// Constant-time verify against a PHC string previously produced by `hash`.
-pub fn verify(password: &str, phc: &str) -> AuthResult<bool> {
-    let parsed = PasswordHash::new(phc).map_err(|_| AuthError::Password)?;
+pub(crate) fn verify(password: &str, phc: &str) -> Result<bool, ApiError> {
+    let parsed = PasswordHash::new(phc).map_err(|_| ApiError::Password)?;
     Ok(hasher()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok())

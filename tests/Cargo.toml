@@ -9,7 +9,6 @@ path = "src/lib.rs"
 
 [dependencies]
 api = { path = "../crates/api" }
-auth = { path = "../crates/auth" }
 config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }
 db = { path = "../crates/db" }
@@ -17,9 +16,7 @@ ledger = { path = "../crates/ledger" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
 
-async-trait = "0.1"
 axum = "0.8.9"
-serde = { version = "1", features = ["derive"] }
 tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",
@@ -33,7 +30,6 @@ reqwest = { version = "0.12", default-features = false, features = [
     "rustls-tls",
 ] }
 serde_json = "1"
-serde_yaml_ng = "0.10"
 sqlx = { version = "0.9.0", default-features = false, features = [
     "postgres",
     "runtime-tokio",
@@ -43,6 +39,11 @@ testcontainers-modules = { version = "0.15", features = ["postgres"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 wiremock = "0.6"
+
+[dev-dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
 jsonwebtoken = { version = "9", default-features = false }
 ring = "0.17"
 base64 = "0.22"

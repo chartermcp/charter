@@ -1,8 +1,7 @@
 use std::process::Command;
 use std::{io, sync::Arc};
 
-use api::SetupState;
-use auth::{AuthConfig, AuthState};
+use api::{AuthConfig, AuthState, SetupState};
 use axum::Router;
 use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
@@ -209,7 +208,7 @@ fn build_install_config(
         (None, true) => {}
         // Nothing configured: mint and print a one-time bootstrap token.
         (None, false) => {
-            let token = auth::tokens::random_api_key(auth::tokens::DEFAULT_API_KEY_PREFIX);
+            let token = api::tokens::random_api_key(api::tokens::DEFAULT_API_KEY_PREFIX);
             println!(
                 "no console or setup token configured; generated a one-time setup \
                  token (regenerated each start):\n  {token}\n  install with: \

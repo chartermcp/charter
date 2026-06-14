@@ -12,7 +12,6 @@
 
 use std::collections::HashMap;
 
-use auth::Principal;
 use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
@@ -21,6 +20,7 @@ use db::Resources;
 use validation::ErrorDocument;
 
 use crate::context::{Action, ResourceContext};
+use crate::middleware::authenticate::Principal;
 use crate::services::resource::{pick_permission, project_fields};
 use crate::state::AppState;
 
@@ -87,7 +87,7 @@ pub(crate) async fn resource_context(
     // itself is logged here — without this, an unknown bearer disappears
     // into `.ok()` and the caller only sees a generic 401.
     let (mut parts, body) = req.into_parts();
-    let principal = match Principal::from_request_parts(&mut parts, &state.auth).await {
+    let principal = match Principal::from_request_parts(&mut parts, &state).await {
         Ok(p) => Some(p),
         Err(err) => {
             tracing::warn!(

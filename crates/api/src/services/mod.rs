@@ -4,6 +4,7 @@
 //! and business logic here.
 
 pub(crate) mod audit;
+pub(crate) mod auth;
 pub(crate) mod field;
 pub(crate) mod install;
 pub(crate) mod permission;

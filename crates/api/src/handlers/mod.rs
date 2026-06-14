@@ -5,6 +5,7 @@
 //!   - [`install`]   — `POST /v1/metadata/setup` (Track C)
 //!   - [`health`] / [`openapi`] — operational endpoints (Track A)
 
+pub(crate) mod auth;
 pub(crate) mod health;
 pub(crate) mod install;
 pub(crate) mod openapi;

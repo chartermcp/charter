@@ -4,19 +4,28 @@ version = "1.0.0"
 edition = "2024"
 
 [dependencies]
+argon2 = "0.5"
 async-trait = "0.1"
 axum = { version = "0.8.9", features = ["json", "matched-path", "query", "macros"] }
-auth = { path = "../auth" }
+axum-extra = { version = "0.12.6", default-features = false, features = [
+    "cookie",
+    "cookie-signed",
+    "typed-header",
+] }
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 config = { path = "../config" }
+credentials = { path = "../credentials" }
 csv_import = { path = "../csv_import" }
 db = { path = "../db" }
 hmac = "0.12"
 indexmap = { version = "2", features = ["serde"] }
 jsonwebtoken = { version = "9", default-features = false }
 ledger = { path = "../ledger" }
+moka = { version = "0.12", features = ["future"] }
 openapi = { path = "../openapi" }
 queue = { path = "../queue" }
+rand = "0.10.1"
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
@@ -27,12 +36,11 @@ setup = { path = "../setup" }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
+time = "0.3"
 tracing = "0.1"
+urlencoding = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 validation = { path = "../validation" }
-
-[dev-dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 
 [lints]
 workspace = true

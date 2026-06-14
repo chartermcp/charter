@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use auth::{AuthConfig, AuthState, OAuthProviders};
+use api::{AuthConfig, AuthState, OAuthProviders};
 use db::Pool;
 use db::auth::{UpdateUser, Users};
 use serde_json::{Value, json};

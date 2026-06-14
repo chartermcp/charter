@@ -36,7 +36,7 @@
     clippy::str_to_string
 )]
 
-use auth::{AuthConfig, OAuthProviders, ProviderConfig};
+use api::{AuthConfig, OAuthProviders, ProviderConfig};
 use serde_json::{Value, json};
 use snaapi_integration_tests::TestApp;
 use uuid::Uuid;

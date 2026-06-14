@@ -3,7 +3,6 @@
 //! the in-process gate). Ported from the former `metadata` crate's
 //! `install.rs`; `InstallConfig` now lives here.
 
-use auth::{AuthState, password, tokens};
 use axum::http::{HeaderMap, header};
 use db::Pool;
 use db::auth::{CreateAccount, CreateApiKey, CreateUser, UserRow};
@@ -16,6 +15,8 @@ use uuid::Uuid;
 use validation::rules::email as email_rule;
 
 use crate::error::ApiError;
+use crate::services::auth::state::AuthState;
+use crate::services::auth::{password, tokens};
 
 /// Expected issuer of the install JWT.
 pub(crate) const EXPECTED_ISSUER: &str = "snaapi-console";

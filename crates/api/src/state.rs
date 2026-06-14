@@ -6,12 +6,14 @@
 
 use std::sync::Arc;
 
-use auth::AuthState;
 use axum::extract::FromRef;
+use axum_extra::extract::cookie::Key;
 use db::{Database, Ledger, Pool};
 use queue::Queue;
 use setup::SetupState;
 
+use crate::services::auth::AuthService;
+use crate::services::auth::state::AuthState;
 use crate::services::field::FieldService;
 use crate::services::install::{InstallConfig, InstallService};
 use crate::services::permission::PermissionService;
@@ -32,6 +34,8 @@ pub struct AppState {
     pub queue: Arc<dyn Queue>,
     /// Authentication state (principal resolution, repositories).
     pub auth: AuthState,
+    /// Auth business-logic service (handler → service → repositories).
+    pub(crate) authn: AuthService,
     /// Shared install-state flag gating the data plane, auth surface, and the
     /// registry routes — one install opens every gate at once.
     pub setup: SetupState,
@@ -70,12 +74,14 @@ impl AppState {
         let fields = FieldService::new(Arc::clone(&db), Arc::clone(&ledger));
         let installer =
             InstallService::new(auth.clone(), pool.clone(), setup.clone(), install.clone());
+        let authn = AuthService::new(auth.clone());
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
+            authn,
             setup,
             install,
             records,
@@ -88,11 +94,11 @@ impl AppState {
     }
 }
 
-// Required so middleware holding `State<AppState>` can use the `Principal`
-// extractor, which is parameterized on `AuthState`.
-impl FromRef<AppState> for AuthState {
+// Lets `SignedCookieJar` resolve its signing `Key` under `AppState` (used by
+// the `Principal` extractor and every auth handler that takes a jar).
+impl FromRef<AppState> for Key {
     fn from_ref(state: &AppState) -> Self {
-        state.auth.clone()
+        state.auth.cookie_key.clone()
     }
 }
 

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::oauth_client::{OAuthProviders, Provider};
+use crate::services::auth::oauth::provider::{OAuthProviders, Provider};
 
 #[derive(Debug, Clone)]
 pub struct AuthConfig {

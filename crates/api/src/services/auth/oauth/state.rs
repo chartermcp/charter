@@ -6,13 +6,13 @@
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use serde::{Deserialize, Serialize};
 
-pub(super) const OAUTH_STATE_COOKIE: &str = "snaapi_oauth_state";
+pub(crate) const OAUTH_STATE_COOKIE: &str = "snaapi_oauth_state";
 /// Hard upper bound on how long an authorize → callback dance may take.
 /// Matches Better Auth's default.
-pub(super) const STATE_TTL_SECONDS: i64 = 10 * 60;
+pub(crate) const STATE_TTL_SECONDS: i64 = 10 * 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct OAuthStateCookie {
+pub(crate) struct OAuthStateCookie {
     pub provider: String,
     /// Random opaque CSRF token. The provider echoes this back as the
     /// `state` query parameter and we compare for equality.
@@ -26,7 +26,7 @@ pub(super) struct OAuthStateCookie {
     pub redirect_to: String,
 }
 
-pub(super) fn set_state(
+pub(crate) fn set_state(
     jar: SignedCookieJar,
     state: &OAuthStateCookie,
     secure: bool,
@@ -45,12 +45,12 @@ pub(super) fn set_state(
     jar.add(cookie)
 }
 
-pub(super) fn read_state(jar: &SignedCookieJar) -> Option<OAuthStateCookie> {
+pub(crate) fn read_state(jar: &SignedCookieJar) -> Option<OAuthStateCookie> {
     let raw = jar.get(OAUTH_STATE_COOKIE)?;
     serde_json::from_str(raw.value()).ok()
 }
 
-pub(super) fn clear_state(jar: SignedCookieJar, secure: bool) -> SignedCookieJar {
+pub(crate) fn clear_state(jar: SignedCookieJar, secure: bool) -> SignedCookieJar {
     let cookie = Cookie::build((OAUTH_STATE_COOKIE, ""))
         .http_only(true)
         .secure(secure)

@@ -13,13 +13,13 @@
 //!
 //! Ported from `metadata/src/middleware.rs`.
 
-use auth::Principal;
 use axum::extract::{FromRequestParts, Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use ledger::{Actor, Entity};
 
 use crate::error::ApiError;
+use crate::middleware::authenticate::Principal;
 use crate::state::AppState;
 
 pub(crate) async fn require_admin(
@@ -29,7 +29,7 @@ pub(crate) async fn require_admin(
 ) -> Response {
     let (mut parts, body) = req.into_parts();
 
-    let Ok(principal) = Principal::from_request_parts(&mut parts, &state.auth).await else {
+    let Ok(principal) = Principal::from_request_parts(&mut parts, &state).await else {
         return ApiError::Unauthorized.into_response();
     };
 

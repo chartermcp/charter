@@ -1,8 +1,6 @@
 [workspace]
 members = [
-    ".",
-    "crates/auth",
-    "crates/config",
+    ".",    "crates/config",
     "crates/credentials",
     "crates/csv_import",
     "crates/db",
@@ -19,9 +17,7 @@ members = [
     "tests",
 ]
 default-members = [
-    ".",
-    "crates/auth",
-    "crates/config",
+    ".",    "crates/config",
     "crates/credentials",
     "crates/csv_import",
     "crates/db",
@@ -112,7 +108,6 @@ redundant_pub_crate = "allow"
 
 [dependencies]
 api = { path = "crates/api" }
-auth = { path = "crates/auth" }
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive", "env"] }

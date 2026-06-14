@@ -275,3 +275,43 @@ async fn whoami_accepts_cookie_session() {
         Some(email.as_str())
     );
 }
+
+/// Create then revoke an api-key, asserting the DB row directly: ownership +
+/// label on create, and a hard delete (row gone) on revoke.
+#[tokio::test]
+async fn api_key_create_and_revoke_db_state() {
+    let app = TestApp::spawn().await;
+    let (email, _key, key_id) = signup_and_mint_key(&app).await;
+    let key_uuid = Uuid::parse_str(&key_id).unwrap();
+    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&app.pool)
+        .await
+        .expect("user row");
+
+    // Created row: owned by the caller, named, and not disabled.
+    let row: (Uuid, Option<String>, Option<bool>) =
+        sqlx::query_as("SELECT reference_id, name, enabled FROM api_keys WHERE id = $1")
+            .bind(key_uuid)
+            .fetch_one(&app.pool)
+            .await
+            .expect("api-key row exists");
+    assert_eq!(row.0, user_id, "key is owned by the caller");
+    assert_eq!(row.1.as_deref(), Some("smoke-test"), "key name persisted");
+    assert_ne!(row.2, Some(false), "freshly minted key is not disabled");
+
+    // Revoke is a hard delete.
+    let revoke = app
+        .client
+        .delete(app.url(&format!("/api/auth/api-key/{key_id}")))
+        .send()
+        .await
+        .expect("revoke completes");
+    assert_eq!(revoke.status(), 200);
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE id = $1")
+        .bind(key_uuid)
+        .fetch_one(&app.pool)
+        .await
+        .expect("count api keys");
+    assert_eq!(remaining, 0, "revoke hard-deletes the api-key row");
+}

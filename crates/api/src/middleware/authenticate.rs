@@ -10,6 +10,8 @@
 use std::time::Duration;
 
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
+use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
@@ -17,15 +19,22 @@ use db::auth::{SessionRow, UserRow};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::cache::CachedAuth;
-use crate::cookies;
-use crate::error::AuthError;
-use crate::state::AuthState;
-use crate::tokens;
+use crate::error::ApiError;
+use crate::services::auth::cache::CachedAuth;
+use crate::services::auth::cookies;
+use crate::services::auth::state::AuthState;
+use crate::services::auth::tokens;
+use crate::state::AppState;
 
 /// Whoever made the request, resolved from bearer-or-cookie.
+///
+/// The non-`user` fields (`session`, `key_id`, `permissions`) carry the full
+/// resolved auth context; only `user()` is consumed by the current handlers,
+/// but the rest is retained as the canonical principal model for the
+/// (forthcoming) per-request authorization layer.
 #[derive(Debug, Clone)]
-pub enum Principal {
+#[allow(dead_code)]
+pub(crate) enum Principal {
     Session {
         user: UserRow,
         session: SessionRow,
@@ -40,37 +49,54 @@ pub enum Principal {
 }
 
 impl Principal {
-    pub const fn user(&self) -> &UserRow {
+    pub(crate) const fn user(&self) -> &UserRow {
         match self {
             Self::Session { user, .. } | Self::ApiKey { user, .. } => user,
         }
     }
 }
 
-impl FromRequestParts<AuthState> for Principal {
-    type Rejection = AuthError;
+impl FromRequestParts<AppState> for Principal {
+    type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AuthState) -> Result<Self, AuthError> {
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // ---- 1. Bearer (API key) ------------------------------------------
-        if let Some(token) = crate::headers::bearer_token(&parts.headers) {
-            return resolve_bearer(state, &token).await;
+        if let Some(token) = bearer_token(&parts.headers) {
+            return resolve_bearer(&state.auth, &token).await;
         }
 
         // ---- 2. Signed cookie session -------------------------------------
+        // `SignedCookieJar` pulls its `Key` via `FromRef<AppState>`.
         let jar =
             SignedCookieJar::<axum_extra::extract::cookie::Key>::from_request_parts(parts, state)
                 .await
-                .map_err(|_| AuthError::Unauthenticated)?;
+                .map_err(|_| ApiError::Unauthenticated)?;
 
         if let Some(token) = cookies::read_session(&jar) {
-            return resolve_cookie(state, &token).await;
+            return resolve_cookie(&state.auth, &token).await;
         }
 
-        Err(AuthError::Unauthenticated)
+        Err(ApiError::Unauthenticated)
     }
 }
 
-async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
+/// Extract a bearer token from the `Authorization` header.
+///
+/// Accepts a `Bearer ` or `bearer ` prefix, trims surrounding whitespace, and
+/// returns `None` for a missing, non-ASCII, or empty token.
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
+    let rest = value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))?;
+    let trimmed = rest.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+pub(crate) async fn resolve_bearer(
+    state: &AuthState,
+    plaintext: &str,
+) -> Result<Principal, ApiError> {
     let hashed = tokens::hash_api_key(plaintext);
     let hash_prefix: String = hashed.chars().take(8).collect();
 
@@ -102,7 +128,7 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
             "bearer token did not match any api_keys row \
              (note: session tokens are not api keys — they go via the signed cookie)",
         );
-        return Err(AuthError::InvalidCredentials);
+        return Err(ApiError::InvalidCredentials);
     };
 
     if let Some(expires_at) = row.expires_at
@@ -115,7 +141,7 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
             auth.expires_at = %expires_at,
             "bearer api key is past its expires_at",
         );
-        return Err(AuthError::SessionExpired);
+        return Err(ApiError::SessionExpired);
     }
 
     let Some(user) = state.users().get(row.reference_id).await? else {
@@ -126,7 +152,7 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
             auth.user_id = %row.reference_id,
             "api key references a user that no longer exists",
         );
-        return Err(AuthError::InvalidCredentials);
+        return Err(ApiError::InvalidCredentials);
     };
 
     let permissions = row
@@ -176,14 +202,14 @@ async fn resolve_bearer(state: &AuthState, plaintext: &str) -> Result<Principal,
     })
 }
 
-async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, AuthError> {
+pub(crate) async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, ApiError> {
     let Some(session) = state.sessions().find_by_token(token).await? else {
         tracing::warn!(
             auth.kind = "session",
             auth.outcome = "not_found",
             "signed-cookie session token did not match any session row",
         );
-        return Err(AuthError::SessionExpired);
+        return Err(ApiError::SessionExpired);
     };
 
     if session.expires_at <= Utc::now() {
@@ -197,7 +223,7 @@ async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, Aut
         );
         // Best-effort cleanup.
         drop(state.sessions().delete(session.id).await);
-        return Err(AuthError::SessionExpired);
+        return Err(ApiError::SessionExpired);
     }
 
     let Some(user) = state.users().get(session.user_id).await? else {
@@ -208,7 +234,7 @@ async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, Aut
             auth.user_id = %session.user_id,
             "session references a user that no longer exists",
         );
-        return Err(AuthError::Unauthenticated);
+        return Err(ApiError::Unauthenticated);
     };
 
     tracing::debug!(

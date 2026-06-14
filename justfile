@@ -19,17 +19,17 @@ build:
 
 # Run the HTTP server locally (loads .env). Pass --start to bring up the compose.yaml db.
 serve *args:
-    cargo run --locked -- --env-file=.env serve {{args}}
+    cargo run --locked -- --env-file=.env serve {{ args }}
 
 # --- container --------------------------------------------------------------
 
 # Build the production image (multi-stage cargo-chef → distroless). tag defaults to latest.
 docker-build tag=("latest"):
-    docker build -t {{image}}:{{tag}} .
+    docker build --platform=linux/amd64 -t {{ image }}:{{ tag }} .
 
 # Run the image locally via .env (on macOS, DATABASE_URL must use host.docker.internal, not localhost).
 docker-run tag=("latest"):
-    docker run --rm -p 3000:3000 --env-file .env {{image}}:{{tag}}
+    docker run --platform=linux/amd64 --rm -p 3000:3000 --env-file .env {{ image }}:{{ tag }}
 
 # --- quality ----------------------------------------------------------------
 

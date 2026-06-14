@@ -1,7 +1,7 @@
 //! JSON:API error type shared by the registry (and install) handlers, ported
 //! from the former `metadata` crate.
 
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use validation::{ErrorDocument, ErrorSource, JsonApiError};
 
@@ -19,6 +19,12 @@ pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
+    /// 400 on the `/api/auth` plane (uppercase `BAD_REQUEST`). Distinct from
+    /// [`Self::BadRequest`] (registry/install, lowercase `bad_request`) so each
+    /// plane keeps its established wire contract.
+    #[error("{0}")]
+    AuthBadRequest(String),
+
     #[error("database error: {0}")]
     Database(#[from] db::Error),
 
@@ -33,6 +39,47 @@ pub enum ApiError {
 
     #[error("admin role required")]
     Forbidden,
+
+    /// 403 on the `/api/auth` plane. Distinct from [`Self::Forbidden`] (the
+    /// registry-admin denial, lowercase `forbidden`) so each plane keeps its
+    /// established wire contract — the auth surface uses uppercase codes.
+    #[error("forbidden")]
+    AuthForbidden,
+
+    /// One or more business-rule violations (e.g. password policy) reported
+    /// together. Rendered as a `422` via the shared multi-error JSON:API
+    /// envelope (`ValidationErrors::into_response`).
+    #[error(transparent)]
+    Validation(#[from] validation::ValidationErrors),
+
+    /// JSON deserialization or content-type rejection. Carries the rejection
+    /// message verbatim so clients see exactly which field was missing or
+    /// malformed. Rendered as `400 INVALID_JSON` with `source.pointer = /data`.
+    #[error("{0}")]
+    InvalidJson(String),
+
+    /// Wrong email/password (or any other credential mismatch). Deliberately
+    /// undifferentiated so callers can't enumerate accounts.
+    #[error("invalid credentials")]
+    InvalidCredentials,
+
+    /// Session (or api-key) is missing/expired.
+    #[error("session not found or expired")]
+    SessionExpired,
+
+    /// No usable credential was presented at all.
+    #[error("not signed in")]
+    Unauthenticated,
+
+    /// Brute-force protection tripped. The `Retry-After` header on the response
+    /// carries `retry_after_secs`.
+    #[error("too many failed attempts; retry in {retry_after_secs}s")]
+    RateLimited { retry_after_secs: u64 },
+
+    /// Password hashing/verification failed unexpectedly. Logged; body is the
+    /// generic 500.
+    #[error("password hashing failed")]
+    Password,
 
     /// Setup already completed — the install endpoint is permanently closed.
     #[error("the api has already been installed")]
@@ -59,11 +106,32 @@ pub enum ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        // Multi-error rule failures (e.g. password policy) are emitted by the
+        // shared validation envelope so every failed rule is reported at once,
+        // each with its own `source.pointer`.
+        if let Self::Validation(errors) = self {
+            return errors.into_response();
+        }
+
+        // Capture the retry hint before `self` is consumed by the match.
+        let retry_after = if let Self::RateLimited { retry_after_secs } = &self {
+            Some(*retry_after_secs)
+        } else {
+            None
+        };
+
         let (status, error) = self.into_jsonapi_error();
-        ErrorDocument {
+        let mut response = ErrorDocument {
             errors: vec![error],
         }
-        .into_response_with(status)
+        .into_response_with(status);
+
+        if let Some(secs) = retry_after
+            && let Ok(value) = HeaderValue::from_str(&secs.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        response
     }
 }
 
@@ -79,6 +147,9 @@ impl ApiError {
             Self::Conflict(msg) => simple(StatusCode::CONFLICT, "conflict", "Conflict", msg),
             Self::BadRequest(msg) => {
                 simple(StatusCode::BAD_REQUEST, "bad_request", "Bad Request", msg)
+            }
+            Self::AuthBadRequest(msg) => {
+                simple(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Bad Request", msg)
             }
             Self::Database(err) => map_database_error(err),
             Self::Setup(err) => {
@@ -111,6 +182,54 @@ impl ApiError {
                 "Forbidden",
                 self.to_string(),
             ),
+            Self::AuthForbidden => simple(
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Forbidden",
+                self.to_string(),
+            ),
+            // Rendered directly via `ValidationErrors::into_response` in
+            // `into_response` above; this arm only keeps the match exhaustive.
+            Self::Validation(_) => simple(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "VALIDATION_ERROR",
+                "Validation Error",
+                self.to_string(),
+            ),
+            Self::InvalidJson(_) => invalid_json(self.to_string()),
+            Self::InvalidCredentials => simple(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_CREDENTIALS",
+                "Invalid Credentials",
+                self.to_string(),
+            ),
+            Self::SessionExpired => simple(
+                StatusCode::UNAUTHORIZED,
+                "SESSION_EXPIRED",
+                "Session Expired",
+                self.to_string(),
+            ),
+            Self::Unauthenticated => simple(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHENTICATED",
+                "Unauthenticated",
+                self.to_string(),
+            ),
+            Self::RateLimited { .. } => simple(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RATE_LIMITED",
+                "Too Many Requests",
+                self.to_string(),
+            ),
+            Self::Password => {
+                tracing::error!(error = ?self, "auth handler error");
+                simple(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "Internal Server Error",
+                    "an internal error occurred".to_owned(),
+                )
+            }
             Self::AlreadyInstalled => simple(
                 StatusCode::CONFLICT,
                 "already_installed",
@@ -153,6 +272,25 @@ fn simple(
             title,
             detail,
             source: None,
+        },
+    )
+}
+
+/// `400 INVALID_JSON` with a `source.pointer` of `/data`, mirroring the former
+/// `auth` crate's malformed-body response.
+fn invalid_json(detail: String) -> (StatusCode, JsonApiError) {
+    let status = StatusCode::BAD_REQUEST;
+    (
+        status,
+        JsonApiError {
+            status: status.as_u16().to_string(),
+            code: "INVALID_JSON",
+            title: "Invalid JSON Body",
+            detail,
+            source: Some(ErrorSource {
+                pointer: Some("/data".to_owned()),
+                parameter: None,
+            }),
         },
     )
 }
