@@ -126,6 +126,77 @@ const API_KEY_OPS: &[AuthOp] = &[
     ("whoami", "Who am I", "GET", "/api/auth/whoami"),
 ];
 
+/// The `/docs/metadata/{slug}` pages: (slug, page label, lede, operations).
+/// Order is the sidebar/page/TOC order. These are the admin-only `/v1/metadata/*`
+/// registry endpoints (require the admin role); the spec only carries them when
+/// loaded with `include_registry` (see `crate::load`). Op paths must match the
+/// keys emitted by `crates/openapi/src/metadata.rs`.
+const METADATA_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
+    (
+        "resources",
+        "Resources",
+        "Define the collections the API exposes. Each row becomes a `/v1/{name}` \
+         resource. Requests are plain JSON; responses are JSON:API documents.",
+        RESOURCE_REGISTRY_OPS,
+    ),
+    (
+        "fields",
+        "Fields",
+        "Declare the typed attributes of a resource — their type, constraints, \
+         and validation. Every field belongs to a resource.",
+        FIELD_REGISTRY_OPS,
+    ),
+    (
+        "permissions",
+        "Permissions",
+        "Grant a role an action (`create`/`read`/`update`/`delete`) on a \
+         resource, scoped to a set of fields and optional row filters.",
+        PERMISSION_REGISTRY_OPS,
+    ),
+    (
+        "webhooks",
+        "Webhooks",
+        "Register outbound webhook subscriptions. Delivery is not implemented in \
+         this build; these endpoints manage the registry rows only.",
+        WEBHOOK_REGISTRY_OPS,
+    ),
+];
+
+/// The five CRUD operations for one registry entity. `{e}` collection / item
+/// paths are spelled out per entity so they match the spec keys verbatim.
+macro_rules! registry_ops {
+    ($name:ident, $collection:literal, $item:literal) => {
+        const $name: &[AuthOp] = &[
+            ("list", "List", "GET", $collection),
+            ("create", "Create", "POST", $collection),
+            ("fetch", "Fetch", "GET", $item),
+            ("update", "Update", "PATCH", $item),
+            ("delete", "Delete", "DELETE", $item),
+        ];
+    };
+}
+
+registry_ops!(
+    RESOURCE_REGISTRY_OPS,
+    "/v1/metadata/resources",
+    "/v1/metadata/resources/{id}"
+);
+registry_ops!(
+    FIELD_REGISTRY_OPS,
+    "/v1/metadata/fields",
+    "/v1/metadata/fields/{id}"
+);
+registry_ops!(
+    PERMISSION_REGISTRY_OPS,
+    "/v1/metadata/permissions",
+    "/v1/metadata/permissions/{id}"
+);
+registry_ops!(
+    WEBHOOK_REGISTRY_OPS,
+    "/v1/metadata/webhooks",
+    "/v1/metadata/webhooks/{id}"
+);
+
 /// The set of documented resource names, derived from the spec's path keys
 /// (first segment after `/v1/`, excluding `/v1/metadata/*`).
 pub(crate) fn resource_names(spec: &Value) -> Vec<String> {
@@ -733,6 +804,55 @@ fn status_label(status: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Metadata (admin) pages
+// ---------------------------------------------------------------------------
+//
+// The admin `/v1/metadata/*` registry endpoints are structurally identical to
+// the auth surface (plain-JSON requests, JSON:API responses, examples embedded
+// in the spec), so these reuse the auth page model (`AuthPageDoc`) and the
+// embedded-example operation builder (`auth_operation`).
+
+/// Static sidebar entries for the Metadata section. `name` carries a `/`
+/// (`metadata/{slug}`) so it can never collide with a resource name.
+pub(crate) fn metadata_nav() -> Vec<NavItem> {
+    METADATA_GROUPS
+        .iter()
+        .map(|(slug, label, ..)| NavItem {
+            name: format!("metadata/{slug}"),
+            label: (*label).to_owned(),
+            href: format!("/docs/metadata/{slug}"),
+            active: false,
+        })
+        .collect()
+}
+
+/// Build the page model for `/docs/metadata/{slug}`, or `None` when the slug is
+/// unknown or the spec wasn't loaded with the registry routes.
+pub(crate) fn metadata_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
+    let (_, label, intro, ops) = METADATA_GROUPS.iter().find(|(s, ..)| *s == slug)?;
+    let paths = spec.get("paths")?;
+    let operations: Vec<OperationDoc> = ops
+        .iter()
+        .filter_map(|op| auth_operation(paths, op))
+        .collect();
+    // The registry paths are opt-in; if none resolved, the spec wasn't built
+    // with `include_registry`, so there's no page to show.
+    if operations.is_empty() {
+        return None;
+    }
+    Some(AuthPageDoc {
+        label: (*label).to_owned(),
+        intro: (*intro).to_owned(),
+        operations,
+    })
+}
+
+/// The "On this page" anchors for a metadata page (same shape as auth).
+pub(crate) fn metadata_toc(page: &AuthPageDoc) -> Vec<TocItem> {
+    auth_toc(page)
+}
+
+// ---------------------------------------------------------------------------
 // Spec navigation helpers
 // ---------------------------------------------------------------------------
 
@@ -1146,6 +1266,74 @@ mod tests {
         assert!(
             auth_nav().iter().all(|i| i.name.contains('/')),
             "auth nav names carry a `/` so they can't collide with resources"
+        );
+    }
+
+    /// A spec built with the registry routes, for the metadata-page tests.
+    fn registry_spec() -> Value {
+        openapi::build_spec(&[], &[], &[], true)
+    }
+
+    #[test]
+    fn metadata_pages_built_for_every_entity() {
+        let spec = registry_spec();
+        for (slug, _, _, ops) in METADATA_GROUPS {
+            let page = metadata_page(&spec, slug).unwrap();
+            let ids: Vec<&str> = page.operations.iter().map(|o| o.id.as_str()).collect();
+            let expected: Vec<&str> = ops.iter().map(|(id, ..)| *id).collect();
+            assert_eq!(ids, expected, "every declared op renders, in order");
+        }
+        assert!(metadata_page(&spec, "nope").is_none());
+    }
+
+    #[test]
+    fn metadata_pages_absent_without_registry() {
+        // The default (public) spec omits the registry routes, so there is no
+        // metadata page to render.
+        let public = openapi::build_spec(&[], &[], &[], false);
+        assert!(metadata_page(&public, "resources").is_none());
+    }
+
+    #[test]
+    fn metadata_examples_come_from_spec() {
+        let spec = registry_spec();
+        let page = metadata_page(&spec, "fields").unwrap();
+
+        let create = page.operations.iter().find(|o| o.id == "create").unwrap();
+        let req = create.request.as_ref().expect("create has a request");
+        assert_eq!(req.media_type, "application/json");
+        assert!(req.body.contains("\"resource_id\""));
+
+        let created = create
+            .responses
+            .iter()
+            .find(|r| r.label == "201 Created")
+            .unwrap();
+        assert_eq!(created.media_type, JSONAPI);
+        assert!(created.body.contains("\"fields\""));
+
+        // Delete is 204 — no body example, but a 404 in the errors table.
+        let delete = page.operations.iter().find(|o| o.id == "delete").unwrap();
+        assert!(delete.responses.is_empty(), "204 yields no example block");
+        assert!(delete.errors.iter().any(|e| e.status == "404"));
+    }
+
+    #[test]
+    fn metadata_nav_targets_registry_routes() {
+        let items = metadata_nav();
+        let hrefs: Vec<String> = items.iter().map(|i| i.href.clone()).collect();
+        assert_eq!(
+            hrefs,
+            vec![
+                "/docs/metadata/resources",
+                "/docs/metadata/fields",
+                "/docs/metadata/permissions",
+                "/docs/metadata/webhooks",
+            ]
+        );
+        assert!(
+            items.iter().all(|i| i.name.starts_with("metadata/")),
+            "metadata nav names carry a `/` so they can't collide with resources"
         );
     }
 

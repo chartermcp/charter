@@ -34,6 +34,10 @@
         {% for item in shell.nav %}
         <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
         {% endfor %}
+        <p class="nav-heading">Metadata</p>
+        {% for item in shell.metadata_nav %}
+        <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
+        {% endfor %}
       </nav>
     </aside>
 

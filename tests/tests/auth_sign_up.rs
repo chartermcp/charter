@@ -376,7 +376,10 @@ async fn sign_up_email_creates_credential_session_and_initial_key() {
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.expect("json body");
     let user_id = Uuid::parse_str(body["data"]["id"].as_str().expect("data.id")).unwrap();
-    let meta_token = body["meta"]["token"].as_str().expect("meta.token").to_owned();
+    let meta_token = body["meta"]["token"]
+        .as_str()
+        .expect("meta.token")
+        .to_owned();
 
     // Credential account row with a non-empty password hash.
     let hash: String = sqlx::query_scalar(

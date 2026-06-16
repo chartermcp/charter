@@ -414,6 +414,47 @@ async fn openapi_includes_metadata_paths_when_registry_true() {
     assert_eq!(bearer["scheme"].as_str(), Some("bearer"));
 }
 
+#[tokio::test]
+async fn openapi_metadata_paths_carry_typed_requests_and_responses() {
+    // The registry paths (crates/openapi/src/metadata.rs) are well-typed: create
+    // documents a flat-JSON request with an example, and responses carry JSON:API
+    // schemas with embedded examples — the same shape the docs site renders.
+    let spec = fetch_spec("registry=true").await;
+    let paths = &spec.body["paths"];
+
+    // Create: a plain-JSON request body with a schema and an embedded example.
+    let create = &paths["/v1/metadata/resources"]["post"];
+    let req = &create["requestBody"]["content"]["application/json"];
+    assert_eq!(
+        req["schema"]["required"][0].as_str(),
+        Some("name"),
+        "create request schema requires `name`"
+    );
+    assert!(
+        req["example"]["name"].is_string(),
+        "create request embeds a JSON example"
+    );
+
+    // Create response (201): a typed JSON:API document with an example.
+    let created = &create["responses"]["201"]["content"]["application/vnd.api+json"];
+    assert_eq!(
+        created["example"]["data"]["type"].as_str(),
+        Some("resources"),
+        "201 example is a JSON:API resource object"
+    );
+    assert!(
+        create["responses"]["403"].is_object(),
+        "create documents the admin 403"
+    );
+
+    // List response (200): a collection example with the `data` array.
+    let listed = &paths["/v1/metadata/fields"]["get"]["responses"]["200"]["content"]["application/vnd.api+json"];
+    assert!(
+        listed["example"]["data"].is_array(),
+        "list 200 example carries a data array"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Surfaces unimplemented features
 // ---------------------------------------------------------------------------

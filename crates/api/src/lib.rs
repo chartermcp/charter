@@ -95,7 +95,10 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     // the gate so probes and docs work pre-setup.
     let data_plane = Router::new()
         .merge(v1)
-        .nest("/api/auth", handlers::auth::router().with_state(state.clone()))
+        .nest(
+            "/api/auth",
+            handlers::auth::router().with_state(state.clone()),
+        )
         .layer(from_fn_with_state(
             state.clone(),
             setup::require_setup::<AppState>,

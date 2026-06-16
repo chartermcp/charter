@@ -30,6 +30,7 @@
 )]
 
 mod auth;
+mod metadata;
 mod schemas;
 mod spec;
 

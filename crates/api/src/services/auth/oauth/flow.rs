@@ -7,9 +7,9 @@ use axum::http::header;
 use chrono::{DateTime, Utc};
 use db::auth::{CreateAccount, CreateSession, CreateUser};
 use serde::Deserialize;
+use serde_json::Value;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
-use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::services::auth::AuthService;
@@ -163,8 +163,8 @@ impl AuthService {
 
         // -------- 4. fetch userinfo ----------------------------------------
         let userinfo = fetch_userinfo(&state.http, cfg, &token.access_token).await?;
-        let profile = OAuthProfile::parse(provider, &userinfo)
-            .map_err(|_| ApiError::InvalidCredentials)?;
+        let profile =
+            OAuthProfile::parse(provider, &userinfo).map_err(|_| ApiError::InvalidCredentials)?;
 
         // -------- 5. link / create local user + account --------------------
         let user_id = upsert_user_and_account(state, provider, &profile, &token).await?;

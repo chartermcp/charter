@@ -59,11 +59,7 @@ impl AuthService {
 
     /// Hard-delete `id` if it belongs to `user_id`. Returns whether a row was
     /// deleted. A non-owned key returns `Forbidden` (403 prevents enumeration).
-    pub(crate) async fn revoke_api_key(
-        &self,
-        user_id: Uuid,
-        id: Uuid,
-    ) -> Result<bool, ApiError> {
+    pub(crate) async fn revoke_api_key(&self, user_id: Uuid, id: Uuid) -> Result<bool, ApiError> {
         let key = self
             .auth
             .api_keys()

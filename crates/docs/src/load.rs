@@ -22,7 +22,10 @@ pub(crate) struct Loaded {
     pub fields: Vec<FieldRow>,
 }
 
-/// Load the registry and build the public spec (registry routes excluded).
+/// Load the registry and build the spec. The docs site always includes the
+/// admin `/v1/metadata/*` registry routes (`include_registry = true`) so it can
+/// render the Metadata section; the public `/openapi.json` keeps those gated
+/// behind `?registry=true`.
 pub(crate) async fn load(db: &Arc<dyn Database>) -> Result<Loaded, DocsError> {
     let resources = Resources::new(Arc::clone(db)).list().await?;
     let fields = Fields::new(Arc::clone(db))
@@ -31,7 +34,7 @@ pub(crate) async fn load(db: &Arc<dyn Database>) -> Result<Loaded, DocsError> {
     let permissions = Permissions::new(Arc::clone(db))
         .list(PermissionsFilter::default())
         .await?;
-    let spec = openapi::build_spec(&resources, &fields, &permissions, false);
+    let spec = openapi::build_spec(&resources, &fields, &permissions, true);
     Ok(Loaded {
         spec,
         resources,

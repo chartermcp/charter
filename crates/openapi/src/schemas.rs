@@ -67,21 +67,6 @@ fn bearer_auth_scheme() -> Value {
     })
 }
 
-/// Standard error responses keyed by status code, suitable for splatting
-/// into an operation's `responses` map.
-pub(crate) fn standard_error_responses() -> Vec<(&'static str, Value)> {
-    vec![
-        ("400", error_response("Validation or query-parameter error")),
-        ("401", error_response("Authentication required")),
-        (
-            "403",
-            error_response("Caller is not permitted to access this resource"),
-        ),
-        ("404", error_response("Resource or record not found")),
-        ("500", error_response("Internal server error")),
-    ]
-}
-
 /// An error response body: the shared JSON:API `ErrorDocument` with a
 /// per-status description. Used by the resource, registry, and auth path
 /// generators.

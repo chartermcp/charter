@@ -14,7 +14,8 @@ use crate::load::{self, Loaded};
 use crate::model::TocItem;
 use crate::state::DocsState;
 use crate::views::{
-    self, AuthTemplate, LandingTemplate, NotFoundTemplate, ResourceTemplate, Shell,
+    self, AuthTemplate, LandingTemplate, MetadataTemplate, NotFoundTemplate, ResourceTemplate,
+    Shell,
 };
 
 /// `GET /docs` — the introduction page and resource index.
@@ -86,6 +87,36 @@ pub(crate) async fn auth_page(
     }
 }
 
+/// `GET /docs/metadata/{group}` — one admin-registry reference page, or a 404
+/// page.
+pub(crate) async fn metadata_page(
+    State(state): State<DocsState>,
+    Path(group): Path<String>,
+) -> Result<Response, DocsError> {
+    let Loaded { spec, .. } = load::load(&state.db).await?;
+
+    if let Some(page) = build::metadata_page(&spec, &group) {
+        let template = MetadataTemplate {
+            toc: build::metadata_toc(&page),
+            shell: Shell::new(
+                &spec,
+                &state.display_name,
+                Some(format!("metadata/{group}")),
+                state.version,
+            ),
+            page,
+        };
+        views::render(&template, StatusCode::OK)
+    } else {
+        let template = NotFoundTemplate {
+            shell: Shell::new(&spec, &state.display_name, None, state.version),
+            toc: Vec::new(),
+            message: format!("No metadata page named \u{201c}{group}\u{201d} is documented."),
+        };
+        views::render(&template, StatusCode::NOT_FOUND)
+    }
+}
+
 /// `GET /docs/assets/style.css` — the embedded stylesheet.
 pub(crate) async fn style_css() -> impl IntoResponse {
     (
@@ -107,6 +138,7 @@ fn landing_toc() -> Vec<TocItem> {
         ("pagination", "Pagination"),
         ("filtering", "Filtering & sorting"),
         ("resources", "Resources"),
+        ("administration", "Administration"),
     ]
     .into_iter()
     .map(|(anchor, label)| TocItem {

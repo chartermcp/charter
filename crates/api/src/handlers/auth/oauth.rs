@@ -27,7 +27,12 @@ pub(crate) async fn authorize(
 
     let jar = oauth_state::set_state(jar, &outcome.state_cookie, outcome.cookie_secure);
 
-    Ok((StatusCode::FOUND, [(header::LOCATION, outcome.location)], jar).into_response())
+    Ok((
+        StatusCode::FOUND,
+        [(header::LOCATION, outcome.location)],
+        jar,
+    )
+        .into_response())
 }
 
 /// `GET /api/auth/oauth/{provider}/callback?code=...&state=...`

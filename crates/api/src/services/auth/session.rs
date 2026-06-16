@@ -18,10 +18,7 @@ impl AuthService {
     /// Resolve the session named by `token`. Returns `None` for a missing,
     /// expired (purged here), or orphaned session — the handler renders all of
     /// these as `{ "data": null }`.
-    pub(crate) async fn get_session(
-        &self,
-        token: &str,
-    ) -> Result<Option<SessionView>, ApiError> {
+    pub(crate) async fn get_session(&self, token: &str) -> Result<Option<SessionView>, ApiError> {
         let state = &self.auth;
 
         let Some(session) = state.sessions().find_by_token(token).await? else {

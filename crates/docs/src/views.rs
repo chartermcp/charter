@@ -19,9 +19,11 @@ pub(crate) struct Shell {
     pub(crate) nav: Vec<NavItem>,
     /// Static entries for the Authentication sidebar section.
     pub(crate) auth_nav: Vec<NavItem>,
-    /// The active page: a resource name, an `auth/{slug}` sentinel, or `None`
-    /// on the landing page. Auth sentinels carry a `/` so the two namespaces
-    /// can't collide.
+    /// Static entries for the Metadata (admin) sidebar section.
+    pub(crate) metadata_nav: Vec<NavItem>,
+    /// The active page: a resource name, an `auth/{slug}` or `metadata/{slug}`
+    /// sentinel, or `None` on the landing page. The sentinels carry a `/` so the
+    /// namespaces can't collide.
     pub(crate) current: Option<String>,
 }
 
@@ -39,8 +41,13 @@ impl Shell {
     ) -> Self {
         let mut nav = build::nav(spec);
         let mut auth_nav = build::auth_nav();
+        let mut metadata_nav = build::metadata_nav();
         if let Some(active) = current.as_deref() {
-            for item in nav.iter_mut().chain(auth_nav.iter_mut()) {
+            for item in nav
+                .iter_mut()
+                .chain(auth_nav.iter_mut())
+                .chain(metadata_nav.iter_mut())
+            {
                 item.active = item.name == active;
             }
         }
@@ -49,6 +56,7 @@ impl Shell {
             version: version.to_owned(),
             nav,
             auth_nav,
+            metadata_nav,
             current,
         }
     }
@@ -63,7 +71,9 @@ pub(crate) fn render<T: askama::Template>(
     Ok((status, Html(body)).into_response())
 }
 
-pub(crate) use tmpl::{AuthTemplate, LandingTemplate, NotFoundTemplate, ResourceTemplate};
+pub(crate) use tmpl::{
+    AuthTemplate, LandingTemplate, MetadataTemplate, NotFoundTemplate, ResourceTemplate,
+};
 
 /// The `#[derive(Template)]` wrappers live in their own module so the broad
 /// lint allowance needed for askama's generated code doesn't mask lints on the
@@ -96,6 +106,14 @@ mod tmpl {
     #[derive(Template)]
     #[template(path = "auth.html")]
     pub(crate) struct AuthTemplate {
+        pub(crate) shell: Shell,
+        pub(crate) toc: Vec<TocItem>,
+        pub(crate) page: AuthPageDoc,
+    }
+
+    #[derive(Template)]
+    #[template(path = "metadata.html")]
+    pub(crate) struct MetadataTemplate {
         pub(crate) shell: Shell,
         pub(crate) toc: Vec<TocItem>,
         pub(crate) page: AuthPageDoc,

@@ -37,7 +37,9 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
     // one we inspect via `meta.token`.
     let app = TestApp::spawn().await;
     let email = format!("signin-{}@example.test", Uuid::new_v4());
-    let user_id = app.signup(&app.client, "Alice Example", &email, PASSWORD).await;
+    let user_id = app
+        .signup(&app.client, "Alice Example", &email, PASSWORD)
+        .await;
     let before = session_count(&app, user_id).await;
 
     // Act
@@ -57,20 +59,22 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
     assert!(has_cookie, "sign-in should set the session cookie");
     let body: Value = response.json().await.expect("json body");
     assert_eq!(body["data"]["type"], json!("user"));
-    assert_eq!(body["data"]["attributes"]["email"].as_str(), Some(email.as_str()));
+    assert_eq!(
+        body["data"]["attributes"]["email"].as_str(),
+        Some(email.as_str())
+    );
     assert_eq!(body["meta"]["redirect"], json!(false));
     assert!(body["meta"]["session"].is_object(), "meta carries session");
     let token = body["meta"]["token"].as_str().expect("meta.token");
 
     // Assert — DB side effect: the new session row exists, is owned by the
     // user, expires in the future, and the count went up by exactly one.
-    let row: (Uuid, bool) = sqlx::query_as(
-        "SELECT user_id, expires_at > now() FROM sessions WHERE token = $1",
-    )
-    .bind(token)
-    .fetch_one(&app.pool)
-    .await
-    .expect("session row for the issued token");
+    let row: (Uuid, bool) =
+        sqlx::query_as("SELECT user_id, expires_at > now() FROM sessions WHERE token = $1")
+            .bind(token)
+            .fetch_one(&app.pool)
+            .await
+            .expect("session row for the issued token");
     assert_eq!(row.0, user_id, "session belongs to the signed-in user");
     assert!(row.1, "session expires in the future");
     assert_eq!(
@@ -87,7 +91,8 @@ async fn sign_in_email_remember_me_false_uses_long_ttl() {
     // sign-in's. Assert both windows.
     let app = TestApp::spawn().await;
     let email = format!("ttl-{}@example.test", Uuid::new_v4());
-    app.signup(&app.client, "Alice Example", &email, PASSWORD).await;
+    app.signup(&app.client, "Alice Example", &email, PASSWORD)
+        .await;
 
     // Default sign-in → ~1h expiry.
     let default_client = TestApp::cookie_client();
@@ -134,7 +139,9 @@ async fn sign_in_email_remember_me_false_uses_long_ttl() {
 async fn sign_in_email_rejects_wrong_password() {
     let app = TestApp::spawn().await;
     let email = format!("wrongpw-{}@example.test", Uuid::new_v4());
-    let user_id = app.signup(&app.client, "Alice Example", &email, PASSWORD).await;
+    let user_id = app
+        .signup(&app.client, "Alice Example", &email, PASSWORD)
+        .await;
     let before = session_count(&app, user_id).await;
 
     let response = TestApp::cookie_client()
@@ -214,7 +221,8 @@ async fn sign_in_email_rejects_missing_fields() {
 async fn sign_in_email_echoes_callback_url() {
     let app = TestApp::spawn().await;
     let email = format!("cb-{}@example.test", Uuid::new_v4());
-    app.signup(&app.client, "Alice Example", &email, PASSWORD).await;
+    app.signup(&app.client, "Alice Example", &email, PASSWORD)
+        .await;
     let callback = format!("{}/landing", app.base_url);
 
     let response = TestApp::cookie_client()

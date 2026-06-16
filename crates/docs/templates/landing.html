@@ -60,4 +60,19 @@
   </div>
   {% endif %}
 </section>
+
+<section id="administration">
+  <h2>Administration</h2>
+  <p>The admin (registry) endpoints under <code>/v1/metadata</code> define the
+  resources, fields, permissions, and webhooks the API exposes. They require an
+  admin bearer token.</p>
+  <div class="card-grid">
+    {% for item in shell.metadata_nav %}
+    <a class="card" href="{{ item.href }}">
+      <span class="card-title">{{ item.label }}</span>
+      <span class="card-path">/v1/{{ item.name }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
 {% endblock %}

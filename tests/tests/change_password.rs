@@ -65,7 +65,10 @@ async fn change_password_updates_hash_and_reuses_session() {
         body["data"]["id"].as_str(),
         Some(user_id.to_string().as_str())
     );
-    assert!(body["meta"]["token"].as_str().is_some(), "meta carries token");
+    assert!(
+        body["meta"]["token"].as_str().is_some(),
+        "meta carries token"
+    );
 
     // DB: the hash changed and is non-empty.
     let new_hash = credential_hash(&app, user_id).await;
@@ -130,7 +133,10 @@ async fn change_password_revokes_other_sessions() {
         .expect("change-password completes");
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.expect("json body");
-    let surviving_token = body["meta"]["token"].as_str().expect("meta.token").to_owned();
+    let surviving_token = body["meta"]["token"]
+        .as_str()
+        .expect("meta.token")
+        .to_owned();
 
     // Exactly the caller's session survives.
     assert_eq!(

@@ -51,6 +51,7 @@ use crate::state::DocsState;
 /// Routes:
 ///   - `/docs`                    — introduction + resource index
 ///   - `/docs/auth/{group}`       — authentication reference page
+///   - `/docs/metadata/{group}`   — admin (registry) reference page
 ///   - `/docs/{resource}`         — per-resource reference page
 ///   - `/docs/assets/style.css`   — embedded stylesheet
 pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str) -> Router {
@@ -58,6 +59,7 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
         .route("/docs", get(handlers::landing))
         .route("/docs/assets/style.css", get(handlers::style_css))
         .route("/docs/auth/{group}", get(handlers::auth_page))
+        .route("/docs/metadata/{group}", get(handlers::metadata_page))
         .route("/docs/{resource}", get(handlers::resource))
         .with_state(DocsState {
             db,

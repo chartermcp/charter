@@ -20,10 +20,7 @@ pub(crate) async fn handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let token = cookies::read_session(&jar);
 
-    let outcome = state
-        .authn
-        .change_password(token.as_deref(), &body)
-        .await?;
+    let outcome = state.authn.change_password(token.as_deref(), &body).await?;
 
     let user_id = outcome.user.id;
     let doc: Document<Value> = Document::new(resource("user", user_id, &outcome.user))
