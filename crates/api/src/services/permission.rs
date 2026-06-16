@@ -56,17 +56,16 @@ pub(crate) struct PermissionFilter {
 
 #[derive(Clone)]
 pub(crate) struct PermissionService {
-    pub(crate) db: Arc<dyn Database>,
+    pub(crate) permissions: Permissions,
     pub(crate) ledger: Arc<dyn Ledger>,
 }
 
 impl PermissionService {
     pub(crate) fn new(db: Arc<dyn Database>, ledger: Arc<dyn Ledger>) -> Self {
-        Self { db, ledger }
-    }
-
-    fn repo(&self) -> Permissions {
-        Permissions::new(Arc::clone(&self.db))
+        Self {
+            permissions: Permissions::new(db),
+            ledger,
+        }
     }
 
     /// List permissions, optionally filtered by resource and/or role.
@@ -75,7 +74,7 @@ impl PermissionService {
         filter: PermissionFilter,
     ) -> Result<Vec<PermissionRow>, ApiError> {
         Ok(self
-            .repo()
+            .permissions
             .list(PermissionsFilter {
                 resource_id: filter.resource_id,
                 role: filter.role,
@@ -85,7 +84,7 @@ impl PermissionService {
 
     /// Fetch a single permission by id, or `NotFound`.
     pub(crate) async fn get(&self, id: Uuid) -> Result<PermissionRow, ApiError> {
-        self.repo().get(id).await?.ok_or(ApiError::NotFound)
+        self.permissions.get(id).await?.ok_or(ApiError::NotFound)
     }
 
     /// Create a permission, then record a `permission.created` audit entry.
@@ -99,7 +98,7 @@ impl PermissionService {
         let checks = body.checks.as_ref().map(|v| Value::Array(v.clone()));
 
         let row = self
-            .repo()
+            .permissions
             .create(DbCreate {
                 resource_id: body.resource_id,
                 role: body.role,
@@ -136,7 +135,7 @@ impl PermissionService {
         let checks = body.checks.map(|opt| opt.map(Value::Array));
 
         let row = self
-            .repo()
+            .permissions
             .update(
                 id,
                 DbUpdate {
@@ -163,7 +162,7 @@ impl PermissionService {
     /// Delete a permission, recording a `permission.deleted` audit entry.
     /// Returns `NotFound` when no row was removed.
     pub(crate) async fn delete(&self, id: Uuid, actor: Option<Actor>) -> Result<(), ApiError> {
-        if self.repo().delete(id).await? {
+        if self.permissions.delete(id).await? {
             audit::record(
                 &self.ledger,
                 actor,

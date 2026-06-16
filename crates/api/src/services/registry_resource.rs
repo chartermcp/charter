@@ -43,27 +43,26 @@ impl AsResource for ResourceRow {
 
 #[derive(Clone)]
 pub(crate) struct RegistryResourceService {
-    pub(crate) db: Arc<dyn Database>,
+    pub(crate) resources: Resources,
     pub(crate) ledger: Arc<dyn Ledger>,
 }
 
 impl RegistryResourceService {
     pub(crate) fn new(db: Arc<dyn Database>, ledger: Arc<dyn Ledger>) -> Self {
-        Self { db, ledger }
-    }
-
-    fn repo(&self) -> Resources {
-        Resources::new(Arc::clone(&self.db))
+        Self {
+            resources: Resources::new(db),
+            ledger,
+        }
     }
 
     /// List every registry resource.
     pub(crate) async fn list(&self) -> Result<Vec<ResourceRow>, ApiError> {
-        Ok(self.repo().list().await?)
+        Ok(self.resources.list().await?)
     }
 
     /// Fetch a single resource by id, or `NotFound`.
     pub(crate) async fn get(&self, id: Uuid) -> Result<ResourceRow, ApiError> {
-        self.repo().get(id).await?.ok_or(ApiError::NotFound)
+        self.resources.get(id).await?.ok_or(ApiError::NotFound)
     }
 
     /// Create a resource, then record a `resource.created` audit entry.
@@ -73,7 +72,7 @@ impl RegistryResourceService {
         actor: Option<Actor>,
     ) -> Result<ResourceRow, ApiError> {
         let row = self
-            .repo()
+            .resources
             .create(DbCreate {
                 name: body.name,
                 description: body.description,
@@ -102,7 +101,7 @@ impl RegistryResourceService {
         actor: Option<Actor>,
     ) -> Result<ResourceRow, ApiError> {
         let row = self
-            .repo()
+            .resources
             .update(
                 id,
                 DbUpdate {
@@ -128,7 +127,7 @@ impl RegistryResourceService {
     /// Delete a resource, recording a `resource.deleted` audit entry. Returns
     /// `NotFound` when no row was removed.
     pub(crate) async fn delete(&self, id: Uuid, actor: Option<Actor>) -> Result<(), ApiError> {
-        if self.repo().delete(id).await? {
+        if self.resources.delete(id).await? {
             audit::record(
                 &self.ledger,
                 actor,

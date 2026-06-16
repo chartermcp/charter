@@ -22,7 +22,7 @@ use std::sync::Arc;
 use csv_import::{ParsedCsv, PreviewReport, RowErrors, ValidatedRow, preview, validate_rows};
 use db::{
     AppendRecord, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Database, Entity,
-    FieldRow, Fields, FieldsFilter, PermissionRow, Record,
+    FieldRow, Fields, FieldsFilter, PermissionRow, Record, Resources,
 };
 use ledger::Ledger;
 use queue::{Queue, QueueExt};
@@ -56,6 +56,12 @@ pub(crate) struct ResourceService {
     pub(crate) queue: Arc<dyn Queue>,
     /// Used to fan record mutations out to matching webhooks.
     pub(crate) webhooks: WebhookService,
+    /// Injected registry/import repositories (built once from `db`), replacing
+    /// the per-call `Repo::new(self.db.clone())` constructions in the methods.
+    pub(crate) resources: Resources,
+    pub(crate) fields: Fields,
+    pub(crate) csv_imports: CsvImports,
+    pub(crate) csv_import_rows: CsvImportRows,
 }
 
 // ---------------------------------------------------------------------------
@@ -116,11 +122,19 @@ impl ResourceService {
         queue: Arc<dyn Queue>,
         webhooks: WebhookService,
     ) -> Self {
+        let resources = Resources::new(Arc::clone(&db));
+        let fields = Fields::new(Arc::clone(&db));
+        let csv_imports = CsvImports::new(Arc::clone(&db));
+        let csv_import_rows = CsvImportRows::new(Arc::clone(&db));
         Self {
             db,
             ledger,
             queue,
             webhooks,
+            resources,
+            fields,
+            csv_imports,
+            csv_import_rows,
         }
     }
 
@@ -550,7 +564,8 @@ impl ResourceService {
         // CSV that targets a field the caller can't write); validation only
         // uses the role-writable subset already on `ctx.allowed_fields`. The
         // load costs ~one query and keeps us honest about field state.
-        if let Err(err) = Fields::new(self.db.clone())
+        if let Err(err) = self
+            .fields
             .list(FieldsFilter {
                 resource_id: Some(ctx.resource.id),
             })
@@ -575,9 +590,8 @@ impl ResourceService {
             return Err(ServiceError::TooManyRows);
         };
 
-        let db = self.db.clone();
         let (import_id, row_ids) =
-            stage_rows(&db, ctx.resource.id, created_by, total_rows, validated).await?;
+            stage_rows(self, ctx.resource.id, created_by, total_rows, validated).await?;
 
         let jobs: Vec<ImportBatchJob> = row_ids
             .chunks(ROWS_PER_JOB)
@@ -608,7 +622,7 @@ impl ResourceService {
             }
         };
 
-        stamp_batch_id(&db, import_id, dispatched.batch_id).await?;
+        stamp_batch_id(self, import_id, dispatched.batch_id).await?;
 
         Ok(ImportDispatch {
             import_id,
@@ -1120,23 +1134,21 @@ fn rule_usize(obj: &Map<String, Value>) -> Option<usize> {
 /// rows in a single transaction. Returns `(import_id, row_ids)` in row-index
 /// order so callers can chunk the ids into per-job slices.
 async fn stage_rows(
-    db: &Arc<dyn Database>,
+    service: &ResourceService,
     resource_id: Uuid,
     created_by: Option<Uuid>,
     total_rows: i32,
     validated: Vec<ValidatedRow>,
 ) -> Result<(Uuid, Vec<Uuid>), ServiceError> {
-    let imports = CsvImports::new(db.clone());
-    let import_rows = CsvImportRows::new(db.clone());
-
-    let mut tx = db.begin().await.map_err(|err| {
+    let mut tx = service.db.begin().await.map_err(|err| {
         tracing::error!(error = %err, "begin transaction failed");
         ServiceError::Internal {
             detail: "import failed",
         }
     })?;
 
-    let import_id = imports
+    let import_id = service
+        .csv_imports
         .create_in(
             &mut *tx,
             &CreateCsvImport {
@@ -1161,7 +1173,8 @@ async fn stage_rows(
         })
         .collect();
 
-    let row_ids = import_rows
+    let row_ids = service
+        .csv_import_rows
         .create_many_in(&mut *tx, import_id, &row_inputs)
         .await
         .map_err(|err| {
@@ -1185,18 +1198,18 @@ async fn stage_rows(
 /// transaction so the dispatcher can fail without leaving a half-staged import
 /// row.
 async fn stamp_batch_id(
-    db: &Arc<dyn Database>,
+    service: &ResourceService,
     import_id: Uuid,
     batch_id: Uuid,
 ) -> Result<(), ServiceError> {
-    let imports = CsvImports::new(db.clone());
-    let mut tx = db.begin().await.map_err(|err| {
+    let mut tx = service.db.begin().await.map_err(|err| {
         tracing::error!(error = %err, "batch-id-stamp begin failed");
         ServiceError::Internal {
             detail: "import failed",
         }
     })?;
-    imports
+    service
+        .csv_imports
         .set_batch_id_in(&mut *tx, import_id, batch_id)
         .await
         .map_err(|err| {
@@ -1249,7 +1262,7 @@ mod sideload {
 
     use std::collections::{HashMap, HashSet};
 
-    use db::{Cardinality, FieldRow, Record, ResourceWithRelations, Resources};
+    use db::{Cardinality, FieldRow, Record, ResourceWithRelations};
     use serde_json::{Map, Value, json};
     use uuid::Uuid;
     use validation::ParamError;
@@ -1410,7 +1423,8 @@ mod sideload {
         let target_type = rel.resource.as_str();
 
         if !cache.contains_key(target_type) {
-            let loaded = Resources::new(service.db.clone())
+            let loaded = service
+                .resources
                 .find(target_type)
                 .await
                 .map_err(|e| StepError::Fatal(format!("load target {target_type:?}: {e}")))?

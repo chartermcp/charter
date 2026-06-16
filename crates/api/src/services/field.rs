@@ -60,27 +60,26 @@ impl AsResource for FieldRow {
 
 #[derive(Clone)]
 pub(crate) struct FieldService {
-    pub(crate) db: Arc<dyn Database>,
+    pub(crate) fields: Fields,
     pub(crate) ledger: Arc<dyn Ledger>,
 }
 
 impl FieldService {
     pub(crate) fn new(db: Arc<dyn Database>, ledger: Arc<dyn Ledger>) -> Self {
-        Self { db, ledger }
-    }
-
-    fn repo(&self) -> Fields {
-        Fields::new(Arc::clone(&self.db))
+        Self {
+            fields: Fields::new(db),
+            ledger,
+        }
     }
 
     /// List fields, optionally scoped to a single resource.
     pub(crate) async fn list(&self, filter: FieldsFilter) -> Result<Vec<FieldRow>, ApiError> {
-        Ok(self.repo().list(filter).await?)
+        Ok(self.fields.list(filter).await?)
     }
 
     /// Fetch a single field by id, or `NotFound`.
     pub(crate) async fn get(&self, id: Uuid) -> Result<FieldRow, ApiError> {
-        self.repo().get(id).await?.ok_or(ApiError::NotFound)
+        self.fields.get(id).await?.ok_or(ApiError::NotFound)
     }
 
     /// Create a field from a validated input, then record a `field.created`
@@ -97,7 +96,7 @@ impl FieldService {
         let validations = input.validations.map(Value::Array);
 
         let row = self
-            .repo()
+            .fields
             .create(CreateField {
                 resource_id: input.resource_id,
                 name: input.name,
@@ -143,7 +142,7 @@ impl FieldService {
         let validations = input.validations.map(Value::Array);
 
         let row = self
-            .repo()
+            .fields
             .update(
                 id,
                 UpdateField {
@@ -178,7 +177,7 @@ impl FieldService {
     /// Delete a field, recording a `field.deleted` audit entry. Returns
     /// `NotFound` when no row was removed.
     pub(crate) async fn delete(&self, id: Uuid, actor: Option<Actor>) -> Result<(), ApiError> {
-        if self.repo().delete(id).await? {
+        if self.fields.delete(id).await? {
             audit::record(
                 &self.ledger,
                 actor,

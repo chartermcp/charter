@@ -49,7 +49,7 @@ impl AsResource for WebhookRow {
 
 #[derive(Clone)]
 pub(crate) struct WebhookService {
-    pub(crate) db: Arc<dyn Database>,
+    pub(crate) webhooks: Webhooks,
     pub(crate) ledger: Arc<dyn Ledger>,
     pub(crate) queue: Arc<dyn Queue>,
 }
@@ -60,21 +60,21 @@ impl WebhookService {
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
     ) -> Self {
-        Self { db, ledger, queue }
-    }
-
-    fn repo(&self) -> Webhooks {
-        Webhooks::new(Arc::clone(&self.db))
+        Self {
+            webhooks: Webhooks::new(db),
+            ledger,
+            queue,
+        }
     }
 
     /// List every webhook.
     pub(crate) async fn list(&self) -> Result<Vec<WebhookRow>, ApiError> {
-        Ok(self.repo().list().await?)
+        Ok(self.webhooks.list().await?)
     }
 
     /// Fetch a single webhook by id, or `NotFound`.
     pub(crate) async fn get(&self, id: Uuid) -> Result<WebhookRow, ApiError> {
-        self.repo().get(id).await?.ok_or(ApiError::NotFound)
+        self.webhooks.get(id).await?.ok_or(ApiError::NotFound)
     }
 
     /// Create a webhook from a validated input, then record a `webhook.created`
@@ -95,7 +95,7 @@ impl WebhookService {
         };
 
         let row = self
-            .repo()
+            .webhooks
             .create(CreateWebhook {
                 name: input.name,
                 url: input.url,
@@ -141,7 +141,7 @@ impl WebhookService {
         };
 
         let row = self
-            .repo()
+            .webhooks
             .update(
                 id,
                 UpdateWebhook {
@@ -169,7 +169,7 @@ impl WebhookService {
     /// Delete a webhook, recording a `webhook.deleted` audit entry. Returns
     /// `NotFound` when no row was removed.
     pub(crate) async fn delete(&self, id: Uuid, actor: Option<Actor>) -> Result<(), ApiError> {
-        if self.repo().delete(id).await? {
+        if self.webhooks.delete(id).await? {
             audit::record(
                 &self.ledger,
                 actor,
@@ -191,7 +191,7 @@ impl WebhookService {
     /// [`ResourceService`](crate::services::resource) after create/replace/
     /// update/delete.
     pub(crate) async fn dispatch_event(&self, event: &str, payload: Value) {
-        let webhooks = match self.repo().list().await {
+        let webhooks = match self.webhooks.list().await {
             Ok(rows) => rows,
             Err(err) => {
                 tracing::error!(error = %err, event, "load webhooks for dispatch failed");
