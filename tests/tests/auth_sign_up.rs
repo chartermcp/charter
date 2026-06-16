@@ -78,7 +78,7 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
     assert!(body["meta"]["session"].is_object(), "meta carries session");
 
     let row: (String, bool) =
-        sqlx::query_as(r#"SELECT email, email_verified FROM users WHERE email = $1"#)
+        sqlx::query_as(r"SELECT email, email_verified FROM users WHERE email = $1")
             .bind(&email)
             .fetch_one(&app.pool)
             .await

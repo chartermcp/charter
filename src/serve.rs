@@ -84,10 +84,10 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // The same `setup` flag gates the api data-plane/auth surface and the
     // metadata registry router, so a single install opens both.
     let app_state = api::AppState::new(
-        db.clone(),
+        Arc::<Postgres>::clone(&db),
         pool.clone(),
-        ledger.clone(),
-        queue.clone(),
+        Arc::<PostgresLedger>::clone(&ledger),
+        Arc::<PostgresQueue>::clone(&queue),
         auth_state,
         setup,
         install,
@@ -100,10 +100,10 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     if docs::disabled_from_env() {
         println!("docs site disabled (SNAAPI_DISABLE_DOCS)");
     } else {
-        let api_name = std::env::var("SNAAPI_API_NAME").unwrap_or("snaapi".to_owned());
+        let api_name = std::env::var("SNAAPI_API_NAME").unwrap_or_else(|_| "snaapi".into());
 
         app = app.merge(docs::router(
-            db.clone(),
+            Arc::<Postgres>::clone(&db),
             api_name,
             env!("CARGO_PKG_VERSION"),
         ));
