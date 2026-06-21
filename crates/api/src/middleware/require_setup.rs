@@ -10,9 +10,9 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
-use setup::Setup;
 use validation::ErrorDocument;
 
+use crate::services::install::is_installed;
 use crate::state::AppState;
 
 pub(crate) async fn require_setup(
@@ -20,9 +20,9 @@ pub(crate) async fn require_setup(
     req: Request,
     next: Next,
 ) -> Response {
-    match Setup::new(state.pool.clone()).is_installed().await {
-        Ok(result) if result.is_installed => next.run(req).await,
-        Ok(_) => setup_required(),
+    match is_installed(&state.pool).await {
+        Ok(true) => next.run(req).await,
+        Ok(false) => setup_required(),
         Err(err) => {
             tracing::error!(error = %err, "setup probe failed");
             setup_required()

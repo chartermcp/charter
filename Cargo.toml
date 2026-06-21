@@ -12,7 +12,6 @@ members = [
     "crates/openapi",
     "crates/otel",
     "crates/queue",
-    "crates/setup",
     "crates/validation",
     "crates/api",
     "tests",
@@ -125,7 +124,6 @@ ledger = { path = "crates/ledger" }
 config = { path = "crates/config" }
 otel = { path = "crates/otel" }
 queue = { path = "crates/queue" }
-setup = { path = "crates/setup" }
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",

@@ -1,7 +1,9 @@
 //! Install service: bootstraps a fresh instance (verify credential, create the
 //! first admin + credential account + API key, stamp the `setup` table). Ported
 //! from the former `metadata` crate's `install.rs`; `InstallConfig` now lives
-//! here.
+//! here. The thin `setup`-table store (probe + advisory-lock stamp) lives here
+//! too — it's only ever exercised by the install flow and the `require_setup`
+//! gate.
 
 use axum::http::{HeaderMap, header};
 use db::Pool;
@@ -9,7 +11,6 @@ use db::auth::{CreateAccount, CreateApiKey, CreateUser, UserRow};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
-use setup::{CompleteInstall, Setup};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 use validation::rules::email as email_rule;
@@ -17,6 +18,26 @@ use validation::rules::email as email_rule;
 use crate::error::ApiError;
 use crate::services::auth::state::AuthState;
 use crate::services::auth::{password, tokens};
+
+/// Cluster-wide advisory-lock key serializing concurrent install attempts. The
+/// constant spells `SNAPSETP` in ASCII; the bit pattern is reinterpreted as
+/// `i64` because that's the type Postgres' `pg_advisory_*` functions take.
+#[allow(clippy::cast_possible_wrap)] // deliberate bit-pattern reinterpretation
+const ADVISORY_LOCK_KEY: i64 = 0x534E_4150_5345_5450_u64 as i64;
+
+/// SQL predicate for "the install has completed" — the singleton `setup` row
+/// exists with `installed_at` stamped. A row with only `started_at` set, or no
+/// row at all, is not installed.
+const INSTALLED_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM setup WHERE installed_at IS NOT NULL)";
+
+/// Probe whether the instance has completed setup. The `require_setup` gate
+/// calls this on every request to a gated route, and `snaapi serve` calls it
+/// once at startup for first-run guidance.
+pub async fn is_installed(pool: &Pool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(INSTALLED_EXISTS)
+        .fetch_one(pool)
+        .await
+}
 
 /// Expected issuer of the install JWT.
 pub(crate) const EXPECTED_ISSUER: &str = "snaapi-console";
@@ -88,7 +109,7 @@ struct InstallClaims {
 }
 
 /// Service that performs the one-shot install. Composes the `auth` repositories
-/// (users/accounts/api keys), the `setup` store (over `Pool`), and the
+/// (users/accounts/api keys), the `setup` table (over `Pool`), and the
 /// [`InstallConfig`].
 #[derive(Clone)]
 pub(crate) struct InstallService {
@@ -157,21 +178,35 @@ impl InstallService {
 
         // 4. Fast-path pre-check (no lock contention for the common "already
         //    installed" case).
-        let setup = Setup::new(self.pool.clone());
-        if setup.is_installed().await?.is_installed {
+        if is_installed(&self.pool).await? {
             return Err(ApiError::AlreadyInstalled);
         }
 
-        // 5. Acquire the cluster-wide advisory lock. Concurrent callers block here.
-        let mut guard = setup.lock().await.map_err(|err| {
-            tracing::error!(error = %err, "failed to acquire setup advisory lock");
+        // 5. Begin a transaction and take the cluster-wide advisory lock.
+        //    Concurrent callers block here until the holder's transaction ends.
+        //    `pg_advisory_xact_lock` releases on commit/rollback/drop — a
+        //    session lock would leak, since sqlx returns the connection to the
+        //    pool without closing it.
+        let mut tx = self.pool.begin().await.map_err(|err| {
+            tracing::error!(error = %err, "failed to begin setup transaction");
             ApiError::Internal
         })?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(ADVISORY_LOCK_KEY)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to acquire setup advisory lock");
+                ApiError::Internal
+            })?;
 
-        // 6. Re-check under the lock: a racing caller that won the lock first will
-        //    have committed the setup row, which we see here — bail before creating
-        //    any orphaned user rows.
-        if guard.is_installed().await? {
+        // 6. Re-check under the lock: a racing caller that won the lock first
+        //    will have committed the setup row, which we see here — bail before
+        //    creating any orphaned user rows.
+        if sqlx::query_scalar::<_, bool>(INSTALLED_EXISTS)
+            .fetch_one(&mut *tx)
+            .await?
+        {
             return Err(ApiError::AlreadyInstalled);
         }
 
@@ -238,17 +273,22 @@ impl InstallService {
             })
             .await?;
 
-        // 10. Stamp the setup row and commit, releasing the lock. `api_name`/
-        //     `api_description` aren't in the install payload (the `name` field is
-        //     the admin person's name, not the API's), so they stay NULL.
-        guard
-            .complete(CompleteInstall {
-                installed_by: user.id,
-                installed_version: env!("CARGO_PKG_VERSION").to_owned(),
-                api_name: None,
-                api_description: None,
-            })
-            .await?;
+        // 10. Stamp the setup row and commit, releasing the lock. `ON CONFLICT
+        //     DO NOTHING` backstops the `_setup_singleton` unique index; the
+        //     advisory lock plus the in-lock re-check are the primary
+        //     serialization. `api_name`/`api_description` aren't in the install
+        //     payload (the `name` field is the admin person's name, not the
+        //     API's), so they stay NULL.
+        sqlx::query(
+            "INSERT INTO setup (started_at, installed_at, installed_by, installed_version) \
+             VALUES (CURRENT_DATE, CURRENT_DATE, $1, $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user.id)
+        .bind(env!("CARGO_PKG_VERSION"))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
 
         // 11. Hand the new admin plus the plaintext token (shown exactly once)
         //     back to the handler to format. The committed `setup` row above is

@@ -29,7 +29,7 @@ pub enum ApiError {
     Database(#[from] db::Error),
 
     #[error("setup error: {0}")]
-    Setup(#[from] setup::Error),
+    Setup(#[from] sqlx::Error),
 
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),

@@ -113,8 +113,8 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "setup",
  "sha2 0.10.9",
+ "sqlx",
  "subtle",
  "thiserror",
  "time",
@@ -3051,20 +3051,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "setup"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "db",
- "sqlx",
- "testcontainers",
- "testcontainers-modules",
- "thiserror",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "sha1"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3171,7 +3157,6 @@ dependencies = [
  "queue",
  "reqwest",
  "serde_json",
- "setup",
  "tokio",
  "uuid",
 ]

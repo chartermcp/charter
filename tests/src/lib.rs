@@ -119,10 +119,12 @@ impl TestApp {
         // for tests that don't drive the real install flow. `installed_by` is
         // nullable, so no user row is required.
         if options.setup_initially_ready {
-            sqlx::query("INSERT INTO setup (started_at, installed_at) VALUES (CURRENT_DATE, CURRENT_DATE)")
-                .execute(&pool)
-                .await
-                .expect("seed setup as installed");
+            sqlx::query(
+                "INSERT INTO setup (started_at, installed_at) VALUES (CURRENT_DATE, CURRENT_DATE)",
+            )
+            .execute(&pool)
+            .await
+            .expect("seed setup as installed");
         }
 
         // Bind first so the harness's `base_url` matches the OAuth provider's

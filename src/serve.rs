@@ -46,12 +46,12 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     let installed = match db::ensure_schema(&pool, &[ledger::STATEMENTS]).await {
         Ok(()) => {
             println!("migrations applied on {db_host}");
-            match setup::Setup::new(pool.clone()).is_installed().await {
-                Ok(result) if result.is_installed => {
+            match api::is_installed(&pool).await {
+                Ok(true) => {
                     println!("setup complete; /v1/metadata is open");
                     true
                 }
-                Ok(_) => {
+                Ok(false) => {
                     println!(
                         "setup incomplete; /v1/metadata returns 503 \
                          until the first user is created"
