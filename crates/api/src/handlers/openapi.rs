@@ -14,6 +14,7 @@
 //! immediately when registry rows are edited.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -78,11 +79,11 @@ async fn build(state: &AppState, params: &HashMap<String, String>) -> Result<Val
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"));
 
     let pool = state.db.clone();
-    let resources = Resources::new(pool.clone())
+    let resources = Resources::new(Arc::<dyn db::Database>::clone(&pool))
         .list()
         .await
         .map_err(|err| internal_error(&format!("failed to list resources: {err}")))?;
-    let fields = Fields::new(pool.clone())
+    let fields = Fields::new(Arc::<dyn db::Database>::clone(&pool))
         .list(FieldsFilter::default())
         .await
         .map_err(|err| internal_error(&format!("failed to list fields: {err}")))?;
