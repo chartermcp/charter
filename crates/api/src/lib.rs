@@ -43,10 +43,6 @@ pub use crate::services::auth::state::AuthState;
 pub use crate::services::auth::tokens;
 pub use crate::services::install::InstallConfig;
 pub use error::ApiError;
-// Re-export the shared setup ready-flag so top-level callers (`serve.rs`, the
-// integration harness) can seed the gate without depending on the `setup` crate
-// directly.
-pub use setup::SetupState;
 pub use state::AppState;
 
 /// Per-router toggles that [`router_with`] consumes to decide which optional
@@ -101,7 +97,7 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
         )
         .layer(from_fn_with_state(
             state.clone(),
-            setup::require_setup::<AppState>,
+            middleware::require_setup::require_setup,
         ));
 
     let mut root = Router::new()
@@ -166,7 +162,7 @@ fn metadata_router(state: AppState) -> Router {
         .merge(ledger::routes::<AppState>())
         .layer(from_fn_with_state(
             state.clone(),
-            setup::require_setup::<AppState>,
+            middleware::require_setup::require_setup,
         ))
         .layer(from_fn_with_state(
             state.clone(),

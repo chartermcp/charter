@@ -3,9 +3,9 @@
 //!
 //! Bootstraps a fresh instance: verifies a short-lived console-issued `EdDSA`
 //! JWT (or a static setup token), creates the first admin user (+ credential
-//! account + API key), stamps the `setup` table, and flips the in-process
-//! `SetupState` gate open. The heavy lifting lives in the service; this handler
-//! only extracts the request and formats the 201 response.
+//! account + API key), and stamps the `setup` table — which is what opens the
+//! `require_setup` gate for subsequent requests. The heavy lifting lives in the
+//! service; this handler only extracts the request and formats the 201 response.
 
 use axum::body::Bytes;
 use axum::extract::State;

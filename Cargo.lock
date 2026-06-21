@@ -3054,7 +3054,6 @@ dependencies = [
 name = "setup"
 version = "0.1.0"
 dependencies = [
- "axum",
  "chrono",
  "db",
  "sqlx",
@@ -3062,9 +3061,7 @@ dependencies = [
  "testcontainers-modules",
  "thiserror",
  "tokio",
- "tracing",
  "uuid",
- "validation",
 ]
 
 [[package]]

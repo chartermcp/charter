@@ -11,12 +11,6 @@
     )
 )]
 
-mod middleware;
-mod state;
-
-pub use middleware::require_setup;
-pub use state::SetupState;
-
 use chrono::NaiveDate;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;

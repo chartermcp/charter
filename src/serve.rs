@@ -1,7 +1,7 @@
 use std::process::Command;
 use std::{io, sync::Arc};
 
-use api::{AuthConfig, AuthState, SetupState};
+use api::{AuthConfig, AuthState};
 use axum::Router;
 use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
@@ -40,26 +40,27 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
 
     // Apply migrations on every start. Schema readiness is a startup concern;
     // it is distinct from "setup", which is whether the first user has been
-    // created. Once migrations are applied, seed the `/v1/metadata` gate from
-    // the setup table so those routes stay closed (503) until setup completes.
-    let setup = match db::ensure_schema(&pool, &[ledger::STATEMENTS]).await {
+    // created. The `require_setup` gate probes the `setup` table on every
+    // request, so this startup probe only drives first-run guidance below — the
+    // gate stays correct regardless.
+    let installed = match db::ensure_schema(&pool, &[ledger::STATEMENTS]).await {
         Ok(()) => {
             println!("migrations applied on {db_host}");
             match setup::Setup::new(pool.clone()).is_installed().await {
                 Ok(result) if result.is_installed => {
                     println!("setup complete; /v1/metadata is open");
-                    SetupState::new(true)
+                    true
                 }
                 Ok(_) => {
                     println!(
                         "setup incomplete; /v1/metadata returns 503 \
                          until the first user is created"
                     );
-                    SetupState::new(false)
+                    false
                 }
                 Err(err) => {
                     eprintln!("warning: setup probe failed on {db_host}: {err}");
-                    SetupState::new(false)
+                    false
                 }
             }
         }
@@ -68,7 +69,7 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
                 "warning: applying migrations failed on {db_host}: {err}\n\
                  requests under /v1/metadata will return 503 until the schema is initialized"
             );
-            SetupState::new(false)
+            false
         }
     };
 
@@ -77,19 +78,16 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // yet and no install mechanism is configured, mint a one-time bootstrap
     // token so a bare `snaapi serve` can still complete setup. The generated
     // token lives only in memory and is regenerated on every start.
-    let install = build_install_config(addr, setup_token, setup.is_ready());
+    let install = build_install_config(addr, setup_token, installed);
     let auth_config = AuthConfig::from_env();
     let auth_state = AuthState::new(pool.clone(), auth_config);
 
-    // The same `setup` flag gates the api data-plane/auth surface and the
-    // metadata registry router, so a single install opens both.
     let app_state = api::AppState::new(
         Arc::<Postgres>::clone(&db),
         pool.clone(),
         Arc::<PostgresLedger>::clone(&ledger),
         Arc::<PostgresQueue>::clone(&queue),
         auth_state,
-        setup,
         install,
     );
 

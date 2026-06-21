@@ -1,8 +1,9 @@
 //! Shared application state. Holds the storage/ports plus the constructed
 //! services the handlers call (`state.records.list(...)`,
 //! `state.resources.get(...)`, …). `FromRef` impls expose the inner ports so
-//! the generic merged routers (`fields`/`webhooks`/`ledger`) and the shared
-//! `require_setup` gate can pull what they need.
+//! the generic merged routers (`fields`/`webhooks`/`ledger`) and the
+//! `require_setup` gate (which probes the `setup` table over `Pool`) can pull
+//! what they need.
 
 use std::sync::Arc;
 
@@ -10,7 +11,6 @@ use axum::extract::FromRef;
 use axum_extra::extract::cookie::Key;
 use db::{Database, Ledger, Pool};
 use queue::Queue;
-use setup::SetupState;
 
 use crate::services::auth::AuthService;
 use crate::services::auth::state::AuthState;
@@ -36,9 +36,6 @@ pub struct AppState {
     pub auth: AuthState,
     /// Auth business-logic service (handler → service → repositories).
     pub(crate) authn: AuthService,
-    /// Shared install-state flag gating the data plane, auth surface, and the
-    /// registry routes — one install opens every gate at once.
-    pub setup: SetupState,
     /// Install verification config for `/v1/metadata/setup`.
     pub install: InstallConfig,
 
@@ -58,7 +55,6 @@ impl AppState {
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
         auth: AuthState,
-        setup: SetupState,
         install: InstallConfig,
     ) -> Self {
         let webhooks =
@@ -72,8 +68,7 @@ impl AppState {
         let resources = RegistryResourceService::new(Arc::clone(&db), Arc::clone(&ledger));
         let permissions = PermissionService::new(Arc::clone(&db), Arc::clone(&ledger));
         let fields = FieldService::new(Arc::clone(&db), Arc::clone(&ledger));
-        let installer =
-            InstallService::new(auth.clone(), pool.clone(), setup.clone(), install.clone());
+        let installer = InstallService::new(auth.clone(), pool.clone(), install.clone());
         let authn = AuthService::new(auth.clone());
         Self {
             db,
@@ -82,7 +77,6 @@ impl AppState {
             queue,
             auth,
             authn,
-            setup,
             install,
             records,
             resources,
@@ -116,12 +110,5 @@ impl FromRef<AppState> for Arc<dyn Database> {
 impl FromRef<AppState> for Pool {
     fn from_ref(state: &AppState) -> Self {
         state.pool.clone()
-    }
-}
-
-// Lets the shared `setup::require_setup` gate pull the ready-flag out.
-impl FromRef<AppState> for SetupState {
-    fn from_ref(state: &AppState) -> Self {
-        state.setup.clone()
     }
 }

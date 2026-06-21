@@ -1,7 +1,7 @@
 //! Install service: bootstraps a fresh instance (verify credential, create the
-//! first admin + credential account + API key, stamp the `setup` table, open
-//! the in-process gate). Ported from the former `metadata` crate's
-//! `install.rs`; `InstallConfig` now lives here.
+//! first admin + credential account + API key, stamp the `setup` table). Ported
+//! from the former `metadata` crate's `install.rs`; `InstallConfig` now lives
+//! here.
 
 use axum::http::{HeaderMap, header};
 use db::Pool;
@@ -9,7 +9,7 @@ use db::auth::{CreateAccount, CreateApiKey, CreateUser, UserRow};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
-use setup::{CompleteInstall, Setup, SetupState};
+use setup::{CompleteInstall, Setup};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 use validation::rules::email as email_rule;
@@ -88,35 +88,30 @@ struct InstallClaims {
 }
 
 /// Service that performs the one-shot install. Composes the `auth` repositories
-/// (users/accounts/api keys), the `setup` store (over `Pool`), the in-process
-/// `SetupState` gate, and the [`InstallConfig`].
+/// (users/accounts/api keys), the `setup` store (over `Pool`), and the
+/// [`InstallConfig`].
 #[derive(Clone)]
 pub(crate) struct InstallService {
     pub(crate) auth: AuthState,
     pub(crate) pool: Pool,
-    pub(crate) setup: SetupState,
     pub(crate) install: InstallConfig,
 }
 
 impl InstallService {
-    pub(crate) const fn new(
-        auth: AuthState,
-        pool: Pool,
-        setup: SetupState,
-        install: InstallConfig,
-    ) -> Self {
+    pub(crate) const fn new(auth: AuthState, pool: Pool, install: InstallConfig) -> Self {
         Self {
             auth,
             pool,
-            setup,
             install,
         }
     }
 
     /// Run the one-shot install: verify the credential, create the first admin
-    /// user (+ credential account + API key), stamp the `setup` table, and open
-    /// the in-process gate. Returns the new admin row plus the plaintext API key
-    /// (shown exactly once) for the handler to format into the 201 response.
+    /// user (+ credential account + API key), and stamp the `setup` table.
+    /// Stamping is what opens the gate — the next request to a gated route
+    /// probes the table and passes. Returns the new admin row plus the plaintext
+    /// API key (shown exactly once) for the handler to format into the 201
+    /// response.
     pub(crate) async fn install(
         &self,
         headers: &HeaderMap,
@@ -255,12 +250,9 @@ impl InstallService {
             })
             .await?;
 
-        // 11. Open the `/v1/metadata` gate in-process so the very next request
-        //     doesn't have to re-probe the database.
-        self.setup.mark_ready();
-
-        // 12. Hand the new admin plus the plaintext token (shown exactly once)
-        //     back to the handler to format.
+        // 11. Hand the new admin plus the plaintext token (shown exactly once)
+        //     back to the handler to format. The committed `setup` row above is
+        //     what opens the gate for subsequent requests.
         Ok((user, api_key_plaintext))
     }
 

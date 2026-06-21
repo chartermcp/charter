@@ -1,20 +1,17 @@
 # Setup
 
 This crate is the bounded context for first-run installation. It owns the
-database logic for recording/reading setup state (used by the
-`POST /v1/metadata/setup` endpoint, whose HTTP handler lives in the `metadata`
-crate), the shared `SetupState` ready-flag, and the `require_setup` gate
-middleware.
+database logic for recording/reading setup state, used by the
+`POST /v1/metadata/setup` endpoint and by the `require_setup` gate middleware —
+both of which live in the `api` crate.
 
 - **`Setup` / `LockedInstall`** — connect to the database, read installed state,
   and (under an advisory lock) stamp the singleton `setup` row.
-- **`SetupState`** — a cheap `Arc<AtomicBool>` cache of "is the instance
-  installed?", shared (cloned) across every gated router so one `mark_ready()`
-  opens them all.
-- **`require_setup<S>`** — a generic Axum middleware that 503s any router until
-  setup completes. It's generic over the router state via `FromRef`, so both the
-  `metadata` registry router and the `api` data-plane/auth surface mount the same
-  gate without depending on each other.
+
+The gate itself is the `api` crate's `require_setup` middleware: it probes
+`Setup::is_installed()` on every request to a gated route and 503s until the
+`setup` row is stamped. There is no in-process cache — the table is the single
+source of truth.
 
 ## Install serialization
 

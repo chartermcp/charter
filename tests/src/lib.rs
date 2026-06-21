@@ -47,9 +47,11 @@ pub struct SpawnOptions {
     /// it doesn't have to mutate process env vars (which would race against
     /// other parallel tests).
     pub openapi_enabled: bool,
-    /// Seeds the `/v1/metadata` setup gate. Default: `true` so existing tests
-    /// (which never call `/setup`) keep their open registry. The setup-endpoint
-    /// tests flip this to `false` to exercise the install flow from scratch.
+    /// Stamps the `setup` table as installed so the `require_setup` gate (which
+    /// probes the table on every request) lets routes through. Default: `true`
+    /// so existing tests (which never call `/setup`) keep their open registry.
+    /// The setup-endpoint tests flip this to `false` to exercise the install
+    /// flow from scratch.
     pub setup_initially_ready: bool,
     /// Console-verification config for the `/v1/metadata/setup` endpoint.
     /// Default: empty (endpoint returns 503 `setup_not_configured`). The setup
@@ -113,6 +115,16 @@ impl TestApp {
             .await
             .expect("apply schema");
 
+        // Stamp the `setup` table as installed so the `require_setup` gate opens
+        // for tests that don't drive the real install flow. `installed_by` is
+        // nullable, so no user row is required.
+        if options.setup_initially_ready {
+            sqlx::query("INSERT INTO setup (started_at, installed_at) VALUES (CURRENT_DATE, CURRENT_DATE)")
+                .execute(&pool)
+                .await
+                .expect("seed setup as installed");
+        }
+
         // Bind first so the harness's `base_url` matches the OAuth provider's
         // `callbackURL` allow-list (`base_url` is always trusted).
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -137,7 +149,6 @@ impl TestApp {
         mutate(&mut config);
 
         let auth_state = AuthState::new(pool.clone(), config.clone());
-        let setup_state = api::SetupState::new(options.setup_initially_ready);
         // Same storage-port wiring as `snaapi serve`: the API works against
         // the `Database`/`Ledger`/`Queue` traits, backed here by the
         // per-test Postgres container.
@@ -154,7 +165,6 @@ impl TestApp {
                 app_ledger,
                 queue,
                 auth_state,
-                setup_state,
                 options.install_config.clone(),
             ),
             router_options,
