@@ -1,7 +1,7 @@
 use std::process::Command;
 use std::{io, sync::Arc};
 
-use api::{AuthConfig, AuthState};
+use api::AuthConfig;
 use axum::Router;
 use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
@@ -80,14 +80,13 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     // token lives only in memory and is regenerated on every start.
     let install = build_install_config(addr, setup_token, installed);
     let auth_config = AuthConfig::from_env();
-    let auth_state = AuthState::new(pool.clone(), auth_config);
 
     let app_state = api::AppState::new(
         Arc::<Postgres>::clone(&db),
         pool.clone(),
         Arc::<PostgresLedger>::clone(&ledger),
         Arc::<PostgresQueue>::clone(&queue),
-        auth_state,
+        auth_config,
         install,
     );
 

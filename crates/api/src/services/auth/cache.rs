@@ -27,19 +27,19 @@ const MAX_CAPACITY: u64 = 10_000;
 /// resolved `UserRow` (not just `user_id`) so the middleware can answer
 /// `whoami` without a second DB read inside the TTL window.
 #[derive(Debug, Clone)]
-pub struct CachedAuth {
-    pub key_id: Uuid,
-    pub user: UserRow,
+pub(crate) struct CachedAuth {
+    pub(crate) key_id: Uuid,
+    pub(crate) user: UserRow,
     /// Decoded permissions JSON from `apikey.permissions`, or `None` for
     /// admin/unrestricted keys.
-    pub permissions: Option<serde_json::Value>,
+    pub(crate) permissions: Option<serde_json::Value>,
     /// Earliest of (apikey.expiresAt, now+TTL); the middleware short-circuits
     /// when current time is past this.
-    pub expires_at: DateTime<Utc>,
+    pub(crate) expires_at: DateTime<Utc>,
 }
 
 #[derive(Clone)]
-pub struct AuthCache {
+pub(crate) struct AuthCache {
     inner: Arc<Inner>,
 }
 
@@ -52,7 +52,7 @@ struct Inner {
 }
 
 impl AuthCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
                 by_hash: Cache::builder()
@@ -67,11 +67,11 @@ impl AuthCache {
         }
     }
 
-    pub async fn get(&self, hashed_token: &str) -> Option<CachedAuth> {
+    pub(crate) async fn get(&self, hashed_token: &str) -> Option<CachedAuth> {
         self.inner.by_hash.get(hashed_token).await
     }
 
-    pub async fn insert(&self, hashed_token: String, value: CachedAuth) {
+    pub(crate) async fn insert(&self, hashed_token: String, value: CachedAuth) {
         self.inner
             .by_key_id
             .insert(value.key_id, hashed_token.clone())
@@ -79,23 +79,13 @@ impl AuthCache {
         self.inner.by_hash.insert(hashed_token, value).await;
     }
 
-    pub async fn invalidate(&self, hashed_token: &str) {
-        self.inner.by_hash.invalidate(hashed_token).await;
-    }
-
     /// Evict by `apikey.id`. Used by the api-key DELETE handler so a revoked
     /// key stops authenticating immediately rather than ≤ 60 s later.
-    pub async fn invalidate_by_key_id(&self, key_id: Uuid) {
+    pub(crate) async fn invalidate_by_key_id(&self, key_id: Uuid) {
         if let Some(hash) = self.inner.by_key_id.get(&key_id).await {
             self.inner.by_hash.invalidate(&hash).await;
             self.inner.by_key_id.invalidate(&key_id).await;
         }
-    }
-
-    /// Diagnostic: how many entries are currently held. Best-effort —
-    /// moka returns an approximate count.
-    pub fn approximate_len(&self) -> u64 {
-        self.inner.by_hash.entry_count()
     }
 }
 

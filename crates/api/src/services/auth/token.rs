@@ -34,7 +34,7 @@ impl AuthService {
         ip: &str,
         body: &TokenRequest,
     ) -> Result<TokenOutcome, ApiError> {
-        let state = &self.auth;
+        let state = self;
 
         if body.email.is_empty() || body.password.is_empty() {
             return Err(ApiError::AuthBadRequest(

@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use api::{AuthConfig, AuthState, OAuthProviders};
+use api::{AuthConfig, OAuthProviders};
 use db::Pool;
 use db::auth::{UpdateUser, Users};
 use serde_json::{Value, json};
@@ -150,7 +150,6 @@ impl TestApp {
         };
         mutate(&mut config);
 
-        let auth_state = AuthState::new(pool.clone(), config.clone());
         // Same storage-port wiring as `snaapi serve`: the API works against
         // the `Database`/`Ledger`/`Queue` traits, backed here by the
         // per-test Postgres container.
@@ -166,7 +165,7 @@ impl TestApp {
                 pool.clone(),
                 app_ledger,
                 queue,
-                auth_state,
+                config.clone(),
                 options.install_config.clone(),
             ),
             router_options,

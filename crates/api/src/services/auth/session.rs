@@ -19,7 +19,7 @@ impl AuthService {
     /// expired (purged here), or orphaned session — the handler renders all of
     /// these as `{ "data": null }`.
     pub(crate) async fn get_session(&self, token: &str) -> Result<Option<SessionView>, ApiError> {
-        let state = &self.auth;
+        let state = self;
 
         let Some(session) = state.sessions().find_by_token(token).await? else {
             return Ok(None);
@@ -41,7 +41,7 @@ impl AuthService {
     /// Delete the session named by `token` (if any). Idempotent — a request
     /// without a session is a no-op.
     pub(crate) async fn sign_out(&self, token: &str) -> Result<(), ApiError> {
-        self.auth.sessions().delete_by_token(token).await?;
+        self.sessions().delete_by_token(token).await?;
         Ok(())
     }
 }

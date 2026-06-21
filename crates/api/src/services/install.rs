@@ -16,7 +16,7 @@ use uuid::Uuid;
 use validation::rules::email as email_rule;
 
 use crate::error::ApiError;
-use crate::services::auth::state::AuthState;
+use crate::services::auth::AuthService;
 use crate::services::auth::{password, tokens};
 
 /// Cluster-wide advisory-lock key serializing concurrent install attempts. The
@@ -113,13 +113,13 @@ struct InstallClaims {
 /// [`InstallConfig`].
 #[derive(Clone)]
 pub(crate) struct InstallService {
-    pub(crate) auth: AuthState,
+    pub(crate) auth: AuthService,
     pub(crate) pool: Pool,
     pub(crate) install: InstallConfig,
 }
 
 impl InstallService {
-    pub(crate) const fn new(auth: AuthState, pool: Pool, install: InstallConfig) -> Self {
+    pub(crate) const fn new(auth: AuthService, pool: Pool, install: InstallConfig) -> Self {
         Self {
             auth,
             pool,

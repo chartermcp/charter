@@ -22,7 +22,7 @@ pub(crate) struct SignInOutcome {
 #[allow(clippy::multiple_inherent_impl)] // AuthService is intentionally split per-endpoint across files (mirrors the webhook fold).
 impl AuthService {
     pub(crate) async fn sign_in(&self, body: &SignInRequest) -> Result<SignInOutcome, ApiError> {
-        let state = &self.auth;
+        let state = self;
         if !state.config.email_password_enabled {
             return Err(ApiError::AuthForbidden);
         }

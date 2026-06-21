@@ -20,9 +20,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::ApiError;
+use crate::services::auth::AuthService;
 use crate::services::auth::cache::CachedAuth;
 use crate::services::auth::cookies;
-use crate::services::auth::state::AuthState;
 use crate::services::auth::tokens;
 use crate::state::AppState;
 
@@ -94,7 +94,7 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
 }
 
 pub(crate) async fn resolve_bearer(
-    state: &AuthState,
+    state: &AuthService,
     plaintext: &str,
 ) -> Result<Principal, ApiError> {
     let hashed = tokens::hash_api_key(plaintext);
@@ -202,7 +202,10 @@ pub(crate) async fn resolve_bearer(
     })
 }
 
-pub(crate) async fn resolve_cookie(state: &AuthState, token: &str) -> Result<Principal, ApiError> {
+pub(crate) async fn resolve_cookie(
+    state: &AuthService,
+    token: &str,
+) -> Result<Principal, ApiError> {
     let Some(session) = state.sessions().find_by_token(token).await? else {
         tracing::warn!(
             auth.kind = "session",

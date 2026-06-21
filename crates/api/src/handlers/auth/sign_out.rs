@@ -17,7 +17,7 @@ pub(crate) async fn handler(
     jar: SignedCookieJar,
 ) -> Result<impl IntoResponse, ApiError> {
     if let Some(token) = cookies::read_session(&jar) {
-        state.authn.sign_out(&token).await?;
+        state.auth.sign_out(&token).await?;
     }
     let jar = cookies::clear_session(jar, state.auth.config.cookie_secure);
 

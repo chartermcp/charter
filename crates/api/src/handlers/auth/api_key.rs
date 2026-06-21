@@ -24,7 +24,7 @@ pub(crate) async fn create(
     JsonBody(body): JsonBody<CreateApiKeyRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let created = state
-        .authn
+        .auth
         .create_api_key(principal.user().id, &body)
         .await?;
 
@@ -43,7 +43,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     principal: Principal,
 ) -> Result<impl IntoResponse, ApiError> {
-    let rows = state.authn.list_api_keys(principal.user().id).await?;
+    let rows = state.auth.list_api_keys(principal.user().id).await?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|row| {
@@ -61,7 +61,7 @@ pub(crate) async fn revoke(
     principal: Principal,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let deleted = state.authn.revoke_api_key(principal.user().id, id).await?;
+    let deleted = state.auth.revoke_api_key(principal.user().id, id).await?;
     let doc: Document<Value> = Document::new(Value::Null).with_meta(json!({ "success": deleted }));
     Ok(doc.into_response_with(StatusCode::OK))
 }

@@ -13,7 +13,7 @@ use db::{Database, Ledger, Pool};
 use queue::Queue;
 
 use crate::services::auth::AuthService;
-use crate::services::auth::state::AuthState;
+use crate::services::auth::config::AuthConfig;
 use crate::services::field::FieldService;
 use crate::services::install::{InstallConfig, InstallService};
 use crate::services::permission::PermissionService;
@@ -32,10 +32,9 @@ pub struct AppState {
     pub ledger: Arc<dyn Ledger>,
     /// Background-job port (CSV import dispatch).
     pub queue: Arc<dyn Queue>,
-    /// Authentication state (principal resolution, repositories).
-    pub auth: AuthState,
-    /// Auth business-logic service (handler → service → repositories).
-    pub(crate) authn: AuthService,
+    /// Auth service + dependency bundle: principal resolution, repositories,
+    /// and the business logic behind `/api/auth/*` (handler → service → repos).
+    pub(crate) auth: AuthService,
     /// Install verification config for `/v1/metadata/setup`.
     pub install: InstallConfig,
 
@@ -54,7 +53,7 @@ impl AppState {
         pool: Pool,
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
-        auth: AuthState,
+        auth_config: AuthConfig,
         install: InstallConfig,
     ) -> Self {
         let webhooks =
@@ -68,15 +67,14 @@ impl AppState {
         let resources = RegistryResourceService::new(Arc::clone(&db), Arc::clone(&ledger));
         let permissions = PermissionService::new(Arc::clone(&db), Arc::clone(&ledger));
         let fields = FieldService::new(Arc::clone(&db), Arc::clone(&ledger));
+        let auth = AuthService::new(pool.clone(), auth_config);
         let installer = InstallService::new(auth.clone(), pool.clone(), install.clone());
-        let authn = AuthService::new(auth.clone());
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
-            authn,
             install,
             records,
             resources,

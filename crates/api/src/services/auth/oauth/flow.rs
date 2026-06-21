@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::services::auth::AuthService;
-use crate::services::auth::state::AuthState;
 use crate::services::auth::tokens;
 
 use super::pkce;
@@ -48,7 +47,7 @@ impl AuthService {
         provider_param: &str,
         callback_url: Option<&str>,
     ) -> Result<AuthorizeOutcome, ApiError> {
-        let state = &self.auth;
+        let state = self;
         let provider = Provider::from_path(provider_param)
             .ok_or_else(|| ApiError::AuthBadRequest("provider".to_owned()))?;
         let cfg = state
@@ -92,7 +91,7 @@ impl AuthService {
         query: &CallbackParams,
         saved: Option<OAuthStateCookie>,
     ) -> Result<CallbackOutcome, ApiError> {
-        let state = &self.auth;
+        let state = self;
 
         // -------- 1. parse + provider validation ---------------------------
         let provider = Provider::from_path(provider_param)
@@ -248,7 +247,7 @@ fn build_auth_url(
 /// origins. Without this check an attacker can craft
 /// `/oauth/google/authorize?callbackURL=https://evil.example/steal` and the
 /// callback handler would 302 the just-authenticated user there.
-fn resolve_redirect(state: &AuthState, requested: Option<&str>) -> Result<String, ApiError> {
+fn resolve_redirect(state: &AuthService, requested: Option<&str>) -> Result<String, ApiError> {
     let Some(url) = requested.filter(|s| !s.is_empty()) else {
         return Ok(state.config.base_url.clone());
     };
@@ -354,7 +353,7 @@ async fn fetch_userinfo(
 // ---------------------------------------------------------------------------
 
 async fn upsert_user_and_account(
-    state: &AuthState,
+    state: &AuthService,
     provider: Provider,
     profile: &OAuthProfile,
     token: &TokenResponse,

@@ -28,7 +28,7 @@ impl AuthService {
         token: Option<&str>,
         body: &ChangePasswordRequest,
     ) -> Result<ChangePasswordOutcome, ApiError> {
-        let state = &self.auth;
+        let state = self;
 
         state
             .config

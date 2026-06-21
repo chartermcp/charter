@@ -32,7 +32,6 @@ impl AuthService {
             .filter(|s| !s.is_empty());
 
         let row = self
-            .auth
             .api_keys()
             .create(CreateApiKey {
                 user_id,
@@ -54,14 +53,13 @@ impl AuthService {
     }
 
     pub(crate) async fn list_api_keys(&self, user_id: Uuid) -> Result<Vec<ApiKeyRow>, ApiError> {
-        Ok(self.auth.api_keys().list_for_user(user_id).await?)
+        Ok(self.api_keys().list_for_user(user_id).await?)
     }
 
     /// Hard-delete `id` if it belongs to `user_id`. Returns whether a row was
     /// deleted. A non-owned key returns `Forbidden` (403 prevents enumeration).
     pub(crate) async fn revoke_api_key(&self, user_id: Uuid, id: Uuid) -> Result<bool, ApiError> {
         let key = self
-            .auth
             .api_keys()
             .get(id)
             .await?
@@ -70,9 +68,9 @@ impl AuthService {
             return Err(ApiError::AuthForbidden);
         }
 
-        let deleted = self.auth.api_keys().delete(id).await?;
+        let deleted = self.api_keys().delete(id).await?;
         if deleted {
-            self.auth.cache.invalidate_by_key_id(id).await;
+            self.cache.invalidate_by_key_id(id).await;
         }
         Ok(deleted)
     }

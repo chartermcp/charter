@@ -17,7 +17,7 @@ pub(crate) async fn handler(
     jar: SignedCookieJar,
     JsonBody(body): JsonBody<SignInRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let outcome = state.authn.sign_in(&body).await?;
+    let outcome = state.auth.sign_in(&body).await?;
 
     let jar = cookies::set_session(
         jar,

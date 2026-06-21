@@ -4,7 +4,7 @@
 //! (`snaapi_auth_session_token`) so clients can use the same auth path through
 //! `/api/auth/*` without changes. Cookies are signed (HMAC) by
 //! `axum_extra::extract::cookie::SignedCookieJar` using the cookie key in
-//! [`AuthState`](crate::services::auth::state::AuthState).
+//! [`AuthService`](crate::services::auth::AuthService).
 
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use chrono::{DateTime, Utc};

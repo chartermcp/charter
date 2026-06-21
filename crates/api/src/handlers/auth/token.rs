@@ -18,7 +18,7 @@ pub(crate) async fn handler(
     JsonBody(body): JsonBody<TokenRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let ip = client_ip(&headers);
-    let outcome = state.authn.issue_token(&ip, &body).await?;
+    let outcome = state.auth.issue_token(&ip, &body).await?;
 
     let row = outcome.row;
     let user = outcome.user;

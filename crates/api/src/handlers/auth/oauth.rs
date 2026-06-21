@@ -22,7 +22,7 @@ pub(crate) async fn authorize(
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, ApiError> {
     let outcome = state
-        .authn
+        .auth
         .oauth_authorize(&provider_param, query.callback_url.as_deref())?;
 
     let jar = oauth_state::set_state(jar, &outcome.state_cookie, outcome.cookie_secure);
@@ -46,7 +46,7 @@ pub(crate) async fn callback(
     let saved = oauth_state::read_state(&jar);
 
     match state
-        .authn
+        .auth
         .oauth_callback(&provider_param, &query, saved)
         .await?
     {
