@@ -1,4 +1,4 @@
-//! OpenAPI document endpoints (`/openapi.json`, `/openapi.yaml`). Mounted
+//! `OpenAPI` document endpoints (`/openapi.json`, `/openapi.yaml`). Mounted
 //! outside the setup gate. Toggled by [`disabled_from_env`].
 //!
 //! Filled in by Phase 2 Track A (ported from `api/src/handlers/openapi.rs`).

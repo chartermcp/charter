@@ -99,7 +99,7 @@ pub(crate) struct InstallService {
 }
 
 impl InstallService {
-    pub(crate) fn new(
+    pub(crate) const fn new(
         auth: AuthState,
         pool: Pool,
         setup: SetupState,
