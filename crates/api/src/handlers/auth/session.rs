@@ -20,7 +20,7 @@ pub(crate) async fn handler(
         return Ok(empty());
     };
 
-    let Some(view) = state.auth.get_session(&token).await? else {
+    let Some(view) = state.auth().get_session(&token).await? else {
         return Ok(empty());
     };
 

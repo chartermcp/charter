@@ -34,7 +34,7 @@ async fn healthz() -> (StatusCode, &'static str) {
 /// Readiness: the process can reach its database. 200 on a successful ping,
 /// 503 otherwise.
 async fn readyz(State(state): State<AppState>) -> (StatusCode, &'static str) {
-    match state.db.ping().await {
+    match state.db().ping().await {
         Ok(()) => (StatusCode::OK, "ready"),
         Err(err) => {
             tracing::warn!(error = %err, "readiness probe failed: database ping");

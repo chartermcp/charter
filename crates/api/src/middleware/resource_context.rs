@@ -11,7 +11,6 @@
 //! `ResourceContext` on the request for the downstream handler to consume.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::{Method, StatusCode};
@@ -65,7 +64,7 @@ pub(crate) async fn resource_context(
         }
     }
 
-    let resources = Resources::new(Arc::<dyn db::Database>::clone(&state.db));
+    let resources = Resources::new(state.db());
     let loaded = match resources.find(resource_param).await {
         Ok(Some(loaded)) => loaded,
         Ok(None) => {

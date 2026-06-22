@@ -16,7 +16,7 @@ use crate::http::jsonapi::{AsResource, Collection, Created, Document};
 use crate::state::AppState;
 
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
-    let rows = state.resources.list().await?;
+    let rows = state.resources().list().await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
     })
@@ -26,7 +26,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row = state.resources.get(id).await?;
+    let row = state.resources().get(id).await?;
     Ok(Document {
         data: row.as_resource(),
     })
@@ -38,7 +38,7 @@ pub(crate) async fn create(
     Valid(body): Valid<CreateResource>,
 ) -> Result<impl IntoResponse, ApiError> {
     let row = state
-        .resources
+        .resources()
         .create(body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Created(Document {
@@ -53,7 +53,7 @@ pub(crate) async fn update(
     Valid(body): Valid<UpdateResource>,
 ) -> Result<Document, ApiError> {
     let row = state
-        .resources
+        .resources()
         .update(id, body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Document {
@@ -67,7 +67,7 @@ pub(crate) async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     state
-        .resources
+        .resources()
         .delete(id, actor.map(|Extension(a)| a))
         .await?;
     Ok(StatusCode::NO_CONTENT)

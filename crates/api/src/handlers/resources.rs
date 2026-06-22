@@ -6,7 +6,7 @@
 //!
 //! Each handler extracts the request (state, the middleware-supplied
 //! [`ResourceContext`] + [`MiddlewarePrincipal`], path/query/body), parses the
-//! query string via [`crate::http::list_query`], calls one `state.records.*`
+//! query string via [`crate::http::list_query`], calls one `state.records().*`
 //! method, and maps the [`ServiceError`] / success payload to a `validation`
 //! JSON:API response.
 
@@ -55,7 +55,7 @@ pub(crate) async fn index(
         }
     };
 
-    match state.records.index(&ctx, &opts).await {
+    match state.records().index(&ctx, &opts).await {
         Ok(ListResult {
             data,
             included,
@@ -92,7 +92,7 @@ pub(crate) async fn show(
         }
     };
 
-    match state.records.show(&ctx, &opts, id).await {
+    match state.records().show(&ctx, &opts, id).await {
         Ok(ShowResult { data, included }) => finalize(data, included, None).into_response(),
         Err(err) => map_error(err),
     }
@@ -163,7 +163,7 @@ pub(crate) async fn store(
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     match state
-        .records
+        .records()
         .create(
             &ctx,
             principal.as_ref(),
@@ -194,7 +194,7 @@ pub(crate) async fn replace(
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     match state
-        .records
+        .records()
         .replace(
             &ctx,
             principal.as_ref(),
@@ -225,7 +225,7 @@ pub(crate) async fn update(
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     match state
-        .records
+        .records()
         .update(
             &ctx,
             principal.as_ref(),
@@ -255,7 +255,7 @@ pub(crate) async fn destroy(
     Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
     Path((_, id)): Path<(String, Uuid)>,
 ) -> Response {
-    match state.records.destroy(&ctx, principal.as_ref(), id).await {
+    match state.records().destroy(&ctx, principal.as_ref(), id).await {
         Ok(()) => Response::builder()
             .status(StatusCode::NO_CONTENT)
             .body(axum::body::Body::empty())
@@ -335,13 +335,13 @@ pub(crate) async fn import(
 
     match action {
         ImportAction::Preview => {
-            let report = state.records.import_preview(&ctx, &parsed);
+            let report = state.records().import_preview(&ctx, &parsed);
             preview_response(&resource_name, &report)
         }
         ImportAction::Import => {
             let created_by = principal.as_ref().map(|p| p.user().id);
             match state
-                .records
+                .records()
                 .import_dispatch(&ctx, &parsed, created_by, &resource_name)
                 .await
             {

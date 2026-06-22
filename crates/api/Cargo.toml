@@ -15,6 +15,7 @@ axum-extra = { version = "0.12.6", default-features = false, features = [
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 config = { path = "../config" }
+container = { path = "../container" }
 credentials = { path = "../credentials" }
 csv_import = { path = "../csv_import" }
 db = { path = "../db" }

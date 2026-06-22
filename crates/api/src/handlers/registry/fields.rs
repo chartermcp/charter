@@ -28,7 +28,7 @@ pub(crate) async fn list(
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, ApiError> {
     let rows = state
-        .fields
+        .fields()
         .list(FieldsFilter {
             resource_id: q.resource_id,
         })
@@ -42,7 +42,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row = state.fields.get(id).await?;
+    let row = state.fields().get(id).await?;
     Ok(Document {
         data: row.as_resource(),
     })
@@ -54,7 +54,7 @@ pub(crate) async fn create(
     Valid(body): Valid<CreateFieldInput>,
 ) -> Result<impl IntoResponse, ApiError> {
     let row = state
-        .fields
+        .fields()
         .create(body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Created(Document {
@@ -69,7 +69,7 @@ pub(crate) async fn update(
     Valid(body): Valid<UpdateFieldInput>,
 ) -> Result<Document, ApiError> {
     let row = state
-        .fields
+        .fields()
         .update(id, body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Document {
@@ -82,6 +82,6 @@ pub(crate) async fn delete(
     actor: Option<Extension<Actor>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    state.fields.delete(id, actor.map(|Extension(a)| a)).await?;
+    state.fields().delete(id, actor.map(|Extension(a)| a)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

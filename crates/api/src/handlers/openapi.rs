@@ -14,7 +14,6 @@
 //! immediately when registry rows are edited.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -22,9 +21,10 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
-use db::{Fields, FieldsFilter, Permissions, PermissionsFilter, Resources};
+use db::FieldsFilter;
 use serde_json::Value;
 
+use crate::services::permission::PermissionFilter;
 use crate::state::AppState;
 
 /// Query-param flag toggled by `?registry=true`. Any other value (including
@@ -78,17 +78,19 @@ async fn build(state: &AppState, params: &HashMap<String, String>) -> Result<Val
         .get(REGISTRY_FLAG)
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"));
 
-    let pool = Arc::<dyn db::Database>::clone(&state.db);
-    let resources = Resources::new(Arc::<dyn db::Database>::clone(&pool))
+    let resources = state
+        .resources()
         .list()
         .await
         .map_err(|err| internal_error(&format!("failed to list resources: {err}")))?;
-    let fields = Fields::new(Arc::<dyn db::Database>::clone(&pool))
+    let fields = state
+        .fields()
         .list(FieldsFilter::default())
         .await
         .map_err(|err| internal_error(&format!("failed to list fields: {err}")))?;
-    let permissions = Permissions::new(pool)
-        .list(PermissionsFilter::default())
+    let permissions = state
+        .permissions()
+        .list(PermissionFilter::default())
         .await
         .map_err(|err| internal_error(&format!("failed to list permissions: {err}")))?;
 

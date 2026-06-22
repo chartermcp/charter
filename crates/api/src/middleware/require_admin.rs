@@ -33,7 +33,7 @@ pub(crate) async fn require_admin(
         return ApiError::Unauthorized.into_response();
     };
 
-    if principal.user().role.as_deref() != Some(state.auth.config.admin_role.as_str()) {
+    if principal.user().role.as_deref() != Some(state.auth().config.admin_role.as_str()) {
         return ApiError::Forbidden.into_response();
     }
 

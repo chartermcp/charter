@@ -20,7 +20,7 @@ pub(crate) async fn require_setup(
     req: Request,
     next: Next,
 ) -> Response {
-    match is_installed(&state.pool).await {
+    match is_installed(&state.pool()).await {
         Ok(true) => next.run(req).await,
         Ok(false) => setup_required(),
         Err(err) => {

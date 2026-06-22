@@ -16,7 +16,7 @@ use crate::http::jsonapi::{AsResource, Collection, Created, Document};
 use crate::state::AppState;
 
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, ApiError> {
-    let rows = state.webhooks.list().await?;
+    let rows = state.webhooks().list().await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
     })
@@ -26,7 +26,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row = state.webhooks.get(id).await?;
+    let row = state.webhooks().get(id).await?;
     Ok(Document {
         data: row.as_resource(),
     })
@@ -38,7 +38,7 @@ pub(crate) async fn create(
     Valid(body): Valid<CreateWebhookInput>,
 ) -> Result<impl IntoResponse, ApiError> {
     let row = state
-        .webhooks
+        .webhooks()
         .create(body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Created(Document {
@@ -53,7 +53,7 @@ pub(crate) async fn update(
     Valid(body): Valid<UpdateWebhookInput>,
 ) -> Result<Document, ApiError> {
     let row = state
-        .webhooks
+        .webhooks()
         .update(id, body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Document {
@@ -67,7 +67,7 @@ pub(crate) async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     state
-        .webhooks
+        .webhooks()
         .delete(id, actor.map(|Extension(a)| a))
         .await?;
     Ok(StatusCode::NO_CONTENT)

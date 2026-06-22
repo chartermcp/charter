@@ -17,9 +17,9 @@ pub(crate) async fn handler(
     jar: SignedCookieJar,
 ) -> Result<impl IntoResponse, ApiError> {
     if let Some(token) = cookies::read_session(&jar) {
-        state.auth.sign_out(&token).await?;
+        state.auth().sign_out(&token).await?;
     }
-    let jar = cookies::clear_session(jar, state.auth.config.cookie_secure);
+    let jar = cookies::clear_session(jar, state.auth().config.cookie_secure);
 
     let doc: Document<Value> = Document::new(Value::Null).with_meta(json!({ "success": true }));
     Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))

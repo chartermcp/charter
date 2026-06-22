@@ -48,7 +48,9 @@ impl AsResource for PermissionRow {
 }
 
 /// Parsed `?resource_id=&role=` list filter, translated into a
-/// [`PermissionsFilter`] by [`PermissionService::list`].
+/// [`PermissionsFilter`] by [`PermissionService::list`]. `Default` (both fields
+/// `None`) means "no filter — list everything", as used by the openapi handler.
+#[derive(Default)]
 pub(crate) struct PermissionFilter {
     pub resource_id: Option<Uuid>,
     pub role: Option<String>,

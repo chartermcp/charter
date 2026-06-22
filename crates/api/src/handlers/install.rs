@@ -22,7 +22,7 @@ pub(crate) async fn handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let (user, token) = state.installer.install(&headers, &body).await?;
+    let (user, token) = state.installer().install(&headers, &body).await?;
 
     // Return the new admin plus the plaintext token (shown exactly once).
     let doc = Document::new(resource("user", user.id, &user)).with_meta(json!({ "token": token }));

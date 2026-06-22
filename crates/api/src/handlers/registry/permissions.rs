@@ -28,7 +28,7 @@ pub(crate) async fn list(
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, ApiError> {
     let rows = state
-        .permissions
+        .permissions()
         .list(PermissionFilter {
             resource_id: q.resource_id,
             role: q.role,
@@ -43,7 +43,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, ApiError> {
-    let row = state.permissions.get(id).await?;
+    let row = state.permissions().get(id).await?;
     Ok(Document {
         data: row.as_resource(),
     })
@@ -55,7 +55,7 @@ pub(crate) async fn create(
     Valid(body): Valid<CreatePermission>,
 ) -> Result<impl IntoResponse, ApiError> {
     let row = state
-        .permissions
+        .permissions()
         .create(body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Created(Document {
@@ -70,7 +70,7 @@ pub(crate) async fn update(
     Valid(body): Valid<UpdatePermission>,
 ) -> Result<Document, ApiError> {
     let row = state
-        .permissions
+        .permissions()
         .update(id, body, actor.map(|Extension(a)| a))
         .await?;
     Ok(Document {
@@ -84,7 +84,7 @@ pub(crate) async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     state
-        .permissions
+        .permissions()
         .delete(id, actor.map(|Extension(a)| a))
         .await?;
     Ok(StatusCode::NO_CONTENT)

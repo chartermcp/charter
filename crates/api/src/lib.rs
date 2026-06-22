@@ -34,6 +34,7 @@ mod handlers;
 mod http;
 pub mod jobs;
 mod middleware;
+mod providers;
 mod services;
 mod state;
 

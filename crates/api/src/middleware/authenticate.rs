@@ -62,7 +62,7 @@ impl FromRequestParts<AppState> for Principal {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // ---- 1. Bearer (API key) ------------------------------------------
         if let Some(token) = bearer_token(&parts.headers) {
-            return resolve_bearer(&state.auth, &token).await;
+            return resolve_bearer(&state.auth(), &token).await;
         }
 
         // ---- 2. Signed cookie session -------------------------------------
@@ -73,7 +73,7 @@ impl FromRequestParts<AppState> for Principal {
                 .map_err(|_| ApiError::Unauthenticated)?;
 
         if let Some(token) = cookies::read_session(&jar) {
-            return resolve_cookie(&state.auth, &token).await;
+            return resolve_cookie(&state.auth(), &token).await;
         }
 
         Err(ApiError::Unauthenticated)

@@ -17,13 +17,13 @@ pub(crate) async fn handler(
     jar: SignedCookieJar,
     JsonBody(body): JsonBody<SignInRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let outcome = state.auth.sign_in(&body).await?;
+    let outcome = state.auth().sign_in(&body).await?;
 
     let jar = cookies::set_session(
         jar,
         outcome.token.clone(),
         outcome.expires_at,
-        state.auth.config.cookie_secure,
+        state.auth().config.cookie_secure,
     );
 
     let user_id = outcome.user.id;

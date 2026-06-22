@@ -9,9 +9,10 @@
 //! `db::auth::*` repositories via this service's getters.
 //!
 //! The service is also the single auth dependency bundle held on
-//! [`AppState`](crate::AppState) (`state.auth`): the `Principal` extractor and
-//! the OAuth helpers borrow it as `&AuthService`, and `SignedCookieJar` pulls
-//! its signing key from `state.auth.cookie_key` via `FromRef<AppState>`.
+//! [`AppState`](crate::AppState) (resolved via `state.auth()`): the `Principal`
+//! extractor and the OAuth helpers borrow it as `&AuthService`, and
+//! `SignedCookieJar` pulls its signing key from `state.auth().cookie_key` via
+//! `FromRef<AppState>`.
 
 pub(crate) mod api_key;
 pub(crate) mod cache;
