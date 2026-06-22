@@ -1,0 +1,12 @@
+[package]
+name = "container"
+version = "1.0.0"
+edition = "2024"
+
+# Intentionally dependency-free: the container is built on `std` only so it can
+# sit low in the workspace graph and stay framework-agnostic. Axum integration
+# (the `State<Arc<Container>>` glue) lives in the `api` crate, not here.
+[dependencies]
+
+[lints]
+workspace = true
