@@ -78,7 +78,7 @@ async fn build(state: &AppState, params: &HashMap<String, String>) -> Result<Val
         .get(REGISTRY_FLAG)
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"));
 
-    let pool = state.db.clone();
+    let pool = Arc::<dyn db::Database>::clone(&state.db);
     let resources = Resources::new(Arc::<dyn db::Database>::clone(&pool))
         .list()
         .await

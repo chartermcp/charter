@@ -94,8 +94,8 @@ fn list_op(e: &Entity) -> Value {
         "security": admin_security(),
         "responses": {
             "200": jsonapi_response(
-                format!("A collection of {}", e.key),
-                collection_schema(e.resource_schema.clone()),
+                &format!("A collection of {}", e.key),
+                collection_schema(&e.resource_schema),
                 json!({ "data": [e.resource_example.clone()] }),
             ),
             "401": schemas::error_response("Authentication required"),
@@ -114,8 +114,8 @@ fn create_op(e: &Entity) -> Value {
         "requestBody": json_request(e.create_schema.clone(), e.create_example.clone()),
         "responses": {
             "201": jsonapi_response(
-                format!("The created {}", e.singular),
-                single_schema(e.resource_schema.clone()),
+                &format!("The created {}", e.singular),
+                single_schema(&e.resource_schema),
                 json!({ "data": e.resource_example.clone() }),
             ),
             "400": schemas::error_response("Malformed JSON body"),
@@ -134,8 +134,8 @@ fn get_op(e: &Entity) -> Value {
         "security": admin_security(),
         "responses": {
             "200": jsonapi_response(
-                format!("The requested {}", e.singular),
-                single_schema(e.resource_schema.clone()),
+                &format!("The requested {}", e.singular),
+                single_schema(&e.resource_schema),
                 json!({ "data": e.resource_example.clone() }),
             ),
             "401": schemas::error_response("Authentication required"),
@@ -155,8 +155,8 @@ fn update_op(e: &Entity) -> Value {
         "requestBody": json_request(e.update_schema.clone(), e.update_example.clone()),
         "responses": {
             "200": jsonapi_response(
-                format!("The updated {}", e.singular),
-                single_schema(e.resource_schema.clone()),
+                &format!("The updated {}", e.singular),
+                single_schema(&e.resource_schema),
                 json!({ "data": e.resource_example.clone() }),
             ),
             "400": schemas::error_response("Malformed JSON body"),
@@ -531,7 +531,7 @@ fn json_request(schema: Value, example: Value) -> Value {
 }
 
 /// A JSON:API success response with an embedded example.
-fn jsonapi_response(description: String, schema: Value, example: Value) -> Value {
+fn jsonapi_response(description: &str, schema: Value, example: Value) -> Value {
     json!({
         "description": description,
         "content": {
@@ -549,7 +549,7 @@ fn media_object(schema: Value, example: Value) -> Value {
 }
 
 /// `{ data: <resource> }`.
-fn single_schema(resource: Value) -> Value {
+fn single_schema(resource: &Value) -> Value {
     json!({
         "type": "object",
         "required": ["data"],
@@ -558,7 +558,7 @@ fn single_schema(resource: Value) -> Value {
 }
 
 /// `{ data: [<resource>] }`.
-fn collection_schema(resource: Value) -> Value {
+fn collection_schema(resource: &Value) -> Value {
     json!({
         "type": "object",
         "required": ["data"],
