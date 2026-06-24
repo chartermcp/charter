@@ -159,15 +159,14 @@ impl TestApp {
         let router_options = api::RouterOptions {
             openapi_enabled: options.openapi_enabled,
         };
+        let backends = api::Backends {
+            db,
+            pool: pool.clone(),
+            ledger: app_ledger,
+            queue,
+        };
         let app = api::router_with(
-            api::AppState::new(
-                db,
-                pool.clone(),
-                app_ledger,
-                queue,
-                config.clone(),
-                options.install_config.clone(),
-            ),
+            api::AppState::new(backends, config.clone(), options.install_config.clone()),
             router_options,
         );
 
