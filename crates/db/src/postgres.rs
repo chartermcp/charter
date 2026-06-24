@@ -1,5 +1,8 @@
+use std::env;
+
 use async_trait::async_trait;
 use serde_json::Value;
+use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Executor, PgPool, Row};
 use uuid::Uuid;
 
@@ -56,6 +59,26 @@ pub struct Postgres {
 impl Postgres {
     pub const fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Creates a `Postgres` instance from environment variables.
+    ///
+    /// Requires `DATABASE_URL` to be set; `DATABASE_MAX_CONNECTIONS` is optional.
+    pub async fn from_env() -> Self {
+        let url = env::var("DATABASE_URL").unwrap();
+
+        let max_conns: u32 = env::var("DATABASE_MAX_CONNECTIONS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10);
+
+        let pool = PgPoolOptions::new()
+            .max_connections(max_conns)
+            .connect(&url)
+            .await
+            .unwrap();
+
+        Self::new(pool)
     }
 
     pub const fn pool(&self) -> &PgPool {

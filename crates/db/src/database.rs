@@ -8,7 +8,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::DbListQuery;
-
 use crate::{DatabaseError, DatabaseResult, Record};
 
 /// DML surface over tables in the standard shape, agnostic to the backing store.

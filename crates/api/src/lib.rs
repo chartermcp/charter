@@ -43,7 +43,7 @@ pub use crate::services::auth::oauth::{OAuthProviders, Provider, ProviderConfig}
 pub use crate::services::auth::tokens;
 pub use crate::services::install::{InstallConfig, is_installed};
 pub use error::ApiError;
-pub use state::AppState;
+pub use state::{AppState, Backends};
 
 /// Per-router toggles that [`router_with`] consumes to decide which optional
 /// features get mounted. Defaults match the env-var behavior in production, so

@@ -34,20 +34,37 @@ use crate::services::registry_resource::RegistryResourceService;
 use crate::services::resource::ResourceService;
 use crate::services::webhook::WebhookService;
 
+/// The infrastructure ports the application is built on.
+///
+/// The composition root (`src/serve.rs`) chooses the concrete backends and
+/// hands them to [`AppState::new`], which registers them in the container via
+/// the [`crate::providers`] modules.
+pub struct Backends {
+    /// Backend-agnostic record/registry data port.
+    pub db: Arc<dyn Database>,
+    /// Native sqlx pool, for the parts not yet on the `Database` port (the
+    /// merged `webhooks`/`ledger` routers and the setup store).
+    pub pool: Pool,
+    /// Audit-trail port.
+    pub ledger: Arc<dyn Ledger>,
+    /// Background-job port (CSV import dispatch).
+    pub queue: Arc<dyn Queue>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     container: Arc<Container>,
 }
 
 impl AppState {
-    pub fn new(
-        db: Arc<dyn Database>,
-        pool: Pool,
-        ledger: Arc<dyn Ledger>,
-        queue: Arc<dyn Queue>,
-        auth_config: AuthConfig,
-        install: InstallConfig,
-    ) -> Self {
+    pub fn new(backends: Backends, auth_config: AuthConfig, install: InstallConfig) -> Self {
+        let Backends {
+            db,
+            pool,
+            ledger,
+            queue,
+        } = backends;
+
         // Providers run in dependency order: infrastructure ports first, then
         // the domain services that resolve them (webhooks before records; auth
         // before the installer).

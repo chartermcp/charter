@@ -15,7 +15,7 @@ members = [
     "crates/queue",
     "crates/validation",
     "crates/api",
-    "tests",
+    "tests", "crates/state",
 ]
 default-members = [
     ".",

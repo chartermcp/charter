@@ -1,7 +1,7 @@
 use std::process::Command;
 use std::{io, sync::Arc};
 
-use api::AuthConfig;
+use api::{AuthConfig, Backends};
 use axum::Router;
 use db::{Postgres, PostgresLedger};
 use kernel::connect_from_env;
@@ -81,14 +81,14 @@ pub(crate) async fn run(addr: &str, start: bool, setup_token: Option<String>) ->
     let install = build_install_config(addr, setup_token, installed);
     let auth_config = AuthConfig::from_env();
 
-    let app_state = api::AppState::new(
-        Arc::<Postgres>::clone(&db),
-        pool.clone(),
-        Arc::<PostgresLedger>::clone(&ledger),
-        Arc::<PostgresQueue>::clone(&queue),
-        auth_config,
-        install,
-    );
+    let backends = Backends {
+        db: Arc::<Postgres>::clone(&db),
+        pool: pool.clone(),
+        ledger: Arc::<PostgresLedger>::clone(&ledger),
+        queue: Arc::<PostgresQueue>::clone(&queue),
+    };
+
+    let app_state = api::AppState::new(backends, auth_config, install);
 
     let mut app = Router::new().merge(api::router(app_state));
 

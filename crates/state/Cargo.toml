@@ -1,0 +1,11 @@
+[package]
+name = "state"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+container = { path = "../container" }
+db = { path = "../db" }
+
+[lints]
+workspace = true
