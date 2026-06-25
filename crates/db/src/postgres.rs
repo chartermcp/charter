@@ -1,15 +1,13 @@
-use std::env;
-
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Executor, PgPool, Row};
 use uuid::Uuid;
 
 use crate::DbListQuery;
 
 use crate::{
-    Database, DatabaseError, DatabaseResult as Result, Record, Transaction, safe_table_name,
+    Database, DatabaseError, DatabaseResult as Result, Record, Transaction, connect_from_env,
+    safe_table_name,
 };
 
 /// Bind `params` positionally and read column 0 of each row as jsonb. Shared by
@@ -64,21 +62,11 @@ impl Postgres {
     /// Creates a `Postgres` instance from environment variables.
     ///
     /// Requires `DATABASE_URL` to be set; `DATABASE_MAX_CONNECTIONS` is optional.
-    pub async fn from_env() -> Self {
-        let url = env::var("DATABASE_URL").unwrap();
-
-        let max_conns: u32 = env::var("DATABASE_MAX_CONNECTIONS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(10);
-
-        let pool = PgPoolOptions::new()
-            .max_connections(max_conns)
-            .connect(&url)
+    pub async fn from_env() -> Result<Self> {
+        let pool = connect_from_env()
             .await
-            .unwrap();
-
-        Self::new(pool)
+            .map_err(|e| DatabaseError::Backend(e.to_string()))?;
+        Ok(Self::new(pool))
     }
 
     pub const fn pool(&self) -> &PgPool {
