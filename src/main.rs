@@ -12,6 +12,7 @@
     )
 )]
 
+mod dev;
 mod env;
 mod export;
 mod health;
@@ -105,6 +106,17 @@ enum Command {
         #[arg(long)]
         ready: bool,
     },
+    Dev {
+        /// Address to bind to
+        #[arg(short, long, default_value = "127.0.0.1:3000")]
+        addr: String,
+        /// Start the server after setup
+        #[arg(long)]
+        start: bool,
+        /// Setup token for the server
+        #[arg(long)]
+        setup_token: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -144,5 +156,17 @@ async fn main() -> Result<(), CliError> {
         // Also a pure HTTP client (hits the server's own /healthz|/readyz over
         // --endpoint), so no DATABASE_URL gate.
         Command::Health { ready } => health::run(&cli.endpoint, ready).await,
+        // Development mode: starts a local server with a setup token and database connection.
+        Command::Dev {
+            addr,
+            start,
+            setup_token,
+        } => {
+            env::ensure(env_file, &["DATABASE_URL"])?;
+
+            dev::run(&addr, start, setup_token)
+                .await
+                .map_err(Into::into)
+        }
     }
 }

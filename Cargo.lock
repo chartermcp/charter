@@ -3161,7 +3161,9 @@ dependencies = [
  "otel",
  "queue",
  "reqwest",
+ "serde",
  "serde_json",
+ "sqlx",
  "tokio",
  "uuid",
 ]
