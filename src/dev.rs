@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc, format::Item::Error};
 use db::{Database, safe_table_name};
 
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Row, postgres::PgPoolOptions, types::Json};
+use sqlx::{AssertSqlSafe, postgres::PgPoolOptions, types::Json as SqlxJson};
 use std::io;
 use uuid::Uuid;
 
@@ -106,7 +106,7 @@ struct RecordRow {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
-    pub data: Json<Value>,
+    pub data: SqlxJson<Value>,
 }
 
 async fn index(
@@ -140,7 +140,7 @@ async fn index(
 
     let sql = AssertSqlSafe(format!(
         r#"
-        SELECT id, name
+        SELECT id, created_at, updated_at, deleted_at, data
         FROM "{table}"
         "#
     ));
