@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc, format::Item::Error};
-use db::{Database, safe_table_name};
+use chrono::{DateTime, Utc};
+use db::safe_table_name;
 
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, postgres::PgPoolOptions, types::Json as SqlxJson};
@@ -41,6 +41,43 @@ impl IntoResponse for ApiError {
 #[derive(Clone, Debug)]
 struct AuthUser {
     id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+struct ResourceRow {
+    pub id: Uuid,
+    pub name: String,
+    pub enabled: bool,
+    pub read_only: bool,
+    pub allow_anonymous_access: bool,
+}
+
+async fn resource_middleware(
+    State(state): State<AppState>,
+    Path(resource): Path<String>,
+    mut request: Request<axum::body::Body>,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let sql = AssertSqlSafe(format!(
+        r#"
+        SELECT id, name, enabled, read_only, allow_anonymous_access
+        FROM "resources"
+        WHERE (enabled = TRUE AND name = '{resource}')
+        "#
+    ));
+
+    let row = sqlx::query_as::<_, ResourceRow>(sql)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| ApiError::Database(e))?;
+
+    if !row.enabled {
+        return Err(ApiError::Forbidden);
+    }
+
+    request.extensions_mut().insert(row);
+
+    Ok(next.run(request).await)
 }
 
 async fn auth_middleware(
@@ -92,15 +129,6 @@ async fn auth_middleware(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-struct ResourceRow {
-    pub id: Uuid,
-    pub name: String,
-    pub enabled: bool,
-    pub read_only: bool,
-    pub allow_anonymous_access: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 struct RecordRow {
     pub id: Uuid,
     pub created_at: DateTime<Utc>,
@@ -115,28 +143,6 @@ async fn index(
     Path(resource): Path<String>,
 ) -> Result<Response, ApiError> {
     let table = safe_table_name(&resource);
-
-    // move to middleware
-    let resource_sql = AssertSqlSafe(format!(
-        r#"
-        SELECT id, name, enabled, read_only, allow_anonymous_access
-        FROM "resources"
-        WHERE (enabled = TRUE AND name = '{name}')
-        "#,
-        name = resource
-    ));
-
-    let resource_row = sqlx::query_as::<_, ResourceRow>(resource_sql)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| ApiError::Database(e))?;
-
-    if !resource_row.enabled {
-        return Err(ApiError::Forbidden);
-    }
-    // end move to middleware
-
-    println!("after resource row");
 
     let sql = AssertSqlSafe(format!(
         r#"
@@ -177,6 +183,10 @@ pub(crate) async fn run(_addr: &str, _start: bool, _setup_token: Option<String>)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            resource_middleware,
         ))
         .with_state(state);
 
