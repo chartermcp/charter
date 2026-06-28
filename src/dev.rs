@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 enum ApiError {
     Unauthorized,
     Forbidden,
+    NotFound,
     Database(sqlx::Error),
 }
 
@@ -30,6 +31,7 @@ impl IntoResponse for ApiError {
                 (StatusCode::UNAUTHORIZED, "invalid authorization").into_response()
             }
             ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden").into_response(),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "resource not found").into_response(),
             ApiError::Database(err) => {
                 eprintln!("{:?}", err);
                 (StatusCode::INTERNAL_SERVER_ERROR, "database error").into_response()
@@ -69,7 +71,10 @@ async fn resource_middleware(
     let row = sqlx::query_as::<_, ResourceRow>(sql)
         .fetch_one(&state.db)
         .await
-        .map_err(|e| ApiError::Database(e))?;
+        .map_err(|e| match e {
+            sqlx::Error::RowNotFound => ApiError::NotFound,
+            other => ApiError::Database(other),
+        })?;
 
     if !row.enabled {
         return Err(ApiError::Forbidden);
