@@ -4,6 +4,7 @@ use db::safe_table_name;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, postgres::PgPoolOptions, types::Json as SqlxJson};
 use std::io;
+use tokio::task::Id;
 use uuid::Uuid;
 
 use axum::{
@@ -12,7 +13,7 @@ use axum::{
     http::{Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get},
 };
 
 use serde::{Deserialize, Serialize};
@@ -56,25 +57,28 @@ struct ResourceRow {
 
 async fn resource_middleware(
     State(state): State<AppState>,
-    Path(resource): Path<String>,
+    Path(params): Path<std::collections::HashMap<String, String>>,
     mut request: Request<axum::body::Body>,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let sql = AssertSqlSafe(format!(
+    let Some(resource) = params.get("resource") else {
+        return Err(ApiError::NotFound);
+    };
+
+    let row = sqlx::query_as::<_, ResourceRow>(
         r#"
         SELECT id, name, enabled, read_only, allow_anonymous_access
         FROM "resources"
-        WHERE (enabled = TRUE AND name = '{resource}')
-        "#
-    ));
-
-    let row = sqlx::query_as::<_, ResourceRow>(sql)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::RowNotFound => ApiError::NotFound,
-            other => ApiError::Database(other),
-        })?;
+        WHERE enabled = TRUE AND name = $1
+        "#,
+    )
+    .bind(resource)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::RowNotFound => ApiError::NotFound,
+        other => ApiError::Database(other),
+    })?;
 
     if !row.enabled {
         return Err(ApiError::Forbidden);
@@ -83,6 +87,11 @@ async fn resource_middleware(
     request.extensions_mut().insert(row);
 
     Ok(next.run(request).await)
+}
+
+/// A JSON API wrapper for resource responses.
+struct ResourceResponse {
+    data: serde_json::Value,
 }
 
 async fn auth_middleware(
@@ -142,6 +151,65 @@ struct RecordRow {
     pub data: SqlxJson<Value>,
 }
 
+async fn destroy(
+    Extension(auth): Extension<AuthUser>,
+    State(state): State<AppState>,
+    Path((resource, id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let table = safe_table_name(&resource);
+
+    let Ok(id) = Uuid::parse_str(&id) else {
+        return Err(ApiError::NotFound);
+    };
+
+    let sql = AssertSqlSafe(format!(
+        r#"
+        UPDATE "{table}"
+        SET deleted_at = NOW()
+        WHERE id = $1
+        AND deleted_at IS NULL
+        "#
+    ));
+
+    let rows = sqlx::query_as::<_, RecordRow>(sql)
+        .bind(id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(ApiError::Database)?;
+
+    // return no content
+    Ok(Json(rows).into_response().status(StatusCode::NO_CONTENT))
+}
+
+async fn show(
+    Extension(auth): Extension<AuthUser>,
+    State(state): State<AppState>,
+    Path((resource, id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let table = safe_table_name(&resource);
+
+    let Ok(id) = Uuid::parse_str(&id) else {
+        return Err(ApiError::NotFound);
+    };
+
+    let sql = AssertSqlSafe(format!(
+        r#"
+        SELECT id, created_at, updated_at, deleted_at, data
+        FROM "{table}"
+        WHERE id = $1
+        AND deleted_at IS NULL
+        "#
+    ));
+
+    let rows = sqlx::query_as::<_, RecordRow>(sql)
+        .bind(id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(ApiError::Database)?;
+
+    Ok(Json(rows).into_response())
+}
+
 async fn index(
     Extension(auth): Extension<AuthUser>,
     State(state): State<AppState>,
@@ -185,6 +253,8 @@ pub(crate) async fn run(_addr: &str, _start: bool, _setup_token: Option<String>)
 
     let v1 = Router::new()
         .route("/{resource}", get(index))
+        .route("/{resource}/{id}", get(show))
+        .route("/{resource}/{id}", delete(destroy))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
