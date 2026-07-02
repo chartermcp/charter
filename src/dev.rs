@@ -171,14 +171,14 @@ async fn destroy(
         "#
     ));
 
-    let rows = sqlx::query_as::<_, RecordRow>(sql)
+    let _rows = sqlx::query_as::<_, RecordRow>(sql)
         .bind(id)
         .fetch_all(&state.db)
         .await
         .map_err(ApiError::Database)?;
 
     // return no content
-    Ok(Json(rows).into_response().status(StatusCode::NO_CONTENT))
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn show(
