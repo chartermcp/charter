@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
 use db::safe_table_name;
 
+use reqwest::Method;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, postgres::PgPoolOptions, types::Json as SqlxJson};
-use std::io;
-use tokio::task::Id;
+use std::{io, ops::Deref};
 use uuid::Uuid;
 
 use axum::{
@@ -65,14 +65,36 @@ async fn resource_middleware(
         return Err(ApiError::NotFound);
     };
 
+    // get the action based on the request method
+    let _action = match *request.method() {
+        Method::GET => "read",
+        Method::POST => "create",
+        Method::PUT => "update",
+        Method::DELETE => "delete",
+        _ => {
+            return Err(ApiError::Unauthorized);
+        }
+    };
+
+    // next write one sql query to get the resource, check if it exists and is enabled, then look for the role by name based on the user
+    // and check if the role has the required permissions. Writing this as one querry is more efficient than making multiple calls to the database.
+    // and if the role does not have the required permissions, return an error and abort the request.
+
     let row = sqlx::query_as::<_, ResourceRow>(
         r#"
         SELECT id, name, enabled, read_only, allow_anonymous_access
         FROM "resources"
         WHERE enabled = TRUE AND name = $1
+        JOIN "roles" ON "roles".name = $2
+        AND "roles".id IN (
+            SELECT role_id
+            FROM "permissions"
+            WHERE resource_id = "resources".id
+        )
         "#,
     )
     .bind(resource)
+    .bind("agent")
     .fetch_one(&state.db)
     .await
     .map_err(|e| match e {
