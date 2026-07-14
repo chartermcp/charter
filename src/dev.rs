@@ -3,8 +3,8 @@ use db::safe_table_name;
 
 use reqwest::Method;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, postgres::PgPoolOptions, types::Json as SqlxJson};
-use std::{io, ops::Deref};
+use sqlx::{AssertSqlSafe, Row, postgres::PgPoolOptions, types::Json as SqlxJson};
+use std::{collections::HashMap, io};
 use uuid::Uuid;
 
 use axum::{
@@ -57,7 +57,7 @@ struct ResourceRow {
 
 async fn resource_middleware(
     State(state): State<AppState>,
-    Path(params): Path<std::collections::HashMap<String, String>>,
+    Path(params): Path<HashMap<String, String>>,
     mut request: Request<axum::body::Body>,
     next: Next,
 ) -> Result<Response, ApiError> {
@@ -106,14 +106,81 @@ async fn resource_middleware(
         return Err(ApiError::Forbidden);
     }
 
+    // we should also check if the permissions baased on the user and http action
+    let user = request.extensions().get::<AuthUser>();
+    if let Some(user) = user {
+        if !row.allow_anonymous_access && user.id.is_empty() {
+            return Err(ApiError::Forbidden);
+        }
+    }
+
+    // make sure the user has permission to access based on the role
+
     request.extensions_mut().insert(row);
 
     Ok(next.run(request).await)
 }
 
-/// A JSON API wrapper for resource responses.
-struct ResourceResponse {
-    data: serde_json::Value,
+#[derive(Serialize)]
+struct JsonApiDocument {
+    data: Vec<JsonApiResource>,
+}
+
+#[derive(Serialize)]
+struct JsonApiResource {
+    #[serde(rename = "type")]
+    resource_type: String,
+    id: String,
+    attributes: HashMap<String, Value>,
+}
+
+// ---- Filter a jsonb object down to only the requested keys ----
+// `fields: None` means "return everything" (default JSON:API behavior).
+// `fields: Some(&[...])` implements sparse fieldsets, e.g. ?fields[products]=name,price
+
+fn filter_attributes(data: Value, fields: Option<&[String]>) -> HashMap<String, Value> {
+    let obj = match data {
+        Value::Object(map) => map,
+        _ => return HashMap::new(), // data column wasn't a JSON object
+    };
+
+    match fields {
+        Some(wanted) => obj
+            .into_iter()
+            .filter(|(key, _)| wanted.iter().any(|w| w == key))
+            .collect(),
+        None => obj.into_iter().collect(),
+    }
+}
+
+// ---- Query a table (id + jsonb data column) and build a JSON:API document ----
+
+async fn fetch_as_jsonapi(
+    pool: &sqlx::PgPool,
+    table: &str,
+    id_column: &str,
+    fields: Option<&[String]>,
+) -> Result<JsonApiDocument, sqlx::Error> {
+    let query = format!("SELECT {id_column}, data FROM {table}");
+    let rows = sqlx::query(AssertSqlSafe(query)).fetch_all(pool).await?;
+
+    let mut data = Vec::with_capacity(rows.len());
+
+    for row in &rows {
+        // sqlx decodes jsonb directly into serde_json::Value with the "json" feature.
+        let id: i64 = row.get(id_column)?;
+        let raw: Value = row.get("data")?;
+
+        let attributes = filter_attributes(raw, fields);
+
+        data.push(JsonApiResource {
+            resource_type: table.to_string(),
+            id: id.to_string(),
+            attributes,
+        });
+    }
+
+    Ok(JsonApiDocument { data })
 }
 
 async fn auth_middleware(
