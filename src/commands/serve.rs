@@ -9,11 +9,21 @@ pub(crate) struct ServeArgs {
 
     #[arg(long, env = "SNAAPI_HTTP_WORKERS")]
     workers: Option<usize>,
+
+    /// Disable the docs page
+    #[arg(long)]
+    no_docs: bool,
 }
 
 impl ServeArgs {
     // sync entrypoint: dispatch stays uniform across subcommands
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
-        Server::new(self.addr, self.workers).run()
+        Server::new(
+            self.addr,
+            self.workers,
+            env!("CARGO_PKG_VERSION"),
+            !self.no_docs,
+        )
+        .run()
     }
 }
