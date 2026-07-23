@@ -1,25 +1,14 @@
 use std::fs;
 use std::path::Path;
 
-use crate::CliError;
-
-/// Optionally load environment variables from a .env file, then verify that
-/// every name in `required` is present in the process environment.
+/// Load environment variables from a `.env` file into the process environment.
 ///
-/// A file is only loaded when `explicit` is `Some` — callers must opt in by
-/// passing `--env-file <path>`. There is no auto-detection of `.env` in the
-/// current directory.
-pub(crate) fn ensure(explicit: Option<&Path>, required: &[&str]) -> Result<(), CliError> {
-    if let Some(path) = explicit {
-        apply(path)?;
-    }
-    require(required)
-}
-
-fn apply(path: &Path) -> Result<(), CliError> {
+/// Callers opt in by passing `--env-file <path>`; there is no auto-detection of
+/// `.env` in the current directory. Variables already present in the real
+/// environment are left untouched, so the shell always wins over the file.
+pub(crate) fn load(path: &Path) -> Result<(), String> {
     let contents =
         fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    let mut loaded = 0usize;
     for (i, raw) in contents.lines().enumerate() {
         let line = strip_comment(raw).trim();
         if line.is_empty() {
@@ -27,12 +16,12 @@ fn apply(path: &Path) -> Result<(), CliError> {
         }
         let rest = line.strip_prefix("export ").unwrap_or(line);
         let Some((key, value)) = rest.split_once('=') else {
-            return Err(format!("{}:{}: expected KEY=VALUE", path.display(), i + 1).into());
+            return Err(format!("{}:{}: expected KEY=VALUE", path.display(), i + 1));
         };
         let key = key.trim();
         let value = unquote(value.trim());
         if key.is_empty() {
-            return Err(format!("{}:{}: empty key", path.display(), i + 1).into());
+            return Err(format!("{}:{}: empty key", path.display(), i + 1));
         }
         if std::env::var_os(key).is_none() {
             // SAFETY: env mutation happens once per command, before any
@@ -41,10 +30,8 @@ fn apply(path: &Path) -> Result<(), CliError> {
             unsafe {
                 std::env::set_var(key, value);
             };
-            loaded += 1;
         }
     }
-    println!("Loaded {loaded} variable(s) from {}", path.display());
     Ok(())
 }
 
@@ -68,21 +55,4 @@ fn unquote(value: &str) -> &str {
         }
     }
     value
-}
-
-fn require(vars: &[&str]) -> Result<(), CliError> {
-    let missing: Vec<&str> = vars
-        .iter()
-        .copied()
-        .filter(|v| std::env::var(v).is_err())
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let list = missing.join(", ");
-    Err(format!(
-        "missing required environment variable(s): {list}\n  \
-         Set them in your shell or pass --env-file <path> (e.g. --env-file=.env)."
-    )
-    .into())
 }

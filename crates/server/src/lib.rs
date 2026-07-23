@@ -37,11 +37,15 @@ impl Server {
             .build()?;
 
         rt.block_on(async {
+            // Bind (and report the port) before connecting to the database, so the
+            // address is visible immediately and port conflicts fail fast. Using
+            // `local_addr` keeps an ephemeral port (`:0`) discoverable.
+            let listener = tokio::net::TcpListener::bind(self.addr).await?;
+            println!("listening on http://{}", listener.local_addr()?);
             let state = AppState::from_env()
                 .await
                 .map_err(std::io::Error::other)?;
             let app = router(state);
-            let listener = tokio::net::TcpListener::bind(self.addr).await?;
             self.serve(app, listener).await;
             Ok(())
         })
