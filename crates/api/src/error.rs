@@ -92,7 +92,7 @@ pub enum ApiError {
     InvalidInstallToken,
 
     /// No install mechanism is configured: neither the console flow
-    /// (`SNAAPI_CONSOLE_URL` / `SNAAPI_API_ID`) nor a static `SNAAPI_SETUP_TOKEN`
+    /// (`CHARTER_CONSOLE_URL` / `CHARTER_API_ID`) nor a static `CHARTER_SETUP_TOKEN`
     /// is set, so install credentials can't be verified — the endpoint can't
     /// operate until the operator configures one.
     #[error("the install endpoint is not configured")]

@@ -1,7 +1,7 @@
-# snaapi task runner — https://github.com/casey/just
+# charter task runner — https://github.com/casey/just
 # Run `just` (no args) to list recipes. Recipes are the same locally and in CI.
 
-image := env("SNAAPI_IMAGE", "snaapi")
+image := env("CHARTER_IMAGE", "charter")
 
 # Show available recipes.
 default:
@@ -9,11 +9,11 @@ default:
 
 # --- binary -----------------------------------------------------------------
 
-# Build the snaapi binary into ~/.cargo/bin (must be on PATH). --locked keeps it reproducible.
+# Build the charter binary into ~/.cargo/bin (must be on PATH). --locked keeps it reproducible.
 install:
     cargo install --path . --locked
 
-# Release build of the binary (target/release/snaapi).
+# Release build of the binary (target/release/charter).
 build:
     cargo build --release --locked
 

@@ -2,9 +2,11 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::commands::ServeArgs;
+
 #[derive(Parser)]
-#[command(name = "snaapi", version, about)]
-pub struct Cli {
+#[command(name = "charter", version, about)]
+pub(crate) struct Cli {
     #[command(flatten)]
     pub global: GlobalArgs,
     #[command(subcommand)]
@@ -12,7 +14,7 @@ pub struct Cli {
 }
 
 #[derive(clap::Args)]
-pub struct GlobalArgs {
+pub(crate) struct GlobalArgs {
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
 
@@ -37,6 +39,6 @@ pub struct GlobalArgs {
 }
 
 #[derive(Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     Serve(ServeArgs),
 }

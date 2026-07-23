@@ -1,8 +1,8 @@
 {
-  "name": "snaapi",
+  "name": "charter",
   "dockerComposeFile": "compose.yaml",
   "service": "dev",
-  "workspaceFolder": "/workspaces/snaapi",
+  "workspaceFolder": "/workspaces/charter",
   "remoteUser": "vscode",
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {

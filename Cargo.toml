@@ -38,7 +38,7 @@ default-members = [
 resolver = "3"
 
 [package]
-name = "snaapi"
+name = "charter"
 version = "2.0.0"
 edition = "2024"
 
