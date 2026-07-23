@@ -38,5 +38,5 @@ pub struct GlobalArgs {
 
 #[derive(Subcommand)]
 pub enum Command {
-    Serve(crate::commands::ServeArgs),
+    Serve(ServeArgs),
 }

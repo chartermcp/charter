@@ -4,8 +4,9 @@ mod commands;
 use crate::cli::Command;
 use clap::Parser;
 use snaapi::Ctx;
+use std::process::ExitCode;
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     let cli = cli::Cli::parse();
     let ctx = Ctx::new(cli.global.verbose);
 
@@ -14,10 +15,10 @@ fn main() -> std::process::ExitCode {
     };
 
     match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:?}");
-            std::process::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
 }

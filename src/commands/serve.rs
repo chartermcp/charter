@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 
 #[derive(clap::Args, Debug)]
 /// Run the HTTP server
-pub struct ServeArgs {
+pub(crate) struct ServeArgs {
     #[arg(long, env = "SNAAPI_ADDR", default_value = "127.0.0.1:3000")]
     addr: SocketAddr,
 
@@ -13,7 +13,7 @@ pub struct ServeArgs {
 
 impl ServeArgs {
     // sync entrypoint: dispatch stays uniform across subcommands
-    pub fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
         Server::new(self.addr, self.workers).run()
     }
 }
