@@ -1,5 +1,5 @@
 # ============================================================================
-# Snaapi Registry — Complete Reference TOML
+# Charter Registry — Complete Reference TOML
 # ============================================================================
 # TOML port of `config.yaml` in this directory. The two files describe the
 # identical registry; pick whichever format you prefer. `snaapi import` selects

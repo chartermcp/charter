@@ -8,7 +8,7 @@ use crate::Result;
 /// Per-grant access + refresh token row.
 ///
 /// Tokens are opaque random strings (Better Auth's `mcp` plugin issues 32-char
-/// random tokens, not JWTs). `audience` is the Snaapi `mcpAudience` plugin
+/// random tokens, not JWTs). `audience` is the Charter `mcpAudience` plugin
 /// extension; it is populated after issuance with the requested `resource`
 /// parameter (or a default), and the MCP handler enforces strict equality on
 /// every authenticated request.

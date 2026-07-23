@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use db::Database;
 
-/// Router state: the shared connection pool plus the Snaapi application
+/// Router state: the shared connection pool plus the Charter application
 /// version (the `snaapi` crate version, passed in by the composition root).
 /// Handlers load the registry rows per request and regenerate the spec, so the
 /// docs always reflect the live schema (same freshness tradeoff as

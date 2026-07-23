@@ -849,7 +849,7 @@ async fn callback_userinfo_missing_email_returns_401() {
 #[tokio::test]
 async fn callback_refuses_to_link_unverified_email_to_existing_user() {
     // An attacker registers `victim@example.test` at the IdP (without
-    // confirming it) and tries to sign into Snaapi as the existing victim.
+    // confirming it) and tries to sign into Charter as the existing victim.
     // Our policy: never silently link unless the provider says verified.
     let (app, mock) = spawn_with_google().await;
     let email = format!("victim-{}@example.test", Uuid::new_v4());

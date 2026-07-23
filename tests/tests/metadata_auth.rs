@@ -4,7 +4,7 @@
 //!   - Every metadata route requires authentication (cookie session or
 //!     `Authorization: Bearer <api-key>`).
 //!   - The authenticated user's `role` must equal `AuthConfig.admin_role`
-//!     (default `"admin"`, controllable via `SNAAPI_ADMIN_ROLE`).
+//!     (default `"admin"`, controllable via `CHARTER_ADMIN_ROLE`).
 //!
 //! Error envelopes follow `api::ApiError`'s JSON:API convention
 //! (lowercase `code`, e.g. `"unauthorized"`, `"forbidden"`).
@@ -181,7 +181,7 @@ async fn metadata_admin_bearer_can_list_resources() {
 
 #[tokio::test]
 async fn metadata_custom_admin_role_via_config() {
-    // SNAAPI_ADMIN_ROLE=ops at the env layer maps to AuthConfig.admin_role
+    // CHARTER_ADMIN_ROLE=ops at the env layer maps to AuthConfig.admin_role
     // at the type layer. spawn_with lets the test pick the value directly.
     let app = TestApp::spawn_with(|cfg| {
         cfg.admin_role = "ops".into();

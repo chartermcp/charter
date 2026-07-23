@@ -2,7 +2,7 @@
 //!
 //! `handle` loads the target webhook by id, POSTs the event payload to its
 //! URL with any configured headers, and — when the row carries a `secret` —
-//! attaches an `X-Snaapi-Signature: sha256=<hex>` HMAC of the body. A non-2xx
+//! attaches an `X-Charter-Signature: sha256=<hex>` HMAC of the body. A non-2xx
 //! response or a transport error returns `Err`, so the queue retries with its
 //! exponential backoff until `MAX_ATTEMPTS` is exhausted.
 //!

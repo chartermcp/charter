@@ -1,4 +1,4 @@
-//! `POST /api/auth/token` — exchange `(email, password)` for a fresh Snaapi
+//! `POST /api/auth/token` — exchange `(email, password)` for a fresh Charter
 //! API key. 200 on success; 429 + `Retry-After` when throttled.
 
 use axum::extract::State;

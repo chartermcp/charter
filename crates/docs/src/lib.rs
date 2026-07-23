@@ -45,7 +45,7 @@ use crate::state::DocsState;
 /// root can `.merge` it alongside the API router.
 ///
 /// `version` is shown in the header — pass the binary's `CARGO_PKG_VERSION` so
-/// the docs report the Snaapi application version (not the spec's
+/// the docs report the Charter application version (not the spec's
 /// `info.version`, which is the `openapi` crate's own version).
 ///
 /// Routes:
@@ -68,11 +68,11 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
         })
 }
 
-/// Honor `SNAAPI_DISABLE_DOCS` (opt-out). Truthy values (`1`/`true`/`on`/`yes`)
+/// Honor `CHARTER_DISABLE_DOCS` (opt-out). Truthy values (`1`/`true`/`on`/`yes`)
 /// tell the composition root to skip mounting the docs router, mirroring
 /// `CHARTER_DISABLE_OPENAPI` in the server crate.
 pub fn disabled_from_env() -> bool {
-    std::env::var("SNAAPI_DISABLE_DOCS").is_ok_and(|v| {
+    std::env::var("CHARTER_DISABLE_DOCS").is_ok_and(|v| {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "on" | "yes"

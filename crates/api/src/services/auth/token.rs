@@ -1,5 +1,5 @@
 //! `AuthService::issue_token` — exchange `(email, password)` for a fresh
-//! Snaapi API key. Mirrors the Deno `registryPlugin.token` endpoint.
+//! Charter API key. Mirrors the Deno `registryPlugin.token` endpoint.
 //!
 //! Brute-force protection (H-12): every failed attempt increments a counter
 //! keyed by `(scope, ip)` in `token_throttles`. After 5 failures in 15 min

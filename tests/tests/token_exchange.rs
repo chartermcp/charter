@@ -54,7 +54,7 @@ async fn token_exchange_succeeds_with_correct_password() {
     let key = body["meta"]["token"]
         .as_str()
         .expect("plaintext token in meta");
-    assert!(key.starts_with("sna_"), "token should be a Snaapi api-key");
+    assert!(key.starts_with("sna_"), "token should be a Charter api-key");
     assert_eq!(body["meta"]["user"]["email"].as_str(), Some(email.as_str()));
 
     // Sanity: the new key authenticates against /whoami.

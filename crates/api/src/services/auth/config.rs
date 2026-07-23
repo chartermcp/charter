@@ -21,7 +21,7 @@ pub struct AuthConfig {
     /// Role assigned to new users when no other role is specified.
     pub default_role: String,
     /// Role required to access `/v1/metadata` endpoints. Defaults to
-    /// `"admin"`; override with `SNAAPI_ADMIN_ROLE` for environments where
+    /// `"admin"`; override with `CHARTER_ADMIN_ROLE` for environments where
     /// the privileged role goes by a different name.
     pub admin_role: String,
     /// Public base URL of *this* server. Used to build the OAuth
@@ -90,14 +90,14 @@ impl AuthConfig {
             std::env::var("REQUIRE_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
 
         let default_role =
-            std::env::var("SNAAPI_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
+            std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
 
-        let admin_role = std::env::var("SNAAPI_ADMIN_ROLE").unwrap_or_else(|_| "admin".to_owned());
+        let admin_role = std::env::var("CHARTER_ADMIN_ROLE").unwrap_or_else(|_| "admin".to_owned());
 
         let base_url =
             std::env::var("BETTER_AUTH_URL").unwrap_or_else(|_| "http://localhost:8000".into());
 
-        let trusted_origins: Vec<String> = std::env::var("SNAAPI_TRUSTED_ORIGINS")
+        let trusted_origins: Vec<String> = std::env::var("CHARTER_TRUSTED_ORIGINS")
             .ok()
             .map(|csv| {
                 csv.split(',')

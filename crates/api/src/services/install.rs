@@ -73,20 +73,20 @@ pub struct InstallConfig {
 }
 
 impl InstallConfig {
-    /// Load `SNAAPI_CONSOLE_URL`, `SNAAPI_API_ID`, and `SNAAPI_SETUP_TOKEN` from
+    /// Load `CHARTER_CONSOLE_URL`, `CHARTER_API_ID`, and `CHARTER_SETUP_TOKEN` from
     /// the environment. A malformed or missing value leaves the corresponding
     /// field `None`; if every field ends up `None` the endpoint returns 503
     /// `setup_not_configured`.
     pub fn from_env() -> Self {
         Self {
-            console_url: std::env::var("SNAAPI_CONSOLE_URL")
+            console_url: std::env::var("CHARTER_CONSOLE_URL")
                 .ok()
                 .map(|s| s.trim_end_matches('/').to_owned())
                 .filter(|s| !s.is_empty()),
-            api_id: std::env::var("SNAAPI_API_ID")
+            api_id: std::env::var("CHARTER_API_ID")
                 .ok()
                 .and_then(|s| Uuid::parse_str(s.trim()).ok()),
-            setup_token: std::env::var("SNAAPI_SETUP_TOKEN")
+            setup_token: std::env::var("CHARTER_SETUP_TOKEN")
                 .ok()
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty()),

@@ -196,7 +196,7 @@ async fn drop_webhooks(pool: &PgPool) -> Result<()> {
 /// advisory lock; the index is a backstop, not the primary mechanism.
 ///
 /// `installed_at` is stamped only when the wizard completes; `installed_version`
-/// records the Snaapi version installed so future schema migrations can gate on
+/// records the Charter version installed so future schema migrations can gate on
 /// it.
 async fn ensure_setup(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;

@@ -1,6 +1,6 @@
 //! Signed session cookie helpers.
 //!
-//! The cookie name matches the original Snaapi Deno deployment
+//! The cookie name matches the original Charter Deno deployment
 //! (`snaapi_auth_session_token`) so clients can use the same auth path through
 //! `/api/auth/*` without changes. Cookies are signed (HMAC) by
 //! `axum_extra::extract::cookie::SignedCookieJar` using the cookie key in

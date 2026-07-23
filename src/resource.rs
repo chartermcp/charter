@@ -49,7 +49,7 @@ pub(crate) async fn run(
     endpoint: &str,
     api_key: Option<&str>,
 ) -> Result<(), CliError> {
-    let api_key = api_key.ok_or("an API key is required: pass --api-key or set SNAAPI_API_KEY")?;
+    let api_key = api_key.ok_or("an API key is required: pass --api-key or set CHARTER_API_KEY")?;
     let base = endpoint.trim_end_matches('/');
     let client = Client::new();
 

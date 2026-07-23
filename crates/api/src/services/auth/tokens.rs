@@ -11,7 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
-/// Default prefix matching Better Auth's existing Snaapi keys (`sna_…`).
+/// Default prefix matching Better Auth's existing Charter keys (`sna_…`).
 pub const DEFAULT_API_KEY_PREFIX: &str = "sna_";
 
 /// 32 random bytes (256 bits of entropy), URL-safe base64, no padding.
