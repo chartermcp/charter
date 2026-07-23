@@ -51,7 +51,7 @@ pub fn build_spec(
 
 fn info() -> Value {
     json!({
-        "title": "Snaapi",
+        "title": "Charter",
         "version": env!("CARGO_PKG_VERSION"),
         "description": info_description(),
     })
@@ -62,7 +62,7 @@ const fn info_description() -> &'static str {
     // SSE streaming features are wired up here — call out what's missing
     // alongside the standard intro blurb. (Item-level PUT/PATCH/DELETE ARE
     // implemented now and appear in `paths`, so they're no longer listed here.)
-    "Auto-generated OpenAPI description of the Snaapi instance. Paths under \
+    "Auto-generated OpenAPI description of the Charter server. Paths under \
      `/v1/{resource}` are derived from the live registry tables; pass \
      `?registry=true` to also include the `/v1/metadata/*` registry-management \
      routes (admin-only). Authentication endpoints (sign-up, sign-in, API \
@@ -941,7 +941,7 @@ fn base_schema_for_type(field: &FieldRow) -> Value {
             json!({ "type": "string", "enum": values })
         }
         "json" => json!({}),
-        other => json!({ "type": "string", "x-snaapi-unknown-type": other }),
+        other => json!({ "type": "string", "x-charter-unknown-type": other }),
     }
 }
 

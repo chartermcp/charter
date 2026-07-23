@@ -17,6 +17,13 @@ impl AppState {
         Self { db }
     }
 
+    /// Construct from an explicit connection URL — what `charter serve` passes
+    /// from `--db` (which falls back to `DATABASE_URL` through clap).
+    pub async fn from_url(url: &str) -> db::DatabaseResult<Self> {
+        let db = db::Postgres::from_url(url).await?;
+        Ok(Self { db: Arc::new(db) })
+    }
+
     /// Construct from `DATABASE_URL` (and friends) via `db::Postgres::from_env`.
     pub async fn from_env() -> db::DatabaseResult<Self> {
         let db = db::Postgres::from_env().await?;

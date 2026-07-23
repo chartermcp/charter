@@ -19,8 +19,8 @@ use std::time::Duration;
 use db::{CreateResource, Database, Manager, Resources};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
-use testcontainers::runners::AsyncRunner;
 use testcontainers::ImageExt;
+use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 
@@ -60,7 +60,7 @@ async fn get_index_show_and_unauthenticated_access() {
         .expect("apply schema");
 
     // 3. Create the resource's data table via `db::Manager::ensure_table`
-    // (the same DDL path `snaapi import`/admin resource-creation uses),
+    // (the same DDL path `charter import`/admin resource-creation uses),
     // rather than hand-rolling `CREATE TABLE` — this keeps the test honest
     // about the real table shape (`id`/`created_at`/`updated_at`/`deleted_at`/`data`).
     let manager = Manager::new(pool.clone());

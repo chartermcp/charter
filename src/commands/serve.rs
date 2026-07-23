@@ -1,20 +1,31 @@
 use server::{Server, ServerOptions};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 #[derive(clap::Args, Debug)]
 /// Start the Charter server
 pub(crate) struct ServeArgs {
-    #[arg(long, env = "SNAAPI_ADDR", default_value = "127.0.0.1:3000")]
-    addr: SocketAddr,
+    /// Bind address
+    #[arg(long, value_name = "HOST", default_value = "0.0.0.0")]
+    host: IpAddr,
 
-    #[arg(long, env = "SNAAPI_HTTP_WORKERS")]
+    /// Port
+    #[arg(short, long, value_name = "PORT", default_value_t = 3000)]
+    port: u16,
+
+    /// Database URL
+    #[arg(long = "db", value_name = "URL", env = "DATABASE_URL")]
+    database_url: String,
+
+    #[arg(long, env = "CHARTER_HTTP_WORKERS")]
     workers: Option<usize>,
 
     /// Disable the docs page
     #[arg(long)]
     no_docs: bool,
 
-    /// Disable the OpenAPI document endpoints (/openapi.json, /openapi.yaml)
+    // No backticks around "OpenAPI": clap prints this line verbatim in `--help`.
+    #[allow(clippy::doc_markdown)]
+    /// Disable the OpenAPI document endpoints
     #[arg(long)]
     no_openapi: bool,
 }
@@ -23,7 +34,8 @@ impl ServeArgs {
     // sync entrypoint: dispatch stays uniform across subcommands
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
         Server::new(
-            self.addr,
+            SocketAddr::new(self.host, self.port),
+            self.database_url.clone(),
             self.workers,
             env!("CARGO_PKG_VERSION"),
             ServerOptions {

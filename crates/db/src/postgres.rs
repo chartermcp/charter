@@ -6,8 +6,8 @@ use uuid::Uuid;
 use crate::DbListQuery;
 
 use crate::{
-    Database, DatabaseError, DatabaseResult as Result, Record, Transaction, connect_from_env,
-    safe_table_name,
+    Database, DatabaseError, DatabaseResult as Result, Record, Transaction, connect,
+    connect_from_env, safe_table_name,
 };
 
 /// Bind `params` positionally and read column 0 of each row as jsonb. Shared by
@@ -57,6 +57,16 @@ pub struct Postgres {
 impl Postgres {
     pub const fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Creates a `Postgres` instance from an explicit connection URL.
+    ///
+    /// `DATABASE_MAX_CONNECTIONS` is still honored.
+    pub async fn from_url(url: &str) -> Result<Self> {
+        let pool = connect(url)
+            .await
+            .map_err(|e| DatabaseError::Backend(e.to_string()))?;
+        Ok(Self::new(pool))
     }
 
     /// Creates a `Postgres` instance from environment variables.

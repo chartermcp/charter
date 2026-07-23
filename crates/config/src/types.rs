@@ -2,7 +2,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Top-level config matching the Snaapi registry YAML format.
+/// Top-level config matching the Charter registry YAML format.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

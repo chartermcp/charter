@@ -97,6 +97,7 @@ pub struct Container {
     services: HashMap<TypeId, AnyService>,
 }
 
+#[deprecated]
 impl Container {
     /// Create an empty container.
     #[must_use = "container is empty by default"]

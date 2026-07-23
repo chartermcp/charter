@@ -54,7 +54,7 @@ pub use imports::{
     CreateCsvImport, CreateCsvImportRow, CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate,
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
 };
-pub use kernel::{Error, Pool, Result, STANDARD_COLUMNS, connect_from_env};
+pub use kernel::{Error, Pool, Result, STANDARD_COLUMNS, connect, connect_from_env};
 pub use ledger::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger};
 pub use manager::Manager;
 pub use permissions::{

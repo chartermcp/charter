@@ -63,7 +63,7 @@ fn bearer_auth_scheme() -> Value {
     json!({
         "type": "http",
         "scheme": "bearer",
-        "description": "Snaapi-issued session token or API key (`Authorization: Bearer <token>`)."
+        "description": "Charter-issued session token or API key (`Authorization: Bearer <token>`)."
     })
 }
 

@@ -40,6 +40,10 @@ impl Default for ServerOptions {
 
 pub struct Server {
     addr: SocketAddr,
+    /// Postgres connection URL, from `--db` (which falls back to
+    /// `DATABASE_URL`). Passed in rather than read from the environment here so
+    /// the flag is the single source of truth.
+    database_url: String,
     workers: Option<usize>,
     /// Binary's `CARGO_PKG_VERSION`, shown in the docs header. Threaded from the
     /// composition root so the docs report the application version rather than
@@ -51,12 +55,14 @@ pub struct Server {
 impl Server {
     pub const fn new(
         addr: SocketAddr,
+        database_url: String,
         workers: Option<usize>,
         version: &'static str,
         options: ServerOptions,
     ) -> Self {
         Self {
             addr,
+            database_url,
             workers,
             version,
             options,
@@ -88,10 +94,12 @@ impl Server {
             {
                 println!("listening on http://{}", listener.local_addr()?);
             }
-            let state = AppState::from_env().await.map_err(std::io::Error::other)?;
+            let state = AppState::from_url(&self.database_url)
+                .await
+                .map_err(std::io::Error::other)?;
             let mut app = router(state.clone());
             // Mount the server-rendered docs site under `/docs`, unless disabled
-            // via `--no-docs` or the `SNAAPI_DISABLE_DOCS` env opt-out. It shares
+            // via `--no-docs` or the `CHARTER_DISABLE_DOCS` env opt-out. It shares
             // the same database pool so the docs always reflect the live registry
             // schema.
             if self.options.docs_enabled && !docs::disabled_from_env() {

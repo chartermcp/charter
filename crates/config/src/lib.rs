@@ -1,11 +1,11 @@
-//! Snaapi registry config: parse the YAML registry format, store it in
-//! `resources` / `fields` / `permissions` / `webhooks`, and
+//! Charter registry config: parse the registry format (YAML or TOML), store it
+//! in `resources` / `fields` / `permissions` / `webhooks`, and
 //! reconstruct it back out.
 //!
 //! Schema/DDL lives in the `db` crate (`db::ensure_schema`); this crate is
-//! purely the YAML ↔ database transport layer.
+//! purely the config ↔ database transport layer. Export is YAML-only.
 //!
-//! See the crate-level README for the YAML schema and usage examples.
+//! See the crate-level README for the schema and usage examples.
 
 #![cfg_attr(
     test,
@@ -38,6 +38,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("yaml parse error: {0}")]
     Yaml(#[from] serde_yaml_ng::Error),
+    #[error("toml parse error: {0}")]
+    Toml(#[from] toml::de::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("field references unknown resource: {0}")]
@@ -66,10 +68,30 @@ pub fn from_yaml(s: &str) -> Result<Config> {
     Ok(serde_yaml_ng::from_str(s)?)
 }
 
-/// Read a YAML file from disk and parse it.
+/// Parse a TOML string into a `Config`.
+///
+/// Accepts the same flat and inline forms as [`from_yaml`] (any unknown fields
+/// are ignored). TOML has no `null`, so optional keys are omitted rather than
+/// set null — every optional field defaults, so the two spellings are
+/// equivalent.
+pub fn from_toml(s: &str) -> Result<Config> {
+    Ok(toml::from_str(s)?)
+}
+
+/// Read a config file from disk and parse it. A `.toml` extension selects the
+/// TOML parser; everything else (`.yaml`, `.yml`, no extension) is YAML.
 pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Config> {
+    let path = path.as_ref();
+    let is_toml = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
     let s = std::fs::read_to_string(path)?;
-    from_yaml(&s)
+    if is_toml {
+        from_toml(&s)
+    } else {
+        from_yaml(&s)
+    }
 }
 
 /// Serialize a `Config` back out to a YAML string.
@@ -213,6 +235,24 @@ resources:
         assert!(cfg.fields.is_empty());
         assert!(cfg.permissions.is_empty());
         assert!(cfg.webhooks.is_empty());
+    }
+
+    /// The two reference examples in `examples/` must describe the same
+    /// registry — this is what keeps the TOML port honest.
+    #[test]
+    fn toml_example_matches_yaml_example() {
+        let yaml = from_yaml(include_str!("../../../examples/config.yaml")).expect("parse yaml");
+        let toml = from_toml(include_str!("../../../examples/config.toml")).expect("parse toml");
+        assert_eq!(yaml, toml);
+    }
+
+    #[test]
+    fn from_path_picks_parser_by_extension() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let yaml = from_path(dir.join("config.yaml")).expect("parse yaml path");
+        let toml = from_path(dir.join("config.toml")).expect("parse toml path");
+        assert!(!yaml.resources.is_empty());
+        assert_eq!(yaml, toml);
     }
 
     #[test]

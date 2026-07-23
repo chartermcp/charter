@@ -1,4 +1,4 @@
-//! Generate `OpenAPI` 3.1 documents from the Snaapi registry tables.
+//! Generate `OpenAPI` 3.1 documents from the registry tables.
 //!
 //! The bulk of this crate is a pure
 //! `(resources, fields, permissions) -> serde_json::Value` function. There

@@ -1,7 +1,8 @@
 # config
 
-Snaapi registry config: parse the registry YAML format into Rust types,
-upsert it into the registry metadata tables, and reconstruct it back out.
+Charter registry config: parse the registry format (YAML or TOML) into Rust
+types, upsert it into the registry metadata tables, and reconstruct it back
+out. Export is YAML-only.
 
 Schema/DDL lives in the [`db`] crate — call `db::ensure_schema(&pool)` to
 create the registry (and auth) tables idempotently before importing.
@@ -43,7 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. Ensure registry schema exists.
     db::ensure_schema(&pool).await?;
 
-    // 2. Load a YAML file and apply it.
+    // 2. Load a config file and apply it. `from_path` picks the parser from
+    //    the extension — `.toml` is TOML, anything else is YAML.
     let cfg = config::from_path("registry.yaml")?;
     config::import(&pool, &cfg).await?;
 
@@ -88,9 +90,11 @@ pub struct Config {
 }
 ```
 
-The YAML format matches `/v1/_registry/export` and `/v1/_registry/import`:
+The format matches `/v1/_registry/export` and `/v1/_registry/import`:
 camelCase keys (`resourceName`, `readOnly`, `eventPattern`, …) and
-flat top-level arrays. Field types:
+flat top-level arrays. Complete annotated examples of both spellings live in
+`examples/config.yaml` and `examples/config.toml` — they describe the identical
+registry, and a unit test asserts they parse equal. Field types:
 
 ```text
 string | number | boolean | datetime | timestamp
@@ -108,9 +112,10 @@ to preserve the polymorphic rule shapes (`minLength` carries `value`,
 ## API surface
 
 ```rust
-// YAML
+// Parse
 config::from_yaml(s)        -> Result<Config>
-config::from_path(path)     -> Result<Config>
+config::from_toml(s)        -> Result<Config>
+config::from_path(path)     -> Result<Config>   // `.toml` -> TOML, else YAML
 config::to_yaml(&cfg)       -> Result<String>
 
 // Schema (lives in the db crate)
@@ -129,8 +134,8 @@ config::export_yaml(&pool).await? -> String
 
 ## Errors
 
-`config::Error` wraps the underlying causes (`io`, `yaml`, `json`, `sqlx`,
-`db::Error`) plus the registry-specific ones:
+`config::Error` wraps the underlying causes (`io`, `yaml`, `toml`, `json`,
+`sqlx`, `db::Error`) plus the registry-specific ones:
 
 - `UnknownResource(name)` — a `fields[]` or `permissions[]` entry referenced
   a `resourceName` that wasn't declared in `resources[]`.
@@ -145,9 +150,9 @@ Convert with `?` and let it propagate.
 
 ## Tests
 
-Unit tests in `src/lib.rs` cover YAML parsing, defaults, and full
-round-trip serialization. They run against fixtures inline — no database
-required:
+Unit tests in `src/lib.rs` cover YAML and TOML parsing, defaults, and full
+round-trip serialization. They run against inline fixtures plus the two
+`examples/` files — no database required:
 
 ```sh
 cargo test -p config

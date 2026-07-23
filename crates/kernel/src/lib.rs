@@ -87,18 +87,25 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
     ("data", "jsonb"),
 ];
 
-/// Open a pool from `DATABASE_URL`. `DATABASE_MAX_CONNECTIONS` is honored if
-/// set (defaults to 10). The returned pool is cheap to clone and is shared by
-/// `Manager` and `Client`.
-pub async fn connect_from_env() -> Result<PgPool> {
-    let url = env::var("DATABASE_URL").map_err(|_| Error::EnvMissing("DATABASE_URL"))?;
+/// Open a pool against an explicit connection URL.
+///
+/// For callers that take one as configuration (e.g. `charter serve --db`).
+/// `DATABASE_MAX_CONNECTIONS` is honored if set (defaults to 10). The returned
+/// pool is cheap to clone and is shared by `Manager` and `Client`.
+pub async fn connect(url: &str) -> Result<PgPool> {
     let max_conns: u32 = env::var("DATABASE_MAX_CONNECTIONS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(10);
     PgPoolOptions::new()
         .max_connections(max_conns)
-        .connect(&url)
+        .connect(url)
         .await
         .map_err(Into::into)
+}
+
+/// [`connect`] with the URL read from `DATABASE_URL`.
+pub async fn connect_from_env() -> Result<PgPool> {
+    let url = env::var("DATABASE_URL").map_err(|_| Error::EnvMissing("DATABASE_URL"))?;
+    connect(&url).await
 }
