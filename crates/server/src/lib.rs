@@ -6,12 +6,37 @@ mod router;
 mod state;
 
 pub use error::ApiError;
+pub use handlers::openapi::{
+    disabled_from_env as openapi_disabled_from_env, router as openapi_router,
+};
 pub use router::router;
 pub use state::AppState;
 
 use std::net::SocketAddr;
 
 use axum::Router;
+
+/// Toggles for the optional sub-routers, set from the `serve` flags.
+///
+/// Each field is an enable switch; the matching env opt-out is honored on top
+/// of it, so a feature is mounted only when the flag *and* the environment
+/// allow it.
+#[derive(Debug, Clone, Copy)]
+pub struct ServerOptions {
+    /// Mounts the `/docs` site. Cleared by `--no-docs`.
+    pub docs_enabled: bool,
+    /// Mounts `/openapi.json` and `/openapi.yaml`. Cleared by `--no-openapi`.
+    pub openapi_enabled: bool,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            docs_enabled: true,
+            openapi_enabled: true,
+        }
+    }
+}
 
 pub struct Server {
     addr: SocketAddr,
@@ -20,9 +45,7 @@ pub struct Server {
     /// composition root so the docs report the application version rather than
     /// this crate's own (or the `openapi` crate's) version.
     version: &'static str,
-    /// Whether to mount the `/docs` site. Set from the `--no-docs` flag; the
-    /// `SNAAPI_DISABLE_DOCS` env opt-out is still honored on top of this.
-    docs_enabled: bool,
+    options: ServerOptions,
 }
 
 impl Server {
@@ -30,13 +53,13 @@ impl Server {
         addr: SocketAddr,
         workers: Option<usize>,
         version: &'static str,
-        docs_enabled: bool,
+        options: ServerOptions,
     ) -> Self {
         Self {
             addr,
             workers,
             version,
-            docs_enabled,
+            options,
         }
     }
 
@@ -71,8 +94,15 @@ impl Server {
             // via `--no-docs` or the `SNAAPI_DISABLE_DOCS` env opt-out. It shares
             // the same database pool so the docs always reflect the live registry
             // schema.
-            if self.docs_enabled && !docs::disabled_from_env() {
+            if self.options.docs_enabled && !docs::disabled_from_env() {
                 app = app.merge(docs::router(state.db(), display_name(), self.version));
+            }
+            // The spec endpoints sit outside the auth/resource middleware (they
+            // are merged after `router()` has layered them on), so probes and
+            // client generators can read the schema without credentials.
+            // Disabled by `--no-openapi` or `CHARTER_DISABLE_OPENAPI`.
+            if self.options.openapi_enabled && !handlers::openapi::disabled_from_env() {
+                app = app.merge(handlers::openapi::router(state));
             }
             self.serve(app, listener).await;
             Ok(())

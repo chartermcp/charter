@@ -45,31 +45,8 @@ pub use crate::services::install::{InstallConfig, is_installed};
 pub use error::ApiError;
 pub use state::{AppState, Backends};
 
-/// Per-router toggles that [`router_with`] consumes to decide which optional
-/// features get mounted. Defaults match the env-var behavior in production, so
-/// plain test code keeps working without changes.
-#[derive(Debug, Clone, Copy)]
-pub struct RouterOptions {
-    /// Mounts `/openapi.json` and `/openapi.yaml`.
-    pub openapi_enabled: bool,
-}
-
-impl Default for RouterOptions {
-    fn default() -> Self {
-        Self {
-            openapi_enabled: !handlers::openapi::disabled_from_env(),
-        }
-    }
-}
-
-/// Build the full application router with default (env-driven) options.
+/// Build the full application router.
 pub fn router(state: AppState) -> Router {
-    router_with(state, RouterOptions::default())
-}
-
-/// Explicit-options variant of [`router`]. Prefer this when one of the optional
-/// sub-routers needs to be toggled independently of env vars (e.g. tests).
-pub fn router_with(state: AppState, options: RouterOptions) -> Router {
     // Dynamic data plane. Each route carries the `resource_context` middleware,
     // which resolves the resource + role-scoped permission before the handler.
     let v1 = Router::new()
@@ -87,8 +64,9 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
         .with_state(state.clone());
 
     // The data plane and auth surface stay closed (503 `setup_required`) until
-    // the instance is installed. Health and OpenAPI are intentionally outside
-    // the gate so probes and docs work pre-setup.
+    // the instance is installed. Health is intentionally outside the gate so
+    // probes work pre-setup, as are the `OpenAPI` endpoints the `server` crate
+    // merges alongside this router.
     let data_plane = Router::new()
         .merge(v1)
         .nest(
@@ -100,16 +78,11 @@ pub fn router_with(state: AppState, options: RouterOptions) -> Router {
             middleware::require_setup::require_setup,
         ));
 
-    let mut root = Router::new()
+    Router::new()
         .merge(handlers::health::router(state.clone()))
         .merge(data_plane)
-        .nest("/v1/metadata", metadata_router(state.clone()));
-
-    if options.openapi_enabled {
-        root = root.merge(handlers::openapi::router(state));
-    }
-
-    root.fallback(not_found)
+        .nest("/v1/metadata", metadata_router(state))
+        .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
 }
 

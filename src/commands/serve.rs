@@ -1,8 +1,8 @@
-use server::Server;
+use server::{Server, ServerOptions};
 use std::net::SocketAddr;
 
 #[derive(clap::Args, Debug)]
-/// Run the HTTP server
+/// Start the Charter server
 pub(crate) struct ServeArgs {
     #[arg(long, env = "SNAAPI_ADDR", default_value = "127.0.0.1:3000")]
     addr: SocketAddr,
@@ -13,6 +13,10 @@ pub(crate) struct ServeArgs {
     /// Disable the docs page
     #[arg(long)]
     no_docs: bool,
+
+    /// Disable the OpenAPI document endpoints (/openapi.json, /openapi.yaml)
+    #[arg(long)]
+    no_openapi: bool,
 }
 
 impl ServeArgs {
@@ -22,7 +26,10 @@ impl ServeArgs {
             self.addr,
             self.workers,
             env!("CARGO_PKG_VERSION"),
-            !self.no_docs,
+            ServerOptions {
+                docs_enabled: !self.no_docs,
+                openapi_enabled: !self.no_openapi,
+            },
         )
         .run()
     }

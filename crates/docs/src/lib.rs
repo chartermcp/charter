@@ -70,7 +70,7 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
 
 /// Honor `SNAAPI_DISABLE_DOCS` (opt-out). Truthy values (`1`/`true`/`on`/`yes`)
 /// tell the composition root to skip mounting the docs router, mirroring
-/// `SNAAPI_DISABLE_OPENAPI` in the api crate.
+/// `CHARTER_DISABLE_OPENAPI` in the server crate.
 pub fn disabled_from_env() -> bool {
     std::env::var("SNAAPI_DISABLE_DOCS").is_ok_and(|v| {
         matches!(

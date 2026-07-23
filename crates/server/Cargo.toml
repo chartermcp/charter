@@ -7,6 +7,7 @@ edition = "2024"
 axum = "0.8.9"
 db = { path = "../db" }
 docs = { path = "../docs" }
+openapi = { path = "../openapi" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal"] }

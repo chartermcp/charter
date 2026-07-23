@@ -15,6 +15,7 @@ db = { path = "../crates/db" }
 ledger = { path = "../crates/ledger" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
+server = { path = "../crates/server" }
 
 axum = "0.8.9"
 tokio = { version = "1.52.3", features = [

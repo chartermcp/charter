@@ -42,10 +42,10 @@ pub struct TestApp {
 /// (with sensible defaults) rather than introducing new `spawn_*` functions.
 #[derive(Debug, Clone)]
 pub struct SpawnOptions {
-    /// Mounts `/openapi.json` and `/openapi.yaml`. Default: `true` so most
-    /// tests don't need to opt in; the disable-flag test flips this off so
-    /// it doesn't have to mutate process env vars (which would race against
-    /// other parallel tests).
+    /// Merges the `server` crate's `/openapi.json` and `/openapi.yaml` routes.
+    /// Default: `true` so most tests don't need to opt in; the disable-flag
+    /// test flips this off so it doesn't have to mutate process env vars
+    /// (which would race against other parallel tests).
     pub openapi_enabled: bool,
     /// Stamps the `setup` table as installed so the `require_setup` gate (which
     /// probes the table on every request) lets routes through. Default: `true`
@@ -153,22 +153,25 @@ impl TestApp {
         // Same storage-port wiring as `snaapi serve`: the API works against
         // the `Database`/`Ledger`/`Queue` traits, backed here by the
         // per-test Postgres container.
-        let db = Arc::new(db::Postgres::new(pool.clone()));
+        let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool.clone()));
         let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
         let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
-        let router_options = api::RouterOptions {
-            openapi_enabled: options.openapi_enabled,
-        };
         let backends = api::Backends {
-            db,
+            db: Arc::clone(&db),
             pool: pool.clone(),
             ledger: app_ledger,
             queue,
         };
-        let app = api::router_with(
-            api::AppState::new(backends, config.clone(), options.install_config.clone()),
-            router_options,
-        );
+        let mut app = api::router(api::AppState::new(
+            backends,
+            config.clone(),
+            options.install_config.clone(),
+        ));
+        // The `OpenAPI` endpoints live in the `server` crate and are merged
+        // alongside the api router, the same way `snaapi serve` mounts them.
+        if options.openapi_enabled {
+            app = app.merge(server::openapi_router(server::AppState::new(db)));
+        }
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("axum::serve");
