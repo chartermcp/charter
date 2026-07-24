@@ -18,12 +18,14 @@ Every table managed by this crate has the same columns:
 
 ## Configuration
 
-Read from the environment:
+Passed in as a `ConnectOptions` (re-exported from `kernel`). This crate reads no
+environment variables — resolving these values is the caller's job, and
+`charter serve` does it with clap's `env = "DATABASE_URL"` fallback on `--db`.
 
-| Var                        | Required | Default | Purpose                  |
-|----------------------------|----------|---------|--------------------------|
-| `DATABASE_URL`             | yes      | —       | libpq-style connection URL |
-| `DATABASE_MAX_CONNECTIONS` | no       | `10`    | Pool size                |
+| Field             | Required | Default | Purpose                    |
+|-------------------|----------|---------|----------------------------|
+| `url`             | yes      | —       | libpq-style connection URL |
+| `max_connections` | no       | `10`    | Pool size                  |
 
 ## Quick start
 
@@ -32,8 +34,8 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Open a shared pool from $DATABASE_URL.
-    let pool = db::connect_from_env().await?;
+    // 1. Open a shared pool from explicit settings.
+    let pool = db::connect(&db::ConnectOptions::new(database_url)).await?;
 
     // 2. DDL via Manager.
     let manager = db::Manager::new(pool.clone());
@@ -154,5 +156,6 @@ handlers as JSON.
 
 ## Errors
 
-`db::Error` is a thin enum wrapping `sqlx::Error` plus `EnvMissing` for
-configuration failures. Convert with `?` and let it propagate.
+`db::Error` is a thin enum wrapping `sqlx::Error`, with the constraint
+violations classified into their own variants. Convert with `?` and let it
+propagate.

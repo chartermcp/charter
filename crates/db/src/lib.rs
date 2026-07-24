@@ -14,7 +14,9 @@
 //! Data-access layer: the [`Database`] port and its native sqlx Postgres backend.
 //!
 //! [`Postgres`] is a native sqlx/`PgPool` backend, paired with the schema
-//! [`Manager`], the bounded-context repositories, and `connect_from_env`.
+//! [`Manager`], the bounded-context repositories, and `connect`. Connection
+//! settings are passed in as [`ConnectOptions`]; nothing here reads the
+//! environment.
 
 mod database;
 mod error;
@@ -54,7 +56,9 @@ pub use imports::{
     CreateCsvImport, CreateCsvImportRow, CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate,
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
 };
-pub use kernel::{Error, Pool, Result, STANDARD_COLUMNS, connect, connect_from_env};
+pub use kernel::{
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, Result, STANDARD_COLUMNS, connect,
+};
 pub use ledger::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger};
 pub use manager::Manager;
 pub use permissions::{

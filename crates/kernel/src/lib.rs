@@ -13,11 +13,13 @@
 //! Shared persistence kernel for the database-backed crates.
 //!
 //! Holds the Postgres [`Pool`] alias, the structured [`Error`] type (with its
-//! constraint-violation classification), and [`connect_from_env`]. It depends
-//! on nothing else in the workspace, so bounded contexts such as `fields` can
-//! own their repositories without cycling back through the larger `db` crate.
-
-use std::env;
+//! constraint-violation classification), and [`connect`]. It depends on nothing
+//! else in the workspace, so bounded contexts such as `fields` can own their
+//! repositories without cycling back through the larger `db` crate.
+//!
+//! The kernel reads no environment variables: connection settings arrive as a
+//! [`ConnectOptions`] value. Resolving those settings — from flags, a config
+//! file, or the environment — is the composition root's job.
 
 use sqlx::PgPool;
 use sqlx::error::ErrorKind;
@@ -27,8 +29,6 @@ pub use sqlx::PgPool as Pool;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("environment variable {0} is not set")]
-    EnvMissing(&'static str),
     #[error("invalid jsonb key or path: {0}")]
     InvalidJsonKey(String),
     #[error("unique violation{}", .constraint.as_deref().map(|c| format!(" on `{c}`")).unwrap_or_default())]
@@ -87,25 +87,88 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
     ("data", "jsonb"),
 ];
 
-/// Open a pool against an explicit connection URL.
+/// Pool size used when [`ConnectOptions`] doesn't override it.
+pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
+
+/// Everything [`connect`] needs to open a pool.
 ///
-/// For callers that take one as configuration (e.g. `charter serve --db`).
-/// `DATABASE_MAX_CONNECTIONS` is honored if set (defaults to 10). The returned
-/// pool is cheap to clone and is shared by `Manager` and `Client`.
-pub async fn connect(url: &str) -> Result<PgPool> {
-    let max_conns: u32 = env::var("DATABASE_MAX_CONNECTIONS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(10);
+/// The kernel never sources these itself. The composition root resolves them —
+/// `charter serve` takes `--db` / `--max-connections` (with clap's `env`
+/// fallbacks), tests pass a container URL — and hands the result down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectOptions {
+    /// libpq-style connection URL.
+    pub url: String,
+    /// Maximum pooled connections.
+    pub max_connections: u32,
+}
+
+impl ConnectOptions {
+    /// Options for `url` with [`DEFAULT_MAX_CONNECTIONS`].
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+        }
+    }
+
+    /// Override the pool size.
+    #[must_use]
+    pub const fn with_max_connections(mut self, max_connections: u32) -> Self {
+        self.max_connections = max_connections;
+        self
+    }
+}
+
+impl From<&str> for ConnectOptions {
+    fn from(url: &str) -> Self {
+        Self::new(url)
+    }
+}
+
+impl From<String> for ConnectOptions {
+    fn from(url: String) -> Self {
+        Self::new(url)
+    }
+}
+
+/// Open a pool from explicit [`ConnectOptions`].
+///
+/// The returned pool is cheap to clone and is shared by `Manager` and `Client`.
+pub async fn connect(options: &ConnectOptions) -> Result<PgPool> {
     PgPoolOptions::new()
-        .max_connections(max_conns)
-        .connect(url)
+        .max_connections(options.max_connections)
+        .connect(&options.url)
         .await
         .map_err(Into::into)
 }
 
-/// [`connect`] with the URL read from `DATABASE_URL`.
-pub async fn connect_from_env() -> Result<PgPool> {
-    let url = env::var("DATABASE_URL").map_err(|_| Error::EnvMissing("DATABASE_URL"))?;
-    connect(&url).await
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const URL: &str = "postgres://localhost/charter";
+
+    #[test]
+    fn new_applies_the_default_pool_size() {
+        let opts = ConnectOptions::new(URL);
+        assert_eq!(opts.url, URL);
+        assert_eq!(opts.max_connections, DEFAULT_MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn with_max_connections_overrides_the_default() {
+        let opts = ConnectOptions::new(URL).with_max_connections(32);
+        assert_eq!(opts.max_connections, 32);
+        assert_eq!(opts.url, URL);
+    }
+
+    #[test]
+    fn converts_from_borrowed_and_owned_urls() {
+        assert_eq!(ConnectOptions::from(URL), ConnectOptions::new(URL));
+        assert_eq!(
+            ConnectOptions::from(URL.to_owned()),
+            ConnectOptions::new(URL)
+        );
+    }
 }

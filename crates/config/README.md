@@ -39,7 +39,7 @@ idx_webhooks_enabled
 ```rust
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let pool = db::connect_from_env().await?;
+    let pool = db::connect(&db::ConnectOptions::new(database_url)).await?;
 
     // 1. Ensure registry schema exists.
     db::ensure_schema(&pool).await?;

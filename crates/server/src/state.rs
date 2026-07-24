@@ -24,9 +24,10 @@ impl AppState {
         Ok(Self { db: Arc::new(db) })
     }
 
-    /// Construct from `DATABASE_URL` (and friends) via `db::Postgres::from_env`.
-    pub async fn from_env() -> db::DatabaseResult<Self> {
-        let db = db::Postgres::from_env().await?;
+    /// Construct from explicit [`db::ConnectOptions`], for callers that need to
+    /// size the pool.
+    pub async fn connect(options: &db::ConnectOptions) -> db::DatabaseResult<Self> {
+        let db = db::Postgres::connect(options).await?;
         Ok(Self { db: Arc::new(db) })
     }
 

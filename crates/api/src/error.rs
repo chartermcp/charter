@@ -387,7 +387,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 format!("value violates check constraint `{constraint}`"),
             )
         }
-        other @ (db::Error::EnvMissing(_) | db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_)) => {
+        other @ (db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_)) => {
             if undefined_table_code(&other) {
                 tracing::error!(
                     error = %other,

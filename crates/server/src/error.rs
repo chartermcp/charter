@@ -18,7 +18,9 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "invalid authorization").into_response(),
+            Self::Unauthorized => {
+                (StatusCode::UNAUTHORIZED, "invalid authorization").into_response()
+            }
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden").into_response(),
             Self::NotFound => (StatusCode::NOT_FOUND, "resource not found").into_response(),
             Self::Database(detail) => {

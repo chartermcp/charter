@@ -50,7 +50,7 @@ impl Job for SendEmail {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let pool = db::connect_from_env().await?;
+    let pool = db::connect(&db::ConnectOptions::new(database_url)).await?;
     db::ensure_schema(&pool).await?;
 
     // 1. Dispatch from anywhere that has a pool. The `dispatch*` helpers live on

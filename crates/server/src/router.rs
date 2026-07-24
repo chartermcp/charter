@@ -14,7 +14,7 @@
 //! [`AuthUser`]: crate::middleware::auth::AuthUser
 
 use axum::routing::{delete, get};
-use axum::{middleware, Router};
+use axum::{Router, middleware};
 
 use crate::handlers::records;
 use crate::middleware::auth::auth_middleware;

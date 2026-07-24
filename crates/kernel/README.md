@@ -9,7 +9,7 @@ it.
 
 `db` started as a monolith. It bundled three unrelated concerns in one crate:
 
-1. the **shared kernel** — `Pool`, `Error`, `Result`, `connect_from_env`;
+1. the **shared kernel** — `Pool`, `Error`, `Result`, `connect`;
 2. the **generic record engine** — `Client`, `Manager`, the query DSL;
 3. three **coupled domains** — `resources → fields → permissions`, wired
    together by `Resources::find()` building
@@ -33,13 +33,33 @@ Pulling the kernel out breaks the cycle: the thing a context depends on
 - **`Error`** — the structured database error. `From<sqlx::Error>` classifies
   raw failures into `UniqueViolation` / `ForeignKeyViolation` /
   `NotNullViolation` / `CheckViolation` (carrying the constraint/column name)
-  and falls back to `Sqlx` / `EnvMissing` / `InvalidJsonKey`. This classification
-  is what lets the HTTP layers map, say, an FK violation to a 400.
+  and falls back to `Sqlx` / `InvalidJsonKey`. This classification is what lets
+  the HTTP layers map, say, an FK violation to a 400.
 - **`Result<T>`** — `std::result::Result<T, Error>`.
 - **`STANDARD_COLUMNS`** — the canonical `(name, data_type)` shape every managed
   table shares (`id`, `created_at`, `updated_at`, `deleted_at`, `data`).
-- **`connect_from_env`** — open a pool from `DATABASE_URL`
-  (`DATABASE_MAX_CONNECTIONS` honored, default 10).
+- **`ConnectOptions`** — the connection settings `connect` needs: `url` and
+  `max_connections` (defaults to `DEFAULT_MAX_CONNECTIONS`, 10).
+- **`connect`** — open a pool from an explicit `ConnectOptions`.
+
+## No environment reads
+
+The kernel parses no environment variables. It has no `connect_from_env`, and
+`Error` has no `EnvMissing` variant — a pool is opened only from a
+`ConnectOptions` value the caller built.
+
+Resolving where those settings come from belongs to the composition root, which
+is the only layer that knows whether a value arrived from a flag, a config file,
+or the environment. `charter serve` does it with clap:
+
+```rust
+#[arg(long = "db", value_name = "URL", env = "DATABASE_URL")]
+database_url: String,
+```
+
+so precedence, `--help` text, and the missing-value error message all live in
+one place, and library code stays a pure function of its arguments — which is
+also what makes it testable without mutating process-global state.
 
 ## Usage
 
@@ -87,7 +107,14 @@ match things.create(input).await {
 The composition root opens the pool once and shares it:
 
 ```rust
-let pool = kernel::connect_from_env().await?;
+use kernel::{ConnectOptions, connect};
+
+// `url` came from a flag, a config file, or the environment — the kernel
+// doesn't care which.
+let pool = connect(&ConnectOptions::new(url)).await?;
+
+// ...or size the pool explicitly:
+let pool = connect(&ConnectOptions::new(url).with_max_connections(32)).await?;
 ```
 
 ## Dependencies

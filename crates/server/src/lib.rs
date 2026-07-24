@@ -40,10 +40,11 @@ impl Default for ServerOptions {
 
 pub struct Server {
     addr: SocketAddr,
-    /// Postgres connection URL, from `--db` (which falls back to
-    /// `DATABASE_URL`). Passed in rather than read from the environment here so
-    /// the flag is the single source of truth.
-    database_url: String,
+    /// Postgres connection settings, from `--db` / `--max-connections` (which
+    /// fall back to `DATABASE_URL` / `DATABASE_MAX_CONNECTIONS`). Passed in
+    /// rather than read from the environment here so the flags are the single
+    /// source of truth.
+    db: db::ConnectOptions,
     workers: Option<usize>,
     /// Binary's `CARGO_PKG_VERSION`, shown in the docs header. Threaded from the
     /// composition root so the docs report the application version rather than
@@ -55,14 +56,14 @@ pub struct Server {
 impl Server {
     pub const fn new(
         addr: SocketAddr,
-        database_url: String,
+        db: db::ConnectOptions,
         workers: Option<usize>,
         version: &'static str,
         options: ServerOptions,
     ) -> Self {
         Self {
             addr,
-            database_url,
+            db,
             workers,
             version,
             options,
@@ -94,7 +95,7 @@ impl Server {
             {
                 println!("listening on http://{}", listener.local_addr()?);
             }
-            let state = AppState::from_url(&self.database_url)
+            let state = AppState::connect(&self.db)
                 .await
                 .map_err(std::io::Error::other)?;
             let mut app = router(state.clone());

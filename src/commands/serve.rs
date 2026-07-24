@@ -16,6 +16,15 @@ pub(crate) struct ServeArgs {
     #[arg(long = "db", value_name = "URL", env = "DATABASE_URL")]
     database_url: String,
 
+    /// Maximum pooled database connections
+    #[arg(
+        long,
+        value_name = "N",
+        env = "DATABASE_MAX_CONNECTIONS",
+        default_value_t = db::DEFAULT_MAX_CONNECTIONS,
+    )]
+    max_connections: u32,
+
     #[arg(long, env = "CHARTER_HTTP_WORKERS")]
     workers: Option<usize>,
 
@@ -35,7 +44,8 @@ impl ServeArgs {
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
         Server::new(
             SocketAddr::new(self.host, self.port),
-            self.database_url.clone(),
+            db::ConnectOptions::new(self.database_url.clone())
+                .with_max_connections(self.max_connections),
             self.workers,
             env!("CARGO_PKG_VERSION"),
             ServerOptions {
