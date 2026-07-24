@@ -5,9 +5,6 @@
 
 pub(crate) mod audit;
 pub(crate) mod auth;
-pub(crate) mod field;
 pub(crate) mod install;
-pub(crate) mod permission;
-pub(crate) mod registry_resource;
 pub(crate) mod resource;
 pub(crate) mod webhook;

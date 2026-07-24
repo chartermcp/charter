@@ -81,58 +81,37 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(handlers::health::router(state.clone()))
         .merge(data_plane)
-        .nest("/v1/metadata", metadata_router(state))
+        .nest("/v1/metadata", metadata_router(state.clone()))
+        .merge(registry_router(state))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
 }
 
-/// The `/v1/metadata` subtree: registry CRUD + merged `fields`/`webhooks`/
-/// `ledger` routers (gated by `require_setup` + `require_admin`), plus the
-/// ungated one-shot `/setup` install endpoint.
+/// The registry CRUD half of `/v1/metadata`, which lives in the `server` crate.
+///
+/// `server::metadata_router` ships ungated by design — it has no auth stack —
+/// so this is where the guards get applied, exactly as they are for the
+/// `ledger` routes below. It owns its full paths, hence `.merge` rather than
+/// the `.nest` used for the routes this crate still defines.
+fn registry_router(state: AppState) -> Router {
+    server::metadata_router(server::AppState::new(state.db()))
+        .layer(from_fn_with_state(
+            state.clone(),
+            middleware::require_setup::require_setup,
+        ))
+        .layer(from_fn_with_state(
+            state,
+            middleware::require_admin::require_admin,
+        ))
+}
+
+/// The part of the `/v1/metadata` subtree this crate still owns: the merged
+/// read-only `ledger` router (gated by `require_setup` + `require_admin`), plus
+/// the ungated one-shot `/setup` install endpoint.
+///
+/// The registry CRUD moved to `server` — see [`registry_router`].
 fn metadata_router(state: AppState) -> Router {
-    let registry = Router::new()
-        .route(
-            "/resources",
-            get(handlers::registry::resources::list).post(handlers::registry::resources::create),
-        )
-        .route(
-            "/resources/{id}",
-            get(handlers::registry::resources::get)
-                .patch(handlers::registry::resources::update)
-                .delete(handlers::registry::resources::delete),
-        )
-        .route(
-            "/permissions",
-            get(handlers::registry::permissions::list)
-                .post(handlers::registry::permissions::create),
-        )
-        .route(
-            "/permissions/{id}",
-            get(handlers::registry::permissions::get)
-                .patch(handlers::registry::permissions::update)
-                .delete(handlers::registry::permissions::delete),
-        )
-        .route(
-            "/fields",
-            get(handlers::registry::fields::list).post(handlers::registry::fields::create),
-        )
-        .route(
-            "/fields/{id}",
-            get(handlers::registry::fields::get)
-                .patch(handlers::registry::fields::update)
-                .delete(handlers::registry::fields::delete),
-        )
-        .route(
-            "/webhooks",
-            get(handlers::registry::webhooks::list).post(handlers::registry::webhooks::create),
-        )
-        .route(
-            "/webhooks/{id}",
-            get(handlers::registry::webhooks::get)
-                .patch(handlers::registry::webhooks::update)
-                .delete(handlers::registry::webhooks::delete),
-        )
-        .merge(ledger::routes::<AppState>())
+    let gated = ledger::routes::<AppState>()
         .layer(from_fn_with_state(
             state.clone(),
             middleware::require_setup::require_setup,
@@ -144,7 +123,7 @@ fn metadata_router(state: AppState) -> Router {
 
     Router::new()
         .route("/setup", post(handlers::install::handler))
-        .merge(registry)
+        .merge(gated)
         .with_state(state)
 }
 

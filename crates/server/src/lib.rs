@@ -1,3 +1,16 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
+
 mod error;
 mod handlers;
 mod jsonapi;
@@ -6,6 +19,9 @@ mod router;
 mod state;
 
 pub use error::ApiError;
+pub use handlers::metadata::{
+    disabled_from_env as metadata_disabled_from_env, router as metadata_router,
+};
 pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
@@ -27,6 +43,8 @@ pub struct ServerOptions {
     pub docs_enabled: bool,
     /// Mounts `/openapi.json` and `/openapi.yaml`. Cleared by `--no-openapi`.
     pub openapi_enabled: bool,
+    /// Mounts the `/v1/metadata` registry plane. Cleared by `--no-metadata`.
+    pub metadata_enabled: bool,
 }
 
 impl Default for ServerOptions {
@@ -34,6 +52,7 @@ impl Default for ServerOptions {
         Self {
             docs_enabled: true,
             openapi_enabled: true,
+            metadata_enabled: true,
         }
     }
 }
@@ -111,7 +130,14 @@ impl Server {
             // client generators can read the schema without credentials.
             // Disabled by `--no-openapi` or `CHARTER_DISABLE_OPENAPI`.
             if self.options.openapi_enabled && !handlers::openapi::disabled_from_env() {
-                app = app.merge(handlers::openapi::router(state));
+                app = app.merge(handlers::openapi::router(state.clone()));
+            }
+            // The registry plane. Mounted here without an admin gate — this
+            // crate has no auth stack yet (`middleware::auth` is a stub), so
+            // treat `--no-metadata` / `CHARTER_DISABLE_METADATA` as the only
+            // control until one lands. See `handlers::metadata`.
+            if self.options.metadata_enabled && !handlers::metadata::disabled_from_env() {
+                app = app.merge(handlers::metadata::router(state));
             }
             self.serve(app, listener).await;
             Ok(())

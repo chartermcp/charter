@@ -12,23 +12,18 @@ use queue::Queue;
 
 use crate::services::auth::AuthService;
 use crate::services::auth::config::AuthConfig;
-use crate::services::field::FieldService;
 use crate::services::install::{InstallConfig, InstallService};
-use crate::services::permission::PermissionService;
-use crate::services::registry_resource::RegistryResourceService;
 use crate::services::resource::ResourceService;
 use crate::services::webhook::WebhookService;
 
-/// Webhook dispatch/registry service. Depends on the database, ledger, and
-/// queue ports.
+/// Webhook dispatch service. Depends on the database and queue ports.
 pub(crate) struct WebhookProvider;
 
 impl ServiceProvider for WebhookProvider {
     fn register(&self, container: &mut Container) {
         let db = container.resolve_dyn::<dyn Database>();
-        let ledger = container.resolve_dyn::<dyn Ledger>();
         let queue = container.resolve_dyn::<dyn Queue>();
-        container.register(WebhookService::new(db, ledger, queue));
+        container.register(WebhookService::new(db, queue));
     }
 }
 
@@ -43,42 +38,6 @@ impl ServiceProvider for ResourceProvider {
         let queue = container.resolve_dyn::<dyn Queue>();
         let webhooks = container.resolve::<WebhookService>().as_ref().clone();
         container.register(ResourceService::new(db, ledger, queue, webhooks));
-    }
-}
-
-/// Registry resource CRUD service (`state.resources`). Depends on the database
-/// and ledger ports.
-pub(crate) struct RegistryResourceProvider;
-
-impl ServiceProvider for RegistryResourceProvider {
-    fn register(&self, container: &mut Container) {
-        let db = container.resolve_dyn::<dyn Database>();
-        let ledger = container.resolve_dyn::<dyn Ledger>();
-        container.register(RegistryResourceService::new(db, ledger));
-    }
-}
-
-/// Permission registry service (`state.permissions`). Depends on the database
-/// and ledger ports.
-pub(crate) struct PermissionProvider;
-
-impl ServiceProvider for PermissionProvider {
-    fn register(&self, container: &mut Container) {
-        let db = container.resolve_dyn::<dyn Database>();
-        let ledger = container.resolve_dyn::<dyn Ledger>();
-        container.register(PermissionService::new(db, ledger));
-    }
-}
-
-/// Field registry service (`state.fields`). Depends on the database and ledger
-/// ports.
-pub(crate) struct FieldProvider;
-
-impl ServiceProvider for FieldProvider {
-    fn register(&self, container: &mut Container) {
-        let db = container.resolve_dyn::<dyn Database>();
-        let ledger = container.resolve_dyn::<dyn Ledger>();
-        container.register(FieldService::new(db, ledger));
     }
 }
 

@@ -22,15 +22,11 @@ use crate::providers::ledger::LedgerProvider;
 use crate::providers::pool::PoolProvider;
 use crate::providers::queue::QueueProvider;
 use crate::providers::services::{
-    AuthProvider, FieldProvider, InstallProvider, PermissionProvider, RegistryResourceProvider,
-    ResourceProvider, WebhookProvider,
+    AuthProvider, InstallProvider, ResourceProvider, WebhookProvider,
 };
 use crate::services::auth::AuthService;
 use crate::services::auth::config::AuthConfig;
-use crate::services::field::FieldService;
 use crate::services::install::{InstallConfig, InstallService};
-use crate::services::permission::PermissionService;
-use crate::services::registry_resource::RegistryResourceService;
 use crate::services::resource::ResourceService;
 use crate::services::webhook::WebhookService;
 
@@ -75,9 +71,6 @@ impl AppState {
             Box::new(PoolProvider { pool }),
             Box::new(WebhookProvider),
             Box::new(ResourceProvider),
-            Box::new(RegistryResourceProvider),
-            Box::new(PermissionProvider),
-            Box::new(FieldProvider),
             Box::new(AuthProvider {
                 config: auth_config,
             }),
@@ -96,9 +89,6 @@ impl AppState {
         assert!(
             container.contains::<WebhookService>()
                 && container.contains::<ResourceService>()
-                && container.contains::<RegistryResourceService>()
-                && container.contains::<PermissionService>()
-                && container.contains::<FieldService>()
                 && container.contains::<AuthService>()
                 && container.contains::<InstallService>()
                 && container.contains::<Pool>(),
@@ -134,25 +124,7 @@ impl AppState {
         self.container.resolve::<ResourceService>()
     }
 
-    /// Registry resource CRUD service.
-    #[must_use]
-    pub(crate) fn resources(&self) -> Arc<RegistryResourceService> {
-        self.container.resolve::<RegistryResourceService>()
-    }
-
-    /// Permission registry service.
-    #[must_use]
-    pub(crate) fn permissions(&self) -> Arc<PermissionService> {
-        self.container.resolve::<PermissionService>()
-    }
-
-    /// Field registry service.
-    #[must_use]
-    pub(crate) fn fields(&self) -> Arc<FieldService> {
-        self.container.resolve::<FieldService>()
-    }
-
-    /// Webhook dispatch/registry service.
+    /// Webhook dispatch service (outbound fan-out for the data plane).
     #[must_use]
     pub(crate) fn webhooks(&self) -> Arc<WebhookService> {
         self.container.resolve::<WebhookService>()

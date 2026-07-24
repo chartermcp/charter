@@ -37,6 +37,10 @@ pub(crate) struct ServeArgs {
     /// Disable the OpenAPI document endpoints
     #[arg(long)]
     no_openapi: bool,
+
+    /// Disable the /v1/metadata registry endpoints
+    #[arg(long)]
+    no_metadata: bool,
 }
 
 impl ServeArgs {
@@ -51,6 +55,7 @@ impl ServeArgs {
             ServerOptions {
                 docs_enabled: !self.no_docs,
                 openapi_enabled: !self.no_openapi,
+                metadata_enabled: !self.no_metadata,
             },
         )
         .run()

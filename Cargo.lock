@@ -114,6 +114,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "server",
  "sha2 0.10.9",
  "sqlx",
  "subtle",
@@ -3047,6 +3048,7 @@ dependencies = [
  "axum",
  "db",
  "docs",
+ "indexmap 2.14.0",
  "ledger",
  "openapi",
  "reqwest",
@@ -3055,10 +3057,12 @@ dependencies = [
  "sqlx",
  "testcontainers",
  "testcontainers-modules",
+ "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "validation",
 ]
 
 [[package]]
