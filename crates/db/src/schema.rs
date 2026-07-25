@@ -4,27 +4,6 @@ use crate::Result;
 use crate::auth::schema as auth_schema;
 use crate::queue::schema as queue_schema;
 
-/// Create every snaapi-managed table (registry + auth) and its indexes if
-/// they don't already exist. Safe to call repeatedly — the runtime entry
-/// point invoked by `snaapi serve` and `snaapi import`.
-///
-/// `modules` is a list of per-crate DDL statement lists owned by domain crates
-/// that live *above* `db` in the dependency graph (e.g. `ledger::STATEMENTS`)
-/// and therefore can't be referenced from here without a cycle. Each statement
-/// must be idempotent (`CREATE … IF NOT EXISTS`); they run after the core
-/// schema, so they may reference the registry tables. Pass `&[]` when a caller
-/// only needs the core tables (e.g. queue-only tests).
-///
-/// Layout:
-///   - Registry tables (`resources`, `permissions`, `fields`) describe the
-///     user-defined resources. `resources` is the parent; `permissions` and
-///     `fields` each carry a `resource_id` foreign key with `ON DELETE CASCADE`.
-///   - The `webhooks` table backs the admin webhooks surface; it has no FKs.
-///   - Auth tables (`user`, `session`, `account`, …) match Better Auth's
-///     defaults column-for-column.
-///   - The `setup` singleton records the first-run installation state. It
-///     carries an `installed_by` FK into `users`, so it is created last,
-///     after the auth schema exists.
 pub async fn ensure_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
     ensure_registry(pool).await?;
     ensure_webhooks(pool).await?;

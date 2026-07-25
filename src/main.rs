@@ -9,8 +9,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     // Load `--env-file` before parsing so its values can feed clap's `env = ...`
-    // fallbacks (endpoint, api_key, serve --addr, ...) as well as the command's
-    // own runtime.
+    // fallbacks as well as the command's own runtime.
     if let Some(path) = cli::peek_env_file() {
         if let Err(e) = env::load(&path) {
             eprintln!("error: {e}");
@@ -23,6 +22,10 @@ fn main() -> ExitCode {
 
     let result = match &cli.command {
         Command::Serve(args) => args.run(&ctx),
+        Command::Dev(args) => args.run(&ctx),
+        Command::Init(args) => args.run(&ctx),
+        Command::Import(args) => args.run(&ctx),
+        Command::Export(args) => args.run(&ctx),
     };
 
     match result {

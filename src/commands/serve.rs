@@ -5,7 +5,7 @@ use std::net::{IpAddr, SocketAddr};
 // obscure the clap derive.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(clap::Args, Debug)]
-/// Start the Charter server
+/// Launch the server in production mode
 pub(crate) struct ServeArgs {
     /// Bind address
     #[arg(long, value_name = "HOST", default_value = "0.0.0.0")]
