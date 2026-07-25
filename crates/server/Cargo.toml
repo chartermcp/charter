@@ -7,6 +7,8 @@ edition = "2024"
 axum = "0.8.9"
 db = { path = "../db" }
 docs = { path = "../docs" }
+types = { path = "../types" }
+mcp_server = { path = "../mcp_server" }
 indexmap = { version = "2", features = ["serde"] }
 openapi = { path = "../openapi" }
 serde = { version = "1", features = ["derive"] }

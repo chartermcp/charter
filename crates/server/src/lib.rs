@@ -37,6 +37,8 @@ use axum::Router;
 /// Each field is an enable switch; the matching env opt-out is honored on top
 /// of it, so a feature is mounted only when the flag *and* the environment
 /// allow it.
+// One bool per optional sub-router; a state machine would be worse here.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy)]
 pub struct ServerOptions {
     /// Mounts the `/docs` site. Cleared by `--no-docs`.
@@ -45,6 +47,8 @@ pub struct ServerOptions {
     pub openapi_enabled: bool,
     /// Mounts the `/v1/metadata` registry plane. Cleared by `--no-metadata`.
     pub metadata_enabled: bool,
+    /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
+    pub mcp_enabled: bool,
 }
 
 impl Default for ServerOptions {
@@ -53,6 +57,7 @@ impl Default for ServerOptions {
             docs_enabled: true,
             openapi_enabled: true,
             metadata_enabled: true,
+            mcp_enabled: true,
         }
     }
 }
@@ -132,13 +137,19 @@ impl Server {
             if self.options.openapi_enabled && !handlers::openapi::disabled_from_env() {
                 app = app.merge(handlers::openapi::router(state.clone()));
             }
-            // The registry plane. Mounted here without an admin gate — this
-            // crate has no auth stack yet (`middleware::auth` is a stub), so
-            // treat `--no-metadata` / `CHARTER_DISABLE_METADATA` as the only
-            // control until one lands. See `handlers::metadata`.
+
+            // The registry plane. Controls access to the registry schema for
+            // creating, reading, and updating registry records such as resources
+            // fields, roles, and etc.
             if self.options.metadata_enabled && !handlers::metadata::disabled_from_env() {
-                app = app.merge(handlers::metadata::router(state));
+                app = app.merge(handlers::metadata::router(state.clone()));
             }
+
+            // The mcp server. Controls access to the mcp protocol.
+            if self.options.mcp_enabled && !handlers::mcp::disabled_from_env() {
+                app = app.merge(handlers::mcp::router(&state));
+            }
+
             self.serve(app, listener).await;
             Ok(())
         })

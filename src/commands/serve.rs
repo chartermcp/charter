@@ -1,6 +1,9 @@
 use server::{Server, ServerOptions};
 use std::net::{IpAddr, SocketAddr};
 
+// One bool per `--no-*` opt-out flag; grouping them into an enum would only
+// obscure the clap derive.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(clap::Args, Debug)]
 /// Start the Charter server
 pub(crate) struct ServeArgs {
@@ -32,8 +35,6 @@ pub(crate) struct ServeArgs {
     #[arg(long)]
     no_docs: bool,
 
-    // No backticks around "OpenAPI": clap prints this line verbatim in `--help`.
-    #[allow(clippy::doc_markdown)]
     /// Disable the OpenAPI document endpoints
     #[arg(long)]
     no_openapi: bool,
@@ -41,6 +42,10 @@ pub(crate) struct ServeArgs {
     /// Disable the /v1/metadata registry endpoints
     #[arg(long)]
     no_metadata: bool,
+
+    /// Disable the /mcp MCP server endpoint
+    #[arg(long)]
+    no_mcp: bool,
 }
 
 impl ServeArgs {
@@ -56,6 +61,7 @@ impl ServeArgs {
                 docs_enabled: !self.no_docs,
                 openapi_enabled: !self.no_openapi,
                 metadata_enabled: !self.no_metadata,
+                mcp_enabled: !self.no_mcp,
             },
         )
         .run()

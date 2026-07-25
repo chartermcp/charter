@@ -15,7 +15,7 @@ members = [
     "crates/queue",
     "crates/validation",
     "crates/api",
-    "tests", "crates/server",
+    "tests", "crates/server", "crates/mcp_server", "crates/types",
 ]
 default-members = [
     ".",

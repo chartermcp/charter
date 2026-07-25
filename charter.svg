@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<!-- Created with Linearity Curve (http://linearity.io/curve) -->
+<svg height="100%" stroke-miterlimit="10" style="fill-rule:nonzero;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;" version="1.1" viewBox="0 0 256 256" width="100%" xml:space="preserve" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<defs/>
+<g id="Layer-1">
+<path d="M163.84 35.8109C122.616 19.7863 75.7636 33.0783 49.0961 68.3639C22.4286 103.649 22.4286 152.351 49.0961 187.636C75.7636 222.922 122.616 236.214 163.84 220.189" fill="none" opacity="1" stroke="#09090b" stroke-linecap="round" stroke-linejoin="miter" stroke-width="23.2727"/>
+<path d="M128 66.9091L138.298 117.702L165.818 128L138.298 138.298L128 189.091L117.702 138.298L90.1818 128L117.702 117.702L128 66.9091Z" fill="#09090b" fill-rule="nonzero" opacity="1" stroke="none"/>
+<path d="M128 66.9091L138.298 117.702L128 128L117.702 117.702L128 66.9091Z" fill="#b08d3e" fill-rule="nonzero" opacity="1" stroke="none"/>
+<path d="M119.273 128C119.273 123.18 123.18 119.273 128 119.273C132.82 119.273 136.727 123.18 136.727 128C136.727 132.82 132.82 136.727 128 136.727C123.18 136.727 119.273 132.82 119.273 128Z" fill="#ffffff" fill-rule="nonzero" opacity="1" stroke="none"/>
+</g>
+</svg>
