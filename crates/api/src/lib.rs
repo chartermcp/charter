@@ -38,9 +38,11 @@ mod providers;
 mod services;
 mod state;
 
-pub use crate::services::auth::config::AuthConfig;
-pub use crate::services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use crate::services::auth::tokens;
+// The auth config + OAuth provider types are now owned by `server` (US-003, D2)
+// and re-exported here so `api::AuthConfig` / `api::OAuthProviders` /
+// `api::ProviderConfig` / `api::Provider` continue to resolve.
+pub use server::{AuthConfig, OAuthProviders, Provider, ProviderConfig};
 pub use crate::services::install::{InstallConfig, is_installed};
 pub use error::ApiError;
 pub use state::{AppState, Backends};
@@ -94,7 +96,7 @@ pub fn router(state: AppState) -> Router {
 /// `ledger` routes below. It owns its full paths, hence `.merge` rather than
 /// the `.nest` used for the routes this crate still defines.
 fn registry_router(state: AppState) -> Router {
-    server::metadata_router(server::AppState::new(state.db()))
+    server::metadata_router(server::AppState::new(state.pool()))
         .layer(from_fn_with_state(
             state.clone(),
             middleware::require_setup::require_setup,

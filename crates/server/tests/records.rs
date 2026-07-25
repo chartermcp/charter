@@ -1,7 +1,8 @@
 //! Smoke test: boot the real `server` router against a throwaway Postgres
 //! testcontainer and drive it over HTTP with `reqwest`. Mirrors the harness in
 //! `tests/src/lib.rs` (`TestApp::spawn_full`), scaled down to this crate's own
-//! surface (no `api`/auth/queue wiring — just `db` + `server`).
+//! surface (`db` + `server`, plus a real bearer API key minted through
+//! `db::auth`).
 
 #![allow(
     clippy::unwrap_used,
@@ -13,16 +14,20 @@
     clippy::str_to_string
 )]
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use db::{CreateResource, Database, Manager, Resources};
+use db::Database;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::ImageExt;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
+
+use common::{FieldSpec, PermSpec, mark_installed, mint_api_key, register_resource, seed_user};
 
 #[tokio::test]
 async fn get_index_show_and_unauthenticated_access() {
@@ -59,30 +64,25 @@ async fn get_index_show_and_unauthenticated_access() {
         .await
         .expect("apply schema");
 
-    // 3. Create the resource's data table via `db::Manager::ensure_table`
-    // (the same DDL path `charter import`/admin resource-creation uses),
-    // rather than hand-rolling `CREATE TABLE` — this keeps the test honest
-    // about the real table shape (`id`/`created_at`/`updated_at`/`deleted_at`/`data`).
-    let manager = Manager::new(pool.clone());
-    manager
-        .ensure_table("widgets")
-        .await
-        .expect("create widgets table");
+    // Stamp the `setup` table as installed so the `require_setup` gate on the
+    // data plane opens (this test builds its container inline rather than via
+    // the shared `start_db` helper).
+    mark_installed(&pool).await;
+
+    // 3. Register "widgets" in the registry with its data table, a `name`
+    // string field, and a `read` permission for the `user` role exposing
+    // `name`. The data plane needs a matched `(role, action)` permission and a
+    // projected field set, so a bare enabled resource is no longer enough.
+    register_resource(
+        &pool,
+        "widgets",
+        false,
+        &[FieldSpec::new("name", "string")],
+        &[PermSpec::new("user", "read", &["name"])],
+    )
+    .await;
 
     let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
-
-    // Register "widgets" in the `resources` registry so `resource_middleware`
-    // lets requests through — it looks the resource up by name and requires
-    // `enabled`.
-    Resources::new(Arc::clone(&db))
-        .create(CreateResource {
-            name: "widgets".to_owned(),
-            enabled: Some(true),
-            allow_anonymous_access: Some(false),
-            ..Default::default()
-        })
-        .await
-        .expect("register widgets resource");
 
     // Seed one row so `GET /widgets` has something to return.
     let inserted = db
@@ -90,8 +90,14 @@ async fn get_index_show_and_unauthenticated_access() {
         .await
         .expect("insert widget row");
 
+    // Mint a real bearer API key (the hardcoded stub token is gone): create a
+    // user and an `api_keys` row, and keep the plaintext token to authenticate.
+    let user_id = seed_user(&pool).await;
+    let api_key = mint_api_key(&pool, user_id).await;
+    let bearer = format!("Bearer {api_key}");
+
     // 4. Build the real router against the real `Postgres` backend.
-    let state = server::AppState::new(Arc::new(db::Postgres::new(pool.clone())));
+    let state = server::AppState::new(pool.clone());
     let app = server::router(state);
 
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -106,15 +112,15 @@ async fn get_index_show_and_unauthenticated_access() {
 
     let client = reqwest::Client::new();
 
-    // 5a. GET /widgets with the stub bearer token -> 200, JSON:API doc
+    // 5a. GET /widgets with a valid bearer API key -> 200, JSON:API doc
     // containing the inserted record.
     let response = client
-        .get(format!("{base_url}/widgets"))
-        .header("Authorization", "Bearer 123456")
+        .get(format!("{base_url}/v1/widgets"))
+        .header("Authorization", &bearer)
         .send()
         .await
-        .expect("GET /widgets request completes");
-    assert_eq!(response.status(), 200, "GET /widgets should succeed");
+        .expect("GET /v1/widgets request completes");
+    assert_eq!(response.status(), 200, "GET /v1/widgets should succeed");
     let body: Value = response.json().await.expect("GET /widgets json body");
     let data = body["data"].as_array().expect("data is an array");
     assert_eq!(data.len(), 1, "expected exactly the seeded widget row");
@@ -128,11 +134,11 @@ async fn get_index_show_and_unauthenticated_access() {
     // 5b. GET /widgets/{random-uuid} with the token -> 404 (no such row).
     let missing_id = uuid::Uuid::new_v4();
     let response = client
-        .get(format!("{base_url}/widgets/{missing_id}"))
-        .header("Authorization", "Bearer 123456")
+        .get(format!("{base_url}/v1/widgets/{missing_id}"))
+        .header("Authorization", &bearer)
         .send()
         .await
-        .expect("GET /widgets/{id} request completes");
+        .expect("GET /v1/widgets/{id} request completes");
     assert_eq!(
         response.status(),
         404,
@@ -141,10 +147,10 @@ async fn get_index_show_and_unauthenticated_access() {
 
     // 5c. GET /widgets with no Authorization header -> 401.
     let response = client
-        .get(format!("{base_url}/widgets"))
+        .get(format!("{base_url}/v1/widgets"))
         .send()
         .await
-        .expect("unauthenticated GET /widgets request completes");
+        .expect("unauthenticated GET /v1/widgets request completes");
     assert_eq!(
         response.status(),
         401,

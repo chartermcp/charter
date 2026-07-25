@@ -1,2 +1,3 @@
-pub(crate) mod auth;
-pub(crate) mod resource;
+pub(crate) mod require_admin;
+pub(crate) mod require_setup;
+pub(crate) mod resource_context;

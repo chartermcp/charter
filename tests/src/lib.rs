@@ -17,10 +17,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use api::{AuthConfig, OAuthProviders};
 use db::Pool;
 use db::auth::{UpdateUser, Users};
 use serde_json::{Value, json};
+use server::{AuthConfig, OAuthProviders};
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt};
@@ -56,7 +56,7 @@ pub struct SpawnOptions {
     /// Console-verification config for the `/v1/metadata/setup` endpoint.
     /// Default: empty (endpoint returns 503 `setup_not_configured`). The setup
     /// tests inject a `console_url` pointing at a wiremock JWKS server.
-    pub install_config: api::InstallConfig,
+    pub install_config: server::InstallConfig,
 }
 
 impl Default for SpawnOptions {
@@ -64,7 +64,7 @@ impl Default for SpawnOptions {
         Self {
             openapi_enabled: true,
             setup_initially_ready: true,
-            install_config: api::InstallConfig::default(),
+            install_config: server::InstallConfig::default(),
         }
     }
 }
@@ -156,21 +156,25 @@ impl TestApp {
         let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool.clone()));
         let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
         let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
-        let backends = api::Backends {
+        let backends = server::Backends {
             db: Arc::clone(&db),
             pool: pool.clone(),
             ledger: app_ledger,
             queue,
         };
-        let mut app = api::router(api::AppState::new(
-            backends,
-            config.clone(),
-            options.install_config.clone(),
-        ));
-        // The `OpenAPI` endpoints live in the `server` crate and are merged
-        // alongside the api router, the same way `snaapi serve` mounts them.
+        let state =
+            server::AppState::from_parts(backends, config.clone(), options.install_config.clone());
+        // `server::router` is the gated core: the `/v1/{resource}` data plane +
+        // `/api/auth/*` (behind `require_setup`), the ungated `/v1/metadata/setup`
+        // install endpoint, the admin-gated read-only `ledger` plane, and the
+        // ungated `/healthz`/`/readyz` probes. The registry CRUD ships as a
+        // separate, pre-gated `registry_router` (mirroring how `snaapi serve`
+        // mounts it), so merge it on top to restore the `/v1/metadata/*` surface.
+        let mut app = server::router(state.clone()).merge(server::registry_router(state.clone()));
+        // The `OpenAPI` endpoints sit outside the auth/setup gates and are merged
+        // alongside the core router, the same way `snaapi serve` mounts them.
         if options.openapi_enabled {
-            app = app.merge(server::openapi_router(server::AppState::new(db)));
+            app = app.merge(server::openapi_router(state));
         }
 
         let server = tokio::spawn(async move {

@@ -12,4 +12,7 @@ pub(crate) mod profile;
 pub(crate) mod provider;
 pub(crate) mod state;
 
-pub use provider::{OAuthProviders, Provider, ProviderConfig};
+// The provider types now live in `server` and are surfaced as the public
+// `api::{OAuthProviders, Provider, ProviderConfig}` facade from `crate::lib`.
+// The OAuth flow code reaches them directly via `super::provider::*`, so there
+// is no mod-level re-export here.

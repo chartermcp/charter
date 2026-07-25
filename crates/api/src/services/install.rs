@@ -27,17 +27,14 @@ const ADVISORY_LOCK_KEY: i64 = 0x534E_4150_5345_5450_u64 as i64;
 
 /// SQL predicate for "the install has completed" — the singleton `setup` row
 /// exists with `installed_at` stamped. A row with only `started_at` set, or no
-/// row at all, is not installed.
+/// row at all, is not installed. Used by the in-lock re-check below;
+/// [`is_installed`] performs the same probe.
 const INSTALLED_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM setup WHERE installed_at IS NOT NULL)";
 
-/// Probe whether the instance has completed setup. The `require_setup` gate
-/// calls this on every request to a gated route, and `snaapi serve` calls it
-/// once at startup for first-run guidance.
-pub async fn is_installed(pool: &Pool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar::<_, bool>(INSTALLED_EXISTS)
-        .fetch_one(pool)
-        .await
-}
+// The install-state probe now lives in `server` (D2); re-export it so
+// `api::is_installed` (and `crate::services::install::is_installed`, used by the
+// `require_setup` gate) resolve to the single canonical definition.
+pub use server::is_installed;
 
 /// Expected issuer of the install JWT.
 pub(crate) const EXPECTED_ISSUER: &str = "snaapi-console";
@@ -48,51 +45,10 @@ pub(crate) const EXPECTED_SUBJECT: &str = "install";
 pub(crate) const NAME_MAX: usize = 255;
 pub(crate) const PASSWORD_MIN: usize = 8;
 
-/// Install verification config, seeded from the environment at startup.
-///
-/// Two independent mechanisms can authorize a `/setup` call:
-///   - the console flow (`console_url` + `api_id`), which verifies an `EdDSA`
-///     JWT against the console's JWKS, and
-///   - a static `setup_token`, an operator-provided shared secret accepted as
-///     the bearer credential — the standalone bootstrap path when no console is
-///     reachable.
-///
-/// The endpoint is operable when *either* is configured; it returns 503
-/// `setup_not_configured` only when neither is.
-#[derive(Debug, Clone, Default)]
-pub struct InstallConfig {
-    /// Base URL of the management console. JWKS is fetched from
-    /// `{console_url}/.well-known/jwks.json`. `None` disables the console flow.
-    pub console_url: Option<String>,
-    /// UUID identifying this API instance; must equal the JWT `aud` claim.
-    /// `None` disables the console flow.
-    pub api_id: Option<Uuid>,
-    /// Static bootstrap token accepted as the install bearer credential, as an
-    /// alternative to the console JWT. `None` disables the static-token path.
-    pub setup_token: Option<String>,
-}
-
-impl InstallConfig {
-    /// Load `CHARTER_CONSOLE_URL`, `CHARTER_API_ID`, and `CHARTER_SETUP_TOKEN` from
-    /// the environment. A malformed or missing value leaves the corresponding
-    /// field `None`; if every field ends up `None` the endpoint returns 503
-    /// `setup_not_configured`.
-    pub fn from_env() -> Self {
-        Self {
-            console_url: std::env::var("CHARTER_CONSOLE_URL")
-                .ok()
-                .map(|s| s.trim_end_matches('/').to_owned())
-                .filter(|s| !s.is_empty()),
-            api_id: std::env::var("CHARTER_API_ID")
-                .ok()
-                .and_then(|s| Uuid::parse_str(s.trim()).ok()),
-            setup_token: std::env::var("CHARTER_SETUP_TOKEN")
-                .ok()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty()),
-        }
-    }
-}
+// The install-verification config now lives in `server` (D2); re-export it so
+// `api::InstallConfig` resolves to the single canonical type. `api`'s own
+// `InstallService` below consumes it through this re-export.
+pub use server::InstallConfig;
 
 #[derive(Debug, Deserialize)]
 struct SetupRequest {

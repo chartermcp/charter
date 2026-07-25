@@ -11,11 +11,14 @@
     )
 )]
 
+mod context;
 mod error;
 mod handlers;
-mod jsonapi;
+mod http;
+pub mod jobs;
 mod middleware;
 mod router;
+mod services;
 mod state;
 
 pub use error::ApiError;
@@ -26,11 +29,37 @@ pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
 pub use router::router;
-pub use state::AppState;
+pub use services::auth::config::AuthConfig;
+pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
+pub use services::auth::tokens;
+// The install config + install-state probe are owned by `server` (D2) and
+// re-exported by `api` via `pub use server::{InstallConfig, is_installed}`.
+pub use services::install::{InstallConfig, is_installed};
+pub use state::{AppState, Backends};
 
 use std::net::SocketAddr;
 
 use axum::Router;
+use axum::middleware::from_fn_with_state;
+
+/// The `/v1/metadata` registry CRUD (`resources`/`fields`/`permissions`/
+/// `webhooks`), pre-gated with `require_setup` + `require_admin`.
+///
+/// [`metadata_router`] itself ships ungated (so `api` can layer its own guards);
+/// this wraps it with the server's gates for the server binary + integration
+/// tests to mount on top of [`router`]. Kept separate from `router` so
+/// `--no-metadata` (and `CHARTER_DISABLE_METADATA`) can drop just this subtree.
+pub fn registry_router(state: AppState) -> Router {
+    handlers::metadata::router(state.clone())
+        .layer(from_fn_with_state(
+            state.clone(),
+            middleware::require_setup::require_setup,
+        ))
+        .layer(from_fn_with_state(
+            state,
+            middleware::require_admin::require_admin,
+        ))
+}
 
 /// Toggles for the optional sub-routers, set from the `serve` flags.
 ///
@@ -140,9 +169,12 @@ impl Server {
 
             // The registry plane. Controls access to the registry schema for
             // creating, reading, and updating registry records such as resources
-            // fields, roles, and etc.
+            // fields, roles, and etc. Mounted pre-gated (`require_setup` +
+            // `require_admin`) so the registry is closed pre-install and
+            // admin-only afterwards, exactly like the `ledger` plane in
+            // `router()`.
             if self.options.metadata_enabled && !handlers::metadata::disabled_from_env() {
-                app = app.merge(handlers::metadata::router(state.clone()));
+                app = app.merge(registry_router(state.clone()));
             }
 
             // The mcp server. Controls access to the mcp protocol.

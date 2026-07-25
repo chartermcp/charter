@@ -4,28 +4,62 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+argon2 = "0.5"
+async-trait = "0.1"
 axum = "0.8.9"
+axum-extra = { version = "0.12.6", default-features = false, features = [
+    "cookie",
+    "cookie-signed",
+] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+credentials = { path = "../credentials" }
+csv_import = { path = "../csv_import" }
 db = { path = "../db" }
 docs = { path = "../docs" }
 types = { path = "../types" }
+hmac = "0.12"
+jsonwebtoken = { version = "9", default-features = false }
+ledger = { path = "../ledger" }
+queue = { path = "../queue" }
 mcp_server = { path = "../mcp_server" }
 indexmap = { version = "2", features = ["serde"] }
+moka = { version = "0.12", features = ["future"] }
 openapi = { path = "../openapi" }
+rand = "0.10.1"
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.9.0", default-features = false, features = [
+    "postgres",
+    "runtime-tokio",
+    "uuid",
+] }
+subtle = "2"
 thiserror = "2"
+time = "0.3"
+urlencoding = "2"
 validation = { path = "../validation" }
 tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal"] }
 tracing = "0.1"
 uuid = { version = "1" }
 
 [dev-dependencies]
-ledger = { path = "../ledger" }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+cookie = { version = "0.18", features = ["signed"] }
 reqwest = { version = "0.12", default-features = false, features = [
+    "cookies",
     "json",
     "rustls-tls",
 ] }
+ring = "0.17"
 serde_json = "1"
+sha2 = "0.10"
 sqlx = { version = "0.9.0", default-features = false, features = [
     "postgres",
     "runtime-tokio",
@@ -36,6 +70,8 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", features = ["postgres"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+wiremock = "0.6"
 tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",

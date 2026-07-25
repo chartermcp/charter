@@ -1,13 +1,10 @@
-//! Background queue jobs owned by the `web` crate.
+//! Background queue job facade.
 //!
-//! Job *definitions* live here (next to the services that dispatch them); the
-//! binary's `src/jobs.rs` registers them with the `snaapi work` worker. Keeping
-//! them in `web` lets the dispatching services (e.g.
-//! [`WebhookService`](crate::services::webhook::WebhookService)) reference the
-//! concrete job types without a separate crate.
+//! The job *definitions* moved to the `server` crate
+//! (`server::jobs::{ImportBatchJob, WebhookDeliveryJob}`) as part of US-004; the
+//! data-plane write side that dispatches them now lives there too. This module
+//! is a thin re-export so existing consumers — the dispatching services in this
+//! crate and the worker registration in the integration tests
+//! (`api::jobs::ImportBatchJob`) — keep resolving to the single canonical types.
 
-pub mod import_batch;
-pub mod webhook_delivery;
-
-pub use import_batch::ImportBatchJob;
-pub use webhook_delivery::WebhookDeliveryJob;
+pub use server::jobs::{ImportBatchJob, WebhookDeliveryJob};

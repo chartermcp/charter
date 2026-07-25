@@ -2,3 +2,5 @@
 .env
 lcov.info
 target/llvm-cov*
+
+.context
