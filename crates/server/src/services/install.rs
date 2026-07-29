@@ -19,8 +19,8 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
-use validation::rules::email as email_rule;
 use validation::ErrorDocument;
+use validation::rules::email as email_rule;
 
 use crate::services::auth::AuthState;
 use crate::services::auth::{password, tokens};
@@ -46,7 +46,7 @@ pub async fn is_installed(pool: &Pool) -> Result<bool, sqlx::Error> {
 }
 
 /// Expected issuer of the install JWT.
-const EXPECTED_ISSUER: &str = "snaapi-console";
+const EXPECTED_ISSUER: &str = "charter-console";
 /// Expected `sub` claim — distinguishes install tokens from other
 /// console-issued tokens (e.g. a hypothetical `"migrate"`).
 const EXPECTED_SUBJECT: &str = "install";

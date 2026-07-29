@@ -14,8 +14,8 @@
     clippy::str_to_string
 )]
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
@@ -44,7 +44,7 @@ async fn sign_out_deletes_session_row_and_clears_cookie() {
     assert_eq!(response.status(), 200);
     let cleared = response
         .cookies()
-        .find(|c| c.name() == "snaapi_auth_session_token")
+        .find(|c| c.name() == "charter_auth_session_token")
         .is_some_and(|c| c.value().is_empty());
     assert!(cleared, "sign-out should clear the session cookie");
     let body: Value = response.json().await.expect("json body");

@@ -15,8 +15,8 @@
     clippy::str_to_string
 )]
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 /// Sign up via cookie session and return the freshly minted bearer api-key.

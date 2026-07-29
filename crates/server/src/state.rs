@@ -147,7 +147,7 @@ impl AppState {
     }
 
     /// Construct from an explicit connection URL — what `charter serve` passes
-    /// from `--db` (which falls back to `DATABASE_URL` through clap).
+    /// after reading `DATABASE_URL`.
     pub async fn from_url(url: &str) -> db::DatabaseResult<Self> {
         let pg = db::Postgres::from_url(url).await?;
         Ok(Self::from_pool(

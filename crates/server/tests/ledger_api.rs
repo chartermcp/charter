@@ -165,14 +165,22 @@ async fn index_filters_by_action_and_subject() {
     assert_eq!(by_action["meta"]["total"], 2);
 
     // subject `user/1` appears on one order.paid and the subscription.created.
-    let (_s, by_subject) =
-        get_admin(&base, &key, &format!("{LEDGER_PATH}?subject_type=user&subject_id=1")).await;
+    let (_s, by_subject) = get_admin(
+        &base,
+        &key,
+        &format!("{LEDGER_PATH}?subject_type=user&subject_id=1"),
+    )
+    .await;
     assert_eq!(by_subject["data"].as_array().expect("data").len(), 2);
     assert_eq!(by_subject["meta"]["total"], 2);
 
     // action + subject together narrows to the single matching record.
-    let (_s, both) =
-        get_admin(&base, &key, &format!("{LEDGER_PATH}?action=order.paid&subject_id=1")).await;
+    let (_s, both) = get_admin(
+        &base,
+        &key,
+        &format!("{LEDGER_PATH}?action=order.paid&subject_id=1"),
+    )
+    .await;
     assert_eq!(both["data"].as_array().expect("data").len(), 1);
 }
 

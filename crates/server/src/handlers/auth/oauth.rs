@@ -1,5 +1,5 @@
 //! OAuth social-login handlers. Thin: they read/write the
-//! `snaapi_oauth_state` + session cookies and emit the 302/400; the flow logic
+//! `charter_oauth_state` + session cookies and emit the 302/400; the flow logic
 //! lives in [`crate::services::auth::oauth::flow`].
 //!
 //! Ported from `crates/api/src/handlers/auth/oauth.rs`. The only changes are

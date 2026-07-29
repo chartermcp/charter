@@ -39,7 +39,7 @@ async fn spawn_server(pool: &sqlx::PgPool) -> String {
     format!("http://{address}")
 }
 
-/// Pull the `snaapi_auth_session_token=<value>` pair out of a response's
+/// Pull the `charter_auth_session_token=<value>` pair out of a response's
 /// `Set-Cookie` header, ready to send back as a `Cookie` header.
 fn session_cookie(resp: &reqwest::Response) -> Option<String> {
     resp.headers()
@@ -102,7 +102,10 @@ async fn auth_surface_full_lifecycle() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body: Value = resp.json().await.expect("whoami json");
     assert_eq!(body["data"]["id"].as_str(), Some(user_id.as_str()));
-    assert_eq!(body["data"]["attributes"]["email"].as_str(), Some(email.as_str()));
+    assert_eq!(
+        body["data"]["attributes"]["email"].as_str(),
+        Some(email.as_str())
+    );
 
     // whoami without credentials → 401.
     let resp = client
@@ -121,7 +124,10 @@ async fn auth_surface_full_lifecycle() {
         .expect("get-session completes");
     assert_eq!(resp.status(), StatusCode::OK);
     let body: Value = resp.json().await.expect("get-session json");
-    assert!(!body["data"].is_null(), "an active session should be returned");
+    assert!(
+        !body["data"].is_null(),
+        "an active session should be returned"
+    );
 
     // get-session with no cookie → `{ data: null }`.
     let resp = client
@@ -161,7 +167,11 @@ async fn auth_surface_full_lifecycle() {
         .send()
         .await
         .expect("change-password completes");
-    assert_eq!(resp.status(), StatusCode::OK, "change-password should succeed");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "change-password should succeed"
+    );
 
     // A weak new password is rejected by the policy (422) — even before auth.
     let resp = client
@@ -259,10 +269,16 @@ async fn auth_surface_full_lifecycle() {
         .send()
         .await
         .expect("token issuance completes");
-    assert_eq!(resp.status(), StatusCode::OK, "token issuance should succeed");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "token issuance should succeed"
+    );
     let body: Value = resp.json().await.expect("token json");
     assert!(
-        body["meta"]["token"].as_str().is_some_and(|t| !t.is_empty()),
+        body["meta"]["token"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty()),
         "a fresh api-key token is returned"
     );
 

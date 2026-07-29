@@ -1,20 +1,23 @@
-//! `/v1/metadata/fields` CRUD, straight over the [`db::Fields`] repository.
+//! `/v1/metadata/fields` CRUD, over the [`registry::Fields`]
+//! validate-then-persist wrapper.
 //!
 //! `fields` is a child of `resources`, so each row carries a `resource`
-//! relationship. The `enum_values`/`validations` jsonb translation that used to
-//! live in `FieldService` is inlined into the create/update handlers.
+//! relationship. The `enum_values`/`validations` jsonb translation that used
+//! to live in `FieldService`, then inline in the create/update handlers,
+//! now lives in `crates/registry` (see its module doc) so the MCP tool
+//! surface and the config importer share the same shaping and validation.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{CreateField, FieldRow, Fields, FieldsFilter, UpdateField};
+use db::{FieldRow, FieldsFilter};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
+use types::{CreateFieldInput, UpdateFieldInput};
 use uuid::Uuid;
-use validation::Valid;
+use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
-use crate::handlers::metadata::inputs::{CreateFieldInput, UpdateFieldInput};
 use crate::handlers::metadata::jsonapi::{
     AsResource, Collection, Created, Document, Resource, one_relationship,
 };
@@ -66,7 +69,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, MetadataError> {
-    let rows = Fields::new(state.db())
+    let rows = registry::Fields::new(state.db())
         .list(FieldsFilter {
             resource_id: q.resource_id,
         })
@@ -80,7 +83,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = Fields::new(state.db())
+    let row = registry::Fields::new(state.db())
         .get(id)
         .await?
         .ok_or(MetadataError::NotFound)?;
@@ -91,33 +94,9 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Valid(body): Valid<CreateFieldInput>,
+    Parsed(body): Parsed<CreateFieldInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let enum_values = match body.enum_values {
-        Some(v) => Some(serde_json::to_value(v)?),
-        None => None,
-    };
-    let validations = body.validations.map(Value::Array);
-
-    let row = Fields::new(state.db())
-        .create(CreateField {
-            resource_id: body.resource_id,
-            name: body.name,
-            field_type: body.field_type,
-            required: body.required,
-            sortable: body.sortable,
-            searchable: body.searchable,
-            is_unique: body.unique,
-            display_name: body.display_name,
-            description: body.description,
-            content_type: body.content_type,
-            default_value: body.default_value,
-            enum_values,
-            validations,
-            generated_from: body.generated_from,
-            relations: body.relations,
-        })
-        .await?;
+    let row = registry::Fields::new(state.db()).create(body).await?;
     Ok(Created(Document {
         data: row.as_resource(),
     }))
@@ -126,33 +105,10 @@ pub(crate) async fn create(
 pub(crate) async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    Valid(body): Valid<UpdateFieldInput>,
+    Parsed(body): Parsed<UpdateFieldInput>,
 ) -> Result<Document, MetadataError> {
-    let enum_values = match body.enum_values {
-        Some(v) => Some(serde_json::to_value(v)?),
-        None => None,
-    };
-    let validations = body.validations.map(Value::Array);
-
-    let row = Fields::new(state.db())
-        .update(
-            id,
-            UpdateField {
-                field_type: body.field_type,
-                required: body.required,
-                sortable: body.sortable,
-                searchable: body.searchable,
-                is_unique: body.unique,
-                display_name: body.display_name,
-                description: body.description,
-                content_type: body.content_type,
-                default_value: body.default_value,
-                enum_values,
-                validations,
-                generated_from: body.generated_from,
-                relations: body.relations,
-            },
-        )
+    let row = registry::Fields::new(state.db())
+        .update(id, body)
         .await?
         .ok_or(MetadataError::NotFound)?;
     Ok(Document {
@@ -164,7 +120,7 @@ pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if Fields::new(state.db()).delete(id).await? {
+    if registry::Fields::new(state.db()).delete(id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(MetadataError::NotFound)

@@ -42,9 +42,9 @@ pub use crate::services::auth::tokens;
 // The auth config + OAuth provider types are now owned by `server` (US-003, D2)
 // and re-exported here so `api::AuthConfig` / `api::OAuthProviders` /
 // `api::ProviderConfig` / `api::Provider` continue to resolve.
-pub use server::{AuthConfig, OAuthProviders, Provider, ProviderConfig};
 pub use crate::services::install::{InstallConfig, is_installed};
 pub use error::ApiError;
+pub use server::{AuthConfig, OAuthProviders, Provider, ProviderConfig};
 pub use state::{AppState, Backends};
 
 /// Build the full application router.

@@ -93,8 +93,8 @@ pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 /// Everything [`connect`] needs to open a pool.
 ///
 /// The kernel never sources these itself. The composition root resolves them —
-/// `charter serve` takes `--db` / `--max-connections` (with clap's `env`
-/// fallbacks), tests pass a container URL — and hands the result down.
+/// `charter serve` reads `DATABASE_URL` and `DATABASE_MAX_CONNECTIONS`, tests
+/// pass a container URL — and hands the result down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectOptions {
     /// libpq-style connection URL.

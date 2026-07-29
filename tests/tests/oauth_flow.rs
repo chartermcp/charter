@@ -37,8 +37,8 @@
 )]
 
 use api::{AuthConfig, OAuthProviders, ProviderConfig};
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -190,7 +190,9 @@ async fn authorize_redirects_with_pkce_and_state() {
     );
 
     // State cookie was set so /callback can verify it later.
-    let has_state_cookie = response.cookies().any(|c| c.name() == "snaapi_oauth_state");
+    let has_state_cookie = response
+        .cookies()
+        .any(|c| c.name() == "charter_oauth_state");
     assert!(has_state_cookie, "state cookie must be set");
 }
 
@@ -267,12 +269,12 @@ async fn callback_creates_user_and_session() {
 
     let has_session = cb
         .cookies()
-        .any(|c| c.name() == "snaapi_auth_session_token");
+        .any(|c| c.name() == "charter_auth_session_token");
     assert!(has_session, "session cookie set on successful callback");
 
     let cleared_state = cb
         .cookies()
-        .find(|c| c.name() == "snaapi_oauth_state")
+        .find(|c| c.name() == "charter_oauth_state")
         .map(|c| c.value().to_string());
     assert!(
         matches!(cleared_state.as_deref(), Some("")),
@@ -547,7 +549,7 @@ async fn callback_csrf_state_mismatch_clears_cookie_and_400s() {
     // can't replay the same compromised token.
     let cleared = response
         .cookies()
-        .find(|c| c.name() == "snaapi_oauth_state")
+        .find(|c| c.name() == "charter_oauth_state")
         .map(|c| c.value().to_string());
     assert!(
         matches!(cleared.as_deref(), Some("")),
@@ -625,7 +627,7 @@ async fn callback_provider_error_response_returns_400() {
 
     let cleared = response
         .cookies()
-        .find(|c| c.name() == "snaapi_oauth_state")
+        .find(|c| c.name() == "charter_oauth_state")
         .map(|c| c.value().to_string());
     assert!(
         matches!(cleared.as_deref(), Some("")),
@@ -680,7 +682,7 @@ async fn cookies_are_secure_and_httponly_when_configured() {
         .get_all("set-cookie")
         .iter()
         .map(|v| v.to_str().unwrap_or_default().to_string())
-        .find(|s| s.starts_with("snaapi_oauth_state="))
+        .find(|s| s.starts_with("charter_oauth_state="))
         .expect("state cookie present");
     assert!(
         raw.contains("HttpOnly"),
@@ -711,7 +713,7 @@ async fn cookies_are_secure_and_httponly_when_configured() {
         .get_all("set-cookie")
         .iter()
         .map(|v| v.to_str().unwrap_or_default().to_string())
-        .find(|s| s.starts_with("snaapi_auth_session_token="))
+        .find(|s| s.starts_with("charter_auth_session_token="))
         .expect("session cookie set");
     assert!(
         session_raw.contains("HttpOnly"),

@@ -200,6 +200,18 @@ async fn upsert_resource(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     r: &Resource,
 ) -> Result<(Uuid, Outcome)> {
+    // Validate before writing anything, so a malformed name/description
+    // fails the whole import atomically (the transaction is rolled back on
+    // drop when `import`'s `?` bails without reaching `tx.commit()`) rather
+    // than after some earlier rows are already upserted. `validate_shape` is
+    // the DB-free entry point `registry::Resources` exposes specifically for
+    // this (see `crates/registry/src/resources.rs`) — it applies the same
+    // `identifier`/length rules the HTTP metadata API enforces, without
+    // needing a `Database` handle or duplicating `create`'s name-conflict
+    // pre-flight (this upsert already handles "does this name exist").
+    registry::Resources::validate_shape(&types::CreateResourceInput::from(r))
+        .map_err(|e| Error::validation("resource", r.name.clone(), e))?;
+
     // The `WHERE` gates the `DO UPDATE` on a real difference, so an unchanged
     // re-import neither bumps `updated_at` nor returns a row. `(xmax = 0)`
     // (cast via text to dodge the `xid`/int operator ambiguity) is true for a
@@ -245,6 +257,17 @@ async fn upsert_field(
     resource_id: Uuid,
     f: &Field,
 ) -> Result<(Uuid, Outcome)> {
+    // Same reasoning as `upsert_resource`: validate before the upsert SQL
+    // runs, inside the still-open transaction, so a bad field fails the
+    // import atomically. `Fields::validate_shape` skips the `type` one_of
+    // check `Fields::create` applies for the HTTP/MCP paths — redundant here
+    // since `f.ty` is already a closed `FieldType` enum the parser enforced
+    // (see `crates/registry/src/fields.rs` and `crate::convert`'s module
+    // doc) — but still runs the `enum_values`/`relations` shape checks via
+    // `registry::rules::check_field_shape`.
+    registry::Fields::validate_shape(&crate::convert::field_input(f, resource_id))
+        .map_err(|e| Error::validation("field", format!("{}.{}", f.resource_name, f.name), e))?;
+
     let enum_values = if f.enum_values.is_empty() {
         Value::Null
     } else {
@@ -336,6 +359,22 @@ async fn upsert_permission(
     resource_id: Uuid,
     p: &Permission,
 ) -> Result<(Uuid, Outcome)> {
+    // Same reasoning as `upsert_resource`/`upsert_field`. `Permissions::
+    // validate_shape` skips the `action` one_of check against
+    // `registry::rules::HTTP_ACTIONS` (the four CRUD verbs) — config's
+    // `Action` enum has a fifth variant, `import`, that HTTP/MCP don't
+    // accept but config does (see `examples/homes.yaml`'s `role: agent,
+    // action: import` entry, and the doc on `HTTP_ACTIONS` in
+    // `crates/registry/src/rules.rs`).
+    registry::Permissions::validate_shape(&crate::convert::permission_input(p, resource_id))
+        .map_err(|e| {
+            Error::validation(
+                "permission",
+                format!("{} {} {}", p.resource_name, p.role, p.action.as_str()),
+                e,
+            )
+        })?;
+
     let fields = serde_json::to_value(&p.fields)?;
     let filters = if p.filters.is_empty() {
         Value::Null

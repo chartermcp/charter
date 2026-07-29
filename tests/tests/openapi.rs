@@ -17,8 +17,8 @@
 
 use std::path::PathBuf;
 
+use integration_tests::{SpawnOptions, TestApp};
 use serde_json::Value;
-use snaapi_integration_tests::{SpawnOptions, TestApp};
 
 fn homes_yaml_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")

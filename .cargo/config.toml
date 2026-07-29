@@ -1,5 +1,5 @@
 [alias]
 cov = "llvm-cov --workspace --open"
 cov-lcov = "llvm-cov --workspace --lcov --output-path lcov.info"
-serve = "run -- --env-file=.env serve"
-dev = "run -- --env-file=.env dev"
+serve = "run -- serve"
+dev = "run -- dev"

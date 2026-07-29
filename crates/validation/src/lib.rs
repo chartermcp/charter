@@ -1,16 +1,22 @@
 //! Strict JSON input validation for the HTTP API.
 //!
-//! Two responsibilities:
+//! Parsing always happens; validation is opt-in via which extractor a handler
+//! declares:
 //!
 //! 1. **Parsing**: deserialize a request body into a typed `T`. Unknown fields
 //!    are silently dropped (serde's default), so callers receive only the
-//!    declared keys — the "drop extra fields" guarantee.
+//!    declared keys — the "drop extra fields" guarantee. Both extractors run
+//!    this step, mapping any failure to a uniform JSON:API error envelope
+//!    (`400`/`415`/`422`).
 //! 2. **Validation**: run `T::validate()` to enforce business rules
 //!    (non-empty, max length, valid identifier, valid URL, …) and aggregate
-//!    every failure into a structured `ValidationErrors`.
+//!    every failure into a structured `ValidationErrors`. This step is
+//!    optional — it only runs for handlers that use `Valid<T>`.
 //!
-//! Both phases return a uniform JSON error envelope via the `Valid<T>` Axum
-//! extractor.
+//! Use the [`Valid`] extractor when `T::validate()` can run synchronously
+//! against the request body alone. Use [`Parsed`] when validation has been
+//! moved elsewhere — e.g. because it needs to read the database first — and
+//! the handler just wants a well-formed, typed body.
 
 #![cfg_attr(
     test,
@@ -33,7 +39,7 @@ pub use error::{
     Document, ErrorDocument, ErrorSource, FieldError, JSONAPI_CONTENT_TYPE, JsonApiError,
     ParamError, ValidationErrors, resource,
 };
-pub use extractor::Valid;
+pub use extractor::{Parsed, Valid};
 
 /// Implemented by request-body types to declare their validation rules.
 ///

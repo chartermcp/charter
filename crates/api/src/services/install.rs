@@ -37,7 +37,7 @@ const INSTALLED_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM setup WHERE installe
 pub use server::is_installed;
 
 /// Expected issuer of the install JWT.
-pub(crate) const EXPECTED_ISSUER: &str = "snaapi-console";
+pub(crate) const EXPECTED_ISSUER: &str = "charter-console";
 /// Expected `sub` claim — distinguishes install tokens from other
 /// console-issued tokens (e.g. a hypothetical `"migrate"`).
 pub(crate) const EXPECTED_SUBJECT: &str = "install";

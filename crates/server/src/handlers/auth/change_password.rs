@@ -80,7 +80,7 @@ pub(crate) async fn handler(
         .ok_or(AuthError::Unauthenticated)?;
 
     let user_id = user.id;
-    let doc: Document<Value> =
-        Document::new(resource("user", user_id, &user)).with_meta(json!({ "token": session.token }));
+    let doc: Document<Value> = Document::new(resource("user", user_id, &user))
+        .with_meta(json!({ "token": session.token }));
     Ok(doc.into_response_with(StatusCode::OK))
 }

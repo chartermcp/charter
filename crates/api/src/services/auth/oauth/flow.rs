@@ -1,5 +1,5 @@
 //! OAuth code-flow business logic (`authorize` + `callback`) as `AuthService`
-//! methods. The handlers stay thin: they read/write the `snaapi_oauth_state`
+//! methods. The handlers stay thin: they read/write the `charter_oauth_state`
 //! and session cookies and emit the 302/400, while everything that touches the
 //! DB, the provider HTTP endpoints, PKCE, and CSRF lives here.
 
@@ -84,7 +84,7 @@ impl AuthService {
     }
 
     /// Complete the authorization-code flow. `saved` is the parsed
-    /// `snaapi_oauth_state` cookie (the handler reads + passes it in).
+    /// `charter_oauth_state` cookie (the handler reads + passes it in).
     pub(crate) async fn oauth_callback(
         &self,
         provider_param: &str,
@@ -326,7 +326,7 @@ async fn fetch_userinfo(
         .header(header::ACCEPT, "application/json")
         // GitHub requires a `User-Agent`. Sending one always is harmless for
         // other providers.
-        .header(header::USER_AGENT, "snaapi-auth/0.1")
+        .header(header::USER_AGENT, "charter-auth/0.1")
         .send()
         .await
         .map_err(|err| {

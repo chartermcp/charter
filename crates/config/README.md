@@ -120,7 +120,7 @@ config::to_yaml(&cfg)       -> Result<String>
 
 // Schema (lives in the db crate)
 db::ensure_schema(&pool).await?
-db::drop_schema(&pool).await?      // tests / snaapi config reset
+db::drop_schema(&pool).await?      // tests / charter config reset
 
 // Sync
 config::import(&pool, &cfg).await?
@@ -159,5 +159,5 @@ cargo test -p config
 ```
 
 Integration with a real Postgres is exercised at the application level
-(`snaapi` binary) rather than here, to keep `cargo test -p config` from
+(`charter` binary) rather than here, to keep `cargo test -p config` from
 needing a `DATABASE_URL`.

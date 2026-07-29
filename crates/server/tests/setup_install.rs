@@ -40,7 +40,7 @@ use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use common::{start_db_uninstalled, TestDb};
+use common::{TestDb, start_db_uninstalled};
 
 const JSONAPI_CT: &str = "application/vnd.api+json";
 const KID: &str = "test-install-key";
@@ -90,10 +90,10 @@ impl TestKey {
     }
 }
 
-/// The canonical good token: issuer `snaapi-console`, audience = this API's id,
+/// The canonical good token: issuer `charter-console`, audience = this API's id,
 /// subject `install`.
 fn valid_token(key: &TestKey, api_id: Uuid) -> String {
-    key.sign("snaapi-console", &api_id.to_string(), "install")
+    key.sign("charter-console", &api_id.to_string(), "install")
 }
 
 /// Boot the real server router (data/auth planes + ungated `/setup`) plus the
@@ -169,7 +169,7 @@ async fn wrong_audience_returns_401() {
     let key = TestKey::generate();
     let (_db, _mock, base) = spawn_setup(api_id, &key).await;
 
-    let token = key.sign("snaapi-console", &Uuid::new_v4().to_string(), "install");
+    let token = key.sign("charter-console", &Uuid::new_v4().to_string(), "install");
     let resp = post_setup(
         &base,
         Some(&token),
@@ -206,7 +206,7 @@ async fn hs256_token_returns_401() {
         .unwrap()
         .as_secs();
     let claims = json!({
-        "iss": "snaapi-console",
+        "iss": "charter-console",
         "aud": api_id.to_string(),
         "sub": "install",
         "iat": now,
@@ -241,7 +241,12 @@ async fn invalid_email_returns_400() {
     let (_db, _mock, base) = spawn_setup(api_id, &key).await;
     let token = valid_token(&key, api_id);
 
-    let resp = post_setup(&base, Some(&token), &body("Admin", "not-an-email", PASSWORD)).await;
+    let resp = post_setup(
+        &base,
+        Some(&token),
+        &body("Admin", "not-an-email", PASSWORD),
+    )
+    .await;
     assert_eq!(resp.status(), 400);
     let doc: Value = resp.json().await.unwrap();
     assert_eq!(doc["errors"][0]["code"], "bad_request");
@@ -254,7 +259,12 @@ async fn short_password_returns_400() {
     let (_db, _mock, base) = spawn_setup(api_id, &key).await;
     let token = valid_token(&key, api_id);
 
-    let resp = post_setup(&base, Some(&token), &body("Admin", "admin@example.com", "short")).await;
+    let resp = post_setup(
+        &base,
+        Some(&token),
+        &body("Admin", "admin@example.com", "short"),
+    )
+    .await;
     assert_eq!(resp.status(), 400);
     let doc: Value = resp.json().await.unwrap();
     assert_eq!(doc["errors"][0]["code"], "bad_request");

@@ -413,11 +413,11 @@ permissions:
 # ---------------------------------------------------------------------------
 webhooks:
   - name: posts-to-slack
-    url: https://hooks.example.com/snaapi/posts
+    url: https://hooks.example.com/charter/posts
     eventPattern: posts.*
     enabled: true
     headers: # max 20 entries; Host/Content-Type/Content-Length/Transfer-Encoding reserved
-      X-Source: snaapi
+      X-Source: charter
       X-Env: production
     retryConfig:
       maxAttempts: 5 # 1..20
@@ -427,7 +427,7 @@ webhooks:
     fieldIds: null # null = full record; or array of field UUIDs to whitelist
 
   - name: catch-all-audit
-    url: https://audit.internal.example/snaapi
+    url: https://audit.internal.example/charter
     eventPattern: "*"
     enabled: false
     headers: null

@@ -36,7 +36,9 @@ pub(crate) async fn handler(
 
     // Static email/name checks already ran in `SignUpRequest::validate`; the
     // config-driven password policy runs here.
-    config.password_policy.validate(&body.password, "password")?;
+    config
+        .password_policy
+        .validate(&body.password, "password")?;
 
     let email = body.email.trim().to_lowercase();
 

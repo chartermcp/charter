@@ -32,8 +32,8 @@ use db::{
     CreateField, CreatePermission, Fields, Permissions, PermissionsFilter, Resources,
     UpdatePermission,
 };
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use sqlx::Executor;
 use uuid::Uuid;
 

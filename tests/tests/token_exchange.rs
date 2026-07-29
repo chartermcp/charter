@@ -11,8 +11,8 @@
     clippy::str_to_string
 )]
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 async fn signup(app: &TestApp, password: &str) -> String {

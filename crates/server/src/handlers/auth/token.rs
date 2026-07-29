@@ -112,17 +112,18 @@ pub(crate) async fn handler(
         "start": row.start,
     });
 
-    let doc: Document<Value> = Document::new(resource("apiKey", row.id, key_attrs)).with_meta(json!({
-        "token": plaintext,
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "name": user.name,
-            "emailVerified": user.email_verified,
-            "role": user.role,
-            "roles": roles,
-        },
-    }));
+    let doc: Document<Value> =
+        Document::new(resource("apiKey", row.id, key_attrs)).with_meta(json!({
+            "token": plaintext,
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "emailVerified": user.email_verified,
+                "role": user.role,
+                "roles": roles,
+            },
+        }));
     Ok(doc.into_response_with(StatusCode::OK))
 }
 

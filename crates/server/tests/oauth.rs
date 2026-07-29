@@ -145,7 +145,7 @@ fn has_cookie(resp: &reqwest::Response, name: &str) -> bool {
 
 fn cleared_state_cookie(resp: &reqwest::Response) -> Option<String> {
     resp.cookies()
-        .find(|c| c.name() == "snaapi_oauth_state")
+        .find(|c| c.name() == "charter_oauth_state")
         .map(|c| c.value().to_owned())
 }
 
@@ -192,7 +192,10 @@ async fn authorize_paths() {
         location.starts_with(&format!("{}/oauth2/auth", mock.uri())),
         "Location must point to provider's auth URL, got {location}"
     );
-    assert_eq!(query_param(&location, "response_type").as_deref(), Some("code"));
+    assert_eq!(
+        query_param(&location, "response_type").as_deref(),
+        Some("code")
+    );
     assert_eq!(
         query_param(&location, "client_id").as_deref(),
         Some("test-client-id")
@@ -210,7 +213,7 @@ async fn authorize_paths() {
         query_param(&location, "redirect_uri").as_deref(),
         Some(format!("{base_url}/api/auth/oauth/google/callback").as_str())
     );
-    assert!(has_cookie(&resp, "snaapi_oauth_state"), "state cookie set");
+    assert!(has_cookie(&resp, "charter_oauth_state"), "state cookie set");
 
     // -- two calls produce distinct state + pkce --------------------------
     let first = location_of(
@@ -241,7 +244,10 @@ async fn authorize_paths() {
         .unwrap();
     assert_eq!(resp.status(), 400);
     assert!(is_jsonapi(&resp));
-    assert_eq!(jsonapi_error_code(resp).await.as_deref(), Some("BAD_REQUEST"));
+    assert_eq!(
+        jsonapi_error_code(resp).await.as_deref(),
+        Some("BAD_REQUEST")
+    );
 
     // -- configured-but-absent provider (github None) → 400 ---------------
     let resp = client
@@ -261,7 +267,10 @@ async fn authorize_paths() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 400);
-    assert_eq!(jsonapi_error_code(resp).await.as_deref(), Some("BAD_REQUEST"));
+    assert_eq!(
+        jsonapi_error_code(resp).await.as_deref(),
+        Some("BAD_REQUEST")
+    );
 }
 
 #[tokio::test]
@@ -325,7 +334,9 @@ async fn callback_request_shape_and_csrf() {
 
     // -- missing state → 400 ---------------------------------------------
     let resp = client
-        .get(format!("{base_url}/api/auth/oauth/google/callback?code=foo"))
+        .get(format!(
+            "{base_url}/api/auth/oauth/google/callback?code=foo"
+        ))
         .send()
         .await
         .unwrap();
@@ -365,7 +376,10 @@ async fn callback_request_shape_and_csrf() {
     assert_eq!(resp.status(), 400);
     assert_eq!(cleared_state_cookie(&resp).as_deref(), Some(""));
     let body = resp.text().await.unwrap();
-    assert!(!body.contains("attacker"), "must not echo error_description");
+    assert!(
+        !body.contains("attacker"),
+        "must not echo error_description"
+    );
     assert!(!body.contains("<script"), "must not echo error_description");
     assert!(!body.contains("access_denied"), "must not echo error code");
 
@@ -470,7 +484,7 @@ async fn callback_happy_path_returning_user_and_secure_cookies() {
         "redirects to base_url when no callbackURL supplied"
     );
     assert!(
-        has_cookie(&cb, "snaapi_auth_session_token"),
+        has_cookie(&cb, "charter_auth_session_token"),
         "session cookie set on success"
     );
     assert_eq!(
@@ -549,12 +563,15 @@ async fn callback_happy_path_returning_user_and_secure_cookies() {
         .get_all("set-cookie")
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .find(|s| s.starts_with("snaapi_oauth_state="))
+        .find(|s| s.starts_with("charter_oauth_state="))
         .expect("state cookie present")
         .to_owned();
     assert!(raw.contains("HttpOnly"), "state cookie HttpOnly: {raw}");
     assert!(raw.contains("Secure"), "state cookie Secure: {raw}");
-    assert!(raw.contains("SameSite=Lax"), "state cookie SameSite=Lax: {raw}");
+    assert!(
+        raw.contains("SameSite=Lax"),
+        "state cookie SameSite=Lax: {raw}"
+    );
 }
 
 // =====================================================================
@@ -799,5 +816,8 @@ async fn callback_account_linking_respects_email_verification() {
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_eq!(linked_user, existing_id, "account bound to the existing user");
+    assert_eq!(
+        linked_user, existing_id,
+        "account bound to the existing user"
+    );
 }

@@ -50,16 +50,27 @@ The kernel parses no environment variables. It has no `connect_from_env`, and
 
 Resolving where those settings come from belongs to the composition root, which
 is the only layer that knows whether a value arrived from a flag, a config file,
-or the environment. `charter serve` does it with clap:
+or the environment. Today both connection settings are environment-only — there
+is no `--db` flag — and `charter serve` reads them directly in
+`src/commands/serve.rs`:
 
 ```rust
-#[arg(long = "db", value_name = "URL", env = "DATABASE_URL")]
-database_url: String,
+// src/commands/serve.rs
+let Ok(database_url) = std::env::var("DATABASE_URL") else {
+    return Err(/* "DATABASE_URL not set — put it in .env or the environment" */);
+};
+let max_connections =
+    env_number("DATABASE_MAX_CONNECTIONS")?.unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
+
+let options = db::ConnectOptions::new(database_url).with_max_connections(max_connections);
 ```
 
-so precedence, `--help` text, and the missing-value error message all live in
-one place, and library code stays a pure function of its arguments — which is
-also what makes it testable without mutating process-global state.
+A URL carrying credentials stays out of shell history and `ps` that way, and the
+pool size follows it so deployment config lives in one place. The missing-value
+message and the "that isn't a number" message are both written there, next to
+the reads. What reaches the kernel is only the finished `ConnectOptions`, so
+library code stays a pure function of its arguments — which is also what makes
+it testable without mutating process-global state.
 
 ## Usage
 

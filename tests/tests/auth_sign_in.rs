@@ -15,8 +15,8 @@
     clippy::str_to_string
 )]
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
@@ -55,7 +55,7 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
     assert_eq!(response.status(), 200, "expected 200 OK");
     let has_cookie = response
         .cookies()
-        .any(|c| c.name() == "snaapi_auth_session_token");
+        .any(|c| c.name() == "charter_auth_session_token");
     assert!(has_cookie, "sign-in should set the session cookie");
     let body: Value = response.json().await.expect("json body");
     assert_eq!(body["data"]["type"], json!("user"));

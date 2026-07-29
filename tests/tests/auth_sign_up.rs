@@ -15,8 +15,8 @@
     clippy::str_to_string
 )]
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 const JSONAPI_CT: &str = "application/vnd.api+json";
@@ -57,10 +57,10 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
 
     let has_session_cookie = response
         .cookies()
-        .any(|c| c.name() == "snaapi_auth_session_token");
+        .any(|c| c.name() == "charter_auth_session_token");
     assert!(
         has_session_cookie,
-        "Set-Cookie should include snaapi_auth_session_token"
+        "Set-Cookie should include charter_auth_session_token"
     );
 
     assert_jsonapi_content_type(&response);

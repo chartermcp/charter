@@ -17,8 +17,8 @@
 
 use std::path::PathBuf;
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 /// Three clients pointed at the same app: one anonymous, one signed in with

@@ -24,9 +24,9 @@
 
 use std::path::PathBuf;
 
+use integration_tests::TestApp;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 /// One client per role plus the ids we need to satisfy ownership checks.

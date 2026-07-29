@@ -5,7 +5,7 @@
 # Cargo.lock change, so source-only edits get a fast incremental build.
 
 # ---- chef: shared base, pins the toolchain to match the dev environment ----
-FROM rust:1.96-bookworm AS chef
+FROM rust:1.97-bookworm AS chef
 RUN cargo install cargo-chef --locked
 WORKDIR /app
 

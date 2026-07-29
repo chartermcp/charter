@@ -206,7 +206,9 @@ async fn crud_with_sort_filter_fields_and_pagination() {
     let r = client
         .post(format!("{base}/v1/products"))
         .header("Authorization", &bearer)
-        .json(&json!({ "data": { "type": "widgets", "attributes": { "name": "X", "price": 1.0 } } }))
+        .json(
+            &json!({ "data": { "type": "widgets", "attributes": { "name": "X", "price": 1.0 } } }),
+        )
         .send()
         .await
         .unwrap();
@@ -377,8 +379,12 @@ async fn csv_import_preview_and_dispatch() {
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["data"]["type"], "csv_import");
     assert_eq!(v["data"]["attributes"]["total_rows"], json!(3));
-    let batch_id =
-        Uuid::parse_str(v["data"]["attributes"]["batch_id"].as_str().expect("batch_id")).unwrap();
+    let batch_id = Uuid::parse_str(
+        v["data"]["attributes"]["batch_id"]
+            .as_str()
+            .expect("batch_id"),
+    )
+    .unwrap();
 
     // Rows are staged pending before the worker runs.
     let (staged,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_import_rows")
@@ -387,14 +393,14 @@ async fn csv_import_preview_and_dispatch() {
         .unwrap();
     assert_eq!(staged, 3, "three rows staged");
 
-    // Drain the batch with a real worker registered for ImportBatchJob.
+    // Drain the batch with the same worker the binary runs — going through the
+    // shared allow-list keeps this test honest about the queues and job types a
+    // real `charter work` process would consume.
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = pool.clone();
     let handle = tokio::spawn(async move {
-        queue::Worker::new(worker_pool)
+        server::jobs::worker(worker_pool)
             .concurrency(2)
-            .queues(vec!["imports".to_owned(), "default".to_owned()])
-            .register::<server::jobs::ImportBatchJob>()
             .run(async move {
                 let _ = rx.await;
             })

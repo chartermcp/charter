@@ -14,8 +14,8 @@ pub async fn ensure_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
     Ok(())
 }
 
-/// Drop every snaapi-managed table (registry + auth + queue + setup). Used by
-/// tests and `snaapi config reset`. Cascades remove FK-dependent rows.
+/// Drop every charter-managed table (registry + auth + queue + setup). Used by
+/// tests and `charter config reset`. Cascades remove FK-dependent rows.
 ///
 /// `modules` is the matching teardown DDL for domain crates (e.g.
 /// `ledger::DROP_STATEMENTS`); it runs first, before the core tables, in case a

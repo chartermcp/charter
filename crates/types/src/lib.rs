@@ -1,83 +1,40 @@
-use chrono::{DateTime, Utc};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
-use uuid::Uuid;
+//! Canonical home for registry input DTOs.
+//!
+//! These are the wire-level shapes for creating/updating resources, fields,
+//! and permissions, shared by three independent front doors to the registry:
+//!
+//! - the HTTP metadata API (`crates/server/src/handlers/metadata`)
+//! - the MCP tool surface (`crates/mcp_server`)
+//! - the YAML config importer (`crates/config`)
+//!
+//! This crate stays free of any dependency on `db`, `validation`, or any
+//! other workspace crate so all three can depend on it without pulling in
+//! each other's transitive dependencies (Postgres drivers, Axum, MCP SDK,
+//! …). Validation rules and persistence types live where they've always
+//! lived — `validation::rules` and `db` — and are applied to these DTOs by
+//! the crates that own the request path.
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct Resource {
-    pub id: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr,
+        clippy::disallowed_macros,
+        clippy::str_to_string,
+    )
+)]
 
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    pub enabled: bool,
-    pub read_only: bool,
-    pub allow_anonymous_access: bool,
-}
+mod de;
+mod enums;
+mod field;
+mod permission;
+mod resource;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Permission {
-    pub id: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub resource_id: Uuid,
-    pub role: String,
-    pub action: String,
-    #[serde(default)]
-    pub fields: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub filters: Option<Json>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checks: Option<Json>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Field {
-    pub id: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-
-    pub resource_id: Uuid,
-    pub name: String,
-    pub field_type: String,
-    pub required: bool,
-    pub sortable: bool,
-    pub searchable: bool,
-    pub is_unique: bool,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_type: Option<String>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_value: Option<Json>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enum_values: Option<Vec<Json>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub validations: Option<Json>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub generated_from: Option<Json>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relations: Option<Json>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct User {
-    pub id: Uuid,
-    pub name: String,
-    pub email: String,
-    pub email_verified: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-}
+pub use de::some;
+pub use enums::{Action, FieldType};
+pub use field::{CreateFieldInput, UpdateFieldInput};
+pub use permission::{CreatePermissionInput, UpdatePermissionInput};
+pub use resource::{CreateResourceInput, UpdateResourceInput};

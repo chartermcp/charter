@@ -24,6 +24,7 @@ use std::path::Path;
 
 use uuid::Uuid;
 
+mod convert;
 mod export;
 mod sync;
 pub mod types;
@@ -57,6 +58,55 @@ pub enum Error {
     Db(#[from] db::Error),
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
+    /// A resource/field/permission failed the shared shape checks in
+    /// `registry::{Resources,Fields,Permissions}::validate_shape` (see the
+    /// conversions in `crate::convert` and the call sites in `sync.rs`).
+    ///
+    /// This is deliberately *not* `#[error(transparent)]` over a bare
+    /// `validation::ValidationErrors`. That type's own `Display` is just an
+    /// error count (`"validation failed: {n} error(s)"` — see
+    /// `crates/validation/src/error.rs`), which is fine for the HTTP path
+    /// (the JSON:API body carries the per-field detail instead) but useless
+    /// on its own at the CLI: `crates/cli/src/commands/import.rs` prints
+    /// `config::Error` via `Display` with no other formatting, so a bare
+    /// passthrough would surface only "validation failed: 1 error(s)" with
+    /// no hint of *which* resource/field/permission, or *which* rule. `kind`
+    /// and `name` say what failed; `details` (built by [`Error::validation`])
+    /// lists every `field (code): message` so the rule violation is legible
+    /// without a debugger.
+    #[error("{kind} `{name}` failed validation: {details}")]
+    Validation {
+        kind: &'static str,
+        name: String,
+        details: String,
+        #[source]
+        source: validation::ValidationErrors,
+    },
+}
+
+impl Error {
+    /// Build [`Error::Validation`] from a `validate_shape` failure, tagging
+    /// it with which config entity (`"resource"`/`"field"`/`"permission"`)
+    /// and name it belongs to. Called from each `upsert_*` in `sync.rs`
+    /// right after the matching `registry::*::validate_shape` call.
+    fn validation(
+        kind: &'static str,
+        name: impl Into<String>,
+        source: validation::ValidationErrors,
+    ) -> Self {
+        let details = source
+            .errors
+            .iter()
+            .map(|e| format!("{} ({}): {}", e.field, e.code, e.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Self::Validation {
+            kind,
+            name: name.into(),
+            details,
+            source,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -155,11 +205,11 @@ permissions:
 
 webhooks:
   - name: posts-to-slack
-    url: https://hooks.example.com/snaapi/posts
+    url: https://hooks.example.com/charter/posts
     eventPattern: posts.*
     enabled: true
     headers:
-      X-Source: snaapi
+      X-Source: charter
     retryConfig:
       maxAttempts: 5
       backoffMultiplier: 2
@@ -201,7 +251,7 @@ webhooks:
         assert_eq!(wh.event_pattern, "posts.*");
         assert_eq!(
             wh.headers.as_ref().unwrap().get("X-Source").unwrap(),
-            "snaapi"
+            "charter"
         );
         assert_eq!(wh.retry_config.as_ref().unwrap().max_attempts, 5);
     }

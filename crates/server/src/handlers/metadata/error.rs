@@ -33,6 +33,24 @@ pub(crate) enum MetadataError {
     Validation(#[from] validation::ValidationErrors),
 }
 
+/// Lossless variant-to-variant mapping from the `registry` crate's error
+/// type, which is deliberately shaped 1:1 with this one (see
+/// `crates/registry/src/lib.rs`'s doc on `RegistryError`) so the JSON:API
+/// rendering below — pinned byte-for-byte by `tests/tests/metadata_registry.rs`
+/// — stays identical whether a handler builds `db`/`validation`/`serde_json`
+/// errors directly or gets them back wrapped in a `RegistryError` from a
+/// `registry::{Resources,Fields,Permissions}` call.
+impl From<registry::RegistryError> for MetadataError {
+    fn from(err: registry::RegistryError) -> Self {
+        match err {
+            registry::RegistryError::NotFound => Self::NotFound,
+            registry::RegistryError::Validation(errors) => Self::Validation(errors),
+            registry::RegistryError::Database(err) => Self::Database(err),
+            registry::RegistryError::Json(err) => Self::Json(err),
+        }
+    }
+}
+
 impl IntoResponse for MetadataError {
     fn into_response(self) -> Response {
         if let Self::Validation(errors) = self {
@@ -191,7 +209,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             if undefined_table_code(&other) {
                 tracing::error!(
                     error = %other,
-                    "undefined_table; schema may have been dropped — restart `charter serve` to re-run ensure_schema"
+                    "undefined_table; schema may have been dropped — restart `charter serve` (without --no-schema-init) to re-run ensure_schema"
                 );
             } else {
                 tracing::error!(error = %other, "unhandled database error");

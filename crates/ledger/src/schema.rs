@@ -38,5 +38,5 @@ pub const INDEXES: &[&str] = &[
 /// Every statement needed to create the table and its indexes, in order.
 pub const STATEMENTS: &[&str] = &[SCHEMA, INDEXES[0], INDEXES[1], INDEXES[2]];
 
-/// Teardown statements (tests / `snaapi config reset`).
+/// Teardown statements (tests / `charter config reset`).
 pub const DROP_STATEMENTS: &[&str] = &["DROP TABLE IF EXISTS ledger CASCADE"];

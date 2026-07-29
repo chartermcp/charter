@@ -1,6 +1,6 @@
 # db
 
-Postgres helpers for snaapi. Provides a connection pool factory, a `Manager`
+Postgres helpers for charter. Provides a connection pool factory, a `Manager`
 for schema operations (DDL), and a `Client` for row operations (DML) against
 tables that share a standard shape.
 
@@ -20,7 +20,8 @@ Every table managed by this crate has the same columns:
 
 Passed in as a `ConnectOptions` (re-exported from `kernel`). This crate reads no
 environment variables — resolving these values is the caller's job, and
-`charter serve` does it with clap's `env = "DATABASE_URL"` fallback on `--db`.
+`charter serve` does it by reading `DATABASE_URL` (from the environment or
+`./.env`); there is no flag for the URL.
 
 | Field             | Required | Default | Purpose                    |
 |-------------------|----------|---------|----------------------------|

@@ -150,7 +150,7 @@ impl TestApp {
         };
         mutate(&mut config);
 
-        // Same storage-port wiring as `snaapi serve`: the API works against
+        // Same storage-port wiring as `charter serve`: the API works against
         // the `Database`/`Ledger`/`Queue` traits, backed here by the
         // per-test Postgres container.
         let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool.clone()));
@@ -168,11 +168,11 @@ impl TestApp {
         // `/api/auth/*` (behind `require_setup`), the ungated `/v1/metadata/setup`
         // install endpoint, the admin-gated read-only `ledger` plane, and the
         // ungated `/healthz`/`/readyz` probes. The registry CRUD ships as a
-        // separate, pre-gated `registry_router` (mirroring how `snaapi serve`
+        // separate, pre-gated `registry_router` (mirroring how `charter serve`
         // mounts it), so merge it on top to restore the `/v1/metadata/*` surface.
         let mut app = server::router(state.clone()).merge(server::registry_router(state.clone()));
         // The `OpenAPI` endpoints sit outside the auth/setup gates and are merged
-        // alongside the core router, the same way `snaapi serve` mounts them.
+        // alongside the core router, the same way `charter serve` mounts them.
         if options.openapi_enabled {
             app = app.merge(server::openapi_router(state));
         }
@@ -245,7 +245,7 @@ impl TestApp {
 
     /// Parse a registry YAML file and apply it to this app's database using
     /// the exact `config::from_path` + `config::import` pair the production
-    /// `snaapi import` CLI uses (`src/import.rs`).
+    /// `charter import` CLI uses (`src/import.rs`).
     pub async fn import_registry(&self, yaml_path: &Path) {
         let cfg = config::from_path(yaml_path).expect("parse registry yaml");
         config::import(&self.pool, &cfg)

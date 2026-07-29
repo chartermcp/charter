@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 use db::{
     Batches, CreatePermission, Permissions, PermissionsFilter, ResourceWithRelations, Resources,
 };
+use integration_tests::TestApp;
 use queue::Worker;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 fn homes_yaml_path() -> PathBuf {

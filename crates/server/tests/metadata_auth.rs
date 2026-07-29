@@ -190,7 +190,10 @@ async fn metadata_admin_bearer_can_create_resource() {
     assert_eq!(resp.status(), 201);
     let body: Value = resp.json().await.expect("json body");
     assert_eq!(body["data"]["type"], serde_json::json!("resources"));
-    assert_eq!(body["data"]["attributes"]["name"], serde_json::json!("widgets"));
+    assert_eq!(
+        body["data"]["attributes"]["name"],
+        serde_json::json!("widgets")
+    );
 }
 
 // The `ledger` plane shares the same `require_setup` + `require_admin` guards.

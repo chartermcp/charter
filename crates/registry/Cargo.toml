@@ -1,0 +1,20 @@
+[package]
+name = "registry"
+version = "0.1.0"
+edition = "2024"
+
+# The shared validation + mutation layer for registry resources, fields, and
+# permissions. Depends on `types` (wire DTOs), `db` (repositories), and
+# `validation` (the `Validator`/`rules` machinery) — nothing HTTP-, MCP-, or
+# config-format-specific, so all three front doors can depend on this crate
+# without pulling in each other's transitive dependencies.
+[dependencies]
+types = { path = "../types" }
+db = { path = "../db" }
+validation = { path = "../validation" }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["serde"] }
+
+[lints]
+workspace = true

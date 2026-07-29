@@ -2,7 +2,7 @@
 # Charter Registry — Complete Reference TOML
 # ============================================================================
 # TOML port of `config.yaml` in this directory. The two files describe the
-# identical registry; pick whichever format you prefer. `snaapi import` selects
+# identical registry; pick whichever format you prefer. `charter import` selects
 # the parser from the file extension (`.toml` -> TOML, anything else -> YAML).
 #
 # Format matches the /v1/_registry/export and /v1/_registry/import endpoints.
@@ -410,7 +410,7 @@ fields = ["id", "name", "email"]
 
 [[webhooks]]
 name = "posts-to-slack"
-url = "https://hooks.example.com/snaapi/posts"
+url = "https://hooks.example.com/charter/posts"
 eventPattern = "posts.*"
 enabled = true
 # `fieldIds` omitted = full record. To whitelist instead, list field UUIDs:
@@ -418,7 +418,7 @@ enabled = true
 
 # max 20 entries; Host/Content-Type/Content-Length/Transfer-Encoding reserved
 [webhooks.headers]
-X-Source = "snaapi"
+X-Source = "charter"
 X-Env = "production"
 
 [webhooks.retryConfig]
@@ -429,7 +429,7 @@ maxDelayMs = 300000            # 1000..3600000  (5 min here)
 
 [[webhooks]]
 name = "catch-all-audit"
-url = "https://audit.internal.example/snaapi"
+url = "https://audit.internal.example/charter"
 eventPattern = "*"
 enabled = false
 # headers, retryConfig and fieldIds all omitted — TOML has no `null`.

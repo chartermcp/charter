@@ -37,6 +37,7 @@ pub use services::auth::tokens;
 pub use services::install::{InstallConfig, is_installed};
 pub use state::{AppState, Backends};
 
+use std::future::Future;
 use std::net::SocketAddr;
 
 use axum::Router;
@@ -78,6 +79,19 @@ pub struct ServerOptions {
     pub metadata_enabled: bool,
     /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
     pub mcp_enabled: bool,
+    /// Runs [`db::ensure_schema`] once, right after connecting, so a fresh
+    /// database needs no separate `charter migrate` step. Cleared by
+    /// `--no-schema-init` / `CHARTER_DISABLE_SCHEMA_INIT` — the opt-out for a
+    /// deployment that migrates out-of-band and wants a missing table to fail
+    /// loudly rather than be created on a process restart.
+    pub schema_init_enabled: bool,
+    /// Runs an embedded [`queue::Worker`] over [`jobs::QUEUES`] alongside the
+    /// HTTP server, sharing its pool and its shutdown signal. Set by
+    /// `--worker` on `serve`; always on under `charter dev`.
+    pub worker_enabled: bool,
+    /// In-flight job cap for the embedded worker. Ignored when
+    /// `worker_enabled` is false.
+    pub worker_concurrency: usize,
 }
 
 impl Default for ServerOptions {
@@ -87,16 +101,23 @@ impl Default for ServerOptions {
             openapi_enabled: true,
             metadata_enabled: true,
             mcp_enabled: true,
+            schema_init_enabled: true,
+            worker_enabled: false,
+            worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
         }
     }
 }
 
+/// In-flight job cap for the embedded worker when nothing says otherwise.
+/// Matches `queue::Worker`'s own default.
+pub const DEFAULT_WORKER_CONCURRENCY: usize = 4;
+
 pub struct Server {
     addr: SocketAddr,
-    /// Postgres connection settings, from `--db` / `--max-connections` (which
-    /// fall back to `DATABASE_URL` / `DATABASE_MAX_CONNECTIONS`). Passed in
-    /// rather than read from the environment here so the flags are the single
-    /// source of truth.
+    /// Postgres connection settings, from `DATABASE_URL` and
+    /// `DATABASE_MAX_CONNECTIONS`. Resolved by the composition root and passed
+    /// in rather than read from the environment here, so this crate stays free
+    /// of environment lookups.
     db: db::ConnectOptions,
     workers: Option<usize>,
     /// Binary's `CARGO_PKG_VERSION`, shown in the docs header. Threaded from the
@@ -126,7 +147,7 @@ impl Server {
     /// Build the runtime and block the calling thread until the server shuts down.
     pub fn run(&self) -> std::io::Result<()> {
         // Default to the available parallelism, falling back to a single worker,
-        // so an unset `--workers` still scales with the host.
+        // so an unset `CHARTER_HTTP_WORKERS` still scales with the host.
         let workers = self.workers.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
         });
@@ -141,16 +162,32 @@ impl Server {
             // address is visible immediately and port conflicts fail fast. Using
             // `local_addr` keeps an ephemeral port (`:0`) discoverable.
             let listener = tokio::net::TcpListener::bind(self.addr).await?;
-            // Startup banner goes to stdout intentionally: the `serve` path
-            // installs no tracing subscriber, so `tracing::info!` would be
-            // swallowed. This is the one deliberate stdout write.
-            #[allow(clippy::disallowed_macros, clippy::print_stdout)]
-            {
-                println!("listening on http://{}", listener.local_addr()?);
-            }
+            // An ordinary `tracing::info!`, not a stdout `println!`: the
+            // composition root (`cli::run`, in the `cli` crate) installs a
+            // stderr subscriber before any subcommand runs, and `Server::run`
+            // is only ever reached through `serve` or `dev`, both of which go
+            // through `cli::run` — so the subscriber is guaranteed installed
+            // by the time this line executes. `info` is the default filter
+            // floor, so `charter serve` still reports its bind address with
+            // no flags, which is what diagnosing a port conflict depends on.
+            tracing::info!("listening on http://{}", listener.local_addr()?);
             let state = AppState::connect(&self.db)
                 .await
                 .map_err(std::io::Error::other)?;
+
+            // Before any router is mounted: `require_setup` and the docs
+            // renderer both query the registry on their first request, so the
+            // schema has to exist by the time the listener is serving. The DDL
+            // is `CREATE TABLE IF NOT EXISTS` throughout — re-running it on an
+            // already-migrated database is a no-op.
+            if self.options.schema_init_enabled {
+                db::ensure_schema(&state.pool(), &[ledger::STATEMENTS])
+                    .await
+                    .map_err(std::io::Error::other)?;
+            } else {
+                tracing::info!("schema init disabled; assuming an already-migrated database");
+            }
+
             let mut app = router(state.clone());
             // Mount the server-rendered docs site under `/docs`, unless disabled
             // via `--no-docs` or the `CHARTER_DISABLE_DOCS` env opt-out. It shares
@@ -178,18 +215,68 @@ impl Server {
             }
 
             // The mcp server. Controls access to the mcp protocol.
-            if self.options.mcp_enabled && !handlers::mcp::disabled_from_env() {
-                app = app.merge(handlers::mcp::router(&state));
+            if self.options.mcp_enabled && !mcp_server::disabled_from_env() {
+                app = app.merge(mcp_server::DatabaseService::new(state.db()).to_http());
             }
 
-            self.serve(app, listener).await;
+            // One signal, two listeners. `shutdown_signal()` still resolves
+            // exactly once, at the moment it always did; the `watch` channel
+            // only lets the embedded worker observe the same event axum does,
+            // instead of racing a second signal handler against it.
+            let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+            tokio::spawn(async move {
+                shutdown_signal().await;
+                // A closed receiver means the server is already unwinding.
+                let _ = shutdown_tx.send(true);
+            });
+
+            let worker = self.options.worker_enabled.then(|| {
+                let pool = state.pool();
+                let concurrency = self.options.worker_concurrency;
+                let rx = shutdown_rx.clone();
+                tracing::info!(
+                    queues = ?jobs::QUEUES,
+                    concurrency,
+                    "starting embedded queue worker"
+                );
+                tokio::spawn(async move {
+                    jobs::worker(pool)
+                        .concurrency(concurrency)
+                        .run(shutdown_when_set(rx))
+                        .await
+                })
+            });
+
+            self.serve(app, listener, shutdown_when_set(shutdown_rx))
+                .await;
+
+            // `Worker::run` stops claiming and drains what's in flight before
+            // returning, so joining here gives background jobs the same
+            // graceful-shutdown guarantee in-flight requests already have.
+            if let Some(worker) = worker {
+                match worker.await {
+                    Ok(Ok(())) => tracing::info!("embedded queue worker stopped"),
+                    Ok(Err(err)) => tracing::error!(error = %err, "embedded queue worker failed"),
+                    Err(err) => tracing::error!(error = %err, "embedded queue worker panicked"),
+                }
+            }
+
             Ok(())
         })
     }
 
-    async fn serve(&self, app: Router, listener: tokio::net::TcpListener) {
+    /// Serve `app` until `shutdown` resolves.
+    ///
+    /// The signal is passed in rather than awaited here so `run` can hand the
+    /// same one to the embedded worker.
+    async fn serve(
+        &self,
+        app: Router,
+        listener: tokio::net::TcpListener,
+        shutdown: impl Future<Output = ()> + Send + 'static,
+    ) {
         axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(shutdown)
             .await
             .ok();
     }
@@ -199,6 +286,15 @@ impl Server {
 /// `"CHARTER API"`, matching `.env.example`).
 fn display_name() -> String {
     std::env::var("CHARTER_API_NAME").unwrap_or_else(|_| "Charter API".to_owned())
+}
+
+/// Resolve once `rx` sees the shutdown flag set.
+///
+/// A send error is treated as shutdown too: the only way the sender goes away
+/// is the signal task being dropped, which happens when the runtime is already
+/// coming down.
+async fn shutdown_when_set(mut rx: tokio::sync::watch::Receiver<bool>) {
+    drop(rx.wait_for(|&stop| stop).await);
 }
 
 // signal handler registration failing is unrecoverable

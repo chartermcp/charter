@@ -41,7 +41,7 @@ pub const COOKIE_KEY: &[u8] =
     b"charter-server-integration-test-cookie-signing-key-aaaaaaaaaaaaaaaaaaaaaa";
 
 /// Matches `services::auth::cookies::SESSION_COOKIE_NAME`.
-pub const SESSION_COOKIE_NAME: &str = "snaapi_auth_session_token";
+pub const SESSION_COOKIE_NAME: &str = "charter_auth_session_token";
 
 /// A running Postgres testcontainer plus a connected pool. Holding `_container`
 /// keeps the container alive for the lifetime of the test.

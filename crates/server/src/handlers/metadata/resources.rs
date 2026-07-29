@@ -1,21 +1,24 @@
-//! `/v1/metadata/resources` CRUD, straight over the [`db::Resources`]
-//! repository.
+//! `/v1/metadata/resources` CRUD, over the [`registry::Resources`]
+//! validate-then-persist wrapper.
 //!
 //! Ported from the former `api` crate's registry handlers +
-//! `RegistryResourceService`. The service wrapper is gone — the handler
-//! extracts the request, builds the repository input, and formats the JSON:API
-//! response.
+//! `RegistryResourceService`. The service wrapper is gone, but validation
+//! and repository-input construction didn't move into this handler — they
+//! live in `crates/registry` now (see its module doc), shared with the MCP
+//! tool surface and the config importer. The handler just extracts the
+//! request body, hands it to `registry::Resources`, and formats the
+//! JSON:API response.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{CreateResource as DbCreate, ResourceRow, Resources, UpdateResource as DbUpdate};
+use db::ResourceRow;
 use serde_json::json;
+use types::{CreateResourceInput, UpdateResourceInput};
 use uuid::Uuid;
-use validation::Valid;
+use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
-use crate::handlers::metadata::inputs::{CreateResource, UpdateResource};
 use crate::handlers::metadata::jsonapi::{AsResource, Collection, Created, Document, Resource};
 use crate::state::AppState;
 
@@ -42,7 +45,7 @@ impl AsResource for ResourceRow {
 }
 
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, MetadataError> {
-    let rows = Resources::new(state.db()).list().await?;
+    let rows = registry::Resources::new(state.db()).list().await?;
     Ok(Collection {
         data: rows.iter().map(AsResource::as_resource).collect(),
     })
@@ -52,7 +55,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = Resources::new(state.db())
+    let row = registry::Resources::new(state.db())
         .get(id)
         .await?
         .ok_or(MetadataError::NotFound)?;
@@ -63,17 +66,9 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Valid(body): Valid<CreateResource>,
+    Parsed(body): Parsed<CreateResourceInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let row = Resources::new(state.db())
-        .create(DbCreate {
-            name: body.name,
-            description: body.description,
-            enabled: body.enabled,
-            read_only: body.read_only,
-            allow_anonymous_access: body.allow_anonymous_access,
-        })
-        .await?;
+    let row = registry::Resources::new(state.db()).create(body).await?;
     Ok(Created(Document {
         data: row.as_resource(),
     }))
@@ -82,18 +77,10 @@ pub(crate) async fn create(
 pub(crate) async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    Valid(body): Valid<UpdateResource>,
+    Parsed(body): Parsed<UpdateResourceInput>,
 ) -> Result<Document, MetadataError> {
-    let row = Resources::new(state.db())
-        .update(
-            id,
-            DbUpdate {
-                description: body.description,
-                enabled: body.enabled,
-                read_only: body.read_only,
-                allow_anonymous_access: body.allow_anonymous_access,
-            },
-        )
+    let row = registry::Resources::new(state.db())
+        .update(id, body)
         .await?
         .ok_or(MetadataError::NotFound)?;
     Ok(Document {
@@ -105,7 +92,7 @@ pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if Resources::new(state.db()).delete(id).await? {
+    if registry::Resources::new(state.db()).delete(id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(MetadataError::NotFound)

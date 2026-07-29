@@ -61,8 +61,8 @@ pub(crate) async fn create(
 
     // Plaintext is returned exactly once, in `meta` — the row only stores the
     // hash, so this is the user's only chance to copy it.
-    let doc: Document<Value> = Document::new(resource("apiKey", key_id, &summary))
-        .with_meta(json!({ "key": plaintext }));
+    let doc: Document<Value> =
+        Document::new(resource("apiKey", key_id, &summary)).with_meta(json!({ "key": plaintext }));
     Ok(doc.into_response_with(StatusCode::CREATED))
 }
 
@@ -97,11 +97,7 @@ pub(crate) async fn revoke(
     let auth = state.auth();
     let user_id = principal.user().id;
 
-    let key = auth
-        .api_keys()
-        .get(id)
-        .await?
-        .ok_or(AuthError::Forbidden)?;
+    let key = auth.api_keys().get(id).await?.ok_or(AuthError::Forbidden)?;
     if key.reference_id != user_id {
         return Err(AuthError::Forbidden);
     }

@@ -6,7 +6,7 @@
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const OAUTH_STATE_COOKIE: &str = "snaapi_oauth_state";
+pub(crate) const OAUTH_STATE_COOKIE: &str = "charter_oauth_state";
 /// Hard upper bound on how long an authorize → callback dance may take.
 /// Matches Better Auth's default.
 pub(crate) const STATE_TTL_SECONDS: i64 = 10 * 60;

@@ -8,7 +8,7 @@
 //!
 //! Dispatched by [`WebhookService::dispatch_event`](crate::services::webhook::WebhookService::dispatch_event)
 //! when a dynamic record changes and a webhook's `event_pattern` matches; it is
-//! registered with the worker in the binary's `src/jobs.rs`. A deleted or
+//! registered with the worker by [`jobs::worker`](super::worker). A deleted or
 //! disabled webhook is a no-op `Ok(())` (drop, not retry), mirroring how the
 //! [`ImportBatchJob`](super::import_batch::ImportBatchJob) treats a vanished
 //! parent.
@@ -70,7 +70,7 @@ impl queue::Job for WebhookDeliveryJob {
         let mut req = client
             .post(&webhook.url)
             .header("content-type", "application/json")
-            .header("x-snaapi-event", &self.event);
+            .header("x-charter-event", &self.event);
 
         if let Some(Value::Object(headers)) = webhook.headers.as_ref() {
             for (key, value) in headers {
@@ -82,7 +82,7 @@ impl queue::Job for WebhookDeliveryJob {
 
         if let Some(secret) = webhook.secret.as_deref() {
             let signature = sign(secret.as_bytes(), &body)?;
-            req = req.header("x-snaapi-signature", format!("sha256={signature}"));
+            req = req.header("x-charter-signature", format!("sha256={signature}"));
         }
 
         let response = req

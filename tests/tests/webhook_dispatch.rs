@@ -18,8 +18,8 @@
 
 use std::path::PathBuf;
 
+use integration_tests::TestApp;
 use serde_json::{Value, json};
-use snaapi_integration_tests::TestApp;
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";

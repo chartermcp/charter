@@ -1,7 +1,7 @@
 //! Signed session cookie helpers.
 //!
 //! The cookie name matches the original Charter Deno deployment
-//! (`snaapi_auth_session_token`) so clients can use the same auth path through
+//! (`charter_auth_session_token`) so clients can use the same auth path through
 //! `/api/auth/*` without changes. Cookies are signed (HMAC) by
 //! `axum_extra::extract::cookie::SignedCookieJar` using the cookie key in
 //! [`AuthService`](crate::services::auth::AuthService).
@@ -10,7 +10,7 @@ use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use chrono::{DateTime, Utc};
 
 /// Name of the cookie carrying the opaque session token.
-pub(crate) const SESSION_COOKIE_NAME: &str = "snaapi_auth_session_token";
+pub(crate) const SESSION_COOKIE_NAME: &str = "charter_auth_session_token";
 
 /// Attach a session cookie to the jar. Always httpOnly, sameSite=Lax. The
 /// `secure` flag is left to the caller — set it to `true` in production and

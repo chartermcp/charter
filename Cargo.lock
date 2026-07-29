@@ -589,24 +589,7 @@ dependencies = [
 name = "charter"
 version = "2.0.0"
 dependencies = [
- "api",
- "axum",
- "chrono",
- "clap",
- "config",
- "db",
- "docs",
- "kernel",
- "ledger",
- "otel",
- "queue",
- "reqwest",
- "serde",
- "serde_json",
- "server",
- "sqlx",
- "tokio",
- "uuid",
+ "cli",
 ]
 
 [[package]]
@@ -616,10 +599,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -664,6 +645,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
+name = "cli"
+version = "2.0.0"
+dependencies = [
+ "clap",
+ "config",
+ "db",
+ "ledger",
+ "mcp_server",
+ "server",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -700,6 +696,7 @@ dependencies = [
  "chrono",
  "db",
  "indexmap 2.14.0",
+ "registry",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -707,7 +704,9 @@ dependencies = [
  "thiserror",
  "toml",
  "tracing",
+ "types",
  "uuid",
+ "validation",
 ]
 
 [[package]]
@@ -1832,6 +1831,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "integration-tests"
+version = "1.0.0"
+dependencies = [
+ "api",
+ "async-trait",
+ "axum",
+ "base64",
+ "config",
+ "credentials",
+ "db",
+ "jsonwebtoken",
+ "ledger",
+ "otel",
+ "queue",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "server",
+ "sqlx",
+ "testcontainers",
+ "testcontainers-modules",
+ "tokio",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1990,11 +2019,14 @@ dependencies = [
  "axum",
  "chrono",
  "db",
+ "registry",
  "rmcp",
  "schemars 1.2.1",
  "serde",
  "serde_json",
+ "types",
  "uuid",
+ "validation",
 ]
 
 [[package]]
@@ -2729,6 +2761,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "registry"
+version = "0.1.0"
+dependencies = [
+ "db",
+ "serde_json",
+ "thiserror",
+ "types",
+ "uuid",
+ "validation",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3157,6 +3201,7 @@ dependencies = [
  "openapi",
  "queue",
  "rand 0.10.2",
+ "registry",
  "reqwest",
  "ring",
  "serde",
@@ -3267,36 +3312,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "snaapi-integration-tests"
-version = "0.1.0"
-dependencies = [
- "api",
- "async-trait",
- "axum",
- "base64",
- "config",
- "credentials",
- "db",
- "jsonwebtoken",
- "ledger",
- "otel",
- "queue",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "server",
- "sqlx",
- "testcontainers",
- "testcontainers-modules",
- "tokio",
- "url",
- "uuid",
- "wiremock",
 ]
 
 [[package]]
@@ -4037,7 +4052,6 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 name = "types"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "schemars 1.2.1",
  "serde",
  "serde_json",
@@ -4169,6 +4183,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

@@ -1,24 +1,23 @@
-//! `/v1/metadata/permissions` CRUD, straight over the [`db::Permissions`]
-//! repository.
+//! `/v1/metadata/permissions` CRUD, over the [`registry::Permissions`]
+//! validate-then-persist wrapper.
 //!
 //! Like `fields`, a permission is a child of a resource and carries a
 //! `resource` relationship. The `fields`/`filters`/`checks` jsonb translation
-//! that used to live in `PermissionService` is inlined here.
+//! that used to live in `PermissionService`, then inline in the handlers,
+//! now lives in `crates/registry` (see its module doc) so the MCP tool
+//! surface and the config importer share the same shaping and validation.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{
-    CreatePermission as DbCreate, PermissionRow, Permissions, PermissionsFilter,
-    UpdatePermission as DbUpdate,
-};
+use db::{PermissionRow, PermissionsFilter};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
+use types::{CreatePermissionInput, UpdatePermissionInput};
 use uuid::Uuid;
-use validation::Valid;
+use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
-use crate::handlers::metadata::inputs::{CreatePermission, UpdatePermission};
 use crate::handlers::metadata::jsonapi::{
     AsResource, Collection, Created, Document, Resource, one_relationship,
 };
@@ -62,7 +61,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, MetadataError> {
-    let rows = Permissions::new(state.db())
+    let rows = registry::Permissions::new(state.db())
         .list(PermissionsFilter {
             resource_id: q.resource_id,
             role: q.role,
@@ -77,7 +76,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = Permissions::new(state.db())
+    let row = registry::Permissions::new(state.db())
         .get(id)
         .await?
         .ok_or(MetadataError::NotFound)?;
@@ -88,22 +87,9 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Valid(body): Valid<CreatePermission>,
+    Parsed(body): Parsed<CreatePermissionInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let fields = serde_json::to_value(&body.fields)?;
-    let filters = body.filters.as_ref().map(|v| Value::Array(v.clone()));
-    let checks = body.checks.as_ref().map(|v| Value::Array(v.clone()));
-
-    let row = Permissions::new(state.db())
-        .create(DbCreate {
-            resource_id: body.resource_id,
-            role: body.role,
-            action: body.action,
-            fields,
-            filters,
-            checks,
-        })
-        .await?;
+    let row = registry::Permissions::new(state.db()).create(body).await?;
     Ok(Created(Document {
         data: row.as_resource(),
     }))
@@ -112,26 +98,10 @@ pub(crate) async fn create(
 pub(crate) async fn update(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    Valid(body): Valid<UpdatePermission>,
+    Parsed(body): Parsed<UpdatePermissionInput>,
 ) -> Result<Document, MetadataError> {
-    let fields_value = match body.fields.as_ref() {
-        Some(f) => Some(serde_json::to_value(f)?),
-        None => None,
-    };
-    let filters = body.filters.map(|opt| opt.map(Value::Array));
-    let checks = body.checks.map(|opt| opt.map(Value::Array));
-
-    let row = Permissions::new(state.db())
-        .update(
-            id,
-            DbUpdate {
-                role: body.role,
-                action: body.action,
-                fields: fields_value,
-                filters,
-                checks,
-            },
-        )
+    let row = registry::Permissions::new(state.db())
+        .update(id, body)
         .await?
         .ok_or(MetadataError::NotFound)?;
     Ok(Document {
@@ -143,7 +113,7 @@ pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if Permissions::new(state.db()).delete(id).await? {
+    if registry::Permissions::new(state.db()).delete(id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(MetadataError::NotFound)

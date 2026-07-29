@@ -28,11 +28,11 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use integration_tests::{SpawnOptions, TestApp};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
-use snaapi_integration_tests::{SpawnOptions, TestApp};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
@@ -86,10 +86,10 @@ impl TestKey {
     }
 }
 
-/// The canonical good token: issuer `snaapi-console`, audience = this API's id,
+/// The canonical good token: issuer `charter-console`, audience = this API's id,
 /// subject `install`.
 fn valid_token(key: &TestKey, api_id: Uuid) -> String {
-    key.sign("snaapi-console", &api_id.to_string(), "install")
+    key.sign("charter-console", &api_id.to_string(), "install")
 }
 
 /// Spawn a fresh (not-yet-installed) app whose install endpoint trusts `key`'s
@@ -150,7 +150,7 @@ async fn wrong_audience_returns_401() {
     let key = TestKey::generate();
     let (app, _mock) = spawn_setup(api_id, &key).await;
 
-    let token = key.sign("snaapi-console", &Uuid::new_v4().to_string(), "install");
+    let token = key.sign("charter-console", &Uuid::new_v4().to_string(), "install");
     let resp = post_setup(
         &app,
         Some(&token),
@@ -169,7 +169,7 @@ async fn wrong_subject_returns_401() {
     let (app, _mock) = spawn_setup(api_id, &key).await;
 
     // `sub` is "setup", not the required "install".
-    let token = key.sign("snaapi-console", &api_id.to_string(), "setup");
+    let token = key.sign("charter-console", &api_id.to_string(), "setup");
     let resp = post_setup(
         &app,
         Some(&token),
@@ -206,7 +206,7 @@ async fn hs256_token_returns_401() {
         .unwrap()
         .as_secs();
     let claims = json!({
-        "iss": "snaapi-console",
+        "iss": "charter-console",
         "aud": api_id.to_string(),
         "sub": "install",
         "iat": now,

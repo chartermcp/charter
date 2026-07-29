@@ -17,9 +17,9 @@ install:
 build:
     cargo build --release --locked
 
-# Run the HTTP server locally (loads .env). Pass --start to bring up the compose.yaml db.
+# Run the HTTP server locally (loads .env). Bring the db up first with `docker compose up -d`.
 serve *args:
-    cargo run --locked -- --env-file=.env serve {{ args }}
+    cargo run --locked -- serve {{ args }}
 
 # --- container --------------------------------------------------------------
 

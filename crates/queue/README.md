@@ -1,6 +1,6 @@
 # queue
 
-Postgres-backed background jobs for snaapi. Laravel-style `dispatch(Job)` API;
+Postgres-backed background jobs for charter. Laravel-style `dispatch(Job)` API;
 workers pull from `queue_jobs` using `SELECT … FOR UPDATE SKIP LOCKED` so
 multiple processes can consume the same queue with no double-processing and
 no external broker.
@@ -16,7 +16,9 @@ no external broker.
 | Dead-letter inspection              | `queue_failed_jobs` table                               |
 
 Tables (`queue_jobs`, `queue_failed_jobs`) live in the `db` crate and are
-created by `db::ensure_schema`, so a fresh install needs no extra setup.
+created by `db::ensure_schema`, which `charter serve`, `charter dev`,
+`charter work`, and `charter mcp` all run on startup — so a fresh install needs
+no extra setup.
 
 ## Quick start
 
@@ -51,7 +53,7 @@ impl Job for SendEmail {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = db::connect(&db::ConnectOptions::new(database_url)).await?;
-    db::ensure_schema(&pool).await?;
+    db::ensure_schema(&pool, &[]).await?;
 
     // 1. Dispatch from anywhere that has a pool. The `dispatch*` helpers live on
     //    the `QueueExt` extension trait (imported above).
@@ -61,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         subject: "hi".into(),
     }).await?;
 
-    // 2. Run a worker (typically in a different process / `snaapi work`).
+    // 2. Run a worker (typically in a different process / `charter work`).
     Worker::new(pool)
         .queues(vec!["default".into()])
         .concurrency(8)
@@ -98,8 +100,10 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 | `queue`         | The queue this job was claimed from                  |
 | `attempt`       | 1-based attempt number (the one currently running)   |
 | `max_attempts`  | What `J::MAX_ATTEMPTS` was at dispatch time          |
-| `pool`          | `db::Pool` — for the job's own DB work               |
+| `batch_id`      | `Option<Uuid>` — set when dispatched via `dispatch_batch` |
+| `db`            | `Arc<dyn Database>` — for the job's own DB work       |
 | `queue_handle`  | `PostgresQueue` — dispatch follow-up jobs (`use queue::QueueExt`) |
+| `otel`          | `Option<otel::Otel>` — metrics handle, `None` unless the worker was built `.with_otel(..)` |
 
 ## Dispatching
 
@@ -236,11 +240,26 @@ For low-level row access (operator tooling, custom dashboards), use
 
 ## CLI
 
-The `snaapi` binary ships a worker subcommand:
+The `charter` binary ships a worker subcommand:
 
 ```sh
-snaapi work --queue default --queue priority --concurrency 8
+charter work                                        # every first-party queue
+charter work --queue webhooks --concurrency 8        # one queue, more in flight
+charter work --queue imports --visibility-timeout 900
 ```
 
-Register first-party jobs in `src/jobs.rs` — that single file is the
-project's allow-list for which `Job` types this worker process will handle.
+Two other commands run the same worker in-process, for deployments that don't
+want a second process:
+
+```sh
+charter serve --worker      # opt-in; off by default so jobs can scale separately
+charter dev                 # always on
+charter mcp                 # always on — nothing else would drain the queue
+```
+
+Register first-party jobs in `crates/server/src/jobs/mod.rs`'s `worker()` —
+that single function is the project's allow-list for which `Job` types a worker
+process will handle, and `QUEUES` beside it is the queue set they're claimed
+from. Both halves matter: a `Job` whose `QUEUE` is missing from `QUEUES` is
+never claimed, and a `job_type` with no `register` call is failed permanently
+rather than retried.
