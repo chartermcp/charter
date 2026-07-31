@@ -47,7 +47,7 @@ ok: lint test
 
 # Run the test suite.
 test:
-    cargo test --workspace --locked
+    cargo nextest run --workspace --locked
 
 # Full PR gate (run before opening a PR): fmt check + clippy + coverage (runs tests), then the release binary.
 ci: lint cov-summary build

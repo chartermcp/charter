@@ -6,7 +6,7 @@
 //!   - The authenticated user's `role` must equal `AuthConfig.admin_role`
 //!     (default `"admin"`, controllable via `CHARTER_ADMIN_ROLE`).
 //!
-//! Error envelopes follow `api::ApiError`'s JSON:API convention
+//! Error envelopes follow `server::ApiError`'s JSON:API convention
 //! (lowercase `code`, e.g. `"unauthorized"`, `"forbidden"`).
 
 #![allow(

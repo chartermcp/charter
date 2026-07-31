@@ -2,7 +2,6 @@
 members = [
     ".",
     "crates/config",
-    "crates/container",
     "crates/credentials",
     "crates/csv_import",
     "crates/db",
@@ -14,7 +13,6 @@ members = [
     "crates/otel",
     "crates/queue",
     "crates/validation",
-    "crates/api",
     "tests",
     "crates/server",
     "crates/mcp_server",
@@ -25,7 +23,6 @@ members = [
 default-members = [
     ".",
     "crates/config",
-    "crates/container",
     "crates/credentials",
     "crates/csv_import",
     "crates/db",
@@ -37,7 +34,6 @@ default-members = [
     "crates/otel",
     "crates/queue",
     "crates/validation",
-    "crates/api",
     "tests",
     "crates/server",
     "crates/mcp_server",
@@ -135,3 +131,11 @@ cli = { path = "crates/cli" }
 # silently becoming a profile setting (or a lint).
 [profile.release]
 strip = true
+
+# Full debug info (the default) makes dev/test object files large enough that
+# the linker's memory/disk footprint can exceed what CI runners have, causing
+# `ld terminated with signal 7 [Bus error]` on the heavier test binaries
+# (e.g. `kernel`, which pulls in rustls/ring/icu via sqlx's tls-rustls-ring).
+# Line tables keep backtraces useful while cutting object file size.
+[profile.dev]
+debug = "line-tables-only"

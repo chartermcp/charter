@@ -3,7 +3,7 @@
 //! reconstruct it back out.
 //!
 //! Schema/DDL lives in the `db` crate (`db::ensure_schema`); this crate is
-//! purely the config ↔ database transport layer. Export is YAML-only.
+//! purely the config ↔ database transport layer.
 //!
 //! See the crate-level README for the schema and usage examples.
 
@@ -41,6 +41,8 @@ pub enum Error {
     Yaml(#[from] serde_yaml_ng::Error),
     #[error("toml parse error: {0}")]
     Toml(#[from] toml::de::Error),
+    #[error("toml serialize error: {0}")]
+    TomlSerialize(#[from] toml::ser::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("field references unknown resource: {0}")]
@@ -147,6 +149,16 @@ pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Config> {
 /// Serialize a `Config` back out to a YAML string.
 pub fn to_yaml(cfg: &Config) -> Result<String> {
     Ok(serde_yaml_ng::to_string(cfg)?)
+}
+
+/// Serialize a `Config` back out to a TOML string.
+///
+/// The inverse of [`from_toml`], and the TOML half of what `charter export`
+/// writes. TOML has no `null`, so the optional keys that YAML would emit as
+/// `~` are omitted instead — [`from_toml`] defaults them back, so the round
+/// trip still compares equal.
+pub fn to_toml(cfg: &Config) -> Result<String> {
+    Ok(toml::to_string_pretty(cfg)?)
 }
 
 #[cfg(test)]
@@ -261,6 +273,25 @@ webhooks:
         let cfg = from_yaml(SAMPLE_YAML).expect("parse");
         let s = to_yaml(&cfg).expect("serialize");
         let again = from_yaml(&s).expect("reparse");
+        assert_eq!(cfg, again);
+    }
+
+    #[test]
+    fn round_trips_through_toml() {
+        let cfg = from_yaml(SAMPLE_YAML).expect("parse");
+        let s = to_toml(&cfg).expect("serialize");
+        let again = from_toml(&s).expect("reparse");
+        assert_eq!(cfg, again);
+    }
+
+    /// The reference example exercises every optional key and nested table the
+    /// schema has, so it is the case most likely to trip TOML's
+    /// values-before-tables ordering rule.
+    #[test]
+    fn round_trips_the_reference_example_through_toml() {
+        let cfg = from_yaml(include_str!("../../../examples/config.yaml")).expect("parse yaml");
+        let s = to_toml(&cfg).expect("serialize");
+        let again = from_toml(&s).expect("reparse");
         assert_eq!(cfg, again);
     }
 

@@ -20,7 +20,7 @@ Examples:
 /// and `charter serve` follow.
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
-pub(crate) struct InitArgs {}
+pub(crate) struct InitArgs;
 
 impl InitArgs {
     // sync entrypoint: dispatch stays uniform across subcommands

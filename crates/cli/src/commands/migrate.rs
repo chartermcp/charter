@@ -18,7 +18,7 @@ Examples:
 #[allow(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
-pub(crate) struct MigrateArgs {}
+pub(crate) struct MigrateArgs;
 
 impl MigrateArgs {
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {

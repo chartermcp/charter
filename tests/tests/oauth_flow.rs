@@ -36,9 +36,9 @@
     clippy::str_to_string
 )]
 
-use api::{AuthConfig, OAuthProviders, ProviderConfig};
 use integration_tests::TestApp;
 use serde_json::{Value, json};
+use server::{AuthConfig, OAuthProviders, ProviderConfig};
 use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};

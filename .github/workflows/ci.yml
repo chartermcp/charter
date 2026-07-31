@@ -1,5 +1,5 @@
-# CI gate for charter: runs `just ok` (fmt check + clippy + test) on every PR
-# and on pushes to main.
+# CI gate for charter: runs `just lint` (fmt check + clippy) and `just test`
+# (nextest) as separate parallel jobs on every PR and on pushes to main.
 #
 # SUPPLY-CHAIN HARDENING NOTES (read before modifying):
 #   - Trigger is `pull_request`, NEVER `pull_request_target`. pull_request runs
@@ -43,45 +43,10 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  ok:
-    name: just ok (fmt, clippy, test)
+  lint:
+    name: just lint (fmt check + clippy)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
-    # These mirror compose.yaml. NOTE: `just ok` does not currently consume
-    # DATABASE_URL, OTEL_EXPORTER_OTLP_ENDPOINT, or OTEL_SERVICE_NAME — the
-    # integration tests in tests/src/lib.rs start their own private
-    # postgres:17-alpine container per test via testcontainers, and nothing in
-    # the workspace constructs otel::Otel yet. They are declared for forward
-    # compatibility (e.g. a future `charter serve` smoke test) so this workflow
-    # keeps working unchanged when that day comes.
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: pguser
-          POSTGRES_PASSWORD: pgpassword
-          POSTGRES_DB: pgdb
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U pguser -d pgdb"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-      jaeger:
-        image: jaegertracing/jaeger:2.18.0
-        env:
-          COLLECTOR_OTLP_ENABLED: "true"
-        ports:
-          - 16686:16686
-          - 4317:4317
-          - 4318:4318
-
-    env:
-      DATABASE_URL: postgres://pguser:pgpassword@localhost:5432/pgdb
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
-      OTEL_SERVICE_NAME: charter-ci
 
     steps:
       - name: Checkout
@@ -116,5 +81,34 @@ jobs:
         with:
           tool: just
 
-      - name: just ok (fmt check + clippy + test)
-        run: just ok
+      - name: just lint (fmt check + clippy)
+        run: just lint
+
+  test:
+    name: just test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.97.1
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+
+      - name: Cache cargo/target
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install just, nextest
+        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+        with:
+          tool: just,nextest
+
+      - name: just test
+        run: just test

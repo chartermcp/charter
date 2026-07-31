@@ -12,7 +12,7 @@ Examples:
   charter serve
   charter serve --port 8080
   charter serve --no-docs --no-mcp
-  charter serve --worker --worker-concurrency 8
+  charter serve --no-worker
 
 Environment:
   DATABASE_URL              Postgres connection URL (required)
@@ -98,12 +98,12 @@ pub(crate) struct ServeArgs {
 
     /// Run a background job worker alongside the HTTP server
     ///
-    /// Consumes the same queues `charter work` does. Off by default: running
+    /// Consumes the same queues `charter work` does. On by default: running
     /// `charter work` as its own process lets job throughput scale
     /// independently of HTTP throughput. Turn it on for a single-process
     /// deployment, where nothing else would ever claim a queued job.
-    #[arg(long, env = "CHARTER_ENABLE_WORKER", value_parser = crate::flags::truthy)]
-    worker: bool,
+    #[arg(long, env = "CHARTER_DISABLE_WORKER", value_parser = crate::flags::truthy, default_value_t = false)]
+    no_worker: bool,
 
     /// Max in-flight jobs for the embedded worker; only used with --worker
     #[arg(
@@ -138,7 +138,7 @@ impl ServeArgs {
                 metadata_enabled: !self.no_metadata,
                 mcp_enabled: !self.no_mcp,
                 schema_init_enabled: !self.no_schema_init,
-                worker_enabled: self.worker,
+                worker_enabled: !self.no_worker,
                 worker_concurrency: self.worker_concurrency,
             },
         )
@@ -151,8 +151,6 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
 
     use clap::CommandFactory;
-
-    use super::*;
 
     /// A `value_parser` whose output type disagrees with `ArgAction::SetTrue` is
     /// a debug-assert failure, so this catches a malformed derive under
