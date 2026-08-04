@@ -17,6 +17,13 @@
 //! [`Manager`], the bounded-context repositories, and `connect`. Connection
 //! settings are passed in as [`ConnectOptions`]; nothing here reads the
 //! environment.
+//!
+//! **Known telemetry gap**: only [`Postgres`] (the [`Database`] port impl) is
+//! instrumented with `db.*` spans and `charter.db.*` metrics. `db::auth::*`
+//! and `db::queue::{Jobs, Batches}` hold their own `PgPool` and call `sqlx`
+//! directly, bypassing the port entirely, so those queries emit no telemetry.
+//! Routing them through `Database` is a deliberate follow-up, not part of
+//! this change.
 
 mod database;
 mod error;

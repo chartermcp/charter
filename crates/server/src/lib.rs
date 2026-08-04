@@ -69,7 +69,7 @@ pub fn registry_router(state: AppState) -> Router {
 /// allow it.
 // One bool per optional sub-router; a state machine would be worse here.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ServerOptions {
     /// Mounts the `/docs` site. Cleared by `--no-docs`.
     pub docs_enabled: bool,
@@ -92,6 +92,10 @@ pub struct ServerOptions {
     /// In-flight job cap for the embedded worker. Ignored when
     /// `worker_enabled` is false.
     pub worker_concurrency: usize,
+    /// Telemetry port, threaded onto `AppState` and the embedded worker.
+    /// Public since `crates/cli` constructs `ServerOptions` directly.
+    /// Defaults to [`otel::noop()`].
+    pub telemetry: otel::Handle,
 }
 
 impl Default for ServerOptions {
@@ -104,6 +108,7 @@ impl Default for ServerOptions {
             schema_init_enabled: true,
             worker_enabled: false,
             worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
+            telemetry: otel::noop(),
         }
     }
 }
@@ -173,7 +178,8 @@ impl Server {
             tracing::info!("listening on http://{}", listener.local_addr()?);
             let state = AppState::connect(&self.db)
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(std::io::Error::other)?
+                .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
 
             // Before any router is mounted: `require_setup` and the docs
             // renderer both query the registry on their first request, so the
@@ -219,6 +225,13 @@ impl Server {
                 app = app.merge(mcp_server::DatabaseService::new(state.db()).to_http());
             }
 
+            // Outermost, after every merge: the otel HTTP-instrumentation
+            // layer has to see every route — including the docs/openapi/
+            // registry/mcp subtrees and the router's own 404/405 fallbacks —
+            // so it opens exactly one span per request no matter which
+            // subtree served it.
+            let app = otel::instrument(app, state.telemetry());
+
             // One signal, two listeners. `shutdown_signal()` still resolves
             // exactly once, at the moment it always did; the `watch` channel
             // only lets the embedded worker observe the same event axum does,
@@ -232,6 +245,7 @@ impl Server {
 
             let worker = self.options.worker_enabled.then(|| {
                 let pool = state.pool();
+                let telemetry = state.telemetry();
                 let concurrency = self.options.worker_concurrency;
                 let rx = shutdown_rx.clone();
                 tracing::info!(
@@ -240,7 +254,7 @@ impl Server {
                     "starting embedded queue worker"
                 );
                 tokio::spawn(async move {
-                    jobs::worker(pool)
+                    jobs::worker(pool, telemetry)
                         .concurrency(concurrency)
                         .run(shutdown_when_set(rx))
                         .await

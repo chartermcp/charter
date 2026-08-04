@@ -59,7 +59,11 @@ pub(crate) struct McpArgs {
 
 impl McpArgs {
     // sync entrypoint: dispatch stays uniform across subcommands
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
+        // Captured before the runtime starts so the `async move` block below
+        // owns a handle without borrowing `ctx` across the block.
+        let telemetry = ctx.telemetry();
+
         // Two threads, not one: the embedded worker below is a second
         // independently-progressing concern, and on a current-thread runtime a
         // burst of job work would show up as latency on the client's next tool
@@ -109,7 +113,7 @@ impl McpArgs {
             // failed session can't leave the worker holding the runtime open.
             let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
             let worker = tokio::spawn(async move {
-                server::jobs::worker(pool)
+                server::jobs::worker(pool, telemetry)
                     .run(async move {
                         drop(shutdown_rx.await);
                     })

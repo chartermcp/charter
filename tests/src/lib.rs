@@ -161,6 +161,11 @@ impl TestApp {
             pool: pool.clone(),
             ledger: app_ledger,
             queue,
+            // The frozen suite asserts HTTP behavior, not telemetry — a no-op
+            // handle keeps every instrumented call site inert here. The
+            // telemetry-specific assertions live in
+            // `crates/server/tests/telemetry.rs`, which injects a recorder.
+            telemetry: otel::noop(),
         };
         let state =
             server::AppState::from_parts(backends, config.clone(), options.install_config.clone());

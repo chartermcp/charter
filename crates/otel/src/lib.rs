@@ -5,6 +5,8 @@
 //! middleware.
 //!
 //! ```no_run
+//! use otel::Telemetry as _;
+//!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let otel = otel::Otel::builder()
 //!     .service_name("charter")
@@ -18,6 +20,11 @@
 //! otel.shutdown();
 //! # Ok(()) }
 //! ```
+//!
+//! Most call sites outside this crate should not talk to `Otel` directly —
+//! depend on the object-safe [`Telemetry`] trait instead (a [`Handle`] is
+//! an `Arc<dyn Telemetry>`), and use [`noop`] or
+//! [`testing::Recorder`] where a live collector isn't available.
 //!
 //! See the crate README for the full surface.
 
@@ -36,28 +43,41 @@
 
 use std::sync::Arc;
 
-use axum::Router;
-use axum::middleware::from_fn_with_state;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_sdk::trace::Tracer as SdkTracer;
 
 mod builder;
 mod error;
+mod internal;
 mod metrics;
+#[cfg(feature = "axum")]
 mod middleware;
 mod shutdown;
 mod spans;
+mod telemetry;
+pub mod testing;
 
 pub use builder::OtelBuilder;
 pub use error::Error;
 pub use metrics::{CounterBuilder, GaugeBuilder, HistogramBuilder};
+#[cfg(feature = "axum")]
+pub use middleware::RouteOverride;
 pub use spans::SpanBuilder;
+pub use telemetry::{
+    AuthMethod, DbOperation, DbQueryMetric, Handle, HttpRequestMetric, Noop, Scope, Telemetry,
+    TraceContext, noop,
+};
 
 use crate::metrics::MetricRegistry;
 use crate::shutdown::ShutdownHandle;
 
 /// Clone-able handle to the configured OpenTelemetry SDK. Cheap to pass
 /// around — under the hood it's an `Arc` over the meter and tracer.
+///
+/// Implements [`Telemetry`] so it can be stored as a [`Handle`]
+/// (`Arc<dyn Telemetry>`) anywhere the object-safe trait is expected. The
+/// inherent `counter`/`histogram`/`gauge`/`span` methods remain for
+/// advanced, ad-hoc instrumentation.
 #[derive(Clone)]
 pub struct Otel {
     inner: Arc<Inner>,
@@ -68,6 +88,17 @@ struct Inner {
     tracer: SdkTracer,
     metrics: Arc<MetricRegistry>,
     shutdown: ShutdownHandle,
+    capture_sql: bool,
+}
+
+impl std::fmt::Debug for Otel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `SdkTracer`/`SdkMeterProvider` aren't meaningfully `Debug`-able,
+        // so print the one field that identifies the handle.
+        f.debug_struct("Otel")
+            .field("service_name", &self.inner.service_name)
+            .finish()
+    }
 }
 
 impl Otel {
@@ -81,6 +112,7 @@ impl Otel {
         tracer: SdkTracer,
         meter_provider: &SdkMeterProvider,
         shutdown: ShutdownHandle,
+        capture_sql: bool,
     ) -> Self {
         let metrics = MetricRegistry::new(meter_provider, &service_name);
         Self {
@@ -89,6 +121,7 @@ impl Otel {
                 tracer,
                 metrics,
                 shutdown,
+                capture_sql,
             }),
         }
     }
@@ -124,28 +157,111 @@ impl Otel {
     pub fn tracer(&self) -> &SdkTracer {
         &self.inner.tracer
     }
+}
 
-    /// Wrap an axum router with HTTP auto-instrumentation. Records a span,
-    /// `http.server.request.count` counter, and `http.server.request.duration`
-    /// histogram per request, tagged with method, route, and status code.
-    ///
-    /// ```no_run
-    /// # use axum::Router;
-    /// # async fn build(otel: otel::Otel) -> Router {
-    /// otel.instrument(Router::new())
-    /// # }
-    /// ```
-    pub fn instrument<S>(&self, router: Router<S>) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        router.layer(from_fn_with_state(self.clone(), middleware::instrument))
+impl Telemetry for Otel {
+    fn http_span(&self, method: &str, route: &str) -> Scope {
+        let scope = Scope::new(telemetry::dynamic_span(&format!("{method} {route}")));
+        telemetry::tag_http_span(&scope, method, route);
+        scope
     }
 
-    /// Flush spans, metrics, and logs. Call before process exit.
-    pub fn shutdown(&self) {
+    fn resource_span(&self, action: &str, resource: &str) -> Scope {
+        let scope = Scope::new(telemetry::dynamic_span(&format!(
+            "charter.handler.{action}"
+        )));
+        telemetry::tag_resource_span(&scope, action, resource);
+        scope
+    }
+
+    fn db_span(&self, op: DbOperation, table: Option<&str>) -> Scope {
+        let scope = Scope::new(telemetry::dynamic_span(op.span_name()));
+        telemetry::tag_db_span(&scope, op, table);
+        scope
+    }
+
+    fn current(&self) -> Scope {
+        Scope::new(tracing::Span::current())
+    }
+
+    fn record_http_request(&self, m: &HttpRequestMetric<'_>) {
+        let attrs = telemetry::http_request_attrs(m);
+        let borrowed: Vec<(&'static str, &str)> =
+            attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.add_to_counter(telemetry::METRIC_HTTP_REQUESTS, 1, &borrowed);
+        self.record_histogram(
+            telemetry::METRIC_HTTP_REQUEST_DURATION,
+            telemetry::duration_ms(m.duration),
+            &borrowed,
+        );
+    }
+
+    fn record_db_query(&self, m: &DbQueryMetric<'_>) {
+        let attrs = telemetry::db_query_attrs(m);
+        let borrowed: Vec<(&'static str, &str)> =
+            attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.add_to_counter(telemetry::METRIC_DB_QUERIES, 1, &borrowed);
+        self.record_histogram(
+            telemetry::METRIC_DB_QUERY_DURATION,
+            telemetry::duration_ms(m.duration),
+            &borrowed,
+        );
+    }
+
+    fn add_to_counter(&self, name: &'static str, n: u64, attrs: &[(&'static str, &str)]) {
+        let mut builder = self.counter(name);
+        for (key, value) in attrs {
+            builder = builder.attr(key, (*value).to_owned());
+        }
+        builder.add(n);
+    }
+
+    fn record_histogram(&self, name: &'static str, v: f64, attrs: &[(&'static str, &str)]) {
+        let mut builder = self.histogram(name);
+        for (key, value) in attrs {
+            builder = builder.attr(key, (*value).to_owned());
+        }
+        builder.record(v);
+    }
+
+    fn trace_context(&self) -> Option<TraceContext> {
+        telemetry::trace_context_from_current()
+    }
+
+    fn linked_span(&self, name: &str, cx: &TraceContext) -> Scope {
+        Scope::new(telemetry::build_linked_span(name, cx))
+    }
+
+    fn capture_sql(&self) -> bool {
+        self.inner.capture_sql
+    }
+
+    fn shutdown(&self) {
         self.inner.shutdown.shutdown();
     }
+}
+
+/// Wrap an axum router with HTTP auto-instrumentation.
+///
+/// Works with any [`Telemetry`] [`Handle`] — including [`noop`] or a
+/// [`testing::Recorder`]. Records a span (see [`Telemetry::http_span`]) and
+/// emits [`Telemetry::record_http_request`] per request.
+///
+/// ```no_run
+/// # use axum::Router;
+/// # fn build(telemetry: otel::Handle) -> Router {
+/// otel::instrument(Router::new(), telemetry)
+/// # }
+/// ```
+#[cfg(feature = "axum")]
+pub fn instrument<S>(router: axum::Router<S>, telemetry: Handle) -> axum::Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router.layer(axum::middleware::from_fn_with_state(
+        telemetry,
+        middleware::instrument,
+    ))
 }
 
 /// Re-export the official OpenTelemetry crates so callers don't need to

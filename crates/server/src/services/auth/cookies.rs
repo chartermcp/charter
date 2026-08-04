@@ -1,8 +1,6 @@
 //! Signed session cookie helpers.
 //!
-//! The cookie name matches the original Charter Deno deployment
-//! (`charter_auth_session_token`) so clients can use the same auth path through
-//! `/api/auth/*` without changes. Cookies are signed (HMAC) by
+//! Cookies are signed (HMAC) by
 //! `axum_extra::extract::cookie::SignedCookieJar` using the cookie key held on
 //! [`AuthState`](crate::services::auth::AuthState).
 //!

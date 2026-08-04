@@ -112,11 +112,11 @@ impl queue::Job for ImportBatchJob {
                             "record_outcome (inserted) failed"
                         );
                     }
-                    if let Some(otel) = ctx.otel.as_ref() {
-                        otel.counter("csv.import.rows.success")
-                            .attr("resource", resource_name.clone())
-                            .inc();
-                    }
+                    ctx.telemetry.add_to_counter(
+                        "csv.import.rows.success",
+                        1,
+                        &[("resource", resource_name.as_str())],
+                    );
                 }
                 Err(err) => {
                     let msg = err.to_string();
@@ -137,12 +137,14 @@ impl queue::Job for ImportBatchJob {
                             "record_outcome (failed) failed"
                         );
                     }
-                    if let Some(otel) = ctx.otel.as_ref() {
-                        otel.counter("csv.import.rows.failed")
-                            .attr("resource", resource_name.clone())
-                            .attr("error_kind", classify_db_error(&err))
-                            .inc();
-                    }
+                    ctx.telemetry.add_to_counter(
+                        "csv.import.rows.failed",
+                        1,
+                        &[
+                            ("resource", resource_name.as_str()),
+                            ("error_kind", classify_db_error(&err)),
+                        ],
+                    );
                     tracing::warn!(
                         row_id = %row.id,
                         import_id = %self.import_id,
@@ -153,13 +155,13 @@ impl queue::Job for ImportBatchJob {
             }
         }
 
-        if let Some(otel) = ctx.otel.as_ref() {
-            #[allow(clippy::cast_precision_loss)]
-            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-            otel.histogram("csv.import.job.duration_ms")
-                .attr("resource", resource_name.clone())
-                .record(elapsed_ms);
-        }
+        #[allow(clippy::cast_precision_loss)]
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        ctx.telemetry.record_histogram(
+            "csv.import.job.duration_ms",
+            elapsed_ms,
+            &[("resource", resource_name.as_str())],
+        );
 
         // Per-row failures are recorded but the job succeeds — the batch
         // counters only see "job done" and the caller can read per-row

@@ -19,16 +19,23 @@ use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
 use tracing_opentelemetry::{MetricsLayer, OpenTelemetryLayer};
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::Otel;
 use crate::error::Error;
+use crate::internal::{self, ExportFailureReporter};
 use crate::shutdown::ShutdownHandle;
 
 const DEFAULT_OTLP_ENDPOINT: &str = "http://localhost:4317";
 const DEFAULT_SERVICE_NAME: &str = "unknown_service";
 const DEFAULT_METRIC_EXPORT_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Environment variable that opt-in enables recording `db.query.text` on
+/// database spans. Read once by [`OtelBuilder::build`]; accepts `1`,
+/// `true`, `on`, or `yes` case-insensitively.
+const CAPTURE_SQL_ENV: &str = "CHARTER_OTEL_CAPTURE_SQL";
 
 /// Chainable installer for the OpenTelemetry SDK. Build with
 /// [`crate::Otel::builder`].
@@ -43,6 +50,7 @@ pub struct OtelBuilder {
     env_filter: Option<String>,
     metrics_enabled: bool,
     logs_enabled: bool,
+    capture_sql: Option<bool>,
 }
 
 impl Default for OtelBuilder {
@@ -58,6 +66,7 @@ impl Default for OtelBuilder {
             env_filter: None,
             metrics_enabled: true,
             logs_enabled: true,
+            capture_sql: None,
         }
     }
 }
@@ -154,6 +163,14 @@ impl OtelBuilder {
         self
     }
 
+    /// Force whether `db.query.text` may be recorded on database spans,
+    /// overriding the `CHARTER_OTEL_CAPTURE_SQL` environment variable.
+    #[must_use]
+    pub const fn capture_sql(mut self, enabled: bool) -> Self {
+        self.capture_sql = Some(enabled);
+        self
+    }
+
     /// Finalize the configuration and start the SDK.
     pub fn build(self) -> Result<Otel, Error> {
         if !(0.0..=1.0).contains(&self.sampling_ratio) {
@@ -201,6 +218,7 @@ impl OtelBuilder {
         if self.install_subscriber {
             install_subscriber(
                 &self.service_name,
+                &self.endpoint,
                 &tracer_provider,
                 &meter_provider,
                 logger_provider.as_ref(),
@@ -209,6 +227,7 @@ impl OtelBuilder {
         }
 
         let tracer = tracer_provider.tracer(self.service_name.clone());
+        let capture_sql = self.capture_sql.unwrap_or_else(capture_sql_from_env);
 
         let shutdown =
             ShutdownHandle::new(tracer_provider, meter_provider.clone(), logger_provider);
@@ -217,8 +236,16 @@ impl OtelBuilder {
             tracer,
             &meter_provider,
             shutdown,
+            capture_sql,
         ))
     }
+}
+
+/// Parse [`CAPTURE_SQL_ENV`] as a boolean, accepting `1`, `true`, `on`, or
+/// `yes` case-insensitively. Unset or unrecognized values are `false`.
+fn capture_sql_from_env() -> bool {
+    env::var(CAPTURE_SQL_ENV)
+        .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 fn build_resource(
@@ -299,8 +326,24 @@ fn build_logger_provider(endpoint: &str, resource: Resource) -> Result<SdkLogger
         .build())
 }
 
+/// Assemble and install the process-wide subscriber.
+///
+/// # Why the OTLP layers carry their own filters
+///
+/// `crate::internal::export_allows` keeps the telemetry pipeline's own
+/// dependencies (`h2`, `hyper`, `tonic`, and the SDK itself) out of the trace
+/// and log bridges. Without it, exporting a batch produced HTTP/2 events that
+/// became the next batch — see the module docs on [`crate::internal`] for the
+/// 368 MB this cost before it was cut.
+///
+/// The filter goes on *both* OTLP layers, not just the log bridge: `h2`
+/// instruments its connection handling with `tracing` spans, so the trace
+/// pipeline would feed the loop on its own even with logs bridged safely.
+/// `MetricsLayer` is left unfiltered — it only reacts to specially-named
+/// fields, which none of these crates emit.
 fn install_subscriber(
     service_name: &str,
+    endpoint: &str,
     tracer_provider: &SdkTracerProvider,
     meter_provider: &SdkMeterProvider,
     logger_provider: Option<&SdkLoggerProvider>,
@@ -312,17 +355,33 @@ fn install_subscriber(
     };
 
     let tracer = tracer_provider.tracer(service_name.to_owned());
-    let otel_trace_layer = OpenTelemetryLayer::new(tracer);
+    let otel_trace_layer =
+        OpenTelemetryLayer::new(tracer).with_filter(filter_fn(internal::export_allows));
     let otel_metrics_layer = MetricsLayer::new(meter_provider.clone());
-    let otel_log_bridge =
-        logger_provider.map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new);
+    let otel_log_bridge = logger_provider
+        .map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new)
+        .map(|bridge| bridge.with_filter(filter_fn(internal::export_allows)));
 
     tracing_subscriber::registry()
         .with(filter)
-        .with(tracing_subscriber::fmt::layer())
+        // `.with_writer(stderr)` is load-bearing, not cosmetic: `fmt::layer()`
+        // defaults to stdout, and `charter mcp` uses stdout as its JSON-RPC
+        // channel — the first log line would corrupt the protocol stream. The
+        // CLI's own `logging::install` writes to stderr for the same reason,
+        // and these two are alternative installers of the *same* process-wide
+        // subscriber, so they have to agree on the stream.
+        //
+        // `internal::fmt_allows` withholds the SDK's own failure diagnostics,
+        // which the reporter layer below re-emits throttled instead.
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(filter_fn(internal::fmt_allows)),
+        )
         .with(otel_trace_layer)
         .with(otel_metrics_layer)
         .with(otel_log_bridge)
+        .with(ExportFailureReporter::new(endpoint))
         .try_init()
         .map_err(|e| Error::Subscriber(e.to_string()))?;
 

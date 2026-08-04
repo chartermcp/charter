@@ -23,6 +23,7 @@ jsonwebtoken = { version = "9", default-features = false }
 ledger = { path = "../ledger" }
 queue = { path = "../queue" }
 mcp_server = { path = "../mcp_server" }
+otel = { path = "../otel" }
 indexmap = { version = "2", features = ["serde"] }
 moka = { version = "0.12", features = ["future"] }
 openapi = { path = "../openapi" }

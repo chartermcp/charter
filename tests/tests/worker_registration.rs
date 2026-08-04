@@ -133,6 +133,9 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
             webhook_id: webhook.id,
             event: "records.created".to_owned(),
             payload: json!({ "id": 1 }),
+            // Dispatched directly rather than through `WebhookService`, so
+            // there is no originating request span to link back to.
+            trace: None,
         })
         .await
         .expect("dispatch webhook delivery");
@@ -147,7 +150,7 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = db.pool.clone();
     let worker = tokio::spawn(async move {
-        server::jobs::worker(worker_pool)
+        server::jobs::worker(worker_pool, otel::noop())
             .run(async move {
                 let _ = rx.await;
             })

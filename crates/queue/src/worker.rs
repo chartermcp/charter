@@ -6,6 +6,7 @@ use db::{Batches, Database, Jobs, Pool, Postgres};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::error::Result;
@@ -32,7 +33,7 @@ pub struct Worker {
     visibility_secs: f64,
     worker_id: String,
     registry: Registry,
-    otel: Option<otel::Otel>,
+    telemetry: otel::Handle,
 }
 
 impl Worker {
@@ -44,16 +45,17 @@ impl Worker {
             visibility_secs: DEFAULT_VISIBILITY_SECS,
             worker_id: format!("worker-{}", Uuid::new_v4()),
             registry: Registry::default(),
-            otel: None,
+            telemetry: otel::noop(),
         }
     }
 
-    /// Attach an [`otel::Otel`] handle so job handlers can emit metrics via
-    /// `ctx.otel`. Optional — without this the handle is `None` and jobs
-    /// should skip metric emission.
+    /// Attach an [`otel::Handle`] so job handlers can emit metrics and spans
+    /// via `ctx.telemetry`. Defaults to [`otel::noop()`], whose every method
+    /// is inert, so job handlers never need to branch on whether telemetry
+    /// is configured.
     #[must_use]
-    pub fn with_otel(mut self, otel: otel::Otel) -> Self {
-        self.otel = Some(otel);
+    pub fn with_telemetry(mut self, telemetry: otel::Handle) -> Self {
+        self.telemetry = telemetry;
         self
     }
 
@@ -96,7 +98,7 @@ impl Worker {
             visibility_secs,
             worker_id,
             registry,
-            otel,
+            telemetry,
         } = self;
 
         let jobs = Jobs::new(pool.clone());
@@ -219,7 +221,7 @@ impl Worker {
                 batch_id: claimed.batch_id,
                 db: Arc::clone(&db),
                 queue_handle: queue_handle.clone(),
-                otel: otel.clone(),
+                telemetry: Arc::clone(&telemetry),
             };
             let span = tracing::info_span!(
                 "queue.job",
@@ -233,11 +235,13 @@ impl Worker {
             let batches_for_task = batches.clone();
             let runner = Arc::clone(&runner);
 
-            in_flight.spawn(async move {
-                let _permit = permit; // released on task completion
-                let _enter = span.enter();
-                runner(claimed, ctx, jobs_for_task, batches_for_task).await;
-            });
+            in_flight.spawn(
+                async move {
+                    let _permit = permit; // released on task completion
+                    runner(claimed, ctx, jobs_for_task, batches_for_task).await;
+                }
+                .instrument(span),
+            );
 
             // Reap completed tasks opportunistically so JoinSet doesn't grow.
             while in_flight.try_join_next().is_some() {}

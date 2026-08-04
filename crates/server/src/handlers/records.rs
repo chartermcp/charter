@@ -55,7 +55,10 @@ pub(crate) async fn index(
         }
     };
 
-    match state.records().index(&ctx, &opts).await {
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    match scope.run(state.records().index(&ctx, &opts)).await {
         Ok(ListResult {
             data,
             included,
@@ -63,10 +66,11 @@ pub(crate) async fn index(
             offset,
             total,
         }) => {
+            scope.record_count(data.len());
             let meta = pagination_meta(limit, offset, total);
             finalize(Value::Array(data), included, Some(meta)).into_response()
         }
-        Err(err) => map_error(err),
+        Err(err) => map_error(&scope, err),
     }
 }
 
@@ -92,9 +96,21 @@ pub(crate) async fn show(
         }
     };
 
-    match state.records().show(&ctx, &opts, id).await {
-        Ok(ShowResult { data, included }) => finalize(data, included, None).into_response(),
-        Err(err) => map_error(err),
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    scope.has_record_id(true);
+    match scope.run(state.records().show(&ctx, &opts, id)).await {
+        Ok(ShowResult { data, included }) => {
+            scope.record_found(true);
+            finalize(data, included, None).into_response()
+        }
+        Err(err) => {
+            if matches!(err, ServiceError::NotFound) {
+                scope.record_found(false);
+            }
+            map_error(&scope, err)
+        }
     }
 }
 
@@ -162,19 +178,21 @@ pub(crate) async fn store(
     Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
-    match state
-        .records()
-        .create(
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    match scope
+        .run(state.records().create(
             &ctx,
             principal.as_ref(),
             body.data.type_name.as_deref(),
             &body.data.attributes,
             &body.data.extras,
-        )
+        ))
         .await
     {
         Ok(MutationResult { data }) => Document::new(data).into_response_with(StatusCode::CREATED),
-        Err(err) => map_error(err),
+        Err(err) => map_error(&scope, err),
     }
 }
 
@@ -193,20 +211,31 @@ pub(crate) async fn replace(
     Path((_, id)): Path<(String, Uuid)>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
-    match state
-        .records()
-        .replace(
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    scope.has_record_id(true);
+    match scope
+        .run(state.records().replace(
             &ctx,
             principal.as_ref(),
             id,
             body.data.type_name.as_deref(),
             &body.data.attributes,
             &body.data.extras,
-        )
+        ))
         .await
     {
-        Ok(MutationResult { data }) => Document::new(data).into_response(),
-        Err(err) => map_error(err),
+        Ok(MutationResult { data }) => {
+            scope.record_found(true);
+            Document::new(data).into_response()
+        }
+        Err(err) => {
+            if matches!(err, ServiceError::NotFound) {
+                scope.record_found(false);
+            }
+            map_error(&scope, err)
+        }
     }
 }
 
@@ -224,20 +253,31 @@ pub(crate) async fn update(
     Path((_, id)): Path<(String, Uuid)>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
-    match state
-        .records()
-        .update(
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    scope.has_record_id(true);
+    match scope
+        .run(state.records().update(
             &ctx,
             principal.as_ref(),
             id,
             body.data.type_name.as_deref(),
             &body.data.attributes,
             &body.data.extras,
-        )
+        ))
         .await
     {
-        Ok(MutationResult { data }) => Document::new(data).into_response(),
-        Err(err) => map_error(err),
+        Ok(MutationResult { data }) => {
+            scope.record_found(true);
+            Document::new(data).into_response()
+        }
+        Err(err) => {
+            if matches!(err, ServiceError::NotFound) {
+                scope.record_found(false);
+            }
+            map_error(&scope, err)
+        }
     }
 }
 
@@ -255,12 +295,27 @@ pub(crate) async fn destroy(
     Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
     Path((_, id)): Path<(String, Uuid)>,
 ) -> Response {
-    match state.records().destroy(&ctx, principal.as_ref(), id).await {
-        Ok(()) => Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .body(axum::body::Body::empty())
-            .unwrap_or_else(|_| internal_error("failed to build 204")),
-        Err(err) => map_error(err),
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    scope.has_record_id(true);
+    match scope
+        .run(state.records().destroy(&ctx, principal.as_ref(), id))
+        .await
+    {
+        Ok(()) => {
+            scope.record_found(true);
+            Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| internal_error("failed to build 204"))
+        }
+        Err(err) => {
+            if matches!(err, ServiceError::NotFound) {
+                scope.record_found(false);
+            }
+            map_error(&scope, err)
+        }
     }
 }
 
@@ -333,20 +388,27 @@ pub(crate) async fn import(
         }
     };
 
+    let scope = state
+        .telemetry()
+        .resource_span(ctx.action.as_str(), &ctx.resource.name);
+
     match action {
         ImportAction::Preview => {
-            let report = state.records().import_preview(&ctx, &parsed);
+            let report = scope.in_scope(|| state.records().import_preview(&ctx, &parsed));
             preview_response(&resource_name, &report)
         }
         ImportAction::Import => {
             let created_by = principal.as_ref().map(|p| p.user().id);
-            match state
-                .records()
-                .import_dispatch(&ctx, &parsed, created_by, &resource_name)
+            match scope
+                .run(
+                    state
+                        .records()
+                        .import_dispatch(&ctx, &parsed, created_by, &resource_name),
+                )
                 .await
             {
                 Ok(dispatch) => import_accepted_response(&dispatch),
-                Err(err) => map_error(err),
+                Err(err) => map_error(&scope, err),
             }
         }
     }
@@ -363,33 +425,73 @@ enum ImportAction {
 // ---------------------------------------------------------------------------
 
 /// Map a [`ServiceError`] to the JSON:API response the former `api` crate
-/// produced inline for the corresponding failure.
-fn map_error(err: ServiceError) -> Response {
+/// produced inline for the corresponding failure, tagging the handler's
+/// [`otel::Scope`] with a stable `charter.error.code` plus the
+/// `exception.type`/`exception.message` pair along the way.
+///
+/// Three variants don't carry a single `&'static str` JSON:API code the way
+/// `TypeMismatch`/`NotFound`/`EmptyCsv`/`TooManyRows` do (they wrap a
+/// collection of per-field/per-row errors instead), so this picks one stable
+/// code per variant for the span attribute: `BadParams` -> `"BAD_PARAMS"`,
+/// `Validation` -> `"VALIDATION_FAILED"`, `RowValidation` ->
+/// `"ROW_VALIDATION_FAILED"`.
+fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
     match err {
         ServiceError::BadParams(errors) => {
+            scope.error_code("BAD_PARAMS");
+            scope.error("BadParams", "request parameters failed validation");
             ErrorDocument::from_param_errors(errors).into_response_with(StatusCode::BAD_REQUEST)
         }
-        ServiceError::Validation(errors) => errors.into_response(),
-        ServiceError::TypeMismatch { resource } => ErrorDocument::single(
-            StatusCode::CONFLICT,
-            "TYPE_MISMATCH",
-            "Conflict",
-            format!("`data.type` must be `{resource}`"),
-        )
-        .into_response_with(StatusCode::CONFLICT),
-        ServiceError::NotFound => not_found_response(),
-        ServiceError::RowValidation(errs) => validation_failed_response(&errs),
+        ServiceError::Validation(errors) => {
+            scope.error_code("VALIDATION_FAILED");
+            scope.error("Validation", "request attributes failed validation");
+            errors.into_response()
+        }
+        ServiceError::TypeMismatch { resource } => {
+            scope.error_code("TYPE_MISMATCH");
+            scope.error(
+                "TypeMismatch",
+                "`data.type` does not match the path resource",
+            );
+            ErrorDocument::single(
+                StatusCode::CONFLICT,
+                "TYPE_MISMATCH",
+                "Conflict",
+                format!("`data.type` must be `{resource}`"),
+            )
+            .into_response_with(StatusCode::CONFLICT)
+        }
+        ServiceError::NotFound => {
+            scope.error_code("NOT_FOUND");
+            scope.error("NotFound", "record not found");
+            not_found_response()
+        }
+        ServiceError::RowValidation(errs) => {
+            scope.error_code("ROW_VALIDATION_FAILED");
+            scope.error("RowValidation", "one or more CSV rows failed validation");
+            validation_failed_response(&errs)
+        }
         ServiceError::EmptyCsv => {
+            scope.error_code("EMPTY_CSV");
+            scope.error("EmptyCsv", "CSV must contain at least one data row");
             bad_request("EMPTY_CSV", "CSV must contain at least one data row")
         }
-        ServiceError::TooManyRows => ErrorDocument::single(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "TOO_MANY_ROWS",
-            "Payload Too Large",
-            "CSV exceeds maximum row count",
-        )
-        .into_response_with(StatusCode::PAYLOAD_TOO_LARGE),
-        ServiceError::Internal { detail } => internal_error(detail),
+        ServiceError::TooManyRows => {
+            scope.error_code("TOO_MANY_ROWS");
+            scope.error("TooManyRows", "CSV exceeds maximum row count");
+            ErrorDocument::single(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "TOO_MANY_ROWS",
+                "Payload Too Large",
+                "CSV exceeds maximum row count",
+            )
+            .into_response_with(StatusCode::PAYLOAD_TOO_LARGE)
+        }
+        ServiceError::Internal { detail } => {
+            scope.error_code("INTERNAL_ERROR");
+            scope.error("Internal", detail);
+            internal_error(detail)
+        }
     }
 }
 

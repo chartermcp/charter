@@ -39,13 +39,15 @@ pub const QUEUES: &[&str] = &[
 /// `.visibility_timeout(...)` — and may narrow the queue set (`charter work
 /// --queue imports`). What this fixes is *which job types* the process knows
 /// how to run: a `job_type` that reaches a worker without a matching
-/// `register` call is failed permanently rather than retried.
+/// `register` call is failed permanently rather than retried. `telemetry` is
+/// threaded through to every job via [`queue::JobContext::telemetry`].
 #[must_use]
-pub fn worker(pool: db::Pool) -> queue::Worker {
+pub fn worker(pool: db::Pool, telemetry: otel::Handle) -> queue::Worker {
     queue::Worker::new(pool)
         .queues(QUEUES.iter().map(|q| (*q).to_owned()).collect())
         .register::<ImportBatchJob>()
         .register::<WebhookDeliveryJob>()
+        .with_telemetry(telemetry)
 }
 
 #[cfg(test)]

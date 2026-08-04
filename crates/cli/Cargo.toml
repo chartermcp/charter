@@ -12,6 +12,7 @@ config = { path = "../config" }
 db = { path = "../db" }
 ledger = { path = "../ledger" }
 mcp_server = { path = "../mcp_server" }
+otel = { path = "../otel" }
 server = { path = "../server" }
 # `migrate`, `import` and `mcp` each build a current-thread runtime; `serve` and
 # `dev` hand a `ConnectOptions` to `server`, which builds its own multi-thread

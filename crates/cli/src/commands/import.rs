@@ -50,7 +50,7 @@ impl ImportArgs {
         let cfg = match config::from_path(path) {
             Ok(cfg) => cfg,
             Err(e) => {
-                return Err(std::io::Error::new(std::io::ErrorKind::Other, e));
+                return Err(std::io::Error::other(e));
             }
         };
 
@@ -70,12 +70,9 @@ impl ImportArgs {
             // confirms a precondition, it isn't the thing `import` was
             // invoked to produce.
             output::status(format_args!("Database schema initialized"))?;
-            let _import = match config::import(&pool, &cfg).await {
-                Ok(import) => import,
-                Err(e) => {
-                    return Err(std::io::Error::new(std::io::ErrorKind::Other, e));
-                }
-            };
+            if let Err(e) = config::import(&pool, &cfg).await {
+                return Err(std::io::Error::other(e));
+            }
 
             // Result, not status: this summary is the closest thing `import`
             // has to a machine-readable deliverable — the report of what

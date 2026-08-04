@@ -18,13 +18,22 @@ use crate::jobs::WebhookDeliveryJob;
 pub(crate) struct WebhookService {
     pub(crate) webhooks: Webhooks,
     pub(crate) queue: Arc<dyn Queue>,
+    /// Used to stamp the active request's trace context onto every dispatched
+    /// job, so a delivery running in a separate worker process can link its
+    /// span back to the originating request.
+    pub(crate) telemetry: otel::Handle,
 }
 
 impl WebhookService {
-    pub(crate) fn new(db: Arc<dyn Database>, queue: Arc<dyn Queue>) -> Self {
+    pub(crate) fn new(
+        db: Arc<dyn Database>,
+        queue: Arc<dyn Queue>,
+        telemetry: otel::Handle,
+    ) -> Self {
         Self {
             webhooks: Webhooks::new(db),
             queue,
+            telemetry,
         }
     }
 
@@ -34,6 +43,10 @@ impl WebhookService {
     /// successful record mutation into a failed request. Called by the dynamic
     /// [`ResourceService`](crate::services::resource) after create/replace/
     /// update/delete.
+    ///
+    /// The active trace context is captured once before the fan-out loop
+    /// (rather than per-job) so every delivery for this event links back to
+    /// the same originating span.
     pub(crate) async fn dispatch_event(&self, event: &str, payload: Value) {
         let webhooks = match self.webhooks.list().await {
             Ok(rows) => rows,
@@ -43,6 +56,8 @@ impl WebhookService {
             }
         };
 
+        let trace = self.telemetry.trace_context();
+
         for hook in webhooks {
             if !hook.enabled || !event_matches(&hook.event_pattern, event) {
                 continue;
@@ -51,6 +66,7 @@ impl WebhookService {
                 webhook_id: hook.id,
                 event: event.to_owned(),
                 payload: payload.clone(),
+                trace: trace.clone(),
             };
             if let Err(err) = self.queue.dispatch(job).await {
                 tracing::warn!(error = %err, webhook_id = %hook.id, event, "webhook dispatch failed");

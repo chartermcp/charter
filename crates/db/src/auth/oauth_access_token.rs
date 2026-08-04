@@ -103,10 +103,6 @@ impl OauthAccessTokens {
         Ok(row)
     }
 
-    /// US-006: bind the issued token to an audience after issuance. The MCP
-    /// plugin doesn't write the audience itself, so the after-hook on
-    /// `/mcp/token` calls this. Matches by `access_token` (the plaintext
-    /// value) to mirror the Deno hook's behavior exactly.
     pub async fn set_audience(&self, access_token: &str, audience: &str) -> Result<bool> {
         let result = sqlx::query(
             "UPDATE oauth_access_tokens SET audience = $2, updated_at = now()

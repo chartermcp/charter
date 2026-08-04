@@ -1,63 +1,84 @@
-//! Axum middleware that auto-instruments every HTTP request.
+//! Axum middleware that auto-instruments every HTTP request through a
+//! [`crate::Handle`].
 //!
-//! Apply with `app.layer(otel.http_layer())`. The layer:
+//! Apply with [`crate::instrument`]. The layer:
 //!
-//! - opens a span named after the matched route (or the raw URI path when
-//!   the request didn't reach a route),
-//! - records OpenTelemetry HTTP semantic-convention attributes
-//!   (`http.request.method`, `http.route`, `http.response.status_code`),
-//! - increments the `http.server.request.count` counter,
-//! - records the `http.server.request.duration` histogram (milliseconds).
+//! - opens an HTTP span via [`crate::Telemetry::http_span`], named from the
+//!   matched-route template (or the raw URI path when the request didn't
+//!   reach a route),
+//! - lets downstream middleware substitute a resource-specific route via
+//!   [`RouteOverride`] before the response is finalized,
+//! - tags the span with `http.route` and `http.status_code`, and marks it
+//!   as an error for 5xx responses,
+//! - emits one [`crate::Telemetry::record_http_request`] call.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use axum::extract::{MatchedPath, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use tracing::Instrument;
-use tracing_opentelemetry::OpenTelemetrySpanExt;
 
-use crate::Otel;
+use crate::Handle;
+use crate::telemetry::HttpRequestMetric;
 
-const ATTR_METHOD: &str = "http.request.method";
-const ATTR_ROUTE: &str = "http.route";
-const ATTR_STATUS: &str = "http.response.status_code";
-const METRIC_REQUESTS: &str = "http.server.request.count";
-const METRIC_DURATION: &str = "http.server.request.duration";
+const DEFAULT_SERVER_ERROR_REASON: &str = "server error";
 
-pub(crate) async fn instrument(State(otel): State<Otel>, req: Request, next: Next) -> Response {
+/// A slot downstream middleware fills with the resource-substituted route
+/// (e.g. `/v1/users/{id}`) once it is known.
+///
+/// This middleware inserts an empty `RouteOverride` into the request
+/// extensions before calling into the rest of the stack; charter's
+/// resource-context middleware fills it once the concrete resource name is
+/// resolved.
+///
+/// Note: the HTTP span's *name* is fixed at creation from the matched-path
+/// template, since a `tracing` span's name can't change after the span is
+/// built. The override only affects the `http.route` attribute and the
+/// `record_http_request` metric — which is what dashboards actually query
+/// — so both still see the substituted, bounded-cardinality route.
+#[derive(Clone, Debug, Default)]
+pub struct RouteOverride(pub Arc<OnceLock<String>>);
+
+pub(crate) async fn instrument(
+    State(telemetry): State<Handle>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     let method = req.method().as_str().to_owned();
-    let route = req
+    let fallback_route = req
         .extensions()
         .get::<MatchedPath>()
         .map_or_else(|| req.uri().path().to_owned(), |m| m.as_str().to_owned());
 
-    let span = tracing::info_span!(
-        target: "otel",
-        "http.server.request",
-        otel.name = %route,
-    );
-    span.set_attribute(ATTR_METHOD, method.clone());
-    span.set_attribute(ATTR_ROUTE, route.clone());
+    let route_override = RouteOverride::default();
+    req.extensions_mut().insert(route_override.clone());
+
+    let scope = telemetry.http_span(&method, &fallback_route);
 
     let start = Instant::now();
-    let response = next.run(req).instrument(span.clone()).await;
-    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let status = i64::from(response.status().as_u16());
+    let response = scope.run(next.run(req)).await;
+    let elapsed = start.elapsed();
 
-    span.set_attribute(ATTR_STATUS, status);
+    let effective_route = route_override.0.get().cloned().unwrap_or(fallback_route);
+    let status = response.status().as_u16();
 
-    otel.counter(METRIC_REQUESTS)
-        .attr(ATTR_METHOD, method.clone())
-        .attr(ATTR_ROUTE, route.clone())
-        .attr(ATTR_STATUS, status)
-        .inc();
+    scope.route(&effective_route);
+    scope.status_code(status);
+    if status >= 500 {
+        let reason = response
+            .status()
+            .canonical_reason()
+            .unwrap_or(DEFAULT_SERVER_ERROR_REASON);
+        scope.error("http.server_error", reason);
+    }
 
-    otel.histogram(METRIC_DURATION)
-        .attr(ATTR_METHOD, method)
-        .attr(ATTR_ROUTE, route)
-        .attr(ATTR_STATUS, status)
-        .record(elapsed_ms);
+    telemetry.record_http_request(&HttpRequestMetric {
+        method: &method,
+        route: &effective_route,
+        status,
+        duration: elapsed,
+    });
 
     response
 }

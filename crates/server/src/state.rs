@@ -34,6 +34,9 @@ pub struct Backends {
     pub ledger: Arc<dyn Ledger>,
     /// Background-job port (CSV import dispatch, later stories).
     pub queue: Arc<dyn Queue>,
+    /// Telemetry port. `otel::noop()` when the composition root hasn't wired
+    /// a real backend in.
+    pub telemetry: otel::Handle,
 }
 
 /// Shared state handed to axum handlers/middleware via `State<AppState>`.
@@ -50,6 +53,10 @@ pub struct AppState {
     /// consumes. (The admin role lives on the auth config, reachable via
     /// `state.auth().config().admin_role`.)
     install_config: InstallConfig,
+    /// Telemetry port, threaded into the handlers/middleware/services that
+    /// enrich spans and record metrics. Defaults to `otel::noop()` so no
+    /// existing bare-pool constructor breaks.
+    telemetry: otel::Handle,
 }
 
 impl AppState {
@@ -57,6 +64,8 @@ impl AppState {
     /// bare-pool composition path. The extra ports (`db`/`ledger`/`queue`) are
     /// derived from the pool; the auth cookie key comes from the environment
     /// ([`AuthConfig::from_env`]), falling back to the deterministic dev key.
+    /// Telemetry defaults to [`otel::noop()`] — use [`AppState::with_telemetry`]
+    /// to attach a real handle.
     pub fn new(pool: Pool) -> Self {
         Self::from_pool(pool, AuthConfig::from_env(), InstallConfig::from_env())
     }
@@ -98,6 +107,7 @@ impl AppState {
             pool,
             ledger,
             queue,
+            telemetry,
         } = backends;
         let auth = AuthState::new(pool.clone(), auth_config);
         Self {
@@ -107,6 +117,7 @@ impl AppState {
             queue,
             auth,
             install_config: install,
+            telemetry,
         }
     }
 
@@ -119,6 +130,7 @@ impl AppState {
             pool,
             ledger,
             queue,
+            telemetry,
         } = backends;
         let auth = AuthState::new(pool.clone(), AuthConfig::from_env());
         Self {
@@ -128,11 +140,19 @@ impl AppState {
             queue,
             auth,
             install_config: InstallConfig::from_env(),
+            telemetry,
         }
     }
 
+    /// Build from a bare pool with a no-op telemetry handle. Every bare-pool
+    /// constructor (`new`, `with_cookie_key`, `with_auth_config`,
+    /// `with_install_config`) goes through this so existing test call sites
+    /// keep working unchanged; callers that want real telemetry chain
+    /// [`AppState::with_telemetry`] afterward.
     fn from_pool(pool: Pool, config: AuthConfig, install_config: InstallConfig) -> Self {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+        let telemetry = otel::noop();
+        let db: Arc<dyn Database> =
+            Arc::new(db::Postgres::new(pool.clone()).with_telemetry(Arc::clone(&telemetry)));
         let ledger: Arc<dyn Ledger> = Arc::new(ledger::PostgresLedger::new(pool.clone()));
         let queue: Arc<dyn Queue> = Arc::new(queue::PostgresQueue::new(pool.clone()));
         let auth = AuthState::new(pool.clone(), config);
@@ -143,6 +163,7 @@ impl AppState {
             queue,
             auth,
             install_config,
+            telemetry,
         }
     }
 
@@ -189,6 +210,31 @@ impl AppState {
         Arc::clone(&self.queue)
     }
 
+    /// The telemetry port, threaded into handlers/middleware/services that
+    /// enrich spans and record metrics.
+    #[must_use]
+    pub fn telemetry(&self) -> otel::Handle {
+        Arc::clone(&self.telemetry)
+    }
+
+    /// Attach a telemetry handle, replacing the default no-op one.
+    ///
+    /// Rebuilds the `db` port over the existing native pool with
+    /// `telemetry` attached (via [`db::Postgres::with_telemetry`]) so the
+    /// `Database` port chokepoint (`insert`/`get`/`list`/... ) emits `db.*`
+    /// spans and `charter.db.*` metrics too — not just the handlers and HTTP
+    /// middleware. This assumes the bare-pool-derived `Postgres` backend;
+    /// callers that supplied a custom `db` via [`Backends`] should set its
+    /// telemetry at construction time instead (`Backends.telemetry`) rather
+    /// than relying on this rebuild.
+    #[must_use]
+    pub fn with_telemetry(mut self, telemetry: otel::Handle) -> Self {
+        self.db =
+            Arc::new(db::Postgres::new(self.pool.clone()).with_telemetry(Arc::clone(&telemetry)));
+        self.telemetry = telemetry;
+        self
+    }
+
     /// Accessor used by the authentication middleware to reach the auth
     /// dependency bundle (repositories, cookie key, verification cache).
     pub(crate) const fn auth(&self) -> &AuthState {
@@ -198,7 +244,7 @@ impl AppState {
     /// The outbound webhook fan-out service (built on demand from the shared
     /// `db`/`queue` ports).
     pub(crate) fn webhooks(&self) -> crate::services::webhook::WebhookService {
-        crate::services::webhook::WebhookService::new(self.db(), self.queue())
+        crate::services::webhook::WebhookService::new(self.db(), self.queue(), self.telemetry())
     }
 
     /// The dynamic record data-plane service (`state.records()`). Built on
@@ -238,5 +284,13 @@ impl FromRef<AppState> for Key {
 impl FromRef<AppState> for Pool {
     fn from_ref(state: &AppState) -> Self {
         state.pool()
+    }
+}
+
+// Lets the otel HTTP-instrumentation middleware (`otel::instrument`) extract
+// `State<otel::Handle>` under `AppState`.
+impl FromRef<AppState> for otel::Handle {
+    fn from_ref(state: &AppState) -> Self {
+        state.telemetry()
     }
 }

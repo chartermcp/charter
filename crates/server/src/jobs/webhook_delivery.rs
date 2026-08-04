@@ -32,6 +32,12 @@ pub struct WebhookDeliveryJob {
     pub webhook_id: Uuid,
     pub event: String,
     pub payload: Value,
+    /// W3C trace context captured when the event was dispatched, so the
+    /// delivery span links back to the originating request even when the
+    /// worker runs in a separate process. `serde(default)` keeps job rows
+    /// already sitting in `queue_jobs` deserializable across the deploy.
+    #[serde(default)]
+    pub trace: Option<otel::TraceContext>,
 }
 
 #[async_trait]
@@ -63,6 +69,17 @@ impl queue::Job for WebhookDeliveryJob {
             return Ok(());
         }
 
+        // A span parented to the request that dispatched this event, so the
+        // delivery shows up in the originating trace even though it runs in
+        // a different process. It has to be a *new* span: the enclosing
+        // `queue.job` span is already entered by the time a handler runs,
+        // and a started span's parent can no longer be set.
+        let scope = match self.trace.as_ref() {
+            Some(trace) => ctx.telemetry.linked_span("webhooks.deliver", trace),
+            None => ctx.telemetry.current(),
+        };
+        scope.resource(&self.event);
+
         let body = serde_json::to_vec(&self.payload)
             .map_err(|e| queue::JobError::msg(format!("serialize payload: {e}")))?;
 
@@ -71,6 +88,10 @@ impl queue::Job for WebhookDeliveryJob {
             .post(&webhook.url)
             .header("content-type", "application/json")
             .header("x-charter-event", &self.event);
+
+        if let Some(trace) = self.trace.as_ref() {
+            req = req.header("traceparent", &trace.traceparent);
+        }
 
         if let Some(Value::Object(headers)) = webhook.headers.as_ref() {
             for (key, value) in headers {
@@ -85,9 +106,8 @@ impl queue::Job for WebhookDeliveryJob {
             req = req.header("x-charter-signature", format!("sha256={signature}"));
         }
 
-        let response = req
-            .body(body)
-            .send()
+        let response = scope
+            .run(req.body(body).send())
             .await
             .map_err(|e| queue::JobError::msg(format!("POST {}: {e}", webhook.url)))?;
 

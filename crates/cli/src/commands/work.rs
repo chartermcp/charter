@@ -62,7 +62,7 @@ pub(crate) struct WorkArgs {
 
 impl WorkArgs {
     // sync entrypoint: dispatch stays uniform across subcommands
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         // Multi-thread, unlike the one-shot `migrate`/`import`: this process
@@ -95,7 +95,7 @@ impl WorkArgs {
 
             // An empty `--queue` list is a documented no-op on the builder, so
             // the allow-list's own queues survive.
-            let mut worker = server::jobs::worker(pool)
+            let mut worker = server::jobs::worker(pool, ctx.telemetry())
                 .queues(self.queues.clone())
                 .concurrency(self.concurrency);
 
@@ -105,6 +105,10 @@ impl WorkArgs {
 
             // Ctrl-C stops claiming; in-flight jobs are drained before `run`
             // returns, so a job is never abandoned mid-attempt on a clean exit.
+            // No `ctx.telemetry().shutdown()` here on purpose: `crate::run`
+            // owns the one shutdown call, made after this function returns —
+            // i.e. after ctrl-c has already drained every in-flight job — so
+            // nothing exported here is lost to a flush that ran too early.
             worker
                 .run(async {
                     drop(tokio::signal::ctrl_c().await);

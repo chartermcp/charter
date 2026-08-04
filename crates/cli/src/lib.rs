@@ -29,6 +29,7 @@ mod flags;
 mod logging;
 mod output;
 mod settings;
+mod telemetry;
 
 pub use args::peek_env_file;
 pub use output::report_error;
@@ -45,10 +46,16 @@ use ctx::Ctx;
 /// same as it did when this lived in `main`.
 pub fn run() -> std::io::Result<()> {
     let cli = Cli::parse();
-    let ctx = Ctx::new(cli.global.verbose);
-    logging::install(ctx.verbosity);
+    let verbosity = cli.global.verbose;
+    // Installs exactly one `tracing` subscriber — see `crate::telemetry` for
+    // which one, and why it has to happen before `Ctx` exists: the handle it
+    // returns is one of `Ctx`'s fields. Still runs before the dispatch
+    // `match` below, same as `logging::install` used to: no subcommand,
+    // `mcp` included, can log or emit a span before a sink exists.
+    let telemetry = telemetry::install(verbosity);
+    let ctx = Ctx::new(verbosity, telemetry);
 
-    match &cli.command {
+    let result = match &cli.command {
         Command::Serve(args) => args.run(&ctx),
         Command::Dev(args) => args.run(&ctx),
         Command::Work(args) => args.run(&ctx),
@@ -57,5 +64,13 @@ pub fn run() -> std::io::Result<()> {
         Command::Import(args) => args.run(&ctx),
         Command::Export(args) => args.run(&ctx),
         Command::Mcp(args) => args.run(&ctx),
-    }
+    };
+
+    // Flush batched spans/metrics before the process exits. Runs on both the
+    // success and error path — a failing subcommand still ran queries, jobs,
+    // or requests worth exporting, and `?`-style early return from this
+    // function would otherwise skip it entirely.
+    telemetry::shutdown(&ctx.telemetry());
+
+    result
 }

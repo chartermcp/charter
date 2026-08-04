@@ -48,9 +48,9 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 /// Exposes the backend-agnostic [`Database`] port (for record DML) plus the raw
 /// [`Pool`] still used by repositories not yet ported to it, a [`Queue`] handle
 /// (so a job can enqueue follow-up work), the optional `batch_id` this job
-/// belongs to, and an `Otel` handle for metrics — if the worker was configured
-/// without one, callers should still build their metric pipeline through the
-/// no-op default.
+/// belongs to, and an [`otel::Handle`] for spans/metrics. The handle defaults
+/// to [`otel::noop()`] when the worker isn't configured with telemetry, so
+/// handlers can always call it directly without branching on an `Option`.
 #[derive(Clone)]
 pub struct JobContext {
     pub job_id: Uuid,
@@ -60,5 +60,5 @@ pub struct JobContext {
     pub batch_id: Option<Uuid>,
     pub db: Arc<dyn Database>,
     pub queue_handle: PostgresQueue,
-    pub otel: Option<otel::Otel>,
+    pub telemetry: otel::Handle,
 }

@@ -46,7 +46,7 @@ pub(crate) struct DevArgs {
 }
 
 impl DevArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         let server_url = format!("http://localhost:{}", self.port);
@@ -81,6 +81,7 @@ impl DevArgs {
                 schema_init_enabled: true,
                 worker_enabled: true,
                 worker_concurrency: server::DEFAULT_WORKER_CONCURRENCY,
+                telemetry: ctx.telemetry(),
             },
         )
         .run()

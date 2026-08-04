@@ -117,7 +117,7 @@ pub(crate) struct ServeArgs {
 
 impl ServeArgs {
     // sync entrypoint: dispatch stays uniform across subcommands
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         // Connection and sizing settings are environment-only. A URL with
         // credentials in it never lands in shell history or `ps`, and the two
         // sizing knobs follow it so deployment config lives in one place —
@@ -140,6 +140,7 @@ impl ServeArgs {
                 schema_init_enabled: !self.no_schema_init,
                 worker_enabled: !self.no_worker,
                 worker_concurrency: self.worker_concurrency,
+                telemetry: ctx.telemetry(),
             },
         )
         .run()

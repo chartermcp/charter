@@ -16,6 +16,7 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use db::Resources;
+use otel::AuthMethod;
 use validation::ErrorDocument;
 
 use crate::context::{Action, ResourceContext};
@@ -41,6 +42,15 @@ pub(crate) async fn resource_context(
         return internal_error("resource path parameter missing");
     };
 
+    // Captured once, up front: both the `/import` override below and the
+    // otel route substitution after the resource loads need the matched
+    // route template, and `req` gets consumed/rebuilt via `into_parts` later
+    // in this function.
+    let route_template = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| m.as_str().to_owned());
+
     let Some(mut action) = Action::from_method(req.method()) else {
         return ErrorDocument::single(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -55,18 +65,22 @@ pub(crate) async fn resource_context(
     // → action map gives `Create`), but bulk imports need their own
     // permission row. Override based on the matched route pattern, not the
     // raw URI, so trailing slashes or query strings don't fool us.
-    if req.method() == Method::POST {
-        if let Some(matched) = req.extensions().get::<MatchedPath>() {
-            if matched.as_str().ends_with("/import") {
-                action = Action::Import;
-            }
-        }
+    if req.method() == Method::POST
+        && route_template
+            .as_deref()
+            .is_some_and(|t| t.ends_with("/import"))
+    {
+        action = Action::Import;
     }
 
     let resources = Resources::new(state.db());
     let loaded = match resources.find(resource_param).await {
         Ok(Some(loaded)) => loaded,
         Ok(None) => {
+            // The resource doesn't exist, so there is no concrete name to
+            // substitute into `http.route` — left untagged; the otel
+            // middleware's fallback (the raw `{resource}` template) still
+            // applies.
             return ErrorDocument::single(
                 StatusCode::NOT_FOUND,
                 "NOT_FOUND",
@@ -80,6 +94,23 @@ pub(crate) async fn resource_context(
             return internal_error("failed to load resource");
         }
     };
+
+    // The concrete resource name is known from here on: fill the otel route
+    // override (so every early return below still gets a bounded-cardinality
+    // `http.route`, e.g. `/v1/users/{id}` rather than `/v1/{resource}/{id}`)
+    // and enrich the active HTTP span with what's known so far.
+    if let Some(template) = &route_template {
+        let substituted = substitute_resource(template, &loaded.resource.name);
+        if let Some(route_override) = req.extensions().get::<otel::RouteOverride>() {
+            // `OnceLock::set` erring means it's already been filled (harmless
+            // — some other layer beat us to it); either way the value is in.
+            drop(route_override.0.set(substituted));
+        }
+    }
+    let scope = state.telemetry().current();
+    scope.resource(&loaded.resource.name);
+    scope.action(action.as_str());
+    scope.has_record_id(params.contains_key("id"));
 
     if !loaded.resource.enabled {
         return ErrorDocument::single(
@@ -115,6 +146,9 @@ pub(crate) async fn resource_context(
         .and_then(|p| p.user().role.clone())
         .unwrap_or_else(|| "anonymous".to_owned());
 
+    scope.user_role(&role);
+    scope.auth_method(auth_method_of(principal.as_ref()));
+
     if principal.is_none() && !loaded.resource.allow_anonymous_access {
         tracing::warn!(
             resource = %resource_param,
@@ -142,6 +176,8 @@ pub(crate) async fn resource_context(
         )
         .into_response_with(StatusCode::FORBIDDEN);
     };
+
+    scope.has_filters(permission.filters.is_some());
 
     let allowed_fields = project_fields(&loaded.fields, &permission.fields);
 
@@ -177,4 +213,119 @@ fn internal_error(detail: &'static str) -> Response {
         detail,
     )
     .into_response_with(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Rebuild the matched axum route template with the concrete resource name
+/// substituted for the `{resource}` segment, e.g. `/v1/{resource}/{id}` +
+/// `users` -> `/v1/users/{id}`.
+///
+/// Cardinality stays bounded because resource names come from the schema
+/// registry, not arbitrary request input — there are as many distinct
+/// substituted routes as there are registered resources times the number of
+/// route templates, not one per request. A template with no `{resource}`
+/// segment (health checks, auth routes, …) is returned unchanged.
+fn substitute_resource(template: &str, resource: &str) -> String {
+    /// The path segment axum's matched-route template uses for the dynamic
+    /// resource name. Named rather than inlined so clippy doesn't mistake
+    /// the braces for a formatting-macro argument.
+    const RESOURCE_SEGMENT: &str = "{resource}";
+    template.replace(RESOURCE_SEGMENT, resource)
+}
+
+/// How the resolved [`Principal`] authenticated, for the `charter.auth.method`
+/// span attribute. Charter has no admin-token principal variant — admin is a
+/// role check in `require_admin` — so [`AuthMethod::AdminToken`] is never
+/// produced here.
+const fn auth_method_of(principal: Option<&Principal>) -> AuthMethod {
+    match principal {
+        Some(Principal::Session { .. }) => AuthMethod::Session,
+        Some(Principal::ApiKey { .. }) => AuthMethod::ApiKey,
+        None => AuthMethod::Anonymous,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use db::auth::{SessionRow, UserRow};
+    use otel::AuthMethod;
+    use uuid::Uuid;
+
+    use super::{Principal, auth_method_of, substitute_resource};
+
+    #[test]
+    fn substitutes_the_resource_segment_in_a_bare_collection_route() {
+        assert_eq!(substitute_resource("/v1/{resource}", "users"), "/v1/users");
+    }
+
+    #[test]
+    fn substitutes_the_resource_segment_ahead_of_an_id_segment() {
+        assert_eq!(
+            substitute_resource("/v1/{resource}/{id}", "users"),
+            "/v1/users/{id}"
+        );
+    }
+
+    #[test]
+    fn substitutes_the_resource_segment_in_the_import_route() {
+        assert_eq!(
+            substitute_resource("/v1/{resource}/import", "users"),
+            "/v1/users/import"
+        );
+    }
+
+    #[test]
+    fn leaves_a_template_with_no_resource_segment_unchanged() {
+        assert_eq!(substitute_resource("/healthz", "users"), "/healthz");
+    }
+
+    fn fake_user() -> UserRow {
+        UserRow {
+            id: Uuid::nil(),
+            name: "Test User".to_owned(),
+            email: "test@example.com".to_owned(),
+            email_verified: true,
+            image: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            role: Some("user".to_owned()),
+            banned: None,
+            ban_reason: None,
+            ban_expires: None,
+        }
+    }
+
+    #[test]
+    fn no_principal_maps_to_anonymous() {
+        assert_eq!(auth_method_of(None), AuthMethod::Anonymous);
+    }
+
+    #[test]
+    fn session_principal_maps_to_session() {
+        let principal = Principal::Session {
+            user: fake_user(),
+            session: SessionRow {
+                id: Uuid::nil(),
+                expires_at: Utc::now(),
+                token: "token".to_owned(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+                ip_address: None,
+                user_agent: None,
+                user_id: Uuid::nil(),
+                impersonated_by: None,
+            },
+        };
+        assert_eq!(auth_method_of(Some(&principal)), AuthMethod::Session);
+    }
+
+    #[test]
+    fn api_key_principal_maps_to_api_key() {
+        let principal = Principal::ApiKey {
+            user: fake_user(),
+            key_id: Uuid::nil(),
+            permissions: None,
+        };
+        assert_eq!(auth_method_of(Some(&principal)), AuthMethod::ApiKey);
+    }
 }

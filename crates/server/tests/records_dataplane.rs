@@ -399,7 +399,7 @@ async fn csv_import_preview_and_dispatch() {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = pool.clone();
     let handle = tokio::spawn(async move {
-        server::jobs::worker(worker_pool)
+        server::jobs::worker(worker_pool, otel::noop())
             .concurrency(2)
             .run(async move {
                 let _ = rx.await;
