@@ -1,16 +1,7 @@
-//! Thin HTTP handlers for the `/api/auth/*` surface, ported from
-//! `crates/api/src/handlers/auth/**`.
-//!
-//! Following the metadata-plane precedent, there is no service layer: each
-//! handler extracts the request (cookies/headers/body via [`validation::Valid`]
-//! / the [`principal::Principal`] extractor), drives the `db::auth::*`
-//! repositories on [`AuthState`](crate::services::auth::AuthState) directly, and
-//! renders a `validation::Document` + cookies + status. Errors flow through
-//! [`AuthError`](crate::services::auth::error::AuthError).
-//!
-//! The OAuth social-login routes (`/oauth/{provider}/{authorize,callback}`,
-//! US-005) are mounted here too; their thin handlers live in [`oauth`] and the
-//! flow logic in [`crate::services::auth::oauth::flow`].
+//! Thin HTTP handlers for the `/api/auth/*` surface. No service layer: each
+//! handler extracts the request, drives the `db::auth::*` repositories on
+//! [`AuthState`](crate::services::auth::AuthState) directly, and renders a
+//! `validation::Document` + cookies + status.
 
 pub(crate) mod api_key;
 pub(crate) mod change_password;
@@ -35,32 +26,27 @@ use crate::state::AppState;
 /// the caller nests it under `/api/auth` and finalizes with `.with_state(...)`.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        // password core
         .route("/sign-up/email", post(sign_up::handler))
         .route("/sign-in/email", post(sign_in::handler))
         .route("/sign-out", post(sign_out::handler))
         .route("/get-session", get(session::handler))
         .route("/change-password", post(change_password::handler))
-        // bearer / api-key
         .route("/api-key", post(api_key::create).get(api_key::list))
         .route("/api-key/{id}", delete(api_key::revoke))
         .route("/whoami", get(whoami::handler))
         .route("/token", post(token::handler))
-        // oauth social-login
         .route("/oauth/{provider}/authorize", get(oauth::authorize))
         .route("/oauth/{provider}/callback", get(oauth::callback))
 }
 
-/// Convert a configured session TTL (a `u64`-second `std::Duration`) into a
-/// `chrono::Duration`, saturating rather than panicking on the (unreachable)
-/// overflow — the server denies `expect`/`unwrap`.
+/// Convert a configured session TTL into a `chrono::Duration`, saturating
+/// rather than panicking on the (unreachable) overflow.
 pub(crate) fn session_duration(ttl: std::time::Duration) -> chrono::Duration {
     let secs = i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX);
     chrono::Duration::seconds(secs)
 }
 
-/// Split a user's comma-separated `role` column into a roles list. Shared by
-/// `whoami` and `token` rendering.
+/// Split a user's comma-separated `role` column into a roles list.
 pub(crate) fn roles_of(user: &UserRow) -> Vec<&str> {
     user.role
         .as_deref()
@@ -73,10 +59,9 @@ pub(crate) fn roles_of(user: &UserRow) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// Best-effort client IP from headers. Trusts `x-forwarded-for` (first hop)
-/// when set; falls back to `x-real-ip`; otherwise `"unknown"`. Operators
-/// running without a trusted reverse proxy should drop XFF before it reaches
-/// this service.
+/// Best-effort client IP from headers: `x-forwarded-for` (first hop), falling
+/// back to `x-real-ip`, then `"unknown"`. Spoofable without a trusted proxy
+/// stripping XFF upstream.
 pub(crate) fn client_ip(headers: &HeaderMap) -> String {
     if let Some(value) = headers.get("x-forwarded-for")
         && let Ok(s) = value.to_str()

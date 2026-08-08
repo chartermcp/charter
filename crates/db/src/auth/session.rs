@@ -1,30 +1,36 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Database, DatabaseError, DatabaseExt, Result};
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+/// A session row. Serializes as Better-Auth's camelCase wire format but
+/// deserializes from the port's `snake_case` `to_jsonb(row)` projection via
+/// `#[serde(alias = ...)]` on each renamed field.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionRow {
     pub id: Uuid,
-    #[serde(rename = "expiresAt")]
+    #[serde(rename = "expiresAt", alias = "expires_at")]
     pub expires_at: DateTime<Utc>,
     pub token: String,
-    #[serde(rename = "createdAt")]
+    #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
-    #[serde(rename = "updatedAt")]
+    #[serde(rename = "updatedAt", alias = "updated_at")]
     pub updated_at: DateTime<Utc>,
-    #[serde(rename = "ipAddress")]
+    #[serde(rename = "ipAddress", alias = "ip_address")]
     pub ip_address: Option<String>,
-    #[serde(rename = "userAgent")]
+    #[serde(rename = "userAgent", alias = "user_agent")]
     pub user_agent: Option<String>,
-    #[serde(rename = "userId")]
+    #[serde(rename = "userId", alias = "user_id")]
     pub user_id: Uuid,
-    #[serde(rename = "impersonatedBy")]
+    #[serde(rename = "impersonatedBy", alias = "impersonated_by")]
     pub impersonated_by: Option<String>,
 }
 
+/// Insert input for [`Sessions::create`].
 #[derive(Debug, Clone)]
 pub struct CreateSession {
     pub user_id: Uuid,
@@ -34,98 +40,178 @@ pub struct CreateSession {
     pub user_agent: Option<String>,
 }
 
-const SELECT_COLS: &str = "id, expires_at, token, created_at, updated_at, ip_address, user_agent, user_id, impersonated_by";
-
-#[derive(Debug, Clone)]
+/// Query builder over the `sessions` table.
+#[derive(Clone)]
 pub struct Sessions {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl Sessions {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<SessionRow>> {
-        let row = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM sessions WHERE id = $1"
-        )))
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<SessionRow>(
+                "SELECT to_jsonb(s) FROM sessions s WHERE s.id = $1::uuid",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn find_by_token(&self, token: &str) -> Result<Option<SessionRow>> {
-        let row = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM sessions WHERE token = $1"
-        )))
-        .bind(token)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<SessionRow>(
+                "SELECT to_jsonb(s) FROM sessions s WHERE s.token = $1",
+                &[json!(token)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn list_for_user(&self, user_id: Uuid) -> Result<Vec<SessionRow>> {
-        let rows = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM sessions WHERE user_id = $1 ORDER BY created_at DESC"
-        )))
-        .bind(user_id)
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = self
+            .db
+            .query_as::<SessionRow>(
+                "SELECT to_jsonb(s) FROM sessions s \
+                 WHERE s.user_id = $1::uuid ORDER BY s.created_at DESC",
+                &[json!(user_id)],
+            )
+            .await?;
         Ok(rows)
     }
 
     pub async fn create(&self, input: CreateSession) -> Result<SessionRow> {
-        let row = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            "INSERT INTO sessions (token, expires_at, user_id, ip_address, user_agent)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING {SELECT_COLS}"
-        )))
-        .bind(&input.token)
-        .bind(input.expires_at)
-        .bind(input.user_id)
-        .bind(&input.ip_address)
-        .bind(&input.user_agent)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<SessionRow>(
+                "WITH inserted AS (
+                     INSERT INTO sessions (token, expires_at, user_id, ip_address, user_agent)
+                     VALUES ($1, $2::timestamptz, $3::uuid, $4, $5)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.token),
+                    json!(input.expires_at),
+                    json!(input.user_id),
+                    json!(input.ip_address),
+                    json!(input.user_agent),
+                ],
+            )
+            .await?;
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn extend(&self, id: Uuid, expires_at: DateTime<Utc>) -> Result<Option<SessionRow>> {
-        let row = sqlx::query_as::<_, SessionRow>(AssertSqlSafe(format!(
-            "UPDATE sessions SET expires_at = $2, updated_at = now()
-             WHERE id = $1 RETURNING {SELECT_COLS}"
-        )))
-        .bind(id)
-        .bind(expires_at)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<SessionRow>(
+                "WITH updated AS (
+                     UPDATE sessions SET expires_at = $2::timestamptz, updated_at = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[json!(id), json!(expires_at)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM sessions WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM sessions WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 
     pub async fn delete_by_token(&self, token: &str) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM sessions WHERE token = $1")
-            .bind(token)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM sessions WHERE token = $1 RETURNING to_jsonb(id)",
+                &[json!(token)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 
-    /// Remove every session whose `expires_at` is in the past. Returns the
-    /// count of rows deleted. Cheap maintenance op safe to run on a timer.
+    /// Remove every session whose `expires_at` is in the past. Safe to run on a timer.
     pub async fn purge_expired(&self) -> Result<u64> {
-        let result = sqlx::query("DELETE FROM sessions WHERE expires_at < now()")
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM sessions WHERE expires_at < now() RETURNING to_jsonb(id)",
+                &[],
+            )
             .await?;
-        Ok(result.rows_affected())
+        Ok(u64::try_from(deleted.len()).unwrap_or(u64::MAX))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::SessionRow;
+
+    fn fixture() -> SessionRow {
+        SessionRow {
+            id: "9f7f6f1e-9c7b-4a3a-9e3a-1f8f6f1e9c7b".parse().unwrap(),
+            expires_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+            token: "tok_123".to_owned(),
+            created_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+            updated_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+            ip_address: Some("127.0.0.1".to_owned()),
+            user_agent: Some("test-agent".to_owned()),
+            user_id: "1a2b3c4d-5e6f-4a3a-9e3a-1f8f6f1e9c7b".parse().unwrap(),
+            impersonated_by: None,
+        }
+    }
+
+    #[test]
+    fn serializes_camel_case_for_the_better_auth_wire_format() {
+        let value = serde_json::to_value(fixture()).unwrap();
+        let obj = value.as_object().unwrap();
+        assert!(obj.contains_key("expiresAt"));
+        assert!(obj.contains_key("createdAt"));
+        assert!(obj.contains_key("updatedAt"));
+        assert!(obj.contains_key("ipAddress"));
+        assert!(obj.contains_key("userAgent"));
+        assert!(obj.contains_key("userId"));
+        assert!(obj.contains_key("impersonatedBy"));
+        assert!(!obj.contains_key("expires_at"));
+        assert!(!obj.contains_key("user_id"));
+    }
+
+    #[test]
+    fn deserializes_from_the_ports_snake_case_projection() {
+        let projected = json!({
+            "id": "9f7f6f1e-9c7b-4a3a-9e3a-1f8f6f1e9c7b",
+            "expires_at": "2026-01-01T00:00:00Z",
+            "token": "tok_123",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "ip_address": "127.0.0.1",
+            "user_agent": "test-agent",
+            "user_id": "1a2b3c4d-5e6f-4a3a-9e3a-1f8f6f1e9c7b",
+            "impersonated_by": null,
+        });
+        let row: SessionRow = serde_json::from_value(projected).unwrap();
+        assert_eq!(row.token, "tok_123");
+        assert_eq!(row.ip_address.as_deref(), Some("127.0.0.1"));
+        assert_eq!(row.impersonated_by, None);
     }
 }

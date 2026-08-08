@@ -1,28 +1,35 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Database, DatabaseError, DatabaseExt, Result};
 
 /// Records that a user has granted (or refused) a set of scopes to a client.
 /// `consent_given` distinguishes a positive consent from a "deny remember" row.
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+///
+/// Serializes as Better-Auth's camelCase wire format but deserializes from the
+/// port's `snake_case` `to_jsonb(row)` projection via `#[serde(alias = ...)]`
+/// on each renamed field.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OauthConsentRow {
     pub id: Uuid,
-    #[serde(rename = "clientId")]
+    #[serde(rename = "clientId", alias = "client_id")]
     pub client_id: String,
-    #[serde(rename = "userId")]
+    #[serde(rename = "userId", alias = "user_id")]
     pub user_id: Uuid,
     pub scopes: String,
-    #[serde(rename = "createdAt")]
+    #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
-    #[serde(rename = "updatedAt")]
+    #[serde(rename = "updatedAt", alias = "updated_at")]
     pub updated_at: DateTime<Utc>,
-    #[serde(rename = "consentGiven")]
+    #[serde(rename = "consentGiven", alias = "consent_given")]
     pub consent_given: bool,
 }
 
+/// Insert input for [`OauthConsents::record`].
 #[derive(Debug, Clone)]
 pub struct CreateOauthConsent {
     pub client_id: String,
@@ -31,16 +38,15 @@ pub struct CreateOauthConsent {
     pub consent_given: bool,
 }
 
-const SELECT_COLS: &str = "id, client_id, user_id, scopes, created_at, updated_at, consent_given";
-
-#[derive(Debug, Clone)]
+/// Query builder over the `oauth_consents` table.
+#[derive(Clone)]
 pub struct OauthConsents {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl OauthConsents {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     /// Most recent consent for this (user, client) pair, if any.
@@ -49,41 +55,52 @@ impl OauthConsents {
         user_id: Uuid,
         client_id: &str,
     ) -> Result<Option<OauthConsentRow>> {
-        let row = sqlx::query_as::<_, OauthConsentRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM oauth_consents
-             WHERE user_id = $1 AND client_id = $2
-             ORDER BY created_at DESC LIMIT 1"
-        )))
-        .bind(user_id)
-        .bind(client_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<OauthConsentRow>(
+                "SELECT to_jsonb(c) FROM oauth_consents c
+                 WHERE c.user_id = $1::uuid AND c.client_id = $2
+                 ORDER BY c.created_at DESC LIMIT 1",
+                &[json!(user_id), json!(client_id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn record(&self, input: CreateOauthConsent) -> Result<OauthConsentRow> {
-        let row = sqlx::query_as::<_, OauthConsentRow>(AssertSqlSafe(format!(
-            "INSERT INTO oauth_consents
-                 (client_id, user_id, scopes, consent_given)
-             VALUES ($1, $2, $3, $4)
-             RETURNING {SELECT_COLS}"
-        )))
-        .bind(&input.client_id)
-        .bind(input.user_id)
-        .bind(&input.scopes)
-        .bind(input.consent_given)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<OauthConsentRow>(
+                "WITH inserted AS (
+                     INSERT INTO oauth_consents
+                         (client_id, user_id, scopes, consent_given)
+                     VALUES ($1, $2::uuid, $3, $4::boolean)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.client_id),
+                    json!(input.user_id),
+                    json!(input.scopes),
+                    json!(input.consent_given),
+                ],
+            )
+            .await?;
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn revoke(&self, user_id: Uuid, client_id: &str) -> Result<u64> {
-        let result =
-            sqlx::query("DELETE FROM oauth_consents WHERE user_id = $1 AND client_id = $2")
-                .bind(user_id)
-                .bind(client_id)
-                .execute(&self.pool)
-                .await?;
-        Ok(result.rows_affected())
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM oauth_consents WHERE user_id = $1::uuid AND client_id = $2 \
+                 RETURNING to_jsonb(id)",
+                &[json!(user_id), json!(client_id)],
+            )
+            .await?;
+        Ok(u64::try_from(deleted.len()).unwrap_or(u64::MAX))
     }
 }

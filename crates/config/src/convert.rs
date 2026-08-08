@@ -1,61 +1,21 @@
-//! Conversions from the parsed config wire types (`crate::types`, the
-//! YAML/TOML shape) into the shared `types::Create*Input` DTOs that
-//! `registry::{Resources,Fields,Permissions}::validate_shape` accept.
+//! Conversions from the parsed config wire types (`crate::types`) into the
+//! shared `types::Create*Input` DTOs that
+//! `registry::{Resources,Fields,Permissions}::validate_shape` accept, so
+//! `crate::sync::import` can validate a row before running its own upsert SQL,
+//! without needing a `db::Database` handle.
 //!
-//! These are the DB-free validation entry points documented on each of
-//! `registry::Resources`, `registry::Fields`, and `registry::Permissions` —
-//! built specifically so `crate::sync::import` can validate a row before
-//! running its own upsert SQL (see the call sites in `sync.rs`) without
-//! needing a `db::Database` handle or duplicating the rule list HTTP/MCP
-//! already enforce via `registry`.
+//! `Resource` converts via a plain `From` impl. `Field`/`Permission` need an
+//! extra resolved `resource_id: Uuid` alongside the reference, and a
+//! `(&Field, Uuid)` tuple isn't "fundamental" under Rust's orphan rules the
+//! way a bare reference is, so [`field_input`]/[`permission_input`] are plain
+//! functions instead of `From` impls.
 //!
-//! The two formats don't line up field-for-field, so each conversion below is
-//! explicit about the gaps rather than papering over them:
-//!
-//! - `Resource` converts via a plain `impl From<&Resource> for
-//!   types::CreateResourceInput` — a reference is a "fundamental" type under
-//!   Rust's orphan rules, so `&Resource` (a local type) is enough to make the
-//!   impl legal even though `CreateResourceInput` itself is foreign (defined
-//!   in the `types` crate). `Field` and `Permission` need an extra `Uuid`
-//!   alongside the reference (see the next bullet), and a *tuple* of
-//!   `(&Field, Uuid)` is not fundamental the same way `&Field` alone is — the
-//!   orphan rules only special-case `&`/`&mut`/`Box` wrappers, not arbitrary
-//!   generic containers like tuples — so `impl From<(&Field, Uuid)> for
-//!   types::CreateFieldInput` is rejected by rustc (E0117) even though one of
-//!   the tuple's elements is local. [`field_input`] and [`permission_input`]
-//!   are plain functions instead, taking the same two pieces of information
-//!   as parameters rather than packing them into a tuple `Self` type.
-//! - Config's booleans (`enabled`, `required`, `sortable`, …) always resolve
-//!   to a concrete `bool` at parse time — every one of them has either a
-//!   literal default or `#[serde(default)]` (see `crate::types`). The
-//!   `Create*Input` DTOs use `Option<bool>` to mean "absent key, fall back to
-//!   the SQL column default" (see the doc on `types::CreateResourceInput`).
-//!   Since config never has that "absent" state, every such field converts to
-//!   `Some(value)`, never `None`.
-//! - `CreateFieldInput`/`CreatePermissionInput` carry `resource_id: Uuid`, a
-//!   database foreign key. Config instead references its resource by name
-//!   (`resource_name`) and only `import()` resolves that name to a UUID
-//!   (`resource_ids` in `sync.rs`) — this module has no database handle to do
-//!   that resolution itself. So [`field_input`]/[`permission_input`] take the
-//!   resolved `Uuid` as an explicit parameter rather than silently defaulting
-//!   it to `Uuid::nil()`. In practice `validate_shape` never inspects
-//!   `resource_id` (it only checks the shape of the entity itself), but
-//!   requiring the real value keeps this conversion honest about what it
-//!   does and doesn't know.
-//! - `config::types::FieldType` and `config::types::Action` are already
-//!   closed enums enforced by serde at parse time (see `crate::types`), so
-//!   converting to the `String`-typed `field_type`/`action` on the `types`
-//!   DTOs can never produce an out-of-vocabulary value. That's exactly why
-//!   `registry::Fields::validate_shape`/`registry::Permissions::validate_shape`
-//!   skip the `one_of` allow-list check those DTOs would otherwise need — see
-//!   their doc comments in `crates/registry/src/{fields,permissions}.rs`.
-//! - `generated_from`/`relations` are typed structs in config
-//!   (`GeneratedFrom`/`Relation`) but untyped `Value` on the DTO (matching the
-//!   jsonb column). Both structs are plain string data, so
-//!   `serde_json::to_value` cannot realistically fail for them; the
-//!   `unwrap_or(Value::Null)` fallback exists only to keep these conversions
-//!   infallible (matching `From`'s signature) without reaching for
-//!   `clippy::unwrap_used`-denied `.unwrap()`.
+//! Config's booleans always resolve to a concrete `bool` at parse time (every
+//! field has a default), so they convert to `Some(value)`, never `None`, on
+//! the DTOs' `Option<bool>` fields. `FieldType`/`Action` are already closed
+//! enums enforced by serde, so converting them to the DTOs' `String` fields
+//! can never produce an out-of-vocabulary value — that's why
+//! `Fields`/`Permissions::validate_shape` skip the `one_of` allow-list check.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -305,18 +265,13 @@ mod tests {
     }
 
     // The tests below exercise the conversion + `registry::*::validate_shape`
-    // pair together — the actual behavior change this task introduces (see
-    // the call sites in `sync.rs`'s `upsert_resource`/`upsert_field`/
-    // `upsert_permission`). No database is needed: `validate_shape` is the
-    // DB-free entry point documented on each of `registry::Resources`,
-    // `registry::Fields`, and `registry::Permissions`.
+    // pair together, the same as `sync.rs`'s `upsert_*` functions. No
+    // database is needed: `validate_shape` is DB-free.
 
     #[test]
     fn hyphenated_resource_name_fails_validation() {
-        // Previously silently accepted (no app-level validation ran at all —
-        // see the crate-level doc on `crate::sync::import`); now rejected the
-        // same way the HTTP metadata API rejects it, because `identifier`
-        // (used by both) requires letters/digits/underscores only.
+        // Rejected the same way the HTTP metadata API rejects it: `identifier`
+        // requires letters/digits/underscores only.
         let r = Resource {
             name: "my-resource".to_owned(),
             description: None,
@@ -338,12 +293,8 @@ mod tests {
 
     #[test]
     fn permission_with_import_action_passes_validation() {
-        // Regression guard for the `HTTP_ACTIONS` trap documented on
-        // `registry::rules::HTTP_ACTIONS` and on `upsert_permission` in
-        // `sync.rs`: `action: import` is only valid for config (see
-        // `examples/homes.yaml`'s `role: agent, action: import` entry), and
-        // must NOT be checked against the HTTP/MCP-only 4-verb allow-list.
-        // `Permissions::validate_shape` is the entry point that skips it.
+        // `action: import` is only valid for config, not HTTP/MCP's 4-verb
+        // allow-list — `Permissions::validate_shape` must skip that check.
         let p = Permission {
             resource_name: "properties".to_owned(),
             role: "agent".to_owned(),
@@ -358,11 +309,8 @@ mod tests {
 
     #[test]
     fn enum_field_without_enum_values_fails_validation() {
-        // `enumValues` (the YAML/TOML key — see `#[serde(rename_all =
-        // "camelCase")]` on `crate::types::Field`) is required when
-        // `type: enum`; an absent/empty list must fail the same
-        // `registry::rules::check_field_shape` rule the HTTP metadata API
-        // enforces.
+        // `enumValues` is required when `type: enum`; an empty list must fail
+        // the same rule the HTTP metadata API enforces.
         let f = Field {
             resource_name: "posts".to_owned(),
             name: "status".to_owned(),
@@ -392,11 +340,8 @@ mod tests {
         );
     }
 
-    /// Behavior-contract check (see the crate-level task doc): the shipped
-    /// fixtures must keep passing the new validation step. Runs the same
-    /// conversion + `validate_shape` pair `sync.rs`'s `upsert_*` functions
-    /// run, just without a database, over every resource/field/permission in
-    /// each example file.
+    /// Runs the same conversion + `validate_shape` pair `sync.rs`'s `upsert_*`
+    /// functions run, without a database, over every entry in `cfg`.
     fn assert_config_validates(cfg: &crate::types::Config) {
         for r in &cfg.resources {
             let input = types::CreateResourceInput::from(r);

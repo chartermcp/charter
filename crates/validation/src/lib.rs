@@ -1,22 +1,10 @@
 //! Strict JSON input validation for the HTTP API.
 //!
-//! Parsing always happens; validation is opt-in via which extractor a handler
-//! declares:
-//!
-//! 1. **Parsing**: deserialize a request body into a typed `T`. Unknown fields
-//!    are silently dropped (serde's default), so callers receive only the
-//!    declared keys — the "drop extra fields" guarantee. Both extractors run
-//!    this step, mapping any failure to a uniform JSON:API error envelope
-//!    (`400`/`415`/`422`).
-//! 2. **Validation**: run `T::validate()` to enforce business rules
-//!    (non-empty, max length, valid identifier, valid URL, …) and aggregate
-//!    every failure into a structured `ValidationErrors`. This step is
-//!    optional — it only runs for handlers that use `Valid<T>`.
-//!
-//! Use the [`Valid`] extractor when `T::validate()` can run synchronously
-//! against the request body alone. Use [`Parsed`] when validation has been
-//! moved elsewhere — e.g. because it needs to read the database first — and
-//! the handler just wants a well-formed, typed body.
+//! Parsing (deserialize + drop unknown fields) always happens; validation
+//! (`T::validate()`, aggregated into `ValidationErrors`) is opt-in. Use
+//! [`Valid`] when `T::validate()` can run synchronously against the body
+//! alone; use [`Parsed`] when validation happens elsewhere (e.g. needs a DB
+//! read) and the handler just wants a well-formed, typed body.
 
 #![cfg_attr(
     test,
@@ -43,9 +31,8 @@ pub use extractor::{Parsed, Valid};
 
 /// Implemented by request-body types to declare their validation rules.
 ///
-/// Use the [`Validator`] helper inside the body to accumulate every failure
-/// before returning, so the client gets a complete report rather than the
-/// first error.
+/// Use [`Validator`] inside `validate` to accumulate every failure so the
+/// client gets a complete report rather than just the first error.
 pub trait Validate {
     fn validate(&self) -> Result<(), ValidationErrors>;
 }

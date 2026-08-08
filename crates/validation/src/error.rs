@@ -7,11 +7,7 @@ use serde_json::Value;
 pub const JSONAPI_CONTENT_TYPE: &str = "application/vnd.api+json";
 
 /// Top-level JSON:API success document — `{ data, meta?, included? }`.
-///
-/// `T` is whatever lives under `data`. Typical shapes:
-/// - a single resource (`{ "type": "user", "id": "...", "attributes": ... }`)
-/// - a collection (`[ ...resources ]`)
-/// - `null` for endpoints that have no primary resource (`/sign-out`).
+/// `T` is whatever lives under `data`: a resource, a collection, or `null`.
 #[derive(Debug, Serialize)]
 pub struct Document<T>
 where
@@ -63,10 +59,7 @@ impl<T: Serialize> IntoResponse for Document<T> {
     }
 }
 
-/// Build a JSON:API resource object `{ type, id, attributes }`.
-///
-/// Pass any `Serialize` for `attributes` — typically the serde-serialized row
-/// (e.g. `UserRow`) which already carries camelCase column names. `id` is
+/// Build a JSON:API resource object `{ type, id, attributes }`. `id` is
 /// stringified per the spec.
 #[allow(clippy::needless_pass_by_value)] // ergonomic: callers pass UUIDs/ints by value
 pub fn resource(type_: &'static str, id: impl ToString, attributes: impl Serialize) -> Value {
@@ -80,11 +73,8 @@ pub fn resource(type_: &'static str, id: impl ToString, attributes: impl Seriali
 /// One failed check tied to a specific input field.
 ///
 /// `field` is normally dotted/bracketed notation relative to the resource's
-/// attributes (`relations.resource`, `enum_values[0]`); the `IntoResponse`
-/// impl prefixes `/data/attributes/` when converting to a JSON Pointer. As
-/// an escape hatch for envelope-level errors (e.g. unknown members of `data`
-/// itself), pass a value that already starts with `/` and it will be used
-/// verbatim as the JSON Pointer.
+/// attributes (`relations.resource`, `enum_values[0]`); a value already
+/// starting with `/` is used verbatim as the JSON Pointer.
 #[derive(Debug, Clone)]
 pub struct FieldError {
     pub field: String,
@@ -102,10 +92,6 @@ pub struct ValidationErrors {
 
 /// One failed check tied to a query parameter (rendered with
 /// `source.parameter` instead of `source.pointer`).
-///
-/// `parameter` is the query key as the caller wrote it (`_sort`, `fields`,
-/// `price__gte`, …). `code` is a stable machine identifier and `detail` is
-/// a human-readable explanation that names the offending field/value.
 #[derive(Debug, Clone)]
 pub struct ParamError {
     pub parameter: String,
@@ -156,9 +142,7 @@ impl ErrorDocument {
         }
     }
 
-    /// Build a 400 document from a list of query-parameter errors. Each
-    /// `ParamError` becomes one JSON:API error object with `source.parameter`
-    /// set to the offending key (e.g. `_sort`, `fields`, `price__gte`).
+    /// Build a 400 document from a list of query-parameter errors.
     pub fn from_param_errors(errors: Vec<ParamError>) -> Self {
         let status_str = StatusCode::BAD_REQUEST.as_u16().to_string();
         let errors = errors
@@ -230,13 +214,9 @@ pub(crate) fn field_to_pointer(field: &str) -> String {
     }
 }
 
-/// Convert a dotted/bracketed path (`data.attributes.title`, `tags[0]`) into a
-/// JSON Pointer rooted at the request body (`/data/attributes/title`,
-/// `/tags/0`). Returns `""` for an empty/root path. Per RFC 6901, embedded `~`
-/// and `/` inside a segment are escaped to `~0` and `~1`.
-///
-/// Used both for resource-field errors (via [`field_to_pointer`]) and for
-/// envelope-level parse errors surfaced by `serde_path_to_error`.
+/// Convert a dotted/bracketed path (`data.attributes.title`, `tags[0]`) into
+/// a JSON Pointer (`/data/attributes/title`, `/tags/0`). Returns `""` for an
+/// empty/root path; escapes `~`/`/` per RFC 6901.
 pub(crate) fn path_to_pointer(path: &str) -> String {
     if path.is_empty() || path == "." {
         return String::new();

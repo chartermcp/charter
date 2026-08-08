@@ -1,6 +1,13 @@
-//! Shared harness for outside-in integration tests. One `TestApp::spawn()` per
-//! test gives a private Postgres container + a real HTTP server on an ephemeral
-//! port, so tests can run in parallel without coordination.
+//! Shared harness for outside-in integration tests. Each `TestApp::spawn()` gives a
+//! private Postgres container + a real HTTP server on an ephemeral port, so tests run in
+//! parallel without coordination.
+//!
+//! Prefer one `spawn` per *scenario*, not per assertion. `cargo nextest` runs every
+//! `#[test]` in its own process, so a shared `static` app would start a container per test
+//! anyway — the way to amortize startup is a single `#[tokio::test]` whose body is an
+//! ordered list of `step_*` calls chained on the state the previous step left behind.
+//! Scenarios that share a container must scope their assertions accordingly: prefer
+//! id-scoped or before/after-delta counts over absolute `SELECT COUNT(*)` totals.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,10 +20,11 @@
 )]
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use cookie::{Cookie, CookieJar, Key};
 use db::Pool;
 use db::auth::{UpdateUser, Users};
 use serde_json::{Value, json};
@@ -28,6 +36,39 @@ use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+/// Name of the cookie carrying the opaque session token.
+///
+/// Matches the private `SESSION_COOKIE_NAME` in `server::services::auth::cookies`,
+/// duplicated here since tests build raw `Cookie:` headers and can't reach that constant.
+pub const SESSION_COOKIE_NAME: &str = "charter_auth_session_token";
+
+/// Absolute path to `examples/homes.yaml`, the registry fixture the `/v1/*` scenarios import.
+///
+/// `CARGO_MANIFEST_DIR` is `<repo>/tests` for every test binary in this crate, so
+/// `../examples` resolves the same way regardless of which file asks.
+#[must_use]
+pub fn homes_yaml_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")
+}
+
+/// A `{prefix}-{uuid}@example.test` address.
+///
+/// Chained scenarios sign up repeatedly against one long-lived app, so every signup needs
+/// an address that can't collide with an earlier step's on the `users` unique constraint.
+#[must_use]
+pub fn unique_email(prefix: &str) -> String {
+    format!("{prefix}-{}@example.test", Uuid::new_v4())
+}
+
+/// Print a marker naming the step about to run.
+///
+/// `cargo nextest` only surfaces captured stdout when a test fails, so this turns a panic
+/// partway through a long chained scenario into an unambiguous "steps 1..n passed, n+1 is
+/// where it broke" trail.
+pub fn step(name: &str) {
+    println!("--- step: {name} ---");
+}
+
 pub struct TestApp {
     pub address: SocketAddr,
     pub base_url: String,
@@ -38,33 +79,20 @@ pub struct TestApp {
     _server: tokio::task::JoinHandle<()>,
 }
 
-/// Per-test app options that aren't part of `AuthConfig`. Add new fields
-/// (with sensible defaults) rather than introducing new `spawn_*` functions.
+/// Per-test app options that aren't part of `AuthConfig`. Add new fields (with sensible
+/// defaults) rather than introducing new `spawn_*` functions.
 #[derive(Debug, Clone)]
 pub struct SpawnOptions {
-    /// Merges the `server` crate's `/openapi.json` and `/openapi.yaml` routes.
-    /// Default: `true` so most tests don't need to opt in; the disable-flag
-    /// test flips this off so it doesn't have to mutate process env vars
-    /// (which would race against other parallel tests).
+    /// Merges the `/openapi.json`/`/openapi.yaml` routes. Defaults `true`; the
+    /// disable-flag test flips it off rather than mutating process env vars (which
+    /// would race against other parallel tests).
     pub openapi_enabled: bool,
-    /// Stamps the `setup` table as installed so the `require_setup` gate (which
-    /// probes the table on every request) lets routes through. Default: `true`
-    /// so existing tests (which never call `/setup`) keep their open registry.
-    /// The setup-endpoint tests flip this to `false` to exercise the install
-    /// flow from scratch.
-    pub setup_initially_ready: bool,
-    /// Console-verification config for the `/v1/metadata/setup` endpoint.
-    /// Default: empty (endpoint returns 503 `setup_not_configured`). The setup
-    /// tests inject a `console_url` pointing at a wiremock JWKS server.
-    pub install_config: server::InstallConfig,
 }
 
 impl Default for SpawnOptions {
     fn default() -> Self {
         Self {
             openapi_enabled: true,
-            setup_initially_ready: true,
-            install_config: server::InstallConfig::default(),
         }
     }
 }
@@ -74,20 +102,32 @@ impl TestApp {
         Self::spawn_with(|_| {}).await
     }
 
-    /// Spawn with a closure that mutates the `AuthConfig` before the server
-    /// starts. Used by OAuth tests to inject `providers` whose URLs point at
-    /// a `wiremock::MockServer`, and by future tests that need a custom TTL,
-    /// secure-cookie flag, etc.
+    /// Spawn with a closure that mutates the `AuthConfig` before the server starts. Used
+    /// by OAuth tests to inject `providers` pointing at a `wiremock::MockServer`.
     pub async fn spawn_with<F: FnOnce(&mut AuthConfig)>(mutate: F) -> Self {
         Self::spawn_full(mutate, SpawnOptions::default()).await
     }
 
-    /// Spawn with both an `AuthConfig` mutator and explicit `SpawnOptions`.
-    /// Use this when a test needs to toggle a router-level flag (e.g. the
-    /// `OpenAPI` endpoints) without poisoning process env for other parallel
-    /// tests.
+    /// Spawn with both an `AuthConfig` mutator and explicit `SpawnOptions`, for tests
+    /// that need to toggle a router-level flag without poisoning process env.
     pub async fn spawn_opts(options: SpawnOptions) -> Self {
         Self::spawn_full(|_| {}, options).await
+    }
+
+    /// `spawn()` plus `import_registry(&homes_yaml_path())` — the opening move of every
+    /// scenario that drives the `/v1/*` resource surface.
+    pub async fn spawn_with_homes_registry() -> Self {
+        let app = Self::spawn().await;
+        app.import_registry(&homes_yaml_path()).await;
+        app
+    }
+
+    /// Like `spawn_with_homes_registry`, but applies `options` first, for scenarios that
+    /// also need a router-level flag toggled.
+    pub async fn spawn_opts_with_homes_registry(options: SpawnOptions) -> Self {
+        let app = Self::spawn_opts(options).await;
+        app.import_registry(&homes_yaml_path()).await;
+        app
     }
 
     async fn spawn_full<F: FnOnce(&mut AuthConfig)>(mutate: F, options: SpawnOptions) -> Self {
@@ -115,20 +155,7 @@ impl TestApp {
             .await
             .expect("apply schema");
 
-        // Stamp the `setup` table as installed so the `require_setup` gate opens
-        // for tests that don't drive the real install flow. `installed_by` is
-        // nullable, so no user row is required.
-        if options.setup_initially_ready {
-            sqlx::query(
-                "INSERT INTO setup (started_at, installed_at) VALUES (CURRENT_DATE, CURRENT_DATE)",
-            )
-            .execute(&pool)
-            .await
-            .expect("seed setup as installed");
-        }
-
-        // Bind first so the harness's `base_url` matches the OAuth provider's
-        // `callbackURL` allow-list (`base_url` is always trusted).
+        // Bind first so `base_url` matches the OAuth provider's `callbackURL` allow-list.
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -150,9 +177,8 @@ impl TestApp {
         };
         mutate(&mut config);
 
-        // Same storage-port wiring as `charter serve`: the API works against
-        // the `Database`/`Ledger`/`Queue` traits, backed here by the
-        // per-test Postgres container.
+        // Same storage-port wiring as `charter serve`, backed here by the per-test
+        // Postgres container.
         let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool.clone()));
         let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
         let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
@@ -161,23 +187,16 @@ impl TestApp {
             pool: pool.clone(),
             ledger: app_ledger,
             queue,
-            // The frozen suite asserts HTTP behavior, not telemetry — a no-op
-            // handle keeps every instrumented call site inert here. The
-            // telemetry-specific assertions live in
+            // This suite asserts HTTP behavior, not telemetry — a no-op handle keeps
+            // instrumented call sites inert. Telemetry assertions live in
             // `crates/server/tests/telemetry.rs`, which injects a recorder.
             telemetry: otel::noop(),
         };
-        let state =
-            server::AppState::from_parts(backends, config.clone(), options.install_config.clone());
-        // `server::router` is the gated core: the `/v1/{resource}` data plane +
-        // `/api/auth/*` (behind `require_setup`), the ungated `/v1/metadata/setup`
-        // install endpoint, the admin-gated read-only `ledger` plane, and the
-        // ungated `/healthz`/`/readyz` probes. The registry CRUD ships as a
-        // separate, pre-gated `registry_router` (mirroring how `charter serve`
-        // mounts it), so merge it on top to restore the `/v1/metadata/*` surface.
+        let state = server::AppState::from_parts(backends, config.clone());
+        // `registry_router` ships separately (mirroring `charter serve`), so merge it on
+        // top to restore the `/v1/metadata/*` surface.
         let mut app = server::router(state.clone()).merge(server::registry_router(state.clone()));
-        // The `OpenAPI` endpoints sit outside the auth/setup gates and are merged
-        // alongside the core router, the same way `charter serve` mounts them.
+        // OpenAPI endpoints sit outside the auth gate, merged the same way `charter serve` does.
         if options.openapi_enabled {
             app = app.merge(server::openapi_router(state));
         }
@@ -188,7 +207,7 @@ impl TestApp {
 
         let client = reqwest::Client::builder()
             .cookie_store(true)
-            // Capture redirects ourselves so OAuth tests can inspect Location.
+            // Capture redirects so OAuth tests can inspect Location.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("build reqwest client");
@@ -208,16 +227,15 @@ impl TestApp {
         format!("{}{path}", self.base_url)
     }
 
-    /// A `Database` port over this app's pool, for tests that drive the
-    /// registry stores (`Resources`, `Permissions`, `Fields`, …) directly.
+    /// A `Database` port over this app's pool, for tests that drive the registry stores
+    /// directly.
     pub fn db(&self) -> Arc<dyn db::Database> {
         Arc::new(db::Postgres::new(self.pool.clone()))
     }
 
-    /// A fresh `reqwest` client that keeps cookies (so a session set by
-    /// `signup`/`signup_with_role` sticks) and surfaces redirects instead of
-    /// following them. Each role in a test wants its own client so their
-    /// sessions don't bleed together.
+    /// A fresh `reqwest` client that keeps cookies (so a session set by `signup` sticks)
+    /// and surfaces redirects instead of following them. Each role wants its own client
+    /// so sessions don't bleed together.
     pub fn cookie_client() -> reqwest::Client {
         reqwest::Client::builder()
             .cookie_store(true)
@@ -226,13 +244,9 @@ impl TestApp {
             .expect("build cookie client")
     }
 
-    /// Spin up a brand-new cookie client, sign a user up on it, and — when
-    /// `role` is `Some` — promote them past the default `user` role. Returns
-    /// the authenticated client alongside the new user's id.
-    ///
-    /// This folds the `cookie_client` + `signup` + `set_role` dance that every
-    /// role-matrix test repeats into one call. Pass `None` to keep the default
-    /// `user` role; pass `Some("agent")`/`Some("admin")`/… to elevate.
+    /// Spin up a cookie client, sign a user up, and optionally promote them past the
+    /// default `user` role. Returns the authenticated client and the new user's id —
+    /// folds the `cookie_client` + `signup` + `set_role` dance role-matrix tests repeat.
     pub async fn signup_with_role(
         &self,
         name: &str,
@@ -248,19 +262,18 @@ impl TestApp {
         (client, id)
     }
 
-    /// Parse a registry YAML file and apply it to this app's database using
-    /// the exact `config::from_path` + `config::import` pair the production
-    /// `charter import` CLI uses (`src/import.rs`).
+    /// Parse a registry YAML file and apply it using the same `config::from_path` +
+    /// `config::Store::import` pair the production `charter import` CLI uses.
     pub async fn import_registry(&self, yaml_path: &Path) {
         let cfg = config::from_path(yaml_path).expect("parse registry yaml");
-        config::import(&self.pool, &cfg)
+        config::Store::new(self.pool.clone())
+            .import(&cfg)
             .await
             .expect("import registry");
     }
 
-    /// POST `/api/auth/sign-up/email` on the given client and return the new
-    /// user's id. Cookies are stored on the client (assuming `cookie_store`
-    /// is enabled), so subsequent requests on it are authenticated.
+    /// POST `/api/auth/sign-up/email` on the given client and return the new user's id.
+    /// Cookies are stored on the client, so subsequent requests on it are authenticated.
     pub async fn signup(
         &self,
         client: &reqwest::Client,
@@ -282,11 +295,10 @@ impl TestApp {
             .expect("signup response carries user id")
     }
 
-    /// Promote a user to a non-default role. Signup always assigns the
-    /// `default_role` ("user"); higher-privilege roles like `agent` only
-    /// exist by direct DB update.
+    /// Promote a user to a non-default role. Signup always assigns `default_role`
+    /// ("user"); higher-privilege roles like `agent` only exist by direct DB update.
     pub async fn set_role(&self, user_id: Uuid, role: &str) {
-        Users::new(self.pool.clone())
+        Users::new(self.db())
             .update(
                 user_id,
                 UpdateUser {
@@ -297,5 +309,22 @@ impl TestApp {
             .await
             .expect("update user role")
             .expect("user exists");
+    }
+
+    /// Hand-sign a `Cookie:` header for `token`, bypassing the sign-in handler entirely —
+    /// `token` need not correspond to a real `sessions` row. Reach for this only to prove
+    /// the DB lookup (not just the signature check) gates access; otherwise prefer
+    /// `signup`/`signup_with_role`, which exercise the real issuance path.
+    pub fn signed_session_cookie(&self, token: &str) -> String {
+        let key = Key::from(self.config.cookie_signing_key.as_slice());
+        let mut jar = CookieJar::new();
+        jar.signed_mut(&key)
+            .add(Cookie::new(SESSION_COOKIE_NAME, token.to_owned()));
+        let value = jar
+            .get(SESSION_COOKIE_NAME)
+            .expect("signed cookie present")
+            .value()
+            .to_owned();
+        format!("{SESSION_COOKIE_NAME}={value}")
     }
 }

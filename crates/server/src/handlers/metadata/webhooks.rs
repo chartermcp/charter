@@ -1,12 +1,9 @@
 //! `/v1/metadata/webhooks` CRUD, straight over the [`db::Webhooks`] repository.
+//! Event dispatch is driven separately by
+//! [`ResourceService`](crate::services::resource::ResourceService).
 //!
-//! Only the CRUD half of the former `WebhookService` lives here; its
-//! `dispatch_event` fan-out stays in the `api` crate, which owns the data plane
-//! that emits the events.
-//!
-//! `secret` is never surfaced — [`AsResource`] builds the attribute map by hand
-//! rather than serializing the row, so the HMAC signing key cannot leak through
-//! a response.
+//! `secret` is never surfaced — [`AsResource`] builds the attribute map by
+//! hand rather than serializing the row, so the HMAC key cannot leak out.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -29,7 +26,6 @@ impl AsResource for WebhookRow {
         Resource {
             type_name: TYPE_NAME,
             id: self.id.to_string(),
-            // `secret` is intentionally never included.
             attributes: json!({
                 "name": self.name,
                 "url": self.url,
@@ -46,8 +42,7 @@ impl AsResource for WebhookRow {
     }
 }
 
-/// Wire form of the retry policy — camelCase keys, matching what the delivery
-/// job reads back out of the `retry_config` jsonb column.
+/// Wire form of the retry policy — camelCase keys for the `retry_config` jsonb column.
 fn retry_config_to_value(rc: &RetryConfigInput) -> Value {
     json!({
         "maxAttempts": rc.max_attempts,
@@ -58,53 +53,65 @@ fn retry_config_to_value(rc: &RetryConfigInput) -> Value {
 }
 
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, MetadataError> {
-    let rows = Webhooks::new(state.db()).list().await?;
-    Ok(Collection {
-        data: rows.iter().map(AsResource::as_resource).collect(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "webhooks", async {
+        let rows = Webhooks::new(state.db()).list().await?;
+        Ok(Collection {
+            data: rows.iter().map(AsResource::as_resource).collect(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = Webhooks::new(state.db())
-        .get(id)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "webhooks", async {
+        let row = Webhooks::new(state.db())
+            .get(id)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     Valid(body): Valid<CreateWebhookInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let headers = match body.headers {
-        Some(h) => Some(serde_json::to_value(h)?),
-        None => None,
-    };
-    let retry_config = body.retry_config.as_ref().map(retry_config_to_value);
-    let field_ids = match body.field_ids {
-        Some(ids) => Some(serde_json::to_value(ids)?),
-        None => None,
-    };
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "create", "webhooks", async {
+        let headers = match body.headers {
+            Some(h) => Some(serde_json::to_value(h)?),
+            None => None,
+        };
+        let retry_config = body.retry_config.as_ref().map(retry_config_to_value);
+        let field_ids = match body.field_ids {
+            Some(ids) => Some(serde_json::to_value(ids)?),
+            None => None,
+        };
 
-    let row = Webhooks::new(state.db())
-        .create(CreateWebhook {
-            name: body.name,
-            url: body.url,
-            event_pattern: body.event_pattern,
-            enabled: body.enabled,
-            headers,
-            retry_config,
-            field_ids,
-        })
-        .await?;
-    Ok(Created(Document {
-        data: row.as_resource(),
-    }))
+        let row = Webhooks::new(state.db())
+            .create(CreateWebhook {
+                name: body.name,
+                url: body.url,
+                event_pattern: body.event_pattern,
+                enabled: body.enabled,
+                headers,
+                retry_config,
+                field_ids,
+            })
+            .await?;
+        Ok(Created(Document {
+            data: row.as_resource(),
+        }))
+    })
+    .await
 }
 
 pub(crate) async fn update(
@@ -112,48 +119,56 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateWebhookInput>,
 ) -> Result<Document, MetadataError> {
-    // The doubled `Option` distinguishes "key absent" (leave alone) from
-    // "key present but null" (clear the column).
-    let headers = match body.headers {
-        Some(Some(h)) => Some(Some(serde_json::to_value(h)?)),
-        Some(None) => Some(None),
-        None => None,
-    };
-    let retry_config = body
-        .retry_config
-        .map(|opt| opt.as_ref().map(retry_config_to_value));
-    let field_ids = match body.field_ids {
-        Some(Some(ids)) => Some(Some(serde_json::to_value(ids)?)),
-        Some(None) => Some(None),
-        None => None,
-    };
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "update", "webhooks", async {
+        // The doubled `Option` distinguishes "key absent" (leave alone) from
+        // "key present but null" (clear the column).
+        let headers = match body.headers {
+            Some(Some(h)) => Some(Some(serde_json::to_value(h)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        let retry_config = body
+            .retry_config
+            .map(|opt| opt.as_ref().map(retry_config_to_value));
+        let field_ids = match body.field_ids {
+            Some(Some(ids)) => Some(Some(serde_json::to_value(ids)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
 
-    let row = Webhooks::new(state.db())
-        .update(
-            id,
-            UpdateWebhook {
-                url: body.url,
-                event_pattern: body.event_pattern,
-                enabled: body.enabled,
-                headers,
-                retry_config,
-                field_ids,
-            },
-        )
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+        let row = Webhooks::new(state.db())
+            .update(
+                id,
+                UpdateWebhook {
+                    url: body.url,
+                    event_pattern: body.event_pattern,
+                    enabled: body.enabled,
+                    headers,
+                    retry_config,
+                    field_ids,
+                },
+            )
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if Webhooks::new(state.db()).delete(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(MetadataError::NotFound)
-    }
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "delete", "webhooks", async {
+        if Webhooks::new(state.db()).delete(id).await? {
+            Ok(StatusCode::NO_CONTENT)
+        } else {
+            Err(MetadataError::NotFound)
+        }
+    })
+    .await
 }

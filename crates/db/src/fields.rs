@@ -36,11 +36,8 @@ pub struct FieldRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Cardinality declared by a `relation`-typed field.
-///
-/// Exhaustive so the include resolver can match without a string fallback.
-/// `Unknown` carries the raw value through for diagnostics; the resolver
-/// in v1 only accepts `ManyToOne`.
+/// Cardinality declared by a `relation`-typed field. `Unknown` carries the raw
+/// value through for diagnostics; the v1 resolver only accepts `ManyToOne`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cardinality {
     ManyToOne,
@@ -58,9 +55,8 @@ pub struct RelationConfig {
 }
 
 impl FieldRow {
-    /// Parse `self.relations` if this is a `relation`-typed field. Returns
-    /// `None` when `field_type != "relation"` or when the JSON shape is
-    /// missing required keys.
+    /// Parse `self.relations` if this is a `relation`-typed field; `None` if
+    /// not, or if the JSON shape is missing required keys.
     pub fn relation(&self) -> Option<RelationConfig> {
         if self.field_type != "relation" {
             return None;
@@ -103,8 +99,7 @@ pub struct CreateField {
 }
 
 /// Outer `Some` = "the caller is updating this column"; inner `Option` carries
-/// the value (with `None` = SQL NULL). Plain `Option<T>` is used where there
-/// is no meaningful NULL state.
+/// the value, with `None` = SQL NULL.
 #[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateField {
@@ -128,12 +123,10 @@ pub struct FieldsFilter {
     pub resource_id: Option<Uuid>,
 }
 
-/// Encode a jsonb-column value for the [`crate::Database`] port: serialize the
-/// JSON to text so it can be bound as a plain string and re-parsed with an
-/// explicit `$n::jsonb` cast. The port binds a bare `Value::String`/number/bool
-/// as the matching *native* type, which a `jsonb` column would reject — this
-/// keeps scalars (e.g. a `default_value` of `42`) round-tripping correctly.
-/// `None` becomes a SQL NULL.
+/// Encode a jsonb-column value for the [`crate::Database`] port: serialize to
+/// text and re-parse with an explicit `$n::jsonb` cast, since the port binds a
+/// bare scalar `Value` as its matching native type, which a `jsonb` column
+/// would reject. `None` becomes SQL NULL.
 fn jsonb_param(value: Option<&Value>) -> Value {
     value.map_or(Value::Null, |v| Value::String(v.to_string()))
 }

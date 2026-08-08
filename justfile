@@ -43,6 +43,7 @@ lint:
     cargo clippy --workspace --all-targets --locked
 
 # Fast local gate: formatting, lints, and tests must all pass.
+[parallel]
 ok: lint test
 
 # Run the test suite.
@@ -50,6 +51,7 @@ test:
     cargo nextest run --workspace --locked
 
 # Full PR gate (run before opening a PR): fmt check + clippy + coverage (runs tests), then the release binary.
+[parallel]
 ci: lint cov-summary build
     @echo "✓ ci passed — fmt, clippy, coverage, and release binary"
 

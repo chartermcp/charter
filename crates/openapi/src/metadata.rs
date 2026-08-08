@@ -1,21 +1,9 @@
 //! Static path definitions for the admin-only `/v1/metadata/*` registry router.
 //!
-//! Mirrors the routes declared in `crates/api/src/lib.rs::metadata_router` and
-//! the request/response shapes in `crates/api/src/http/inputs.rs` (flat-JSON
-//! request bodies) and `crates/api/src/services/{registry_resource,field,
-//! permission,webhook}.rs` (`AsResource` JSON:API responses); keep the three in
-//! sync by hand (same precedent as `crate::auth::add_auth_paths` mirroring the
-//! `/api/auth` router).
-//!
-//! Unlike the registry-driven resource paths, registry request bodies are plain
-//! JSON (`Content-Type: application/json`) while responses are JSON:API
-//! documents. Each operation embeds a deterministic `example` under
-//! `content.<media>.example` so the docs site can render request/response
-//! samples straight from the spec.
-//!
-//! These paths are opt-in: `build_spec` only emits them when `include_registry`
-//! is set (the public `/openapi.json` gates them behind `?registry=true`; the
-//! docs site always asks for them).
+//! Mirrors `crates/server/src/handlers/metadata/{mod,inputs,resources,fields,
+//! permissions,webhooks}.rs` — keep in sync by hand. Request bodies are plain
+//! JSON; responses are JSON:API with a deterministic embedded `example`.
+//! Opt-in: emitted only when `build_spec` is called with `include_registry`.
 
 use serde_json::{Map, Value, json};
 
@@ -24,9 +12,8 @@ use crate::schemas;
 const JSON_MEDIA_TYPE: &str = "application/json";
 const TAG: &str = "metadata";
 
-/// Stable sample values so generated documents are deterministic. `EXAMPLE_ID`
-/// is the row's own id; `EXAMPLE_RESOURCE_ID` is the parent resource a field or
-/// permission points at.
+/// Stable sample values for deterministic generated examples: `EXAMPLE_ID` is
+/// the row's own id, `EXAMPLE_RESOURCE_ID` the parent resource it points at.
 const EXAMPLE_ID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const EXAMPLE_RESOURCE_ID: &str = "7b3e2c4a-1f6d-4b8e-9a0c-2d5e6f7a8b9c";
 const EXAMPLE_TIMESTAMP: &str = "2024-01-01T00:00:00Z";
@@ -44,10 +31,6 @@ pub(crate) fn add_registry_paths(paths: &mut Map<String, Value>) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Per-entity path assembly
-// ---------------------------------------------------------------------------
-
 /// Everything the generic operation builders need to emit one registry
 /// entity's collection and item paths.
 struct Entity {
@@ -55,8 +38,8 @@ struct Entity {
     key: &'static str,
     /// Singular noun for prose, e.g. `resource`.
     singular: &'static str,
-    /// Extra sentence appended to every operation's description (webhooks call
-    /// out that delivery is not wired up in this build).
+    /// Extra sentence appended to every operation's description (webhooks
+    /// explain that deliveries are dispatched asynchronously by the queue).
     note: &'static str,
     create_schema: Value,
     create_example: Value,
@@ -193,10 +176,8 @@ fn describe(e: &Entity, body: &str) -> String {
     text
 }
 
-// ---------------------------------------------------------------------------
-// Entities — request/response schemas mirror the api crate's input structs and
+// Request/response schemas below mirror the api crate's input structs and
 // `AsResource` impls. Keep field lists and names in sync by hand.
-// ---------------------------------------------------------------------------
 
 fn resources_entity() -> Entity {
     Entity {
@@ -438,8 +419,9 @@ fn webhooks_entity() -> Entity {
     Entity {
         key: "webhooks",
         singular: "webhook",
-        note: "Webhook delivery is not implemented in this build; these \
-               endpoints manage the registry rows only.",
+        note: "These endpoints manage the webhook configuration rows; \
+               deliveries themselves are dispatched asynchronously by the \
+               job queue when matching events fire.",
         create_schema: json!({
             "type": "object",
             "required": ["name", "url", "event_pattern"],
@@ -511,10 +493,6 @@ fn webhooks_entity() -> Entity {
         ),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Shared schema / example fragments
-// ---------------------------------------------------------------------------
 
 fn admin_security() -> Value {
     json!([{ "BearerAuth": [] }])
@@ -718,7 +696,6 @@ mod tests {
     fn responses_embed_jsonapi_examples() {
         let spec = build_spec(&[], &[], &[], true);
 
-        // Create → 201 with a single typed resource object.
         let created = &spec["paths"]["/v1/metadata/resources"]["post"]["responses"]["201"];
         let example = &created["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
         assert_eq!(example["data"]["type"].as_str(), Some("resources"));
@@ -727,7 +704,6 @@ mod tests {
             Some("products")
         );
 
-        // List → 200 with an array under data.
         let listed = &spec["paths"]["/v1/metadata/permissions"]["get"]["responses"]["200"];
         let example = &listed["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
         assert!(example["data"].as_array().is_some());
@@ -768,12 +744,12 @@ mod tests {
     }
 
     #[test]
-    fn webhook_note_calls_out_unimplemented_delivery() {
+    fn webhook_note_explains_async_delivery() {
         let spec = build_spec(&[], &[], &[], true);
         let desc = spec["paths"]["/v1/metadata/webhooks"]["post"]["description"]
             .as_str()
             .unwrap();
-        assert!(desc.contains("delivery is not implemented"));
+        assert!(desc.contains("dispatched asynchronously"));
     }
 
     #[test]

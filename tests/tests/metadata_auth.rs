@@ -1,13 +1,7 @@
-//! Integration tests for admin-role enforcement on `/v1/metadata`.
-//!
-//! Contract under test:
-//!   - Every metadata route requires authentication (cookie session or
-//!     `Authorization: Bearer <api-key>`).
-//!   - The authenticated user's `role` must equal `AuthConfig.admin_role`
-//!     (default `"admin"`, controllable via `CHARTER_ADMIN_ROLE`).
-//!
-//! Error envelopes follow `server::ApiError`'s JSON:API convention
-//! (lowercase `code`, e.g. `"unauthorized"`, `"forbidden"`).
+//! Integration tests for admin-role enforcement on `/v1/metadata`. Every
+//! route requires authentication (cookie session or `Authorization: Bearer
+//! <api-key>`), and the authenticated user's `role` must equal
+//! `AuthConfig.admin_role` (default `"admin"`, via `CHARTER_ADMIN_ROLE`).
 
 #![allow(
     clippy::unwrap_used,
@@ -181,8 +175,7 @@ async fn metadata_admin_bearer_can_list_resources() {
 
 #[tokio::test]
 async fn metadata_custom_admin_role_via_config() {
-    // CHARTER_ADMIN_ROLE=ops at the env layer maps to AuthConfig.admin_role
-    // at the type layer. spawn_with lets the test pick the value directly.
+    // CHARTER_ADMIN_ROLE=ops maps to AuthConfig.admin_role; spawn_with picks it directly.
     let app = TestApp::spawn_with(|cfg| {
         cfg.admin_role = "ops".into();
     })

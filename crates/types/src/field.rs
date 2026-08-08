@@ -6,9 +6,8 @@ use uuid::Uuid;
 /// Body of `POST /v1/metadata/fields`.
 ///
 /// `field_type` is deliberately `String`, not [`crate::enums::FieldType`] —
-/// see the doc on [`crate::enums::FieldType`] for why. The wire key for
-/// `field_type` is `type` (kept via `#[serde(rename)]`), and the wire key for
-/// `is_unique` is `unique` (registries map this onto `db::CreateField.is_unique`).
+/// see that type's doc for why. Wire key `type` maps to `field_type`, and
+/// wire key `unique` maps to `db::CreateField.is_unique`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct CreateFieldInput {
     pub resource_id: Uuid,

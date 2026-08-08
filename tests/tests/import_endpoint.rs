@@ -1,10 +1,19 @@
-//! End-to-end coverage for `POST /v1/{resource}/import`.
+//! End-to-end coverage for `POST /v1/{resource}/import`: the happy `import`
+//! path (with a real worker draining the dispatched batch), validation
+//! failure, role-permission denial, and the "no JWT auto-injection" contract.
 //!
-//! Layout matches `homes_registry.rs`: spin up `TestApp`, import the homes
-//! registry, create users for each role, then exercise the import endpoint
-//! across `preview`, the happy `import` path (with a real worker draining
-//! the dispatched batch), validation failure, role-permission denial, and
-//! the "no JWT auto-injection" contract.
+//! `?action=preview`'s diagnostics/mapping logic is unit-tested directly in
+//! `crates/csv_import/src/preview.rs`; the test here only pins the handler's
+//! wire-JSON formatting step (`preview_response` in
+//! `crates/server/src/handlers/records.rs`) and the no-staging invariant.
+//!
+//! Two scenarios share this file's fixtures. The worker-draining scenario
+//! (`import_dispatches_batch_and_worker_inserts_rows`) stays alone in its own
+//! `#[tokio::test]`: it runs a real queue `Worker` behind a 30s
+//! `wait_for_batch_finish` poll, and its unscoped `_properties`/
+//! `csv_import_rows` counts only hold on a pristine DB. The remaining four
+//! tests are cheap and don't touch those tables in a way that collides, so
+//! they're chained onto one Postgres container as ordered steps.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,28 +26,15 @@
 )]
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use db::{
     Batches, CreatePermission, Permissions, PermissionsFilter, ResourceWithRelations, Resources,
 };
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use queue::Worker;
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-fn homes_yaml_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")
-}
-
-fn cookie_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .cookie_store(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("build reqwest client")
-}
 
 struct Roles {
     user: reqwest::Client,
@@ -48,36 +44,32 @@ struct Roles {
 }
 
 async fn setup() -> (TestApp, Roles) {
-    let app = TestApp::spawn().await;
-    app.import_registry(&homes_yaml_path()).await;
+    let app = TestApp::spawn_with_homes_registry().await;
 
-    let user_client = cookie_client();
-    let user_id = app
-        .signup(
-            &user_client,
+    let (user, user_id) = app
+        .signup_with_role(
             "Regular User",
-            &format!("user-{}@example.test", Uuid::new_v4()),
+            &unique_email("user"),
             "correct-horse-battery-staple",
+            None,
         )
         .await;
 
-    let agent_client = cookie_client();
-    let agent_id = app
-        .signup(
-            &agent_client,
+    let (agent, agent_id) = app
+        .signup_with_role(
             "Agent Smith",
-            &format!("agent-{}@example.test", Uuid::new_v4()),
+            &unique_email("agent"),
             "correct-horse-battery-staple",
+            Some("agent"),
         )
         .await;
-    app.set_role(agent_id, "agent").await;
 
     (
         app,
         Roles {
-            user: user_client,
+            user,
             user_id,
-            agent: agent_client,
+            agent,
             agent_id,
         },
     )
@@ -92,13 +84,10 @@ async fn load_resource(app: &TestApp, name: &str) -> ResourceWithRelations {
 }
 
 /// Mirror the `create` permission row onto a fresh `import` row for the same
-/// role. The middleware maps `POST /v1/{r}/import` to `Action::Import`, so
-/// permissions are looked up separately from `create` even when the field
-/// list is identical.
-///
-/// Idempotent: the registry already seeds some `import` permissions (e.g.
-/// `agent → properties` in `homes.yaml`), so this no-ops when one exists rather
-/// than colliding on the `(resource_id, role, action)` unique key.
+/// role — the middleware maps `POST /v1/{r}/import` to `Action::Import`, so
+/// it's looked up separately from `create` even with an identical field list.
+/// Idempotent: no-ops if the registry already seeded an `import` row (e.g.
+/// `agent → properties`) rather than colliding on the unique key.
 async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
     let permissions = Permissions::new(app.db());
     let resource = load_resource(app, resource_name).await;
@@ -150,83 +139,14 @@ async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duratio
 }
 
 #[tokio::test]
-async fn preview_reports_mapping_and_diagnostics() {
+async fn import_batch_dispatch_and_worker_processing() {
     let (app, roles) = setup().await;
-    add_import_permission(&app, "properties", "agent").await;
-
-    // CSV with one unknown header, one missing required column (zip_code),
-    // and one type mismatch (bedrooms = "three").
-    let csv = "title,price,bedrooms,bathrooms,property_type,status,address,city,state,extra_col\n\
-               Sunny 3BR,750000,three,2,house,active,123 Main,Austin,TX,ignored\n\
-               Cozy 2BR,400000,2,1,condo,active,456 Oak,Austin,TX,whatever\n";
-
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties/import"))
-        .query(&[("action", "preview")])
-        .body(csv.to_owned())
-        .send()
-        .await
-        .expect("preview request");
-    assert_eq!(response.status(), 200, "preview should be 200");
-    let body: Value = response.json().await.expect("preview json");
-
-    let attrs = &body["data"]["attributes"];
-    assert_eq!(attrs["total_rows"], 2);
-
-    assert!(
-        attrs["unknown_headers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v.as_str() == Some("extra_col")),
-        "extra_col flagged as unknown"
-    );
-    assert!(
-        attrs["missing_required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v.as_str() == Some("zip_code")),
-        "zip_code flagged as missing"
-    );
-    assert!(
-        attrs["type_mismatches"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["header"].as_str() == Some("bedrooms")),
-        "bedrooms flagged as a type mismatch"
-    );
-
-    // A mapped column carries the full field metadata shape.
-    let title_mapping = attrs["mapping"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| m["header"].as_str() == Some("title"))
-        .expect("title column in mapping");
-    assert_eq!(title_mapping["field"].as_str(), Some("title"));
-    assert_eq!(title_mapping["field_type"].as_str(), Some("string"));
-    assert_eq!(title_mapping["required"].as_bool(), Some(true));
-    assert_eq!(title_mapping["sortable"].as_bool(), Some(true));
-    assert_eq!(title_mapping["searchable"].as_bool(), Some(true));
-    assert_eq!(title_mapping["unique"].as_bool(), Some(false));
-    // Optional fields are null when unset (no display_name on `title` in homes.yaml).
-    assert!(title_mapping["display_name"].is_null());
-
-    // The handler stages NO rows for a preview.
-    let (stage_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    assert_eq!(stage_count, 0, "preview must not stage rows");
+    step_import_dispatches_batch_and_worker_inserts_rows(&app, &roles).await;
 }
 
-#[tokio::test]
-async fn import_dispatches_batch_and_worker_inserts_rows() {
-    let (app, roles) = setup().await;
-    add_import_permission(&app, "properties", "agent").await;
+async fn step_import_dispatches_batch_and_worker_inserts_rows(app: &TestApp, roles: &Roles) {
+    step("import_dispatches_batch_and_worker_inserts_rows");
+    add_import_permission(app, "properties", "agent").await;
 
     // 25 rows so the handler produces ceil(25/10) = 3 batched jobs.
     let mut csv = String::from(
@@ -259,7 +179,6 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
     let batch_id: Uuid =
         Uuid::parse_str(attrs["batch_id"].as_str().unwrap()).expect("parse batch_id");
 
-    // Staging tables populated.
     let (stage_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
         .fetch_one(&app.pool)
         .await
@@ -271,7 +190,6 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
         .unwrap();
     assert_eq!(row_count, 25);
 
-    // Queue has 3 batched jobs.
     let (job_count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM queue_jobs WHERE batch_id = $1")
             .bind(batch_id)
@@ -280,7 +198,6 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
             .unwrap();
     assert_eq!(job_count, 3);
 
-    // Start a worker, drain the batch, then assert the property rows landed.
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = app.pool.clone();
     let handle = tokio::spawn(async move {
@@ -320,14 +237,48 @@ async fn import_dispatches_batch_and_worker_inserts_rows() {
 }
 
 #[tokio::test]
-async fn validation_failure_returns_422_with_row_pointers() {
+async fn import_validation_and_permission_denial() {
     let (app, roles) = setup().await;
-    add_import_permission(&app, "properties", "agent").await;
+    step_validation_failure_returns_422_with_row_pointers(&app, &roles).await;
+    step_preview_returns_flattened_mapping_and_stages_nothing(&app, &roles).await;
+    step_forbidden_without_import_permission(&app, &roles).await;
+}
+
+/// Split from `import_validation_and_permission_denial` rather than chained onto
+/// it, because the two make contradictory demands on the same cached resource.
+/// `forbidden_without_import_permission` requires `favorites` to have *no*
+/// `import` permission and warms `resource_context`'s cache with that fact,
+/// while this scenario grants one. The grant has to be a direct store write —
+/// `import` is deliberately absent from `registry::rules::HTTP_ACTIONS`, so the
+/// metadata API rejects it (see the unit test in `crates/registry/src/permissions.rs`)
+/// — and direct writes never call `ResourceCache::invalidate_all`. Chained, the
+/// grant stays invisible behind the warm cache until the 60s TTL expires.
+#[tokio::test]
+async fn import_requires_explicit_user_id_with_no_jwt_injection() {
+    let (app, roles) = setup().await;
+    step_no_jwt_auto_injection_for_user_id(&app, &roles).await;
+}
+
+async fn step_validation_failure_returns_422_with_row_pointers(app: &TestApp, roles: &Roles) {
+    step("validation_failure_returns_422_with_row_pointers");
+    add_import_permission(app, "properties", "agent").await;
 
     // CSV missing zip_code entirely and with a bad property_type on row 1.
     let csv = "title,price,bedrooms,bathrooms,property_type,status,address,city,state\n\
                Sunny 3BR,750000,3,2,castle,active,123 Main,Austin,TX\n\
                Cozy 2BR,400000,2,1,condo,active,456 Oak,Austin,TX\n";
+
+    // Delta-form rather than absolute-zero: this scenario chains other steps
+    // onto the same DB, so only "unchanged since before this request" is a
+    // valid invariant, not "the tables are empty."
+    let (stage_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (job_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_jobs")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
 
     let response = roles
         .agent
@@ -354,26 +305,101 @@ async fn validation_failure_returns_422_with_row_pointers() {
         "row 0 property_type pointer surfaced: {pointers:?}"
     );
 
-    // Nothing was staged.
-    let (stage_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
+    let (stage_after,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
         .fetch_one(&app.pool)
         .await
         .unwrap();
-    assert_eq!(stage_count, 0);
-    let (job_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_jobs")
+    assert_eq!(
+        stage_after, stage_before,
+        "nothing should be staged on validation failure"
+    );
+    let (job_after,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_jobs")
         .fetch_one(&app.pool)
         .await
         .unwrap();
-    assert_eq!(job_count, 0);
+    assert_eq!(job_after, job_before);
 }
 
-#[tokio::test]
-async fn forbidden_without_import_permission() {
-    let (app, roles) = setup().await;
-    // `user` has `create` on favorites (from homes.yaml) but NOT `import` —
-    // unlike `agent → properties`, the registry does not seed favorites/import,
-    // so we deliberately skip `add_import_permission` here. The request must be
-    // denied at the permission layer.
+async fn step_preview_returns_flattened_mapping_and_stages_nothing(app: &TestApp, roles: &Roles) {
+    step("preview_returns_flattened_mapping_and_stages_nothing");
+    add_import_permission(app, "properties", "agent").await;
+
+    // `title`/`price` map to real fields; `unknown_col` doesn't. None of the
+    // other required fields (bedrooms, property_type, address, ...) are
+    // present, so they should surface in `missing_required`.
+    let csv = "title,price,unknown_col\nNice Home,500000,foo\n";
+
+    // Delta-form: see the comment in the validation-failure step above.
+    let (stage_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let response = roles
+        .agent
+        .post(app.url("/v1/properties/import"))
+        .query(&[("action", "preview")])
+        .body(csv.to_owned())
+        .send()
+        .await
+        .expect("preview request");
+    assert_eq!(response.status(), 200, "preview should be 200 OK");
+    let body: Value = response.json().await.expect("preview json");
+
+    let attrs = &body["data"]["attributes"];
+    let mapping = attrs["mapping"].as_array().expect("mapping array");
+    let title_mapping = mapping
+        .iter()
+        .find(|m| m["header"].as_str() == Some("title"))
+        .expect("title header present in mapping");
+    assert_eq!(title_mapping["field"], "title");
+    assert_eq!(title_mapping["field_type"], "string");
+    assert_eq!(title_mapping["required"], true);
+    assert_eq!(title_mapping["sortable"], true);
+    assert_eq!(title_mapping["searchable"], true);
+    assert_eq!(title_mapping["unique"], false);
+    assert!(title_mapping["display_name"].is_null());
+    assert!(title_mapping["description"].is_null());
+    assert!(title_mapping["content_type"].is_null());
+
+    let price_mapping = mapping
+        .iter()
+        .find(|m| m["header"].as_str() == Some("price"))
+        .expect("price header present in mapping");
+    assert_eq!(price_mapping["content_type"], "currency");
+
+    let unknown_headers = attrs["unknown_headers"]
+        .as_array()
+        .expect("unknown_headers array");
+    assert!(
+        unknown_headers
+            .iter()
+            .any(|h| h.as_str() == Some("unknown_col")),
+        "unknown_col surfaced as an unknown header: {unknown_headers:?}"
+    );
+    let missing_required = attrs["missing_required"]
+        .as_array()
+        .expect("missing_required array");
+    assert!(
+        missing_required
+            .iter()
+            .any(|f| f.as_str() == Some("bedrooms")),
+        "bedrooms surfaced as missing_required: {missing_required:?}"
+    );
+    assert!(attrs["type_mismatches"].as_array().is_some());
+
+    let (stage_after,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stage_after, stage_before, "preview must not stage rows");
+}
+
+async fn step_forbidden_without_import_permission(app: &TestApp, roles: &Roles) {
+    step("forbidden_without_import_permission");
+    // Unlike `agent → properties`, homes.yaml doesn't seed favorites/import,
+    // so `add_import_permission` is deliberately skipped: `user` only has
+    // `create` on favorites, not `import`.
     let csv = "property_id,user_id\n\
                00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000002\n";
 
@@ -399,17 +425,13 @@ async fn forbidden_without_import_permission() {
     );
 }
 
-#[tokio::test]
-async fn no_jwt_auto_injection_for_user_id() {
-    let (app, roles) = setup().await;
+async fn step_no_jwt_auto_injection_for_user_id(app: &TestApp, roles: &Roles) {
+    step("no_jwt_auto_injection_for_user_id");
     // The live POST handler for `favorites` would inject `user_id` from the
     // JWT claim. Import must NOT — the CSV has to carry it explicitly.
-    add_import_permission(&app, "favorites", "user").await;
+    add_import_permission(app, "favorites", "user").await;
 
-    // Pre-create one property the user can favorite.
-    let prop_id = create_property(&app, &roles).await;
-
-    // CSV omits user_id entirely.
+    let prop_id = create_property(app, roles).await;
     let csv = format!("property_id\n{prop_id}\n");
 
     let response = roles
@@ -435,7 +457,6 @@ async fn no_jwt_auto_injection_for_user_id() {
         "user_id is reported as required at /data/rows/0/user_id; errors: {errors:?}"
     );
 
-    // And the same CSV WITH user_id should succeed.
     let csv_ok = format!("property_id,user_id\n{prop_id},{}\n", roles.user_id);
     let response = roles
         .user

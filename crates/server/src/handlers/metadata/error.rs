@@ -1,13 +1,7 @@
 //! JSON:API error type for the `/v1/metadata` registry handlers.
 //!
-//! The registry subset of the former `api::ApiError` (which also covered the
-//! auth and install planes, each with its own casing conventions). Only the
-//! variants the registry surface can produce live here, so the wire contract
-//! stays exactly what `tests/tests/metadata_registry.rs` asserts: lowercase
-//! `code` values, `source.pointer` on field-scoped failures.
-//!
-//! Distinct from [`crate::error::ApiError`], which serves the records plane
-//! with plain-text bodies.
+//! Distinct from the records plane's `ServiceError`
+//! (`crate::services::resource`), which `handlers::records` maps separately.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -21,25 +15,17 @@ pub(crate) enum MetadataError {
     #[error("database error: {0}")]
     Database(#[from] db::Error),
 
-    /// jsonb translation failure while building a repository input (e.g. the
-    /// `enum_values` array). Details are logged, not returned.
+    /// jsonb translation failure building a repository input. Logged, not returned.
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
-    /// One or more rule violations reported together, rendered as a `422` by
-    /// the shared multi-error envelope so every failed rule carries its own
-    /// `source.pointer`.
+    /// Rendered as a `422` multi-error envelope, one `source.pointer` per rule.
     #[error(transparent)]
     Validation(#[from] validation::ValidationErrors),
 }
 
-/// Lossless variant-to-variant mapping from the `registry` crate's error
-/// type, which is deliberately shaped 1:1 with this one (see
-/// `crates/registry/src/lib.rs`'s doc on `RegistryError`) so the JSON:API
-/// rendering below — pinned byte-for-byte by `tests/tests/metadata_registry.rs`
-/// — stays identical whether a handler builds `db`/`validation`/`serde_json`
-/// errors directly or gets them back wrapped in a `RegistryError` from a
-/// `registry::{Resources,Fields,Permissions}` call.
+/// Lossless mapping from `registry::RegistryError`, which is shaped 1:1 with
+/// this type so JSON:API rendering stays identical either way.
 impl From<registry::RegistryError> for MetadataError {
     fn from(err: registry::RegistryError) -> Self {
         match err {
@@ -113,7 +99,31 @@ fn simple(
     )
 }
 
+/// Classifies a [`db::Error`] so [`map_database_error`] and
+/// `HandlerErrorCode::error_code` can never disagree on the code.
+const fn database_error_code(err: &db::Error) -> &'static str {
+    match err {
+        db::Error::UniqueViolation { .. } => "conflict",
+        db::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
+        db::Error::NotNullViolation { .. } => "missing_field",
+        db::Error::CheckViolation { .. } => "check_violation",
+        db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) => "internal_error",
+    }
+}
+
+impl crate::telemetry::HandlerErrorCode for MetadataError {
+    fn error_code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::Database(err) => database_error_code(err),
+            Self::Json(_) => "internal_error",
+            Self::Validation(_) => "validation_error",
+        }
+    }
+}
+
 fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
+    let code = database_error_code(&err);
     match err {
         db::Error::UniqueViolation { detail, .. } => {
             let status = StatusCode::CONFLICT;
@@ -145,7 +155,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 status,
                 JsonApiError {
                     status: status.as_u16().to_string(),
-                    code: "conflict",
+                    code,
                     title: "Conflict",
                     detail,
                     source,
@@ -171,7 +181,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 status,
                 JsonApiError {
                     status: status.as_u16().to_string(),
-                    code: "foreign_key_violation",
+                    code,
                     title: "Bad Request",
                     detail,
                     source,
@@ -185,7 +195,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 status,
                 JsonApiError {
                     status: status.as_u16().to_string(),
-                    code: "missing_field",
+                    code,
                     title: "Validation Error",
                     detail: format!("`{column}` is required"),
                     source: Some(ErrorSource {
@@ -200,7 +210,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             let constraint = constraint.as_deref().unwrap_or("(unknown)");
             simple(
                 status,
-                "check_violation",
+                code,
                 "Validation Error",
                 format!("value violates check constraint `{constraint}`"),
             )
@@ -216,7 +226,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             }
             simple(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
+                code,
                 "Internal Server Error",
                 "an internal error occurred".to_owned(),
             )
@@ -224,9 +234,8 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
     }
 }
 
-/// True iff `err` wraps a Postgres `42P01 undefined_table` error. The
-/// classifier in `db` doesn't lift this into a structured variant, so the
-/// only signal we have is the raw SQLSTATE code on the underlying sqlx error.
+/// True iff `err` wraps a Postgres `42P01 undefined_table` error — the raw
+/// SQLSTATE code, since `db`'s classifier doesn't lift this into a variant.
 fn undefined_table_code(err: &db::Error) -> bool {
     let db::Error::Sqlx(sqlx_err) = err else {
         return false;
@@ -236,27 +245,19 @@ fn undefined_table_code(err: &db::Error) -> bool {
         .is_some_and(|e| e.code().as_deref() == Some("42P01"))
 }
 
-/// Parsed shape of a Postgres `DETAIL: Key (col1, col2)=(v1, v2) ...` line.
 struct KeyDetail {
     columns: Vec<String>,
     values: Vec<String>,
 }
 
-/// Parse the structured `DETAIL` line that Postgres attaches to unique- and
-/// foreign-key-violation errors:
-///
-///   `Key (name)=(posts) already exists.`
-///   `Key (resource_id, name)=(8c3e..., title) already exists.`
-///   `Key (resource_id)=(8c3e...) is not present in table "resources".`
-///
-/// Returns `None` if the line doesn't match — callers fall back to a generic
-/// message.
+/// Parses a Postgres `DETAIL: Key (col1, col2)=(v1, v2) ...` line, e.g.
+/// `Key (resource_id, name)=(8c3e..., title) already exists.`. Returns `None`
+/// if the line doesn't match; callers fall back to a generic message.
 fn parse_key_detail(detail: &str) -> Option<KeyDetail> {
     let after_key = detail.trim_start().strip_prefix("Key (")?;
     let (cols, rest) = after_key.split_once(")=(")?;
-    // The values segment ends at `) ` followed by the rest of the message.
-    // Naive `rfind(')')` would over-eat if values contain `)`; the `) ` pair
-    // is the actual postgres terminator.
+    // `) ` is the actual postgres terminator; a naive `rfind(')')` would
+    // over-eat if a value itself contains `)`.
     let end = rest.find(") ")?;
     #[allow(clippy::string_slice)] // invariant: `end` is a byte offset returned by str::find
     let vals = &rest[..end];

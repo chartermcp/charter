@@ -1,11 +1,9 @@
 //! Charter registry config: parse the registry format (YAML or TOML), store it
-//! in `resources` / `fields` / `permissions` / `webhooks`, and
-//! reconstruct it back out.
+//! in `resources` / `fields` / `permissions` / `webhooks`, and reconstruct it
+//! back out.
 //!
 //! Schema/DDL lives in the `db` crate (`db::ensure_schema`); this crate is
 //! purely the config ↔ database transport layer.
-//!
-//! See the crate-level README for the schema and usage examples.
 
 #![cfg_attr(
     test,
@@ -26,11 +24,12 @@ use uuid::Uuid;
 
 mod convert;
 mod export;
+mod store;
 mod sync;
+mod telemetry;
 pub mod types;
 
-pub use export::{export, export_yaml};
-pub use sync::{delete_resource, delete_webhook, import};
+pub use store::Store;
 pub use types::*;
 
 #[derive(Debug, thiserror::Error)]
@@ -61,21 +60,13 @@ pub enum Error {
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
     /// A resource/field/permission failed the shared shape checks in
-    /// `registry::{Resources,Fields,Permissions}::validate_shape` (see the
-    /// conversions in `crate::convert` and the call sites in `sync.rs`).
+    /// `registry::{Resources,Fields,Permissions}::validate_shape`.
     ///
-    /// This is deliberately *not* `#[error(transparent)]` over a bare
-    /// `validation::ValidationErrors`. That type's own `Display` is just an
-    /// error count (`"validation failed: {n} error(s)"` — see
-    /// `crates/validation/src/error.rs`), which is fine for the HTTP path
-    /// (the JSON:API body carries the per-field detail instead) but useless
-    /// on its own at the CLI: `crates/cli/src/commands/import.rs` prints
-    /// `config::Error` via `Display` with no other formatting, so a bare
-    /// passthrough would surface only "validation failed: 1 error(s)" with
-    /// no hint of *which* resource/field/permission, or *which* rule. `kind`
-    /// and `name` say what failed; `details` (built by [`Error::validation`])
-    /// lists every `field (code): message` so the rule violation is legible
-    /// without a debugger.
+    /// Deliberately not `#[error(transparent)]` over a bare
+    /// `validation::ValidationErrors`, whose own `Display` is just an error
+    /// count — useless at the CLI, which prints `config::Error` via `Display`
+    /// with no other formatting. `kind`/`name` say what failed; `details`
+    /// (built by [`Error::validation`]) lists every `field (code): message`.
     #[error("{kind} `{name}` failed validation: {details}")]
     Validation {
         kind: &'static str,
@@ -87,10 +78,9 @@ pub enum Error {
 }
 
 impl Error {
-    /// Build [`Error::Validation`] from a `validate_shape` failure, tagging
-    /// it with which config entity (`"resource"`/`"field"`/`"permission"`)
-    /// and name it belongs to. Called from each `upsert_*` in `sync.rs`
-    /// right after the matching `registry::*::validate_shape` call.
+    /// Build [`Error::Validation`] from a `validate_shape` failure, tagging it
+    /// with which config entity (`"resource"`/`"field"`/`"permission"`) and
+    /// name it belongs to.
     fn validation(
         kind: &'static str,
         name: impl Into<String>,
@@ -113,19 +103,16 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Parse a YAML string into a `Config`. Both the flat and inline forms
-/// documented in the registry README are accepted by the YAML deserializer
-/// (any unknown fields are ignored).
+/// Parse a YAML string into a `Config`. Unknown fields are ignored.
 pub fn from_yaml(s: &str) -> Result<Config> {
     Ok(serde_yaml_ng::from_str(s)?)
 }
 
 /// Parse a TOML string into a `Config`.
 ///
-/// Accepts the same flat and inline forms as [`from_yaml`] (any unknown fields
-/// are ignored). TOML has no `null`, so optional keys are omitted rather than
-/// set null — every optional field defaults, so the two spellings are
-/// equivalent.
+/// Accepts the same shape as [`from_yaml`]. TOML has no `null`, so optional
+/// keys are omitted rather than set null; every optional field defaults, so
+/// the two spellings are equivalent.
 pub fn from_toml(s: &str) -> Result<Config> {
     Ok(toml::from_str(s)?)
 }
@@ -153,10 +140,8 @@ pub fn to_yaml(cfg: &Config) -> Result<String> {
 
 /// Serialize a `Config` back out to a TOML string.
 ///
-/// The inverse of [`from_toml`], and the TOML half of what `charter export`
-/// writes. TOML has no `null`, so the optional keys that YAML would emit as
-/// `~` are omitted instead — [`from_toml`] defaults them back, so the round
-/// trip still compares equal.
+/// TOML has no `null`, so the optional keys YAML would emit as `~` are
+/// omitted instead — [`from_toml`] defaults them back on the way in.
 pub fn to_toml(cfg: &Config) -> Result<String> {
     Ok(toml::to_string_pretty(cfg)?)
 }
@@ -284,9 +269,8 @@ webhooks:
         assert_eq!(cfg, again);
     }
 
-    /// The reference example exercises every optional key and nested table the
-    /// schema has, so it is the case most likely to trip TOML's
-    /// values-before-tables ordering rule.
+    /// Exercises every optional key and nested table, the case most likely to
+    /// trip TOML's values-before-tables ordering rule.
     #[test]
     fn round_trips_the_reference_example_through_toml() {
         let cfg = from_yaml(include_str!("../../../examples/config.yaml")).expect("parse yaml");
@@ -318,8 +302,7 @@ resources:
         assert!(cfg.webhooks.is_empty());
     }
 
-    /// The two reference examples in `examples/` must describe the same
-    /// registry — this is what keeps the TOML port honest.
+    /// The two reference examples in `examples/` must describe the same registry.
     #[test]
     fn toml_example_matches_yaml_example() {
         let yaml = from_yaml(include_str!("../../../examples/config.yaml")).expect("parse yaml");

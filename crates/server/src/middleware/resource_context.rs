@@ -1,13 +1,8 @@
 //! `resource_context` middleware: loads the targeted resource + the caller's
 //! role-scoped permission, projects the allowed fields, and stashes a
-//! [`ResourceContext`] + [`MiddlewarePrincipal`] on the request extensions for
-//! the dynamic handlers/service.
-//!
-//! Ported from `crates/api/src/middleware/resource_context.rs`. It replaces the
-//! former split `auth_middleware` + `resource_middleware` layers: this single
-//! layer resolves the [`Principal`] itself (falling back to anonymous), decides
-//! the caller's `Action` from the HTTP verb, picks the `(role, action)`
-//! permission row, and stashes a `ResourceContext` for the downstream handler.
+//! [`ResourceContext`] + [`MiddlewarePrincipal`] on the request extensions
+//! for the dynamic handlers/service. Resolves the [`Principal`] itself
+//! (falling back to anonymous) and decides the `Action` from the HTTP verb.
 
 use std::collections::HashMap;
 
@@ -24,14 +19,11 @@ use crate::handlers::auth::principal::Principal;
 use crate::services::resource::{pick_permission, project_fields};
 use crate::state::AppState;
 
-/// Load the resource named by the `resource` path param along with its fields
-/// and permissions, decide the caller's `Action` from the HTTP verb, pick the
-/// `(role, action)` permission row for the current principal, and stash a
-/// `ResourceContext` on the request for the downstream handler to consume.
-///
-/// Path params are extracted as a map so the same layer can sit in front of
-/// both `/v1/{resource}` and `/v1/{resource}/{id}` — a single-typed `Path`
-/// extractor errors when the matched route has more than one parameter.
+/// Load the resource named by the `resource` path param, pick the
+/// `(role, action)` permission row, and stash a `ResourceContext` for the
+/// downstream handler. Path params are extracted as a map so the same layer
+/// works for both `/v1/{resource}` and `/v1/{resource}/{id}` — a
+/// single-typed `Path` extractor errors on more than one parameter.
 pub(crate) async fn resource_context(
     State(state): State<AppState>,
     Path(params): Path<HashMap<String, String>>,
@@ -42,10 +34,7 @@ pub(crate) async fn resource_context(
         return internal_error("resource path parameter missing");
     };
 
-    // Captured once, up front: both the `/import` override below and the
-    // otel route substitution after the resource loads need the matched
-    // route template, and `req` gets consumed/rebuilt via `into_parts` later
-    // in this function.
+    // Captured before `req` is consumed/rebuilt below.
     let route_template = req
         .extensions()
         .get::<MatchedPath>()
@@ -61,10 +50,8 @@ pub(crate) async fn resource_context(
         .into_response_with(StatusCode::METHOD_NOT_ALLOWED);
     };
 
-    // The `/v1/{resource}/import` route is mounted as `POST` (so the verb
-    // → action map gives `Create`), but bulk imports need their own
-    // permission row. Override based on the matched route pattern, not the
-    // raw URI, so trailing slashes or query strings don't fool us.
+    // Override based on the matched route pattern, not the raw URI, so
+    // trailing slashes or query strings don't fool us.
     if req.method() == Method::POST
         && route_template
             .as_deref()
@@ -73,14 +60,9 @@ pub(crate) async fn resource_context(
         action = Action::Import;
     }
 
-    let resources = Resources::new(state.db());
-    let loaded = match resources.find(resource_param).await {
+    let loaded = match load_resource(&state, resource_param).await {
         Ok(Some(loaded)) => loaded,
         Ok(None) => {
-            // The resource doesn't exist, so there is no concrete name to
-            // substitute into `http.route` — left untagged; the otel
-            // middleware's fallback (the raw `{resource}` template) still
-            // applies.
             return ErrorDocument::single(
                 StatusCode::NOT_FOUND,
                 "NOT_FOUND",
@@ -95,15 +77,11 @@ pub(crate) async fn resource_context(
         }
     };
 
-    // The concrete resource name is known from here on: fill the otel route
-    // override (so every early return below still gets a bounded-cardinality
-    // `http.route`, e.g. `/v1/users/{id}` rather than `/v1/{resource}/{id}`)
-    // and enrich the active HTTP span with what's known so far.
+    // Fill the otel route override so every early return below still gets a
+    // bounded-cardinality `http.route` (e.g. `/v1/users/{id}`).
     if let Some(template) = &route_template {
         let substituted = substitute_resource(template, &loaded.resource.name);
         if let Some(route_override) = req.extensions().get::<otel::RouteOverride>() {
-            // `OnceLock::set` erring means it's already been filled (harmless
-            // — some other layer beat us to it); either way the value is in.
             drop(route_override.0.set(substituted));
         }
     }
@@ -122,10 +100,8 @@ pub(crate) async fn resource_context(
         .into_response_with(StatusCode::NOT_FOUND);
     }
 
-    // Resolve the caller's role. A missing/invalid Principal is treated as
-    // anonymous and only allowed when the resource opts in. The auth error
-    // itself is logged here — without this, an unknown bearer disappears
-    // into `.ok()` and the caller only sees a generic 401.
+    // A missing/invalid Principal is treated as anonymous; logged here so an
+    // unknown bearer doesn't silently disappear into a generic 401.
     let (mut parts, body) = req.into_parts();
     let principal = match Principal::from_request_parts(&mut parts, &state).await {
         Ok(p) => Some(p),
@@ -181,9 +157,6 @@ pub(crate) async fn resource_context(
 
     let allowed_fields = project_fields(&loaded.fields, &permission.fields);
 
-    // Stash the resolved Principal so downstream handlers (e.g. import) can
-    // read it without re-running extraction. `None` carries through for
-    // anonymous-allowed resources.
     req.extensions_mut().insert(MiddlewarePrincipal(principal));
 
     req.extensions_mut().insert(ResourceContext {
@@ -198,12 +171,31 @@ pub(crate) async fn resource_context(
     next.run(req).await
 }
 
-/// Newtype wrapper so `Extension<MiddlewarePrincipal>` is the canonical way
-/// for handlers to read the principal stashed by `resource_context`. Wrapping
-/// keeps the extension keyed on a type local to this crate (rather than the
-/// generic `Option<Principal>` which could collide with future middleware).
+/// Canonical `Extension` type for handlers to read the principal stashed by
+/// `resource_context`.
 #[derive(Clone)]
 pub(crate) struct MiddlewarePrincipal(pub Option<Principal>);
+
+/// Read-through cache lookup in front of `db::Resources::find`. On a miss,
+/// falls back to `find` and populates the cache; `Ok(None)` is deliberately
+/// never cached — see `middleware::resource_cache`.
+async fn load_resource(
+    state: &AppState,
+    resource_param: &str,
+) -> db::Result<Option<db::ResourceWithRelations>> {
+    let cache = state.resource_cache();
+    if let Some(cached) = cache.get(resource_param).await {
+        return Ok(Some(cached));
+    }
+
+    let loaded = Resources::new(state.db()).find(resource_param).await?;
+    if let Some(loaded) = &loaded {
+        cache
+            .insert(resource_param.to_owned(), loaded.clone())
+            .await;
+    }
+    Ok(loaded)
+}
 
 fn internal_error(detail: &'static str) -> Response {
     ErrorDocument::single(
@@ -217,26 +209,18 @@ fn internal_error(detail: &'static str) -> Response {
 
 /// Rebuild the matched axum route template with the concrete resource name
 /// substituted for the `{resource}` segment, e.g. `/v1/{resource}/{id}` +
-/// `users` -> `/v1/users/{id}`.
-///
-/// Cardinality stays bounded because resource names come from the schema
-/// registry, not arbitrary request input — there are as many distinct
-/// substituted routes as there are registered resources times the number of
-/// route templates, not one per request. A template with no `{resource}`
-/// segment (health checks, auth routes, …) is returned unchanged.
+/// `users` -> `/v1/users/{id}`. Cardinality stays bounded because resource
+/// names come from the schema registry, not arbitrary request input.
 fn substitute_resource(template: &str, resource: &str) -> String {
-    /// The path segment axum's matched-route template uses for the dynamic
-    /// resource name. Named rather than inlined so clippy doesn't mistake
-    /// the braces for a formatting-macro argument.
+    /// Named rather than inlined so clippy doesn't mistake the braces for a
+    /// formatting-macro argument.
     const RESOURCE_SEGMENT: &str = "{resource}";
     template.replace(RESOURCE_SEGMENT, resource)
 }
 
 /// How the resolved [`Principal`] authenticated, for the `charter.auth.method`
-/// span attribute. Charter has no admin-token principal variant — admin is a
-/// role check in `require_admin` — so [`AuthMethod::AdminToken`] is never
-/// produced here.
-const fn auth_method_of(principal: Option<&Principal>) -> AuthMethod {
+/// span attribute. Classifies the *credential*, not the authorization outcome.
+pub(crate) const fn auth_method_of(principal: Option<&Principal>) -> AuthMethod {
     match principal {
         Some(Principal::Session { .. }) => AuthMethod::Session,
         Some(Principal::ApiKey { .. }) => AuthMethod::ApiKey,

@@ -22,9 +22,8 @@ Examples:
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct DevArgs {
-    // CHARTER_HOST and CHARTER_PORT are shared with `charter serve` on purpose:
-    // --host and --port mean the same thing in both commands, so one variable
-    // name serves both. Do not rename them per subcommand.
+    // CHARTER_HOST/CHARTER_PORT are shared with `charter serve` on purpose;
+    // do not rename them per subcommand.
     /// Bind address
     #[arg(
         long,

@@ -1,10 +1,7 @@
-//! `WebhookService` — the outbound webhook fan-out for the dynamic data plane.
-//!
-//! CRUD over the `webhooks` table moved to `server::handlers::metadata::webhooks`
-//! along with the rest of the `/v1/metadata` registry plane. What stays here is
-//! [`WebhookService::dispatch_event`], which the
-//! [`ResourceService`](crate::services::resource) calls after each record
-//! mutation to enqueue delivery jobs.
+//! `WebhookService` — outbound webhook fan-out for the dynamic data plane.
+//! [`WebhookService::dispatch_event`] is called by
+//! [`ResourceService`](crate::services::resource) after each record mutation
+//! to enqueue delivery jobs.
 
 use std::sync::Arc;
 
@@ -37,16 +34,10 @@ impl WebhookService {
         }
     }
 
-    /// Fan an `event` out to every enabled webhook whose `event_pattern`
+    /// Fan `event` out to every enabled webhook whose `event_pattern`
     /// matches, enqueuing one [`WebhookDeliveryJob`] each. Best-effort: a
     /// listing or enqueue failure is logged and swallowed so it never turns a
-    /// successful record mutation into a failed request. Called by the dynamic
-    /// [`ResourceService`](crate::services::resource) after create/replace/
-    /// update/delete.
-    ///
-    /// The active trace context is captured once before the fan-out loop
-    /// (rather than per-job) so every delivery for this event links back to
-    /// the same originating span.
+    /// successful mutation into a failed request.
     pub(crate) async fn dispatch_event(&self, event: &str, payload: Value) {
         let webhooks = match self.webhooks.list().await {
             Ok(rows) => rows,
@@ -75,11 +66,9 @@ impl WebhookService {
     }
 }
 
-/// Match an event name against a webhook's `event_pattern`. Supports:
-///   - `*` — matches every event;
-///   - a trailing `.*` wildcard — `posts.*` matches `posts.created`,
-///     `posts.comments.added`, … (any event under the `posts.` prefix);
-///   - otherwise an exact, case-sensitive match.
+/// Match an event name against a webhook's `event_pattern`: `*` matches
+/// everything, a trailing `.*` matches any event under that prefix, else
+/// exact case-sensitive match.
 fn event_matches(pattern: &str, event: &str) -> bool {
     if pattern == "*" {
         return true;
@@ -116,9 +105,7 @@ mod tests {
 
     #[test]
     fn prefix_wildcard_requires_dot_boundary() {
-        // The bare prefix is not itself a match …
         assert!(!event_matches("posts.*", "posts"));
-        // … and a longer name sharing the prefix text must not match.
         assert!(!event_matches("posts.*", "postscript.created"));
     }
 }

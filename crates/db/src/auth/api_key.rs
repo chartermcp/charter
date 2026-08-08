@@ -1,46 +1,52 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Database, DatabaseError, DatabaseExt, Result};
 
 /// Bearer token row. `key` stores the SHA-256(base64url-no-pad) hash of the
 /// plaintext token; `reference_id` is the owning user id.
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+///
+/// Serializes as Better-Auth's camelCase wire format but deserializes from the
+/// port's `snake_case` `to_jsonb(row)` projection via `#[serde(alias = ...)]`
+/// on each renamed field.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiKeyRow {
     pub id: Uuid,
-    #[serde(rename = "configId")]
+    #[serde(rename = "configId", alias = "config_id")]
     pub config_id: String,
     pub name: Option<String>,
     pub start: Option<String>,
-    #[serde(rename = "referenceId")]
+    #[serde(rename = "referenceId", alias = "reference_id")]
     pub reference_id: Uuid,
     pub prefix: Option<String>,
     pub key: String,
-    #[serde(rename = "refillInterval")]
+    #[serde(rename = "refillInterval", alias = "refill_interval")]
     pub refill_interval: Option<i64>,
-    #[serde(rename = "refillAmount")]
+    #[serde(rename = "refillAmount", alias = "refill_amount")]
     pub refill_amount: Option<i32>,
-    #[serde(rename = "lastRefillAt")]
+    #[serde(rename = "lastRefillAt", alias = "last_refill_at")]
     pub last_refill_at: Option<DateTime<Utc>>,
     pub enabled: Option<bool>,
-    #[serde(rename = "rateLimitEnabled")]
+    #[serde(rename = "rateLimitEnabled", alias = "rate_limit_enabled")]
     pub rate_limit_enabled: Option<bool>,
-    #[serde(rename = "rateLimitTimeWindow")]
+    #[serde(rename = "rateLimitTimeWindow", alias = "rate_limit_time_window")]
     pub rate_limit_time_window: Option<i64>,
-    #[serde(rename = "rateLimitMax")]
+    #[serde(rename = "rateLimitMax", alias = "rate_limit_max")]
     pub rate_limit_max: Option<i32>,
-    #[serde(rename = "requestCount")]
+    #[serde(rename = "requestCount", alias = "request_count")]
     pub request_count: i64,
     pub remaining: Option<i32>,
-    #[serde(rename = "lastRequest")]
+    #[serde(rename = "lastRequest", alias = "last_request")]
     pub last_request: Option<DateTime<Utc>>,
-    #[serde(rename = "expiresAt")]
+    #[serde(rename = "expiresAt", alias = "expires_at")]
     pub expires_at: Option<DateTime<Utc>>,
-    #[serde(rename = "createdAt")]
+    #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
-    #[serde(rename = "updatedAt")]
+    #[serde(rename = "updatedAt", alias = "updated_at")]
     pub updated_at: DateTime<Utc>,
     /// JSON-encoded `KeyPermissions` blob (text per Better Auth schema).
     pub permissions: Option<String>,
@@ -48,6 +54,7 @@ pub struct ApiKeyRow {
     pub metadata: Option<String>,
 }
 
+/// Insert input for [`ApiKeys::create`].
 #[derive(Debug, Clone, Default)]
 pub struct CreateApiKey {
     pub user_id: Uuid,
@@ -65,118 +72,138 @@ pub struct CreateApiKey {
     pub rate_limit_time_window: Option<i64>,
 }
 
-const SELECT_COLS: &str = "id, config_id, name, start, reference_id, prefix, key, \
-     refill_interval, refill_amount, last_refill_at, enabled, \
-     rate_limit_enabled, rate_limit_time_window, rate_limit_max, \
-     request_count, remaining, last_request, expires_at, created_at, updated_at, \
-     permissions, metadata";
-
-#[derive(Debug, Clone)]
+/// Query builder over the `api_keys` table.
+#[derive(Clone)]
 pub struct ApiKeys {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl ApiKeys {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<ApiKeyRow>> {
-        let row = sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM api_keys WHERE id = $1"
-        )))
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<ApiKeyRow>(
+                "SELECT to_jsonb(k) FROM api_keys k WHERE k.id = $1::uuid",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
-    /// Look up by hashed key. Use this for bearer-token validation: hash the
-    /// plaintext token from the request, then call this.
+    /// Look up by hashed key, for bearer-token validation.
     pub async fn find_by_hash(&self, key_hash: &str) -> Result<Option<ApiKeyRow>> {
-        let row = sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM api_keys WHERE key = $1 AND COALESCE(enabled, true)"
-        )))
-        .bind(key_hash)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<ApiKeyRow>(
+                "SELECT to_jsonb(k) FROM api_keys k \
+                 WHERE k.key = $1 AND COALESCE(k.enabled, true)",
+                &[json!(key_hash)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn list_for_user(&self, user_id: Uuid) -> Result<Vec<ApiKeyRow>> {
-        let rows = sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM api_keys WHERE reference_id = $1 ORDER BY created_at DESC"
-        )))
-        .bind(user_id)
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = self
+            .db
+            .query_as::<ApiKeyRow>(
+                "SELECT to_jsonb(k) FROM api_keys k \
+                 WHERE k.reference_id = $1::uuid ORDER BY k.created_at DESC",
+                &[json!(user_id)],
+            )
+            .await?;
         Ok(rows)
     }
 
     pub async fn create(&self, input: CreateApiKey) -> Result<ApiKeyRow> {
-        let row = sqlx::query_as::<_, ApiKeyRow>(AssertSqlSafe(format!(
-            "INSERT INTO api_keys
-                 (config_id, name, start, reference_id, prefix, key,
-                  expires_at, permissions, metadata,
-                  rate_limit_enabled, rate_limit_max, rate_limit_time_window)
-             VALUES (COALESCE($1, 'default'), $2, $3, $4, $5, $6,
-                     $7, $8, $9, $10, $11, $12)
-             RETURNING {SELECT_COLS}"
-        )))
-        .bind(input.config_id)
-        .bind(&input.name)
-        .bind(&input.start)
-        .bind(input.user_id)
-        .bind(&input.prefix)
-        .bind(&input.key_hash)
-        .bind(input.expires_at)
-        .bind(&input.permissions)
-        .bind(&input.metadata)
-        .bind(input.rate_limit_enabled)
-        .bind(input.rate_limit_max)
-        .bind(input.rate_limit_time_window)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<ApiKeyRow>(
+                "WITH inserted AS (
+                     INSERT INTO api_keys
+                         (config_id, name, start, reference_id, prefix, key,
+                          expires_at, permissions, metadata,
+                          rate_limit_enabled, rate_limit_max, rate_limit_time_window)
+                     VALUES (COALESCE($1, 'default'), $2, $3, $4::uuid, $5, $6,
+                             $7::timestamptz, $8, $9, $10::boolean, $11::int, $12::bigint)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.config_id),
+                    json!(input.name),
+                    json!(input.start),
+                    json!(input.user_id),
+                    json!(input.prefix),
+                    json!(input.key_hash),
+                    json!(input.expires_at),
+                    json!(input.permissions),
+                    json!(input.metadata),
+                    json!(input.rate_limit_enabled),
+                    json!(input.rate_limit_max),
+                    json!(input.rate_limit_time_window),
+                ],
+            )
+            .await?;
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     /// Bump `last_request` and increment `request_count`. Cheap enough to run
-    /// on every authenticated request; errors propagate to the caller, but
-    /// most callers will swallow them.
+    /// on every authenticated request.
     pub async fn touch(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(
-            "UPDATE api_keys
-             SET last_request = now(), request_count = request_count + 1
-             WHERE id = $1",
-        )
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
+        let updated = self
+            .db
+            .execute(
+                "UPDATE api_keys
+                 SET last_request = now(), request_count = request_count + 1
+                 WHERE id = $1::uuid
+                 RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(!updated.is_empty())
     }
 
     pub async fn disable(&self, id: Uuid) -> Result<bool> {
-        let result =
-            sqlx::query("UPDATE api_keys SET enabled = false, updated_at = now() WHERE id = $1")
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
-        Ok(result.rows_affected() > 0)
+        let updated = self
+            .db
+            .execute(
+                "UPDATE api_keys SET enabled = false, updated_at = now() \
+                 WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(!updated.is_empty())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM api_keys WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM api_keys WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 
     pub async fn purge_expired(&self) -> Result<u64> {
-        let result =
-            sqlx::query("DELETE FROM api_keys WHERE expires_at IS NOT NULL AND expires_at < now()")
-                .execute(&self.pool)
-                .await?;
-        Ok(result.rows_affected())
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM api_keys \
+                 WHERE expires_at IS NOT NULL AND expires_at < now() \
+                 RETURNING to_jsonb(id)",
+                &[],
+            )
+            .await?;
+        Ok(u64::try_from(deleted.len()).unwrap_or(u64::MAX))
     }
 }

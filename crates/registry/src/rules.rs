@@ -1,18 +1,12 @@
 //! Shared validation constants and shape-checking helpers for the registry
-//! layer.
-//!
-//! Moved from `crates/server/src/handlers/metadata/inputs.rs` (character-
-//! identical for the parts `tests/tests/metadata_registry.rs` pins) so this
-//! crate is the single place these rules live; the HTTP handlers, MCP tools,
-//! and config importer all call through here instead of each declaring their
-//! own copy that could drift.
+//! layer, called by the HTTP handlers, MCP tools, and config importer.
 
 use serde_json::Value;
 use validation::Validator;
 use validation::rules::{one_of, required_str};
 
-/// Max length for identifier-shaped names (resource/field/role).
-// matches Postgres identifier limit
+/// Max length for identifier-shaped names (resource/field/role); matches the
+/// Postgres identifier limit.
 pub const NAME_MAX: usize = 63;
 
 /// Max length for short free-text fields (`display_name`, `content_type`).
@@ -21,47 +15,16 @@ pub const SHORT_TEXT_MAX: usize = 255;
 /// Max length for long free-text fields (`description`).
 pub const LONG_TEXT_MAX: usize = 4096;
 
-// Note deliberately not moved here: `URL_MAX` (webhook URL length) stays in
-// `crates/server/src/handlers/metadata/inputs.rs` — webhooks aren't a
-// registry entity and have no MCP or config-import surface today.
-
 /// Allow-list for the `action` field on the HTTP metadata API and the MCP
 /// tool surface.
 ///
-/// `crates/config` (the YAML/TOML importer) deliberately does NOT validate
-/// against this list. `config::types::Action` is already a closed 5-variant
-/// enum — the four CRUD verbs plus `import` — enforced by serde during
-/// parsing, before import ever reaches this crate. Applying `HTTP_ACTIONS`
-/// there would incorrectly reject the one action config allows that the HTTP
-/// API and MCP do not.
+/// Not used by the config importer: `config::types::Action` is already a
+/// closed enum enforced by serde during parsing.
 pub const HTTP_ACTIONS: &[&str] = &["create", "read", "update", "delete"];
 
 /// Validate the `enum_values`/`relations` shape for a field against its
-/// *effective* type.
-///
-/// "Effective" matters for updates: a PATCH may change `type`, leave it
-/// alone, or leave `enum_values`/`relations` untouched while changing
-/// something else. The caller is responsible for resolving what the row's
-/// type/`enum_values`/`relations` will actually be after the write — for a
-/// create that's just the request body, for an update it's the request body
-/// merged with the existing row (see `Fields::update`, which reads the row
-/// first specifically to compute this). This function only sees the
-/// resolved values, so it stays agnostic to create vs. update.
-///
-/// Ported from `CreateFieldInput::validate`'s `enum`/`relation` blocks in
-/// the former `crates/server/src/handlers/metadata/inputs.rs`, with the same
-/// field paths (`enum_values`, `enum_values[{i}]`, `relations`,
-/// `relations.resource`, `relations.field`, `relations.type`) and the same
-/// codes/messages — `tests/tests/metadata_registry.rs` asserts these.
-///
-/// One intentional addition versus the original: `relations.type` is now
-/// checked against the known cardinality vocabulary
-/// (`many-to-one`/`one-to-many`/`many-to-many`, matching `db::Cardinality` in
-/// `crates/db/src/fields.rs`) via `one_of`, not just checked for presence as
-/// a string. Absent still produces the original `required` error; present
-/// but not one of the three values now produces an `invalid_value` error
-/// instead of silently accepting garbage that `db::Cardinality::relation()`
-/// would have quietly bucketed into `Unknown`.
+/// *effective* type (post-write type/values, not just the request body —
+/// callers resolve this for creates vs. partial updates).
 pub fn check_field_shape(
     v: &mut Validator,
     field_type: &str,

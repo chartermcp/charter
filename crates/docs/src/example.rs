@@ -1,9 +1,6 @@
-//! Synthesizes example request/response bodies from JSON Schemas.
-//!
-//! The generated `OpenAPI` spec carries schemas but no populated example
-//! bodies, so the docs site builds representative ones here. Pure and
-//! deterministic (fixed sample UUID/timestamp) — no `unwrap`/`panic`, mirroring
-//! `openapi::to_json_bytes`'s `unwrap_or_default` fallback.
+//! Synthesizes example request/response bodies from JSON Schemas, since the
+//! generated `OpenAPI` spec carries schemas but no populated examples.
+//! Pure and deterministic (fixed sample UUID/timestamp); no `unwrap`/`panic`.
 
 use serde_json::{Map, Value, json};
 
@@ -19,13 +16,11 @@ const SAMPLE_DATETIME: &str = "2024-01-01T00:00:00Z";
 /// Produce a representative value for one property schema. `name` is the
 /// attribute key, used to make string examples read naturally.
 pub(crate) fn scalar(name: &str, schema: &Value) -> Value {
-    // A declared default is the most accurate example we can give.
     if let Some(default) = schema.get("default") {
         if !default.is_null() {
             return default.clone();
         }
     }
-    // Enums: the first allowed value.
     if let Some(first) = schema
         .get("enum")
         .and_then(Value::as_array)
@@ -43,7 +38,6 @@ pub(crate) fn scalar(name: &str, schema: &Value) -> Value {
         Some("integer" | "number") => json!(42),
         Some("boolean") => json!(true),
         Some("array") => json!([]),
-        // `json`-typed fields emit an empty schema (`{}`) with no `type`.
         _ => json!({}),
     }
 }
@@ -103,13 +97,12 @@ pub(crate) fn collection_envelope(type_name: &str, props: &Map<String, Value>) -
     })
 }
 
-/// The `csv_import_preview` (200) body for `?action=preview`. Mirrors the
-/// shape in `openapi::spec::import_preview_response_schema`: maps the first
-/// couple of writable columns, then shows one unknown header and one sampled
-/// type mismatch so every section of the report is illustrated. `props` are
-/// the resource's writable (create-request) fields.
+/// The `csv_import_preview` (200) body for `?action=preview`. Mirrors
+/// `openapi::spec::import_preview_response_schema`; `props` are the
+/// resource's writable (create-request) fields. Maps the first couple of
+/// columns, then adds one unknown header and one sampled type mismatch so
+/// every section of the report is illustrated.
 pub(crate) fn import_preview_envelope(type_name: &str, props: &Map<String, Value>) -> Value {
-    // A few real columns mapped to their fields, in declared order.
     let mut mapping: Vec<Value> = props
         .iter()
         .take(2)
@@ -128,7 +121,7 @@ pub(crate) fn import_preview_envelope(type_name: &str, props: &Map<String, Value
             })
         })
         .collect();
-    // One header that matched no writable field — null field + metadata.
+    // Unmatched header: null field + metadata.
     mapping.push(json!({
         "header": "extra_column",
         "field": Value::Null,
@@ -143,8 +136,6 @@ pub(crate) fn import_preview_envelope(type_name: &str, props: &Map<String, Value
     }));
 
     // A sampled coercion failure on the first mapped column, when there is one.
-    // A mapped column can still surface here: `mapping` records the column→field
-    // match, `type_mismatches` flags that some cell failed to coerce.
     let type_mismatches: Value = props.iter().next().map_or_else(
         || json!([]),
         |(name, schema)| {
@@ -172,9 +163,9 @@ pub(crate) fn import_preview_envelope(type_name: &str, props: &Map<String, Value
     })
 }
 
-/// The `csv_import` (202) body for `?action=import`. Mirrors the shape in
-/// `openapi::spec::import_accepted_response_schema`: a staged-batch descriptor
-/// with tracking links. Fully static — the response doesn't vary by resource.
+/// The `csv_import` (202) body for `?action=import`. Mirrors
+/// `openapi::spec::import_accepted_response_schema`; fully static, since the
+/// response doesn't vary by resource.
 pub(crate) fn import_accepted_envelope() -> Value {
     json!({
         "data": {
@@ -192,8 +183,7 @@ pub(crate) fn import_accepted_envelope() -> Value {
 }
 
 /// Best-effort resource field-type label for a request-property schema, used
-/// in the synthetic preview `mapping`. Inverts
-/// `openapi::spec::base_schema_for_type` closely enough for an example.
+/// in the synthetic preview `mapping`.
 fn field_type_label(schema: &Value) -> &'static str {
     if schema.get("enum").is_some() {
         return "enum";
@@ -315,8 +305,6 @@ mod tests {
         assert_eq!(env["data"]["id"], json!("properties"));
         let attrs = &env["data"]["attributes"];
 
-        // Real columns map to their fields; the synthetic unknown column has a
-        // null field and is echoed in `unknown_headers`.
         let mapping = attrs["mapping"].as_array().unwrap();
         assert!(
             mapping
@@ -332,7 +320,6 @@ mod tests {
         assert_eq!(attrs["unknown_headers"], json!(["extra_column"]));
         assert!(attrs["missing_required"].as_array().unwrap().is_empty());
 
-        // The sampled mismatch carries the full entry shape.
         let mismatch = &attrs["type_mismatches"][0];
         assert!(mismatch["header"].is_string());
         assert!(mismatch["sample_row"].is_number());

@@ -2,15 +2,12 @@
 //!
 //! The API handler stages every validated row into `csv_import_rows`, then
 //! dispatches one [`ImportBatchJob`] per chunk of ≤10 rows (see
-//! [`ResourceService::import_dispatch`](crate::services::resource)). The worker
-//! reads the rows back out, calls the [`db::Database`] port's `insert` once per
-//! row, and stamps the outcome on each `csv_import_rows` row.
+//! [`ResourceService::import_dispatch`](crate::services::resource)).
 //!
 //! Per-row insert failures do **not** fail the job — they're recorded on
 //! `csv_import_rows.status = 'failed'` and the job returns `Ok(())`. The job
-//! only returns `Err` when it can't even reach the DB (transient infra
-//! issue), so the queue retries the whole batch via its normal exponential
-//! backoff.
+//! only returns `Err` when it can't reach the DB at all, so the queue retries
+//! the whole batch.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -21,8 +18,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Payload for `csv.import.batch` jobs. Carries only row ids — the actual
-/// row payloads live on `csv_import_rows.payload`, so `queue_jobs.payload`
-/// stays small (≤10 UUIDs per row).
+/// payloads live on `csv_import_rows.payload`, keeping `queue_jobs.payload` small.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportBatchJob {
     pub import_id: Uuid,
@@ -42,9 +38,7 @@ impl queue::Job for ImportBatchJob {
         {
             Ok(Some(run)) => run,
             Ok(None) => {
-                // Parent import row disappeared — treat as a permanent
-                // no-op rather than a retry loop. Worker treats `Ok(())` as
-                // a successful job for batch-counter purposes.
+                // Parent import row disappeared — permanent no-op, not a retry.
                 tracing::warn!(import_id = %self.import_id, "import run not found, dropping");
                 return Ok(());
             }
@@ -163,9 +157,7 @@ impl queue::Job for ImportBatchJob {
             &[("resource", resource_name.as_str())],
         );
 
-        // Per-row failures are recorded but the job succeeds — the batch
-        // counters only see "job done" and the caller can read per-row
-        // status from `csv_import_rows`.
+        // Per-row failures are recorded but the job itself succeeds.
         Ok(())
     }
 }

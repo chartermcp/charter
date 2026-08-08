@@ -1,7 +1,6 @@
-//! End-to-end tests for the append-only `ledger` store against a real
-//! testcontainers Postgres: a record round-trips through jsonb columns, the
-//! `enrich` context is merged, and an idempotency key makes `append` a safe
-//! retry (no duplicate row).
+//! End-to-end tests for the append-only `ledger` store: a record round-trips
+//! through jsonb columns, `enrich` context is merged, and an idempotency key
+//! makes `append` a safe retry (no duplicate row).
 
 #![allow(
     clippy::unwrap_used,

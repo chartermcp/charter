@@ -1,30 +1,36 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Database, DatabaseError, DatabaseExt, Result};
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+/// A user row. Serializes as Better-Auth's camelCase wire format but
+/// deserializes from the port's `snake_case` `to_jsonb(row)` projection via
+/// `#[serde(alias = ...)]` on each renamed field.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserRow {
     pub id: Uuid,
     pub name: String,
     pub email: String,
-    #[serde(rename = "emailVerified")]
+    #[serde(rename = "emailVerified", alias = "email_verified")]
     pub email_verified: bool,
     pub image: Option<String>,
-    #[serde(rename = "createdAt")]
+    #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
-    #[serde(rename = "updatedAt")]
+    #[serde(rename = "updatedAt", alias = "updated_at")]
     pub updated_at: DateTime<Utc>,
     pub role: Option<String>,
     pub banned: Option<bool>,
-    #[serde(rename = "banReason")]
+    #[serde(rename = "banReason", alias = "ban_reason")]
     pub ban_reason: Option<String>,
-    #[serde(rename = "banExpires")]
+    #[serde(rename = "banExpires", alias = "ban_expires")]
     pub ban_expires: Option<DateTime<Utc>>,
 }
 
+/// Insert input for [`Users::create`].
 #[derive(Debug, Clone, Default)]
 pub struct CreateUser {
     pub name: String,
@@ -34,11 +40,8 @@ pub struct CreateUser {
     pub role: Option<String>,
 }
 
-/// Outer `Some` means the caller is updating that field; inner `Option` carries
-/// the new value (with `None` meaning "set to NULL").
-///
-/// Bare `Option<bool>` is used for plain scalar updates with no meaningful
-/// NULL state.
+/// Outer `Some` means the caller is updating that field; inner `Option`
+/// carries the new value, with `None` meaning "set to NULL".
 #[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateUser {
@@ -52,116 +55,191 @@ pub struct UpdateUser {
     pub ban_expires: Option<Option<DateTime<Utc>>>,
 }
 
-const SELECT_COLS: &str = "id, name, email, email_verified, image, created_at, updated_at, \
-     role, banned, ban_reason, ban_expires";
-
-#[derive(Debug, Clone)]
+/// Query builder over the `users` table.
+#[derive(Clone)]
 pub struct Users {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl Users {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<UserRow>> {
-        let row = sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM users WHERE id = $1"
-        )))
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "SELECT to_jsonb(u) FROM users u WHERE u.id = $1::uuid",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn find_by_email(&self, email: &str) -> Result<Option<UserRow>> {
-        let row = sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM users WHERE lower(email) = lower($1)"
-        )))
-        .bind(email)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "SELECT to_jsonb(u) FROM users u WHERE lower(u.email) = lower($1)",
+                &[json!(email)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn list(&self, limit: i64, offset: i64) -> Result<Vec<UserRow>> {
-        let rows = sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2"
-        )))
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "SELECT to_jsonb(u) FROM users u ORDER BY u.created_at DESC LIMIT $1 OFFSET $2",
+                &[json!(limit), json!(offset)],
+            )
+            .await?;
         Ok(rows)
     }
 
     pub async fn create(&self, input: CreateUser) -> Result<UserRow> {
-        let row = sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!(
-            "INSERT INTO users (name, email, email_verified, image, role)
-             VALUES ($1, $2, COALESCE($3, false), $4, $5)
-             RETURNING {SELECT_COLS}"
-        )))
-        .bind(&input.name)
-        .bind(&input.email)
-        .bind(input.email_verified)
-        .bind(&input.image)
-        .bind(&input.role)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "WITH inserted AS (
+                     INSERT INTO users (name, email, email_verified, image, role)
+                     VALUES ($1, $2, COALESCE($3::boolean, false), $4, $5)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.name),
+                    json!(input.email),
+                    json!(input.email_verified),
+                    json!(input.image),
+                    json!(input.role),
+                ],
+            )
+            .await?;
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateUser) -> Result<Option<UserRow>> {
         let image_set = input.image.is_some();
-        let image_val = input.image.unwrap_or(None);
+        let image_value = input.image.unwrap_or(None);
         let role_set = input.role.is_some();
-        let role_val = input.role.unwrap_or(None);
+        let role_value = input.role.unwrap_or(None);
         let banned_set = input.banned.is_some();
-        let banned_val = input.banned.unwrap_or(None);
+        let banned_value = input.banned.unwrap_or(None);
         let ban_reason_set = input.ban_reason.is_some();
-        let ban_reason_val = input.ban_reason.unwrap_or(None);
+        let ban_reason_value = input.ban_reason.unwrap_or(None);
         let ban_expires_set = input.ban_expires.is_some();
-        let ban_expires_val = input.ban_expires.unwrap_or(None);
+        let ban_expires_value = input.ban_expires.unwrap_or(None);
 
-        let row = sqlx::query_as::<_, UserRow>(AssertSqlSafe(format!(
-            "UPDATE users SET
-                 name           = COALESCE($2, name),
-                 email          = COALESCE($3, email),
-                 email_verified = COALESCE($4, email_verified),
-                 image          = CASE WHEN $5  THEN $6  ELSE image       END,
-                 role           = CASE WHEN $7  THEN $8  ELSE role        END,
-                 banned         = CASE WHEN $9  THEN $10 ELSE banned      END,
-                 ban_reason     = CASE WHEN $11 THEN $12 ELSE ban_reason  END,
-                 ban_expires    = CASE WHEN $13 THEN $14 ELSE ban_expires END,
-                 updated_at     = now()
-             WHERE id = $1
-             RETURNING {SELECT_COLS}"
-        )))
-        .bind(id)
-        .bind(input.name)
-        .bind(input.email)
-        .bind(input.email_verified)
-        .bind(image_set)
-        .bind(image_val)
-        .bind(role_set)
-        .bind(role_val)
-        .bind(banned_set)
-        .bind(banned_val)
-        .bind(ban_reason_set)
-        .bind(ban_reason_val)
-        .bind(ban_expires_set)
-        .bind(ban_expires_val)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "WITH updated AS (
+                     UPDATE users SET
+                         name           = COALESCE($2, name),
+                         email          = COALESCE($3, email),
+                         email_verified = COALESCE($4::boolean, email_verified),
+                         image          = CASE WHEN $5  THEN $6  ELSE image       END,
+                         role           = CASE WHEN $7  THEN $8  ELSE role        END,
+                         banned         = CASE WHEN $9  THEN $10::boolean ELSE banned END,
+                         ban_reason     = CASE WHEN $11 THEN $12 ELSE ban_reason  END,
+                         ban_expires    = CASE WHEN $13 THEN $14::timestamptz ELSE ban_expires END,
+                         updated_at     = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[
+                    json!(id),
+                    json!(input.name),
+                    json!(input.email),
+                    json!(input.email_verified),
+                    json!(image_set),
+                    json!(image_value),
+                    json!(role_set),
+                    json!(role_value),
+                    json!(banned_set),
+                    json!(banned_value),
+                    json!(ban_reason_set),
+                    json!(ban_reason_value),
+                    json!(ban_expires_set),
+                    json!(ban_expires_value),
+                ],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM users WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM users WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::UserRow;
+
+    fn fixture() -> UserRow {
+        UserRow {
+            id: "9f7f6f1e-9c7b-4a3a-9e3a-1f8f6f1e9c7b".parse().unwrap(),
+            name: "Ada Lovelace".to_owned(),
+            email: "ada@example.com".to_owned(),
+            email_verified: true,
+            image: None,
+            created_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+            updated_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+            role: Some("admin".to_owned()),
+            banned: Some(false),
+            ban_reason: None,
+            ban_expires: None,
+        }
+    }
+
+    #[test]
+    fn serializes_camel_case_for_the_better_auth_wire_format() {
+        let value = serde_json::to_value(fixture()).unwrap();
+        let obj = value.as_object().unwrap();
+        assert!(obj.contains_key("emailVerified"));
+        assert!(obj.contains_key("createdAt"));
+        assert!(obj.contains_key("updatedAt"));
+        assert!(obj.contains_key("banReason"));
+        assert!(obj.contains_key("banExpires"));
+        assert!(!obj.contains_key("email_verified"));
+        assert!(!obj.contains_key("ban_expires"));
+    }
+
+    #[test]
+    fn deserializes_from_the_ports_snake_case_projection() {
+        let projected = json!({
+            "id": "9f7f6f1e-9c7b-4a3a-9e3a-1f8f6f1e9c7b",
+            "name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "email_verified": true,
+            "image": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "role": "admin",
+            "banned": false,
+            "ban_reason": null,
+            "ban_expires": null,
+        });
+        let row: UserRow = serde_json::from_value(projected).unwrap();
+        assert_eq!(row.email, "ada@example.com");
+        assert!(row.email_verified);
+        assert_eq!(row.role.as_deref(), Some("admin"));
     }
 }

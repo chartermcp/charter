@@ -1,15 +1,12 @@
 //! View-models rendered by the askama templates.
 //!
-//! Pure owned data — no `serde`/`askama` derives and no DB or HTTP types. The
-//! askama `#[derive(Template)]` wrappers in [`crate::views`] borrow these.
-//! Built by [`crate::build`] from the generated `OpenAPI` spec; unit-testable
-//! without a database.
+//! Pure owned data, built by [`crate::build`] from the generated `OpenAPI`
+//! spec; the `#[derive(Template)]` wrappers in [`crate::views`] borrow these.
 
 /// A single entry in the left navigation sidebar (and the landing-page grid).
 pub(crate) struct NavItem {
     /// Resource name as it appears in the spec / URL (e.g. `properties`).
     pub(crate) name: String,
-    /// Human label for display (Title Cased name).
     pub(crate) label: String,
     /// Link target, e.g. `/docs/properties`.
     pub(crate) href: String,
@@ -21,7 +18,6 @@ pub(crate) struct NavItem {
 pub(crate) struct TocItem {
     /// `id` of the target element (without the leading `#`).
     pub(crate) anchor: String,
-    /// Visible label.
     pub(crate) label: String,
     /// Nesting level (1 = section, 2 = sub-item) — drives indentation.
     pub(crate) level: u8,
@@ -31,7 +27,6 @@ pub(crate) struct TocItem {
 pub(crate) struct AuthPageDoc {
     /// Human page title, e.g. `Users & Sessions`.
     pub(crate) label: String,
-    /// Static lede paragraph for the page.
     pub(crate) intro: String,
     /// Operations on the page, in display order.
     pub(crate) operations: Vec<OperationDoc>,
@@ -50,7 +45,6 @@ pub(crate) struct ResourceDoc {
     pub(crate) filter_groups: Vec<FilterGroup>,
     /// Structural list query parameters (`_limit`, `_sort`, …).
     pub(crate) structural_params: Vec<StructuralParam>,
-    /// Operations available for this resource (list/create/show/…).
     pub(crate) operations: Vec<OperationDoc>,
 }
 
@@ -87,8 +81,7 @@ pub(crate) struct FilterParam {
     pub(crate) description: String,
 }
 
-/// A non-filter list query parameter (`_limit`, `_offset`, `_sort`, `fields`,
-/// `include`).
+/// A non-filter list query parameter (`_limit`, `_offset`, `_sort`, …).
 pub(crate) struct StructuralParam {
     pub(crate) name: String,
     pub(crate) description: String,

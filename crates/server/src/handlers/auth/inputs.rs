@@ -1,10 +1,7 @@
-//! Request/response DTOs for the `/api/auth/*` surface.
-//!
-//! Ported from `crates/api/src/http/auth_inputs.rs`. The bodies are extracted
+//! Request/response DTOs for the `/api/auth/*` surface. Bodies are extracted
 //! with [`validation::Valid`], so each request DTO implements
-//! [`validation::Validate`]. Only the *static* field checks live here (via
-//! [`validation::rules`]); dynamic, config-driven checks (the password policy,
-//! the sign-up toggle, throttle/dedup) stay in the handlers.
+//! [`validation::Validate`] for static field checks; dynamic, config-driven
+//! checks stay in the handlers.
 
 use axum::Json;
 use axum::extract::{FromRequest, Request};
@@ -18,14 +15,9 @@ use validation::{Validate, ValidationErrors, Validator};
 
 use crate::services::auth::error::AuthError;
 
-/// Body extractor for the `/api/auth/*` handlers that must match the `api`
-/// crate's `JsonBody` wire contract: any JSON parse/shape failure (malformed,
-/// empty, missing or wrong-typed field) is reported as `400 INVALID_JSON` on
-/// the auth plane — uppercase code, JSON:API envelope — rather than axum's
-/// default text/plain `422` (or the `Valid` extractor's lowercase 422). After a
-/// successful decode it still runs [`Validate::validate`], so static field
-/// rules (e.g. the generic `invalid_email`) surface through the shared 422
-/// validation envelope exactly as before.
+/// Body extractor matching the `api` crate's `JsonBody` wire contract: any
+/// parse/shape failure reports `400 INVALID_JSON` (JSON:API envelope) instead
+/// of axum's default `422`. A successful decode still runs [`Validate::validate`].
 pub(crate) struct JsonBody<T>(pub(crate) T);
 
 impl<T, S> FromRequest<S> for JsonBody<T>
@@ -44,9 +36,8 @@ where
     }
 }
 
-/// Machine `code` + human `detail` for every rejected-email response. Kept
-/// generic on purpose so an invalid format, an already-registered address, and
-/// the unique-index race are byte-identical (no account enumeration).
+/// Machine `code` + human `detail` for every rejected-email response, kept
+/// generic so an invalid, duplicate, or racing address are indistinguishable.
 pub(crate) const EMAIL_REJECTED_CODE: &str = "invalid_email";
 pub(crate) const EMAIL_REJECTED_DETAIL: &str = "must be a valid email address";
 
@@ -55,18 +46,15 @@ pub(crate) struct SignUpRequest {
     pub(crate) name: String,
     pub(crate) email: String,
     pub(crate) password: String,
-    // Accepted for wire-format parity with Better Auth; echoed back in the
-    // response as `url` so the client can drive a post-signup redirect.
+    // Wire-format parity with Better Auth; echoed back as `url` for a post-signup redirect.
     #[serde(default, rename = "callbackURL")]
     pub(crate) callback_url: Option<String>,
 }
 
 impl Validate for SignUpRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
-        // The email error is deliberately generic — it never says *why* the
-        // address was rejected, so a malformed address and (in the handler) an
-        // already-registered one are indistinguishable. The password policy is
-        // config-driven, so it runs in the handler, not here.
+        // Email error stays generic (see `EMAIL_REJECTED_CODE`); password policy is
+        // config-driven and runs in the handler, not here.
         let mut v = Validator::new();
         if email_rule(&self.email.trim().to_lowercase()).is_err() {
             v.push("email", EMAIL_REJECTED_CODE, EMAIL_REJECTED_DETAIL);
@@ -80,8 +68,7 @@ impl Validate for SignUpRequest {
 pub(crate) struct SignInRequest {
     pub(crate) email: String,
     pub(crate) password: String,
-    /// When `Some(false)` we issue a transient (24h) session cookie instead of
-    /// the configured `session_ttl`; defaults to remembered.
+    /// `Some(false)` issues a transient (24h) cookie instead of `session_ttl`.
     #[serde(default, rename = "rememberMe")]
     pub(crate) remember_me: Option<bool>,
     #[serde(default, rename = "callbackURL")]
@@ -89,8 +76,7 @@ pub(crate) struct SignInRequest {
 }
 
 impl Validate for SignInRequest {
-    // Sign-in returns a single undifferentiated 401 for any credential problem
-    // (no enumeration), so there is no per-field validation to surface here.
+    // Sign-in returns one undifferentiated 401 for any credential problem (no enumeration).
     fn validate(&self) -> Result<(), ValidationErrors> {
         Ok(())
     }
@@ -106,8 +92,7 @@ pub(crate) struct ChangePasswordRequest {
 }
 
 impl Validate for ChangePasswordRequest {
-    // The new password is checked against the config-driven policy in the
-    // handler; nothing static to validate here.
+    // New password is checked against the config-driven policy in the handler.
     fn validate(&self) -> Result<(), ValidationErrors> {
         Ok(())
     }
@@ -117,15 +102,13 @@ impl Validate for ChangePasswordRequest {
 pub(crate) struct TokenRequest {
     pub(crate) email: String,
     pub(crate) password: String,
-    /// Optional scoped permissions, applied verbatim to the new api-key row's
-    /// `permissions` column.
+    /// Optional scoped permissions, applied verbatim to the new api-key row.
     #[serde(default)]
     pub(crate) permissions: Option<Value>,
 }
 
 impl Validate for TokenRequest {
-    // The handler returns `400 BAD_REQUEST` for missing email/password to match
-    // the `api` wire contract, so this stays a no-op.
+    // Handler returns `400 BAD_REQUEST` for missing email/password; no-op here.
     fn validate(&self) -> Result<(), ValidationErrors> {
         Ok(())
     }
@@ -195,8 +178,80 @@ impl From<db::auth::ApiKeyRow> for ApiKeySummary {
 /// Query parameters for `GET /api/auth/oauth/{provider}/authorize`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct AuthorizeQuery {
-    /// Where to land the user after a successful login. Validated against the
-    /// configured trusted-origin allow-list to prevent open redirects (US-022).
+    /// Post-login redirect target; validated against the trusted-origin
+    /// allow-list to prevent open redirects.
     #[serde(default, rename = "callbackURL")]
     pub(crate) callback_url: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EMAIL_REJECTED_CODE, SignUpRequest};
+    use validation::Validate;
+
+    fn req(name: &str, email: &str, password: &str) -> SignUpRequest {
+        SignUpRequest {
+            name: name.to_owned(),
+            email: email.to_owned(),
+            password: password.to_owned(),
+            callback_url: None,
+        }
+    }
+
+    /// Every malformed-email shape collapses onto the same generic
+    /// `invalid_email` code (see [`EMAIL_REJECTED_CODE`]).
+    #[test]
+    fn rejects_every_malformed_email_shape() {
+        let cases = [
+            ("missing @", "not-an-email"),
+            ("missing domain after @", "jason@"),
+            ("missing local part", "@example.com"),
+            ("domain has no TLD", "alice@example"),
+            ("contains internal whitespace", "alice @example.com"),
+            ("empty string", ""),
+            ("only whitespace", "   "),
+        ];
+
+        for (case, email) in cases {
+            let err = req("Alice", email, "long-enough-pw")
+                .validate()
+                .unwrap_err();
+            assert_eq!(
+                err.errors.len(),
+                1,
+                "case {case:?}: expected exactly one error"
+            );
+            assert_eq!(err.errors[0].field, "email", "case {case:?}");
+            assert_eq!(err.errors[0].code, EMAIL_REJECTED_CODE, "case {case:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_blank_name() {
+        let err = req("", "alice@example.test", "long-enough-pw")
+            .validate()
+            .unwrap_err();
+        assert_eq!(err.errors.len(), 1);
+        assert_eq!(err.errors[0].field, "name");
+        assert_eq!(err.errors[0].code, "required");
+    }
+
+    #[test]
+    fn rejects_whitespace_only_name() {
+        let err = req("   ", "alice@example.test", "long-enough-pw")
+            .validate()
+            .unwrap_err();
+        assert_eq!(err.errors.len(), 1);
+        assert_eq!(err.errors[0].field, "name");
+        assert_eq!(err.errors[0].code, "required");
+    }
+
+    #[test]
+    fn accepts_well_formed_request() {
+        assert!(
+            req("Alice", "alice@example.test", "long-enough-pw")
+                .validate()
+                .is_ok()
+        );
+    }
 }

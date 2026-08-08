@@ -37,6 +37,7 @@ async fn noop_handle_records_nothing() {
     });
     telemetry.add_to_counter("csv.import.rows", 3, &[("resource", "users")]);
     telemetry.record_histogram("csv.import.duration", 12.5, &[]);
+    telemetry.set_gauge("queue.depth", 7.0, &[("queue", "webhooks")]);
 
     assert!(telemetry.trace_context().is_none());
     assert!(!telemetry.capture_sql());
@@ -50,8 +51,7 @@ async fn noop_handle_records_nothing() {
     );
     linked.resource("widgets");
 
-    // `Scope::run` is the only async entry point; make sure it still works
-    // on a disabled span.
+    // `Scope::run` is the only async entry point; verify it works on a disabled span.
     let out = scope.run(async { 42 }).await;
     assert_eq!(out, 42);
 
@@ -126,6 +126,48 @@ fn recorder_captures_db_query_metrics() {
     );
 }
 
+/// A gauge is last-write-wins, unlike a counter or histogram — the recorder
+/// must collapse repeated sets to the newest value, not sum or list them.
+#[test]
+fn recorder_returns_the_most_recently_set_gauge_value() {
+    let recorder = Recorder::new();
+    let telemetry = recorder.handle();
+
+    telemetry.set_gauge("charter.queue.depth", 12.0, &[("queue", "webhooks")]);
+    telemetry.set_gauge("charter.queue.depth", 3.0, &[("queue", "webhooks")]);
+
+    assert_eq!(recorder.gauge_value("charter.queue.depth"), Some(3.0));
+}
+
+#[test]
+fn gauge_value_is_none_for_a_name_that_was_never_set() {
+    let recorder = Recorder::new();
+    recorder.handle().set_gauge("charter.queue.depth", 1.0, &[]);
+
+    assert_eq!(recorder.gauge_value("charter.pool.idle"), None);
+}
+
+/// Gauges must not leak into the counter/histogram/span accessors, but must
+/// be reachable from `metric_attr` the way the other two instruments are.
+#[test]
+fn gauges_are_queryable_by_attribute_and_absent_from_other_accessors() {
+    let recorder = Recorder::new();
+    recorder
+        .handle()
+        .set_gauge("charter.queue.depth", 9.0, &[("queue", "webhooks")]);
+
+    assert_eq!(
+        recorder
+            .metric_attr("charter.queue.depth", "queue")
+            .as_deref(),
+        Some("webhooks")
+    );
+    assert_eq!(recorder.counter_total("charter.queue.depth"), 0);
+    assert!(recorder.histogram_values("charter.queue.depth").is_empty());
+    assert!(recorder.spans().is_empty());
+    assert_eq!(recorder.events().len(), 1);
+}
+
 #[test]
 fn scope_setters_land_on_the_recorded_span() {
     let recorder = Recorder::new();
@@ -182,9 +224,8 @@ fn trace_context_round_trips_through_serde() {
 }
 
 /// `Telemetry::current()` is how middleware enriches a span it did not open
-/// (charter tags `charter.user.role` / `charter.auth.method` that way). If the
-/// recorder didn't mirror those onto a queryable span, every such attribute
-/// would look untested while still being emitted in production.
+/// (e.g. `charter.user.role` / `charter.auth.method`); the recorder must
+/// mirror those onto a queryable span or the attributes look untested.
 #[test]
 fn current_enriches_the_most_recently_opened_span() {
     let recorder = Recorder::new();
@@ -202,7 +243,7 @@ fn current_enriches_the_most_recently_opened_span() {
         .expect("http span should have been recorded");
     assert_eq!(span.attr("charter.user.role"), Some("admin"));
     assert_eq!(span.attr("charter.auth.method"), Some("api_key"));
-    // A later `route()` overwrites the value the span opened with, which is
-    // what lets the middleware swap in the resource-substituted route.
+    // A later `route()` overwrites the opened value, letting middleware swap
+    // in the resource-substituted route.
     assert_eq!(span.attr("http.route"), Some("/v1/users/{id}"));
 }

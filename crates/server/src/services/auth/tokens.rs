@@ -5,12 +5,6 @@
 //! - API keys carry a configurable prefix (default `sna_`) plus 32 random
 //!   bytes. Stored in the DB as SHA-256(base64url-no-pad) of the full
 //!   plaintext — matches Better Auth's `defaultKeyHasher`.
-//!
-//! Ported verbatim from `crates/api/src/services/auth/tokens.rs`. Only
-//! [`hash_api_key`] is on the server's hot path today (the bearer middleware);
-//! the minting/hint helpers are retained for parity with the `api` surface, so
-//! the module carries a blanket `dead_code` allow.
-#![allow(dead_code)]
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -37,21 +31,16 @@ pub(crate) fn random_api_key(prefix: &str) -> String {
     format!("{prefix}{suffix}")
 }
 
-/// Hash an API key the same way Better Auth does: SHA-256 → base64url, no padding.
-///
-/// Constant-time-safe to compare hashes because we look them up via an indexed
-/// equality lookup; no manual `==` on secrets is performed.
+/// Hash an API key the same way Better Auth does: SHA-256 → base64url, no
+/// padding. Compared via indexed equality lookup, not manual `==`.
 pub(crate) fn hash_api_key(plaintext: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(plaintext.as_bytes());
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-/// First `n` characters of the plaintext key.
-///
-/// Stored as a hint so the API can safely show users which key they're looking
-/// at (e.g. `sna_abc…`). Defaults to 6 chars — same as Better Auth's
-/// `startingCharactersConfig`.
+/// First `n` characters of the plaintext key, stored as a display hint
+/// (e.g. `sna_abc…`). Defaults to 6 chars, matching Better Auth.
 pub(crate) fn key_prefix_hint(plaintext: &str, n: usize) -> String {
     plaintext.chars().take(n).collect()
 }

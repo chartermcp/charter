@@ -1,9 +1,5 @@
-//! OAuth social-login handlers. Thin: they read/write the
-//! `charter_oauth_state` + session cookies and emit the 302/400; the flow logic
-//! lives in [`crate::services::auth::oauth::flow`].
-//!
-//! Ported from `crates/api/src/handlers/auth/oauth.rs`. The only changes are
-//! the server's [`AuthError`] and the `AuthorizeQuery` DTO location.
+//! OAuth social-login handlers: read/write the `charter_oauth_state` + session
+//! cookies and emit the 302/400; flow logic lives in [`crate::services::auth::oauth::flow`].
 
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
@@ -24,18 +20,22 @@ pub(crate) async fn authorize(
     Path(provider_param): Path<String>,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, AuthError> {
-    let outcome = state
-        .auth()
-        .oauth_authorize(&provider_param, query.callback_url.as_deref())?;
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "authorize", "auth.oauth", async {
+        let outcome = state
+            .auth()
+            .oauth_authorize(&provider_param, query.callback_url.as_deref())?;
 
-    let jar = oauth_state::set_state(jar, &outcome.state_cookie, outcome.cookie_secure);
+        let jar = oauth_state::set_state(jar, &outcome.state_cookie, outcome.cookie_secure);
 
-    Ok((
-        StatusCode::FOUND,
-        [(header::LOCATION, outcome.location)],
-        jar,
-    )
-        .into_response())
+        Ok((
+            StatusCode::FOUND,
+            [(header::LOCATION, outcome.location)],
+            jar,
+        )
+            .into_response())
+    })
+    .await
 }
 
 /// `GET /api/auth/oauth/{provider}/callback?code=...&state=...`
@@ -45,28 +45,31 @@ pub(crate) async fn callback(
     Path(provider_param): Path<String>,
     Query(query): Query<CallbackParams>,
 ) -> Result<Response, AuthError> {
-    let secure = state.auth().config().cookie_secure;
-    let saved = oauth_state::read_state(&jar);
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "callback", "auth.oauth", async {
+        let secure = state.auth().config().cookie_secure;
+        let saved = oauth_state::read_state(&jar);
 
-    match state
-        .auth()
-        .oauth_callback(&provider_param, &query, saved)
-        .await?
-    {
-        CallbackOutcome::Redirect {
-            location,
-            session_token,
-            expires_at,
-        } => {
-            let jar = cookies::set_session(jar, session_token, expires_at, secure);
-            let jar = oauth_state::clear_state(jar, secure);
-            Ok((StatusCode::FOUND, [(header::LOCATION, location)], jar).into_response())
+        match state
+            .auth()
+            .oauth_callback(&provider_param, &query, saved)
+            .await?
+        {
+            CallbackOutcome::Redirect {
+                location,
+                session_token,
+                expires_at,
+            } => {
+                let jar = cookies::set_session(jar, session_token, expires_at, secure);
+                let jar = oauth_state::clear_state(jar, secure);
+                Ok((StatusCode::FOUND, [(header::LOCATION, location)], jar).into_response())
+            }
+            CallbackOutcome::Reject => {
+                // Clear the state cookie so it can't be replayed against a future callback.
+                let jar = oauth_state::clear_state(jar, secure);
+                Ok((StatusCode::BAD_REQUEST, jar).into_response())
+            }
         }
-        CallbackOutcome::Reject => {
-            // Always clear the state cookie on rejection so a stale/tampered
-            // state can't be replayed against a future callback.
-            let jar = oauth_state::clear_state(jar, secure);
-            Ok((StatusCode::BAD_REQUEST, jar).into_response())
-        }
-    }
+    })
+    .await
 }

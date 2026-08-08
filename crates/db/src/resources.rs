@@ -28,11 +28,8 @@ pub struct CreateResource {
     pub allow_anonymous_access: Option<bool>,
 }
 
-/// Outer `Some` means the caller is updating that field; inner `Option` carries
-/// the new value (with `None` meaning "set to NULL").
-///
-/// Bare `Option<bool>` is used for plain scalar updates where there's no
-/// meaningful NULL state.
+/// Outer `Some` means the caller is updating that field; inner `Option`
+/// carries the new value, with `None` meaning "set to NULL".
 #[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateResource {
@@ -43,11 +40,8 @@ pub struct UpdateResource {
 }
 
 /// A resource together with its fields and permissions, returned by
-/// `Resources::find`.
-///
-/// Authorization-aware projection (which fields/permissions a particular
-/// caller may see) is done by the callers — this struct is the raw,
-/// unfiltered view.
+/// `Resources::find`. The raw, unfiltered view — authorization-aware
+/// projection is done by callers.
 #[derive(Debug, Clone)]
 pub struct ResourceWithRelations {
     pub resource: ResourceRow,
@@ -96,9 +90,8 @@ impl Resources {
     }
 
     /// Look up a resource by UUID or by name, then load its fields and
-    /// permissions. `id_or_name` is treated as a UUID when it parses as one;
-    /// otherwise it's matched against `resources.name`. Returns `None` if no
-    /// resource matches.
+    /// permissions. `id_or_name` is treated as a UUID when it parses as one,
+    /// otherwise matched against `resources.name`.
     pub async fn find(&self, id_or_name: &str) -> Result<Option<ResourceWithRelations>> {
         let resource = if let Ok(id) = Uuid::parse_str(id_or_name) {
             self.get(id).await?

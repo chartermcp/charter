@@ -1,13 +1,9 @@
-//! The `charter` command-line interface: argument definitions, and the
-//! dispatch from a parsed subcommand to the crate that implements it.
+//! The `charter` command-line interface: argument definitions, and dispatch
+//! from a parsed subcommand to the crate that implements it.
 //!
-//! The binary is deliberately thin — it loads the env file, calls [`run`], and
-//! turns the result into an exit code. Everything else lives here, so the
-//! composition root's wiring is testable without going through a process.
-//!
-//! Loading the env file has to happen *before* [`run`], because the file's
-//! contents are what feed every flag's `env = ...` fallback. [`peek_env_file`]
-//! exists for that: it resolves which file to load without a full parse.
+//! The binary itself is deliberately thin — it loads the env file, calls
+//! [`run`], and turns the result into an exit code — so this crate's wiring
+//! is testable without going through a process.
 
 #![cfg_attr(
     test,
@@ -41,17 +37,13 @@ use ctx::Ctx;
 /// Parse the command line and dispatch to the chosen subcommand.
 ///
 /// The caller must have loaded the env file already — see [`peek_env_file`].
-///
-/// A parse failure never returns: clap prints its own diagnostic and exits, the
-/// same as it did when this lived in `main`.
+/// A parse failure never returns: clap prints its own diagnostic and exits.
 pub fn run() -> std::io::Result<()> {
     let cli = Cli::parse();
     let verbosity = cli.global.verbose;
-    // Installs exactly one `tracing` subscriber — see `crate::telemetry` for
-    // which one, and why it has to happen before `Ctx` exists: the handle it
-    // returns is one of `Ctx`'s fields. Still runs before the dispatch
-    // `match` below, same as `logging::install` used to: no subcommand,
-    // `mcp` included, can log or emit a span before a sink exists.
+    // Must happen before `Ctx` exists (its handle is one of `Ctx`'s fields)
+    // and before the dispatch below: any subcommand may log or emit a span
+    // before a sink exists otherwise.
     let telemetry = telemetry::install(verbosity);
     let ctx = Ctx::new(verbosity, telemetry);
 

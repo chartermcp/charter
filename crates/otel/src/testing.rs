@@ -1,9 +1,8 @@
 //! A recording [`Telemetry`] test double.
 //!
-//! [`Recorder`] is what downstream integration tests use instead of a live
-//! OTLP collector: every span, counter, and histogram call lands in an
-//! in-memory buffer with a query API built for assertions, e.g. "this
-//! request emitted `charter.http.requests` once with status 200".
+//! [`Recorder`] replaces a live OTLP collector in tests: every span,
+//! counter, histogram, and gauge call lands in an in-memory buffer with a
+//! query API built for assertions.
 
 use std::sync::Arc;
 
@@ -33,22 +32,27 @@ pub enum Event {
         /// Attributes attached to the recording.
         attrs: Vec<(String, String)>,
     },
-    /// A span was opened. `attrs` is a snapshot taken at query time — it
-    /// reflects every attribute set on the [`Scope`] up to that point, not
-    /// just the ones present when the span was created.
+    /// A gauge was set.
+    Gauge {
+        /// The gauge name.
+        name: String,
+        /// The value the gauge was set to.
+        value: f64,
+        /// Attributes attached to the recording.
+        attrs: Vec<(String, String)>,
+    },
+    /// A span was opened. `attrs` is a snapshot taken at query time, of
+    /// every attribute set on the [`Scope`] so far.
     Span {
-        /// The span name (`"{method} {route}"`, `"charter.handler.{action}"`,
-        /// `"db.{operation}"`, ...).
+        /// The span name.
         name: String,
         /// Attributes set on the span so far.
         attrs: Vec<(String, String)>,
     },
 }
 
-/// The internal record for an in-flight or completed span. Attributes live
-/// behind a shared, lockable cell so a [`Scope`] handed out earlier can
-/// keep mutating them after the `Span` event has already been appended to
-/// the buffer.
+/// Record for an in-flight or completed span; attributes live behind a
+/// lockable cell so a [`Scope`] handed out earlier can keep mutating them.
 #[derive(Debug, Clone)]
 struct SpanRecord {
     name: String,
@@ -67,6 +71,11 @@ enum Recorded {
         value: f64,
         attrs: Vec<(String, String)>,
     },
+    Gauge {
+        name: String,
+        value: f64,
+        attrs: Vec<(String, String)>,
+    },
     Span(SpanRecord),
 }
 
@@ -79,6 +88,11 @@ impl Recorded {
                 attrs: attrs.clone(),
             },
             Self::Histogram { name, value, attrs } => Event::Histogram {
+                name: name.clone(),
+                value: *value,
+                attrs: attrs.clone(),
+            },
+            Self::Gauge { name, value, attrs } => Event::Gauge {
                 name: name.clone(),
                 value: *value,
                 attrs: attrs.clone(),
@@ -167,7 +181,7 @@ impl Recorder {
             .iter()
             .filter_map(|e| match e {
                 Recorded::Counter { name: n, value, .. } => (n == name).then_some(*value),
-                Recorded::Histogram { .. } | Recorded::Span(_) => None,
+                Recorded::Histogram { .. } | Recorded::Gauge { .. } | Recorded::Span(_) => None,
             })
             .sum()
     }
@@ -180,19 +194,30 @@ impl Recorder {
             .iter()
             .filter_map(|e| match e {
                 Recorded::Histogram { name: n, value, .. } => (n == name).then_some(*value),
-                Recorded::Counter { .. } | Recorded::Span(_) => None,
+                Recorded::Counter { .. } | Recorded::Gauge { .. } | Recorded::Span(_) => None,
             })
             .collect()
     }
 
-    /// The value of `key` on the first `Counter` or `Histogram` event named
-    /// `name`.
+    /// The most recently recorded value of the gauge named `name`, if any
+    /// (last-write-wins).
+    #[must_use]
+    pub fn gauge_value(&self, name: &str) -> Option<f64> {
+        lock(&self.events).iter().rev().find_map(|e| match e {
+            Recorded::Gauge { name: n, value, .. } => (n == name).then_some(*value),
+            Recorded::Counter { .. } | Recorded::Histogram { .. } | Recorded::Span(_) => None,
+        })
+    }
+
+    /// The value of `key` on the first `Counter`, `Histogram`, or `Gauge`
+    /// event named `name`.
     #[must_use]
     pub fn metric_attr(&self, name: &str, key: &str) -> Option<String> {
         lock(&self.events).iter().find_map(|e| {
             let attrs = match e {
                 Recorded::Counter { name: n, attrs, .. }
-                | Recorded::Histogram { name: n, attrs, .. } => (n == name).then_some(attrs),
+                | Recorded::Histogram { name: n, attrs, .. }
+                | Recorded::Gauge { name: n, attrs, .. } => (n == name).then_some(attrs),
                 Recorded::Span(_) => None,
             }?;
             attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
@@ -207,7 +232,10 @@ impl Recorder {
                 name: record.name.clone(),
                 attrs: lock(&record.attrs).clone(),
             }),
-            Recorded::Span(_) | Recorded::Counter { .. } | Recorded::Histogram { .. } => None,
+            Recorded::Span(_)
+            | Recorded::Counter { .. }
+            | Recorded::Histogram { .. }
+            | Recorded::Gauge { .. } => None,
         })
     }
 
@@ -221,7 +249,9 @@ impl Recorder {
                     name: record.name.clone(),
                     attrs: lock(&record.attrs).clone(),
                 }),
-                Recorded::Counter { .. } | Recorded::Histogram { .. } => None,
+                Recorded::Counter { .. } | Recorded::Histogram { .. } | Recorded::Gauge { .. } => {
+                    None
+                }
             })
             .collect()
     }
@@ -235,16 +265,13 @@ impl Recorder {
         lock(&self.events).push(event);
     }
 
-    /// Build a fresh span: append its `Span` event immediately (so
-    /// `span_named` works even before any attribute is set), and return a
-    /// `Scope` whose sink mutates that same event's attributes in place.
+    /// Build a fresh span, appending its `Span` event immediately.
     fn new_span(&self, name: &str) -> Scope {
         self.new_span_from(name, telemetry::dynamic_span(name))
     }
 
-    /// As [`Recorder::new_span`], but over an already-built `tracing` span —
-    /// used by `linked_span`, whose span must have its remote parent set
-    /// before it is handed out.
+    /// As [`Recorder::new_span`], over an already-built span (`linked_span`,
+    /// whose remote parent must be set first).
     fn new_span_from(&self, name: &str, span: tracing::Span) -> Scope {
         let attrs = Arc::new(std::sync::Mutex::new(Vec::new()));
         self.push(Recorded::Span(SpanRecord {
@@ -304,24 +331,14 @@ impl Telemetry for Recorder {
         scope
     }
 
-    /// Approximates "the active span" as the most recently opened one.
-    ///
-    /// A real `Otel` resolves this through `tracing::Span::current()`, which
-    /// a `Recorder` can't see into — so without this, everything charter
-    /// tags via `Telemetry::current()` (`charter.user.role`,
-    /// `charter.auth.method`, the middleware's late `http.route`) would be
-    /// invisible to assertions even though production records it correctly,
-    /// and those attributes would silently have no test coverage.
-    ///
-    /// The approximation holds for charter's actual call order: middleware
-    /// enriches the HTTP span before any handler opens a resource span. If a
-    /// future caller enriches an *outer* span after an inner one has opened,
-    /// the attribute lands on the inner span here and the assertion should
-    /// be written against `spans()` rather than a specific name.
+    /// Approximates "the active span" as the most recently opened one,
+    /// since a `Recorder` can't see `tracing::Span::current()`. Holds for
+    /// charter's real call order; if an outer span is enriched after an
+    /// inner one opens, assertions should use `spans()` instead.
     fn current(&self) -> Scope {
         let recorded = lock(&self.events).iter().rev().find_map(|e| match e {
             Recorded::Span(record) => Some(Arc::clone(&record.attrs)),
-            Recorded::Counter { .. } | Recorded::Histogram { .. } => None,
+            Recorded::Counter { .. } | Recorded::Histogram { .. } | Recorded::Gauge { .. } => None,
         });
         recorded.map_or_else(
             || Scope::new(tracing::Span::current()),
@@ -359,6 +376,14 @@ impl Telemetry for Recorder {
 
     fn record_histogram(&self, name: &'static str, v: f64, attrs: &[(&'static str, &str)]) {
         self.record_metric(name, 0, Some(v), attrs);
+    }
+
+    fn set_gauge(&self, name: &'static str, v: f64, attrs: &[(&'static str, &str)]) {
+        self.push(Recorded::Gauge {
+            name: name.to_owned(),
+            value: v,
+            attrs: owned_attrs(attrs),
+        });
     }
 
     fn trace_context(&self) -> Option<TraceContext> {

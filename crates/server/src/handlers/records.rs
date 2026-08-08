@@ -1,14 +1,9 @@
-//! Dynamic resource handlers (`/v1/{resource}` + `/import`). Thin adapters over
-//! [`ResourceService`](crate::services::resource::ResourceService).
+//! Dynamic resource handlers (`/v1/{resource}` + `/import`), thin REST-style
+//! adapters (`index`/`show`/`store`/`replace`/`update`/`destroy`/`import`)
+//! over [`ResourceService`](crate::services::resource::ResourceService).
 //!
-//! Ported from `crates/api/src/handlers/resources.rs`. REST-style names:
-//! `index`/`show`/`store`/`replace`/`update`/`destroy`/`import`.
-//!
-//! Each handler extracts the request (state, the middleware-supplied
-//! [`ResourceContext`] + [`MiddlewarePrincipal`], path/query/body), parses the
-//! query string via [`crate::http::list_query`], calls one `state.records().*`
-//! method, and maps the [`ServiceError`] / success payload to a `validation`
-//! JSON:API response.
+//! Each handler parses the request, calls one `state.records().*` method, and
+//! maps the [`ServiceError`] / success payload to a JSON:API response.
 
 use std::collections::HashMap;
 
@@ -33,15 +28,9 @@ use crate::services::resource::{
 };
 use crate::state::AppState;
 
-// ---------------------------------------------------------------------------
-// GET /v1/{resource}
-// ---------------------------------------------------------------------------
-
-/// `GET /v1/{resource}` — list records in `resource`'s table as a JSON:API
-/// collection, honoring the documented
-/// `?_limit / _offset / _sort / fields / field__op=value / include=path[,…]`
-/// grammar and projecting attributes to the role-allowed fields (and, if the
-/// request narrows it further via `?fields=`, to that intersection).
+/// `GET /v1/{resource}` — lists records as a JSON:API collection, honoring
+/// the `?_limit/_offset/_sort/fields/field__op=value/include=` query grammar
+/// and projecting attributes to the role-allowed fields.
 pub(crate) async fn index(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -74,14 +63,9 @@ pub(crate) async fn index(
     }
 }
 
-// ---------------------------------------------------------------------------
-// GET /v1/{resource}/{id}
-// ---------------------------------------------------------------------------
-
-/// `GET /v1/{resource}/{id}` — fetch a single record as a JSON:API resource,
-/// projected to the caller-allowed fields. Accepts the same `?include=`
-/// grammar as `index`; other query params (sort, limit, etc.) are parsed for
-/// envelope consistency but have no effect on a single-row read.
+/// `GET /v1/{resource}/{id}` — fetches a single record as a JSON:API
+/// resource, projected to caller-allowed fields. Accepts the same
+/// `?include=` grammar as `index`.
 pub(crate) async fn show(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -114,38 +98,27 @@ pub(crate) async fn show(
     }
 }
 
-// ---------------------------------------------------------------------------
-// POST /v1/{resource}
-// ---------------------------------------------------------------------------
-
 /// JSON:API request envelope for `POST /v1/{resource}`:
+/// `{ "data": { "type": "<resource>", "attributes": { ... } } }`.
 ///
-/// ```json
-/// { "data": { "type": "<resource>", "attributes": { ... } } }
-/// ```
-///
-/// `Validate` is a no-op because the meaningful checks (required, type-shape,
-/// enum membership) depend on the per-request `ResourceContext` and are run in
-/// the service.
+/// `Validate` is a no-op; the real checks depend on the per-request
+/// `ResourceContext` and run in the service.
 #[derive(Debug, Deserialize)]
 pub(crate) struct StoreRequest {
     pub data: StoreData,
 }
 
-/// JSON:API resource object envelope for `POST /v1/{resource}`. The named
-/// fields cover every member the JSON:API spec permits in a resource object
-/// (`type`, `id`, `lid`, `attributes`, `relationships`, `links`, `meta`) so a
-/// well-formed client request is never wrongly flagged as malformed. Anything
-/// else falls into `extras` via `#[serde(flatten)]` and is surfaced as a
-/// per-key `unknown_field` validation error pointing at `/data/<key>`.
+/// JSON:API resource object envelope for `POST /v1/{resource}`. Named fields
+/// cover every member the spec permits in a resource object; anything else
+/// falls into `extras` via `#[serde(flatten)]` and surfaces as a per-key
+/// `unknown_field` error pointing at `/data/<key>`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct StoreData {
     #[serde(rename = "type")]
     pub type_name: Option<String>,
     #[serde(default)]
     pub attributes: Map<String, Value>,
-    // The remaining JSON:API envelope members are accepted (so we don't flag
-    // them as unknown) but not consumed by this handler yet.
+    // Accepted so they aren't flagged as unknown, but not consumed here yet.
     #[allow(dead_code)]
     pub id: Option<Value>,
     #[allow(dead_code)]
@@ -156,8 +129,8 @@ pub(crate) struct StoreData {
     pub links: Option<Value>,
     #[allow(dead_code)]
     pub meta: Option<Value>,
-    /// Catch-all for envelope members the JSON:API spec doesn't define. The
-    /// service emits an `unknown_field` error for each entry.
+    /// Catch-all for undefined envelope members; each surfaces as an
+    /// `unknown_field` error.
     #[serde(flatten)]
     pub extras: Map<String, Value>,
 }
@@ -168,10 +141,9 @@ impl Validate for StoreRequest {
     }
 }
 
-/// `POST /v1/{resource}` — create a single record. The body is parsed as a
-/// JSON:API document, projected to the caller-allowed fields, validated against
-/// each field's declared `field_type`, `required`, and `enum_values`, then
-/// inserted. Returns the freshly-created resource object with status 201.
+/// `POST /v1/{resource}` — creates a record: parses a JSON:API body,
+/// validates against each field's type/required/enum rules, then inserts.
+/// Returns the created resource with status 201.
 pub(crate) async fn store(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -196,14 +168,9 @@ pub(crate) async fn store(
     }
 }
 
-// ---------------------------------------------------------------------------
-// PUT /v1/{resource}/{id}
-// ---------------------------------------------------------------------------
-
-/// `PUT /v1/{resource}/{id}` — full replacement of a record's attributes. Runs
-/// the same validation pipeline as `store` (every required field must be
-/// present unless it has a default), then clobbers the row's `data` JSONB.
-/// Returns the post-write resource object with status 200.
+/// `PUT /v1/{resource}/{id}` — full replacement of a record's attributes,
+/// same validation pipeline as `store`. Returns the updated resource with
+/// status 200.
 pub(crate) async fn replace(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -239,13 +206,8 @@ pub(crate) async fn replace(
     }
 }
 
-// ---------------------------------------------------------------------------
-// PATCH /v1/{resource}/{id}
-// ---------------------------------------------------------------------------
-
-/// `PATCH /v1/{resource}/{id}` — partial update. Only the attributes supplied
-/// in the body are validated and merged into the row's `data` JSONB; absent
-/// fields are preserved, so the required-field check is skipped.
+/// `PATCH /v1/{resource}/{id}` — partial update; only supplied attributes
+/// are validated and merged, so the required-field check is skipped.
 pub(crate) async fn update(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -281,14 +243,9 @@ pub(crate) async fn update(
     }
 }
 
-// ---------------------------------------------------------------------------
-// DELETE /v1/{resource}/{id}
-// ---------------------------------------------------------------------------
-
-/// `DELETE /v1/{resource}/{id}` — soft-delete a record (sets `deleted_at`).
-/// Responds 204 with an empty body. Rows the caller can't see (missing, already
-/// deleted, or filtered out by the permission's row-filter) yield 404 — never
-/// 403 — to avoid leaking row existence.
+/// `DELETE /v1/{resource}/{id}` — soft-deletes a record (sets `deleted_at`),
+/// responding 204. Rows the caller can't see yield 404, never 403, to avoid
+/// leaking row existence.
 pub(crate) async fn destroy(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -319,30 +276,18 @@ pub(crate) async fn destroy(
     }
 }
 
-// ---------------------------------------------------------------------------
-// POST /v1/{resource}/import?action=<preview|import>
-// ---------------------------------------------------------------------------
-//
-// Two actions selected via the `action` query parameter:
-//
-// - `preview` — synchronously analyze the uploaded CSV against the resource
-//   schema (visible to the caller) and return a structured preview report.
-// - `import`  — validate every row strictly (no auto-injection of any field
-//   from the request principal); if every row is valid, stage the rows in
-//   `csv_imports`/`csv_import_rows` and dispatch a Laravel-style job batch
-//   of ≤10-row inserts. Returns `202 Accepted` with the batch id.
-//
-// The CSV is expected as the raw request body. Content-Type is not enforced.
-//
-// The `resource_context` middleware already mapped this route to
-// `Action::Import` based on the matched path, so the role/permission check is
-// done by the time we get here.
-
 #[derive(Deserialize)]
 pub(crate) struct ImportQuery {
     action: String,
 }
 
+/// `POST /v1/{resource}/import?action=<preview|import>` — `preview`
+/// analyzes the uploaded CSV against the resource schema and returns a
+/// report; `import` strictly validates every row and, if all pass, stages
+/// them and dispatches a batched import job, returning 202 with the batch id.
+///
+/// The `resource_context` middleware already validated `Action::Import` for
+/// this route, so no separate permission check happens here.
 pub(crate) async fn import(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -375,9 +320,11 @@ pub(crate) async fn import(
         return bad_request("MISSING_FILE", "request body must contain the CSV data");
     }
 
-    let parsed = match parse_csv(&body[..]) {
-        Ok(p) => p,
-        Err(err) => {
+    // CSV parsing is CPU-bound and non-yielding; run it on the blocking
+    // thread pool rather than the async request thread.
+    let parsed = match tokio::task::spawn_blocking(move || parse_csv(&body[..])).await {
+        Ok(Ok(parsed)) => parsed,
+        Ok(Err(err)) => {
             return ErrorDocument::single(
                 StatusCode::BAD_REQUEST,
                 "INVALID_CSV",
@@ -385,6 +332,10 @@ pub(crate) async fn import(
                 err.to_string(),
             )
             .into_response_with(StatusCode::BAD_REQUEST);
+        }
+        Err(join_err) => {
+            tracing::error!(error = %join_err, "CSV parse task failed to complete");
+            return internal_error("failed to parse the uploaded CSV");
         }
     };
 
@@ -394,7 +345,21 @@ pub(crate) async fn import(
 
     match action {
         ImportAction::Preview => {
-            let report = scope.in_scope(|| state.records().import_preview(&ctx, &parsed));
+            // Strict schema-vs-header validation, also CPU-bound; keep it off
+            // the async thread the same way.
+            let service = state.records();
+            let preview_scope = scope.clone();
+            let report = match tokio::task::spawn_blocking(move || {
+                preview_scope.in_scope(|| service.import_preview(&ctx, &parsed))
+            })
+            .await
+            {
+                Ok(report) => report,
+                Err(join_err) => {
+                    tracing::error!(error = %join_err, "CSV preview task failed to complete");
+                    return internal_error("failed to preview the uploaded CSV");
+                }
+            };
             preview_response(&resource_name, &report)
         }
         ImportAction::Import => {
@@ -420,21 +385,8 @@ enum ImportAction {
     Import,
 }
 
-// ---------------------------------------------------------------------------
-// Response shaping.
-// ---------------------------------------------------------------------------
-
-/// Map a [`ServiceError`] to the JSON:API response the former `api` crate
-/// produced inline for the corresponding failure, tagging the handler's
-/// [`otel::Scope`] with a stable `charter.error.code` plus the
-/// `exception.type`/`exception.message` pair along the way.
-///
-/// Three variants don't carry a single `&'static str` JSON:API code the way
-/// `TypeMismatch`/`NotFound`/`EmptyCsv`/`TooManyRows` do (they wrap a
-/// collection of per-field/per-row errors instead), so this picks one stable
-/// code per variant for the span attribute: `BadParams` -> `"BAD_PARAMS"`,
-/// `Validation` -> `"VALIDATION_FAILED"`, `RowValidation` ->
-/// `"ROW_VALIDATION_FAILED"`.
+/// Maps a [`ServiceError`] to its JSON:API response, tagging the handler's
+/// [`otel::Scope`] with a stable `charter.error.code` for each variant.
 fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
     match err {
         ServiceError::BadParams(errors) => {
@@ -506,12 +458,9 @@ fn finalize(data: Value, included: Vec<Value>, meta: Option<Value>) -> Document<
     doc
 }
 
-/// Pagination state for a JSON:API list response.
-///
-/// `total` is the count of rows matching the query's filters, ignoring
-/// `_limit`/`_offset`, so clients can drive a paged UI from a single request.
-/// `pages` is reported as at least 1 even when `total == 0` so that
-/// `currentPage <= pages` always holds.
+/// Pagination metadata for a JSON:API list response. `total` ignores
+/// `_limit`/`_offset`. `pages` is reported as at least 1 even when
+/// `total == 0` so `currentPage <= pages` always holds.
 fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
     let pages = if limit > 0 {
         ((total + limit - 1) / limit).max(1)

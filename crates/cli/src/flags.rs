@@ -3,37 +3,20 @@
 //! clap accepts any `Fn(&str) -> Result<T, E>` as a `value_parser`, so these are
 //! plain functions rather than `TypedValueParser` implementations.
 
-/// Parse a boolean flag the way the rest of the codebase reads truthiness.
+/// Parse a boolean flag the way the rest of the codebase reads truthiness
+/// (trim + ASCII-lowercase, matching the `disabled_from_env()` helpers
+/// elsewhere in the project — see `crates/docs`, `crates/mcp_server`, and
+/// `crates/server/src/handlers/{openapi,metadata}`).
 ///
-/// The value is trimmed and lowercased, then matched against the same spellings
-/// the `disabled_from_env()` helpers use — `crates/docs/src/lib.rs`,
-/// `crates/mcp_server/src/lib.rs`, `crates/server/src/handlers/openapi.rs` and
-/// `crates/server/src/handlers/metadata/mod.rs` all apply the identical
-/// trim + ASCII-lowercase + `1`/`true`/`on`/`yes` rule. Routing clap through
-/// this parser keeps a single truthiness convention across the project, so a
-/// value that switches a feature off in one place switches it off everywhere.
-///
-/// This parser exists because clap runs values sourced from `env = ...` through
-/// the argument's value parser, and the default parser for a `bool` field is
-/// `BoolValueParser`, which only accepts the byte-exact strings `"true"` and
-/// `"false"`. Without this, `CHARTER_DISABLE_DOCS=1` would abort the process
-/// during argument parsing instead of doing the obvious thing.
-///
-/// # Accepted values
-///
-/// - true: `1`, `true`, `on`, `yes`
-/// - false: empty, `0`, `false`, `off`, `no`
-///
-/// The empty string maps to `false` on purpose: `.env` files routinely carry
-/// bare `KEY=` lines, and a user who writes one means "leave this alone" rather
-/// than "fail to start".
+/// clap's default `bool` parser only accepts byte-exact `"true"`/`"false"`,
+/// which would abort on `CHARTER_DISABLE_DOCS=1`. Accepts `1`/`true`/`on`/
+/// `yes` as true and empty/`0`/`false`/`off`/`no` as false; empty maps to
+/// false so a bare `KEY=` line in `.env` means "leave this alone".
 ///
 /// # Errors
 ///
-/// Returns an error naming the offending value and listing the accepted
-/// spellings when the value is not recognised. Failing loudly is deliberate —
-/// a typo such as `CHARTER_DISABLE_DOCS=flase` should not silently unmount the
-/// docs site by being read as "not truthy".
+/// Errors on an unrecognised value, naming it and the accepted spellings —
+/// a typo like `flase` should not silently be read as "not truthy".
 pub(crate) fn truthy(value: &str) -> Result<bool, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Ok(true),
@@ -45,16 +28,12 @@ pub(crate) fn truthy(value: &str) -> Result<bool, String> {
 }
 
 /// Parse a small unsigned level, such as a repeatable verbosity count supplied
-/// as a single number.
-///
-/// The value is trimmed before parsing. An empty value yields `0` for the same
-/// reason [`truthy`] treats it as `false`: a bare `KEY=` line in a `.env` file
-/// means "unset", and the natural reading of an unset level is the lowest one.
+/// as a single number. Trims before parsing; empty yields `0`, for the same
+/// reason [`truthy`] treats empty as `false`.
 ///
 /// # Errors
 ///
-/// Returns an error naming the offending value and the valid range when the
-/// value is not an integer in `0..=255`.
+/// Errors naming the offending value when it isn't an integer in `0..=255`.
 pub(crate) fn level(value: &str) -> Result<u8, String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {

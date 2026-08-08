@@ -23,11 +23,9 @@ Examples:
 pub(crate) struct InitArgs;
 
 impl InitArgs {
-    // sync entrypoint: dispatch stays uniform across subcommands
-    //
-    // `&self` is unused because `InitArgs` has no fields, but every
-    // subcommand is dispatched as `args.run(&ctx)` — making this one an
-    // associated function would break that uniformity for no gain.
+    // `&self` is unused (no fields), but every subcommand dispatches as
+    // `args.run(&ctx)`; an associated function here would break that
+    // uniformity for no gain.
     #[allow(clippy::unused_self)]
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> Result<()> {
         let cwd = std::env::current_dir()?;

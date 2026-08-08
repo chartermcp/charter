@@ -14,10 +14,6 @@ use crate::RegistryError;
 use crate::rules::{LONG_TEXT_MAX, NAME_MAX};
 
 /// Validate-then-persist wrapper over [`db::Resources`].
-///
-/// Mirrors `db::Resources`'s naming and `::new(db: Arc<dyn Database>)`
-/// constructor shape, so a call site migrating from `db::Resources` to this
-/// type only needs to change a `use`.
 #[derive(Clone)]
 pub struct Resources {
     repo: db::Resources,
@@ -44,24 +40,13 @@ impl Resources {
     pub async fn create(&self, input: CreateResourceInput) -> Result<ResourceRow, RegistryError> {
         Self::validate_shape(&input)?;
 
-        // Advisory, not authoritative: `exists_by_name` and the INSERT below
-        // are two separate round-trips, so under a race two callers can both
-        // pass this check and then one still hits the real `UNIQUE(name)`
-        // constraint on `resources` — which is fine and deliberate, Postgres
-        // is still the source of truth for uniqueness. This check exists so
-        // the common (non-racing) case gets a clean, immediate 409 instead of
-        // waiting on a round-trip to the INSERT to find out.
-        //
-        // The synthesized error below is shaped to match what Postgres
-        // itself emits on that constraint: `resources_name_key` is Postgres'
-        // default constraint name for `name text UNIQUE` on `resources` (see
-        // `crates/db/src/schema.rs`), and the `detail` string mimics the
-        // `Key (name)=(...) already exists.` line Postgres attaches to a
-        // real unique-violation error. That keeps `map_database_error` in
-        // the server crate — which parses that exact `DETAIL` shape — able
-        // to render an identical 409 either way, so
-        // `resources_duplicate_name_is_409_conflict` stays green whichever
-        // path produced the error.
+        // Advisory, not authoritative: this and the INSERT are separate
+        // round-trips, so a race can still hit the real `UNIQUE(name)`
+        // constraint — that's fine, Postgres remains the source of truth.
+        // This just gives the common case a clean, immediate 409. The
+        // synthesized error mimics Postgres' real unique-violation shape
+        // (`resources_name_key` / `Key (name)=(...) already exists.`) so
+        // `map_database_error` renders an identical 409 either way.
         if self.repo.exists_by_name(&input.name).await? {
             return Err(RegistryError::Database(db::Error::UniqueViolation {
                 constraint: Some("resources_name_key".to_owned()),
@@ -115,14 +100,9 @@ impl Resources {
         Ok(self.repo.delete(id).await?)
     }
 
-    /// DB-free validation entry point for `CreateResourceInput`.
-    ///
-    /// Lets `crates/config` validate a resource before running its own
-    /// upsert SQL, without needing a `Database` handle or going through
-    /// `create`'s pre-flight name-conflict lookup (config's own upsert
-    /// already handles "does this name exist"). `create` calls this rather
-    /// than duplicating the rule list, so the HTTP path and the config path
-    /// can never drift.
+    /// DB-free validation entry point for `CreateResourceInput`, used by
+    /// `crates/config` without a `Database` handle or the name-conflict
+    /// pre-flight (its own upsert already handles that).
     pub fn validate_shape(input: &CreateResourceInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         v.check("name", &input.name.as_str(), |s| required_str(s))

@@ -1,9 +1,7 @@
 //! End-to-end tests for the background-job queue: dispatch via the public
 //! `Queue` API, run a real `Worker` against a testcontainers Postgres, and
-//! observe persistence in `job_runs` (a per-test scratch table the jobs write
-//! into). These tests exercise the FOR UPDATE SKIP LOCKED contract in
-//! anger — particularly the two-worker case, which would surface any
-//! double-claim bug as duplicate rows.
+//! observe persistence in `job_runs`. Exercises the FOR UPDATE SKIP LOCKED
+//! contract, particularly the two-worker case (surfaces double-claim bugs).
 
 #![allow(
     clippy::unwrap_used,
@@ -85,11 +83,7 @@ async fn wait_until_drained(pool: &Pool, timeout: Duration) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// CounterJob: writes its value into `job_runs`. Used by the basic and
-// many-jobs tests.
-// ---------------------------------------------------------------------------
-
+// Writes its value into `job_runs`.
 #[derive(Serialize, Deserialize)]
 struct CounterJob {
     value: i64,
@@ -111,11 +105,8 @@ impl Job for CounterJob {
     }
 }
 
-// ---------------------------------------------------------------------------
-// FlakyJob: fails the first two attempts, succeeds on the third. Used to
-// verify retry-with-backoff lands the row eventually and records `attempts`.
-// ---------------------------------------------------------------------------
-
+// Fails the first two attempts, succeeds on the third; verifies
+// retry-with-backoff lands the row eventually.
 static FLAKY_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Serialize, Deserialize)]
@@ -146,10 +137,6 @@ impl Job for FlakyJob {
         Duration::from_millis(50)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn dispatches_and_runs_jobs() {

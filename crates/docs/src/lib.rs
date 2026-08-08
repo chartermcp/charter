@@ -1,9 +1,8 @@
 //! Server-rendered API documentation site.
 //!
-//! Serves a three-column, mobile-responsive docs site under `/docs`, driven by
-//! the same `OpenAPI` spec the `openapi` crate generates from the live registry
-//! (`openapi::build_spec`). Mounted at the root by the composition root and
-//! gated by [`disabled_from_env`].
+//! Serves a three-column docs site under `/docs`, driven by the same `OpenAPI`
+//! spec the `openapi` crate generates from the live registry. Mounted at the
+//! root by the composition root and gated by [`disabled_from_env`].
 //!
 //! ```ignore
 //! if !docs::disabled_from_env() {
@@ -44,9 +43,8 @@ use crate::state::DocsState;
 /// Build the docs router. Owns its full `/docs/...` paths so the composition
 /// root can `.merge` it alongside the API router.
 ///
-/// `version` is shown in the header — pass the binary's `CARGO_PKG_VERSION` so
-/// the docs report the Charter application version (not the spec's
-/// `info.version`, which is the `openapi` crate's own version).
+/// `version` is shown in the header — pass the binary's `CARGO_PKG_VERSION`,
+/// not the spec's `info.version` (the `openapi` crate's own version).
 ///
 /// Routes:
 ///   - `/docs`                    — introduction + resource index
@@ -68,9 +66,8 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
         })
 }
 
-/// Honor `CHARTER_DISABLE_DOCS` (opt-out). Truthy values (`1`/`true`/`on`/`yes`)
-/// tell the composition root to skip mounting the docs router, mirroring
-/// `CHARTER_DISABLE_OPENAPI` in the server crate.
+/// Honor `CHARTER_DISABLE_DOCS` (opt-out); truthy values (`1`/`true`/`on`/`yes`)
+/// tell the composition root to skip mounting the docs router.
 pub fn disabled_from_env() -> bool {
     std::env::var("CHARTER_DISABLE_DOCS").is_ok_and(|v| {
         matches!(

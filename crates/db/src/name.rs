@@ -4,14 +4,10 @@ const MAX_LEN: usize = 63;
 const HASH_HEX_LEN: usize = 8;
 
 /// Return a Postgres-safe identifier derived from `raw` for a user-defined
-/// resource table.
-///
-/// - The result is always prefixed with `_` so resource tables never collide
-///   with system tables (`users`, `resources`, …).
-/// - Characters outside `[a-z0-9_]` are lowercased or replaced with `_`.
-/// - Names longer than 63 bytes are truncated and suffixed with `_<8 hex>`
-///   derived from the *original* input. The same input always yields the
-///   same output.
+/// resource table: prefixed with `_` (so it never collides with system
+/// tables), characters outside `[a-z0-9_]` lowercased or replaced with `_`,
+/// and names over 63 bytes truncated with a deterministic `_<8 hex>` suffix
+/// derived from the original input.
 pub fn safe_table_name(raw: &str) -> String {
     let normalized: String = raw
         .chars()

@@ -1,8 +1,6 @@
 //! Pure `OpenAPI` 3.1 generator: `(resources, fields, permissions)` → JSON.
 //!
-//! No DB, no Axum types — just `serde_json::Value`. That makes the bulk of
-//! the spec testable as a unit test (no testcontainers needed) and keeps
-//! the on-wire format trivial to inspect.
+//! No DB, no Axum types — just `serde_json::Value`, so most of it is unit-testable.
 
 use std::collections::BTreeSet;
 
@@ -36,8 +34,7 @@ pub fn build_spec(
         crate::metadata::add_registry_paths(&mut paths);
     }
 
-    // The auth surface is mounted unconditionally by the api crate, so its
-    // paths are always part of the spec.
+    // Auth is mounted unconditionally by the api crate, so always in the spec.
     crate::auth::add_auth_paths(&mut paths);
 
     json!({
@@ -59,15 +56,8 @@ fn info() -> Value {
 
 const fn info_description() -> &'static str {
     "Auto-generated documentation. Paths under \
-     `/v1/{resource}` are derived from the live registry tables; pass \
-     `?registry=true` to also include the `/v1/metadata/*` registry-management \
-     routes (admin-only). Authentication endpoints (sign-up, sign-in, API \
-     keys) live under `/api/auth`."
+     `/v1/{resource}` are derived from the live registry tables."
 }
-
-// ---------------------------------------------------------------------------
-// Grouping
-// ---------------------------------------------------------------------------
 
 type ResourceEntry<'a> = (&'a ResourceRow, Vec<&'a FieldRow>, Vec<&'a PermissionRow>);
 
@@ -91,15 +81,10 @@ fn group_by_resource<'a>(
             entry.2.push(perm);
         }
     }
-    // Stable, alphabetical path order so the generated spec is reproducible
-    // — important for tests and human-readable diffs.
+    // Alphabetical order keeps the generated spec reproducible.
     out.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     out
 }
-
-// ---------------------------------------------------------------------------
-// Per-resource path emission
-// ---------------------------------------------------------------------------
 
 fn add_resource_paths(
     paths: &mut Map<String, Value>,
@@ -110,8 +95,7 @@ fn add_resource_paths(
     let name = resource.name.as_str();
     let tag = name.to_owned();
 
-    // Collection path: GET (always — even if no role currently has `read`,
-    // the route exists) + POST (only when at least one role has `create`).
+    // GET always present; POST only when a role has `create`.
     let has_create = permissions.iter().any(|p| p.action == "create");
     let has_import = permissions.iter().any(|p| p.action == "import");
     let writable = !resource.read_only;
@@ -129,11 +113,8 @@ fn add_resource_paths(
     }
     paths.insert(format!("/v1/{name}"), Value::Object(collection_ops));
 
-    // Item path: GET is always present. PUT/PATCH (replace/update) appear when a
-    // role can `update`, and DELETE when a role can `delete` — and only for
-    // writable resources. This mirrors the collection POST gating: advertise an
-    // operation when at least one role can perform it, not merely because the
-    // route is wired.
+    // Same gating as the collection path: GET always, PUT/PATCH/DELETE only
+    // when a role has the matching permission and the resource is writable.
     let has_update = permissions.iter().any(|p| p.action == "update");
     let has_delete = permissions.iter().any(|p| p.action == "delete");
     let mut item_ops = Map::new();
@@ -147,8 +128,7 @@ fn add_resource_paths(
     }
     paths.insert(format!("/v1/{name}/{{id}}"), Value::Object(item_ops));
 
-    // Bulk-import path: only when at least one role has the `import`
-    // permission (`POST /v1/{name}/import?action=preview|import`).
+    // Only when a role has `import`.
     if writable && has_import {
         let mut import_ops = Map::new();
         import_ops.insert("post".to_owned(), import_operation(name, &tag));
@@ -388,10 +368,8 @@ fn import_operation(resource_name: &str, tag: &str) -> Value {
     })
 }
 
-/// Response body for `POST /v1/{resource}/import?action=preview` (200). Mirrors
-/// `preview_response` in `crates/api/src/handlers/resources.rs`: a JSON:API
-/// document whose `data` is a synthetic `csv_import_preview` resource keyed by
-/// the resource name. Keep the two in sync.
+/// Response body for `POST /v1/{resource}/import?action=preview` (200).
+/// Mirrors `preview_response` in `crates/server/src/handlers/records.rs` — keep in sync.
 fn import_preview_response_schema(resource_name: &str) -> Value {
     json!({
         "type": "object",
@@ -519,10 +497,8 @@ fn import_type_mismatch_schema() -> Value {
     })
 }
 
-/// Response body for `POST /v1/{resource}/import?action=import` (202). Mirrors
-/// the `import_branch` response in `crates/api/src/handlers/resources.rs`: a
-/// JSON:API document whose `data` is a `csv_import` resource describing the
-/// staged batch. Keep the two in sync.
+/// Response body for `POST /v1/{resource}/import?action=import` (202).
+/// Mirrors `import_accepted_response` in `crates/server/src/handlers/records.rs` — keep in sync.
 fn import_accepted_response_schema() -> Value {
     json!({
         "type": "object",
@@ -585,10 +561,6 @@ fn import_accepted_response_schema() -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Query parameters for the list endpoint
-// ---------------------------------------------------------------------------
-
 fn list_query_parameters(fields: &[&FieldRow]) -> Vec<Value> {
     let mut params = vec![
         json!({
@@ -623,8 +595,7 @@ fn list_query_parameters(fields: &[&FieldRow]) -> Vec<Value> {
         params.push(include_parameter(fields));
     }
 
-    // Per-field filter operators. Sorted by field name + op so tests can
-    // assert on stable param ordering and humans see a tidy list.
+    // Sorted by field name + op for stable, reproducible ordering.
     let mut filter_params: Vec<Value> = Vec::new();
     for field in fields {
         for op in operators_for(field) {
@@ -691,27 +662,12 @@ fn id_path_parameter() -> Value {
     })
 }
 
-/// Available filter operators for a field. Mirrors `parse_op` in
-/// `list_query.rs`; keep the two in sync.
+/// Filter operators for a field. `db::DbFilterOp` is the source of truth for
+/// the vocabulary; mirrors `parse_op` in `crates/db/src/list_query.rs`.
 fn operators_for(field: &FieldRow) -> Vec<&'static str> {
-    let mut ops = vec![
-        "eq",
-        "neq",
-        "gt",
-        "gte",
-        "lt",
-        "lte",
-        "in",
-        "nin",
-        "is_null",
-        "is_not_null",
-    ];
+    let mut ops = db::DbFilterOp::BASE.to_vec();
     if field.searchable && matches!(field.field_type.as_str(), "string" | "text") {
-        ops.push("like");
-        ops.push("ilike");
-        ops.push("contains");
-        ops.push("starts_with");
-        ops.push("ends_with");
+        ops.extend_from_slice(db::DbFilterOp::TEXT_EXTRAS);
     }
     ops
 }
@@ -730,10 +686,6 @@ fn filter_schema(field: &FieldRow, op: &str) -> Value {
         _ => attribute_schema(field, AttributeContext::Filter),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Response and request schemas
-// ---------------------------------------------------------------------------
 
 fn collection_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     json!({
@@ -848,11 +800,8 @@ fn resource_object_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     })
 }
 
-/// Whether we're building the schema for a request body (only the field-
-/// defined attributes) or a response (those plus the server-managed
-/// `created_at` / `updated_at` timestamps). `PartialRequest` is the PATCH
-/// variant: same attributes as `Request` but nothing is marked `required`,
-/// since a partial update may omit any field.
+/// Which schema variant to build: create/replace request, PATCH request
+/// (same fields, none required), or response (adds server-managed timestamps).
 #[derive(Clone, Copy)]
 enum AttributeContext {
     Request,
@@ -890,9 +839,7 @@ fn attributes_schema(fields: &[&FieldRow], context: AttributeContext) -> Value {
     Value::Object(schema)
 }
 
-/// Map a single field to its JSON Schema. Used both for the attribute object
-/// and for individual filter parameters (which want the same type info but
-/// no nested constraints).
+/// Map a single field to its JSON Schema; also used for filter parameters.
 fn attribute_schema(field: &FieldRow, context: AttributeContext) -> Value {
     let mut schema = base_schema_for_type(field);
     apply_declared_validations(&mut schema, field);
@@ -938,10 +885,8 @@ fn base_schema_for_type(field: &FieldRow) -> Value {
     }
 }
 
-/// Translate the per-field `validations` array into JSON Schema constraints
-/// (`minLength`, `maxLength`, `minimum`, `maximum`). The `integer` validation
-/// rule promotes `type: number` to `type: integer` so consumers generate the
-/// right code.
+/// Translate the per-field `validations` array into JSON Schema constraints.
+/// The `integer` rule promotes `type: number` to `type: integer`.
 fn apply_declared_validations(schema: &mut Value, field: &FieldRow) {
     let Some(rules) = field.validations.as_ref().and_then(Value::as_array) else {
         return;
@@ -977,9 +922,7 @@ fn apply_declared_validations(schema: &mut Value, field: &FieldRow) {
                     map.insert("maximum".to_owned(), Value::from(n));
                 }
             }
-            // Only meaningful when the base type was `number`; otherwise
-            // leave the existing type alone so consumers don't see e.g.
-            // `type: integer` on a string column.
+            // Only applies when the base type is `number`; leave others alone.
             "integer" if map.get("type").and_then(Value::as_str) == Some("number") => {
                 map.insert("type".to_owned(), Value::String("integer".to_owned()));
             }
@@ -1025,8 +968,7 @@ fn create_description(resource_name: &str, resource: &ResourceRow) -> String {
 use crate::schemas::error_response as error_ref;
 
 // The `/v1/metadata/*` registry routes (admin-only, opt-in via
-// `?registry=true`) are generated by [`crate::metadata`], which carries typed
-// request/response schemas and embedded examples — see `add_registry_paths`.
+// `?registry=true`) are generated by [`crate::metadata::add_registry_paths`].
 
 #[cfg(test)]
 mod tests {
@@ -1087,8 +1029,7 @@ mod tests {
 
     #[test]
     fn disabled_resources_are_omitted() {
-        // The spec always carries the static `/api/auth/*` paths, so assert
-        // specifically that no resource (`/v1/*`) path was emitted.
+        // `/api/auth/*` paths are always present, so check specifically for `/v1/*`.
         let r = resource("disabled_thing", false, false);
         let spec = build_spec(&[r], &[], &[], false);
         assert!(
@@ -1127,16 +1068,11 @@ mod tests {
 
     #[test]
     fn import_responses_have_defined_schemas() {
-        // The preview (200) and import (202) responses must carry structured
-        // schemas, not the old `{ "type": "object" }` placeholder — they're the
-        // contract `crates/api/.../resources.rs` serializes.
         let r = resource("things", true, false);
         let p = permission(r.id, "agent", "import");
         let spec = build_spec(&[r], &[], &[p], false);
         let import = &spec["paths"]["/v1/things/import"]["post"];
 
-        // Preview (200): JSON:API doc with a `csv_import_preview` resource whose
-        // attributes spell out the report shape.
         let preview_attrs = &import["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]
             ["properties"]["data"]["properties"]["attributes"];
         let preview_props = preview_attrs["properties"].as_object().unwrap();
@@ -1159,7 +1095,6 @@ mod tests {
             "each mapping entry documents its CSV header"
         );
 
-        // Import (202): a `csv_import` resource with batch-tracking attributes.
         let accepted = &import["responses"]["202"]["content"]["application/vnd.api+json"]["schema"]
             ["properties"]["data"];
         assert_eq!(
@@ -1190,7 +1125,6 @@ mod tests {
         assert!(off["paths"]["/v1/metadata/resources"].is_null());
         let on = build_spec(&[r], &[], &[], true);
         assert!(on["paths"]["/v1/metadata/resources"]["get"].is_object());
-        // Each registry op carries BearerAuth.
         let security = &on["paths"]["/v1/metadata/resources"]["get"]["security"];
         assert!(
             security[0].get("BearerAuth").is_some(),
@@ -1200,8 +1134,6 @@ mod tests {
 
     #[test]
     fn item_verbs_track_update_and_delete_permissions() {
-        // A writable resource whose roles can update + delete exposes
-        // PUT/PATCH/DELETE on the item path alongside GET.
         let r = resource("things", true, false);
         let perms = [
             permission(r.id, "agent", "update"),
@@ -1226,7 +1158,6 @@ mod tests {
 
     #[test]
     fn item_verbs_absent_without_write_permissions() {
-        // Read-only resource (and no update/delete perms): item path is GET-only.
         let r = resource("things", true, true);
         let p = permission(r.id, "user", "read");
         let spec = build_spec(&[r], &[], &[p], false);
@@ -1245,8 +1176,6 @@ mod tests {
 
     #[test]
     fn patch_body_marks_no_attribute_required() {
-        // PATCH is a partial update — even a YAML-required field must not be
-        // listed as required in the PATCH request schema.
         let r = resource("things", true, false);
         let mut f = field(r.id, "title", "string");
         f.required = true;
@@ -1296,6 +1225,231 @@ mod tests {
         assert_eq!(
             attrs["properties"]["count"]["type"].as_str(),
             Some("integer")
+        );
+    }
+
+    // Below: exercise build_spec's pure output directly rather than through
+    // a live server (see CLAUDE.md's testing strategy).
+
+    #[test]
+    fn envelope_and_resource_paths_present() {
+        let resources: Vec<ResourceRow> = ["properties", "favorites", "users"]
+            .into_iter()
+            .map(|n| resource(n, true, false))
+            .collect();
+        let spec = build_spec(&resources, &[], &[], false);
+
+        assert_eq!(spec["openapi"].as_str(), Some("3.1.0"));
+        assert!(spec["info"].is_object(), "info object must be present");
+        assert!(
+            spec["info"]["title"].as_str().is_some(),
+            "info.title required"
+        );
+        assert!(
+            spec["info"]["version"].as_str().is_some(),
+            "info.version required"
+        );
+
+        for name in ["properties", "favorites", "users"] {
+            assert!(
+                spec["paths"][format!("/v1/{name}")].is_object(),
+                "expected /v1/{name} path"
+            );
+            assert!(
+                spec["paths"][format!("/v1/{name}/{{id}}")].is_object(),
+                "expected /v1/{name}/{{id}} path"
+            );
+        }
+    }
+
+    #[test]
+    fn paths_reflect_per_resource_operations() {
+        let properties = resource("properties", true, false);
+        let favorites = resource("favorites", true, false);
+        let users = resource("users", true, true);
+
+        let perms = [
+            permission(properties.id, "agent", "create"),
+            permission(properties.id, "agent", "import"),
+            permission(favorites.id, "user", "create"),
+        ];
+        let spec = build_spec(&[properties, favorites, users], &[], &perms, false);
+        let paths = &spec["paths"];
+
+        // properties: create + import permissions -> POST collection + /import.
+        assert!(paths["/v1/properties"]["get"].is_object());
+        assert!(paths["/v1/properties"]["post"].is_object());
+        assert!(paths["/v1/properties/import"]["post"].is_object());
+        assert!(paths["/v1/properties/{id}"]["get"].is_object());
+
+        // favorites: create only, no import -> /import absent.
+        assert!(paths["/v1/favorites"]["post"].is_object());
+        assert!(
+            paths["/v1/favorites/import"].is_null(),
+            "favorites has no import permission, /import path should be absent"
+        );
+
+        // users: read_only, no create/import permissions.
+        assert!(paths["/v1/users"]["get"].is_object());
+        assert!(
+            paths["/v1/users"]["post"].is_null(),
+            "users is read-only; POST must not appear"
+        );
+        assert!(
+            paths["/v1/users/import"].is_null(),
+            "users has no import permission"
+        );
+    }
+
+    #[test]
+    fn create_schema_honors_min_length_relation_type_and_default_exclusion() {
+        // Enum/integer-promotion covered elsewhere; this covers `minLength`,
+        // `relation` -> uuid string, and a required field with a default
+        // being excluded from `required` (mirrors the create rule in post.rs).
+        let r = resource("properties", true, false);
+        let mut title = field(r.id, "title", "string");
+        title.required = true;
+        title.validations = Some(json!([{ "rule": "minLength", "value": 3 }]));
+        let mut listed_by = field(r.id, "listed_by", "relation");
+        listed_by.required = true;
+        let mut price = field(r.id, "price", "number");
+        price.required = true;
+        let mut status = field(r.id, "status", "string");
+        status.required = true;
+        status.default_value = Some(json!("active"));
+
+        let fields = vec![title, listed_by, price, status];
+        let perms = [permission(r.id, "agent", "create")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+
+        let attrs = &spec["paths"]["/v1/properties"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
+            ["schema"]["properties"]["data"]["properties"]["attributes"];
+
+        assert_eq!(
+            attrs["properties"]["title"]["type"].as_str(),
+            Some("string")
+        );
+        assert_eq!(attrs["properties"]["title"]["minLength"].as_u64(), Some(3));
+
+        assert_eq!(
+            attrs["properties"]["listed_by"]["type"].as_str(),
+            Some("string")
+        );
+        assert_eq!(
+            attrs["properties"]["listed_by"]["format"].as_str(),
+            Some("uuid")
+        );
+
+        let required: Vec<&str> = attrs["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        for expected in ["title", "listed_by", "price"] {
+            assert!(
+                required.contains(&expected),
+                "expected `{expected}` in required, got {required:?}"
+            );
+        }
+        assert!(
+            !required.contains(&"status"),
+            "status has a default; it should be optional at create time"
+        );
+    }
+
+    #[test]
+    fn list_query_documents_filters_sort_and_pagination() {
+        let r = resource("properties", true, false);
+        let mut price = field(r.id, "price", "number");
+        price.sortable = true;
+        let mut title = field(r.id, "title", "string");
+        title.sortable = true;
+        title.searchable = true;
+        let listed_by = field(r.id, "listed_by", "relation");
+        let fields = vec![price, title, listed_by];
+        let perms = [permission(r.id, "agent", "read")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+
+        let params = spec["paths"]["/v1/properties"]["get"]["parameters"]
+            .as_array()
+            .unwrap();
+        let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
+
+        for expected in ["_limit", "_offset", "_sort", "fields", "include"] {
+            assert!(
+                names.contains(&expected),
+                "expected `{expected}` in query params, got {names:?}"
+            );
+        }
+
+        for op in ["price__eq", "price__gte", "price__lte"] {
+            assert!(
+                names.contains(&op),
+                "expected filter param `{op}`, got {names:?}"
+            );
+        }
+
+        // Text-search ops apply only to searchable fields: `title`, not `price`.
+        for op in [
+            "title__ilike",
+            "title__contains",
+            "title__starts_with",
+            "title__ends_with",
+        ] {
+            assert!(names.contains(&op), "expected `{op}` in {names:?}");
+        }
+        for op in [
+            "price__ilike",
+            "price__contains",
+            "price__starts_with",
+            "price__ends_with",
+        ] {
+            assert!(
+                !names.contains(&op),
+                "text-search op `{op}` should not be on a non-searchable field"
+            );
+        }
+    }
+
+    #[test]
+    fn list_response_documents_pagination_meta() {
+        let r = resource("properties", true, false);
+        let spec = build_spec(&[r], &[], &[], false);
+        let schema = &spec["paths"]["/v1/properties"]["get"]["responses"]["200"]["content"]["application/vnd.api+json"]
+            ["schema"];
+        let props = schema["properties"]["meta"]["properties"]
+            .as_object()
+            .expect("meta has a properties object");
+        for key in ["limit", "offset", "total", "pages", "currentPage"] {
+            let field = props
+                .get(key)
+                .unwrap_or_else(|| panic!("meta.{key} documented, got {props:?}"));
+            assert_eq!(
+                field["type"].as_str(),
+                Some("integer"),
+                "meta.{key} is an integer: {field}"
+            );
+        }
+    }
+
+    #[test]
+    fn components_declares_bearer_auth_security_scheme() {
+        // Scheme shape is defined once in schemas::components(); metadata
+        // path presence and per-op security are covered in metadata.rs.
+        let spec = build_spec(&[], &[], &[], false);
+        let bearer = &spec["components"]["securitySchemes"]["BearerAuth"];
+        assert_eq!(bearer["type"].as_str(), Some("http"));
+        assert_eq!(bearer["scheme"].as_str(), Some("bearer"));
+    }
+
+    #[test]
+    fn info_description_does_not_claim_patch_delete_unimplemented() {
+        let spec = build_spec(&[], &[], &[], false);
+        let description = spec["info"]["description"].as_str().unwrap();
+        assert!(
+            !description.to_ascii_lowercase().contains("patch/delete"),
+            "info.description still claims PATCH/DELETE are unimplemented; got: {description}"
         );
     }
 }

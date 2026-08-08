@@ -16,13 +16,17 @@ pub(crate) async fn handler(
     State(state): State<AppState>,
     jar: SignedCookieJar,
 ) -> Result<impl IntoResponse, AuthError> {
-    let auth = state.auth();
-    if let Some(token) = cookies::read_session(&jar) {
-        // Idempotent — a request without a live session is a no-op.
-        auth.sessions().delete_by_token(&token).await?;
-    }
-    let jar = cookies::clear_session(jar, auth.config().cookie_secure);
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "sign_out", "auth", async {
+        let auth = state.auth();
+        if let Some(token) = cookies::read_session(&jar) {
+            // Idempotent — a request without a live session is a no-op.
+            auth.sessions().delete_by_token(&token).await?;
+        }
+        let jar = cookies::clear_session(jar, auth.config().cookie_secure);
 
-    let doc: Document<Value> = Document::new(Value::Null).with_meta(json!({ "success": true }));
-    Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))
+        let doc: Document<Value> = Document::new(Value::Null).with_meta(json!({ "success": true }));
+        Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))
+    })
+    .await
 }

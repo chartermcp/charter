@@ -328,19 +328,12 @@ fn build_logger_provider(endpoint: &str, resource: Resource) -> Result<SdkLogger
 
 /// Assemble and install the process-wide subscriber.
 ///
-/// # Why the OTLP layers carry their own filters
-///
-/// `crate::internal::export_allows` keeps the telemetry pipeline's own
-/// dependencies (`h2`, `hyper`, `tonic`, and the SDK itself) out of the trace
-/// and log bridges. Without it, exporting a batch produced HTTP/2 events that
-/// became the next batch — see the module docs on [`crate::internal`] for the
-/// 368 MB this cost before it was cut.
-///
-/// The filter goes on *both* OTLP layers, not just the log bridge: `h2`
-/// instruments its connection handling with `tracing` spans, so the trace
-/// pipeline would feed the loop on its own even with logs bridged safely.
-/// `MetricsLayer` is left unfiltered — it only reacts to specially-named
-/// fields, which none of these crates emit.
+/// `crate::internal::export_allows` filters *both* OTLP layers (not just
+/// logs) to keep the pipeline's own dependencies (`h2`, `hyper`, `tonic`,
+/// the SDK) out of the trace/log bridges — otherwise exporting a batch
+/// produces HTTP/2 events that feed the next batch (see [`crate::internal`]
+/// docs). `MetricsLayer` is left unfiltered since it only reacts to
+/// specially-named fields none of these crates emit.
 fn install_subscriber(
     service_name: &str,
     endpoint: &str,
@@ -364,15 +357,10 @@ fn install_subscriber(
 
     tracing_subscriber::registry()
         .with(filter)
-        // `.with_writer(stderr)` is load-bearing, not cosmetic: `fmt::layer()`
-        // defaults to stdout, and `charter mcp` uses stdout as its JSON-RPC
-        // channel — the first log line would corrupt the protocol stream. The
-        // CLI's own `logging::install` writes to stderr for the same reason,
-        // and these two are alternative installers of the *same* process-wide
-        // subscriber, so they have to agree on the stream.
-        //
-        // `internal::fmt_allows` withholds the SDK's own failure diagnostics,
-        // which the reporter layer below re-emits throttled instead.
+        // stderr, not stdout: `charter mcp` uses stdout as its JSON-RPC
+        // channel, so a log line there would corrupt the protocol stream.
+        // `internal::fmt_allows` withholds SDK failure diagnostics, which
+        // the reporter layer below re-emits throttled instead.
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::io::stderr)

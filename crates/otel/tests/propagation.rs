@@ -1,25 +1,17 @@
 //! W3C trace-context propagation against a *real* SDK.
 //!
-//! Its own test binary on purpose: [`OtelBuilder::install_tracing_subscriber`]
-//! installs a process-global subscriber via `try_init`, so it can only win
-//! once per process. Sharing a binary with the `Recorder` tests would make
-//! whichever ran first decide the outcome.
-//!
-//! This is the only coverage that exercises the real propagator. The
-//! `Recorder` returns `None` from `trace_context()` — it has no SDK behind it
-//! — so the server-side webhook test can only prove the plumbing carries
-//! whatever it is handed. Without this file, nothing would catch
-//! `trace_context()`/`continue_from` silently never producing a traceparent,
-//! which is the entire point of propagating context to the queue.
+//! Its own test binary: [`OtelBuilder::install_tracing_subscriber`] installs a
+//! process-global subscriber via `try_init`, which can only win once per
+//! process. Also the only coverage exercising the real propagator — `Recorder`
+//! has no SDK behind it, so without this file nothing would catch
+//! `trace_context()`/`continue_from` silently never producing a traceparent.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::Arc;
 
 use otel::{Handle, TraceContext};
 
-/// Build a real SDK handle. No collector needs to be listening: the tonic
-/// OTLP exporters connect lazily, and every span here is dropped at export
-/// time rather than asserted on the wire.
+/// Build a real SDK handle. No collector needs listening: OTLP exporters connect lazily.
 fn real_handle() -> Handle {
     let otel = otel::Otel::builder()
         .service_name("charter-propagation-test")
@@ -58,9 +50,8 @@ async fn a_real_handle_produces_a_traceparent_inside_a_span_and_links_back_to_it
         "an all-zero trace id means the span was never recorded"
     );
 
-    // The queue-hop rehydration: a worker in another process opens a
-    // `linked_span` from the carried context. It must join the *same* trace
-    // with a *different* span id — a child, not a duplicate of the original.
+    // Queue-hop rehydration: a worker opening `linked_span` from the carried
+    // context must join the *same* trace with a *different* span id.
     let rejoined: TraceContext = telemetry
         .linked_span("webhooks.deliver", &captured)
         .in_scope(|| telemetry.trace_context())
@@ -77,9 +68,8 @@ async fn a_real_handle_produces_a_traceparent_inside_a_span_and_links_back_to_it
         "the linked span should be a child, not the same span"
     );
 
-    // A span opened *without* the carried context must NOT land in that
-    // trace — otherwise the assertion above would pass even if linking were
-    // a no-op and every span in the process shared one trace id.
+    // Must NOT land in that trace — otherwise the assertion above would pass
+    // even if linking were a no-op and every span shared one trace id.
     let unlinked = telemetry
         .resource_span("create", "widgets")
         .in_scope(|| telemetry.trace_context())

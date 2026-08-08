@@ -80,9 +80,8 @@ pub fn http_url(value: &str) -> Result<(), (&'static str, String)> {
 /// Pragmatic email check — not full RFC 5322.
 ///
 /// Requires a single `@`, a non-empty local part, and a domain with at least
-/// one dot and non-empty labels (so `foo@bar` and `foo@` are both rejected).
-/// Whitespace is disallowed anywhere. Callers should already have trimmed and
-/// lowercased the value if they want case-insensitive uniqueness.
+/// one dot and non-empty labels (`foo@bar`/`foo@` rejected). Callers should
+/// trim/lowercase first for case-insensitive uniqueness.
 pub fn email(value: &str) -> Result<(), (&'static str, String)> {
     if value.is_empty() {
         return Err(("required", "must not be empty".to_owned()));

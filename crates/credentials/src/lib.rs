@@ -1,16 +1,10 @@
 //! Operator-tunable password policy for the auth crate's credential flows.
 //!
 //! A [`PasswordPolicy`] is loaded once at startup from environment variables
-//! ([`PasswordPolicy::from_env`]) and carried in the auth config. Its
-//! [`validate`](PasswordPolicy::validate) method checks a candidate password
-//! against every enabled rule and **accumulates all failures** into a single
-//! [`validation::ValidationErrors`] (so a password that is both too short and
-//! missing an uppercase letter reports both at once), letting the caller return
-//! one complete `422` response.
-//!
-//! The policy also owns [`signup_enabled`](PasswordPolicy::signup_enabled),
-//! which gates whether new password registrations are accepted — independent of
-//! whether existing users may still sign in.
+//! ([`PasswordPolicy::from_env`]) and carried in the auth config.
+//! [`validate`](PasswordPolicy::validate) accumulates every rule failure
+//! into one [`validation::ValidationErrors`] so the caller can return a
+//! single complete `422` response.
 
 #![cfg_attr(
     test,
@@ -51,9 +45,8 @@ pub struct PasswordPolicy {
     /// character.
     pub require_special: bool,
     /// Whether `POST /api/auth/sign-up/email` accepts new registrations.
-    /// Grouped here because this crate owns all password-signup configuration.
-    /// Distinct from the auth crate's `email_password_enabled`, which gates both
-    /// sign-up *and* sign-in.
+    /// Distinct from the auth crate's `email_password_enabled`, which gates
+    /// both sign-up *and* sign-in.
     pub signup_enabled: bool,
 }
 
@@ -71,15 +64,10 @@ impl Default for PasswordPolicy {
 }
 
 impl PasswordPolicy {
-    /// Load the policy from environment variables, falling back to backward-
-    /// compatible defaults (an 8-character minimum, no character-class
-    /// requirements, sign-up enabled).
-    ///
-    /// - `PASSWORD_MIN_LENGTH` — minimum length (default `8`).
-    /// - `PASSWORD_REQUIRE_UPPERCASE` / `_LOWERCASE` / `_NUMBER` / `_SPECIAL` —
-    ///   `"true"` to require that character class (default off).
-    /// - `ENABLE_PASSWORD_SIGNUP` — `"false"` to reject new sign-ups (default
-    ///   on).
+    /// Load the policy from environment variables: `PASSWORD_MIN_LENGTH`
+    /// (default `8`), `PASSWORD_REQUIRE_UPPERCASE`/`_LOWERCASE`/`_NUMBER`/
+    /// `_SPECIAL` (`"true"` to require, default off), and
+    /// `ENABLE_PASSWORD_SIGNUP` (`"false"` to reject new sign-ups).
     pub fn from_env() -> Self {
         let min_length = std::env::var("PASSWORD_MIN_LENGTH")
             .ok()
@@ -105,11 +93,9 @@ impl PasswordPolicy {
         }
     }
 
-    /// Check `password` against every enabled rule, accumulating all failures.
-    ///
-    /// `field` is the request attribute the errors point at — `"password"` for
-    /// sign-up, `"newPassword"` for change-password — so the resulting JSON:API
-    /// errors carry the correct `source.pointer`.
+    /// Check `password` against every enabled rule, accumulating all
+    /// failures. `field` (`"password"`, `"newPassword"`, ...) is the request
+    /// attribute the resulting errors' `source.pointer` should name.
     pub fn validate(&self, password: &str, field: &str) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         v.check(field, &password, |p| min_length(p, self.min_length));
@@ -149,9 +135,7 @@ mod tests {
         let p = PasswordPolicy::default();
         assert_eq!(p.min_length, DEFAULT_MIN_LENGTH);
         assert!(p.signup_enabled);
-        // Eight lowercase letters satisfy the default policy.
         assert!(p.validate("password", "password").is_ok());
-        // Seven characters fail the only active rule.
         let err = p.validate("short12", "password").unwrap_err();
         assert_eq!(err.errors.len(), 1);
         assert_eq!(err.errors[0].code, "min_length");
@@ -159,7 +143,6 @@ mod tests {
 
     #[test]
     fn accumulates_every_failure() {
-        // Too short AND missing uppercase, number, and special: four errors.
         let err = strict().validate("abc", "password").unwrap_err();
         let codes: Vec<&str> = err.errors.iter().map(|e| e.code).collect();
         assert_eq!(
@@ -175,7 +158,6 @@ mod tests {
 
     #[test]
     fn short_and_no_uppercase_reports_both() {
-        // The motivating case from the request: too short + no uppercase.
         let policy = PasswordPolicy {
             require_uppercase: true,
             ..PasswordPolicy::default()
@@ -196,5 +178,17 @@ mod tests {
             .validate("x", "newPassword")
             .unwrap_err();
         assert_eq!(err.errors[0].field, "newPassword");
+    }
+
+    /// An empty password is just the zero-length end of `min_length`, not a
+    /// distinct rule.
+    #[test]
+    fn rejects_empty_password_as_too_short() {
+        let err = PasswordPolicy::default()
+            .validate("", "password")
+            .unwrap_err();
+        assert_eq!(err.errors.len(), 1);
+        assert_eq!(err.errors[0].code, "min_length");
+        assert_eq!(err.errors[0].field, "password");
     }
 }

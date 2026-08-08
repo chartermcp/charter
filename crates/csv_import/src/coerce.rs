@@ -1,7 +1,6 @@
 //! Coerce a CSV string cell into a typed `serde_json::Value` for a given
-//! resource field. Mirrors the per-type semantics enforced by the live POST
-//! handler (`crates/api/src/handlers/resources.rs::validate_field_value`) so the
-//! end-state of an imported row is byte-identical to a hand-crafted POST.
+//! resource field, mirroring the live POST handler's field-value validation
+//! so an imported row matches a hand-crafted POST.
 
 use serde_json::Value;
 use uuid::Uuid;

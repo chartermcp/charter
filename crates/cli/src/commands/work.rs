@@ -30,9 +30,8 @@ Examples:
 pub(crate) struct WorkArgs {
     /// Queue to consume; repeat to add more [default: every queue a
     /// first-party job uses]
-    // `value_delimiter` is what makes the environment fallback usable: a
-    // variable can't repeat a flag, so `CHARTER_WORK_QUEUES=imports,webhooks`
-    // has to arrive as one comma-separated value.
+    // `value_delimiter` makes the env fallback usable: a variable can't
+    // repeat a flag, so it has to arrive as one comma-separated value.
     #[arg(
         long = "queue",
         value_name = "NAME",
@@ -61,13 +60,11 @@ pub(crate) struct WorkArgs {
 }
 
 impl WorkArgs {
-    // sync entrypoint: dispatch stays uniform across subcommands
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         // Multi-thread, unlike the one-shot `migrate`/`import`: this process
-        // exists to run `--concurrency` jobs at once, and they should land on
-        // more than one core.
+        // runs `--concurrency` jobs at once, across more than one core.
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?;
@@ -80,9 +77,7 @@ impl WorkArgs {
                 .await
                 .map_err(std::io::Error::other)?;
 
-            // Report the queues actually being consumed, which is the shared
-            // allow-list unless `--queue` narrowed it — the first thing to
-            // check when a dispatched job appears to be ignored.
+            // The shared allow-list unless `--queue` narrowed it.
             let queues = if self.queues.is_empty() {
                 server::jobs::QUEUES.join(", ")
             } else {
@@ -93,8 +88,7 @@ impl WorkArgs {
                 self.concurrency
             ))?;
 
-            // An empty `--queue` list is a documented no-op on the builder, so
-            // the allow-list's own queues survive.
+            // An empty `--queue` list is a documented builder no-op.
             let mut worker = server::jobs::worker(pool, ctx.telemetry())
                 .queues(self.queues.clone())
                 .concurrency(self.concurrency);
@@ -103,12 +97,10 @@ impl WorkArgs {
                 worker = worker.visibility_timeout(Duration::from_secs(secs));
             }
 
-            // Ctrl-C stops claiming; in-flight jobs are drained before `run`
-            // returns, so a job is never abandoned mid-attempt on a clean exit.
-            // No `ctx.telemetry().shutdown()` here on purpose: `crate::run`
-            // owns the one shutdown call, made after this function returns —
-            // i.e. after ctrl-c has already drained every in-flight job — so
-            // nothing exported here is lost to a flush that ran too early.
+            // Ctrl-C stops claiming; in-flight jobs drain before `run`
+            // returns. No shutdown call here on purpose: `crate::run` owns
+            // the one shutdown, made after this function returns, so nothing
+            // exported here is lost to a flush that ran too early.
             worker
                 .run(async {
                     drop(tokio::signal::ctrl_c().await);
@@ -125,9 +117,7 @@ mod tests {
 
     use super::*;
 
-    /// A `value_parser` whose output type disagrees with its action is a
-    /// debug-assert failure, so this catches a malformed derive under
-    /// `cargo test` rather than at first run.
+    /// Catches a malformed derive under `cargo test` rather than at first run.
     #[test]
     fn the_derive_is_well_formed() {
         <WorkArgs as clap::Args>::augment_args(clap::Command::new("work")).debug_assert();
@@ -158,8 +148,7 @@ mod tests {
     }
 
     impl WorkArgs {
-        /// Parse an argv, with the environment fallbacks the real parse would
-        /// consult deliberately left in play — no test here sets them.
+        /// Parse an argv, with the real env fallbacks left in play.
         fn try_parse_from_args<'a>(argv: impl IntoIterator<Item = &'a str>) -> Self {
             let matches = <Self as clap::Args>::augment_args(clap::Command::new("work"))
                 .get_matches_from(argv);

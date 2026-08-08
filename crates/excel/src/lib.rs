@@ -129,10 +129,9 @@ fn classify(cell: &Data) -> ColumnType {
     }
 }
 
-/// Fold a new observation into the column's running type.
-/// `Empty` is absorbing-from-the-left only: any concrete type wins over it.
-/// `Integer` widens to `Float` when both appear. Any other disagreement
-/// collapses to `String`.
+/// Fold a new observation into the column's running type. `Empty` never
+/// wins over a concrete type; `Integer`/`Float` widen to `Float`; any other
+/// disagreement collapses to `String`.
 fn merge(current: Option<ColumnType>, new: ColumnType) -> ColumnType {
     use ColumnType::{Empty, Float, Integer, String};
     match (current, new) {

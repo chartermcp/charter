@@ -3,18 +3,16 @@
 //! `handle` loads the target webhook by id, POSTs the event payload to its
 //! URL with any configured headers, and — when the row carries a `secret` —
 //! attaches an `X-Charter-Signature: sha256=<hex>` HMAC of the body. A non-2xx
-//! response or a transport error returns `Err`, so the queue retries with its
-//! exponential backoff until `MAX_ATTEMPTS` is exhausted.
+//! response or a transport error returns `Err`, so the queue retries with
+//! backoff until `MAX_ATTEMPTS` is exhausted. A deleted or disabled webhook is
+//! a no-op `Ok(())` (drop, not retry).
 //!
 //! Dispatched by [`WebhookService::dispatch_event`](crate::services::webhook::WebhookService::dispatch_event)
-//! when a dynamic record changes and a webhook's `event_pattern` matches; it is
-//! registered with the worker by [`jobs::worker`](super::worker). A deleted or
-//! disabled webhook is a no-op `Ok(())` (drop, not retry), mirroring how the
-//! [`ImportBatchJob`](super::import_batch::ImportBatchJob) treats a vanished
-//! parent.
+//! when a dynamic record changes and a webhook's `event_pattern` matches.
 
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use db::Webhooks;
@@ -22,20 +20,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// Payload for `webhooks.deliver` jobs.
-///
-/// Carries only the webhook id plus the event envelope; URL/headers/secret are
-/// read back from the row at delivery time so config edits take effect without
-/// re-enqueueing.
+/// Process-wide client, reused across deliveries for connection pooling
+/// since each job is deserialized fresh from the queue row. The 10s timeout
+/// keeps a hung endpoint from occupying a worker permit (concurrency
+/// defaults to 4, shared with CSV imports) for anywhere near the
+/// `MAX_ATTEMPTS = 5` retry budget. `build()` only fails on TLS backend
+/// init, which can't happen with rustls compiled in.
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
+
+/// Payload for `webhooks.deliver` jobs. Carries only the webhook id plus the
+/// event envelope; URL/headers/secret are read back from the row at delivery
+/// time so config edits take effect without re-enqueueing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhookDeliveryJob {
     pub webhook_id: Uuid,
     pub event: String,
     pub payload: Value,
-    /// W3C trace context captured when the event was dispatched, so the
-    /// delivery span links back to the originating request even when the
-    /// worker runs in a separate process. `serde(default)` keeps job rows
-    /// already sitting in `queue_jobs` deserializable across the deploy.
+    /// W3C trace context captured at dispatch, for span linking.
+    /// `serde(default)` keeps pre-deploy queue rows deserializable.
     #[serde(default)]
     pub trace: Option<otel::TraceContext>,
 }
@@ -69,11 +76,10 @@ impl queue::Job for WebhookDeliveryJob {
             return Ok(());
         }
 
-        // A span parented to the request that dispatched this event, so the
-        // delivery shows up in the originating trace even though it runs in
-        // a different process. It has to be a *new* span: the enclosing
-        // `queue.job` span is already entered by the time a handler runs,
-        // and a started span's parent can no longer be set.
+        // A new span parented to the dispatching request, so the delivery
+        // shows up in the originating trace. Must be new: the enclosing
+        // `queue.job` span is already entered, and a started span's parent
+        // can no longer be set.
         let scope = match self.trace.as_ref() {
             Some(trace) => ctx.telemetry.linked_span("webhooks.deliver", trace),
             None => ctx.telemetry.current(),
@@ -83,8 +89,7 @@ impl queue::Job for WebhookDeliveryJob {
         let body = serde_json::to_vec(&self.payload)
             .map_err(|e| queue::JobError::msg(format!("serialize payload: {e}")))?;
 
-        let client = reqwest::Client::new();
-        let mut req = client
+        let mut req = HTTP_CLIENT
             .post(&webhook.url)
             .header("content-type", "application/json")
             .header("x-charter-event", &self.event);
@@ -121,7 +126,7 @@ impl queue::Job for WebhookDeliveryJob {
             );
             Ok(())
         } else {
-            // Non-2xx is retryable; the queue applies backoff up to MAX_ATTEMPTS.
+            // Non-2xx is retryable.
             Err(queue::JobError::msg(format!(
                 "webhook {} returned status {}",
                 webhook.url,
@@ -131,9 +136,9 @@ impl queue::Job for WebhookDeliveryJob {
     }
 }
 
-/// HMAC-SHA256 of `body` keyed by `secret`, lowercase hex. `new_from_slice`
-/// accepts any key length, so this only errors in practice never — it is kept
-/// fallible to avoid an `unwrap`/`expect`.
+/// HMAC-SHA256 of `body` keyed by `secret`, lowercase hex. Kept fallible to
+/// avoid an `unwrap`/`expect`, though `new_from_slice` accepts any key length
+/// so this never errors in practice.
 fn sign(secret: &[u8], body: &[u8]) -> Result<String, queue::JobError> {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;

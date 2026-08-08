@@ -11,19 +11,15 @@
     )
 )]
 
-//! Data-access layer: the [`Database`] port and its native sqlx Postgres backend.
+//! Data-access layer: the [`Database`] port and its native sqlx Postgres
+//! backend. Connection settings are passed in as [`ConnectOptions`]; nothing
+//! here reads the environment.
 //!
-//! [`Postgres`] is a native sqlx/`PgPool` backend, paired with the schema
-//! [`Manager`], the bounded-context repositories, and `connect`. Connection
-//! settings are passed in as [`ConnectOptions`]; nothing here reads the
-//! environment.
-//!
-//! **Known telemetry gap**: only [`Postgres`] (the [`Database`] port impl) is
-//! instrumented with `db.*` spans and `charter.db.*` metrics. `db::auth::*`
-//! and `db::queue::{Jobs, Batches}` hold their own `PgPool` and call `sqlx`
-//! directly, bypassing the port entirely, so those queries emit no telemetry.
-//! Routing them through `Database` is a deliberate follow-up, not part of
-//! this change.
+//! **Known telemetry gap**: `db::queue::{Jobs, Batches}` holds its own
+//! `PgPool` and calls `sqlx` directly, bypassing the [`Database`] port, so
+//! those queries emit no `db.*`/`charter.db.*` telemetry — routing them
+//! through the port needs transaction support for `FOR UPDATE SKIP LOCKED`
+//! claiming and remains a deliberate follow-up.
 
 mod database;
 mod error;
@@ -35,16 +31,14 @@ pub use database::{Database, DatabaseExt, Transaction, TransactionExt};
 pub use error::{DatabaseError, DatabaseResult};
 pub use list_query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
+    escape_like_pattern,
 };
 pub use name::safe_table_name;
 pub use record::Record;
 
-// Native Postgres backend.
 mod postgres;
 pub use postgres::Postgres;
 
-// Schema management, the sqlx query builder, and the bounded-context
-// repositories/re-exports.
 pub mod auth;
 mod fields;
 mod imports;

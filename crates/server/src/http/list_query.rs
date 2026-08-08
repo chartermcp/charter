@@ -1,10 +1,6 @@
 //! Query-string parsing for the dynamic resource list/show endpoints
-//! (`_limit`, `_offset`, `_sort`, `fields`, `filter__op`, `include`).
-//!
-//! Ported from `api/src/handlers/list_query.rs` in Phase 2 (Track A).
-//!
-//! Parse the user-facing `?_limit=&_offset=&_sort=&fields=&field__op=value`
-//! grammar into a `ListOptions` the GET handler can hand to the DB layer.
+//! (`_limit`, `_offset`, `_sort`, `fields`, `filter__op`, `include`) into a
+//! `ListOptions` the GET handler hands to the DB layer.
 //!
 //! Validation is field-aware: every referenced name must be in the caller's
 //! permitted read set (`ResourceContext.allowed_fields`), `_sort` requires
@@ -16,6 +12,7 @@ use std::collections::HashMap;
 
 use db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, FieldRow,
+    escape_like_pattern,
 };
 use serde_json::Value;
 use validation::ParamError;
@@ -63,7 +60,7 @@ pub(crate) fn parse(
         .collect();
     let resource = ctx.resource.name.as_str();
 
-    // Deterministic order is nice for tests and humans reading errors.
+    // Deterministic order for tests and humans reading errors.
     let mut entries: Vec<(&String, &String)> = raw.iter().collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
 
@@ -338,21 +335,6 @@ const fn is_text_search_op(op: DbFilterOp) -> bool {
     )
 }
 
-/// Escape `%`, `_`, and `\` in a user-supplied value so it is treated as a
-/// literal substring by Postgres LIKE/ILIKE (whose default escape character
-/// is `\`). Used by the `contains` / `starts_with` / `ends_with` operators so
-/// callers never have to know SQL wildcard syntax.
-fn escape_like_pattern(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// Map a `FieldRow.field_type` string (deserialized from the YAML `type:`)
 /// to the SQL cast kind. Unknown types fall back to text — the parser will
 /// still produce safe SQL, just without numeric/boolean operators.
@@ -440,4 +422,147 @@ fn parse_list(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
         return Err("in/nin value must not be empty".to_owned());
     }
     Ok(DbFilterValue::List(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use uuid::Uuid;
+
+    use db::ResourceRow;
+
+    use super::{FieldRow, HashMap, MAX_LIMIT, ResourceContext, parse};
+    use crate::context::Action;
+
+    /// Bare `FieldRow` fixture; tests override `sortable`/`searchable`/
+    /// `field_type` via struct-update syntax as needed.
+    fn field(name: &str, field_type: &str, sortable: bool, searchable: bool) -> FieldRow {
+        FieldRow {
+            id: Uuid::nil(),
+            resource_id: Uuid::nil(),
+            name: name.to_owned(),
+            field_type: field_type.to_owned(),
+            required: false,
+            sortable,
+            searchable,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn ctx(allowed_fields: Vec<FieldRow>) -> ResourceContext {
+        ResourceContext {
+            resource: ResourceRow {
+                id: Uuid::nil(),
+                name: "properties".to_owned(),
+                description: None,
+                enabled: true,
+                read_only: false,
+                allow_anonymous_access: false,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            },
+            action: Action::Read,
+            role: "user".to_owned(),
+            allowed_fields,
+            filters: None,
+            checks: None,
+        }
+    }
+
+    fn raw_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn fields_unknown_field_returns_error() {
+        let context = ctx(vec![field("title", "string", true, true)]);
+        let raw = raw_params(&[("fields", "ssn")]);
+
+        let errs = parse(&raw, &context).expect_err("unknown field in fields= must be rejected");
+        assert_eq!(errs.len(), 1);
+        assert_eq!(errs[0].code, "UNKNOWN_FIELD");
+        assert_eq!(errs[0].parameter, "fields");
+        assert!(
+            errs[0].detail.contains("ssn"),
+            "detail should name the field: {}",
+            errs[0].detail
+        );
+    }
+
+    #[test]
+    fn sort_on_non_sortable_field_returns_error() {
+        // `address` is `sortable: false` in examples/homes.yaml.
+        let context = ctx(vec![field("address", "string", false, true)]);
+        let raw = raw_params(&[("_sort", "address")]);
+
+        let errs =
+            parse(&raw, &context).expect_err("sorting a non-sortable field must be rejected");
+        assert_eq!(errs[0].code, "FIELD_NOT_SORTABLE");
+        assert_eq!(errs[0].parameter, "_sort");
+    }
+
+    #[test]
+    fn sort_on_unknown_field_returns_error() {
+        let context = ctx(vec![]);
+        let raw = raw_params(&[("_sort", "nope")]);
+
+        let errs = parse(&raw, &context).expect_err("sorting an unknown field must be rejected");
+        assert_eq!(errs[0].code, "UNKNOWN_FIELD");
+        assert_eq!(errs[0].parameter, "_sort");
+    }
+
+    #[test]
+    fn filter_contains_on_non_searchable_field_returns_error() {
+        // `status` is `searchable: false` in examples/homes.yaml.
+        let context = ctx(vec![field("status", "enum", true, false)]);
+        let raw = raw_params(&[("status__contains", "active")]);
+
+        let errs = parse(&raw, &context)
+            .expect_err("text-search op on a non-searchable field must be rejected");
+        assert_eq!(errs[0].code, "FIELD_NOT_SEARCHABLE");
+        assert_eq!(errs[0].parameter, "status__contains");
+    }
+
+    #[test]
+    fn filter_ilike_on_non_searchable_field_returns_error() {
+        let context = ctx(vec![field("status", "enum", true, false)]);
+        let raw = raw_params(&[("status__ilike", "%a%")]);
+
+        let errs = parse(&raw, &context)
+            .expect_err("text-search op on a non-searchable field must be rejected");
+        assert_eq!(errs[0].code, "FIELD_NOT_SEARCHABLE");
+        assert_eq!(errs[0].parameter, "status__ilike");
+    }
+
+    #[test]
+    fn filter_unknown_operator_returns_error() {
+        let context = ctx(vec![field("price", "number", true, false)]);
+        let raw = raw_params(&[("price__zzz", "1")]);
+
+        let errs = parse(&raw, &context).expect_err("unknown filter operator must be rejected");
+        assert_eq!(errs[0].code, "UNKNOWN_OPERATOR");
+        assert_eq!(errs[0].parameter, "price__zzz");
+    }
+
+    #[test]
+    fn limit_above_max_clamps_silently() {
+        let context = ctx(vec![]);
+        let raw = raw_params(&[("_limit", "5000")]);
+
+        let opts = parse(&raw, &context).expect("above-max limit must clamp, not error");
+        assert_eq!(opts.limit, MAX_LIMIT);
+    }
 }

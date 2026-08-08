@@ -23,21 +23,15 @@ Examples:
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ImportArgs {
     /// Path to the YAML or TOML configuration file
-    // CHARTER_CONFIG_PATH names what the file is - a Charter configuration file
-    // - rather than the flag or the command. CHARTER_PATH is too easily
-    // confused with the system PATH, and CHARTER_IMPORT_PATH would keep a
-    // future `export --path` from sharing the same variable.
-    //
-    // `path` is required (not an Option, no default) and clap treats an
-    // env-supplied value as satisfying that requirement, so with
-    // CHARTER_CONFIG_PATH set, `charter import` runs with no arguments at all.
-    // That is intended.
+    // `path` is required (no default), but clap treats an env-supplied value
+    // as satisfying that requirement — with CHARTER_CONFIG_PATH set,
+    // `charter import` runs with no arguments at all. Intended.
     #[arg(long, value_name = "PATH", env = "CHARTER_CONFIG_PATH")]
     path: std::path::PathBuf,
 }
 
 impl ImportArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         let Some(path) = self.path.to_str() else {
@@ -66,18 +60,15 @@ impl ImportArgs {
                 .await
                 .map_err(std::io::Error::other)?;
 
-            // Status, not result: same reasoning as `migrate` — this line
-            // confirms a precondition, it isn't the thing `import` was
-            // invoked to produce.
+            // Status, not result: confirms a precondition, not the thing
+            // `import` was invoked to produce.
             output::status(format_args!("Database schema initialized"))?;
-            if let Err(e) = config::import(&pool, &cfg).await {
+            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            if let Err(e) = store.import(&cfg).await {
                 return Err(std::io::Error::other(e));
             }
 
-            // Result, not status: this summary is the closest thing `import`
-            // has to a machine-readable deliverable — the report of what
-            // actually changed — so unlike the schema line above, it stays on
-            // stdout.
+            // Result, not status: the report of what actually changed.
             output::result(format_args!(
                 "Imported the following:\n\t{} resource(s)\n\t{} field(s)\n\t{} permission(s)\n\t{} webhook(s)\nFrom {}",
                 cfg.resources.len(),

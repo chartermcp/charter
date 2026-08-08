@@ -1,8 +1,5 @@
 //! Integration tests: POST /api/auth/change-password.
 //!
-//! Asserts the credential hash actually changes (old password stops working,
-//! new one works), that the caller's session token is reused (not rotated),
-//! and that `revokeOtherSessions` deletes every session except the caller's.
 //! The password policy is validated *before* the auth check, so a weak new
 //! password is a 422 even for an unauthenticated request.
 
@@ -70,19 +67,16 @@ async fn change_password_updates_hash_and_reuses_session() {
         "meta carries token"
     );
 
-    // DB: the hash changed and is non-empty.
     let new_hash = credential_hash(&app, user_id).await;
     assert_ne!(new_hash, old_hash, "password hash should change");
     assert!(!new_hash.is_empty(), "new hash is non-empty");
 
-    // The session is reused, not rotated.
     assert_eq!(
         session_count(&app, user_id).await,
         before,
         "change-password must not mint a new session"
     );
 
-    // Functional proof: new password signs in, old one is rejected.
     let new_ok = TestApp::cookie_client()
         .post(app.url("/api/auth/sign-in/email"))
         .json(&json!({ "email": email, "password": NEW_PW }))
@@ -108,7 +102,6 @@ async fn change_password_revokes_other_sessions() {
     let email = format!("rev-{}@example.test", Uuid::new_v4());
     let user_id = app.signup(&client1, "Alice Example", &email, OLD_PW).await;
 
-    // Two more sessions via the sign-in endpoint on fresh clients.
     for _ in 0..2 {
         let resp = TestApp::cookie_client()
             .post(app.url("/api/auth/sign-in/email"))
@@ -120,7 +113,6 @@ async fn change_password_revokes_other_sessions() {
     }
     assert_eq!(session_count(&app, user_id).await, 3, "three live sessions");
 
-    // client1 changes its password and revokes the others.
     let response = client1
         .post(app.url("/api/auth/change-password"))
         .json(&json!({
@@ -138,7 +130,6 @@ async fn change_password_revokes_other_sessions() {
         .expect("meta.token")
         .to_owned();
 
-    // Exactly the caller's session survives.
     assert_eq!(
         session_count(&app, user_id).await,
         1,
@@ -247,7 +238,7 @@ async fn change_password_rejects_weak_new_password() {
 async fn change_password_requires_authentication() {
     let app = TestApp::spawn().await;
 
-    // No cookie. A VALID new password is required so we get past the policy
+    // No cookie; new password must still be valid to get past the policy
     // check (which runs first) and reach the auth check.
     let response = TestApp::cookie_client()
         .post(app.url("/api/auth/change-password"))
@@ -286,7 +277,6 @@ async fn change_password_rejects_expired_session() {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(body["errors"][0]["code"].as_str(), Some("SESSION_EXPIRED"));
 
-    // Expired session purged; hash untouched.
     let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&app.pool)

@@ -4,3 +4,4 @@ lcov.info
 target/llvm-cov*
 
 .context
+.idea

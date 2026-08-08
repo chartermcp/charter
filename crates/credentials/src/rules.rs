@@ -37,9 +37,8 @@ pub fn has_number(value: &str) -> Result<(), (&'static str, String)> {
     }
 }
 
-/// Require at least one special character — anything that is not a letter, a
-/// digit, or whitespace (so ASCII punctuation `!@#$%…` and Unicode symbols all
-/// count, but a literal space does not).
+/// Require at least one special character: not a letter, digit, or
+/// whitespace.
 pub fn has_special(value: &str) -> Result<(), (&'static str, String)> {
     if value
         .chars()

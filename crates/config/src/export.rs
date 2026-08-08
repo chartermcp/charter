@@ -1,28 +1,48 @@
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
+use otel::DbOperation;
 use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::telemetry::{len_of, traced};
 use crate::types::{
     Action, Config, Field, FieldType, GeneratedFrom, Permission, Relation, Resource, RetryConfig,
     Webhook,
 };
 use crate::{Error, Result};
 
-/// Read the registry tables and reconstruct a `Config`.
-///
-/// The result is deterministic (sorted by name / role / action) so YAML diffs
-/// stay stable.
+const RESOURCES_SQL: &str = r"SELECT id, name, description, enabled, read_only, allow_anonymous_access
+           FROM resources ORDER BY name";
+
+const FIELDS_SQL: &str = r"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
+              display_name, description, content_type, default_value, enum_values,
+              validations, generated_from, relations
+       FROM fields ORDER BY resource_id, name";
+
+const PERMISSIONS_SQL: &str = r"SELECT resource_id, role, action, fields, filters, checks
+       FROM permissions ORDER BY resource_id, role, action";
+
+const WEBHOOKS_SQL: &str = r"SELECT name, url, event_pattern, enabled, headers, retry_config, field_ids
+       FROM webhooks ORDER BY name";
+
+/// Read the registry tables and reconstruct a `Config`. See
+/// [`crate::Store::export`] for the public entry point.
 #[allow(clippy::too_many_lines)] // straight-line query + collect per registry table; splitting would just shuffle SQL
-pub async fn export(pool: &PgPool) -> Result<Config> {
+pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Config> {
     #[allow(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
-    let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = sqlx::query_as(
-        r"SELECT id, name, description, enabled, read_only, allow_anonymous_access
-               FROM resources ORDER BY name",
+    let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = traced(
+        telemetry,
+        DbOperation::Select,
+        "resources",
+        RESOURCES_SQL,
+        len_of,
+        async {
+            let rows = sqlx::query_as(RESOURCES_SQL).fetch_all(pool).await?;
+            Ok(rows)
+        },
     )
-    .fetch_all(pool)
     .await?;
 
     let mut resources = Vec::with_capacity(resource_rows.len());
@@ -38,13 +58,17 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         });
     }
 
-    let field_rows: Vec<FieldRow> = sqlx::query_as(
-        r"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
-                  display_name, description, content_type, default_value, enum_values,
-                  validations, generated_from, relations
-           FROM fields ORDER BY resource_id, name",
+    let field_rows: Vec<FieldRow> = traced(
+        telemetry,
+        DbOperation::Select,
+        "fields",
+        FIELDS_SQL,
+        len_of,
+        async {
+            let rows = sqlx::query_as(FIELDS_SQL).fetch_all(pool).await?;
+            Ok(rows)
+        },
     )
-    .fetch_all(pool)
     .await?;
 
     let mut fields = Vec::with_capacity(field_rows.len());
@@ -100,11 +124,17 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         });
     }
 
-    let permission_rows: Vec<PermissionRow> = sqlx::query_as(
-        r"SELECT resource_id, role, action, fields, filters, checks
-           FROM permissions ORDER BY resource_id, role, action",
+    let permission_rows: Vec<PermissionRow> = traced(
+        telemetry,
+        DbOperation::Select,
+        "permissions",
+        PERMISSIONS_SQL,
+        len_of,
+        async {
+            let rows = sqlx::query_as(PERMISSIONS_SQL).fetch_all(pool).await?;
+            Ok(rows)
+        },
     )
-    .fetch_all(pool)
     .await?;
 
     let mut permissions = Vec::with_capacity(permission_rows.len());
@@ -138,11 +168,17 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
         });
     }
 
-    let webhook_rows: Vec<WebhookRow> = sqlx::query_as(
-        r"SELECT name, url, event_pattern, enabled, headers, retry_config, field_ids
-           FROM webhooks ORDER BY name",
+    let webhook_rows: Vec<WebhookRow> = traced(
+        telemetry,
+        DbOperation::Select,
+        "webhooks",
+        WEBHOOKS_SQL,
+        len_of,
+        async {
+            let rows = sqlx::query_as(WEBHOOKS_SQL).fetch_all(pool).await?;
+            Ok(rows)
+        },
     )
-    .fetch_all(pool)
     .await?;
 
     let mut webhooks = Vec::with_capacity(webhook_rows.len());
@@ -182,9 +218,10 @@ pub async fn export(pool: &PgPool) -> Result<Config> {
     })
 }
 
-/// Convenience: export and serialize directly to a YAML string.
-pub async fn export_yaml(pool: &PgPool) -> Result<String> {
-    let cfg = export(pool).await?;
+/// Convenience: export and serialize directly to a YAML string. See
+/// [`crate::Store::export_yaml`] for the public entry point.
+pub(crate) async fn export_yaml(pool: &PgPool, telemetry: &otel::Handle) -> Result<String> {
+    let cfg = export(pool, telemetry).await?;
     Ok(serde_yaml_ng::to_string(&cfg)?)
 }
 

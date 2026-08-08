@@ -1,14 +1,8 @@
 //! Static path definitions for the always-mounted `/api/auth` router.
 //!
-//! Mirrors the routes declared in `crates/auth/src/handlers/mod.rs` and
-//! `crates/auth/src/oauth_client/mod.rs`; keep the three in sync by hand
-//! (same precedent as `add_registry_paths` mirroring the metadata router).
-//!
-//! Unlike the registry-driven resource paths, auth request bodies are plain
-//! JSON (`Content-Type: application/json`) while responses are JSON:API
-//! documents. Each operation embeds a deterministic `example` under
-//! `content.<media>.example` so the docs site can render request/response
-//! samples straight from the spec.
+//! Mirrors `crates/auth/src/handlers/mod.rs` and `oauth_client/mod.rs` — keep
+//! in sync by hand. Request bodies are plain JSON; responses are JSON:API
+//! with a deterministic embedded `example` under `content.<media>.example`.
 
 use serde_json::{Map, Value, json};
 
@@ -17,16 +11,14 @@ use crate::schemas;
 const JSON_MEDIA_TYPE: &str = "application/json";
 const TAG: &str = "auth";
 
-/// Stable sample values shared with `crates/docs/src/example.rs` so generated
-/// documents are deterministic.
+/// Stable sample values shared with `crates/docs/src/example.rs` for deterministic docs.
 const EXAMPLE_ID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const EXAMPLE_TIMESTAMP: &str = "2024-01-01T00:00:00Z";
 const EXAMPLE_SESSION_TOKEN: &str = "0wY0i8WqsLO0DOoG6dFEDXAGVrt0hsfg";
 const EXAMPLE_API_KEY: &str = "sna_x6Cj1tQYpZ3kF8mWvR2uH5sLnB0dGaEe";
 
-/// Append every `/api/auth/*` path. Always emitted: the auth router is
-/// mounted unconditionally by the api crate, so the spec would lie by
-/// omission if these were opt-in.
+/// Append every `/api/auth/*` path. Always emitted, since the auth router is
+/// mounted unconditionally by the api crate.
 pub(crate) fn add_auth_paths(paths: &mut Map<String, Value>) {
     paths.insert(
         "/api/auth/sign-up/email".to_owned(),
@@ -76,10 +68,6 @@ pub(crate) fn add_auth_paths(paths: &mut Map<String, Value>) {
         json!({ "get": oauth_callback_operation() }),
     );
 }
-
-// ---------------------------------------------------------------------------
-// Operations
-// ---------------------------------------------------------------------------
 
 fn sign_up_operation() -> Value {
     json!({
@@ -614,10 +602,6 @@ fn oauth_callback_operation() -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Shared schema / example fragments
-// ---------------------------------------------------------------------------
-
 /// `requestBody` for a plain-JSON auth endpoint, with an embedded example.
 fn json_request(schema: Value, example: Value) -> Value {
     json!({
@@ -834,8 +818,6 @@ mod tests {
 
     #[test]
     fn auth_paths_always_present() {
-        // Auth paths appear with an empty registry and regardless of the
-        // registry flag.
         for include_registry in [false, true] {
             let spec = build_spec(&[], &[], &[], include_registry);
             for (path, verbs) in EXPECTED {
@@ -874,7 +856,6 @@ mod tests {
         assert!(example["meta"]["token"].is_string());
         assert_eq!(example["data"]["type"].as_str(), Some("user"));
 
-        // api-key create is a 201 whose meta carries the plaintext key.
         let create = &spec["paths"]["/api/auth/api-key"]["post"]["responses"]["201"];
         let example = &create["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
         assert!(example["meta"]["key"].is_string());
@@ -889,7 +870,6 @@ mod tests {
             Some("#/components/schemas/ErrorDocument")
         );
 
-        // Token throttling and the enumeration-safe revoke are documented.
         assert!(spec["paths"]["/api/auth/token"]["post"]["responses"]["429"].is_object());
         let revoke = &spec["paths"]["/api/auth/api-key/{id}"]["delete"]["responses"];
         assert!(revoke["403"].is_object());

@@ -1,13 +1,7 @@
 //! `Principal` extractor: resolves a request to an authenticated user via
-//! either `Authorization: Bearer <api-key>` (preferred) or the signed session
-//! cookie. Returns `401 UNAUTHENTICATED` when neither is present, and
-//! `INVALID_CREDENTIALS` / `SESSION_EXPIRED` for specific failure modes.
-//!
-//! Ported from `crates/api/src/middleware/authenticate.rs`. The bearer/cookie
-//! resolution mirrors [`crate::middleware::auth`], but this extractor hands the
-//! full [`UserRow`] (and key/permission context) to the `/api/auth/*` handlers
-//! that need the caller's identity — `whoami`, `change-password`, and the
-//! api-key endpoints — rather than the middleware's `AuthUser { id }` shape.
+//! `Authorization: Bearer <api-key>` (preferred) or the signed session cookie.
+//! Mirrors [`crate::middleware::auth`] but hands back the full [`UserRow`]
+//! rather than the middleware's `AuthUser { id }` shape.
 
 use axum::extract::FromRequestParts;
 use axum::http::HeaderMap;
@@ -26,15 +20,11 @@ use crate::services::auth::error::AuthError;
 use crate::services::auth::tokens;
 use crate::state::AppState;
 
-/// Cache TTL (seconds) for a non-expiring API key: how long a cache-miss lookup
-/// stays valid before the next DB roundtrip.
+/// Cache TTL (seconds) for a non-expiring API key.
 const CACHE_FALLBACK_TTL_SECS: i64 = 60;
 
-/// Whoever made the request, resolved from bearer-or-cookie.
-///
-/// Only `user()` is consumed by the current handlers; the rest is retained as
-/// the canonical principal model for the (forthcoming) per-request
-/// authorization layer.
+/// Whoever made the request, resolved from bearer-or-cookie. Only `user()` is
+/// consumed today; the rest is retained for a forthcoming authorization layer.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub(crate) enum Principal {
@@ -65,12 +55,10 @@ impl FromRequestParts<AppState> for Principal {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AuthError> {
         let auth = state.auth();
 
-        // ---- 1. Bearer (API key) ------------------------------------------
         if let Some(token) = bearer_token(&parts.headers) {
             return resolve_bearer(auth, &token).await;
         }
 
-        // ---- 2. Signed cookie session -------------------------------------
         // `SignedCookieJar` pulls its `Key` via `FromRef<AppState>`.
         let jar = SignedCookieJar::<Key>::from_request_parts(parts, state)
             .await
@@ -84,9 +72,8 @@ impl FromRequestParts<AppState> for Principal {
     }
 }
 
-/// Extract a bearer token from the `Authorization` header. Accepts a `Bearer `
-/// or `bearer ` prefix, trims whitespace, and returns `None` for a missing,
-/// non-ASCII, or empty token.
+/// Extract a bearer token from the `Authorization` header, accepting a
+/// `Bearer `/`bearer ` prefix; `None` if missing, non-ASCII, or empty.
 fn bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let rest = value
@@ -99,7 +86,6 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
     let hashed = tokens::hash_api_key(plaintext);
 
-    // Cache hit → no DB roundtrip.
     if let Some(cached) = auth.cache.get(&hashed).await
         && cached.expires_at > Utc::now()
     {
@@ -110,7 +96,6 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
         });
     }
 
-    // Cache miss → look up the row, hydrate the user, populate the cache.
     let Some(row) = auth.api_keys().find_by_hash(&hashed).await? else {
         return Err(AuthError::InvalidCredentials);
     };
@@ -146,8 +131,7 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
         )
         .await;
 
-    // Bump `last_request` + `request_count` inline; errors are swallowed — it's
-    // a usage counter, not part of the auth decision.
+    // Errors swallowed: it's a usage counter, not part of the auth decision.
     drop(auth.api_keys().touch(row.id).await);
 
     Ok(Principal::ApiKey {

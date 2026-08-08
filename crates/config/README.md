@@ -46,11 +46,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Load a config file and apply it. `from_path` picks the parser from
     //    the extension — `.toml` is TOML, anything else is YAML.
+    //    `Store` is the database-facing entry point; chain `with_telemetry`
+    //    to emit `db.*` spans and `charter.db.*` metrics.
     let cfg = config::from_path("registry.yaml")?;
-    config::import(&pool, &cfg).await?;
+    let store = config::Store::new(pool).with_telemetry(telemetry);
+    store.import(&cfg).await?;
 
     // 3. Round-trip back out (e.g. for `/v1/_registry/export`).
-    let yaml = config::export_yaml(&pool).await?;
+    let yaml = store.export_yaml().await?;
     println!("{yaml}");
 
     Ok(())
@@ -122,15 +125,23 @@ config::to_yaml(&cfg)       -> Result<String>
 db::ensure_schema(&pool).await?
 db::drop_schema(&pool).await?      // tests / charter config reset
 
+// Database access — one entry point, telemetry optional
+let store = config::Store::new(pool);                  // otel::noop() by default
+let store = store.with_telemetry(telemetry);           // db.* spans + charter.db.* metrics
+
 // Sync
-config::import(&pool, &cfg).await?
-config::delete_resource(&pool, "posts").await?
-config::delete_webhook(&pool, "posts-to-slack").await?
+store.import(&cfg).await?
+store.delete_resource("posts").await?
+store.delete_webhook("posts-to-slack").await?
 
 // Export
-config::export(&pool).await? -> Config
-config::export_yaml(&pool).await? -> String
+store.export().await? -> Config
+store.export_yaml().await? -> String
 ```
+
+There is deliberately no free-function shortcut past `Store`: an
+uninstrumented path a caller can reach by accident is how the ledger's
+telemetry silently went missing.
 
 ## Errors
 

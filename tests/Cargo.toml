@@ -17,6 +17,7 @@ queue = { path = "../crates/queue" }
 server = { path = "../crates/server" }
 
 axum = "0.8.9"
+cookie = { version = "0.18", features = ["signed"] }
 tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",
@@ -44,7 +45,6 @@ wiremock = "0.6"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
-jsonwebtoken = { version = "9", default-features = false }
 ring = "0.17"
 base64 = "0.22"
 

@@ -14,11 +14,9 @@ fn escape_sql_literal(s: &str) -> Result<String> {
     Ok(s.replace('\'', "''"))
 }
 
-/// DDL/admin surface: creating tables, dropping tables, ensuring indexes,
-/// and inspecting whether a table matches the standard shape.
-///
-/// `Manager` performs schema-changing operations only. For row CRUD use
-/// `Client`. Both share the same `PgPool` (clone it — it's an `Arc` inside).
+/// DDL/admin surface: creating tables, dropping tables, ensuring indexes, and
+/// inspecting whether a table matches the standard shape. Schema-changing
+/// operations only — for row CRUD use `Client`.
 #[derive(Debug, Clone)]
 pub struct Manager {
     pool: PgPool,
@@ -33,8 +31,8 @@ impl Manager {
         &self.pool
     }
 
-    /// Create the table with the standard shape if it doesn't exist.
-    /// Returns the (possibly truncated) table name that was used.
+    /// Create the table with the standard shape if it doesn't exist; returns
+    /// the (possibly truncated) name used.
     pub async fn ensure_table(&self, name: &str) -> Result<String> {
         let safe = safe_table_name(name);
         let sql = format!(
@@ -103,9 +101,8 @@ impl Manager {
     }
 
     /// Create a btree index on the given columns if it doesn't already exist.
-    /// Both the table name and every column name are passed through
-    /// `safe_table_name` to keep identifiers injection-safe; the index name is
-    /// derived deterministically from those inputs.
+    /// Table and column names go through `safe_table_name` to keep
+    /// identifiers injection-safe.
     pub async fn ensure_index(
         &self,
         table: &str,
@@ -141,9 +138,7 @@ impl Manager {
     }
 
     /// Btree expression index on a single top-level jsonb key extracted as
-    /// text: `((data->>'key'))`. Use this when you frequently filter or sort
-    /// on `data->>'key'` (e.g. `WHERE data->>'email' = $1`). Pass `unique` to
-    /// enforce uniqueness across the key's text value.
+    /// text: `((data->>'key'))`. Pass `unique` to enforce uniqueness on it.
     pub async fn ensure_data_key_index(
         &self,
         table: &str,

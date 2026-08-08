@@ -1,29 +1,9 @@
 //! Wire-level input types for the `/v1/metadata/webhooks` POST/PATCH
-//! endpoints.
+//! endpoints, validated inline via [`Valid`](validation::Valid).
 //!
-//! Resources/fields/permissions used to have their `Create`/`Update` DTOs
-//! and `Validate` impls here too, but that validation was only reachable
-//! from this HTTP surface — the MCP tool surface (`crates/mcp_server`) and
-//! the YAML/TOML config importer (`crates/config`) had no way to run the
-//! same rules before writing to the registry. Those DTOs and their
-//! validation now live in `crates/types` and `crates/registry`
-//! respectively, so all three front doors share one code path; see
-//! `crates/registry/src/lib.rs` for the design. The handlers in
-//! `crates/server/src/handlers/metadata/{resources,fields,permissions}.rs`
-//! call through `registry::{Resources,Fields,Permissions}` instead of the
-//! types that used to live in this module.
-//!
-//! What's left here — webhooks — has no MCP or config-import surface today,
-//! so it stays HTTP-only and validated inline via [`Valid`](validation::Valid).
-//!
-//! Notes on the shape:
-//!   - `CreateWebhookInput` uses `Option<bool>` for booleans so missing keys
-//!     fall back to the column default at write time. The service turns
-//!     this into an explicit `COALESCE` to the SQL default.
-//!   - `UpdateWebhookInput` uses `Option<T>` for every field; only the keys
-//!     present in the request body are applied.
-//!   - Unknown JSON keys are dropped by the [`Valid`](validation::Valid)
-//!     extractor before we ever see the struct.
+//! Resources/fields/permissions DTOs moved to `crates/types`/`crates/registry`
+//! so the MCP and config-import surfaces share validation; webhooks have no
+//! such surface, so they stay HTTP-only and live here.
 
 use indexmap::IndexMap;
 use registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
@@ -31,12 +11,8 @@ use serde::Deserialize;
 use validation::rules::{http_url, max_length, required_str};
 use validation::{Validate, ValidationErrors, Validator};
 
-// Deliberately not imported from `registry::rules`: webhooks aren't a
-// registry entity and have no MCP or config-import surface today, so this
-// stays a local constant rather than moving to the shared crate.
+// Local constant, not `registry::rules`: webhooks aren't a registry entity.
 const URL_MAX: usize = 2048;
-
-// -- Webhooks ------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct CreateWebhookInput {

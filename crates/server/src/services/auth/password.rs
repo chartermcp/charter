@@ -2,11 +2,9 @@
 //! t=2, p=1). Hash output is the standard PHC string, stored verbatim in
 //! `account.password`.
 //!
-//! Ported from `crates/api/src/services/auth/password.rs`, with the error type
-//! localized to `argon2`'s own so the server's small `ApiError` enum doesn't
-//! need to grow a `Password` variant. Not yet wired to a handler (the sign-in
-//! surface lands in a later story), hence the blanket `dead_code` allow.
-#![allow(dead_code)]
+//! The error type is localized to `argon2`'s own rather than folded into
+//! [`crate::services::auth::error::AuthError`] directly, so callers convert
+//! at the boundary instead of this module depending on the auth error type.
 
 use argon2::password_hash::SaltString;
 use argon2::password_hash::rand_core::OsRng;

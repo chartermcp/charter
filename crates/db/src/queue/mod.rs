@@ -1,9 +1,9 @@
 //! Low-level row access for the background-job queue.
 //!
 //! High-level dispatch / worker semantics live in the `queue` crate; this
-//! module only exposes the four primitive queries (`enqueue`, `claim`,
-//! `complete`, `fail`) that the worker loop builds on. The claim query uses
-//! `FOR UPDATE SKIP LOCKED` so N workers polling the same queue never collide.
+//! module exposes the primitive queries (`enqueue`, `claim`, `complete`,
+//! `fail`) the worker loop builds on. `claim` uses `FOR UPDATE SKIP LOCKED`
+//! so concurrent workers never collide.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -70,9 +70,8 @@ impl Jobs {
         Ok(id)
     }
 
-    /// Enqueue inside an existing transaction. The batch dispatcher uses this
-    /// to insert the batch row plus every job in one round trip so a worker
-    /// can never observe a batch with fewer rows than `total_jobs`.
+    /// Enqueue inside an existing transaction, so a worker can never observe
+    /// a batch with fewer rows than `total_jobs`.
     pub async fn enqueue_in(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -81,11 +80,9 @@ impl Jobs {
         enqueue_one_tx(tx, &input).await
     }
 
-    /// Atomically reserve the next runnable job from any of `queues`.
-    ///
-    /// `visibility_secs` defines how long the claim remains valid; if the
+    /// Atomically reserve the next runnable job from any of `queues`. If the
     /// worker dies before `complete`/`fail`, the row becomes claimable again
-    /// once `reserved_until` is in the past — no separate sweeper needed.
+    /// once `reserved_until` (bounded by `visibility_secs`) is past.
     pub async fn claim(
         &self,
         visibility_secs: f64,
@@ -124,9 +121,8 @@ impl Jobs {
         Ok(())
     }
 
-    /// Either schedule a retry with `retry_in_secs` of backoff, or move the
-    /// row to `queue_failed_jobs` and delete it from `queue_jobs` (when the
-    /// worker has decided no more attempts should run). One transaction.
+    /// Either schedule a retry after `retry_in_secs`, or move the row to
+    /// `queue_failed_jobs` and delete it from `queue_jobs`. One transaction.
     pub async fn fail(&self, id: Uuid, error: &str, retry_in_secs: Option<f64>) -> Result<()> {
         let mut tx = self.pool.begin().await?;
 
@@ -165,8 +161,7 @@ impl Jobs {
         Ok(())
     }
 
-    /// Number of rows currently in `queue_jobs`. Used by tests and operator
-    /// tooling; not on the worker hot path.
+    /// Number of rows currently in `queue_jobs`. Not on the worker hot path.
     pub async fn pending_count(&self) -> Result<i64> {
         let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_jobs")
             .fetch_one(&self.pool)
@@ -216,9 +211,8 @@ async fn enqueue_one_tx(tx: &mut Transaction<'_, Postgres>, input: &EnqueueJob) 
     Ok(id)
 }
 
-/// Mirrors Laravel's `job_batches` row. Columns track per-batch lifecycle so a
-/// client can poll progress (`pending_jobs == 0` ⇒ done; `failed_jobs > 0`
-/// ⇒ partial failure) without scanning `queue_jobs`.
+/// Mirrors Laravel's `job_batches` row. Tracks per-batch lifecycle so a client
+/// can poll progress without scanning `queue_jobs`.
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct BatchRow {
     pub id: Uuid,
@@ -256,8 +250,8 @@ impl Batches {
         &self.pool
     }
 
-    /// Create a batch row inside an existing transaction. `pending_jobs` is
-    /// seeded to `total_jobs` so the very first decrement is meaningful.
+    /// Create a batch row inside an existing transaction, seeding
+    /// `pending_jobs` to `total_jobs`.
     pub async fn create_in(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -309,9 +303,8 @@ impl Batches {
     }
 
     /// Decrement `pending_jobs`, increment `failed_jobs`, append the failing
-    /// job's id to `failed_job_ids`, and stamp `finished_at` if pending hits
-    /// zero. Mirrors Laravel: a job only fails the batch after retries are
-    /// exhausted — the caller decides when to call this.
+    /// job's id, and stamp `finished_at` if pending hits zero. Caller decides
+    /// when a job has exhausted retries and should count as a batch failure.
     pub async fn record_failure(&self, batch_id: Uuid, job_id: Uuid) -> Result<Option<BatchRow>> {
         let row = sqlx::query_as::<_, BatchRow>(
             r"UPDATE queue_job_batches
@@ -347,8 +340,8 @@ impl Batches {
         Ok(result.rows_affected() > 0)
     }
 
-    /// `true` when this batch row has been cancelled. Cheaper than
-    /// fetching the whole row when the runner only needs the flag.
+    /// `true` when this batch row has been cancelled; cheaper than fetching
+    /// the whole row.
     pub async fn is_cancelled(&self, batch_id: Uuid) -> Result<bool> {
         let row: Option<(Option<DateTime<Utc>>,)> =
             sqlx::query_as("SELECT cancelled_at FROM queue_job_batches WHERE id = $1")

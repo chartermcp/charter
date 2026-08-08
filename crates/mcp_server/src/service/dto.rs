@@ -1,0 +1,831 @@
+//! Wire-format DTOs for the MCP tool surface, and their conversions to/from
+//! the registry's `types::*Input` DTOs and the port's `db::*Row` types.
+//!
+//! No filter/sort coercion logic lives here (that's [`super::query`]) and no
+//! error mapping (that's [`super::errors`]).
+
+use chrono::{DateTime, Utc};
+use db::Record;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// A record as returned by the tools.
+///
+/// Mirrors [`db::Record`] minus `deleted_at`, which is always null here: the read
+/// paths on the port skip soft-deleted rows entirely.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct RecordOut {
+    /// Primary key of the record.
+    pub id: Uuid,
+    /// When the record was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the record was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+    /// The record's user-defined fields, as a JSON object.
+    pub data: Value,
+}
+
+impl From<Record> for RecordOut {
+    fn from(record: Record) -> Self {
+        Self {
+            id: record.id,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+            data: record.data,
+        }
+    }
+}
+
+/// Arguments for `get_record`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetRecordParams {
+    /// Resource to read from, e.g. "contacts". Use the resource name as it
+    /// appears in the API, not the physical table name.
+    pub table: String,
+    /// UUID of the record to fetch.
+    pub id: Uuid,
+}
+
+/// Result of `get_record`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct GetRecordResult {
+    /// Echo of the requested resource.
+    pub table: String,
+    /// False when no live record has this id — either it never existed or it was
+    /// soft-deleted.
+    pub found: bool,
+    /// The record, or null when `found` is false.
+    pub record: Option<RecordOut>,
+}
+
+/// Arguments for `list_records`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ListRecordsParams {
+    /// Resource to list, e.g. "contacts". Use the resource name as it appears in
+    /// the API, not the physical table name.
+    pub table: String,
+    /// Conditions to apply, combined with AND. Omit for no filtering.
+    #[serde(default)]
+    pub filters: Vec<FilterParam>,
+    /// Sort order. Defaults to newest-created first.
+    #[serde(default)]
+    pub sort: Option<SortParam>,
+    /// Maximum records to return, from 1 to 1000. Defaults to 100; larger values
+    /// are clamped to 1000 rather than rejected.
+    #[serde(default)]
+    pub limit: Option<i64>,
+    /// Records to skip, for paging. Defaults to 0.
+    #[serde(default)]
+    pub offset: Option<i64>,
+}
+
+/// Result of `list_records`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ListRecordsResult {
+    /// Echo of the requested resource.
+    pub table: String,
+    /// How many records are in `records`.
+    pub returned: usize,
+    /// The limit actually applied, after defaulting and clamping.
+    pub limit: i64,
+    /// The offset actually applied.
+    pub offset: i64,
+    /// True when a full page came back, meaning another page may exist. Fetch it
+    /// by re-running with `offset` advanced by `limit`.
+    pub has_more: bool,
+    /// The matching records.
+    pub records: Vec<RecordOut>,
+}
+
+/// One condition against a key inside a record's `data` object.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct FilterParam {
+    /// Field to compare, named as it appears inside `data`. Must start with a
+    /// letter or underscore and contain only letters, digits, and underscores.
+    pub field: String,
+    /// Comparison to apply.
+    pub op: FilterOp,
+    /// Value to compare against. Omit it for `is_null` and `is_not_null`; pass a
+    /// JSON array for `in` and `nin`; pass a plain string for the text-matching
+    /// operators. `contains`, `starts_with`, and `ends_with` escape SQL wildcards
+    /// for you, so pass the literal text and no `%`.
+    #[serde(default)]
+    pub value: Option<Value>,
+    /// How to interpret the stored field when comparing. Inferred from the JSON
+    /// type of `value` when omitted (string to text, number to number, boolean to
+    /// boolean). Set it to "timestamp" to range-compare RFC 3339 datetimes, which
+    /// otherwise compare as text.
+    #[serde(default)]
+    pub kind: Option<ValueKind>,
+}
+
+/// Comparison operators, matching the `field__op=value` grammar of the HTTP API.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterOp {
+    /// Equal to `value`.
+    Eq,
+    /// Not equal to `value`.
+    Neq,
+    /// Greater than `value`.
+    Gt,
+    /// Greater than or equal to `value`.
+    Gte,
+    /// Less than `value`.
+    Lt,
+    /// Less than or equal to `value`.
+    Lte,
+    /// One of the values in the `value` array.
+    In,
+    /// None of the values in the `value` array.
+    Nin,
+    /// The field is absent from `data`. Takes no `value`.
+    IsNull,
+    /// The field is present in `data`. Takes no `value`.
+    IsNotNull,
+    /// Case-sensitive SQL LIKE. `value` is a raw pattern — you own the `%` and `_`
+    /// wildcards. Prefer `contains` / `starts_with` / `ends_with`.
+    Like,
+    /// Case-insensitive SQL ILIKE. `value` is a raw pattern, as with `like`.
+    Ilike,
+    /// Case-insensitive substring match. Wildcards in `value` are escaped.
+    Contains,
+    /// Case-insensitive prefix match. Wildcards in `value` are escaped.
+    StartsWith,
+    /// Case-insensitive suffix match. Wildcards in `value` are escaped.
+    EndsWith,
+}
+
+/// How a field's stored JSON value is cast before comparing.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueKind {
+    /// Compare as text. The default, and the only option for string fields.
+    Text,
+    /// Compare numerically, so `gt`/`lt` order 9 before 10.
+    Number,
+    /// Compare as a boolean.
+    Boolean,
+    /// Compare as an RFC 3339 timestamp, so `gt`/`lt` order chronologically.
+    Timestamp,
+}
+
+/// Sort order for `list_records`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SortParam {
+    /// Field to sort by, named as it appears inside `data`.
+    pub field: String,
+    /// Direction. Defaults to ascending.
+    #[serde(default)]
+    pub direction: SortDirection,
+    /// How to interpret the field when ordering. Defaults to text, which sorts
+    /// numbers lexically — set "number" or "timestamp" when that matters.
+    #[serde(default)]
+    pub kind: Option<ValueKind>,
+}
+
+/// Sort direction. Records with the field missing sort last either way.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortDirection {
+    /// Smallest / earliest first.
+    #[default]
+    Asc,
+    /// Largest / latest first.
+    Desc,
+}
+
+/// Target of a `relation`-typed field's relationship.
+///
+/// Shaped as its own object (rather than a raw JSON blob) so the tool schema
+/// documents `resource`/`field`/`type` individually instead of showing an
+/// opaque, undocumented object.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct RelationParam {
+    /// Name of the resource this field relates to.
+    pub resource: String,
+    /// Name of the field on the target resource this relation points to
+    /// (commonly "id").
+    pub field: String,
+    /// Cardinality of the relationship: "many-to-one", "one-to-many", or
+    /// "many-to-many".
+    #[serde(rename = "type")]
+    pub cardinality: String,
+}
+
+impl RelationParam {
+    /// Shape into the jsonb object `registry::Fields` expects under `relations`.
+    fn into_value(self) -> Value {
+        json!({
+            "resource": self.resource,
+            "field": self.field,
+            "type": self.cardinality,
+        })
+    }
+}
+
+/// Arguments for `create_resource`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct CreateResourceParams {
+    /// Name of the new resource, used as its identifier everywhere else in
+    /// this tool surface (the `table`/`resource` arguments). Must start
+    /// with a letter or underscore and contain only letters, digits, and
+    /// underscores; 63 characters or fewer.
+    pub name: String,
+    /// Human-readable description of what the resource is for. Omit for
+    /// none.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Whether the resource is exposed through the API. Defaults to `true`.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Whether writes to the resource are rejected. Defaults to `false`.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    /// Whether unauthenticated callers may read the resource. Defaults to
+    /// `false`.
+    #[serde(default)]
+    pub allow_anonymous_access: Option<bool>,
+}
+
+impl From<CreateResourceParams> for types::CreateResourceInput {
+    fn from(params: CreateResourceParams) -> Self {
+        Self {
+            name: params.name,
+            description: params.description,
+            enabled: params.enabled,
+            read_only: params.read_only,
+            allow_anonymous_access: params.allow_anonymous_access,
+        }
+    }
+}
+
+/// Arguments for `update_resource`.
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct UpdateResourceParams {
+    /// Resource to update, by name or UUID.
+    pub resource: String,
+    /// New description. Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub description: Option<Option<String>>,
+    /// Whether the resource is exposed through the API. Omit to leave
+    /// unchanged.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Whether writes to the resource are rejected. Omit to leave
+    /// unchanged.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    /// Whether unauthenticated callers may read the resource. Omit to
+    /// leave unchanged.
+    #[serde(default)]
+    pub allow_anonymous_access: Option<bool>,
+}
+
+impl From<UpdateResourceParams> for types::UpdateResourceInput {
+    fn from(params: UpdateResourceParams) -> Self {
+        Self {
+            description: params.description,
+            enabled: params.enabled,
+            read_only: params.read_only,
+            allow_anonymous_access: params.allow_anonymous_access,
+        }
+    }
+}
+
+/// Result of `update_resource`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UpdateResourceResult {
+    /// False when no resource matches — since `resource` is already
+    /// resolved to an id before the update runs, this only happens if the
+    /// resource was deleted between the two calls.
+    pub found: bool,
+    /// The updated resource, or null when `found` is false.
+    pub resource: Option<ResourceOut>,
+}
+
+/// Arguments for `delete_resource`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct DeleteResourceParams {
+    /// Resource to delete, by name or UUID.
+    pub resource: String,
+}
+
+/// Arguments for `create_field`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct CreateFieldParams {
+    /// Resource the field belongs to, by name or UUID.
+    pub resource: String,
+    /// Field name, as it will appear as a key inside each record's `data`
+    /// object. Must start with a letter or underscore and contain only
+    /// letters, digits, and underscores; 63 characters or fewer.
+    pub name: String,
+    /// One of "string", "number", "boolean", "datetime", "timestamp",
+    /// "json", "uuid", "text", "enum", "relation".
+    #[serde(rename = "type")]
+    pub field_type: String,
+    /// Whether the field must be present on every record. Defaults to
+    /// `false`.
+    #[serde(default)]
+    pub required: Option<bool>,
+    /// Whether records can be sorted by this field. Defaults to `false`.
+    #[serde(default)]
+    pub sortable: Option<bool>,
+    /// Whether records can be filtered by this field. Defaults to `false`.
+    #[serde(default)]
+    pub searchable: Option<bool>,
+    /// Whether the field's value must be unique across the resource.
+    /// Defaults to `false`.
+    #[serde(default)]
+    pub unique: Option<bool>,
+    /// Human-readable label for the field. Omit for none.
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Human-readable description of what the field holds. Omit for none.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// MIME type hint for the field's stored value (e.g. for a file/blob
+    /// field). Omit for none.
+    #[serde(default)]
+    pub content_type: Option<String>,
+    /// Default value applied when a record omits this field. Omit for
+    /// none.
+    #[serde(default)]
+    pub default_value: Option<Value>,
+    /// Allowed values. Required and non-empty when `type` is "enum";
+    /// ignored otherwise.
+    #[serde(default)]
+    pub enum_values: Option<Vec<String>>,
+    /// Extra validation rules applied to the field's value on write. Omit
+    /// for none.
+    #[serde(default)]
+    pub validations: Option<Vec<Value>>,
+    /// Description of how the field's value is computed, for generated
+    /// fields. Omit for none.
+    #[serde(default)]
+    pub generated_from: Option<Value>,
+    /// Target of the relationship. Required when `type` is "relation";
+    /// ignored otherwise.
+    #[serde(default)]
+    pub relations: Option<RelationParam>,
+}
+
+impl CreateFieldParams {
+    /// Shape into the registry's create DTO once `resource` is resolved to an id.
+    pub(crate) fn into_input(self, resource_id: Uuid) -> types::CreateFieldInput {
+        types::CreateFieldInput {
+            resource_id,
+            name: self.name,
+            field_type: self.field_type,
+            required: self.required,
+            sortable: self.sortable,
+            searchable: self.searchable,
+            unique: self.unique,
+            display_name: self.display_name,
+            description: self.description,
+            content_type: self.content_type,
+            default_value: self.default_value,
+            enum_values: self.enum_values,
+            validations: self.validations,
+            generated_from: self.generated_from,
+            relations: self.relations.map(RelationParam::into_value),
+        }
+    }
+}
+
+/// Arguments for `update_field`.
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct UpdateFieldParams {
+    /// UUID of the field to update.
+    pub field_id: Uuid,
+    /// New field type, one of "string", "number", "boolean", "datetime",
+    /// "timestamp", "json", "uuid", "text", "enum", "relation". Validation
+    /// of `enum_values`/`relations` is checked against this when present,
+    /// or against the field's current type otherwise. Omit to leave
+    /// unchanged.
+    #[serde(default, rename = "type")]
+    pub field_type: Option<String>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub required: Option<bool>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub sortable: Option<bool>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub searchable: Option<bool>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub unique: Option<bool>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub display_name: Option<Option<String>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub description: Option<Option<String>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub content_type: Option<Option<String>>,
+    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
+    /// a value or omit the key.
+    #[serde(default)]
+    pub default_value: Option<Value>,
+    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
+    /// a value or omit the key.
+    #[serde(default)]
+    pub enum_values: Option<Vec<String>>,
+    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
+    /// a value or omit the key.
+    #[serde(default)]
+    pub validations: Option<Vec<Value>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub generated_from: Option<Option<Value>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub relations: Option<Option<RelationParam>>,
+}
+
+impl From<UpdateFieldParams> for types::UpdateFieldInput {
+    fn from(params: UpdateFieldParams) -> Self {
+        Self {
+            field_type: params.field_type,
+            required: params.required,
+            sortable: params.sortable,
+            searchable: params.searchable,
+            unique: params.unique,
+            display_name: params.display_name,
+            description: params.description,
+            content_type: params.content_type,
+            default_value: params.default_value,
+            enum_values: params.enum_values,
+            validations: params.validations,
+            generated_from: params.generated_from,
+            relations: params
+                .relations
+                .map(|inner| inner.map(RelationParam::into_value)),
+        }
+    }
+}
+
+/// Result of `update_field`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UpdateFieldResult {
+    /// False when no field matches `field_id`.
+    pub found: bool,
+    /// The updated field, or null when `found` is false.
+    pub field: Option<FieldOut>,
+}
+
+/// Arguments for `delete_field`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct DeleteFieldParams {
+    /// UUID of the field to delete.
+    pub field_id: Uuid,
+}
+
+/// Arguments for `grant_permission`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct GrantPermissionParams {
+    /// Resource the permission applies to, by name or UUID.
+    pub resource: String,
+    /// Role this permission grants access to. Free text — there is no
+    /// roles table, so any string your auth layer produces as a role is
+    /// valid (e.g. "editor", "admin").
+    pub role: String,
+    /// Action this permission allows: "create", "read", "update", or
+    /// "delete".
+    pub action: String,
+    /// Field names this permission covers. Empty means the grant covers no
+    /// fields, which functionally denies the action.
+    #[serde(default)]
+    pub fields: Vec<String>,
+    /// Row-level filter conditions restricting which records the grant
+    /// applies to. Omit for no restriction.
+    #[serde(default)]
+    pub filters: Option<Vec<Value>>,
+    /// Extra authorization checks evaluated alongside the grant. Omit for
+    /// none.
+    #[serde(default)]
+    pub checks: Option<Vec<Value>>,
+}
+
+impl GrantPermissionParams {
+    /// Shape into the registry's create DTO once `resource` is resolved to an id.
+    pub(crate) fn into_input(self, resource_id: Uuid) -> types::CreatePermissionInput {
+        types::CreatePermissionInput {
+            resource_id,
+            role: self.role,
+            action: self.action,
+            fields: self.fields,
+            filters: self.filters,
+            checks: self.checks,
+        }
+    }
+}
+
+/// Arguments for `update_permission`.
+#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct UpdatePermissionParams {
+    /// UUID of the permission to update.
+    pub permission_id: Uuid,
+    /// New role. Omit to leave unchanged.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// New action: "create", "read", "update", or "delete". Omit to leave
+    /// unchanged.
+    #[serde(default)]
+    pub action: Option<String>,
+    /// New field list, replacing the existing one entirely. Omit to leave
+    /// unchanged.
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub filters: Option<Option<Vec<Value>>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default, deserialize_with = "types::some")]
+    pub checks: Option<Option<Vec<Value>>>,
+}
+
+impl From<UpdatePermissionParams> for types::UpdatePermissionInput {
+    fn from(params: UpdatePermissionParams) -> Self {
+        Self {
+            role: params.role,
+            action: params.action,
+            fields: params.fields,
+            filters: params.filters,
+            checks: params.checks,
+        }
+    }
+}
+
+/// Result of `update_permission`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UpdatePermissionResult {
+    /// False when no permission matches `permission_id`.
+    pub found: bool,
+    /// The updated permission, or null when `found` is false.
+    pub permission: Option<PermissionOut>,
+}
+
+/// Arguments for `delete_permission`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct DeletePermissionParams {
+    /// UUID of the permission to delete.
+    pub permission_id: Uuid,
+}
+
+/// Result of `delete_resource`, `delete_field`, and `delete_permission`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DeleteResult {
+    /// True when a row was actually removed. False means nothing matched
+    /// the given id — deleting an already-deleted or nonexistent row is not
+    /// an error.
+    pub deleted: bool,
+}
+
+/// A resource as returned by the schema tools.
+///
+/// Mirrors [`db::ResourceRow`] field-for-field.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ResourceOut {
+    /// Primary key of the resource.
+    pub id: Uuid,
+    /// The resource's name, as used in `table`/`resource` arguments
+    /// elsewhere in this tool surface.
+    pub name: String,
+    /// Human-readable description, if any.
+    pub description: Option<String>,
+    /// Whether the resource is exposed through the API.
+    pub enabled: bool,
+    /// Whether writes to the resource are rejected.
+    pub read_only: bool,
+    /// Whether unauthenticated callers may read the resource.
+    pub allow_anonymous_access: bool,
+    /// When the resource was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the resource was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<db::ResourceRow> for ResourceOut {
+    fn from(row: db::ResourceRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            description: row.description,
+            enabled: row.enabled,
+            read_only: row.read_only,
+            allow_anonymous_access: row.allow_anonymous_access,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+/// A field as returned by the schema tools.
+///
+/// Mirrors [`db::FieldRow`] field-for-field.
+#[allow(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FieldOut {
+    /// Primary key of the field.
+    pub id: Uuid,
+    /// UUID of the resource the field belongs to.
+    pub resource_id: Uuid,
+    /// Field name, as it appears as a key inside each record's `data`
+    /// object.
+    pub name: String,
+    /// One of "string", "number", "boolean", "datetime", "timestamp",
+    /// "json", "uuid", "text", "enum", "relation".
+    pub field_type: String,
+    /// Whether the field must be present on every record.
+    pub required: bool,
+    /// Whether records can be sorted by this field.
+    pub sortable: bool,
+    /// Whether records can be filtered by this field.
+    pub searchable: bool,
+    /// Whether the field's value must be unique across the resource.
+    pub is_unique: bool,
+    /// Human-readable label, if any.
+    pub display_name: Option<String>,
+    /// Human-readable description, if any.
+    pub description: Option<String>,
+    /// MIME type hint for the field's stored value, if any.
+    pub content_type: Option<String>,
+    /// Default value applied when a record omits this field, if any.
+    pub default_value: Option<Value>,
+    /// Allowed values, when `field_type` is "enum".
+    pub enum_values: Option<Value>,
+    /// Extra validation rules applied to the field's value on write, if
+    /// any.
+    pub validations: Option<Value>,
+    /// Description of how the field's value is computed, for generated
+    /// fields.
+    pub generated_from: Option<Value>,
+    /// Target of the relationship, when `field_type` is "relation".
+    pub relations: Option<Value>,
+    /// When the field was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the field was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<db::FieldRow> for FieldOut {
+    fn from(row: db::FieldRow) -> Self {
+        Self {
+            id: row.id,
+            resource_id: row.resource_id,
+            name: row.name,
+            field_type: row.field_type,
+            required: row.required,
+            sortable: row.sortable,
+            searchable: row.searchable,
+            is_unique: row.is_unique,
+            display_name: row.display_name,
+            description: row.description,
+            content_type: row.content_type,
+            default_value: row.default_value,
+            enum_values: row.enum_values,
+            validations: row.validations,
+            generated_from: row.generated_from,
+            relations: row.relations,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+/// A permission as returned by the schema tools.
+///
+/// Mirrors [`db::PermissionRow`] field-for-field.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PermissionOut {
+    /// Primary key of the permission.
+    pub id: Uuid,
+    /// UUID of the resource the permission applies to.
+    pub resource_id: Uuid,
+    /// Role this permission grants access to.
+    pub role: String,
+    /// Action this permission allows.
+    pub action: String,
+    /// Field names this permission covers.
+    pub fields: Value,
+    /// Row-level filter conditions restricting which records the grant
+    /// applies to, if any.
+    pub filters: Option<Value>,
+    /// Extra authorization checks evaluated alongside the grant, if any.
+    pub checks: Option<Value>,
+    /// When the permission was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the permission was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<db::PermissionRow> for PermissionOut {
+    fn from(row: db::PermissionRow) -> Self {
+        Self {
+            id: row.id,
+            resource_id: row.resource_id,
+            role: row.role,
+            action: row.action,
+            fields: row.fields,
+            filters: row.filters,
+            checks: row.checks,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::{CreateResourceParams, DeleteFieldParams, UpdateFieldParams};
+
+    #[test]
+    fn create_resource_params_convert_to_the_registry_input() {
+        let params = CreateResourceParams {
+            name: "posts".to_owned(),
+            description: Some("Blog posts".to_owned()),
+            enabled: Some(true),
+            read_only: None,
+            allow_anonymous_access: None,
+        };
+        let input = types::CreateResourceInput::from(params);
+        assert_eq!(input.name, "posts");
+        assert_eq!(input.description.as_deref(), Some("Blog posts"));
+        assert_eq!(input.enabled, Some(true));
+        assert_eq!(input.read_only, None);
+    }
+
+    #[test]
+    fn update_field_params_convert_relations_from_object_to_value() {
+        let params = UpdateFieldParams {
+            field_id: Uuid::nil(),
+            field_type: Some("relation".to_owned()),
+            required: None,
+            sortable: None,
+            searchable: None,
+            unique: None,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: Some(Some(super::RelationParam {
+                resource: "users".to_owned(),
+                field: "id".to_owned(),
+                cardinality: "many-to-one".to_owned(),
+            })),
+        };
+        let input = types::UpdateFieldInput::from(params);
+        assert_eq!(
+            input.relations,
+            Some(Some(json!({
+                "resource": "users",
+                "field": "id",
+                "type": "many-to-one",
+            })))
+        );
+    }
+
+    #[test]
+    fn update_field_params_clear_relations_stays_a_clear() {
+        let params = UpdateFieldParams {
+            field_id: Uuid::nil(),
+            field_type: None,
+            required: None,
+            sortable: None,
+            searchable: None,
+            unique: None,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: Some(None),
+        };
+        let input = types::UpdateFieldInput::from(params);
+        assert_eq!(input.relations, Some(None));
+    }
+
+    #[test]
+    fn delete_field_params_carry_only_the_id() {
+        let id = Uuid::nil();
+        let params = DeleteFieldParams { field_id: id };
+        assert_eq!(params.field_id, id);
+    }
+}

@@ -4,18 +4,16 @@ use std::path::Path;
 /// The file loaded when `--env-file` is absent.
 const DEFAULT_ENV_FILE: &str = ".env";
 
-/// Apply the env-file policy for one command invocation.
-///
-/// An explicit `--env-file` must exist — a typo in the path is an error, not a
-/// silent no-op. The implicit `./.env` is best-effort: absent is fine, malformed
-/// still fails. Only the current directory is consulted; there is no walk up to
-/// parent directories.
+/// Apply the env-file policy for one command invocation. An explicit
+/// `--env-file` must exist (typo is an error); the implicit `./.env` is
+/// best-effort (absent is fine, malformed still fails). No walk up to parent
+/// directories.
 pub(crate) fn init(explicit: Option<&Path>) -> Result<(), String> {
     init_from(Path::new("."), explicit)
 }
 
-/// `init` with the directory searched for the implicit `.env` made explicit, so
-/// tests don't have to move the process working directory.
+/// `init` with the implicit-`.env` search directory made explicit, so tests
+/// don't have to move the process working directory.
 fn init_from(dir: &Path, explicit: Option<&Path>) -> Result<(), String> {
     if let Some(path) = explicit {
         return load(path);
@@ -29,12 +27,11 @@ fn init_from(dir: &Path, explicit: Option<&Path>) -> Result<(), String> {
     }
 }
 
-/// Load environment variables from a `.env` file into the process environment.
-///
-/// Variables already present in the real environment are left untouched, so the
-/// shell always wins over the file. A line with an empty value (`KEY=`) is
-/// skipped rather than setting the variable to an empty string, so "empty" and
-/// "unset" are the same thing.
+/// Load environment variables from a `.env` file into the process
+/// environment. Variables already present in the real environment are left
+/// untouched (shell wins over file). A line with an empty value (`KEY=`) is
+/// skipped rather than setting an empty string, so "empty" and "unset" are
+/// the same thing.
 pub(crate) fn load(path: &Path) -> Result<(), String> {
     let contents =
         fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
@@ -52,12 +49,10 @@ pub(crate) fn load(path: &Path) -> Result<(), String> {
         if key.is_empty() {
             return Err(format!("{}:{}: empty key", path.display(), i + 1));
         }
-        // An empty value means unset, not "set to the empty string". These
-        // values feed clap's `env = ...` fallbacks and `.env.example` ships
-        // bare `KEY=` lines, so setting the variable would turn a placeholder
-        // into a parse failure for a typed flag such as `--port`. It also
-        // improves `DATABASE_URL=`, which used to reach the driver and produce
-        // a confusing connection error instead of the plain "not set" message.
+        // Empty means unset, not "set to the empty string": `.env.example`
+        // ships bare `KEY=` placeholders, and setting them would turn a
+        // typed flag like `--port` into a parse failure instead of a clean
+        // "not set".
         if value.is_empty() {
             continue;
         }
@@ -102,11 +97,9 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    /// A scratch directory unique to one test, removed on drop.
-    ///
-    /// The env-file policy is directory-shaped, and `cargo test` runs these
-    /// concurrently in one process, so each case gets its own directory rather
-    /// than moving the shared working directory around.
+    /// A scratch directory unique to one test, removed on drop (tests run
+    /// concurrently, so each needs its own directory rather than moving the
+    /// shared working directory).
     struct Scratch(std::path::PathBuf);
 
     impl Scratch {

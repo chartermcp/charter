@@ -7,8 +7,8 @@ use sqlx::PgPool;
 
 use crate::Result;
 
-/// Create every auth table plus their indexes, idempotently. Wrapped in a
-/// single transaction.
+/// Create every auth table plus their indexes, idempotently, in a single
+/// transaction.
 #[allow(clippy::too_many_lines)] // sequence of CREATE TABLE/INDEX blocks; splitting just shuffles SQL
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;

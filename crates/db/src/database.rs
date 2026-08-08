@@ -12,11 +12,9 @@ use crate::{DatabaseError, DatabaseResult, Record};
 
 /// DML surface over tables in the standard shape, agnostic to the backing store.
 ///
-/// Deliberately small and database-centric so it's easy to fake in tests and to
-/// satisfy with a non-Postgres backend. Richer Postgres-only operations (jsonb
-/// containment search, restore, hard delete) stay off the port as inherent
-/// methods on the concrete client. All read/update/delete operations
-/// transparently skip soft-deleted rows (`deleted_at IS NOT NULL`).
+/// Richer Postgres-only operations (jsonb containment search, restore, hard
+/// delete) stay off the port as inherent methods on the concrete client. All
+/// read/update/delete operations skip soft-deleted rows (`deleted_at IS NOT NULL`).
 #[async_trait::async_trait]
 pub trait Database: Send + Sync {
     /// Round-trip a trivial connectivity check; backs the readiness probe.
@@ -31,9 +29,8 @@ pub trait Database: Send + Sync {
     /// Filter, sort, and paginate (all carried in `query`).
     async fn list(&self, table: &str, query: &DbListQuery) -> DatabaseResult<Vec<Record>>;
 
-    /// Bulk-fetch live rows by id (efficient sideloading). The returned `Vec`
-    /// MAY be shorter than `ids` — missing or soft-deleted rows are dropped, so
-    /// callers must tolerate gaps when correlating back to the input.
+    /// Bulk-fetch live rows by id. The returned `Vec` MAY be shorter than `ids`
+    /// — missing or soft-deleted rows are dropped.
     async fn list_by_ids(&self, table: &str, ids: &[Uuid]) -> DatabaseResult<Vec<Record>>;
 
     /// Count rows: `None` counts every live row; `Some` counts rows matching the
@@ -47,37 +44,20 @@ pub trait Database: Send + Sync {
     async fn delete(&self, table: &str, id: Uuid) -> DatabaseResult<bool>;
 
     /// Run a parameterized statement, returning each result row as a JSON object.
-    ///
     /// The statement MUST project exactly one `jsonb` column per row — e.g.
-    /// `SELECT to_jsonb(t) FROM t WHERE id = $1::uuid`, or `… RETURNING to_jsonb(t)`
-    /// for writes. Reading a single jsonb column keeps the port free of per-column
-    /// type dispatch and behaves identically on both backends; callers deserialize
-    /// the rows into their own types (see [`DatabaseExt::query_as`]).
-    ///
-    /// `params` are bound positionally (`$1`, `$2`, …) and never interpolated, so
-    /// callers can't inject SQL through bound values. Each [`Value`] is bound as the
-    /// native Postgres type matching its JSON kind (string→text, number→int/float,
-    /// bool→bool, null→NULL, array/object→jsonb); columns whose type isn't one of
-    /// those — uuid, timestamptz — take an explicit cast in the SQL (`$1::uuid`).
-    /// Identifiers built from user input must still be passed through
-    /// [`crate::safe_table_name`] by the caller.
+    /// `SELECT to_jsonb(t) …` or `… RETURNING to_jsonb(t)`; deserialize via
+    /// [`DatabaseExt::query_as`]. `params` bind positionally, never
+    /// interpolated; identifiers from user input must go through
+    /// [`crate::safe_table_name`].
     async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 
-    /// Begin a transaction, returning a handle that runs statements atomically
-    /// until [`Transaction::commit`]. Dropping the handle without committing rolls
-    /// back. Backends without transaction support return [`DatabaseError::Backend`].
+    /// Begin a transaction; dropping the handle without [`Transaction::commit`]
+    /// rolls back. Backends without transaction support return [`DatabaseError::Backend`].
     async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>>;
 }
 
-/// A transaction handle obtained from [`Database::begin`].
-///
-/// Mirrors [`Database::execute`] so callers can run parameterized statements
-/// atomically without naming the backend's transaction type — keeping the port
-/// object-safe. Typed reads go through [`TransactionExt::query_as`].
-///
-/// A [`Transaction`] handle is created and consumed within a single request and
-/// never shared by reference across threads, so it needs `Send` (it's held across
-/// `.await` on axum's multi-threaded runtime) but not `Sync`.
+/// A transaction handle obtained from [`Database::begin`]. Mirrors
+/// [`Database::execute`], and is `Send` (held across `.await`) but not `Sync`.
 #[async_trait::async_trait]
 pub trait Transaction: Send {
     /// Same contract as [`Database::execute`], but inside this transaction.
@@ -88,19 +68,13 @@ pub trait Transaction: Send {
     async fn commit(&mut self) -> DatabaseResult<()>;
 }
 
-/// Ergonomic, typed layer over [`Database::execute`].
-///
-/// Kept separate from [`Database`] because its generic method would make the base
-/// trait not object-safe (and `Arc<dyn Database>` is handed to axum). The blanket
-/// impl below means `query_as` is callable on any `Database` — including
-/// `dyn Database` — while the dynamic dispatch stays on the non-generic `execute`.
+/// Ergonomic, typed layer over [`Database::execute`]. Split out because a
+/// generic method here would make the base trait not object-safe
+/// (`Arc<dyn Database>` is handed to axum).
 #[async_trait::async_trait]
 pub trait DatabaseExt: Database {
-    /// Run a statement and deserialize each (single-jsonb-column) row into `T`.
-    ///
-    /// A deserialization failure surfaces as [`DatabaseError::Backend`] — it means
-    /// the projected row shape didn't match `T`, which is a query/programming bug,
-    /// not a database fault.
+    /// Run a statement and deserialize each (single-jsonb-column) row into
+    /// `T`. A shape mismatch surfaces as [`DatabaseError::Backend`].
     async fn query_as<T: DeserializeOwned>(
         &self,
         sql: &str,
@@ -118,10 +92,7 @@ pub trait DatabaseExt: Database {
 impl<D: Database + ?Sized> DatabaseExt for D {}
 
 /// Ergonomic, typed layer over [`Transaction::execute`] — the transaction-scoped
-/// twin of [`DatabaseExt`].
-///
-/// Split out for the same object-safety reason: its generic method would
-/// otherwise make [`Transaction`] not object-safe.
+/// twin of [`DatabaseExt`], split out for the same object-safety reason.
 #[async_trait::async_trait]
 pub trait TransactionExt: Transaction {
     /// Run a statement and deserialize each (single-jsonb-column) row into `T`.

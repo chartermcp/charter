@@ -21,9 +21,9 @@ Examples:
 pub(crate) struct MigrateArgs;
 
 impl MigrateArgs {
-    // `&self` is unused because `MigrateArgs` has no fields, but every
-    // subcommand is dispatched as `args.run(&ctx)` — making this one an
-    // associated function would break that uniformity for no gain.
+    // `&self` is unused (no fields), but every subcommand dispatches as
+    // `args.run(&ctx)`; an associated function here would break that
+    // uniformity for no gain.
     #[allow(clippy::unused_self)]
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
         let database_url = crate::settings::database_url()?;

@@ -1,7 +1,7 @@
-//! Service layer ported from the `api` crate, trimmed to what the server needs.
+//! Service layer backing the server's handlers: audit logging, authentication,
+//! resource CRUD, and outbound webhooks.
 
 pub(crate) mod audit;
 pub(crate) mod auth;
-pub(crate) mod install;
 pub(crate) mod resource;
 pub(crate) mod webhook;

@@ -1,12 +1,9 @@
 //! Charter's telemetry vocabulary.
 //!
-//! [`Telemetry`] is the port every downstream crate is meant to depend on
-//! instead of `Otel` directly: it is object-safe, expresses attributes in
-//! domain terms (`resource`, `action`, `db operation`, ...), and has a
-//! [`noop`] implementation plus a recording test double
-//! ([`crate::testing::Recorder`]) so no call site outside `crates/otel` ever
-//! touches `KeyValue`, semantic-convention strings, or
-//! `tracing_opentelemetry::OpenTelemetrySpanExt`.
+//! [`Telemetry`] is the port every downstream crate depends on instead of
+//! `Otel` directly, expressing attributes in domain terms (`resource`,
+//! `action`, `db operation`, ...) with a [`noop`] implementation and a
+//! recording test double ([`crate::testing::Recorder`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -17,10 +14,8 @@ use opentelemetry::{Value, global};
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
-// --- attribute keys ---------------------------------------------------------
-// Exact strings dashboards and downstream tests query. Keep in sync with the
-// doc comments on `Telemetry` and `Scope`.
-
+// Attribute key strings dashboards and downstream tests query; keep in sync
+// with the doc comments on `Telemetry` and `Scope`.
 const ATTR_HTTP_METHOD: &str = "http.method";
 const ATTR_HTTP_ROUTE: &str = "http.route";
 const ATTR_HTTP_STATUS_CODE: &str = "http.status_code";
@@ -54,68 +49,59 @@ pub(crate) const METRIC_DB_QUERY_DURATION: &str = "charter.db.query.duration";
 const TRACEPARENT_HEADER: &str = "traceparent";
 const TRACESTATE_HEADER: &str = "tracestate";
 
-/// Charter's telemetry port. One handle, cloned everywhere; [`Noop`] when
-/// telemetry is off so call sites never branch on `Option`.
+/// Charter's telemetry port.
 ///
-/// Implementations must be object-safe (`Send + Sync + Debug + 'static`) so
-/// a [`Handle`] can live in `AppState`, `JobContext`, or a `Postgres` port
-/// without generic parameters leaking through the whole workspace.
+/// One handle, cloned everywhere; [`Noop`] when telemetry is off so call
+/// sites never branch on `Option`. Object-safe so a [`Handle`] can live in
+/// `AppState`/`JobContext` without generics leaking.
 pub trait Telemetry: Send + Sync + std::fmt::Debug + 'static {
-    /// Open the root HTTP server span, named `{method} {route}`. The
-    /// returned [`Scope`] is not entered — run request handling inside it
-    /// via [`Scope::run`].
+    /// Open the root HTTP server span, named `{method} {route}`. Not
+    /// entered — run request handling inside it via [`Scope::run`].
     fn http_span(&self, method: &str, route: &str) -> Scope;
 
-    /// Open a resource-handler span, named `charter.handler.{action}`, and
-    /// pre-tag it with `charter.resource` and `charter.action`.
+    /// Open a resource-handler span, named `charter.handler.{action}`,
+    /// pre-tagged with `charter.resource` and `charter.action`.
     fn resource_span(&self, action: &str, resource: &str) -> Scope;
 
     /// Open a database span, named `db.{operation}`, pre-tagged with
-    /// `db.system = "postgresql"`, `db.operation`, and (when known)
-    /// `db.sql.table`.
+    /// `db.system`, `db.operation`, and (when known) `db.sql.table`.
     fn db_span(&self, op: DbOperation, table: Option<&str>) -> Scope;
 
     /// A [`Scope`] over the currently active span, for enriching a span
-    /// opened elsewhere (e.g. middleware that did not open the span
-    /// itself).
+    /// opened elsewhere.
     fn current(&self) -> Scope;
 
-    /// Record one HTTP request: increments the `charter.http.requests`
-    /// counter and records the `charter.http.request.duration` histogram
-    /// (milliseconds), both tagged with `http.method`, `http.status_code`,
-    /// and `http.route`.
+    /// Record one HTTP request: `charter.http.requests` counter and
+    /// `charter.http.request.duration` histogram (ms).
     fn record_http_request(&self, m: &HttpRequestMetric<'_>);
 
-    /// Record one database query: increments the `charter.db.queries`
-    /// counter and records the `charter.db.query.duration` histogram
-    /// (milliseconds), tagged with `db.operation` and, when known,
-    /// `db.sql.table`.
+    /// Record one database query: `charter.db.queries` counter and
+    /// `charter.db.query.duration` histogram (ms).
     fn record_db_query(&self, m: &DbQueryMetric<'_>);
 
-    /// Escape hatch for ad-hoc counters that don't fit the fixed
-    /// `charter.http.*` / `charter.db.*` vocabulary (e.g. CSV import row
-    /// counts). Adds `n` to the named counter.
+    /// Escape hatch for ad-hoc counters outside the fixed `charter.http.*` /
+    /// `charter.db.*` vocabulary. Adds `n` to the named counter.
     fn add_to_counter(&self, name: &'static str, n: u64, attrs: &[(&'static str, &str)]);
 
     /// Escape hatch for ad-hoc histograms. Records `v` on the named
     /// histogram.
     fn record_histogram(&self, name: &'static str, v: f64, attrs: &[(&'static str, &str)]);
 
+    /// Escape hatch for ad-hoc gauges. Last write wins: unlike
+    /// [`Telemetry::add_to_counter`], `v` replaces rather than accumulates.
+    fn set_gauge(&self, name: &'static str, v: f64, attrs: &[(&'static str, &str)]);
+
     /// The W3C trace context of the currently active span, or `None` when
-    /// telemetry is disabled, the span is unsampled, or the propagator
-    /// injected nothing.
+    /// telemetry is disabled, unsampled, or the propagator injected nothing.
     fn trace_context(&self) -> Option<TraceContext>;
 
     /// Open a span named `name` that continues a trace captured in another
-    /// process (e.g. a queue hop), so the two appear as one trace.
-    ///
-    /// This has to open a *new* span rather than re-parent the active one:
-    /// the parent can only be set before a span is entered, and by the time
-    /// a job handler runs, its span is already started. Run the continued
-    /// work inside the returned [`Scope`] via [`Scope::run`].
+    /// process (e.g. a queue hop). Opens a *new* span rather than
+    /// re-parenting the active one, since a parent can only be set before a
+    /// span is entered and a job handler's span is already started by then.
     fn linked_span(&self, name: &str, cx: &TraceContext) -> Scope;
 
-    /// Whether `db.query.text` may be recorded. Opt-in and off by default
+    /// Whether `db.query.text` may be recorded. Opt-in
     /// (`CHARTER_OTEL_CAPTURE_SQL`) since query text can carry sensitive
     /// literals.
     fn capture_sql(&self) -> bool;
@@ -128,17 +114,15 @@ pub trait Telemetry: Send + Sync + std::fmt::Debug + 'static {
 /// their state in an `Arc` internally.
 pub type Handle = Arc<dyn Telemetry>;
 
-/// A disabled handle. Every method is inert: spans are [`Scope::disabled`],
-/// metrics go nowhere, [`Telemetry::trace_context`] returns `None`, and
-/// [`Telemetry::capture_sql`] returns `false`.
+/// A disabled handle whose every method is inert.
 #[must_use]
 pub fn noop() -> Handle {
     static NOOP: OnceLock<Handle> = OnceLock::new();
     Arc::clone(NOOP.get_or_init(|| Arc::new(Noop)))
 }
 
-/// A [`Telemetry`] implementation whose every method is inert. Obtain a
-/// shared handle via [`noop`] rather than constructing this directly.
+/// Inert [`Telemetry`] implementation. Prefer [`noop`] over constructing
+/// this directly.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Noop;
 
@@ -167,6 +151,8 @@ impl Telemetry for Noop {
 
     fn record_histogram(&self, _name: &'static str, _v: f64, _attrs: &[(&'static str, &str)]) {}
 
+    fn set_gauge(&self, _name: &'static str, _v: f64, _attrs: &[(&'static str, &str)]) {}
+
     fn trace_context(&self) -> Option<TraceContext> {
         None
     }
@@ -184,23 +170,17 @@ impl Telemetry for Noop {
 
 /// A sink that observes attributes set on a [`Scope`] after creation. Only
 /// [`crate::testing::Recorder`] implements this; production `Scope`s carry
-/// `None` and pay nothing beyond an `Option` check.
+/// `None`.
 pub(crate) trait ScopeSink: std::fmt::Debug + Send + Sync {
     fn set(&self, key: &'static str, value: String);
 }
 
 /// An enrichment guard over a **non-entered** [`tracing::Span`].
 ///
-/// Setters take `&self` and return `&Self`, so attributes discovered
-/// mid-request (record count, error code, ...) land on a span opened
-/// earlier. This is deliberate: it lets a handler open a span once at the
-/// top and keep tagging it as more becomes known, without re-borrowing a
-/// `&mut`.
-///
-/// `Scope` intentionally exposes no way to obtain an `EnteredSpan`. The only
-/// entry points are [`Scope::run`] (async) and [`Scope::in_scope`] (sync) —
-/// there is no public door to a guard that could be held across an
-/// `.await`, which is exactly the footgun a manually-entered span invites.
+/// Setters take `&self` and return `&Self` so a handler can open a span once
+/// and keep tagging it as more becomes known. Deliberately exposes no way to
+/// obtain an `EnteredSpan` — [`Scope::run`] and [`Scope::in_scope`] are the
+/// only entry points, so a guard can never be held across an `.await`.
 #[derive(Clone, Debug)]
 pub struct Scope {
     span: tracing::Span,
@@ -220,8 +200,8 @@ impl Scope {
         Self { span, sink: None }
     }
 
-    /// Wrap an already-built span with a recording sink (the
-    /// [`crate::testing::Recorder`] path).
+    /// Wrap an already-built span with a recording sink
+    /// ([`crate::testing::Recorder`] path).
     pub(crate) fn with_sink(span: tracing::Span, sink: Arc<dyn ScopeSink>) -> Self {
         Self {
             span,
@@ -236,10 +216,8 @@ impl Scope {
         &self.span
     }
 
-    /// Set one attribute on the underlying span, and mirror it into the
-    /// recording sink (if any). Every typed setter below delegates here so
-    /// there is exactly one place that talks to
-    /// `OpenTelemetrySpanExt::set_attribute` and the sink.
+    /// Set one attribute on the span and mirror it into the recording sink,
+    /// if any. Every typed setter below delegates here.
     fn set(&self, key: &'static str, value: impl Into<Value>) -> &Self {
         let value = value.into();
         if let Some(sink) = &self.sink {
@@ -330,9 +308,7 @@ impl Scope {
         self
     }
 
-    /// Run a future inside this span via [`tracing::Instrument`]. The only
-    /// async entry point — see the type-level doc comment for why there is
-    /// deliberately no way to hold an entered guard across an `.await`.
+    /// Run a future inside this span via [`tracing::Instrument`].
     pub async fn run<F: Future>(&self, fut: F) -> F::Output {
         fut.instrument(self.span.clone()).await
     }
@@ -351,32 +327,26 @@ fn clamped_i64_from_u64(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// Build the `tracing::Span` behind every `Telemetry` span method. The
-/// macro-literal span name is irrelevant to observers: the `otel.name`
-/// field overrides the name `tracing-opentelemetry` reports to exporters,
-/// which is how a dynamically computed name (`"GET /v1/users/{id}"`,
-/// `"charter.handler.update"`, `"db.select"`) reaches a tool with a fixed
-/// compile-time macro API.
+/// Builds the span behind every `Telemetry` span method. `otel.name`
+/// overrides the fixed macro-literal name so a dynamically computed name
+/// (`"GET /v1/users/{id}"`, `"db.select"`, ...) reaches exporters.
 pub(crate) fn dynamic_span(otel_name: &str) -> tracing::Span {
     tracing::info_span!(target: "otel", "charter.span", otel.name = %otel_name)
 }
 
-/// Tag a freshly-built span with the HTTP attributes `Telemetry::http_span`
-/// promises. Shared by `Otel` and `Recorder` so the two cannot drift.
+/// Tags a span with the HTTP attributes `Telemetry::http_span` promises.
 pub(crate) fn tag_http_span(scope: &Scope, method: &str, route: &str) {
     scope.method(method);
     scope.route(route);
 }
 
-/// Tag a freshly-built span with the resource-handler attributes
-/// `Telemetry::resource_span` promises.
+/// Tags a span with the resource-handler attributes `Telemetry::resource_span` promises.
 pub(crate) fn tag_resource_span(scope: &Scope, action: &str, resource: &str) {
     scope.action(action);
     scope.resource(resource);
 }
 
-/// Tag a freshly-built span with the database attributes
-/// `Telemetry::db_span` promises.
+/// Tags a span with the database attributes `Telemetry::db_span` promises.
 pub(crate) fn tag_db_span(scope: &Scope, op: DbOperation, table: Option<&str>) {
     scope.set(ATTR_DB_SYSTEM, DB_SYSTEM_POSTGRESQL);
     scope.set(ATTR_DB_OPERATION, op.as_str());
@@ -390,9 +360,7 @@ pub(crate) fn duration_ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-/// The attribute set `Telemetry::record_http_request` emits on both the
-/// counter and the histogram. Shared by `Otel` and `Recorder` so the two
-/// emit identical events.
+/// Attribute set `Telemetry::record_http_request` emits on the counter and histogram.
 pub(crate) fn http_request_attrs(m: &HttpRequestMetric<'_>) -> Vec<(&'static str, String)> {
     vec![
         (ATTR_HTTP_METHOD, m.method.to_owned()),
@@ -401,9 +369,7 @@ pub(crate) fn http_request_attrs(m: &HttpRequestMetric<'_>) -> Vec<(&'static str
     ]
 }
 
-/// The attribute set `Telemetry::record_db_query` emits on both the
-/// counter and the histogram. Shared by `Otel` and `Recorder` so the two
-/// emit identical events.
+/// Attribute set `Telemetry::record_db_query` emits on the counter and histogram.
 pub(crate) fn db_query_attrs(m: &DbQueryMetric<'_>) -> Vec<(&'static str, String)> {
     let mut attrs = vec![(ATTR_DB_OPERATION, m.operation.as_str().to_owned())];
     if let Some(table) = m.table {
@@ -424,13 +390,11 @@ pub enum DbOperation {
     Update,
     /// A `DELETE` statement.
     Delete,
-    /// A row-count query, issued by the `Database::count` port method.
-    /// Never inferred by [`DbOperation::from_sql`] — callers pass it
-    /// explicitly.
+    /// A row-count query (`Database::count`). Never inferred by
+    /// [`DbOperation::from_sql`] — callers pass it explicitly.
     Count,
-    /// A connectivity probe, issued by the `Database::ping` port method.
-    /// Never inferred by [`DbOperation::from_sql`] — callers pass it
-    /// explicitly.
+    /// A connectivity probe (`Database::ping`). Never inferred by
+    /// [`DbOperation::from_sql`] — callers pass it explicitly.
     Ping,
     /// Anything that doesn't classify as one of the above.
     Other,
@@ -468,20 +432,15 @@ impl DbOperation {
     }
 
     /// Classify a raw SQL statement by its leading keyword, skipping
-    /// leading whitespace and `--` line / `/* */` block comments first.
-    /// Matching is case-insensitive. `SELECT count(...)` classifies as
-    /// [`DbOperation::Select`], not [`DbOperation::Count`] — `Count` exists
-    /// only for the explicit `Database::count` port method. Anything
-    /// unrecognized classifies as [`DbOperation::Other`].
+    /// leading whitespace and `--`/`/* */` comments first, case-insensitive.
+    /// `SELECT count(...)` classifies as [`DbOperation::Select`], not
+    /// [`DbOperation::Count`], which only comes from explicit callers.
     #[must_use]
     pub fn from_sql(sql: &str) -> Self {
         let mut rest = sql;
         loop {
             rest = rest.trim_start();
             if let Some(after) = rest.strip_prefix("--") {
-                // `split_once` cuts on a char boundary, so multi-byte text in
-                // a comment can never split mid-codepoint the way byte
-                // indexing would.
                 rest = after.split_once('\n').map_or("", |(_, tail)| tail);
                 continue;
             }
@@ -492,9 +451,6 @@ impl DbOperation {
             break;
         }
 
-        // The leading run of ASCII letters, up to the first character that
-        // can't be part of a keyword. Splitting rather than slicing keeps
-        // this boundary-safe for any input.
         let keyword = rest
             .split(|c: char| !c.is_ascii_alphabetic())
             .next()
@@ -518,8 +474,6 @@ impl DbOperation {
 /// span attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMethod {
-    /// The install/setup admin bootstrap token.
-    AdminToken,
     /// A long-lived API key.
     ApiKey,
     /// A cookie-backed session.
@@ -533,7 +487,6 @@ impl AuthMethod {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::AdminToken => "admin_token",
             Self::ApiKey => "api_key",
             Self::Session => "session",
             Self::Anonymous => "anonymous",
@@ -600,9 +553,8 @@ fn is_lowercase_hex_of_len(s: &str, len: usize) -> bool {
     s.len() == len && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// An in-memory carrier for `opentelemetry::propagation::{Injector,
-/// Extractor}`, used to bridge the globally-installed propagator into a
-/// [`TraceContext`] and back.
+/// In-memory carrier bridging the global propagator into a [`TraceContext`]
+/// and back.
 struct MapCarrier(HashMap<String, String>);
 
 impl Injector for MapCarrier {
@@ -621,9 +573,9 @@ impl Extractor for MapCarrier {
     }
 }
 
-/// The `trace_context()` implementation shared by every real `Telemetry`
-/// backend: inject the active span's context via the globally-installed
-/// propagator, and read back `traceparent`/`tracestate`.
+/// Shared `trace_context()` implementation: inject the active span's
+/// context via the global propagator, and read back
+/// `traceparent`/`tracestate`.
 pub(crate) fn trace_context_from_current() -> Option<TraceContext> {
     let cx = tracing::Span::current().context();
     let mut carrier = MapCarrier(HashMap::new());
@@ -639,13 +591,11 @@ pub(crate) fn trace_context_from_current() -> Option<TraceContext> {
 
 /// Build a span parented to a trace captured in another process.
 ///
-/// The parent is set here, on a span that has been *built but not entered* —
-/// which is the only moment it can be. `tracing-opentelemetry` starts the
-/// underlying `OTel` span the first time the `tracing` span is entered, and
-/// rejects `set_parent` after that with "Span has already been started".
-/// An earlier design re-parented `Span::current()` from inside the job
-/// handler; it failed on every call and logged a warning nobody read, so
-/// queue-hop traces were silently never linked.
+/// The parent must be set on a span that is *built but not entered*:
+/// `tracing-opentelemetry` starts the underlying `OTel` span on first entry
+/// and rejects `set_parent` afterward ("Span has already been started"). An
+/// earlier design tried re-parenting `Span::current()` from inside the job
+/// handler, which failed silently on every call.
 pub(crate) fn build_linked_span(name: &str, cx: &TraceContext) -> tracing::Span {
     let mut carrier = MapCarrier(HashMap::new());
     carrier
@@ -666,10 +616,8 @@ pub(crate) fn build_linked_span(name: &str, cx: &TraceContext) -> tracing::Span 
 }
 
 /// Lock a mutex, recovering the guard from a poisoned lock instead of
-/// panicking. A previous panic while holding the lock means the protected
-/// data might be in a torn state, but for telemetry bookkeeping (event
-/// buffers, span attribute caches) a stale-but-present value beats crashing
-/// the caller.
+/// panicking — for telemetry bookkeeping, a stale-but-present value beats
+/// crashing the caller.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

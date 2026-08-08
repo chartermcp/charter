@@ -1,19 +1,9 @@
-//! Guards `server::jobs::worker` — the allow-list every worker process is
-//! built from (`charter work`, `charter serve --worker`, `charter dev`, and the
-//! one inside `charter mcp`'s stdio session).
-//!
-//! Two things have to hold, and both fail silently rather than loudly:
-//!
-//! 1. Every first-party job type is `register`ed. An unregistered `job_type`
-//!    reaching a worker is failed *permanently* — straight to
-//!    `queue_failed_jobs`, no retry.
-//! 2. Every queue those jobs are dispatched onto is in the worker's queue list.
-//!    `queue::Worker::new` polls `"default"` alone, and both first-party jobs
-//!    override `Job::QUEUE` — so a worker missing `.queues(...)` leaves them in
-//!    `queue_jobs` forever while looking perfectly healthy.
-//!
-//! Neither is observable from a unit test, and until this file existed nothing
-//! in the suite ran `WebhookDeliveryJob` at all.
+//! Guards `server::jobs::worker` — the allow-list every worker process
+//! (`charter work`, `charter serve --worker`, `charter dev`, `charter mcp`) is
+//! built from. Two things fail silently rather than loudly: an unregistered
+//! `job_type` is failed *permanently* instead of retried, and a job on a queue
+//! missing from `.queues(...)` sits in `queue_jobs` forever while looking
+//! healthy. Neither is observable from a unit test.
 
 #![allow(
     clippy::unwrap_used,
@@ -90,16 +80,11 @@ async fn wait_until_drained(pool: &Pool, timeout: Duration) {
     }
 }
 
-/// Dispatch both first-party job types and run the worker the binary runs, with
-/// **no** `.queues(...)` override — so the allow-list's own defaults are what's
-/// under test.
-///
-/// The webhook job is exercised for real against a mock HTTP endpoint. The
-/// import job is dispatched with an id that matches no `csv_imports` row, which
-/// its handler treats as a no-op `Ok(())`; that still proves the job was
-/// claimed off `"imports"`, deserialized, and run, which is what this file is
-/// about. Full CSV import behaviour is covered by
-/// `crates/server/tests/records_dataplane.rs`.
+/// Dispatch both first-party job types with **no** `.queues(...)` override, so
+/// the allow-list's own defaults are what's under test. The webhook job runs
+/// for real against a mock endpoint; the import job targets a nonexistent
+/// `csv_imports` row, which its handler no-ops — still proving it was claimed,
+/// deserialized, and run (full import behaviour is covered elsewhere).
 #[tokio::test]
 async fn the_shared_allow_list_runs_every_first_party_job() {
     let db = fresh_db().await;
@@ -133,8 +118,7 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
             webhook_id: webhook.id,
             event: "records.created".to_owned(),
             payload: json!({ "id": 1 }),
-            // Dispatched directly rather than through `WebhookService`, so
-            // there is no originating request span to link back to.
+            // No originating request span (dispatched directly, not via WebhookService).
             trace: None,
         })
         .await
@@ -163,9 +147,9 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
     tx.send(()).unwrap();
     worker.await.unwrap();
 
-    // A job type the worker doesn't recognise is failed permanently rather than
-    // retried, so an empty dead-letter table is what proves registration —
-    // draining alone would also be satisfied by two `UnknownJobType` failures.
+    // An unrecognised job type fails permanently rather than retrying, so an
+    // empty dead-letter table is what proves registration (draining alone
+    // would also be satisfied by two `UnknownJobType` failures).
     let (failed,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_failed_jobs")
         .fetch_one(&db.pool)
         .await
@@ -180,8 +164,7 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
         "jobs landed in the dead-letter table: {errors:?}"
     );
 
-    // `.expect(1)` above is asserted on drop, but assert it here too so the
-    // failure names the cause rather than surfacing as a panic in teardown.
+    // Re-assert `.expect(1)` here so failure names the cause, not a teardown panic.
     let requests = sink.received_requests().await.unwrap_or_default();
     assert_eq!(
         requests.len(),

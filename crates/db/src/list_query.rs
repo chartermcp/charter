@@ -1,10 +1,6 @@
-//! Structured list-query value types.
-//!
-//! Handlers parse the user-facing `?field__op=value&_sort=...&_limit=...`
-//! grammar against the field registry and build a [`DbListQuery`] out of
-//! already-validated names, operators, and typed values. These are pure data
-//! types with no runtime dependency; [`crate::query`] turns them into
-//! parameterized SQL.
+//! Structured list-query value types, built by handlers from the
+//! `?field__op=value&_sort=...&_limit=...` grammar and turned into
+//! parameterized SQL by [`crate::query`].
 
 /// How a field's JSONB value should be cast in SQL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,14 +29,79 @@ pub enum DbFilterOp {
     IsNotNull,
     Like,
     ILike,
-    /// Case-insensitive substring match. The parser escapes `%`/`_`/`\` in
-    /// the user value and wraps it with `%…%`, so callers send literals
-    /// (`?title__contains=foo`) and SQL wildcards never bleed in from the URL.
+    /// Case-insensitive substring match. Parser escapes `%`/`_`/`\` and wraps
+    /// with `%…%`, so SQL wildcards never bleed in from the URL.
     Contains,
     /// Case-insensitive prefix match (`?title__starts_with=Foo` → ILIKE `Foo%`).
     StartsWith,
     /// Case-insensitive suffix match (`?title__ends_with=Ave` → ILIKE `%Ave`).
     EndsWith,
+}
+
+impl DbFilterOp {
+    /// Operators available on every field, regardless of type or `searchable`.
+    /// Mirrors `parse_op`'s non-text-search arms in `crates/server/src/http/list_query.rs`.
+    pub const BASE: &'static [&'static str] = &[
+        "eq",
+        "neq",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "in",
+        "nin",
+        "is_null",
+        "is_not_null",
+    ];
+
+    /// Pattern-match operators unlocked only for `searchable` string/text fields.
+    /// Mirrors `is_text_search_op` in `crates/server/src/http/list_query.rs`.
+    pub const TEXT_EXTRAS: &'static [&'static str] =
+        &["like", "ilike", "contains", "starts_with", "ends_with"];
+
+    /// Every operator, `BASE` followed by `TEXT_EXTRAS`, in canonical display
+    /// order. Single source of truth consumed by `openapi::spec::operators_for`
+    /// and `docs::build::OP_ORDER`; see the `tests` module for the exhaustiveness
+    /// check that keeps this in sync with the enum.
+    pub const ALL: &'static [&'static str] = &[
+        "eq",
+        "neq",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "in",
+        "nin",
+        "is_null",
+        "is_not_null",
+        "like",
+        "ilike",
+        "contains",
+        "starts_with",
+        "ends_with",
+    ];
+
+    /// The wire name for this operator (the `__op` suffix in `field__op`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Neq => "neq",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+            Self::In => "in",
+            Self::Nin => "nin",
+            Self::IsNull => "is_null",
+            Self::IsNotNull => "is_not_null",
+            Self::Like => "like",
+            Self::ILike => "ilike",
+            Self::Contains => "contains",
+            Self::StartsWith => "starts_with",
+            Self::EndsWith => "ends_with",
+        }
+    }
 }
 
 /// Value side of a filter. Lists are kept as strings; the SQL casts the
@@ -96,11 +157,10 @@ impl Default for DbListQuery {
     }
 }
 
-/// Whitelist check for any field name that this crate will inline into a
-/// SQL fragment like `data->>'name'`. Must start with a letter or underscore
-/// and contain only alphanumerics and underscores. Anything else is rejected —
-/// the parser layer is supposed to have already validated this against the
-/// field registry, so a failure downstream means a bug, not user input.
+/// Whitelist check for any field name inlined into a SQL fragment like
+/// `data->>'name'`: must start with a letter/underscore, then alphanumerics
+/// or underscores. A failure here means a bug upstream, not user input —
+/// the parser layer should already have validated against the field registry.
 pub(crate) fn is_safe_field_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
@@ -110,6 +170,21 @@ pub(crate) fn is_safe_field_name(name: &str) -> bool {
         return false;
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Escape LIKE/ILIKE wildcards (`%`, `_`, `\`) so a caller-supplied value is
+/// treated as a literal substring by Postgres. Shared by the HTTP and MCP
+/// filter parsers — this SQL-injection-adjacent logic has exactly one home.
+#[must_use]
+pub fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -126,5 +201,77 @@ mod tests {
         assert!(!is_safe_field_name("with-dash"));
         assert!(!is_safe_field_name("with space"));
         assert!(!is_safe_field_name("quote'inside"));
+    }
+
+    #[test]
+    fn escapes_percent_underscore_and_backslash() {
+        assert_eq!(escape_like_pattern("100%_off"), r"100\%\_off");
+        assert_eq!(escape_like_pattern(r"back\slash"), r"back\\slash");
+        assert_eq!(escape_like_pattern("plain"), "plain");
+        assert_eq!(escape_like_pattern(""), "");
+    }
+
+    /// Wire name for each variant, independently re-typed (not delegating to
+    /// `as_str`) so a missing match arm fails to compile if a variant is added.
+    const fn wire_name(op: DbFilterOp) -> &'static str {
+        match op {
+            DbFilterOp::Eq => "eq",
+            DbFilterOp::Neq => "neq",
+            DbFilterOp::Gt => "gt",
+            DbFilterOp::Gte => "gte",
+            DbFilterOp::Lt => "lt",
+            DbFilterOp::Lte => "lte",
+            DbFilterOp::In => "in",
+            DbFilterOp::Nin => "nin",
+            DbFilterOp::IsNull => "is_null",
+            DbFilterOp::IsNotNull => "is_not_null",
+            DbFilterOp::Like => "like",
+            DbFilterOp::ILike => "ilike",
+            DbFilterOp::Contains => "contains",
+            DbFilterOp::StartsWith => "starts_with",
+            DbFilterOp::EndsWith => "ends_with",
+        }
+    }
+
+    /// Declaration-order list of every variant, used to verify against `DbFilterOp::ALL`.
+    const ALL_VARIANTS: [DbFilterOp; 15] = [
+        DbFilterOp::Eq,
+        DbFilterOp::Neq,
+        DbFilterOp::Gt,
+        DbFilterOp::Gte,
+        DbFilterOp::Lt,
+        DbFilterOp::Lte,
+        DbFilterOp::In,
+        DbFilterOp::Nin,
+        DbFilterOp::IsNull,
+        DbFilterOp::IsNotNull,
+        DbFilterOp::Like,
+        DbFilterOp::ILike,
+        DbFilterOp::Contains,
+        DbFilterOp::StartsWith,
+        DbFilterOp::EndsWith,
+    ];
+
+    #[test]
+    fn all_matches_every_variant_in_declaration_order() {
+        let expected: Vec<&'static str> = ALL_VARIANTS.iter().copied().map(wire_name).collect();
+        assert_eq!(DbFilterOp::ALL, expected.as_slice());
+    }
+
+    #[test]
+    fn as_str_agrees_with_the_independent_match() {
+        for op in ALL_VARIANTS {
+            assert_eq!(op.as_str(), wire_name(op));
+        }
+    }
+
+    #[test]
+    fn base_plus_text_extras_equals_all() {
+        let combined: Vec<&'static str> = DbFilterOp::BASE
+            .iter()
+            .chain(DbFilterOp::TEXT_EXTRAS)
+            .copied()
+            .collect();
+        assert_eq!(combined, DbFilterOp::ALL);
     }
 }

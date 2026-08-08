@@ -6,20 +6,15 @@ use serde::{Deserialize, Serialize};
 /// Kept as a closed enum for callers that want typed matching (e.g. the
 /// config importer, MCP tool schemas). The wire DTOs in this crate
 /// (`CreateFieldInput`/`UpdateFieldInput`) deliberately keep `field_type` as
-/// a plain `String` instead of this enum, and that is not an oversight.
+/// a plain `String` instead of this enum — not an oversight.
 ///
-/// A serde-level enum rejects an unknown `type` value during *deserialization*,
-/// before the `Valid` extractor's `Validator`/`one_of` path ever runs — and
-/// that changes which JSON:API error pointer comes back. `one_of` failures go
-/// through `validation::error::field_to_pointer`, which turns the field name
-/// `"type"` we pass to `Validator::check` into `/data/attributes/type`. A
-/// serde rejection instead goes through `classify_data_error` →
-/// `path_to_pointer("type")`, producing the bare `/type`. The test suite
-/// pins the former: `tests/tests/metadata_registry.rs:465` asserts
-/// `source.pointer == "/data/attributes/type"` for an invalid field type, and
-/// `:621` asserts the same shape for an invalid permission `action`. Keeping
-/// `field_type`/`action` as `String` and validating with [`Self::ALL`] /
-/// the caller's own allow-list is what keeps that pointer correct.
+/// A serde-level enum would reject an unknown `type` value during
+/// *deserialization*, before the `Valid` extractor's `one_of` path runs,
+/// producing the bare `/type` JSON:API error pointer instead of the correct
+/// `/data/attributes/type` (pinned by `tests/tests/metadata_registry.rs:465`
+/// and `:621`). Keeping `field_type`/`action` as `String` and validating
+/// with [`Self::ALL`] / the caller's own allow-list is what keeps that
+/// pointer correct.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FieldType {

@@ -8,20 +8,11 @@ use serde_json::error::Category;
 use crate::error::{ErrorDocument, ErrorSource, JsonApiError, path_to_pointer};
 use crate::{Validate, ValidationErrors};
 
-/// Axum extractor for a validated JSON body.
+/// Axum extractor for a validated JSON body: checks `Content-Type`,
+/// deserializes into `T`, then runs `T::validate()`.
 ///
-/// Pipeline:
-///   1. Verify `Content-Type` is JSON (`application/json` or
-///      `application/vnd.api+json`).
-///   2. Read the body and deserialize into `T` via `serde_json`. Unknown
-///      fields are silently dropped — only declared keys reach the handler.
-///   3. Map any deserialization error to a precise `invalid_json` JSON:API
-///      error that points at the offending JSON path.
-///   4. Run `T::validate()` and surface the structured failures.
-///
-/// Steps 1–3 are the parse pipeline shared with [`Parsed<T>`]; step 4 is what
-/// distinguishes the two. Reach for `Parsed<T>` instead when `T`'s business
-/// rules can't be checked synchronously (see its docs for why that comes up).
+/// Shares its parse pipeline with [`Parsed<T>`]; use `Parsed<T>` when
+/// validation can't run synchronously.
 pub struct Valid<T>(pub T);
 
 impl<S, T> FromRequest<S> for Valid<T>
@@ -41,29 +32,13 @@ where
     }
 }
 
-/// Axum extractor for a JSON body that is parsed but never validated.
+/// Axum extractor for a JSON body that is parsed but never validated: the
+/// parse-only counterpart to [`Valid<T>`], with no `Validate` bound on `T`.
 ///
-/// This is the parse-only counterpart to [`Valid<T>`]: it runs the identical
-/// 400/415/422 pipeline documented on `Valid<T>` — content-type check,
-/// empty-body check, then `serde_path_to_error`-mapped deserialization — but
-/// it never calls `T::validate()`. There is no `Validate` bound on `T` at
-/// all, so this extractor works for plain DTOs that don't (or can't)
-/// implement it.
-///
-/// It exists for the `registry` crate's request DTOs (resources, fields,
-/// permissions), whose business-rule validation moved out of the extractor
-/// and into the `registry` service layer. Update validation there needs to
-/// read the existing row from the database to resolve a field's effective
-/// post-patch type (e.g. "is this rename still consistent with the column's
-/// declared type once the patch is applied?"), and a synchronous
-/// `FromRequest` extractor has no way to await a DB query as part of
-/// deserializing the body. So `Parsed<T>` hands the handler a clean, typed,
-/// well-formed value, and the handler (or the `registry` service it calls)
-/// performs validation asynchronously against live state.
-///
-/// Use `Valid<T>` instead whenever `T::validate()` can run synchronously
-/// against the request body alone — that remains the default for the rest
-/// of the API.
+/// Exists for DTOs (e.g. in `registry`) whose validation needs an async DB
+/// read to resolve effective state, which a synchronous `FromRequest` can't
+/// do — the handler or service layer validates afterwards against live
+/// state. Use `Valid<T>` whenever validation can run synchronously instead.
 pub struct Parsed<T>(pub T);
 
 impl<S, T> FromRequest<S> for Parsed<T>
@@ -81,13 +56,9 @@ where
     }
 }
 
-/// Shared parse pipeline for [`Valid<T>`] and [`Parsed<T>`].
-///
-/// Verifies `Content-Type` is JSON, reads the body, rejects an empty body
-/// with `400 invalid_json`, then deserializes via `serde_path_to_error` and
-/// maps any failure through [`deserialize_error_response`]. Contains no
-/// validation logic — callers decide whether to run `T::validate()`
-/// afterwards.
+/// Shared parse pipeline for [`Valid<T>`] and [`Parsed<T>`]: checks
+/// `Content-Type`, rejects an empty body with `400 invalid_json`, then
+/// deserializes via `serde_path_to_error`. No validation logic.
 async fn parse_json_body<S, T>(req: Request<axum::body::Body>, state: &S) -> Result<T, Response>
 where
     S: Send + Sync,
@@ -122,13 +93,9 @@ where
 }
 
 /// Map a `serde_path_to_error` failure into a JSON:API error response.
-///
-/// True syntax/EOF failures stay at `400 Bad Request` with a single
-/// `invalid_json` error — there's no usable field path to point at. Structural
-/// data errors (missing field, wrong type, duplicate field) become `422
-/// Unprocessable Entity` with `source.pointer` set to the offending JSON
-/// pointer, so clients can show per-field validation errors the same way they
-/// already do for handler-level validation.
+/// Syntax/EOF failures stay `400` (no usable field path); structural data
+/// errors (missing field, wrong type, duplicate field) become `422` with
+/// `source.pointer` set to the offending JSON pointer.
 fn deserialize_error_response(err: &serde_path_to_error::Error<serde_json::Error>) -> Response {
     let path = err.path().to_string();
     let inner = err.inner();
@@ -300,9 +267,6 @@ mod tests {
 
     #[tokio::test]
     async fn valid_still_runs_validation_on_the_same_body() {
-        // Sanity check: the identical body that sails through `Parsed<Thing>`
-        // above is rejected by `Valid<Thing>`, since `Thing::validate()`
-        // always errors. This is what proves `Parsed<T>` is skipping step 4.
         let req = request(Some("application/json"), r#"{"name":"ok"}"#);
         let err = expect_rejection(Valid::<Thing>::from_request(req, &()).await);
         assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);

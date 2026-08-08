@@ -64,10 +64,10 @@ Do not report a task as done if any of these fail.
 
 ### Integration tests (primary)
 
-- Place them in the `/tests` directory as standalone files; each file compiles as its own crate and can only reach the public API.
+- This workspace's integration suite lives in the dedicated `tests` workspace member, not in a per-crate `/tests` directory: scenarios are standalone files under `tests/tests/*.rs`, each driving the app through the `TestApp` harness (`tests/src/lib.rs`) — a real Postgres testcontainer plus a real HTTP server on an ephemeral port, no DB mocking. Add new scenarios there.
 - Cover end-to-end flows, cross-module interactions, public API contracts, error propagation across boundaries, and async task behavior under a real `tokio` runtime.
-- Use shared setup helpers in `tests/common/mod.rs` rather than duplicating fixtures.
-- If something can only be tested by reaching into private internals, that is usually a signal the public API needs adjusting — reconsider the design before reaching for a unit test.
+- Shared setup and fixtures go in `tests/src/lib.rs` (compositional `TestApp` helpers like `signup_with_role`, `import_registry`) rather than duplicating them per scenario file.
+- `crates/*/tests/` directories are reserved for tests that genuinely need crate-internal access unreachable from outside the crate (e.g. injecting a test-only telemetry recorder). If something can only be tested by reaching into private internals, that is usually a signal the public API needs adjusting — reconsider the design before reaching for one of these, or a unit test.
 
 ### Unit tests (where applicable)
 

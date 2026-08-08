@@ -48,9 +48,8 @@ pub(crate) struct ExportArgs {
     pub path: std::path::PathBuf,
 
     /// Output format
-    // Not an `Option`: TOML is the format `export` writes unless told
-    // otherwise, so the default lives in the clap definition where `--help`
-    // can show it rather than in `run`.
+    // Not an `Option`: the default lives in the clap definition, where
+    // `--help` shows it, rather than in `run`.
     #[arg(
         long,
         value_name = "FORMAT",
@@ -61,13 +60,11 @@ pub(crate) struct ExportArgs {
 }
 
 impl ExportArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         let database_url = crate::settings::database_url()?;
 
-        // Checked before the database is touched so the common mistake — a
-        // path that is already there — costs nothing and reports nothing but
-        // itself. The write below re-checks atomically with `create_new`,
-        // which is what actually closes the window between the two.
+        // Checked up front so the common mistake costs nothing before the
+        // database is touched; `create_new` below re-checks atomically.
         if self.path.exists() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
@@ -86,7 +83,8 @@ impl ExportArgs {
             let options = db::ConnectOptions::new(database_url);
             let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
 
-            let cfg = match config::export(&pool).await {
+            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            let cfg = match store.export().await {
                 Ok(cfg) => cfg,
                 Err(e) => {
                     return Err(std::io::Error::other(e));
@@ -100,16 +98,13 @@ impl ExportArgs {
                 }
             };
 
-            // `create_new` is the atomic form of the `exists()` check above:
-            // it fails with `AlreadyExists` if anything created the file while
-            // the export was running, so this command can only ever write a
-            // file it created itself.
+            // Atomic form of the `exists()` check above: fails if anything
+            // created the file while the export was running.
             let mut file = std::fs::File::create_new(&self.path)?;
             file.write_all(contents.as_bytes())?;
             file.flush()?;
 
-            // Result, not status: the path is what a script invoking `export`
-            // needs back — the file it can now read or commit.
+            // Result, not status: a script invoking `export` needs the path.
             output::result(format_args!(
                 "Exported the following:\n\t{} resource(s)\n\t{} field(s)\n\t{} permission(s)\n\t{} webhook(s)\nTo {}",
                 cfg.resources.len(),
@@ -132,8 +127,8 @@ mod tests {
 
     use super::*;
 
-    /// Standalone parser so the flag defaults can be exercised without the
-    /// whole `charter` command tree (and its global flags) in the way.
+    /// Standalone parser to exercise flag defaults without the whole
+    /// `charter` command tree in the way.
     #[derive(clap::Parser, Debug)]
     struct OnlyExport {
         #[command(flatten)]

@@ -1,10 +1,13 @@
 //! End-to-end coverage for webhook dispatch: a record mutation on the dynamic
 //! `/v1/{resource}` plane should enqueue a `webhooks.deliver` job for every
-//! enabled webhook whose `event_pattern` matches the event — and skip the rest.
+//! enabled webhook whose `event_pattern` matches the event, and skip the
+//! rest. Asserts on the `queue_jobs` table rather than standing up a worker —
+//! delivery itself is the job's separate responsibility.
 //!
-//! We assert on the `queue_jobs` table rather than standing up a worker: the
-//! contract under test is "the webhook service dispatched the job", which is
-//! the enqueue. Delivery itself is the job's separate responsibility.
+//! All three scenarios chain onto one Postgres container as ordered steps.
+//! `delivery_jobs_for` scopes its query by `webhook_id` so each step's
+//! assertions are immune to earlier steps' still-enabled webhooks firing on
+//! later steps' `create_property` calls.
 
 #![allow(
     clippy::unwrap_used,
@@ -16,28 +19,20 @@
     clippy::str_to_string
 )]
 
-use std::path::PathBuf;
-
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
-
-fn homes_yaml_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")
-}
 
 /// Spin up an app on the `homes.yaml` registry with an admin (manages webhooks)
 /// and an agent (the only role allowed to create `properties`).
 async fn setup() -> (TestApp, reqwest::Client, reqwest::Client) {
-    let app = TestApp::spawn().await;
-    app.import_registry(&homes_yaml_path()).await;
+    let app = TestApp::spawn_with_homes_registry().await;
 
     let (admin, _) = app
         .signup_with_role(
             "Webhook Admin",
-            &format!("admin-{}@example.test", Uuid::new_v4()),
+            &unique_email("admin"),
             PASSWORD,
             Some("admin"),
         )
@@ -45,7 +40,7 @@ async fn setup() -> (TestApp, reqwest::Client, reqwest::Client) {
     let (agent, _) = app
         .signup_with_role(
             "Agent Smith",
-            &format!("agent-{}@example.test", Uuid::new_v4()),
+            &unique_email("agent"),
             PASSWORD,
             Some("agent"),
         )
@@ -53,7 +48,6 @@ async fn setup() -> (TestApp, reqwest::Client, reqwest::Client) {
     (app, admin, agent)
 }
 
-/// Create a webhook via the admin metadata API and return its id.
 async fn create_webhook(
     app: &TestApp,
     admin: &reqwest::Client,
@@ -63,7 +57,7 @@ async fn create_webhook(
     let resp = admin
         .post(app.url("/v1/metadata/webhooks"))
         .json(&json!({
-            "name": format!("hook-{}", Uuid::new_v4()),
+            "name": format!("hook-{}", uuid::Uuid::new_v4()),
             "url": "https://hooks.example.test/sink",
             "event_pattern": event_pattern,
             "enabled": enabled,
@@ -81,7 +75,6 @@ async fn create_webhook(
     body["data"]["id"].as_str().expect("webhook id").to_owned()
 }
 
-/// Create one `properties` record as the agent and return the 201 response.
 async fn create_property(app: &TestApp, agent: &reqwest::Client) -> reqwest::Response {
     agent
         .post(app.url("/v1/properties"))
@@ -101,62 +94,81 @@ async fn create_property(app: &TestApp, agent: &reqwest::Client) -> reqwest::Res
         .expect("create property")
 }
 
-/// Fetch every enqueued `webhooks.deliver` job payload. The test harness's
-/// `sqlx` has no `json` feature, so the `jsonb` column is cast to text and
-/// reparsed here rather than decoded directly.
-async fn delivery_jobs(app: &TestApp) -> Vec<Value> {
-    let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT payload::text FROM queue_jobs WHERE job_type = 'webhooks.deliver'")
-            .fetch_all(&app.pool)
-            .await
-            .expect("query queue_jobs");
+/// Fetch the enqueued `webhooks.deliver` payloads for one webhook. Scoped by
+/// `webhook_id` so a chained scenario's earlier webhooks, which keep firing on
+/// later steps' record creates, don't leak into this step's assertions. The
+/// harness's `sqlx` has no `json` feature, so `jsonb` is cast to text and reparsed.
+async fn delivery_jobs_for(app: &TestApp, webhook_id: &str) -> Vec<Value> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT payload::text FROM queue_jobs \
+         WHERE job_type = 'webhooks.deliver' AND payload->>'webhook_id' = $1",
+    )
+    .bind(webhook_id)
+    .fetch_all(&app.pool)
+    .await
+    .expect("query queue_jobs");
     rows.into_iter()
         .map(|(s,)| serde_json::from_str(&s).expect("payload json"))
         .collect()
 }
 
 #[tokio::test]
-async fn matching_webhook_is_dispatched_on_record_create() {
+async fn webhook_dispatch_matching_rules() {
     let (app, admin, agent) = setup().await;
-    let webhook_id = create_webhook(&app, &admin, "properties.*", true).await;
+    step_matching_webhook_is_dispatched_on_record_create(&app, &admin, &agent).await;
+    step_non_matching_pattern_is_not_dispatched(&app, &admin, &agent).await;
+    step_disabled_webhook_is_not_dispatched(&app, &admin, &agent).await;
+}
 
-    let resp = create_property(&app, &agent).await;
+async fn step_matching_webhook_is_dispatched_on_record_create(
+    app: &TestApp,
+    admin: &reqwest::Client,
+    agent: &reqwest::Client,
+) {
+    step("matching_webhook_is_dispatched_on_record_create");
+    let webhook_id = create_webhook(app, admin, "properties.*", true).await;
+
+    let resp = create_property(app, agent).await;
     assert_eq!(resp.status(), 201, "property create should succeed");
 
-    let jobs = delivery_jobs(&app).await;
+    let jobs = delivery_jobs_for(app, &webhook_id).await;
     assert_eq!(jobs.len(), 1, "exactly one delivery enqueued: {jobs:?}");
     assert_eq!(jobs[0]["webhook_id"].as_str(), Some(webhook_id.as_str()));
     assert_eq!(jobs[0]["event"].as_str(), Some("properties.created"));
-    // The delivered payload is the new record's data.
     assert_eq!(jobs[0]["payload"]["title"].as_str(), Some("Test Listing"));
 }
 
-#[tokio::test]
-async fn non_matching_pattern_is_not_dispatched() {
-    let (app, admin, agent) = setup().await;
-    // Pattern targets a different resource, so a `properties.created` event
-    // must not match.
-    create_webhook(&app, &admin, "orders.*", true).await;
+async fn step_non_matching_pattern_is_not_dispatched(
+    app: &TestApp,
+    admin: &reqwest::Client,
+    agent: &reqwest::Client,
+) {
+    step("non_matching_pattern_is_not_dispatched");
+    // Pattern targets a different resource, so `properties.created` must not match.
+    let webhook_id = create_webhook(app, admin, "orders.*", true).await;
 
-    let resp = create_property(&app, &agent).await;
+    let resp = create_property(app, agent).await;
     assert_eq!(resp.status(), 201);
 
     assert!(
-        delivery_jobs(&app).await.is_empty(),
+        delivery_jobs_for(app, &webhook_id).await.is_empty(),
         "no delivery should be enqueued for a non-matching pattern"
     );
 }
 
-#[tokio::test]
-async fn disabled_webhook_is_not_dispatched() {
-    let (app, admin, agent) = setup().await;
-    create_webhook(&app, &admin, "properties.*", false).await;
+async fn step_disabled_webhook_is_not_dispatched(
+    app: &TestApp,
+    admin: &reqwest::Client,
+    agent: &reqwest::Client,
+) {
+    step("disabled_webhook_is_not_dispatched");
+    let webhook_id = create_webhook(app, admin, "properties.*", false).await;
 
-    let resp = create_property(&app, &agent).await;
+    let resp = create_property(app, agent).await;
     assert_eq!(resp.status(), 201);
 
     assert!(
-        delivery_jobs(&app).await.is_empty(),
+        delivery_jobs_for(app, &webhook_id).await.is_empty(),
         "a disabled webhook must not enqueue a delivery"
     );
 }

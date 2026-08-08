@@ -1,20 +1,16 @@
 //! Integration tests for JSON:API `?include=` sideloading on
-//! `/v1/{resource}` GET endpoints. Written TDD-first against
-//! `examples/homes.yaml`; every test starts RED on the current binary
-//! (`include` is not in the `list_query` dispatch table) and turns GREEN
-//! incrementally as Steps 2–6 of the plan land.
+//! `/v1/{resource}` GET endpoints, against `examples/homes.yaml`. Covers
+//! many-to-one relations, nested dotted-path includes, permission
+//! enforcement (400 `INVALID_INCLUDE`), dedupe, FK-null, soft-deleted
+//! targets, empty parent sets, self-referential cycles, and row-filters.
 //!
-//! Scope under test:
-//!   - many-to-one relations only (the only cardinality in the example
-//!     registry)
-//!   - nested includes via dotted paths (`?include=property_id.listed_by`)
-//!   - strict permission enforcement: a 400 `INVALID_INCLUDE` when the
-//!     caller can't read an included target type
-//!   - dedupe, FK-null, soft-deleted target, empty parent set,
-//!     self-referential cycle, permission row-filters
-//!
-//! Each test does its own `TestApp::spawn()` + `import_registry()` so they
-//! run in parallel without coordination.
+//! Chained into two scenarios that each share one Postgres testcontainer
+//! across their steps (see `tests/src/lib.rs` for why): scenario A covers
+//! everything that only *adds* data, and scenario B is split out because its
+//! two steps perform terminal mutations (soft-deleting the agent's registry
+//! row, then rewriting the shared `user -> users.read` filter to exclude
+//! every registry user) that would permanently break scenario A's later
+//! assertions if run in the same container.
 
 #![allow(
     clippy::unwrap_used,
@@ -26,20 +22,11 @@
     clippy::str_to_string
 )]
 
-use std::path::PathBuf;
-
-use db::{
-    CreateField, CreatePermission, Fields, Permissions, PermissionsFilter, Resources,
-    UpdatePermission,
-};
-use integration_tests::TestApp;
+use db::{CreateField, Fields, Permissions, PermissionsFilter, Resources, UpdatePermission};
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use sqlx::Executor;
 use uuid::Uuid;
-
-// ---------------------------------------------------------------------------
-// Fixtures + helpers (mirrors homes_registry.rs style)
-// ---------------------------------------------------------------------------
 
 struct Roles {
     user: reqwest::Client,
@@ -48,59 +35,42 @@ struct Roles {
     agent_id: Uuid,
 }
 
-fn homes_yaml_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")
-}
-
-fn cookie_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .cookie_store(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("build reqwest client")
-}
-
-async fn setup() -> (TestApp, Roles) {
-    let app = TestApp::spawn().await;
-    app.import_registry(&homes_yaml_path()).await;
-
-    let user_email = format!("user-{}@example.test", Uuid::new_v4());
-    let user_client = cookie_client();
-    let user_id = app
-        .signup(
-            &user_client,
+/// Sign up a `user`-role client and an `agent`-role client, and mirror both
+/// into the registry's `_users` table so `?include=listed_by` has a target
+/// row to resolve.
+async fn setup_roles(app: &TestApp) -> Roles {
+    let user_email = unique_email("user");
+    let (user_client, user_id) = app
+        .signup_with_role(
             "Regular User",
             &user_email,
             "correct-horse-battery-staple",
+            None,
         )
         .await;
 
-    let agent_email = format!("agent-{}@example.test", Uuid::new_v4());
-    let agent_client = cookie_client();
-    let agent_id = app
-        .signup(
-            &agent_client,
+    let agent_email = unique_email("agent");
+    let (agent_client, agent_id) = app
+        .signup_with_role(
             "Agent Smith",
             &agent_email,
             "correct-horse-battery-staple",
+            Some("agent"),
         )
         .await;
-    app.set_role(agent_id, "agent").await;
 
-    // The registry `users` resource maps to a separate data table (`_users`)
-    // distinct from auth's `users` table. Nothing in the binary mirrors
-    // signups into the registry yet, so we do it inline here — without it,
-    // `?include=listed_by` would resolve to an empty target table.
-    mirror_user_to_registry(&app, user_id, "Regular User", &user_email, "user").await;
-    mirror_user_to_registry(&app, agent_id, "Agent Smith", &agent_email, "agent").await;
+    // The registry `users` resource is a separate `_users` table from auth's
+    // `users`, and signups aren't mirrored into it automatically — without
+    // this, `?include=listed_by` would resolve to an empty target table.
+    mirror_user_to_registry(app, user_id, "Regular User", &user_email, "user").await;
+    mirror_user_to_registry(app, agent_id, "Agent Smith", &agent_email, "agent").await;
 
-    let roles = Roles {
+    Roles {
         user: user_client,
         user_id,
         agent: agent_client,
         agent_id,
-    };
-    (app, roles)
+    }
 }
 
 async fn mirror_user_to_registry(
@@ -124,8 +94,7 @@ async fn mirror_user_to_registry(
         .expect("mirror user into registry");
 }
 
-/// Default attribute bag for a property listed by `roles.agent`. Tests pass
-/// `overrides` for varied seeding.
+/// Default attribute bag for a property listed by `roles.agent`.
 async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) -> Uuid {
     let mut attributes = json!({
         "title": "Sunny 3BR",
@@ -188,6 +157,8 @@ async fn create_favorite(app: &TestApp, roles: &Roles, property_id: Uuid) -> Uui
         .expect("response carries favorite id")
 }
 
+/// Look up a metadata `resources` row's id by name; several helpers below
+/// need it to attach permissions/fields to an existing homes.yaml resource.
 async fn resource_id(app: &TestApp, name: &str) -> Uuid {
     Resources::new(app.db())
         .find(name)
@@ -198,28 +169,44 @@ async fn resource_id(app: &TestApp, name: &str) -> Uuid {
         .id
 }
 
+/// Create an ad-hoc permission row for a role that doesn't otherwise exist
+/// in homes.yaml, used to exercise permission-boundary tests.
+///
+/// Goes through the admin metadata API rather than writing the row directly:
+/// `resource_context` caches resolved resources by path segment, and only the
+/// registry CRUD handlers call `ResourceCache::invalidate_all`. A direct store
+/// write would be invisible to a chained scenario that already warmed the cache
+/// for `resource`, leaving the 60s TTL as the only backstop.
 async fn add_permission(
     app: &TestApp,
+    admin: &reqwest::Client,
     resource: &str,
     role: &str,
     action: &str,
     fields: Value,
-    filters: Option<Value>,
 ) {
     let rid = resource_id(app, resource).await;
-    Permissions::new(app.db())
-        .create(CreatePermission {
-            resource_id: rid,
-            role: role.to_owned(),
-            action: action.to_owned(),
-            fields,
-            filters,
-            checks: None,
-        })
+    let response = admin
+        .post(app.url("/v1/metadata/permissions"))
+        .json(&json!({
+            "resource_id": rid,
+            "role": role,
+            "action": action,
+            "fields": fields,
+        }))
+        .send()
         .await
         .expect("create permission");
+    assert_eq!(
+        response.status(),
+        201,
+        "permission create should be 201: {:?}",
+        response.text().await.ok()
+    );
 }
 
+/// Replace the `user` role's `users.read` filter with a custom one, so a
+/// test can control exactly which registry users are visible via include.
 async fn override_users_user_read_filter(app: &TestApp, filter: Value) {
     let rid = resource_id(app, "users").await;
     let perms = Permissions::new(app.db())
@@ -246,6 +233,8 @@ async fn override_users_user_read_filter(app: &TestApp, filter: Value) {
         .expect("row exists");
 }
 
+/// Add a many-to-one relation field to a resource at runtime (homes.yaml
+/// doesn't define a self-referential `users.manager_id`).
 async fn add_relation_field(
     app: &TestApp,
     resource: &str,
@@ -270,9 +259,8 @@ async fn add_relation_field(
         .expect("create relation field");
 }
 
-/// Append a field name to a `permission.fields` array (which is a JSON
-/// array). Used when a new relation field must be made readable to a role
-/// for the include path to resolve.
+/// Append a field name to a role's `permission.fields` array so a new
+/// relation field is readable enough for the include path to resolve.
 async fn grant_field_read(app: &TestApp, role: &str, resource: &str, new_field: &str) {
     let rid = resource_id(app, resource).await;
     let perms = Permissions::new(app.db())
@@ -301,9 +289,8 @@ async fn grant_field_read(app: &TestApp, role: &str, resource: &str, new_field: 
         .expect("row exists");
 }
 
-/// Directly insert a property bypassing the API. Used when a test needs a
-/// row that wouldn't pass the create handler's validation/checks (e.g.
-/// `listed_by` = null, which the agent.create check forbids).
+/// Insert a property bypassing the API, for rows that wouldn't pass the
+/// create handler's checks (e.g. `listed_by = null`, forbidden for agents).
 async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
     let row: (Uuid,) =
         sqlx::query_as(r#"INSERT INTO "_properties" (data) VALUES ($1) RETURNING id"#)
@@ -314,8 +301,7 @@ async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
     row.0
 }
 
-/// Soft-delete a registry `users` row. The registry `users` resource is a
-/// separate data table (`_users`) from auth's `users` table.
+/// Soft-delete a registry `users` row (the `_users` table, not auth's `users`).
 async fn soft_delete_registry_user(app: &TestApp, id: Uuid) {
     app.pool
         .execute(sqlx::query(r#"UPDATE "_users" SET deleted_at = now() WHERE id = $1"#).bind(id))
@@ -335,16 +321,59 @@ fn collect_included_ids<'a>(body: &'a Value, type_name: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------
-// Test cases (Step 1 of the plan)
-// ---------------------------------------------------------------------------
-
-/// 1. Top-level many-to-one: `?include=listed_by` returns the user under
-/// `included` and sets `relationships.listed_by.data` on each property.
+/// Additive-only steps: every step here only creates rows or grants
+/// permissions, so ordering among them (besides the empty-parent-set check
+/// running first) doesn't matter for correctness.
 #[tokio::test]
-async fn include_top_level_many_to_one() {
-    let (app, roles) = setup().await;
-    let _ = create_property_with(&app, &roles, json!({})).await;
+async fn include_resolves_relations_across_shapes() {
+    let app = TestApp::spawn_with_homes_registry().await;
+    let roles = setup_roles(&app).await;
+
+    // MUST run first: asserts behavior when zero properties exist, so any
+    // later step that creates a property would break it.
+    step_include_with_empty_parent_set(&app, &roles).await;
+    step_include_top_level_many_to_one(&app, &roles).await;
+    step_include_works_on_show_endpoint(&app, &roles).await;
+    step_include_nested_two_levels(&app, &roles).await;
+    step_include_dedupes_by_type_and_id(&app, &roles).await;
+    step_include_duplicate_paths_merge(&app, &roles).await;
+    step_include_fk_null_emits_null_linkage(&app, &roles).await;
+    step_include_self_referential_cycle_terminates(&app, &roles).await;
+    step_include_with_sparse_fieldset_on_parent(&app, &roles).await;
+
+    // Granting the `limited` role goes through the admin metadata API so the
+    // resource cache — warmed by every step above — is invalidated.
+    let (admin, _admin_id) = app
+        .signup_with_role(
+            "Registry Admin",
+            &unique_email("admin"),
+            "correct-horse-battery-staple",
+            Some("admin"),
+        )
+        .await;
+    step_include_target_unreadable_returns_400(&app, &admin).await;
+}
+
+/// Split out from `include_resolves_relations_across_shapes`: both steps
+/// perform terminal mutations that permanently break every assertion in
+/// that scenario. `soft_delete_registry_user` soft-deletes the agent's
+/// `_users` row, and `override_users_user_read_filter` rewrites the shared
+/// `user -> users.read` permission filter to exclude every registry user.
+/// After either runs, `include=listed_by` returns nothing for the `user`
+/// role forever in that container.
+#[tokio::test]
+async fn include_target_becomes_unreadable() {
+    let app = TestApp::spawn_with_homes_registry().await;
+    let roles = setup_roles(&app).await;
+
+    step_include_fk_soft_deleted_target(&app, &roles).await;
+    step_include_respects_permission_row_filters(&app, &roles).await;
+}
+
+/// Sets `relationships.listed_by.data` linkage and adds the user to `included`.
+async fn step_include_top_level_many_to_one(app: &TestApp, roles: &Roles) {
+    step("include_top_level_many_to_one");
+    let _ = create_property_with(app, roles, json!({})).await;
 
     let response = roles
         .user
@@ -374,11 +403,9 @@ async fn include_top_level_many_to_one() {
     );
 }
 
-/// 2. `show` endpoint accepts `?include=`.
-#[tokio::test]
-async fn include_works_on_show_endpoint() {
-    let (app, roles) = setup().await;
-    let id = create_property_with(&app, &roles, json!({})).await;
+async fn step_include_works_on_show_endpoint(app: &TestApp, roles: &Roles) {
+    step("include_works_on_show_endpoint");
+    let id = create_property_with(app, roles, json!({})).await;
 
     let response = roles
         .user
@@ -396,13 +423,11 @@ async fn include_works_on_show_endpoint() {
     assert_eq!(users.len(), 1, "single user in included: {body}");
 }
 
-/// 3. Nested: `?include=property_id.listed_by` on favorites returns both
-/// the property AND the user who listed it.
-#[tokio::test]
-async fn include_nested_two_levels() {
-    let (app, roles) = setup().await;
-    let property_id = create_property_with(&app, &roles, json!({})).await;
-    let _ = create_favorite(&app, &roles, property_id).await;
+/// Nested include resolves both hops: the property and its `listed_by` user.
+async fn step_include_nested_two_levels(app: &TestApp, roles: &Roles) {
+    step("include_nested_two_levels");
+    let property_id = create_property_with(app, roles, json!({})).await;
+    let _ = create_favorite(app, roles, property_id).await;
 
     let response = roles
         .user
@@ -431,13 +456,11 @@ async fn include_nested_two_levels() {
     );
 }
 
-/// 4. Two properties owned by the same agent → the agent appears once in
-/// `included`.
-#[tokio::test]
-async fn include_dedupes_by_type_and_id() {
-    let (app, roles) = setup().await;
-    let _ = create_property_with(&app, &roles, json!({ "title": "First" })).await;
-    let _ = create_property_with(&app, &roles, json!({ "title": "Second" })).await;
+/// Same agent listed twice — the included user set must still dedupe to one entry.
+async fn step_include_dedupes_by_type_and_id(app: &TestApp, roles: &Roles) {
+    step("include_dedupes_by_type_and_id");
+    let _ = create_property_with(app, roles, json!({ "title": "First" })).await;
+    let _ = create_property_with(app, roles, json!({ "title": "Second" })).await;
 
     let response = roles
         .user
@@ -454,12 +477,10 @@ async fn include_dedupes_by_type_and_id() {
     assert_eq!(count, 1, "user appears exactly once: {body}");
 }
 
-/// 5. Duplicate paths in the include parameter merge into one tree. The
-/// response is byte-equivalent to a single-mention `?include=listed_by`.
-#[tokio::test]
-async fn include_duplicate_paths_merge() {
-    let (app, roles) = setup().await;
-    let _ = create_property_with(&app, &roles, json!({})).await;
+/// Duplicate paths merge into one tree — response must equal a single mention.
+async fn step_include_duplicate_paths_merge(app: &TestApp, roles: &Roles) {
+    step("include_duplicate_paths_merge");
+    let _ = create_property_with(app, roles, json!({})).await;
 
     let single = roles
         .user
@@ -485,15 +506,12 @@ async fn include_duplicate_paths_merge() {
     );
 }
 
-/// 6. FK is null on the parent → linkage is `{ "data": null }`, the user
-/// is not in `included`.
-#[tokio::test]
-async fn include_fk_null_emits_null_linkage() {
-    let (app, roles) = setup().await;
-    // The agent.create check requires listed_by == claim:id, so we bypass
-    // the create handler to put a row with a null FK on the table.
+async fn step_include_fk_null_emits_null_linkage(app: &TestApp, roles: &Roles) {
+    step("include_fk_null_emits_null_linkage");
+    // agent.create requires listed_by == claim:id, so bypass the create
+    // handler to put a row with a null FK on the table.
     let id = insert_property_raw(
-        &app,
+        app,
         json!({
             "title": "Mystery Listing",
             "price": 100,
@@ -534,16 +552,13 @@ async fn include_fk_null_emits_null_linkage() {
     );
 }
 
-/// 7. FK points at a soft-deleted target → linkage is `{ "data": null }`
-/// (the loader filters `deleted_at IS NULL`) and the target is absent from
-/// `included`. We accept "linkage is null" as the documented behavior;
-/// emitting a populated linkage with no `included` entry would mislead the
-/// client into thinking the row exists.
-#[tokio::test]
-async fn include_fk_soft_deleted_target() {
-    let (app, roles) = setup().await;
-    let id = create_property_with(&app, &roles, json!({})).await;
-    soft_delete_registry_user(&app, roles.agent_id).await;
+/// FK to a soft-deleted target → null linkage (loader filters `deleted_at
+/// IS NULL`), not a populated linkage with a missing `included` entry,
+/// which would mislead the client into thinking the row exists.
+async fn step_include_fk_soft_deleted_target(app: &TestApp, roles: &Roles) {
+    step("include_fk_soft_deleted_target");
+    let id = create_property_with(app, roles, json!({})).await;
+    soft_delete_registry_user(app, roles.agent_id).await;
 
     let response = roles
         .user
@@ -567,15 +582,12 @@ async fn include_fk_soft_deleted_target() {
     assert!(users.is_empty(), "no user in included: {body}");
 }
 
-/// 8. Self-referential relation (`users.manager_id → users`). With depth=2
-/// the resolver follows the chain twice but the dedupe set prevents
-/// infinite recursion, and each user appears once in `included`.
-#[tokio::test]
-async fn include_self_referential_cycle_terminates() {
-    let (app, roles) = setup().await;
-    // Add a manager_id relation on users and make it readable to user role.
-    add_relation_field(&app, "users", "manager_id", "users", "id").await;
-    grant_field_read(&app, "user", "users", "manager_id").await;
+/// Self-referential relation (`users.manager_id -> users`): the dedupe set
+/// must prevent infinite recursion when a user is their own manager.
+async fn step_include_self_referential_cycle_terminates(app: &TestApp, roles: &Roles) {
+    step("include_self_referential_cycle_terminates");
+    add_relation_field(app, "users", "manager_id", "users", "id").await;
+    grant_field_read(app, "user", "users", "manager_id").await;
     // Make the agent their own manager (creates a self-cycle).
     sqlx::query(r#"UPDATE "_users" SET data = data || jsonb_build_object('manager_id', $1::text) WHERE id = $1"#)
         .bind(roles.agent_id)
@@ -583,7 +595,7 @@ async fn include_self_referential_cycle_terminates() {
         .await
         .expect("set manager_id");
 
-    let _ = create_property_with(&app, &roles, json!({})).await;
+    let _ = create_property_with(app, roles, json!({})).await;
 
     let response = roles
         .user
@@ -600,13 +612,8 @@ async fn include_self_referential_cycle_terminates() {
     assert_eq!(count, 1, "self-cycle dedupes to one entry: {body}");
 }
 
-/// 9. Index returns zero records → `included` is absent or empty, no
-/// fetches issued.
-#[tokio::test]
-async fn include_with_empty_parent_set() {
-    let (app, roles) = setup().await;
-    // No properties created → list returns [].
-
+async fn step_include_with_empty_parent_set(app: &TestApp, roles: &Roles) {
+    step("include_with_empty_parent_set");
     let response = roles
         .user
         .get(app.url("/v1/properties?include=listed_by"))
@@ -622,16 +629,12 @@ async fn include_with_empty_parent_set() {
     );
 }
 
-/// 10. Permission row-filters on the target type are applied to the
-/// include fetch — a user excluded by the filter is absent from `included`
-/// and the parent's linkage is `null`.
-#[tokio::test]
-async fn include_respects_permission_row_filters() {
-    let (app, roles) = setup().await;
-    // Override the user.users.read permission with a filter that excludes
-    // every existing row (no mirrored user has primary_role = "nobody").
+/// Permission row-filters on the target type apply to the include fetch too.
+async fn step_include_respects_permission_row_filters(app: &TestApp, roles: &Roles) {
+    step("include_respects_permission_row_filters");
+    // Filter excludes every existing row (no mirrored user has primary_role = "nobody").
     override_users_user_read_filter(
-        &app,
+        app,
         json!([{
             "field": "primary_role",
             "operator": "eq",
@@ -639,7 +642,7 @@ async fn include_respects_permission_row_filters() {
         }]),
     )
     .await;
-    let id = create_property_with(&app, &roles, json!({})).await;
+    let id = create_property_with(app, roles, json!({})).await;
 
     let response = roles
         .user
@@ -666,35 +669,36 @@ async fn include_respects_permission_row_filters() {
     );
 }
 
-/// 11. Strict permission: a role with no read on the target resource
-/// cannot include from it. Returns 400 `INVALID_INCLUDE`, NOT 403 — the
-/// request itself is legal; the include subtree isn't.
-#[tokio::test]
-async fn include_target_unreadable_returns_400() {
-    let (app, _roles) = setup().await;
+// Unknown include name, non-relation include target, a role-filtered-out
+// field, and the depth cap are covered at the unit level in
+// `http::include_query::tests` instead (`unknown_top_level_errors`,
+// `non_relation_top_level_errors`, `depth_cap_errors`): an allowed-set miss
+// and a truly-unknown name hit the same `allowed.get(top) == None` branch,
+// so the integration-level equivalents were redundant and removed.
 
-    // Create a "limited" role with read access to properties (including the
-    // listed_by FK field) but no permission on users. Then sign up a user
-    // with that role and try to include listed_by.
+/// A role with no read on the target resource gets 400 `INVALID_INCLUDE`,
+/// not 403 — the request itself is legal, only the include subtree isn't.
+async fn step_include_target_unreadable_returns_400(app: &TestApp, admin: &reqwest::Client) {
+    step("include_target_unreadable_returns_400");
+
+    // "limited" role: read on properties (incl. listed_by FK) but not users.
     add_permission(
-        &app,
+        app,
+        admin,
         "properties",
         "limited",
         "read",
         json!(["title", "price", "listed_by"]),
-        None,
     )
     .await;
-    let limited_client = cookie_client();
-    let limited_id = app
-        .signup(
-            &limited_client,
+    let (limited_client, _limited_id) = app
+        .signup_with_role(
             "Limited User",
-            &format!("limited-{}@example.test", Uuid::new_v4()),
+            &unique_email("limited"),
             "correct-horse-battery-staple",
+            Some("limited"),
         )
         .await;
-    app.set_role(limited_id, "limited").await;
 
     let response = limited_client
         .get(app.url("/v1/properties?include=listed_by"))
@@ -710,101 +714,11 @@ async fn include_target_unreadable_returns_400() {
     );
 }
 
-/// 12. Unknown include name (not a field at all) → 400 `INVALID_INCLUDE`.
-#[tokio::test]
-async fn include_unknown_name_returns_400() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?include=nonexistent"))
-        .send()
-        .await
-        .expect("list");
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.expect("error json");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_INCLUDE"));
-}
-
-/// 13. Include name points at an existing scalar field (not a relation)
-/// → 400.
-#[tokio::test]
-async fn include_non_relation_field_returns_400() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?include=title"))
-        .send()
-        .await
-        .expect("list");
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.expect("error json");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_INCLUDE"));
-}
-
-/// 14. Include name points at a relation field that exists on the parent
-/// resource but is NOT in the caller's allowed read fields. The parser
-/// rejects before resolution.
-#[tokio::test]
-async fn include_relation_not_in_allowed_fields_returns_400() {
-    let (app, _roles) = setup().await;
-
-    // Give "limited" role read on properties WITHOUT listed_by in fields.
-    add_permission(
-        &app,
-        "properties",
-        "limited",
-        "read",
-        json!(["title", "price"]),
-        None,
-    )
-    .await;
-    let limited_client = cookie_client();
-    let limited_id = app
-        .signup(
-            &limited_client,
-            "Limited User",
-            &format!("limited-{}@example.test", Uuid::new_v4()),
-            "correct-horse-battery-staple",
-        )
-        .await;
-    app.set_role(limited_id, "limited").await;
-
-    let response = limited_client
-        .get(app.url("/v1/properties?include=listed_by"))
-        .send()
-        .await
-        .expect("list");
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.expect("error json");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_INCLUDE"));
-}
-
-/// 15. Depth cap (v1 hardcoded at 3) — `?include=a.b.c.d` (4 segments)
-/// → 400 `INVALID_INCLUDE`.
-#[tokio::test]
-async fn include_depth_cap_returns_400() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?include=a.b.c.d"))
-        .send()
-        .await
-        .expect("list");
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.expect("error json");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_INCLUDE"));
-}
-
-/// 16. Combined with `?fields=` sparse fieldset: the parent attributes get
-/// projected to `title` only, but the included user keeps its own
-/// role-allowed fields (sparse fieldsets on includes are v2).
-#[tokio::test]
-async fn include_with_sparse_fieldset_on_parent() {
-    let (app, roles) = setup().await;
-    let _ = create_property_with(&app, &roles, json!({})).await;
+/// Parent attributes are projected by `?fields=`, but the included user
+/// keeps its own role-allowed fields (sparse fieldsets on includes are v2).
+async fn step_include_with_sparse_fieldset_on_parent(app: &TestApp, roles: &Roles) {
+    step("include_with_sparse_fieldset_on_parent");
+    let _ = create_property_with(app, roles, json!({})).await;
 
     let response = roles
         .user
@@ -821,8 +735,6 @@ async fn include_with_sparse_fieldset_on_parent() {
     assert!(attrs.contains_key("title"), "title kept: {attrs:?}");
     assert!(!attrs.contains_key("price"), "price filtered: {attrs:?}");
 
-    // Included user retains its role-allowed read fields (not narrowed by
-    // the parent's `?fields=`).
     let included = body["included"]
         .as_array()
         .expect("included present")
@@ -832,8 +744,7 @@ async fn include_with_sparse_fieldset_on_parent() {
     let user_attrs = included["attributes"]
         .as_object()
         .expect("user attributes object");
-    // The `user` role's read on `users` is name/email/image/primary_role
-    // (homes.yaml lines 279-287). At minimum `name` must be present.
+    // `user` role's read on `users` includes name/email/image/primary_role.
     assert!(
         user_attrs.contains_key("name"),
         "included user retains name: {user_attrs:?}"

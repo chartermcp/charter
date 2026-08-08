@@ -27,16 +27,10 @@ const DEFAULT_SERVER_ERROR_REASON: &str = "server error";
 /// A slot downstream middleware fills with the resource-substituted route
 /// (e.g. `/v1/users/{id}`) once it is known.
 ///
-/// This middleware inserts an empty `RouteOverride` into the request
-/// extensions before calling into the rest of the stack; charter's
-/// resource-context middleware fills it once the concrete resource name is
-/// resolved.
-///
-/// Note: the HTTP span's *name* is fixed at creation from the matched-path
+/// The HTTP span's *name* is fixed at creation from the matched-path
 /// template, since a `tracing` span's name can't change after the span is
 /// built. The override only affects the `http.route` attribute and the
-/// `record_http_request` metric — which is what dashboards actually query
-/// — so both still see the substituted, bounded-cardinality route.
+/// `record_http_request` metric, which is what dashboards actually query.
 #[derive(Clone, Debug, Default)]
 pub struct RouteOverride(pub Arc<OnceLock<String>>);
 

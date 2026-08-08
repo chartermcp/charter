@@ -1,13 +1,7 @@
 //! `/v1/metadata/resources` CRUD, over the [`registry::Resources`]
-//! validate-then-persist wrapper.
-//!
-//! Ported from the former `api` crate's registry handlers +
-//! `RegistryResourceService`. The service wrapper is gone, but validation
-//! and repository-input construction didn't move into this handler — they
-//! live in `crates/registry` now (see its module doc), shared with the MCP
-//! tool surface and the config importer. The handler just extracts the
-//! request body, hands it to `registry::Resources`, and formats the
-//! JSON:API response.
+//! validate-then-persist wrapper. Validation and repository-input
+//! construction live in `crates/registry`, shared with the MCP tool surface
+//! and the config importer.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -45,33 +39,48 @@ impl AsResource for ResourceRow {
 }
 
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, MetadataError> {
-    let rows = registry::Resources::new(state.db()).list().await?;
-    Ok(Collection {
-        data: rows.iter().map(AsResource::as_resource).collect(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "resources", async {
+        let rows = registry::Resources::new(state.db()).list().await?;
+        Ok(Collection {
+            data: rows.iter().map(AsResource::as_resource).collect(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = registry::Resources::new(state.db())
-        .get(id)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "resources", async {
+        let row = registry::Resources::new(state.db())
+            .get(id)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     Parsed(body): Parsed<CreateResourceInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let row = registry::Resources::new(state.db()).create(body).await?;
-    Ok(Created(Document {
-        data: row.as_resource(),
-    }))
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "create", "resources", async {
+        let row = registry::Resources::new(state.db()).create(body).await?;
+        // Guards the delete-then-recreate-within-TTL race, where a stale
+        // entry may sit under the old resource's UUID key, not the name.
+        state.resource_cache().invalidate_all();
+        Ok(Created(Document {
+            data: row.as_resource(),
+        }))
+    })
+    .await
 }
 
 pub(crate) async fn update(
@@ -79,22 +88,36 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdateResourceInput>,
 ) -> Result<Document, MetadataError> {
-    let row = registry::Resources::new(state.db())
-        .update(id, body)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "update", "resources", async {
+        let row = registry::Resources::new(state.db())
+            .update(id, body)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        // `Resources::find` resolves UUID-or-name, so a name-keyed eviction
+        // could miss an entry cached under its id — wipe the whole cache.
+        state.resource_cache().invalidate_all();
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if registry::Resources::new(state.db()).delete(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(MetadataError::NotFound)
-    }
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "delete", "resources", async {
+        if registry::Resources::new(state.db()).delete(id).await? {
+            // Only the id is in hand — resolving it to a name would need an
+            // extra lookup, so wipe the whole cache instead.
+            state.resource_cache().invalidate_all();
+            Ok(StatusCode::NO_CONTENT)
+        } else {
+            Err(MetadataError::NotFound)
+        }
+    })
+    .await
 }

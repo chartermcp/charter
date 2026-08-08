@@ -1,10 +1,6 @@
 //! Read-only handlers for `/ledger`: a paginated, filterable index and a
-//! single-record show.
-//!
-//! Each handler extracts a [`kernel::Pool`] (via `State`, so the crate composes
-//! into any app state that can yield one), runs the repository, and returns a
-//! JSON:API document built with the shared [`validation`] helpers. There are no
-//! write handlers — records are appended programmatically via [`Ledger::append`].
+//! single-record show. No write handlers — records are appended
+//! programmatically via [`Ledger::append`].
 
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
@@ -42,9 +38,8 @@ fn to_resource(r: &LedgerRecord) -> Value {
     )
 }
 
-/// `?action=&subject_type=&subject_id=&_limit=&_offset=` — all optional. Bad
-/// integers in `_limit`/`_offset` are rejected by the `Query` extractor; valid
-/// out-of-range values are clamped (limit into `1..=MAX_LIMIT`, offset to `>=0`).
+/// `?action=&subject_type=&subject_id=&_limit=&_offset=` — all optional.
+/// Out-of-range `_limit`/`_offset` values are clamped, not rejected.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct ListQuery {
     action: Option<String>,
@@ -56,8 +51,7 @@ pub(crate) struct ListQuery {
     offset: Option<i64>,
 }
 
-/// Pagination state for the list response, mirroring the data-plane shape so
-/// clients can drive a paged UI from a single request.
+/// Pagination state for the list response.
 fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
     let pages = if limit > 0 {
         ((total + limit - 1) / limit).max(1)
@@ -76,6 +70,7 @@ fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
 
 pub(crate) async fn index(
     State(pool): State<Pool>,
+    State(telemetry): State<otel::Handle>,
     Query(q): Query<ListQuery>,
 ) -> Result<impl IntoResponse, Error> {
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
@@ -86,7 +81,7 @@ pub(crate) async fn index(
         subject_id: q.subject_id,
     };
 
-    let ledger = PostgresLedger::new(pool);
+    let ledger = PostgresLedger::new(pool).with_telemetry(telemetry);
     let rows = ledger.list(&filter, limit, offset).await?;
     let total = ledger.count(&filter).await?;
 
@@ -96,9 +91,11 @@ pub(crate) async fn index(
 
 pub(crate) async fn show(
     State(pool): State<Pool>,
+    State(telemetry): State<otel::Handle>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, Error> {
     let row = PostgresLedger::new(pool)
+        .with_telemetry(telemetry)
         .get(id)
         .await?
         .ok_or(Error::NotFound)?;

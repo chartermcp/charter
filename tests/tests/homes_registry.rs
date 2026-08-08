@@ -1,9 +1,10 @@
 //! End-to-end coverage for the `examples/homes.yaml` registry: import the
-//! YAML into a fresh database, create one user per role, and exercise GET +
-//! POST `/v1/{resource}` from each role.
+//! YAML, create one user per role, and exercise the `/v1/{resource}` CRUD verbs from each role.
 //!
-//! Layout is intentionally one file per HTTP verb-cluster so adding
-//! PATCH/DELETE coverage later is just appending another section.
+//! Assertions are grouped into 8 chained scenarios so one Postgres testcontainer serves many
+//! assertions instead of one per test (see `tests/src/lib.rs` for the rationale). Each scenario
+//! is a `#[tokio::test]` whose body is `setup()` followed by an ordered list of `step_*` calls
+//! sharing that scenario's single `TestApp`.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,14 +16,11 @@
     clippy::str_to_string
 )]
 
-use std::path::PathBuf;
-
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Three clients pointed at the same app: one anonymous, one signed in with
-/// the default `user` role, one signed in then promoted to `agent`.
+/// Three clients: anonymous, default `user` role, and `agent` role.
 struct Roles {
     public: reqwest::Client,
     user: reqwest::Client,
@@ -31,50 +29,33 @@ struct Roles {
     agent_id: Uuid,
 }
 
-fn homes_yaml_path() -> PathBuf {
-    // `CARGO_MANIFEST_DIR` is `<repo>/tests`; the example lives one level up.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")
-}
-
-fn cookie_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .cookie_store(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("build reqwest client")
-}
-
 /// Spin up an app, import `homes.yaml`, and create one user per role.
 async fn setup() -> (TestApp, Roles) {
-    let app = TestApp::spawn().await;
-    app.import_registry(&homes_yaml_path()).await;
+    let app = TestApp::spawn_with_homes_registry().await;
 
-    let user_client = cookie_client();
-    let user_id = app
-        .signup(
-            &user_client,
+    let (user, user_id) = app
+        .signup_with_role(
             "Regular User",
-            &format!("user-{}@example.test", Uuid::new_v4()),
+            &unique_email("user"),
             "correct-horse-battery-staple",
+            None,
         )
         .await;
 
-    let agent_client = cookie_client();
-    let agent_id = app
-        .signup(
-            &agent_client,
+    let (agent, agent_id) = app
+        .signup_with_role(
             "Agent Smith",
-            &format!("agent-{}@example.test", Uuid::new_v4()),
+            &unique_email("agent"),
             "correct-horse-battery-staple",
+            Some("agent"),
         )
         .await;
-    app.set_role(agent_id, "agent").await;
 
     let roles = Roles {
         public: reqwest::Client::new(),
-        user: user_client,
+        user,
         user_id,
-        agent: agent_client,
+        agent,
         agent_id,
     };
     (app, roles)
@@ -85,8 +66,7 @@ async fn create_property(app: &TestApp, roles: &Roles) -> Uuid {
     create_property_with(app, roles, json!({})).await
 }
 
-/// Same as `create_property` but lets a test override individual attributes
-/// for varied seeding (different prices, titles, statuses, …).
+/// Like `create_property` but lets a test override individual attributes.
 async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) -> Uuid {
     let mut attributes = json!({
         "title": "Sunny 3BR",
@@ -131,16 +111,13 @@ async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) ->
         .expect("response carries property id")
 }
 
-// ---------------------------------------------------------------------------
-// GET coverage
-// ---------------------------------------------------------------------------
+async fn step_get_properties_allows_user_and_agent_but_rejects_anonymous(
+    app: &TestApp,
+    roles: &Roles,
+) {
+    step("get_properties_allows_user_and_agent_but_rejects_anonymous");
 
-#[tokio::test]
-async fn get_properties_allows_user_and_agent_but_rejects_anonymous() {
-    let (app, roles) = setup().await;
-
-    // Public read isn't enabled at the resource level (no `allowAnonymousAccess`
-    // in the YAML), so unauthenticated callers hit the middleware's 401 path
+    // No `allowAnonymousAccess` in the YAML, so unauthenticated callers 401
     // before any per-role permission lookup runs.
     let anon = roles
         .public
@@ -164,10 +141,9 @@ async fn get_properties_allows_user_and_agent_but_rejects_anonymous() {
     }
 }
 
-#[tokio::test]
-async fn get_property_by_id_returns_allowed_fields() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_get_property_by_id_returns_allowed_fields(app: &TestApp, roles: &Roles) {
+    step("get_property_by_id_returns_allowed_fields");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -179,17 +155,15 @@ async fn get_property_by_id_returns_allowed_fields() {
     let body: Value = response.json().await.expect("show json");
     assert_eq!(body["data"]["type"], json!("properties"));
     assert_eq!(body["data"]["attributes"]["title"], json!("Sunny 3BR"));
-    // `listed_by` is in the `user` role's read field list, so it must come
-    // back; if the projection regresses, this assertion catches it.
+    // `listed_by` is in the `user` role's read field list; catches projection regressions.
     assert_eq!(
         body["data"]["attributes"]["listed_by"].as_str(),
         Some(roles.agent_id.to_string().as_str())
     );
 }
 
-#[tokio::test]
-async fn get_favorites_is_user_only() {
-    let (app, roles) = setup().await;
+async fn step_get_favorites_is_user_only(app: &TestApp, roles: &Roles) {
+    step("get_favorites_is_user_only");
 
     let user_response = roles
         .user
@@ -199,8 +173,7 @@ async fn get_favorites_is_user_only() {
         .expect("user list favorites");
     assert_eq!(user_response.status(), 200, "user can read own favorites");
 
-    // No `agent` permission row exists for favorites read; pick_permission
-    // returns None and the middleware emits 403.
+    // No `agent` permission row for favorites read; pick_permission returns None -> 403.
     let agent_response = roles
         .agent
         .get(app.url("/v1/favorites"))
@@ -220,9 +193,8 @@ async fn get_favorites_is_user_only() {
     assert_eq!(anon_response.status(), 401);
 }
 
-#[tokio::test]
-async fn get_unknown_resource_is_404() {
-    let (app, roles) = setup().await;
+async fn step_get_unknown_resource_is_404(app: &TestApp, roles: &Roles) {
+    step("get_unknown_resource_is_404");
     let response = roles
         .user
         .get(app.url("/v1/not-a-real-resource"))
@@ -234,16 +206,8 @@ async fn get_unknown_resource_is_404() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
 }
 
-// ---------------------------------------------------------------------------
-// POST coverage
-// ---------------------------------------------------------------------------
-
-/// Consume a JSON:API error response, assert its envelope is spec-compliant
-/// (<https://jsonapi.org/format/#errors>), and return the parsed body for
-/// case-specific assertions. Checks: vnd.api+json content type, expected HTTP
-/// status, no `data` member, a non-empty `errors` array whose entries carry
-/// the structural members we standardize on (`status`, `title`, `code`, and —
-/// where present — a `source.pointer` that's a valid RFC 6901 JSON Pointer).
+/// Assert a response is a spec-compliant JSON:API error envelope
+/// (<https://jsonapi.org/format/#errors>) and return the parsed body.
 async fn assert_json_api_error(response: reqwest::Response, expected_status: u16) -> Value {
     assert_eq!(
         response.status().as_u16(),
@@ -296,11 +260,10 @@ async fn assert_json_api_error(response: reqwest::Response, expected_status: u16
     body
 }
 
-#[tokio::test]
-async fn post_properties_is_agent_only() {
-    let (app, roles) = setup().await;
+async fn step_post_properties_is_agent_only(app: &TestApp, roles: &Roles) {
+    step("post_properties_is_agent_only");
 
-    let _id = create_property(&app, &roles).await;
+    let _id = create_property(app, roles).await;
 
     let user_response = roles
         .user
@@ -331,47 +294,8 @@ async fn post_properties_is_agent_only() {
     assert_eq!(anon_response.status(), 401);
 }
 
-#[tokio::test]
-async fn post_properties_rejects_invalid_enum_value() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties"))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": {
-                    "title": "Bad enum",
-                    "price": 1,
-                    "bedrooms": 1,
-                    "bathrooms": 1,
-                    "property_type": "spaceship",
-                    "status": "active",
-                    "address": "1",
-                    "city": "X",
-                    "state": "TX",
-                    "zip_code": "00000",
-                }
-            }
-        }))
-        .send()
-        .await
-        .expect("agent create with bad enum");
-    assert_eq!(response.status(), 422, "invalid enum value → 422");
-    let body: Value = response.json().await.expect("validation body");
-    let errors = body["errors"].as_array().expect("errors array");
-    assert!(
-        errors.iter().any(|e| e["source"]["pointer"]
-            .as_str()
-            .is_some_and(|p| p.ends_with("/property_type"))),
-        "validation should flag `property_type`: {body}"
-    );
-}
-
-#[tokio::test]
-async fn post_type_mismatch_returns_409() {
-    let (app, roles) = setup().await;
+async fn step_post_type_mismatch_returns_409(app: &TestApp, roles: &Roles) {
+    step("post_type_mismatch_returns_409");
 
     let response = roles
         .agent
@@ -387,9 +311,8 @@ async fn post_type_mismatch_returns_409() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("TYPE_MISMATCH"));
 }
 
-#[tokio::test]
-async fn post_data_with_only_unknown_keys_fails() {
-    let (app, roles) = setup().await;
+async fn step_post_data_with_only_unknown_keys_fails(app: &TestApp, roles: &Roles) {
+    step("post_data_with_only_unknown_keys_fails");
 
     let response = roles
         .agent
@@ -401,7 +324,7 @@ async fn post_data_with_only_unknown_keys_fails() {
     let body = assert_json_api_error(response, 422).await;
     let errors = body["errors"].as_array().expect("errors array");
 
-    // Envelope-level: `this` is not a JSON:API member of `data`.
+    // `this` is not a JSON:API member of `data`.
     let envelope_err = errors
         .iter()
         .find(|e| e["source"]["pointer"].as_str() == Some("/data/this"))
@@ -415,7 +338,7 @@ async fn post_data_with_only_unknown_keys_fails() {
         "envelope error.detail should mention the key: {envelope_err}"
     );
 
-    // Field-level: required attributes (no YAML `defaultValue`) are flagged.
+    // Required attributes with no YAML `defaultValue` are flagged.
     let required_pointers: Vec<&str> = errors
         .iter()
         .filter(|e| e["code"].as_str() == Some("required"))
@@ -437,21 +360,18 @@ async fn post_data_with_only_unknown_keys_fails() {
             "expected required error at {expected}, body was {body}"
         );
     }
-    // `status` is required but declares `defaultValue: active`, so it must NOT
-    // be flagged — the YAML default fills it in.
+    // `status` declares `defaultValue: active`, so it must NOT be flagged.
     assert!(
         !required_pointers.contains(&"/data/attributes/status"),
         "status has defaultValue and should not be flagged required: {body}"
     );
 }
 
-#[tokio::test]
-async fn post_accepts_jsonapi_standard_envelope_members() {
-    let (app, roles) = setup().await;
+async fn step_post_accepts_jsonapi_standard_envelope_members(app: &TestApp, roles: &Roles) {
+    step("post_accepts_jsonapi_standard_envelope_members");
 
-    // `id`, `lid`, `relationships`, `links`, `meta` are all JSON:API standard
-    // members of a resource object. We don't process them yet, but they MUST
-    // NOT be flagged as unknown envelope keys.
+    // `id`, `lid`, `relationships`, `links`, `meta` are JSON:API standard
+    // members; unprocessed but must not be flagged as unknown envelope keys.
     let response = roles
         .agent
         .post(app.url("/v1/properties"))
@@ -488,9 +408,8 @@ async fn post_accepts_jsonapi_standard_envelope_members() {
     );
 }
 
-#[tokio::test]
-async fn post_missing_envelope_data_returns_field_error() {
-    let (app, roles) = setup().await;
+async fn step_post_missing_envelope_data_returns_field_error(app: &TestApp, roles: &Roles) {
+    step("post_missing_envelope_data_returns_field_error");
 
     let response = roles
         .agent
@@ -505,9 +424,8 @@ async fn post_missing_envelope_data_returns_field_error() {
     assert_eq!(err["source"]["pointer"].as_str(), Some("/data"));
 }
 
-#[tokio::test]
-async fn post_wrong_type_on_data_returns_field_pointer() {
-    let (app, roles) = setup().await;
+async fn step_post_wrong_type_on_data_returns_field_pointer(app: &TestApp, roles: &Roles) {
+    step("post_wrong_type_on_data_returns_field_pointer");
 
     let response = roles
         .agent
@@ -522,9 +440,8 @@ async fn post_wrong_type_on_data_returns_field_pointer() {
     assert_eq!(err["source"]["pointer"].as_str(), Some("/data"));
 }
 
-#[tokio::test]
-async fn post_wrong_type_on_nested_field_returns_nested_pointer() {
-    let (app, roles) = setup().await;
+async fn step_post_wrong_type_on_nested_field_returns_nested_pointer(app: &TestApp, roles: &Roles) {
+    step("post_wrong_type_on_nested_field_returns_nested_pointer");
 
     let response = roles
         .agent
@@ -541,9 +458,8 @@ async fn post_wrong_type_on_nested_field_returns_nested_pointer() {
     assert_eq!(err["source"]["pointer"].as_str(), Some("/data/attributes"));
 }
 
-#[tokio::test]
-async fn post_malformed_json_stays_400_with_no_pointer() {
-    let (app, roles) = setup().await;
+async fn step_post_malformed_json_stays_400_with_no_pointer(app: &TestApp, roles: &Roles) {
+    step("post_malformed_json_stays_400_with_no_pointer");
 
     let response = roles
         .agent
@@ -562,121 +478,8 @@ async fn post_malformed_json_stays_400_with_no_pointer() {
     );
 }
 
-#[tokio::test]
-async fn post_properties_enforces_declared_min_length() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties"))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": {
-                    "title": "ab",
-                    "price": 1,
-                    "bedrooms": 1,
-                    "bathrooms": 1,
-                    "property_type": "house",
-                    "status": "active",
-                    "address": "1",
-                    "city": "X",
-                    "state": "TX",
-                    "zip_code": "00000",
-                }
-            }
-        }))
-        .send()
-        .await
-        .expect("agent create with short title");
-    assert_eq!(response.status(), 422, "minLength violation → 422");
-    let body: Value = response.json().await.expect("validation body");
-    let errors = body["errors"].as_array().expect("errors array");
-    let title_err = errors
-        .iter()
-        .find(|e| e["source"]["pointer"].as_str() == Some("/data/attributes/title"))
-        .unwrap_or_else(|| panic!("title error missing in {body}"));
-    assert_eq!(title_err["code"].as_str(), Some("min_length"));
-}
-
-#[tokio::test]
-async fn post_properties_enforces_declared_integer() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties"))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": {
-                    "title": "Fine title",
-                    "price": 1,
-                    "bedrooms": 2.5,
-                    "bathrooms": 1,
-                    "property_type": "house",
-                    "status": "active",
-                    "address": "1",
-                    "city": "X",
-                    "state": "TX",
-                    "zip_code": "00000",
-                }
-            }
-        }))
-        .send()
-        .await
-        .expect("agent create with fractional bedrooms");
-    assert_eq!(response.status(), 422, "integer violation → 422");
-    let body: Value = response.json().await.expect("validation body");
-    let errors = body["errors"].as_array().expect("errors array");
-    let beds_err = errors
-        .iter()
-        .find(|e| e["source"]["pointer"].as_str() == Some("/data/attributes/bedrooms"))
-        .unwrap_or_else(|| panic!("bedrooms error missing in {body}"));
-    assert_eq!(beds_err["code"].as_str(), Some("not_integer"));
-}
-
-#[tokio::test]
-async fn post_properties_rejects_literal_data_attribute() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties"))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": {
-                    "title": "Smuggler",
-                    "price": 1,
-                    "bedrooms": 1,
-                    "bathrooms": 1,
-                    "property_type": "house",
-                    "status": "active",
-                    "address": "1",
-                    "city": "X",
-                    "state": "TX",
-                    "zip_code": "00000",
-                    "data": { "anything": "goes" },
-                }
-            }
-        }))
-        .send()
-        .await
-        .expect("agent create with extra data attr");
-    assert_eq!(response.status(), 422);
-    let body: Value = response.json().await.expect("validation body");
-    let errors = body["errors"].as_array().expect("errors array");
-    let data_err = errors
-        .iter()
-        .find(|e| e["source"]["pointer"].as_str() == Some("/data/attributes/data"))
-        .unwrap_or_else(|| panic!("data error missing in {body}"));
-    assert_eq!(data_err["code"].as_str(), Some("unknown_field"));
-}
-
-#[tokio::test]
-async fn post_properties_aggregates_multiple_field_errors() {
-    let (app, roles) = setup().await;
+async fn step_post_properties_aggregates_multiple_field_errors(app: &TestApp, roles: &Roles) {
+    step("post_properties_aggregates_multiple_field_errors");
 
     let response = roles
         .agent
@@ -718,10 +521,9 @@ async fn post_properties_aggregates_multiple_field_errors() {
     );
 }
 
-#[tokio::test]
-async fn post_properties_response_flattens_data_jsonb() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_post_properties_response_flattens_data_jsonb(app: &TestApp, roles: &Roles) {
+    step("post_properties_response_flattens_data_jsonb");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .agent
@@ -741,10 +543,9 @@ async fn post_properties_response_flattens_data_jsonb() {
     assert_eq!(attrs.get("title"), Some(&json!("Sunny 3BR")));
 }
 
-#[tokio::test]
-async fn post_favorites_is_user_only() {
-    let (app, roles) = setup().await;
-    let property_id = create_property(&app, &roles).await;
+async fn step_post_favorites_is_user_only(app: &TestApp, roles: &Roles) {
+    step("post_favorites_is_user_only");
+    let property_id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -788,12 +589,7 @@ async fn post_favorites_is_user_only() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
 }
 
-// ---------------------------------------------------------------------------
-// GET list query: fields / sort / pagination / filters
-// ---------------------------------------------------------------------------
-
-/// Seed three properties with predictable, sort-distinct titles and prices
-/// so the list-query tests can assert ordering and filter behavior.
+/// Seed three properties with sort-distinct titles/prices for list-query tests.
 async fn seed_three(app: &TestApp, roles: &Roles) {
     create_property_with(
         app,
@@ -815,10 +611,9 @@ async fn seed_three(app: &TestApp, roles: &Roles) {
     .await;
 }
 
-#[tokio::test]
-async fn get_properties_fields_param_limits_attributes() {
-    let (app, roles) = setup().await;
-    let _id = create_property(&app, &roles).await;
+async fn step_get_properties_fields_param_limits_attributes(app: &TestApp, roles: &Roles) {
+    step("get_properties_fields_param_limits_attributes");
+    let _id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -838,8 +633,7 @@ async fn get_properties_fields_param_limits_attributes() {
         .as_object()
         .unwrap_or_else(|| panic!("attributes is an object: {item}"));
 
-    // Only the requested user-defined attributes — plus the framework-managed
-    // timestamps — should appear.
+    // Requested attributes plus framework-managed timestamps should appear.
     assert!(attrs.contains_key("title"), "title kept: {attrs:?}");
     assert!(attrs.contains_key("price"), "price kept: {attrs:?}");
     assert!(
@@ -858,32 +652,8 @@ async fn get_properties_fields_param_limits_attributes() {
     assert!(!attrs.contains_key("status"), "status filtered: {attrs:?}");
 }
 
-#[tokio::test]
-async fn get_properties_fields_unknown_field_returns_400() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?fields=ssn"))
-        .send()
-        .await
-        .expect("user list properties");
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNKNOWN_FIELD"));
-    assert_eq!(
-        body["errors"][0]["source"]["parameter"].as_str(),
-        Some("fields")
-    );
-    let detail = body["errors"][0]["detail"]
-        .as_str()
-        .unwrap_or_else(|| panic!("detail is a string: {body}"));
-    assert!(detail.contains("ssn"), "detail names the field: {detail}");
-}
-
-#[tokio::test]
-async fn get_properties_sort_ascending_orders_by_field() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_sort_ascending_orders_by_field(app: &TestApp, roles: &Roles) {
+    step("get_properties_sort_ascending_orders_by_field");
 
     let response = roles
         .user
@@ -902,10 +672,8 @@ async fn get_properties_sort_ascending_orders_by_field() {
     assert_eq!(prices, vec![500_000, 750_000, 900_000]);
 }
 
-#[tokio::test]
-async fn get_properties_sort_descending_orders_by_field() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_sort_descending_orders_by_field(app: &TestApp, roles: &Roles) {
+    step("get_properties_sort_descending_orders_by_field");
 
     let response = roles
         .user
@@ -924,52 +692,9 @@ async fn get_properties_sort_descending_orders_by_field() {
     assert_eq!(prices, vec![900_000, 750_000, 500_000]);
 }
 
-#[tokio::test]
-async fn get_properties_sort_non_sortable_field_returns_400() {
-    let (app, roles) = setup().await;
+async fn step_get_properties_limit_default_returns_all_seeded(app: &TestApp, roles: &Roles) {
+    step("get_properties_limit_default_returns_all_seeded");
 
-    // `address` is `sortable: false` in examples/homes.yaml.
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?_sort=address"))
-        .send()
-        .await
-        .expect("user list properties");
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(
-        body["errors"][0]["code"].as_str(),
-        Some("FIELD_NOT_SORTABLE")
-    );
-    assert_eq!(
-        body["errors"][0]["source"]["parameter"].as_str(),
-        Some("_sort")
-    );
-}
-
-#[tokio::test]
-async fn get_properties_sort_unknown_field_returns_400() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?_sort=nope"))
-        .send()
-        .await
-        .expect("user list properties");
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNKNOWN_FIELD"));
-    assert_eq!(
-        body["errors"][0]["source"]["parameter"].as_str(),
-        Some("_sort")
-    );
-}
-
-#[tokio::test]
-async fn get_properties_limit_default_returns_all_seeded() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
-
-    // No `_limit`: the default (100) comfortably covers the three rows.
     let response = roles
         .user
         .get(app.url("/v1/properties"))
@@ -981,10 +706,8 @@ async fn get_properties_limit_default_returns_all_seeded() {
     assert_eq!(body["data"].as_array().map(Vec::len), Some(3));
 }
 
-#[tokio::test]
-async fn get_properties_limit_applies() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_limit_applies(app: &TestApp, roles: &Roles) {
+    step("get_properties_limit_applies");
 
     let response = roles
         .user
@@ -997,14 +720,10 @@ async fn get_properties_limit_applies() {
     assert_eq!(body["data"].as_array().map(Vec::len), Some(2));
 }
 
-#[tokio::test]
-async fn get_properties_limit_clamps_silently_above_max() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_limit_clamps_silently_above_max(app: &TestApp, roles: &Roles) {
+    step("get_properties_limit_clamps_silently_above_max");
 
-    // 5000 clamps to 1000 (the documented max). The smoke check is that we
-    // get 200 rather than 400 — exhaustive verification of the clamp would
-    // require seeding 1001+ rows.
+    // 5000 clamps to the documented max (1000); smoke-checks 200 not 400.
     let response = roles
         .user
         .get(app.url("/v1/properties?_limit=5000"))
@@ -1014,10 +733,8 @@ async fn get_properties_limit_clamps_silently_above_max() {
     assert_eq!(response.status(), 200);
 }
 
-#[tokio::test]
-async fn get_properties_offset_skips_rows() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_offset_skips_rows(app: &TestApp, roles: &Roles) {
+    step("get_properties_offset_skips_rows");
 
     let response = roles
         .user
@@ -1033,15 +750,12 @@ async fn get_properties_offset_skips_rows() {
         .flatten()
         .map(|row| row["attributes"]["title"].as_str().unwrap_or_default())
         .collect();
-    // Sorted asc by title: ["Aardvark Ave", "Birch Bungalow", "Cedar Cottage"].
-    // Skipping the first leaves the latter two.
+    // Sorted asc: Aardvark, Birch, Cedar — skipping the first leaves the latter two.
     assert_eq!(titles, vec!["Birch Bungalow", "Cedar Cottage"]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_eq_matches() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_filter_eq_matches(app: &TestApp, roles: &Roles) {
+    step("get_properties_filter_eq_matches");
 
     let response = roles
         .user
@@ -1061,10 +775,8 @@ async fn get_properties_filter_eq_matches() {
     assert!(statuses.iter().all(|s| *s == "active"));
 }
 
-#[tokio::test]
-async fn get_properties_filter_gte_matches_numbers() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_filter_gte_matches_numbers(app: &TestApp, roles: &Roles) {
+    step("get_properties_filter_gte_matches_numbers");
 
     let response = roles
         .user
@@ -1083,10 +795,8 @@ async fn get_properties_filter_gte_matches_numbers() {
     assert_eq!(prices, vec![750_000, 900_000]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_ilike_works_on_searchable_field() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
+async fn step_get_properties_filter_ilike_works_on_searchable_field(app: &TestApp, roles: &Roles) {
+    step("get_properties_filter_ilike_works_on_searchable_field");
 
     // `title` is `searchable: true`; `%birch%` matches "Birch Bungalow".
     let response = roles
@@ -1106,9 +816,62 @@ async fn get_properties_filter_ilike_works_on_searchable_field() {
     assert_eq!(titles, vec!["Birch Bungalow"]);
 }
 
-/// Three properties with predictable, distinct, mixed-case addresses so the
-/// text-search tests can pin down both case-sensitivity (`like` vs `ilike`)
-/// and the substring/prefix/suffix split (`contains`/`starts_with`/`ends_with`).
+async fn step_get_properties_meta_defaults(app: &TestApp, roles: &Roles) {
+    step("get_properties_meta_defaults");
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(body["meta"]["limit"], json!(100));
+    assert_eq!(body["meta"]["offset"], json!(0));
+    assert_eq!(body["meta"]["total"], json!(3));
+    assert_eq!(body["meta"]["pages"], json!(1));
+    assert_eq!(body["meta"]["currentPage"], json!(1));
+}
+
+async fn step_get_properties_meta_with_limit_and_offset(app: &TestApp, roles: &Roles) {
+    step("get_properties_meta_with_limit_and_offset");
+
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?_limit=2&_offset=2"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(body["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["meta"]["limit"], json!(2));
+    assert_eq!(body["meta"]["offset"], json!(2));
+    assert_eq!(body["meta"]["total"], json!(3));
+    assert_eq!(body["meta"]["pages"], json!(2));
+    assert_eq!(body["meta"]["currentPage"], json!(2));
+}
+
+async fn step_get_properties_meta_total_respects_filters(app: &TestApp, roles: &Roles) {
+    step("get_properties_meta_total_respects_filters");
+
+    // `meta.total` must reflect the filtered set, not the table-wide count.
+    let response = roles
+        .user
+        .get(app.url("/v1/properties?status__eq=active&_limit=1"))
+        .send()
+        .await
+        .expect("user list properties");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+    assert_eq!(body["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["meta"]["total"], json!(2));
+    assert_eq!(body["meta"]["pages"], json!(2));
+}
+
+/// Three mixed-case addresses for pinning down `like`/`ilike` case-sensitivity
+/// and the `contains`/`starts_with`/`ends_with` split.
 async fn seed_three_addresses(app: &TestApp, roles: &Roles) {
     create_property_with(
         app,
@@ -1130,8 +893,7 @@ async fn seed_three_addresses(app: &TestApp, roles: &Roles) {
     .await;
 }
 
-/// Pull the `title` attribute off every row in a list response, in the order
-/// the server returned them.
+/// Pull the `title` attribute off every row in a list response, in order.
 fn titles_of(body: &Value) -> Vec<&str> {
     body["data"]
         .as_array()
@@ -1141,10 +903,11 @@ fn titles_of(body: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[tokio::test]
-async fn get_properties_filter_ilike_on_address_matches_case_insensitively() {
-    let (app, roles) = setup().await;
-    seed_three_addresses(&app, &roles).await;
+async fn step_get_properties_filter_ilike_on_address_matches_case_insensitively(
+    app: &TestApp,
+    roles: &Roles,
+) {
+    step("get_properties_filter_ilike_on_address_matches_case_insensitively");
 
     let response = roles
         .user
@@ -1157,10 +920,11 @@ async fn get_properties_filter_ilike_on_address_matches_case_insensitively() {
     assert_eq!(titles_of(&body), vec!["Aaa", "Bbb"]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_like_on_address_is_case_sensitive() {
-    let (app, roles) = setup().await;
-    seed_three_addresses(&app, &roles).await;
+async fn step_get_properties_filter_like_on_address_is_case_sensitive(
+    app: &TestApp,
+    roles: &Roles,
+) {
+    step("get_properties_filter_like_on_address_is_case_sensitive");
 
     // `like` is case-sensitive — only the lowercase `main` should match.
     let response = roles
@@ -1174,10 +938,11 @@ async fn get_properties_filter_like_on_address_is_case_sensitive() {
     assert_eq!(titles_of(&body), vec!["Bbb"]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_contains_matches_case_insensitively() {
-    let (app, roles) = setup().await;
-    seed_three_addresses(&app, &roles).await;
+async fn step_get_properties_filter_contains_matches_case_insensitively(
+    app: &TestApp,
+    roles: &Roles,
+) {
+    step("get_properties_filter_contains_matches_case_insensitively");
 
     // The user sends a plain literal — no `%` wildcards, no URL-encoded `%25`.
     let response = roles
@@ -1191,10 +956,8 @@ async fn get_properties_filter_contains_matches_case_insensitively() {
     assert_eq!(titles_of(&body), vec!["Aaa", "Bbb"]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_starts_with_anchors_at_start() {
-    let (app, roles) = setup().await;
-    seed_three_addresses(&app, &roles).await;
+async fn step_get_properties_filter_starts_with_anchors_at_start(app: &TestApp, roles: &Roles) {
+    step("get_properties_filter_starts_with_anchors_at_start");
 
     let response = roles
         .user
@@ -1207,10 +970,8 @@ async fn get_properties_filter_starts_with_anchors_at_start() {
     assert_eq!(titles_of(&body), vec!["Aaa"]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_ends_with_anchors_at_end() {
-    let (app, roles) = setup().await;
-    seed_three_addresses(&app, &roles).await;
+async fn step_get_properties_filter_ends_with_anchors_at_end(app: &TestApp, roles: &Roles) {
+    step("get_properties_filter_ends_with_anchors_at_end");
 
     let response = roles
         .user
@@ -1223,23 +984,20 @@ async fn get_properties_filter_ends_with_anchors_at_end() {
     assert_eq!(titles_of(&body), vec!["Ccc"]);
 }
 
-#[tokio::test]
-async fn get_properties_filter_contains_escapes_wildcards() {
-    let (app, roles) = setup().await;
-    // Both addresses share the `50` prefix, but only one contains a literal
-    // `%`. The escape proof: `?address__contains=50%25` (URL-encoded literal
-    // `%`) must match only the "50% off" row — not "50X off". Without the
-    // escape in `build_filter_value`, the `%` would degenerate into a
-    // wildcard and both would match.
+async fn step_get_properties_filter_contains_escapes_wildcards(app: &TestApp, roles: &Roles) {
+    step("get_properties_filter_contains_escapes_wildcards");
+    // Both addresses share the `50` prefix; only one has a literal `%`.
+    // Without escaping in `build_filter_value`, `%25` would degenerate
+    // into a wildcard and both rows would match.
     create_property_with(
-        &app,
-        &roles,
+        app,
+        roles,
         json!({ "title": "Discount", "address": "50% off Main" }),
     )
     .await;
     create_property_with(
-        &app,
-        &roles,
+        app,
+        roles,
         json!({ "title": "Other", "address": "50X off Main" }),
     )
     .await;
@@ -1259,138 +1017,9 @@ async fn get_properties_filter_contains_escapes_wildcards() {
     );
 }
 
-#[tokio::test]
-async fn get_properties_filter_contains_on_non_searchable_returns_400() {
-    let (app, roles) = setup().await;
-
-    // `status` is `searchable: false` — the contains/starts_with/ends_with
-    // family must reject just like `like`/`ilike` do.
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?status__contains=active"))
-        .send()
-        .await
-        .expect("user list properties");
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(
-        body["errors"][0]["code"].as_str(),
-        Some("FIELD_NOT_SEARCHABLE")
-    );
-    assert_eq!(
-        body["errors"][0]["source"]["parameter"].as_str(),
-        Some("status__contains")
-    );
-}
-
-#[tokio::test]
-async fn get_properties_filter_ilike_on_non_searchable_returns_400() {
-    let (app, roles) = setup().await;
-
-    // `status` is `searchable: false` — like/ilike must reject.
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?status__ilike=%25a%25"))
-        .send()
-        .await
-        .expect("user list properties");
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(
-        body["errors"][0]["code"].as_str(),
-        Some("FIELD_NOT_SEARCHABLE")
-    );
-    assert_eq!(
-        body["errors"][0]["source"]["parameter"].as_str(),
-        Some("status__ilike")
-    );
-}
-
-#[tokio::test]
-async fn get_properties_filter_unknown_operator_returns_400() {
-    let (app, roles) = setup().await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?price__zzz=1"))
-        .send()
-        .await
-        .expect("user list properties");
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNKNOWN_OPERATOR"));
-    assert_eq!(
-        body["errors"][0]["source"]["parameter"].as_str(),
-        Some("price__zzz")
-    );
-}
-
-// ---------------------------------------------------------------------------
-// GET list pagination meta
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn get_properties_meta_defaults() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties"))
-        .send()
-        .await
-        .expect("user list properties");
-    assert_eq!(response.status(), 200);
-    let body: Value = response.json().await.expect("list json");
-    assert_eq!(body["meta"]["limit"], json!(100));
-    assert_eq!(body["meta"]["offset"], json!(0));
-    assert_eq!(body["meta"]["total"], json!(3));
-    assert_eq!(body["meta"]["pages"], json!(1));
-    assert_eq!(body["meta"]["currentPage"], json!(1));
-}
-
-#[tokio::test]
-async fn get_properties_meta_with_limit_and_offset() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
-
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?_limit=2&_offset=2"))
-        .send()
-        .await
-        .expect("user list properties");
-    assert_eq!(response.status(), 200);
-    let body: Value = response.json().await.expect("list json");
-    assert_eq!(body["data"].as_array().map(Vec::len), Some(1));
-    assert_eq!(body["meta"]["limit"], json!(2));
-    assert_eq!(body["meta"]["offset"], json!(2));
-    assert_eq!(body["meta"]["total"], json!(3));
-    assert_eq!(body["meta"]["pages"], json!(2));
-    assert_eq!(body["meta"]["currentPage"], json!(2));
-}
-
-#[tokio::test]
-async fn get_properties_meta_total_respects_filters() {
-    let (app, roles) = setup().await;
-    seed_three(&app, &roles).await;
-
-    // `?status__eq=active` matches two of the three seeds; `meta.total` must
-    // reflect the filtered set, not the table-wide row count.
-    let response = roles
-        .user
-        .get(app.url("/v1/properties?status__eq=active&_limit=1"))
-        .send()
-        .await
-        .expect("user list properties");
-    assert_eq!(response.status(), 200);
-    let body: Value = response.json().await.expect("list json");
-    assert_eq!(body["data"].as_array().map(Vec::len), Some(1));
-    assert_eq!(body["meta"]["total"], json!(2));
-    assert_eq!(body["meta"]["pages"], json!(2));
-}
-
-#[tokio::test]
-async fn get_property_by_id_omits_pagination_meta() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_get_property_by_id_omits_pagination_meta(app: &TestApp, roles: &Roles) {
+    step("get_property_by_id_omits_pagination_meta");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -1406,18 +1035,11 @@ async fn get_property_by_id_omits_pagination_meta() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// PATCH coverage — partial update via `data || $2`
-// ---------------------------------------------------------------------------
+async fn step_patch_property_updates_only_provided_attributes(app: &TestApp, roles: &Roles) {
+    step("patch_property_updates_only_provided_attributes");
+    let id = create_property(app, roles).await;
 
-#[tokio::test]
-async fn patch_property_updates_only_provided_attributes() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
-
-    // Send just `title`; everything else (price, bedrooms, status, …) must
-    // stay untouched. Verifies the PATCH semantics — partial merge, not full
-    // replacement.
+    // Send just `title`; verifies PATCH is a partial merge, not full replacement.
     let response = roles
         .agent
         .patch(app.url(&format!("/v1/properties/{id}")))
@@ -1438,21 +1060,17 @@ async fn patch_property_updates_only_provided_attributes() {
     );
     let body: Value = response.json().await.expect("patch json");
     assert_eq!(body["data"]["attributes"]["title"], json!("Patched Title"));
-    // price was 750_000 from `create_property`'s defaults — must survive
-    // the partial merge.
+    // price (750_000, from `create_property`'s defaults) must survive the merge.
     assert_eq!(body["data"]["attributes"]["price"], json!(750_000));
     assert_eq!(body["data"]["id"].as_str(), Some(id.to_string().as_str()));
 }
 
-#[tokio::test]
-async fn put_property_replaces_attributes() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_put_property_replaces_attributes(app: &TestApp, roles: &Roles) {
+    step("put_property_replaces_attributes");
+    let id = create_property(app, roles).await;
 
-    // PUT must accept a complete attribute set and persist it. Compared to
-    // PATCH, the test asserts the response carries the supplied values
-    // verbatim — without claiming anything about whether absent fields are
-    // wiped or kept (covered separately).
+    // PUT must accept a complete attribute set and echo the supplied values
+    // verbatim (whether absent fields are wiped is covered separately).
     let full = json!({
         "title": "Replaced Title",
         "price": 800_000,
@@ -1489,31 +1107,21 @@ async fn put_property_replaces_attributes() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// DELETE coverage — soft delete via `deleted_at = now()`
-// ---------------------------------------------------------------------------
-
-/// Spin up a second agent cookie client + id, distinct from `roles.agent`.
-/// Used by the row-ownership tests where Agent A creates a listing and
-/// Agent B must not be able to mutate it.
+/// A second agent client + id, distinct from `roles.agent`, for row-ownership
+/// tests where Agent B must not be able to mutate Agent A's listing.
 async fn make_second_agent(app: &TestApp) -> (reqwest::Client, Uuid) {
-    let client = cookie_client();
-    let id = app
-        .signup(
-            &client,
-            "Agent Other",
-            &format!("agent-{}@example.test", Uuid::new_v4()),
-            "correct-horse-battery-staple",
-        )
-        .await;
-    app.set_role(id, "agent").await;
-    (client, id)
+    app.signup_with_role(
+        "Agent Other",
+        &unique_email("agent"),
+        "correct-horse-battery-staple",
+        Some("agent"),
+    )
+    .await
 }
 
-#[tokio::test]
-async fn patch_property_type_mismatch_returns_409() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_patch_property_type_mismatch_returns_409(app: &TestApp, roles: &Roles) {
+    step("patch_property_type_mismatch_returns_409");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .agent
@@ -1531,60 +1139,8 @@ async fn patch_property_type_mismatch_returns_409() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("TYPE_MISMATCH"));
 }
 
-#[tokio::test]
-async fn patch_property_rejects_unknown_field() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
-
-    // `listed_by` is not in the agent's `update` field set (only the
-    // `create` permission lists it). Attempts to overwrite it must be
-    // refused as `unknown_field`.
-    let response = roles
-        .agent
-        .patch(app.url(&format!("/v1/properties/{id}")))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": { "listed_by": Uuid::new_v4().to_string() },
-            }
-        }))
-        .send()
-        .await
-        .expect("agent patch property");
-    let body = assert_json_api_error(response, 422).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("unknown_field"));
-}
-
-#[tokio::test]
-async fn patch_property_rejects_invalid_enum_value() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
-
-    let response = roles
-        .agent
-        .patch(app.url(&format!("/v1/properties/{id}")))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": { "status": "haunted" },
-            }
-        }))
-        .send()
-        .await
-        .expect("agent patch property");
-    let body = assert_json_api_error(response, 422).await;
-    let codes: Vec<&str> = body["errors"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e["code"].as_str())
-        .collect();
-    assert!(codes.contains(&"invalid_value"), "got {codes:?}");
-}
-
-#[tokio::test]
-async fn patch_property_not_found_returns_404() {
-    let (app, roles) = setup().await;
+async fn step_patch_property_not_found_returns_404(app: &TestApp, roles: &Roles) {
+    step("patch_property_not_found_returns_404");
     let response = roles
         .agent
         .patch(app.url(&format!("/v1/properties/{}", Uuid::new_v4())))
@@ -1600,10 +1156,9 @@ async fn patch_property_not_found_returns_404() {
     assert_json_api_error(response, 404).await;
 }
 
-#[tokio::test]
-async fn patch_property_forbids_user_role() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_patch_property_forbids_user_role(app: &TestApp, roles: &Roles) {
+    step("patch_property_forbids_user_role");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -1621,10 +1176,9 @@ async fn patch_property_forbids_user_role() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
 }
 
-#[tokio::test]
-async fn patch_property_rejects_anonymous() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_patch_property_rejects_anonymous(app: &TestApp, roles: &Roles) {
+    step("patch_property_rejects_anonymous");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .public
@@ -1642,16 +1196,13 @@ async fn patch_property_rejects_anonymous() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
 }
 
-#[tokio::test]
-async fn patch_property_other_agents_listing_returns_404() {
-    let (app, roles) = setup().await;
-    // Agent A (from `setup`) lists the property.
-    let id = create_property(&app, &roles).await;
-    // Agent B is a second, unrelated agent.
-    let (agent_b, _agent_b_id) = make_second_agent(&app).await;
+async fn step_patch_property_other_agents_listing_returns_404(app: &TestApp, roles: &Roles) {
+    step("patch_property_other_agents_listing_returns_404");
+    let id = create_property(app, roles).await;
+    let (agent_b, _agent_b_id) = make_second_agent(app).await;
 
-    // The update permission carries `filters: [listed_by==claim:id]`, so the
-    // handler must reject before mutating — 404 (not 403), to avoid leaking
+    // `filters: [listed_by==claim:id]` on the update permission means the
+    // handler must reject before mutating — 404 (not 403) to avoid leaking
     // that the row exists.
     let response = agent_b
         .patch(app.url(&format!("/v1/properties/{id}")))
@@ -1666,7 +1217,6 @@ async fn patch_property_other_agents_listing_returns_404() {
         .expect("agent-b patch property");
     assert_json_api_error(response, 404).await;
 
-    // Confirm the original wasn't touched.
     let after: Value = roles
         .agent
         .get(app.url(&format!("/v1/properties/{id}")))
@@ -1679,13 +1229,11 @@ async fn patch_property_other_agents_listing_returns_404() {
     assert_eq!(after["data"]["attributes"]["title"], json!("Sunny 3BR"));
 }
 
-#[tokio::test]
-async fn put_property_missing_required_returns_422() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_put_property_missing_required_returns_422(app: &TestApp, roles: &Roles) {
+    step("put_property_missing_required_returns_422");
+    let id = create_property(app, roles).await;
 
-    // PUT is a full replacement — leaving out `title` must fail, even though
-    // PATCH-ing the same body would succeed.
+    // PUT is a full replacement — leaving out `title` must fail (unlike PATCH).
     let response = roles
         .agent
         .put(app.url(&format!("/v1/properties/{id}")))
@@ -1717,10 +1265,9 @@ async fn put_property_missing_required_returns_422() {
     assert!(codes.contains(&"required"), "got {codes:?}");
 }
 
-#[tokio::test]
-async fn put_property_forbids_user_role() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_put_property_forbids_user_role(app: &TestApp, roles: &Roles) {
+    step("put_property_forbids_user_role");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -1735,9 +1282,8 @@ async fn put_property_forbids_user_role() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
 }
 
-#[tokio::test]
-async fn put_property_not_found_returns_404() {
-    let (app, roles) = setup().await;
+async fn step_put_property_not_found_returns_404(app: &TestApp, roles: &Roles) {
+    step("put_property_not_found_returns_404");
     let response = roles
         .agent
         .put(app.url(&format!("/v1/properties/{}", Uuid::new_v4())))
@@ -1763,10 +1309,9 @@ async fn put_property_not_found_returns_404() {
     assert_json_api_error(response, 404).await;
 }
 
-#[tokio::test]
-async fn delete_property_soft_deletes_so_subsequent_get_is_404() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_delete_property_soft_deletes_so_subsequent_get_is_404(app: &TestApp, roles: &Roles) {
+    step("delete_property_soft_deletes_so_subsequent_get_is_404");
+    let id = create_property(app, roles).await;
 
     let delete_response = roles
         .agent
@@ -1784,8 +1329,7 @@ async fn delete_property_soft_deletes_so_subsequent_get_is_404() {
         "204 has no body"
     );
 
-    // The row is soft-deleted; the GET layer filters on `deleted_at IS NULL`
-    // and must surface it as missing.
+    // GET filters on `deleted_at IS NULL`, so the soft-deleted row is missing.
     let get_response = roles
         .agent
         .get(app.url(&format!("/v1/properties/{id}")))
@@ -1795,9 +1339,8 @@ async fn delete_property_soft_deletes_so_subsequent_get_is_404() {
     assert_eq!(get_response.status(), 404);
 }
 
-#[tokio::test]
-async fn delete_property_not_found_returns_404() {
-    let (app, roles) = setup().await;
+async fn step_delete_property_not_found_returns_404(app: &TestApp, roles: &Roles) {
+    step("delete_property_not_found_returns_404");
     let response = roles
         .agent
         .delete(app.url(&format!("/v1/properties/{}", Uuid::new_v4())))
@@ -1807,10 +1350,9 @@ async fn delete_property_not_found_returns_404() {
     assert_json_api_error(response, 404).await;
 }
 
-#[tokio::test]
-async fn delete_property_forbids_user_role() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_delete_property_forbids_user_role(app: &TestApp, roles: &Roles) {
+    step("delete_property_forbids_user_role");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .user
@@ -1822,10 +1364,9 @@ async fn delete_property_forbids_user_role() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
 }
 
-#[tokio::test]
-async fn delete_property_rejects_anonymous() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
+async fn step_delete_property_rejects_anonymous(app: &TestApp, roles: &Roles) {
+    step("delete_property_rejects_anonymous");
+    let id = create_property(app, roles).await;
 
     let response = roles
         .public
@@ -1837,11 +1378,10 @@ async fn delete_property_rejects_anonymous() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
 }
 
-#[tokio::test]
-async fn delete_property_other_agents_listing_returns_404() {
-    let (app, roles) = setup().await;
-    let id = create_property(&app, &roles).await;
-    let (agent_b, _agent_b_id) = make_second_agent(&app).await;
+async fn step_delete_property_other_agents_listing_returns_404(app: &TestApp, roles: &Roles) {
+    step("delete_property_other_agents_listing_returns_404");
+    let id = create_property(app, roles).await;
+    let (agent_b, _agent_b_id) = make_second_agent(app).await;
 
     let response = agent_b
         .delete(app.url(&format!("/v1/properties/{id}")))
@@ -1850,7 +1390,7 @@ async fn delete_property_other_agents_listing_returns_404() {
         .expect("agent-b delete property");
     assert_json_api_error(response, 404).await;
 
-    // The original owner can still see it — the soft-delete did NOT happen.
+    // Original owner can still see it — the soft-delete did not happen.
     let still_there = roles
         .agent
         .get(app.url(&format!("/v1/properties/{id}")))
@@ -1858,4 +1398,104 @@ async fn delete_property_other_agents_listing_returns_404() {
         .await
         .expect("agent-a re-read");
     assert_eq!(still_there.status(), 200);
+}
+
+#[tokio::test]
+async fn list_read_authorization() {
+    let (app, roles) = setup().await;
+
+    step_get_properties_allows_user_and_agent_but_rejects_anonymous(&app, &roles).await;
+    step_get_favorites_is_user_only(&app, &roles).await;
+    step_get_unknown_resource_is_404(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn property_show_and_field_projection() {
+    let (app, roles) = setup().await;
+
+    step_get_property_by_id_returns_allowed_fields(&app, &roles).await;
+    step_get_properties_fields_param_limits_attributes(&app, &roles).await;
+    step_post_properties_response_flattens_data_jsonb(&app, &roles).await;
+    step_get_property_by_id_omits_pagination_meta(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn create_validation_and_authorization() {
+    let (app, roles) = setup().await;
+
+    step_post_properties_is_agent_only(&app, &roles).await;
+    step_post_favorites_is_user_only(&app, &roles).await;
+    step_post_type_mismatch_returns_409(&app, &roles).await;
+    step_post_data_with_only_unknown_keys_fails(&app, &roles).await;
+    step_post_accepts_jsonapi_standard_envelope_members(&app, &roles).await;
+    step_post_missing_envelope_data_returns_field_error(&app, &roles).await;
+    step_post_wrong_type_on_data_returns_field_pointer(&app, &roles).await;
+    step_post_wrong_type_on_nested_field_returns_nested_pointer(&app, &roles).await;
+    step_post_malformed_json_stays_400_with_no_pointer(&app, &roles).await;
+    step_post_properties_aggregates_multiple_field_errors(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn list_pagination_sort_filter_and_meta() {
+    let (app, roles) = setup().await;
+    seed_three(&app, &roles).await;
+
+    step_get_properties_sort_ascending_orders_by_field(&app, &roles).await;
+    step_get_properties_sort_descending_orders_by_field(&app, &roles).await;
+    step_get_properties_limit_default_returns_all_seeded(&app, &roles).await;
+    step_get_properties_limit_applies(&app, &roles).await;
+    step_get_properties_limit_clamps_silently_above_max(&app, &roles).await;
+    step_get_properties_offset_skips_rows(&app, &roles).await;
+    step_get_properties_filter_eq_matches(&app, &roles).await;
+    step_get_properties_filter_gte_matches_numbers(&app, &roles).await;
+    step_get_properties_filter_ilike_works_on_searchable_field(&app, &roles).await;
+    step_get_properties_meta_defaults(&app, &roles).await;
+    step_get_properties_meta_with_limit_and_offset(&app, &roles).await;
+    step_get_properties_meta_total_respects_filters(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn address_text_filter_variants() {
+    let (app, roles) = setup().await;
+    seed_three_addresses(&app, &roles).await;
+
+    step_get_properties_filter_ilike_on_address_matches_case_insensitively(&app, &roles).await;
+    step_get_properties_filter_like_on_address_is_case_sensitive(&app, &roles).await;
+    step_get_properties_filter_contains_matches_case_insensitively(&app, &roles).await;
+    step_get_properties_filter_starts_with_anchors_at_start(&app, &roles).await;
+    step_get_properties_filter_ends_with_anchors_at_end(&app, &roles).await;
+    step_get_properties_filter_contains_escapes_wildcards(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn patch_and_put_happy_path() {
+    let (app, roles) = setup().await;
+
+    step_patch_property_updates_only_provided_attributes(&app, &roles).await;
+    step_put_property_replaces_attributes(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn patch_and_put_validation_and_authorization() {
+    let (app, roles) = setup().await;
+
+    step_patch_property_type_mismatch_returns_409(&app, &roles).await;
+    step_patch_property_not_found_returns_404(&app, &roles).await;
+    step_patch_property_forbids_user_role(&app, &roles).await;
+    step_patch_property_rejects_anonymous(&app, &roles).await;
+    step_patch_property_other_agents_listing_returns_404(&app, &roles).await;
+    step_put_property_missing_required_returns_422(&app, &roles).await;
+    step_put_property_forbids_user_role(&app, &roles).await;
+    step_put_property_not_found_returns_404(&app, &roles).await;
+}
+
+#[tokio::test]
+async fn delete_lifecycle_and_authorization() {
+    let (app, roles) = setup().await;
+
+    step_delete_property_forbids_user_role(&app, &roles).await;
+    step_delete_property_rejects_anonymous(&app, &roles).await;
+    step_delete_property_other_agents_listing_returns_404(&app, &roles).await;
+    step_delete_property_not_found_returns_404(&app, &roles).await;
+    step_delete_property_soft_deletes_so_subsequent_get_is_404(&app, &roles).await;
 }

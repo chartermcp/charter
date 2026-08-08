@@ -1,9 +1,8 @@
-//! Better-Auth-compatible auth tables, row types, and CRUD clients.
-//!
-//! See [`schema`] for the DDL entry points (`ensure_schema`, `drop_schema`).
-//! Each per-table module exposes a row struct (`*Row`), an insert input
-//! (`Create*`), and a client struct that wraps a `PgPool` (mirroring the
-//! `db::resources` pattern).
+//! Better-Auth-compatible auth tables, row types, and CRUD clients. See
+//! [`schema`] for the DDL entry points. Each per-table module exposes a row
+//! struct (`*Row`), an insert input (`Create*`), and a client struct that
+//! wraps an `Arc<dyn Database>` and issues SQL through the [`crate::Database`]
+//! port, so auth queries pick up the same telemetry as the rest of the port.
 
 mod account;
 mod api_key;

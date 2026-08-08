@@ -15,8 +15,7 @@ use crate::postgres::PostgresQueue;
 use crate::registry::Registry;
 
 /// Hard upper bound on how long a single attempt may take before it becomes
-/// claimable again by another worker. Picked to be longer than any reasonable
-/// job; jobs that genuinely need longer should bump this in a custom builder.
+/// claimable again by another worker.
 const DEFAULT_VISIBILITY_SECS: f64 = 300.0;
 
 const IDLE_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
@@ -79,9 +78,8 @@ impl Worker {
         self
     }
 
-    /// Static-dispatch registration: each call adds the runner for `J` to the
-    /// internal registry. A job type that never gets registered will fail
-    /// fast on claim with [`Error::UnknownJobType`].
+    /// Register `J`'s runner. An unregistered job type fails fast on claim
+    /// with [`Error::UnknownJobType`].
     #[must_use]
     pub fn register<J: Job>(mut self) -> Self {
         self.registry.insert::<J>();
@@ -104,8 +102,7 @@ impl Worker {
         let jobs = Jobs::new(pool.clone());
         let batches = Batches::new(pool.clone());
         let queue_handle = PostgresQueue::new(pool.clone());
-        // Wrap the pool in the `Database` port once; each job context takes a
-        // cheap `Arc` clone. Repositories not yet ported still take `pool`.
+        // Wrapped once; each job context takes a cheap `Arc` clone.
         let db: Arc<dyn Database> = Arc::new(Postgres::new(pool.clone()));
         let semaphore = Arc::new(Semaphore::new(concurrency));
         let mut in_flight: JoinSet<()> = JoinSet::new();
@@ -165,10 +162,9 @@ impl Worker {
 
             idle_backoff = IDLE_INITIAL_BACKOFF;
 
-            // Drop jobs whose batch was cancelled while they were waiting.
-            // `complete` deletes the row without invoking the handler, and
-            // the batch counters are already settled (cancellation freezes
-            // them), so this keeps `queue_jobs` from growing unbounded.
+            // Drop jobs whose batch was cancelled while waiting; `complete`
+            // deletes the row without invoking the handler (counters are
+            // already settled by cancellation).
             if let Some(batch_id) = claimed.batch_id {
                 match batches.is_cancelled(batch_id).await {
                     Ok(true) => {
@@ -195,9 +191,7 @@ impl Worker {
                 let msg = format!("no handler registered for `{}`", claimed.job_type);
                 tracing::error!(job_id = %claimed.id, job_type = %claimed.job_type,
                     "queue.worker: unknown job_type, failing job");
-                // Treat as a non-retryable failure so it lands in
-                // queue_failed_jobs and stops occupying the hot path. The
-                // batch (if any) records this as a terminal failure.
+                // Non-retryable: lands in queue_failed_jobs immediately.
                 let batch_id_for_unknown = claimed.batch_id;
                 let id = claimed.id;
                 if let Err(e) = jobs.fail(id, &msg, None).await {

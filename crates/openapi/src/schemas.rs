@@ -1,8 +1,5 @@
 //! Reusable component schemas referenced from generated path operations.
-//!
-//! Kept out of [`spec`](super::spec) so the per-resource generator stays
-//! readable. Anything that doesn't depend on the imported registry lives
-//! here.
+//! Kept out of [`spec`](super::spec) so the per-resource generator stays readable.
 
 use serde_json::{Value, json};
 
@@ -68,8 +65,7 @@ fn bearer_auth_scheme() -> Value {
 }
 
 /// An error response body: the shared JSON:API `ErrorDocument` with a
-/// per-status description. Used by the resource, registry, and auth path
-/// generators.
+/// per-status description.
 pub(crate) fn error_response(description: &str) -> Value {
     json!({
         "description": description,
@@ -81,6 +77,5 @@ pub(crate) fn error_response(description: &str) -> Value {
     })
 }
 
-/// JSON:API media type used by every resource endpoint. Pulled into a const
-/// so any future change touches one line.
+/// JSON:API media type used by every resource endpoint.
 pub(crate) const JSONAPI_MEDIA_TYPE: &str = "application/vnd.api+json";

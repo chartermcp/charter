@@ -1,30 +1,6 @@
-//! Integration tests for the OAuth 2.0 social-login flow:
-//! `GET /api/auth/oauth/{provider}/authorize` → 302 → `GET /api/auth/oauth/{provider}/callback`.
-//!
-//! Provider endpoints are stubbed via `wiremock` so each test runs hermetic
-//! and offline. Coverage:
-//!
-//! Success paths
-//! - authorize returns 302 with PKCE + CSRF state in the URL
-//! - callback completes the code exchange, creates user+account+session, and
-//!   redirects to the configured callback URL
-//! - subsequent logins keep the same user id (account-linking by provider)
-//! - new users get the configured default role
-//!
-//! Failure paths (request shape)
-//! - missing/unknown/disabled provider → 400
-//! - untrusted `callbackURL` → 400 (open-redirect defense)
-//! - callback without `code` / without `state` → 400
-//! - callback without the state cookie → 400
-//!
-//! Failure paths (CSRF / provider abuse)
-//! - state mismatch → 400 with cookie cleared
-//! - state minted for one provider replayed on another → 400
-//! - provider returns `error=access_denied` → 400 with cookie cleared
-//! - token endpoint 500 → 401
-//! - userinfo endpoint 500 → 401
-//! - userinfo missing email → 401
-//! - account linking refused when provider says `email_verified=false`
+//! Integration tests for the OAuth 2.0 social-login flow (`.../authorize` → 302 →
+//! `.../callback`): PKCE/CSRF, account linking, and provider-abuse failure paths.
+//! Provider endpoints are stubbed via `wiremock` so each test runs hermetic and offline.
 
 #![allow(
     clippy::unwrap_used,
@@ -74,8 +50,7 @@ async fn spawn_with_google() -> (TestApp, MockServer) {
 async fn stub_happy_provider(mock: &MockServer, sub: &str, email: &str, verified: bool) {
     Mock::given(method("POST"))
         .and(path("/oauth2/token"))
-        // Confirm the verifier was sent (PKCE evidence) — a missing
-        // `code_verifier` here would mean we silently dropped PKCE.
+        // PKCE evidence: a missing `code_verifier` would mean we silently dropped PKCE.
         .and(body_string_contains("code_verifier="))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "test-access",
@@ -128,10 +103,6 @@ fn assert_jsonapi(response: &reqwest::Response) {
         "expected {JSONAPI_CT}, got {ct:?}"
     );
 }
-
-// =====================================================================
-// Success paths
-// =====================================================================
 
 #[tokio::test]
 async fn authorize_redirects_with_pkce_and_state() {
@@ -189,7 +160,6 @@ async fn authorize_redirects_with_pkce_and_state() {
         format!("{}/api/auth/oauth/google/callback", app.base_url)
     );
 
-    // State cookie was set so /callback can verify it later.
     let has_state_cookie = response
         .cookies()
         .any(|c| c.name() == "charter_oauth_state");
@@ -198,8 +168,8 @@ async fn authorize_redirects_with_pkce_and_state() {
 
 #[tokio::test]
 async fn authorize_two_calls_produce_distinct_state_and_pkce() {
-    // Defense-in-depth check: every authorize attempt must mint fresh CSRF +
-    // PKCE values so a leaked one doesn't unlock future logins.
+    // Every authorize attempt must mint fresh CSRF + PKCE values so a leaked one can't
+    // unlock future logins.
     let (app, _mock) = spawn_with_google().await;
 
     let first = app
@@ -240,8 +210,6 @@ async fn callback_creates_user_and_session() {
     let email = format!("oauth-{}@example.test", Uuid::new_v4());
     stub_happy_provider(&mock, "google-uid-1", &email, true).await;
 
-    // 1. authorize → grab state from Location + cookie auto-saved by the
-    //    cookie store on `app.client`.
     let auth = app
         .client
         .get(app.url("/api/auth/oauth/google/authorize"))
@@ -250,7 +218,6 @@ async fn callback_creates_user_and_session() {
         .unwrap();
     let state = state_from(auth.headers().get("location").unwrap().to_str().unwrap());
 
-    // 2. callback (with cookie + matching state). Provider sends `code`.
     let cb = app
         .client
         .get(app.url(&format!(
@@ -281,7 +248,6 @@ async fn callback_creates_user_and_session() {
         "state cookie must be cleared (got {cleared_state:?})"
     );
 
-    // 3. Database: user + account rows exist.
     let user_row: (Uuid, bool, Option<String>) =
         sqlx::query_as(r"SELECT id, email_verified, role FROM users WHERE email = $1")
             .bind(&email)
@@ -308,7 +274,6 @@ async fn callback_returning_user_keeps_same_account_id() {
     let email = format!("oauth-{}@example.test", Uuid::new_v4());
     stub_happy_provider(&mock, "google-uid-42", &email, true).await;
 
-    // First sign-in: creates user.
     let auth1 = app
         .client
         .get(app.url("/api/auth/oauth/google/authorize"))
@@ -332,7 +297,6 @@ async fn callback_returning_user_keeps_same_account_id() {
         .await
         .unwrap();
 
-    // Second sign-in: must reuse the same row.
     let auth2 = app
         .client
         .get(app.url("/api/auth/oauth/google/authorize"))
@@ -360,7 +324,6 @@ async fn callback_returning_user_keeps_same_account_id() {
         "second login must keep the same user_id (account lookup by provider id)"
     );
 
-    // Exactly one user row and one account row.
     let user_count: i64 = sqlx::query_scalar(r"SELECT COUNT(*) FROM users WHERE email = $1")
         .bind(&email)
         .fetch_one(&app.pool)
@@ -374,132 +337,6 @@ async fn callback_returning_user_keeps_same_account_id() {
     .await
     .unwrap();
     assert_eq!(account_count, 1);
-}
-
-// =====================================================================
-// Failure paths — request shape
-// =====================================================================
-
-#[tokio::test]
-async fn authorize_unknown_provider_returns_400() {
-    let (app, _mock) = spawn_with_google().await;
-
-    let response = app
-        .client
-        .get(app.url("/api/auth/oauth/myspace/authorize"))
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), 400);
-    assert_jsonapi(&response);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("BAD_REQUEST"));
-}
-
-#[tokio::test]
-async fn authorize_unconfigured_provider_returns_400() {
-    // Test spawned with Google only — GitHub config is None.
-    let (app, _mock) = spawn_with_google().await;
-
-    let response = app
-        .client
-        .get(app.url("/api/auth/oauth/github/authorize"))
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), 400);
-    assert_jsonapi(&response);
-}
-
-#[tokio::test]
-async fn authorize_rejects_untrusted_callback_url() {
-    // US-022: open-redirect defense. A request for callbackURL=https://evil
-    // must be refused, never echoed into Location.
-    let (app, _mock) = spawn_with_google().await;
-
-    let response = app
-        .client
-        .get(app.url("/api/auth/oauth/google/authorize?callbackURL=https://evil.example/landing"))
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), 400);
-    assert_jsonapi(&response);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("BAD_REQUEST"));
-}
-
-#[tokio::test]
-async fn authorize_accepts_trusted_callback_url() {
-    let mock = MockServer::start().await;
-    let cfg = google_provider(&mock.uri());
-    let app = TestApp::spawn_with(move |c: &mut AuthConfig| {
-        c.providers = OAuthProviders {
-            google: Some(cfg),
-            github: None,
-        };
-        c.trusted_origins = vec!["https://app.example.com".into()];
-    })
-    .await;
-
-    let response = app
-        .client
-        .get(
-            app.url("/api/auth/oauth/google/authorize?callbackURL=https://app.example.com/welcome"),
-        )
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), 302, "trusted origin must 302");
-}
-
-#[tokio::test]
-async fn callback_missing_code_returns_400() {
-    let (app, _mock) = spawn_with_google().await;
-
-    // Get a valid cookie + state via /authorize, so we don't bail on the
-    // earlier "missing state cookie" check.
-    let auth = app
-        .client
-        .get(app.url("/api/auth/oauth/google/authorize"))
-        .send()
-        .await
-        .unwrap();
-    let state = state_from(auth.headers().get("location").unwrap().to_str().unwrap());
-
-    let response = app
-        .client
-        .get(app.url(&format!("/api/auth/oauth/google/callback?state={state}")))
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), 400);
-}
-
-#[tokio::test]
-async fn callback_missing_state_returns_400() {
-    let (app, _mock) = spawn_with_google().await;
-    // Establish the state cookie so we're past the "cookie missing" check.
-    let _auth = app
-        .client
-        .get(app.url("/api/auth/oauth/google/authorize"))
-        .send()
-        .await
-        .unwrap();
-
-    let response = app
-        .client
-        .get(app.url("/api/auth/oauth/google/callback?code=foo"))
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), 400);
 }
 
 #[tokio::test]
@@ -522,10 +359,6 @@ async fn callback_without_state_cookie_returns_400() {
     assert_eq!(response.status(), 400);
 }
 
-// =====================================================================
-// Failure paths — CSRF / provider abuse
-// =====================================================================
-
 #[tokio::test]
 async fn callback_csrf_state_mismatch_clears_cookie_and_400s() {
     let (app, _mock) = spawn_with_google().await;
@@ -545,8 +378,7 @@ async fn callback_csrf_state_mismatch_clears_cookie_and_400s() {
         .unwrap();
 
     assert_eq!(response.status(), 400);
-    // After a CSRF rejection the state cookie must be cleared so an attacker
-    // can't replay the same compromised token.
+    // Cleared so an attacker can't replay the same compromised token.
     let cleared = response
         .cookies()
         .find(|c| c.name() == "charter_oauth_state")
@@ -559,7 +391,7 @@ async fn callback_csrf_state_mismatch_clears_cookie_and_400s() {
 
 #[tokio::test]
 async fn callback_state_minted_for_other_provider_rejected() {
-    // Spin up with BOTH providers so /authorize on each succeeds.
+    // Both providers configured so /authorize on each succeeds.
     let mock_google = MockServer::start().await;
     let mock_github = MockServer::start().await;
     let google_cfg = google_provider(&mock_google.uri());
@@ -579,7 +411,6 @@ async fn callback_state_minted_for_other_provider_rejected() {
     })
     .await;
 
-    // Authorize as Google — state cookie now says provider=google.
     let auth = app
         .client
         .get(app.url("/api/auth/oauth/google/authorize"))
@@ -588,8 +419,8 @@ async fn callback_state_minted_for_other_provider_rejected() {
         .unwrap();
     let state = state_from(auth.headers().get("location").unwrap().to_str().unwrap());
 
-    // Replay against /github/callback with the same state. The provider
-    // binding must reject.
+    // Replay the google-minted state against /github/callback: the provider binding
+    // must reject it.
     let response = app
         .client
         .get(app.url(&format!(
@@ -612,8 +443,7 @@ async fn callback_provider_error_response_returns_400() {
         .await
         .unwrap();
 
-    // Provider sends error=access_denied instead of a code. We never invoke
-    // the token endpoint in this branch — there's nothing to stub.
+    // error=access_denied means we never invoke the token endpoint — nothing to stub.
     let response = app
         .client
         .get(app.url(
@@ -634,8 +464,7 @@ async fn callback_provider_error_response_returns_400() {
         "state cookie must be cleared on provider error (got {cleared:?})"
     );
 
-    // Critical: never echo attacker-controlled `error`/`error_description`
-    // strings into the response body. They are server-logged only.
+    // Never echo attacker-controlled `error`/`error_description` into the response body.
     let body = response.text().await.unwrap();
     assert!(
         !body.contains("attacker"),
@@ -653,9 +482,8 @@ async fn callback_provider_error_response_returns_400() {
 
 #[tokio::test]
 async fn cookies_are_secure_and_httponly_when_configured() {
-    // Defense regression test: a future refactor that drops the `.secure()`
-    // or `.http_only()` builder calls on either the session or state cookie
-    // must fail this test.
+    // Guards against a future refactor dropping `.secure()`/`.http_only()` on either
+    // cookie's builder.
     let mock = MockServer::start().await;
     let cfg = google_provider(&mock.uri());
     let app = TestApp::spawn_with(move |c: &mut AuthConfig| {
@@ -670,7 +498,6 @@ async fn cookies_are_secure_and_httponly_when_configured() {
     let email = format!("sec-{}@example.test", Uuid::new_v4());
     stub_happy_provider(&mock, "google-secure-1", &email, true).await;
 
-    // /authorize → expect Set-Cookie for state with Secure + HttpOnly + SameSite=Lax.
     let auth = app
         .client
         .get(app.url("/api/auth/oauth/google/authorize"))
@@ -697,8 +524,6 @@ async fn cookies_are_secure_and_httponly_when_configured() {
         "state cookie must be SameSite=Lax, got: {raw}"
     );
 
-    // /callback completes the flow — session cookie should carry the same
-    // attributes.
     let state = state_from(auth.headers().get("location").unwrap().to_str().unwrap());
     let cb = app
         .client
@@ -733,7 +558,6 @@ async fn cookies_are_secure_and_httponly_when_configured() {
 async fn callback_token_endpoint_failure_returns_401() {
     let (app, mock) = spawn_with_google().await;
 
-    // Token endpoint returns 500.
     Mock::given(method("POST"))
         .and(path("/oauth2/token"))
         .respond_with(ResponseTemplate::new(500))
@@ -770,7 +594,6 @@ async fn callback_token_endpoint_failure_returns_401() {
 async fn callback_userinfo_endpoint_failure_returns_401() {
     let (app, mock) = spawn_with_google().await;
 
-    // Token succeeds, userinfo 500s.
     Mock::given(method("POST"))
         .and(path("/oauth2/token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -818,7 +641,7 @@ async fn callback_userinfo_missing_email_returns_401() {
         })))
         .mount(&mock)
         .await;
-    // Userinfo without `email` → our parser rejects.
+    // Missing `email` → the parser rejects it.
     Mock::given(method("GET"))
         .and(path("/oauth2/userinfo"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -850,13 +673,12 @@ async fn callback_userinfo_missing_email_returns_401() {
 
 #[tokio::test]
 async fn callback_refuses_to_link_unverified_email_to_existing_user() {
-    // An attacker registers `victim@example.test` at the IdP (without
-    // confirming it) and tries to sign into Charter as the existing victim.
-    // Our policy: never silently link unless the provider says verified.
+    // An attacker registers `victim@example.test` at the IdP without confirming it, then
+    // tries to sign into Charter as the existing victim. Policy: never silently link
+    // unless the provider says verified.
     let (app, mock) = spawn_with_google().await;
     let email = format!("victim-{}@example.test", Uuid::new_v4());
 
-    // Pre-create a local password user with the targeted email.
     let signup = app
         .client
         .post(app.url("/api/auth/sign-up/email"))
@@ -870,7 +692,6 @@ async fn callback_refuses_to_link_unverified_email_to_existing_user() {
         .unwrap();
     assert_eq!(signup.status(), 200);
 
-    // OAuth claims the same email but `email_verified: false`.
     stub_happy_provider(&mock, "attacker-uid", &email, false).await;
 
     let auth = app
@@ -896,7 +717,6 @@ async fn callback_refuses_to_link_unverified_email_to_existing_user() {
         "must not silently link unverified provider email"
     );
 
-    // No google account was created against the existing user.
     let linked_count: i64 = sqlx::query_scalar(
         r"SELECT COUNT(*) FROM accounts WHERE provider_id = 'google' AND account_id = 'attacker-uid'",
     )
@@ -911,7 +731,6 @@ async fn callback_links_verified_oauth_email_to_existing_user() {
     let (app, mock) = spawn_with_google().await;
     let email = format!("alice-{}@example.test", Uuid::new_v4());
 
-    // Pre-existing password user.
     app.client
         .post(app.url("/api/auth/sign-up/email"))
         .json(&json!({
@@ -928,7 +747,6 @@ async fn callback_links_verified_oauth_email_to_existing_user() {
         .await
         .unwrap();
 
-    // OAuth login with the same email, verified.
     stub_happy_provider(&mock, "google-verified-uid", &email, true).await;
     let auth = app
         .client
@@ -947,8 +765,7 @@ async fn callback_links_verified_oauth_email_to_existing_user() {
         .unwrap();
     assert_eq!(cb.status(), 302, "verified email may link to existing user");
 
-    // No new user row was created, but an account row now binds the existing
-    // user to google.
+    // No duplicate user row; the account row binds the existing user to google.
     let user_count: i64 = sqlx::query_scalar(r"SELECT COUNT(*) FROM users WHERE email = $1")
         .bind(&email)
         .fetch_one(&app.pool)

@@ -1,8 +1,7 @@
 //! Fluent OpenTelemetry wrapper for charter.
 //!
-//! Build a handle once at startup and pass it (or clones — it's an `Arc`
-//! underneath) anywhere you want to emit metrics, spans, or apply HTTP
-//! middleware.
+//! Build a handle once at startup and pass clones anywhere metrics, spans,
+//! or HTTP middleware are needed.
 //!
 //! ```no_run
 //! use otel::Telemetry as _;
@@ -21,12 +20,9 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Most call sites outside this crate should not talk to `Otel` directly —
-//! depend on the object-safe [`Telemetry`] trait instead (a [`Handle`] is
-//! an `Arc<dyn Telemetry>`), and use [`noop`] or
+//! Most call sites outside this crate should depend on the object-safe
+//! [`Telemetry`] trait rather than `Otel` directly, using [`noop`] or
 //! [`testing::Recorder`] where a live collector isn't available.
-//!
-//! See the crate README for the full surface.
 
 #![cfg_attr(
     test,
@@ -71,13 +67,12 @@ pub use telemetry::{
 use crate::metrics::MetricRegistry;
 use crate::shutdown::ShutdownHandle;
 
-/// Clone-able handle to the configured OpenTelemetry SDK. Cheap to pass
-/// around — under the hood it's an `Arc` over the meter and tracer.
+/// Clone-able handle to the configured OpenTelemetry SDK; cheap to pass
+/// around (`Arc` underneath).
 ///
-/// Implements [`Telemetry`] so it can be stored as a [`Handle`]
-/// (`Arc<dyn Telemetry>`) anywhere the object-safe trait is expected. The
-/// inherent `counter`/`histogram`/`gauge`/`span` methods remain for
-/// advanced, ad-hoc instrumentation.
+/// Implements [`Telemetry`] so it can be stored as a [`Handle`]; inherent
+/// `counter`/`histogram`/`gauge`/`span` methods remain for advanced, ad-hoc
+/// instrumentation.
 #[derive(Clone)]
 pub struct Otel {
     inner: Arc<Inner>,
@@ -152,8 +147,8 @@ impl Otel {
         SpanBuilder::new(name)
     }
 
-    /// Direct access to the configured `OTel` tracer for callers that need to
-    /// build spans imperatively (rare; prefer [`Otel::span`]).
+    /// Direct access to the configured tracer, for building spans
+    /// imperatively (rare; prefer [`Otel::span`]).
     pub fn tracer(&self) -> &SdkTracer {
         &self.inner.tracer
     }
@@ -224,6 +219,14 @@ impl Telemetry for Otel {
         builder.record(v);
     }
 
+    fn set_gauge(&self, name: &'static str, v: f64, attrs: &[(&'static str, &str)]) {
+        let mut builder = self.gauge(name);
+        for (key, value) in attrs {
+            builder = builder.attr(key, (*value).to_owned());
+        }
+        builder.record(v);
+    }
+
     fn trace_context(&self) -> Option<TraceContext> {
         telemetry::trace_context_from_current()
     }
@@ -241,18 +244,9 @@ impl Telemetry for Otel {
     }
 }
 
-/// Wrap an axum router with HTTP auto-instrumentation.
-///
-/// Works with any [`Telemetry`] [`Handle`] — including [`noop`] or a
-/// [`testing::Recorder`]. Records a span (see [`Telemetry::http_span`]) and
-/// emits [`Telemetry::record_http_request`] per request.
-///
-/// ```no_run
-/// # use axum::Router;
-/// # fn build(telemetry: otel::Handle) -> Router {
-/// otel::instrument(Router::new(), telemetry)
-/// # }
-/// ```
+/// Wrap an axum router with HTTP auto-instrumentation: records a span (see
+/// [`Telemetry::http_span`]) and emits [`Telemetry::record_http_request`]
+/// per request. Works with any [`Telemetry`] [`Handle`].
 #[cfg(feature = "axum")]
 pub fn instrument<S>(router: axum::Router<S>, telemetry: Handle) -> axum::Router<S>
 where

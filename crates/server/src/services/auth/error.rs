@@ -1,13 +1,6 @@
-//! JSON:API error type for the `/api/auth/*` handlers.
-//!
-//! The auth subset of the former `api::ApiError`. The auth surface uses
-//! **uppercase** `code` values (`INVALID_CREDENTIALS`, `SESSION_EXPIRED`, ...),
-//! distinct from the registry plane's lowercase codes, so the wire contract
-//! matches the `api` crate's `/api/auth/*` responses exactly.
-//!
-//! Distinct from [`crate::error::ApiError`] (records plane, plain-text bodies)
-//! and [`crate::handlers::metadata::error::MetadataError`] (registry plane,
-//! lowercase codes).
+//! JSON:API error type for the `/api/auth/*` handlers. Uses **uppercase**
+//! `code` values (`INVALID_CREDENTIALS`, `SESSION_EXPIRED`, ...), distinct
+//! from the registry plane's lowercase codes.
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -15,52 +8,61 @@ use validation::{ErrorDocument, JsonApiError};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AuthError {
-    /// 400 on the auth plane (uppercase `BAD_REQUEST`).
     #[error("{0}")]
     BadRequest(String),
 
-    /// Malformed/empty/shape-invalid JSON request body. Rendered as `400
-    /// INVALID_JSON` (uppercase) so the auth plane matches the `api` crate's
-    /// `JsonBody` contract rather than axum's default text/plain rejection.
+    /// Malformed JSON body, rendered as `400 INVALID_JSON` with a structured
+    /// JSON:API body instead of axum's default text/plain rejection.
     #[error("{0}")]
     InvalidJson(String),
 
-    /// 403 on the auth plane (uppercase `FORBIDDEN`).
     #[error("forbidden")]
     Forbidden,
 
-    /// Wrong email/password (or any other credential mismatch). Deliberately
-    /// undifferentiated so callers can't enumerate accounts.
+    /// Deliberately undifferentiated so callers can't enumerate accounts.
     #[error("invalid credentials")]
     InvalidCredentials,
 
-    /// Session (or api-key) is missing/expired.
     #[error("session not found or expired")]
     SessionExpired,
 
-    /// No usable credential was presented at all.
     #[error("not signed in")]
     Unauthenticated,
 
-    /// Brute-force protection tripped. The `Retry-After` header on the response
-    /// carries `retry_after_secs`.
+    /// Brute-force protection tripped; `Retry-After` carries `retry_after_secs`.
     #[error("too many failed attempts; retry in {retry_after_secs}s")]
     RateLimited { retry_after_secs: u64 },
 
-    /// One or more business-rule violations (e.g. password policy) reported
-    /// together. Rendered as a `422` via the shared multi-error envelope so
-    /// every failed rule carries its own `source.pointer`.
+    /// Aggregated business-rule violations, rendered as `422` via the shared
+    /// multi-error envelope so each failed rule carries its own `source.pointer`.
     #[error(transparent)]
     Validation(#[from] validation::ValidationErrors),
 
-    /// Password hashing/verification failed unexpectedly. Logged; body is the
-    /// generic 500.
     #[error("password hashing failed")]
     Password,
 
-    /// Database failure. Details are logged, not returned.
     #[error("database error: {0}")]
     Database(#[from] db::Error),
+}
+
+impl crate::telemetry::HandlerErrorCode for AuthError {
+    /// Kept arm-for-arm with [`AuthError::into_jsonapi_error`] so the
+    /// `charter.error.code` span tag matches the code the client received.
+    /// `Password`/`Database` collapse to `internal_error`; the specific
+    /// cause stays in the log line, not the dashboard.
+    fn error_code(&self) -> &'static str {
+        match self {
+            Self::BadRequest(_) => "BAD_REQUEST",
+            Self::InvalidJson(_) => "INVALID_JSON",
+            Self::Forbidden => "FORBIDDEN",
+            Self::InvalidCredentials => "INVALID_CREDENTIALS",
+            Self::SessionExpired => "SESSION_EXPIRED",
+            Self::Unauthenticated => "UNAUTHENTICATED",
+            Self::RateLimited { .. } => "RATE_LIMITED",
+            Self::Validation(_) => "VALIDATION_ERROR",
+            Self::Password | Self::Database(_) => "internal_error",
+        }
+    }
 }
 
 impl From<argon2::password_hash::Error> for AuthError {
@@ -72,13 +74,11 @@ impl From<argon2::password_hash::Error> for AuthError {
 
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
-        // Multi-error rule failures (e.g. password policy) are emitted by the
-        // shared validation envelope so every failed rule is reported at once.
         if let Self::Validation(errors) = self {
             return errors.into_response();
         }
 
-        // Capture the retry hint before `self` is consumed by the match.
+        // Capture before `self` is consumed by the match below.
         let retry_after = if let Self::RateLimited { retry_after_secs } = &self {
             Some(*retry_after_secs)
         } else {
@@ -139,8 +139,7 @@ impl AuthError {
                 "Too Many Requests",
                 self.to_string(),
             ),
-            // Rendered directly via `ValidationErrors::into_response` in
-            // `into_response` above; this arm only keeps the match exhaustive.
+            // Rendered directly in `into_response`; kept only for exhaustiveness.
             Self::Validation(ref errors) => simple(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "VALIDATION_ERROR",
@@ -187,9 +186,9 @@ fn simple(
     )
 }
 
-/// A single 422 email error, matching the `api` crate's anti-enumeration
-/// contract: an invalid-format address and an already-registered one are
-/// byte-identical, so callers can't probe which accounts exist.
+/// A single 422 email error for the anti-enumeration contract: an
+/// invalid-format address and an already-registered one are byte-identical,
+/// so callers can't probe which accounts exist.
 pub(crate) fn email_rejected() -> AuthError {
     AuthError::Validation(validation::ValidationErrors {
         errors: vec![validation::FieldError {

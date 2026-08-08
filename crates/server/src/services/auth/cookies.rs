@@ -3,11 +3,6 @@
 //! Cookies are signed (HMAC) by
 //! `axum_extra::extract::cookie::SignedCookieJar` using the cookie key held on
 //! [`AuthState`](crate::services::auth::AuthState).
-//!
-//! Ported from `crates/api/src/services/auth/cookies.rs`. Only
-//! [`read_session`] is used by the bearer/cookie middleware today; the
-//! `set`/`clear` writers are retained for the (forthcoming) sign-in surface.
-#![allow(dead_code)]
 
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use chrono::{DateTime, Utc};

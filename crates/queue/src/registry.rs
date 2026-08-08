@@ -7,10 +7,10 @@ use futures::future::BoxFuture;
 use crate::error::JobError;
 use crate::job::{Job, JobContext};
 
-/// One per registered `Job` impl. Encapsulates payload deserialization, the
-/// handler invocation, the `complete`/`fail` finalization, and (for batched
-/// jobs) the matching batch-counter update so the worker loop only has to
-/// look up the runner by `job_type` and spawn it.
+/// One per registered `Job` impl: deserializes the payload, invokes the
+/// handler, and finalizes via `complete`/`fail` (plus batch-counter update)
+/// so the worker loop only has to look up the runner by `job_type` and
+/// spawn it.
 pub(crate) type Runner =
     Arc<dyn Fn(ClaimedJob, JobContext, Jobs, Batches) -> BoxFuture<'static, ()> + Send + Sync>;
 
@@ -28,11 +28,9 @@ impl Registry {
         self.runners.get(job_type)
     }
 
-    /// Build the type-erased closure that runs `J` end-to-end: deserialize the
-    /// payload, invoke `J::handle`, call `complete` / `fail` on the `Jobs`
-    /// handle, and — for batched jobs — record the terminal outcome on the
-    /// matching `queue_job_batches` row. Retries do **not** touch the batch
-    /// counters; only success or permanent failure decrements `pending_jobs`.
+    /// Build the type-erased closure that runs `J` end-to-end. Retries do
+    /// **not** touch batch counters — only success or permanent failure
+    /// decrements `pending_jobs`.
     fn make_runner<J: Job>() -> Runner {
         Arc::new(
             move |claimed: ClaimedJob, ctx: JobContext, jobs: Jobs, batches: Batches| {
@@ -74,9 +72,7 @@ impl Registry {
                             if let Err(e) = jobs.fail(id, &err.to_string(), retry_in).await {
                                 tracing::error!(%id, error = %e, "queue.worker: fail update failed");
                             }
-                            // Only touch the batch counters on terminal
-                            // failure — Laravel's semantics: retries don't
-                            // fail the batch.
+                            // Only touch batch counters on terminal failure.
                             if permanent {
                                 if let Some(batch_id) = batch_id {
                                     if let Err(e) = batches.record_failure(batch_id, id).await {

@@ -1,11 +1,9 @@
 //! Settings read straight from the environment rather than through clap.
 //!
 //! Most of the CLI's settings ride clap's `env = ...` fallback (see
-//! [`crate::flags`] for the value parsers that makes necessary). The ones here
-//! deliberately do not: a connection URL carries credentials, and an env-only
-//! setting never lands in shell history or `ps`. The sizing knobs follow it so
-//! deployment config lives in one place. See the note in [`crate::commands`]'
-//! `serve`.
+//! [`crate::flags`]). The ones here deliberately do not: a connection URL
+//! carries credentials, and an env-only setting never lands in shell
+//! history or `ps`.
 //!
 //! Not to be confused with the `.env` *file* loader in the binary crate's
 //! `env` module, which populates the environment this module then reads.
@@ -14,9 +12,8 @@
 ///
 /// # Errors
 ///
-/// Returns [`std::io::ErrorKind::NotFound`] when the variable is unset or not
-/// valid Unicode, with a message naming `key` and pointing at the two places a
-/// user can set it.
+/// Returns [`std::io::ErrorKind::NotFound`] when the variable is unset or
+/// not valid Unicode.
 fn required(key: &str) -> std::io::Result<String> {
     std::env::var(key).map_err(|_| {
         std::io::Error::new(
@@ -37,10 +34,8 @@ pub(crate) fn database_url() -> std::io::Result<String> {
 
 /// Read an optional numeric setting from the environment.
 ///
-/// An unset variable is `None`, but a value that doesn't parse is an error
-/// rather than a silent fallback: clap used to reject a malformed
-/// `DATABASE_MAX_CONNECTIONS` outright, and quietly serving with the default
-/// pool size instead would be a worse trade.
+/// An unset variable is `None`, but a malformed one is an error rather than
+/// a silent fallback to the default.
 ///
 /// # Errors
 ///
@@ -65,11 +60,9 @@ mod tests {
 
     use super::*;
 
-    // These tests each use a key unique to the test rather than a shared one,
-    // so nothing here races with a sibling test in the same binary. That rules
-    // out testing `database_url()` for absence directly — it reads a fixed key
-    // that the surrounding environment may well have set — which is why the
-    // fallible half lives in `required` and is tested through that.
+    // Each test uses a key unique to itself so nothing races with a sibling
+    // test in the same binary; `database_url()` itself is untested for
+    // absence since it reads a fixed key the environment may already set.
 
     #[test]
     fn a_missing_variable_is_reported_with_its_name() {

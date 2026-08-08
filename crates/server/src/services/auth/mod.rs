@@ -1,14 +1,7 @@
-//! Authentication service bundle, ported (and trimmed) from the `api` crate.
-//!
-//! [`AuthState`] is the dependency bundle the auth middleware, the `Principal`
-//! extractor, and the `/api/auth/*` handlers borrow: it owns the `db::Pool`
-//! (for the typed `db::auth::*` repositories), the loaded [`AuthConfig`], the
-//! cookie signing [`Key`], and the in-process verification [`AuthCache`]. It
-//! hangs off [`AppState`](crate::AppState) via `state.auth()`.
-//!
-//! Per the metadata-plane precedent, there is no separate `AuthService`: the
-//! thin handlers in [`crate::handlers::auth`] drive these repositories (plus
-//! the [`password`]/[`tokens`]/[`cookies`] helpers) directly.
+//! Authentication service bundle. [`AuthState`] is the dependency bundle
+//! borrowed by the auth middleware, the `Principal` extractor, and the
+//! `/api/auth/*` handlers; hangs off [`AppState`](crate::AppState) via
+//! `state.auth()`.
 
 pub(crate) mod cache;
 pub(crate) mod config;
@@ -18,10 +11,11 @@ pub(crate) mod oauth;
 pub(crate) mod password;
 pub mod tokens;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum_extra::extract::cookie::Key;
-use db::Pool;
+use db::Database;
 use db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users};
 
 pub(crate) use config::AuthConfig;
@@ -29,32 +23,29 @@ pub(crate) use config::AuthConfig;
 use cache::AuthCache;
 
 /// The auth dependency bundle borrowed by the middleware, the `Principal`
-/// extractor, and the `/api/auth/*` handlers. Cheap to clone: a `Pool` clone
-/// (`Arc`-backed), the small `AuthConfig`, a `Key` (small owned buffer), an
-/// `Arc`-backed moka cache, and an `Arc`-backed `reqwest::Client`.
+/// extractor, and the `/api/auth/*` handlers. Cheap to clone (all fields
+/// `Arc`-backed or small).
 #[derive(Clone)]
 pub(crate) struct AuthState {
-    pool: Pool,
+    db: Arc<dyn Database>,
     config: AuthConfig,
     cookie_key: Key,
     pub(crate) cache: AuthCache,
-    /// HTTP client used by the OAuth flow to call the providers' token +
-    /// userinfo endpoints. A single client is reused for connection pooling.
+    /// Reused across the OAuth flow's token + userinfo calls for connection pooling.
     pub(crate) http: reqwest::Client,
 }
 
 impl AuthState {
-    pub(crate) fn new(pool: Pool, config: AuthConfig) -> Self {
+    pub(crate) fn new(db: Arc<dyn Database>, config: AuthConfig) -> Self {
         let cookie_key = config.cookie_key();
-        // `build()` only fails on TLS backend init, which is impossible with
-        // rustls compiled in; fall back to the default client rather than
-        // `expect`/`unwrap` (denied crate-wide).
+        // `build()` only fails on TLS backend init (impossible with rustls
+        // compiled in); fall back rather than `expect`/`unwrap`.
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            pool,
+            db,
             config,
             cookie_key,
             cache: AuthCache::new(),
@@ -62,8 +53,13 @@ impl AuthState {
         }
     }
 
-    /// The loaded auth configuration (cookie flags, session TTL, password
-    /// policy, email-login toggles).
+    /// Replace the `Database` port handle. Used by `AppState::with_telemetry`,
+    /// which rebuilds the shared `db` port after construction and must
+    /// propagate the new handle so auth queries keep emitting telemetry.
+    pub(crate) fn set_db(&mut self, db: Arc<dyn Database>) {
+        self.db = db;
+    }
+
     pub(crate) const fn config(&self) -> &AuthConfig {
         &self.config
     }
@@ -74,22 +70,22 @@ impl AuthState {
     }
 
     pub(crate) fn users(&self) -> Users {
-        Users::new(self.pool.clone())
+        Users::new(Arc::clone(&self.db))
     }
 
     pub(crate) fn sessions(&self) -> Sessions {
-        Sessions::new(self.pool.clone())
+        Sessions::new(Arc::clone(&self.db))
     }
 
     pub(crate) fn accounts(&self) -> Accounts {
-        Accounts::new(self.pool.clone())
+        Accounts::new(Arc::clone(&self.db))
     }
 
     pub(crate) fn api_keys(&self) -> ApiKeys {
-        ApiKeys::new(self.pool.clone())
+        ApiKeys::new(Arc::clone(&self.db))
     }
 
     pub(crate) fn token_throttles(&self) -> TokenThrottles {
-        TokenThrottles::new(self.pool.clone())
+        TokenThrottles::new(Arc::clone(&self.db))
     }
 }

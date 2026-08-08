@@ -1,40 +1,28 @@
 //! Builds the process-wide [`otel::Handle`] and installs exactly one
-//! `tracing` subscriber for it — the composition root's answer to the fact
-//! that [`crate::logging::install`] and `otel::OtelBuilder::install_tracing_subscriber`
-//! each call `tracing_subscriber`'s global `try_init()`, and only one call to
-//! that can ever win.
+//! `tracing` subscriber for it, since both [`crate::logging::install`] and
+//! `otel::OtelBuilder::install_tracing_subscriber` call the same global
+//! `try_init()`, and only one call can win.
 //!
-//! The decision is env-gated, `Noop` by default: telemetry is opt-in, not a
-//! second thing every deployment has to reason about. Set
-//! `OTEL_EXPORTER_OTLP_ENDPOINT` to turn it on; leave it unset and nothing
-//! about `charter`'s behavior changes from before this module existed.
+//! Env-gated, `Noop` by default: set `OTEL_EXPORTER_OTLP_ENDPOINT` to turn
+//! telemetry on; leave it unset and behavior is unchanged.
 //!
 //! # Why this module owns a runtime
 //!
-//! The OTLP exporters are `tonic`/`hyper` clients: constructing one, and
-//! every background flush the batch processors perform afterwards, requires
-//! a Tokio reactor. But [`install`] deliberately runs *before* the dispatch
-//! `match`, and each subcommand builds its own runtime inside its `run` —
-//! `migrate`/`import`/`mcp` a current-thread one, `serve`/`work` a
-//! multi-thread one. So at install time there is no runtime at all, and
-//! building the exporter there panics outright with "there is no reactor
-//! running" — which turned *every* command into an immediate crash the
-//! moment the endpoint variable was set.
-//!
-//! Hence [`export_runtime`]: one small, process-lifetime runtime that exists
-//! only to construct and drive the exporters. It is entered for the build
-//! and again for the final flush, and otherwise stays out of the way — the
+//! The OTLP exporters are `tonic`/`hyper` clients that need a Tokio reactor
+//! to build and to flush, but [`install`] runs *before* each subcommand
+//! builds its own runtime — so building the exporter here would otherwise
+//! panic with "there is no reactor running". [`export_runtime`] is a small,
+//! process-lifetime runtime that exists only to construct and drive the
+//! exporters, entered for the build and again for the final flush; the
 //! subcommand's own runtime still runs the actual work.
 
 use std::sync::OnceLock;
 
 /// The runtime the OTLP exporters are built on and flushed from.
 ///
-/// One worker thread is plenty: nothing runs here except the batch
-/// span/metric/log processors, which wake on an interval and write to a
-/// socket. It is intentionally never dropped — the batch processors hold
-/// handles to it for as long as the process is exporting, and tearing it
-/// down early would strand the spans still queued for the final flush.
+/// One worker thread is plenty — only the batch processors run here, waking
+/// on an interval to write to a socket. Intentionally never dropped: the
+/// processors hold handles to it for as long as the process is exporting.
 fn export_runtime() -> Option<&'static tokio::runtime::Runtime> {
     static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
     RUNTIME
@@ -50,37 +38,23 @@ fn export_runtime() -> Option<&'static tokio::runtime::Runtime> {
 }
 
 /// Flush and tear down the exporters, from inside the export runtime, with a
-/// hard 3-second bound on the total wait.
-///
-/// Entering the runtime is required, not cosmetic: shutdown drains the batch
-/// processors, which issue a final export — the same reactor requirement the
-/// build has. Called once from [`crate::run`] after dispatch returns.
+/// hard 3-second bound on the total wait. Called once from [`crate::run`]
+/// after dispatch returns.
 ///
 /// # Why the bound lives here, not inside `otel`
 ///
-/// `otel::Handle::shutdown` fans out to three providers (traces, metrics,
-/// logs), and it would be natural to hand each a timeout and let them
-/// enforce it individually. That does not work: in `opentelemetry_sdk`
-/// 0.32.1, `SdkMeterProvider::shutdown_with_timeout` takes the timeout as a
-/// parameter named `_timeout` (`src/metrics/meter_provider.rs:113`) and
-/// never reads it, so a per-provider timeout cannot bound the metrics leg at
-/// all — a black-holed collector stalls it for however long the underlying
-/// export call takes to give up, measured up to ~5s per provider, ~15s
-/// worst case across all three. The only way to actually cap the total is to
-/// run the whole flush somewhere this function can stop waiting on
-/// regardless of what the SDK does internally: a detached thread plus
-/// `recv_timeout` on the calling thread. If the flush finishes first, the
-/// `send` wakes `recv_timeout` immediately; if it doesn't, this function
-/// gives up at 3s and returns, leaving the spawned thread to finish or hang
-/// on its own — the process is exiting either way, so nothing reaps it
-/// explicitly.
+/// A per-provider timeout can't bound this: in `opentelemetry_sdk` 0.32.1,
+/// `SdkMeterProvider::shutdown_with_timeout` never reads its `_timeout`
+/// parameter (`src/metrics/meter_provider.rs:113`), so a black-holed
+/// collector can stall the metrics leg for up to ~15s worst case. Instead
+/// the flush runs on a detached thread with `recv_timeout` on the calling
+/// side, capping the wait regardless of what the SDK does internally; the
+/// spawned thread finishes or hangs on its own after that.
 ///
-/// This also sidesteps `PeriodicReader`'s current-thread-runtime deadlock
-/// warning (`opentelemetry_sdk` `src/metrics/periodic_reader.rs:110`): the
-/// shutdown work now always runs on a plain OS thread that enters the
-/// (multi-thread) export runtime, never on whatever runtime the calling
-/// subcommand happens to be using — which matters because `migrate`,
-/// `import`, and `mcp` all build `new_current_thread` runtimes.
+/// Running on a plain OS thread (entering the multi-thread export runtime)
+/// also sidesteps `PeriodicReader`'s current-thread-runtime deadlock warning
+/// (`src/metrics/periodic_reader.rs:110`), which matters since `migrate`,
+/// `import`, and `mcp` build `new_current_thread` runtimes.
 pub(crate) fn shutdown(handle: &otel::Handle) {
     let handle = std::sync::Arc::clone(handle);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -91,14 +65,11 @@ pub(crate) fn shutdown(handle: &otel::Handle) {
                 let _guard = runtime.enter();
                 handle.shutdown();
             }
-            // No runtime means telemetry never started, so the handle is a
-            // no-op and shutdown has nothing to flush.
+            // No runtime means telemetry never started, so this is a no-op.
             None => handle.shutdown(),
         }
-        // The calling thread may already have timed out and moved on, in
-        // which case nothing is listening and `send` returns an `Err` that
-        // is deliberately ignored — the flush still ran to completion, which
-        // is all this thread is responsible for.
+        // Ignored: the calling thread may have already timed out and moved
+        // on, but the flush still ran to completion regardless.
         let _ = tx.send(());
     });
 
@@ -113,29 +84,22 @@ pub(crate) fn shutdown(handle: &otel::Handle) {
 /// subscriber.
 ///
 /// With `OTEL_EXPORTER_OTLP_ENDPOINT` set to a non-empty value, the `otel`
-/// builder installs the subscriber (stdout `fmt` plus the OTLP trace/metric/
-/// log bridges) and the returned handle exports to that collector. Unset —
-/// the common case — [`crate::logging::install`] installs the plain
-/// subscriber exactly as it did before this module existed, and the handle
-/// is [`otel::noop`], so every instrumented call site downstream (HTTP
-/// middleware, db spans, the queue worker, ...) is inert: same behavior,
-/// same log lines, zero OTLP traffic.
+/// builder installs the subscriber and the returned handle exports to that
+/// collector. Unset (the common case), [`crate::logging::install`] installs
+/// the plain subscriber and the handle is [`otel::noop`] — every
+/// instrumented call site downstream is inert: same log lines, zero OTLP
+/// traffic.
 ///
-/// Call this once, from [`crate::run`], at the same point
-/// [`crate::logging::install`] used to run: after the global flags are
-/// parsed but before the dispatch `match`, so no subcommand — `mcp` included
-/// — can log or emit a span before a sink exists.
+/// Call once, from [`crate::run`], before the dispatch `match`, so no
+/// subcommand can log or emit a span before a sink exists.
 ///
-/// Telemetry never fails startup: an OTLP setup error falls back to plain
-/// logging and a `tracing::warn!`, rather than propagating and aborting the
-/// process over a collector being unreachable at construction time.
+/// Never fails startup: an OTLP setup error falls back to plain logging and
+/// a `tracing::warn!` rather than aborting the process.
 pub(crate) fn install(verbosity: u8) -> otel::Handle {
-    // An empty value is treated the same as unset rather than handed to the
-    // builder, which would reject it with `Error::InvalidEndpoint` — a `.env`
-    // file's `OTEL_EXPORTER_OTLP_ENDPOINT=` (present, empty) is a common way
-    // to "unset" a variable without deleting the line, and should behave
-    // like the line was never there instead of falling through to the noisy
-    // warn-and-fall-back path below.
+    // An empty value is treated as unset rather than handed to the builder
+    // (which would reject it with `Error::InvalidEndpoint`) since a bare
+    // `OTEL_EXPORTER_OTLP_ENDPOINT=` line in `.env` is a common way to
+    // "unset" a variable without deleting it.
     let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
         .ok()
         .filter(|endpoint| !endpoint.is_empty());
@@ -154,13 +118,9 @@ pub(crate) fn install(verbosity: u8) -> otel::Handle {
     // panic, not an `Err`, so the guard has to wrap the `build()` call.
     let _guard = runtime.enter();
 
-    // `crate::logging::filter` is the single source of truth for what a
-    // given verbosity/`RUST_LOG` combination means, and it already resolves
-    // the `RUST_LOG`-wins-outright precedence itself — see its doc comment.
-    // Passing its *result* to `env_filter` (rather than, say, a raw
-    // verbosity string) is what keeps that precedence intact here:
-    // `OtelBuilder::env_filter` overrides `RUST_LOG` unconditionally once
-    // set, so the override has to already be the fully-resolved value.
+    // Passing `filter`'s already-resolved result, not a raw verbosity
+    // string, keeps the `RUST_LOG`-wins precedence intact: `env_filter`
+    // overrides `RUST_LOG` unconditionally once set.
     match otel::Otel::builder()
         .service_name("charter")
         .service_version(env!("CARGO_PKG_VERSION"))

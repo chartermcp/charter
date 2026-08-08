@@ -25,15 +25,11 @@ pub(crate) struct Cli {
 #[derive(clap::Args)]
 pub(crate) struct GlobalArgs {
     /// Increase logging detail; repeat for more
-    // The `value_parser` is load-bearing, not decoration. clap feeds values it
-    // sourced from `env = ...` through the argument's value parser, and the
-    // derive's default parser for an `ArgAction::Count` field is a ranged `u8`
-    // parser that rejects the empty string — so a bare `CHARTER_VERBOSE=` line
-    // in a `.env` file would abort startup. `flags::level` reads empty as 0.
-    //
-    // Note the asymmetry between the two sources, which is clap's and not ours:
-    // on the command line the flag increments (`-vv` is level 2), while from the
-    // environment the value is set absolutely (`CHARTER_VERBOSE=2` is level 2).
+    // `value_parser` is load-bearing: the derive's default parser for an
+    // `ArgAction::Count` field rejects an empty string, which would abort
+    // startup on a bare `CHARTER_VERBOSE=` line in a `.env` file.
+    // Note: on the CLI the flag increments (`-vv` = 2); from the env it's
+    // absolute (`CHARTER_VERBOSE=2` = 2). That's clap's asymmetry, not ours.
     #[arg(
         short,
         long,
@@ -45,19 +41,11 @@ pub(crate) struct GlobalArgs {
     pub verbose: u8,
 
     /// Load env vars from this file [default: ./.env when present]
-    // Consumed by `peek_env_file()` before `Cli::parse()` runs (so the file can
-    // feed clap's `env = ...` fallbacks); kept here so clap accepts the flag and
-    // documents it in `--help`. Deliberately no clap `default_value`: the field
-    // is never read, and a default would claim `.env` was loaded even when the
-    // file doesn't exist.
-    //
-    // The `env = ...` below stands in the same relationship to the code: clap's
-    // resolution of `CHARTER_ENV_FILE` is never consulted either, because
-    // `peek_env_file()` reads that variable itself, before the parse. Declaring
-    // it is still correct — the precedence clap would apply (flag, then
-    // variable) is exactly the precedence `peek_env_file()` implements, and the
-    // attribute is what makes `--help` document the variable the way it does
-    // for every other flag.
+    // This field is never read — `peek_env_file()` resolves the same value
+    // itself before `Cli::parse()` runs, so the file can feed clap's other
+    // `env = ...` fallbacks. Declared here only so clap accepts the flag and
+    // documents it in `--help`; no `default_value`, since a default would
+    // falsely claim `.env` was loaded even when it doesn't exist.
     #[arg(long, value_name = "PATH", global = true, env = "CHARTER_ENV_FILE")]
     pub env_file: Option<PathBuf>,
 }
@@ -76,26 +64,18 @@ pub(crate) enum Command {
 
 /// Resolve the env file to load, before the full clap parse.
 ///
-/// The precedence is the one clap applies to every other flag: `--env-file` on
-/// the command line first, then `CHARTER_ENV_FILE`, then — back in the binary's
-/// `env::init` — `./.env` when it exists.
-///
-/// This is the one flag that cannot ride clap's `env = ...` machinery, so both
-/// steps are hand-rolled. The binary has to load the file into the process
-/// environment *before* [`crate::run`] parses, because the file's contents are
-/// what feed every other flag's `env = ...` fallback; asking clap for this value
-/// would mean parsing first, by which point those fallbacks have already been
-/// resolved against an environment the file never reached. So the raw arguments
-/// are scanned for `--env-file <path>` / `--env-file=<path>`, and only if that
-/// finds nothing is `CHARTER_ENV_FILE` consulted. `global = true` means the flag
-/// may appear before or after the subcommand, so the whole list is scanned.
+/// Precedence matches every other flag: `--env-file` on the command line,
+/// then `CHARTER_ENV_FILE`, then `./.env` (in the binary's `env::init`).
+/// Hand-rolled because the file must be loaded into the process environment
+/// *before* [`crate::run`] parses — by the time clap resolves `env = ...`
+/// fallbacks it would be too late for the file's contents to feed them.
 pub fn peek_env_file() -> Option<PathBuf> {
     let args = std::env::args_os().skip(1);
     peek_env_file_in(args, std::env::var_os("CHARTER_ENV_FILE"))
 }
 
-/// `peek_env_file` with both of its inputs passed in, so tests can drive the
-/// argv scan and the environment fallback without mutating process globals.
+/// `peek_env_file` with both inputs passed in, so tests can drive it without
+/// mutating process globals.
 fn peek_env_file_in<I: Iterator<Item = OsString>>(
     mut args: I,
     from_env: Option<OsString>,
@@ -120,8 +100,6 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
 
-    /// Resolve against an explicit argument list, with `from_env` standing in
-    /// for the process's `CHARTER_ENV_FILE`.
     fn peek(argv: &[&str], from_env: Option<&str>) -> Option<PathBuf> {
         let argv = argv.iter().copied().map(OsString::from);
         peek_env_file_in(argv, from_env.map(OsString::from))
@@ -167,9 +145,8 @@ mod tests {
         assert_eq!(found, Some(PathBuf::from("x.env")));
     }
 
-    /// Catches malformed `#[arg]` attributes — a `value_parser` whose output
-    /// type contradicts the action, a duplicated long, and so on — at test time
-    /// rather than on the first run of the binary.
+    /// Catches malformed `#[arg]` attributes at test time rather than on the
+    /// binary's first run.
     #[test]
     fn the_clap_definition_is_well_formed() {
         Cli::command().debug_assert();

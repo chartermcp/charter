@@ -2,9 +2,11 @@
 //!
 //! Unlike the live POST handler, [`validate_rows`] never auto-injects field
 //! values from the request context: every required field must appear in the
-//! CSV with a non-empty cell. This is the "imports are not authenticated
-//! sugar" contract — if a resource has `user_id` as required, the CSV has to
-//! carry it explicitly.
+//! CSV with a non-empty cell.
+//!
+//! [`RowError`] carries only `(row_index, field, code, message)`, not a
+//! JSON:API pointer — the server handler builds
+//! `/data/rows/{row_index}/{field}` from these.
 
 use std::collections::HashMap;
 
@@ -114,8 +116,222 @@ pub fn validate_rows(
     }
 }
 
-/// Mirrors `crates/api/src/handlers/resources.rs::has_default`. A field has a
-/// usable default when `default_value` is `Some(non-null)`.
+/// A field has a usable default when `default_value` is `Some(non-null)`.
 const fn has_usable_default(field: &FieldRow) -> bool {
     !matches!(field.default_value, None | Some(Value::Null))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use db::FieldRow;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::{ParsedCsv, validate_rows};
+
+    /// Minimal `FieldRow` builder; callers override individual columns with
+    /// struct-update syntax (`FieldRow { required: true, ..field(...) }`).
+    fn field(name: &str, field_type: &str) -> FieldRow {
+        FieldRow {
+            id: Uuid::new_v4(),
+            resource_id: Uuid::new_v4(),
+            name: name.to_owned(),
+            field_type: field_type.to_owned(),
+            required: false,
+            sortable: false,
+            searchable: false,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    /// Mirrors the `properties` resource shape from `examples/homes.yaml`.
+    /// `zip_code` is deliberately required and absent from the CSV headers
+    /// below.
+    fn properties_writable_fields() -> Vec<FieldRow> {
+        vec![
+            FieldRow {
+                required: true,
+                ..field("title", "string")
+            },
+            FieldRow {
+                required: true,
+                ..field("price", "number")
+            },
+            FieldRow {
+                required: true,
+                ..field("bedrooms", "number")
+            },
+            FieldRow {
+                required: true,
+                ..field("bathrooms", "number")
+            },
+            FieldRow {
+                required: true,
+                enum_values: Some(json!(["house", "condo", "townhouse", "apartment"])),
+                ..field("property_type", "enum")
+            },
+            FieldRow {
+                required: true,
+                default_value: Some(json!("active")),
+                enum_values: Some(json!(["active", "pending", "sold"])),
+                ..field("status", "enum")
+            },
+            FieldRow {
+                required: true,
+                ..field("address", "string")
+            },
+            FieldRow {
+                required: true,
+                ..field("city", "string")
+            },
+            FieldRow {
+                required: true,
+                enum_values: Some(json!(["TX", "CA"])),
+                ..field("state", "enum")
+            },
+            FieldRow {
+                required: true,
+                ..field("zip_code", "string")
+            },
+        ]
+    }
+
+    /// `zip_code` is missing from the header row entirely, and row 0 has an
+    /// invalid `property_type` ("castle").
+    fn homes_csv_missing_zip_and_bad_enum() -> ParsedCsv {
+        ParsedCsv {
+            headers: [
+                "title",
+                "price",
+                "bedrooms",
+                "bathrooms",
+                "property_type",
+                "status",
+                "address",
+                "city",
+                "state",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            rows: vec![
+                [
+                    "Sunny 3BR",
+                    "750000",
+                    "3",
+                    "2",
+                    "castle",
+                    "active",
+                    "123 Main",
+                    "Austin",
+                    "TX",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+                [
+                    "Cozy 2BR", "400000", "2", "1", "condo", "active", "456 Oak", "Austin", "TX",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            ],
+        }
+    }
+
+    #[test]
+    fn valid_rows_produce_ok_with_row_indices_preserved() {
+        let parsed = ParsedCsv {
+            headers: ["title", "price", "bedrooms", "bathrooms"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            rows: vec![
+                ["A", "1", "1", "1"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                ["B", "2", "2", "2"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ],
+        };
+        let fields = vec![
+            field("title", "string"),
+            field("price", "number"),
+            field("bedrooms", "number"),
+            field("bathrooms", "number"),
+        ];
+        let rows = validate_rows(&parsed, &fields).expect("no validation errors");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].row_index, 0);
+        assert_eq!(rows[1].row_index, 1);
+        assert_eq!(rows[0].attributes.get("title").unwrap(), "A");
+    }
+
+    #[test]
+    fn missing_column_for_required_field_errors_every_row() {
+        let parsed = homes_csv_missing_zip_and_bad_enum();
+        let fields = properties_writable_fields();
+        let errs = validate_rows(&parsed, &fields).expect_err("zip_code missing entirely");
+
+        let zip_errors: Vec<_> = errs
+            .errors
+            .iter()
+            .filter(|e| e.field == "zip_code")
+            .collect();
+        assert_eq!(
+            zip_errors.len(),
+            2,
+            "both rows should be missing zip_code: {:?}",
+            errs.errors
+        );
+        assert!(zip_errors.iter().all(|e| e.code == "required"));
+        let mut zip_row_indices: Vec<usize> = zip_errors.iter().map(|e| e.row_index).collect();
+        zip_row_indices.sort_unstable();
+        assert_eq!(zip_row_indices, vec![0, 1]);
+    }
+
+    #[test]
+    fn invalid_enum_cell_errors_the_offending_row_and_field() {
+        let parsed = homes_csv_missing_zip_and_bad_enum();
+        let fields = properties_writable_fields();
+        let errs = validate_rows(&parsed, &fields).expect_err("castle is not a property_type");
+
+        let one_of_errors: Vec<_> = errs
+            .errors
+            .iter()
+            .filter(|e| e.field == "property_type" && e.code == "one_of")
+            .collect();
+        assert_eq!(
+            one_of_errors.len(),
+            1,
+            "exactly one `one_of` error for property_type: {:?}",
+            errs.errors
+        );
+        assert_eq!(
+            one_of_errors[0].row_index, 0,
+            "row 0 has the bad enum value"
+        );
+
+        assert!(
+            errs.errors
+                .iter()
+                .all(|e| !(e.field == "property_type" && e.row_index == 1)),
+            "row 1's property_type is valid: {:?}",
+            errs.errors
+        );
+    }
 }

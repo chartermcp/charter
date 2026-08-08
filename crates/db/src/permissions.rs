@@ -47,9 +47,8 @@ pub struct PermissionsFilter {
 }
 
 /// Encode a jsonb-column value for the [`crate::Database`] port: serialize to
-/// text so it binds as a string and re-parses with an explicit `$n::jsonb` cast
-/// (the port binds bare scalars as native types, which a `jsonb` column rejects).
-/// `None` becomes a SQL NULL.
+/// text and re-parse with an explicit `$n::jsonb` cast, since the port binds
+/// bare scalars as native types, which a `jsonb` column rejects.
 fn jsonb_param(value: Option<&Value>) -> Value {
     value.map_or(Value::Null, |v| Value::String(v.to_string()))
 }

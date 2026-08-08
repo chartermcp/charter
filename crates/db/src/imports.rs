@@ -1,9 +1,6 @@
-//! CSV import staging tables.
-//!
-//! `csv_imports` is the parent row created when a `POST /v1/{resource}/import`
-//! request passes validation. `csv_import_rows` holds one row per validated
-//! CSV row in JSONB form; the queue worker reads them in slices of ≤10 and
-//! inserts them into the target resource table.
+//! CSV import staging tables. `csv_imports` is the parent row created when a
+//! `POST /v1/{resource}/import` request passes validation; `csv_import_rows`
+//! holds one row per validated CSV row, read by the queue worker in slices.
 
 use std::{fmt::Write as _, sync::Arc};
 
@@ -14,10 +11,8 @@ use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, Result, Transaction, TransactionExt};
 
-/// Lifecycle of a `csv_imports` row.
-///
-/// Stored as a Postgres `text` value to keep the schema script free of custom
-/// enum types and to make ad-hoc inspection easy.
+/// Lifecycle of a `csv_imports` row. Stored as Postgres `text`, not a custom
+/// enum type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CsvImportStatus {
     /// Created but no jobs claimed yet.
@@ -131,9 +126,8 @@ impl CsvImports {
         Self { db }
     }
 
-    /// Insert a parent `csv_imports` row inside an existing transaction. The
-    /// handler creates the run, the rows, and dispatches the batch in one
-    /// transaction so a worker never sees a half-populated import.
+    /// Insert a parent `csv_imports` row inside an existing transaction, so a
+    /// worker never sees a half-populated import.
     pub async fn create_in(
         &self,
         tx: &mut dyn Transaction,
@@ -156,8 +150,7 @@ impl CsvImports {
         })
     }
 
-    /// Attach the batch id once the queue has accepted it. Separate from
-    /// `create_in` so the batch row can be created first.
+    /// Attach the batch id once the queue has accepted it.
     pub async fn set_batch_id_in(
         &self,
         tx: &mut dyn Transaction,
@@ -216,9 +209,8 @@ impl CsvImportRows {
         Self { db }
     }
 
-    /// Bulk-insert validated rows in one round trip via UNNEST. Returns the
-    /// new row ids in `row_index` order so the caller can chunk them into
-    /// per-job `ImportBatchJob` payloads.
+    /// Bulk-insert validated rows in one round trip. Returns new row ids in
+    /// `row_index` order so the caller can chunk them into per-job payloads.
     pub async fn create_many_in(
         &self,
         tx: &mut dyn Transaction,
@@ -229,10 +221,9 @@ impl CsvImportRows {
             return Ok(Vec::new());
         }
 
-        // The port binds a JSON array as a single jsonb value (not a Postgres
-        // `int[]`/`jsonb[]`), so pass one jsonb array of `{idx, payload}` objects
-        // and expand it server-side with `jsonb_array_elements` — keeping the bulk
-        // insert to one round trip. (Same jsonb-expansion pattern as `list` below.)
+        // The port binds a JSON array as a single jsonb value, not a Postgres
+        // array, so expand it server-side with `jsonb_array_elements` to keep
+        // the insert to one round trip.
         let elems: Vec<Value> = rows
             .iter()
             .map(|r| json!({ "idx": r.row_index, "payload": r.payload }))

@@ -1,8 +1,9 @@
 //! Per-request data loading.
 //!
-//! The only DB-touching module: lists the same registry rows the openapi
-//! endpoint loads (`crates/api/src/handlers/openapi.rs`) and regenerates the
-//! spec via `openapi::build_spec`. Everything downstream is pure.
+//! The only DB-touching module: lists the same registry rows the
+//! `/openapi.json`/`/openapi.yaml` handler
+//! (`crates/server/src/handlers/openapi.rs`) loads, and regenerates the spec
+//! via `openapi::build_spec`. Everything downstream is pure.
 
 use std::sync::Arc;
 

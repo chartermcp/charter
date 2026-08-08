@@ -1,15 +1,7 @@
-//! In-process bearer-token verification cache.
-//!
-//! Ported from `crates/api/src/services/auth/cache.rs`. Every authenticated
-//! bearer request pays one DB read on the miss and zero DB work on the hit
-//! (within the 60 s window).
-//!
-//! Two lookup paths are tracked:
-//! - **primary**: hashed token → cached principal (this is what the bearer
-//!   middleware reads).
-//! - **secondary**: `key_id` (UUID of the `api_keys` row) → its hashed token,
-//!   so we can invalidate by row id when a key is revoked via the API without
-//!   ever seeing the plaintext.
+//! In-process bearer-token verification cache: one DB read on miss, zero on
+//! hit within the 60s window. Tracks two paths — hashed token → cached
+//! principal (the primary lookup), and `key_id` → hashed token (lets a
+//! revoked key be invalidated by row id without ever seeing the plaintext).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,20 +14,16 @@ use uuid::Uuid;
 const TTL: Duration = Duration::from_secs(60);
 const MAX_CAPACITY: u64 = 10_000;
 
-/// Cached snapshot of an authenticated bearer call. We deliberately store the
-/// resolved `UserRow` (not just `user_id`) so the middleware can resolve the
-/// principal without a second DB read inside the TTL window.
+/// Cached snapshot of an authenticated bearer call. Stores the resolved
+/// `UserRow` (not just `user_id`) so the middleware avoids a second DB read
+/// inside the TTL window.
 #[derive(Debug, Clone)]
 pub(crate) struct CachedAuth {
     pub(crate) key_id: Uuid,
     pub(crate) user: UserRow,
-    /// Decoded permissions JSON from `api_keys.permissions`, or `None` for
-    /// admin/unrestricted keys. Retained for the (forthcoming) authorization
-    /// layer; the current middleware only reads `user`/`expires_at`.
-    #[allow(dead_code)]
+    /// Decoded `api_keys.permissions`, or `None` for admin/unrestricted keys.
     pub(crate) permissions: Option<serde_json::Value>,
-    /// Earliest of (`api_keys.expires_at`, now+TTL); the middleware
-    /// short-circuits when current time is past this.
+    /// Earliest of (`api_keys.expires_at`, now+TTL).
     pub(crate) expires_at: DateTime<Utc>,
 }
 
@@ -45,10 +33,8 @@ pub(crate) struct AuthCache {
 }
 
 struct Inner {
-    /// `hashed_token` → `CachedAuth`
     by_hash: Cache<String, CachedAuth>,
-    /// `key_id` (`api_keys.id`) → `hashed_token`; lets `invalidate_by_key_id`
-    /// evict without needing the plaintext.
+    /// Lets `invalidate_by_key_id` evict without needing the plaintext.
     by_key_id: Cache<Uuid, String>,
 }
 
@@ -80,9 +66,8 @@ impl AuthCache {
         self.inner.by_hash.insert(hashed_token, value).await;
     }
 
-    /// Evict by `api_keys.id`. Used by the api-key DELETE handler so a revoked
-    /// key stops authenticating immediately rather than ≤ 60 s later.
-    #[allow(dead_code)]
+    /// Evict by `api_keys.id` so a revoked key stops authenticating
+    /// immediately rather than up to 60s later.
     pub(crate) async fn invalidate_by_key_id(&self, key_id: Uuid) {
         if let Some(hash) = self.inner.by_key_id.get(&key_id).await {
             self.inner.by_hash.invalidate(&hash).await;

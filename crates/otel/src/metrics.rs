@@ -24,9 +24,8 @@ pub(crate) struct MetricRegistry {
     gauges: DashMap<Cow<'static, str>, Gauge<f64>>,
 }
 
-/// The instrumentation scope name used when creating the meter. This is
-/// the *instrumentation* identifier (the library producing the metrics),
-/// not the service identifier — `service.name` is carried on the resource.
+/// Instrumentation scope name for the meter (the library producing metrics,
+/// not the service — `service.name` lives on the resource).
 const INSTRUMENTATION_SCOPE: &str = "otel";
 
 impl MetricRegistry {

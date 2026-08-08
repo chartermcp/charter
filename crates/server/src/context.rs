@@ -6,25 +6,22 @@ use axum::http::Method;
 use db::{FieldRow, ResourceRow};
 use serde_json::Value;
 
-/// Action derived from the request's HTTP verb (and, for `/import`,
-/// path-suffix override applied in the middleware). The string form matches
-/// the values stored in `permissions.action`.
+/// Action derived from the request's HTTP verb. String form matches the
+/// values stored in `permissions.action`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
     Read,
     Create,
     Update,
     Delete,
-    /// Bulk-import action, only selected by the `/import` sub-route. Distinct
-    /// from `Create` so a role can be allowed to write rows one at a time
-    /// without being allowed to upload a CSV.
+    /// Only selected by the `/import` sub-route; distinct from `Create` so a
+    /// role can write rows one at a time without uploading a CSV.
     Import,
 }
 
 impl Action {
-    /// `None` for verbs that don't map to a CRUD action (HEAD, OPTIONS, …).
-    /// The middleware turns that into a 405. `Import` is selected later by
-    /// the middleware based on the matched route path, not the HTTP verb.
+    /// `None` for verbs with no CRUD mapping (HEAD, OPTIONS, …) — the
+    /// middleware turns that into a 405.
     pub(crate) const fn from_method(method: &Method) -> Option<Self> {
         Some(match *method {
             Method::GET => Self::Read,
@@ -47,19 +44,16 @@ impl Action {
 }
 
 /// Resolved, role-scoped view of the resource targeted by the current
-/// request. The middleware builds one of these and pushes it onto
-/// `request.extensions_mut()`; handlers pull it out with `Extension<Self>`.
+/// request, pushed onto `request.extensions_mut()` by the middleware.
 #[derive(Debug, Clone)]
 pub(crate) struct ResourceContext {
     pub(crate) resource: ResourceRow,
     pub(crate) action: Action,
     pub(crate) role: String,
-    /// `resource.fields` ∩ `permission.fields` (the rows whose `name` appears
-    /// in the matched permission's allowed-fields list).
+    /// `resource.fields` ∩ `permission.fields`.
     pub(crate) allowed_fields: Vec<FieldRow>,
     pub(crate) filters: Option<Value>,
-    /// Row-level check array from the matched permission. Carried for parity
-    /// with the registry shape; not consumed by the current handlers.
+    /// Row-level check array; carried for parity, not yet consumed.
     #[allow(dead_code)]
     pub(crate) checks: Option<Value>,
 }

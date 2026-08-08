@@ -48,8 +48,7 @@ async fn token_exchange_succeeds_with_correct_password() {
 
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.expect("json body");
-    // JSON:API: api-key resource under `data`, plaintext token + user info in
-    // `meta`.
+    // JSON:API: api-key resource under `data`, plaintext token + user info in `meta`.
     assert_eq!(body["data"]["type"], json!("apiKey"));
     let key = body["meta"]["token"]
         .as_str()
@@ -57,7 +56,6 @@ async fn token_exchange_succeeds_with_correct_password() {
     assert!(key.starts_with("sna_"), "token should be a Charter api-key");
     assert_eq!(body["meta"]["user"]["email"].as_str(), Some(email.as_str()));
 
-    // Sanity: the new key authenticates against /whoami.
     let whoami = anon
         .get(app.url("/api/auth/whoami"))
         .bearer_auth(key)
@@ -127,8 +125,7 @@ async fn token_exchange_throttles_after_repeated_failures() {
         );
     }
 
-    // 6th attempt — even with the *correct* password — must be rate-limited
-    // because the throttle is pre-check.
+    // 6th attempt is rate-limited even with the correct password: the throttle is pre-check.
     let response = anon
         .post(app.url("/api/auth/token"))
         .header("x-forwarded-for", "203.0.113.7")
@@ -152,7 +149,6 @@ async fn token_exchange_throttles_after_repeated_failures() {
         "Retry-After should be within the throttle window, got {secs}"
     );
 
-    // A different IP is not throttled.
     let other_ip = anon
         .post(app.url("/api/auth/token"))
         .header("x-forwarded-for", "198.51.100.42")
@@ -189,7 +185,6 @@ async fn token_exchange_records_and_clears_throttle_rows() {
         .expect("throttle row recorded");
     assert_eq!(count, 3, "each failure increments the throttle counter");
 
-    // A successful exchange clears the counter for that (scope, ip).
     let ok = anon
         .post(app.url("/api/auth/token"))
         .header("x-forwarded-for", ip)

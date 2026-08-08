@@ -20,11 +20,9 @@ impl From<csv::Error> for ImportError {
     }
 }
 
-/// One per-row validation problem.
-///
-/// `row_index` is zero-based **excluding the header**; `field` is the
-/// resource field name (or empty for row-level errors). `code` matches the
-/// JSON:API error code the handler will emit.
+/// One per-row validation problem. `row_index` is zero-based excluding the
+/// header; `field` is the resource field name (or empty for row-level
+/// errors).
 #[derive(Debug, Clone)]
 pub struct RowError {
     pub row_index: usize,

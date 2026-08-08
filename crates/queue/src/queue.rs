@@ -1,13 +1,10 @@
-//! The backend-agnostic [`Queue`] port plus the ergonomic [`QueueExt`] dispatch
-//! surface.
+//! The backend-agnostic [`Queue`] port plus the ergonomic [`QueueExt`]
+//! dispatch surface.
 //!
-//! [`Queue`] is intentionally object-safe — its methods are non-generic and take
-//! concrete `*Spec` arguments — so it can live behind `Arc<dyn Queue>` and be
-//! swapped per backend (Postgres today via [`crate::PostgresQueue`]). The
-//! generic, Laravel-style `dispatch*` helpers that callers
-//! actually reach for ride on [`QueueExt`], a blanket-implemented extension
-//! trait: each serializes a [`Job`] into a spec and delegates to the object-safe
-//! core, so they stay callable on a `dyn Queue`.
+//! [`Queue`] is object-safe (non-generic methods, concrete `*Spec` args) so
+//! it can live behind `Arc<dyn Queue>`. [`QueueExt`], blanket-implemented
+//! over it, provides the generic `dispatch*` helpers callers actually use,
+//! each serializing a [`Job`] into a spec for the object-safe core.
 
 use std::time::Duration;
 
@@ -45,11 +42,8 @@ pub struct DispatchedBatch {
     pub job_ids: Vec<Uuid>,
 }
 
-/// Object-safe enqueue port. Implemented per backend and stored as
-/// `Arc<dyn Queue>`.
-///
-/// Callers normally reach for the generic [`QueueExt`] helpers rather than these
-/// two methods directly.
+/// Object-safe enqueue port, implemented per backend and stored as
+/// `Arc<dyn Queue>`. Callers normally reach for [`QueueExt`] instead.
 #[async_trait::async_trait]
 pub trait Queue: Send + Sync {
     /// Persist one job and return its id.
@@ -60,12 +54,9 @@ pub trait Queue: Send + Sync {
     async fn enqueue_batch(&self, spec: BatchSpec) -> Result<DispatchedBatch>;
 }
 
-/// Ergonomic, Laravel-style dispatch surface over any [`Queue`].
-///
-/// Blanket-implemented for every `Queue` (including `dyn Queue`), so these are
-/// callable on `Arc<dyn Queue>` once `QueueExt` is in scope. Each method
-/// serializes the [`Job`] into an [`EnqueueSpec`] and delegates to the
-/// object-safe core.
+/// Ergonomic dispatch surface over any [`Queue`], blanket-implemented so
+/// it's callable on `Arc<dyn Queue>`. Each method serializes the [`Job`]
+/// into an [`EnqueueSpec`] and delegates to the object-safe core.
 #[async_trait::async_trait]
 pub trait QueueExt: Queue {
     /// Run as soon as a worker is free.

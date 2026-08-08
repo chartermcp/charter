@@ -1,40 +1,46 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, FromRow, PgPool};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Database, DatabaseError, DatabaseExt, Result};
 
 /// OIDC client registration row. Created by RFC 7591 dynamic-registration as
 /// well as manual admin entries.
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+///
+/// Serializes as Better-Auth's camelCase wire format but deserializes from the
+/// port's `snake_case` `to_jsonb(row)` projection via `#[serde(alias = ...)]`
+/// on each renamed field.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OauthApplicationRow {
     pub id: Uuid,
     pub name: String,
     pub icon: Option<String>,
     /// JSON-encoded RFC 7591 metadata (text per Better Auth schema).
     pub metadata: Option<String>,
-    #[serde(rename = "clientId")]
+    #[serde(rename = "clientId", alias = "client_id")]
     pub client_id: String,
     /// Hashed `client_secret` (e.g. argon2). NULL for public clients.
-    #[serde(rename = "clientSecret")]
+    #[serde(rename = "clientSecret", alias = "client_secret")]
     pub client_secret: Option<String>,
     /// JSON array of redirect URIs, stored as text per Better Auth schema.
-    #[serde(rename = "redirectUrls")]
+    #[serde(rename = "redirectUrls", alias = "redirect_urls")]
     pub redirect_urls: String,
     /// Client type: "web" | "native" | "user-agent-based" | "public".
-    #[sqlx(rename = "type")]
     #[serde(rename = "type")]
     pub r#type: String,
     pub disabled: Option<bool>,
-    #[serde(rename = "userId")]
+    #[serde(rename = "userId", alias = "user_id")]
     pub user_id: Option<Uuid>,
-    #[serde(rename = "createdAt")]
+    #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
-    #[serde(rename = "updatedAt")]
+    #[serde(rename = "updatedAt", alias = "updated_at")]
     pub updated_at: DateTime<Utc>,
 }
 
+/// Insert input for [`OauthApplications::create`].
 #[derive(Debug, Clone)]
 pub struct CreateOauthApplication {
     pub name: String,
@@ -47,65 +53,78 @@ pub struct CreateOauthApplication {
     pub user_id: Option<Uuid>,
 }
 
-const SELECT_COLS: &str = "id, name, icon, metadata, client_id, client_secret, redirect_urls, \
-     type, disabled, user_id, created_at, updated_at";
-
-#[derive(Debug, Clone)]
+/// Query builder over the `oauth_applications` table.
+#[derive(Clone)]
 pub struct OauthApplications {
-    pool: PgPool,
+    db: Arc<dyn Database>,
 }
 
 impl OauthApplications {
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(db: Arc<dyn Database>) -> Self {
+        Self { db }
     }
 
     pub async fn find_by_client_id(&self, client_id: &str) -> Result<Option<OauthApplicationRow>> {
-        let row = sqlx::query_as::<_, OauthApplicationRow>(AssertSqlSafe(format!(
-            "SELECT {SELECT_COLS} FROM oauth_applications WHERE client_id = $1"
-        )))
-        .bind(client_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<OauthApplicationRow>(
+                "SELECT to_jsonb(o) FROM oauth_applications o WHERE o.client_id = $1",
+                &[json!(client_id)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     pub async fn create(&self, input: CreateOauthApplication) -> Result<OauthApplicationRow> {
-        let row = sqlx::query_as::<_, OauthApplicationRow>(AssertSqlSafe(format!(
-            "INSERT INTO oauth_applications
-                 (name, icon, metadata, client_id, client_secret,
-                  redirect_urls, type, user_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             RETURNING {SELECT_COLS}"
-        )))
-        .bind(&input.name)
-        .bind(&input.icon)
-        .bind(&input.metadata)
-        .bind(&input.client_id)
-        .bind(&input.client_secret)
-        .bind(&input.redirect_urls)
-        .bind(&input.r#type)
-        .bind(input.user_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row)
+        let rows = self
+            .db
+            .query_as::<OauthApplicationRow>(
+                "WITH inserted AS (
+                     INSERT INTO oauth_applications
+                         (name, icon, metadata, client_id, client_secret,
+                          redirect_urls, type, user_id)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid)
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(inserted) FROM inserted",
+                &[
+                    json!(input.name),
+                    json!(input.icon),
+                    json!(input.metadata),
+                    json!(input.client_id),
+                    json!(input.client_secret),
+                    json!(input.redirect_urls),
+                    json!(input.r#type),
+                    json!(input.user_id),
+                ],
+            )
+            .await?;
+
+        rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+        })
     }
 
     pub async fn disable(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query(
-            "UPDATE oauth_applications SET disabled = true, updated_at = now() WHERE id = $1",
-        )
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
+        let updated = self
+            .db
+            .execute(
+                "UPDATE oauth_applications SET disabled = true, updated_at = now() \
+                 WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
+            .await?;
+        Ok(!updated.is_empty())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let result = sqlx::query("DELETE FROM oauth_applications WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
+        let deleted = self
+            .db
+            .execute(
+                "DELETE FROM oauth_applications WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                &[json!(id)],
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        Ok(!deleted.is_empty())
     }
 }

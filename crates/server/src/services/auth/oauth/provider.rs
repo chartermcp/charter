@@ -1,11 +1,6 @@
-//! Social-login providers we support and the per-provider URL config.
-//!
-//! The canonical `OAuthProviders` / `Provider` / `ProviderConfig` definitions
-//! live here (US-003, D2) and are carried on
-//! [`AuthConfig`](super::super::config::AuthConfig). They are re-exported from
-//! the crate root so `api` can `pub use server::{OAuthProviders, Provider,
-//! ProviderConfig}`, and consumed directly by the OAuth flow
-//! ([`super::flow`]).
+//! Social-login providers we support and the per-provider URL config, carried
+//! on [`AuthConfig`](super::super::config::AuthConfig) and re-exported from
+//! the crate root.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {

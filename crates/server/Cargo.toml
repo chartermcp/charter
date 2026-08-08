@@ -19,7 +19,6 @@ db = { path = "../db" }
 docs = { path = "../docs" }
 types = { path = "../types" }
 hmac = "0.12"
-jsonwebtoken = { version = "9", default-features = false }
 ledger = { path = "../ledger" }
 queue = { path = "../queue" }
 mcp_server = { path = "../mcp_server" }

@@ -1,11 +1,8 @@
 //! `/v1/metadata/fields` CRUD, over the [`registry::Fields`]
 //! validate-then-persist wrapper.
 //!
-//! `fields` is a child of `resources`, so each row carries a `resource`
-//! relationship. The `enum_values`/`validations` jsonb translation that used
-//! to live in `FieldService`, then inline in the create/update handlers,
-//! now lives in `crates/registry` (see its module doc) so the MCP tool
-//! surface and the config importer share the same shaping and validation.
+//! Each row carries a `resource` relationship, since fields are children of
+//! `resources`.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -69,37 +66,52 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, MetadataError> {
-    let rows = registry::Fields::new(state.db())
-        .list(FieldsFilter {
-            resource_id: q.resource_id,
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "fields", async {
+        let rows = registry::Fields::new(state.db())
+            .list(FieldsFilter {
+                resource_id: q.resource_id,
+            })
+            .await?;
+        Ok(Collection {
+            data: rows.iter().map(AsResource::as_resource).collect(),
         })
-        .await?;
-    Ok(Collection {
-        data: rows.iter().map(AsResource::as_resource).collect(),
     })
+    .await
 }
 
 pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = registry::Fields::new(state.db())
-        .get(id)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "fields", async {
+        let row = registry::Fields::new(state.db())
+            .get(id)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     Parsed(body): Parsed<CreateFieldInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let row = registry::Fields::new(state.db()).create(body).await?;
-    Ok(Created(Document {
-        data: row.as_resource(),
-    }))
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "create", "fields", async {
+        let row = registry::Fields::new(state.db()).create(body).await?;
+        // `FieldRow` lacks the parent resource's name (the cache key), and
+        // field mutations are rare, so wipe the whole cache rather than resolve it.
+        state.resource_cache().invalidate_all();
+        Ok(Created(Document {
+            data: row.as_resource(),
+        }))
+    })
+    .await
 }
 
 pub(crate) async fn update(
@@ -107,22 +119,32 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdateFieldInput>,
 ) -> Result<Document, MetadataError> {
-    let row = registry::Fields::new(state.db())
-        .update(id, body)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "update", "fields", async {
+        let row = registry::Fields::new(state.db())
+            .update(id, body)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        state.resource_cache().invalidate_all();
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if registry::Fields::new(state.db()).delete(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(MetadataError::NotFound)
-    }
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "delete", "fields", async {
+        if registry::Fields::new(state.db()).delete(id).await? {
+            state.resource_cache().invalidate_all();
+            Ok(StatusCode::NO_CONTENT)
+        } else {
+            Err(MetadataError::NotFound)
+        }
+    })
+    .await
 }

@@ -1,18 +1,11 @@
 //! Schema setup for the background-job queue tables.
 //!
-//! `queue_jobs` holds pending and in-flight work; `queue_failed_jobs` is the
-//! dead-letter table once `attempts >= max_attempts`. The partial index on
-//! `(queue, available_at) WHERE reserved_until IS NULL` is what makes the
-//! `FOR UPDATE SKIP LOCKED` claim cheap.
-//!
-//! `queue_job_batches` mirrors Laravel's `job_batches` table. Jobs dispatched
-//! as part of a batch carry `queue_jobs.batch_id`; the runner updates the
-//! batch counters on terminal outcomes.
-//!
-//! `csv_imports` / `csv_import_rows` back the `/v1/{resource}/import` endpoint.
-//! The handler stages every validated row into `csv_import_rows`, then
-//! dispatches a `queue_job_batches` of `ImportBatchJob`s that each insert ≤10
-//! rows.
+//! `queue_jobs` holds pending/in-flight work; `queue_failed_jobs` is the
+//! dead-letter table. The partial index on `(queue, available_at) WHERE
+//! reserved_until IS NULL` is what makes the `FOR UPDATE SKIP LOCKED` claim
+//! cheap. `queue_job_batches` mirrors Laravel's `job_batches` table; jobs in a
+//! batch carry `queue_jobs.batch_id`. `csv_imports` / `csv_import_rows` back
+//! the `/v1/{resource}/import` endpoint.
 
 use sqlx::PgPool;
 

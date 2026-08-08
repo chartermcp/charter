@@ -16,10 +16,6 @@ use crate::RegistryError;
 use crate::rules::{HTTP_ACTIONS, NAME_MAX};
 
 /// Validate-then-persist wrapper over [`db::Permissions`].
-///
-/// Mirrors `db::Permissions`'s naming and `::new(db: Arc<dyn Database>)`
-/// constructor shape, so a call site migrating from `db::Permissions` to
-/// this type only needs to change a `use`.
 #[derive(Clone)]
 pub struct Permissions {
     repo: db::Permissions,
@@ -71,12 +67,8 @@ impl Permissions {
     }
 
     /// Validate `input`, shape the jsonb columns, then apply the patch.
-    /// `None` means no row matched `id`.
-    ///
-    /// Unlike `Fields::update`, this needs no read: a permission's
-    /// `role`/`action`/`fields` checks are independent of one another and of
-    /// any existing row state, so there's no "effective value" to resolve
-    /// first.
+    /// `None` means no row matched `id`. Unlike `Fields::update`, this needs
+    /// no read — checks are independent of any existing row state.
     pub async fn update(
         &self,
         id: Uuid,
@@ -126,24 +118,20 @@ impl Permissions {
         Ok(self.repo.delete(id).await?)
     }
 
-    /// DB-free validation entry point for `CreatePermissionInput`.
-    ///
-    /// Lets `crates/config` validate a permission before running its own
-    /// upsert SQL, without a `Database` handle. Skips the `action` `one_of`
-    /// check that [`Self::validate_create`] applies (against
-    /// [`crate::rules::HTTP_ACTIONS`], the four CRUD verbs): config's
-    /// `config::types::Action` enum has a fifth variant, `import`, which the
-    /// HTTP/MCP allow-list would incorrectly reject. See the doc on
-    /// [`crate::rules::HTTP_ACTIONS`] for the full rationale.
+    /// DB-free validation entry point for `CreatePermissionInput`, used by
+    /// `crates/config` without a `Database` handle. Skips the `action`
+    /// `one_of` check against [`crate::rules::HTTP_ACTIONS`] since config's
+    /// `Action` enum allows a fifth variant, `import`, that check would
+    /// reject.
     pub fn validate_shape(input: &CreatePermissionInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         push_role_and_fields_errors(&mut v, &input.role, &input.fields);
         v.finish()
     }
 
-    /// The HTTP/MCP-facing validation `create` uses: everything
-    /// [`Self::validate_shape`] checks, plus the `action` `one_of` check
-    /// against the narrower CRUD-only allow-list those two callers enforce.
+    /// HTTP/MCP-facing validation: everything [`Self::validate_shape`]
+    /// checks, plus the `action` `one_of` check against the CRUD-only
+    /// allow-list.
     fn validate_create(input: &CreatePermissionInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         push_role_and_fields_errors(&mut v, &input.role, &input.fields);
@@ -248,13 +236,46 @@ mod tests {
 
     #[test]
     fn validate_shape_skips_the_action_one_of_check() {
-        // `import` is rejected by `Permissions::create`'s internal
-        // `validate_create` (via HTTP_ACTIONS) but accepted by
-        // `validate_shape`, since config's own `Action` enum allows it.
         let input = CreatePermissionInput {
             action: "import".to_owned(),
             ..valid()
         };
         assert!(Permissions::validate_shape(&input).is_ok());
+    }
+
+    #[test]
+    fn validate_create_rejects_invalid_action() {
+        let input = CreatePermissionInput {
+            action: "frobnicate".to_owned(),
+            ..valid()
+        };
+        let err =
+            Permissions::validate_create(&input).expect_err("out-of-vocabulary action is invalid");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "action" && e.code == "invalid_value"),
+            "{:?}",
+            err.errors
+        );
+    }
+
+    #[test]
+    fn validate_create_rejects_import_action() {
+        // `import` is valid in config's `Action` enum but not in the
+        // metadata endpoint's HTTP_ACTIONS allow-list.
+        let input = CreatePermissionInput {
+            action: "import".to_owned(),
+            ..valid()
+        };
+        let err = Permissions::validate_create(&input)
+            .expect_err("import is not in HTTP_ACTIONS, so validate_create must reject it");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "action" && e.code == "invalid_value"),
+            "{:?}",
+            err.errors
+        );
     }
 }

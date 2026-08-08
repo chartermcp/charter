@@ -1,11 +1,6 @@
-//! Auth configuration loaded from the environment at startup.
-//!
-//! Moved here from `crates/api/src/services/auth/config.rs` (D2): `server` now
-//! owns the canonical `AuthConfig` and `api` re-exports it via `pub use
-//! server::AuthConfig`. Carries the cookie signing key, session TTL, the
-//! password policy ([`credentials::PasswordPolicy`]), the email-login toggles,
-//! and the OAuth provider config ([`OAuthProviders`]). The OAuth *flow* is
-//! US-004; the provider types are configuration-only for now.
+//! Auth configuration loaded from the environment at startup: cookie signing
+//! key, session TTL, password policy, email-login toggles, and OAuth
+//! provider config.
 
 use std::time::Duration;
 
@@ -15,36 +10,28 @@ use crate::services::auth::oauth::{OAuthProviders, Provider};
 
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
-    /// HMAC key used to sign session cookies. Must be at least 64 bytes for
-    /// `SignedCookieJar`; the loader pads/truncates to 64 deterministically.
+    /// HMAC key used to sign session cookies; padded/truncated to 64 bytes.
     pub cookie_signing_key: Vec<u8>,
     /// Lifetime of a fresh session row.
     pub session_ttl: Duration,
     /// Whether to set the `Secure` cookie attribute. Off in dev, on in prod.
     pub cookie_secure: bool,
     /// Whether `/sign-up/email` + `/sign-in/email` are accepting requests.
-    /// Mirrors `ENABLE_EMAIL_PASSWORD_LOGIN` from the Deno config.
     pub email_password_enabled: bool,
     /// Whether `/sign-in/email` rejects unverified accounts.
     pub require_email_verification: bool,
     /// Role assigned to new users when no other role is specified.
     pub default_role: String,
-    /// Role required to access `/v1/metadata` endpoints. Defaults to
-    /// `"admin"`; override with `CHARTER_ADMIN_ROLE` for environments where
-    /// the privileged role goes by a different name.
+    /// Role required to access `/v1/metadata` endpoints. Defaults to `"admin"`.
     pub admin_role: String,
-    /// Public base URL of *this* server. Used to build the OAuth
-    /// `redirect_uri` and the default post-login redirect target.
-    /// Mirrors `BETTER_AUTH_URL`.
+    /// Public base URL of this server; used for the OAuth `redirect_uri` and
+    /// the default post-login redirect target.
     pub base_url: String,
-    /// Whitelist of origins (<scheme://host>[:port]) accepted as
-    /// `callbackURL` values on the OAuth authorize endpoint. The base URL is
-    /// always trusted in addition to anything in this list.
+    /// Whitelist of origins accepted as `callbackURL` on the OAuth authorize
+    /// endpoint, in addition to `base_url`.
     pub trusted_origins: Vec<String>,
-    /// Password requirements + the password-signup toggle, loaded from the
-    /// `PASSWORD_*` and `ENABLE_PASSWORD_SIGNUP` env vars. Note that
-    /// `signup_enabled` gates *only* sign-up, whereas `email_password_enabled`
-    /// above gates both sign-up and sign-in.
+    /// Password requirements + the password-signup toggle. `signup_enabled`
+    /// gates only sign-up, whereas `email_password_enabled` gates both.
     pub password_policy: credentials::PasswordPolicy,
     /// Per-provider OAuth client config (Google, GitHub, ...).
     pub providers: OAuthProviders,
@@ -52,10 +39,6 @@ pub struct AuthConfig {
 
 impl AuthConfig {
     /// Load from environment variables, falling back to dev-safe defaults.
-    ///
-    /// In production the operator must set `COOKIE_SIGNING_KEY` (hex- or
-    /// base64-encoded). In dev we accept any non-empty value or fall back to a
-    /// deterministic dev key so the server can boot without configuration.
     pub fn from_env() -> Self {
         let cookie_secure = matches!(
             std::env::var("APP_ENV").as_deref(),
@@ -80,8 +63,7 @@ impl AuthConfig {
                     rand::rng().fill_bytes(&mut rng_bytes);
                     rng_bytes.to_vec()
                 } else {
-                    // Dev-only deterministic key. Long enough for SignedCookieJar
-                    // (which requires >= 64 bytes after the cookie crate's hash).
+                    // Dev-only deterministic key, >= 64 bytes for SignedCookieJar.
                     b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa"
                         .to_vec()
                 }
@@ -136,9 +118,8 @@ impl AuthConfig {
         Key::from(&self.cookie_signing_key)
     }
 
-    /// `{base_url}/api/auth/oauth/{provider}/callback`. This MUST match
-    /// whatever's registered with the `IdP`, hence the construction is
-    /// centralized.
+    /// `{base_url}/api/auth/oauth/{provider}/callback`; must match what's
+    /// registered with the IdP.
     pub fn callback_redirect_url(&self, provider: Provider) -> String {
         format!(
             "{}/api/auth/oauth/{}/callback",
@@ -147,10 +128,8 @@ impl AuthConfig {
         )
     }
 
-    /// Per-request guard against open redirects. A `callbackURL` is accepted
-    /// iff its origin (scheme + host + port) matches our own `base_url` or
-    /// appears in `trusted_origins`. Anything else is rejected before we hand
-    /// it to the browser.
+    /// Guards against open redirects: accepts a `callbackURL` only if its
+    /// origin matches `base_url` or `trusted_origins`.
     pub fn is_trusted_origin(&self, url: &str) -> bool {
         let Some(candidate_origin) = origin_of(url) else {
             return false;
@@ -164,8 +143,8 @@ impl AuthConfig {
     }
 }
 
-/// Extract `scheme://host[:port]` from a URL. We do this by hand rather than
-/// pulling in `url::Url` — this is the only place we need it.
+/// Extract `scheme://host[:port]` from a URL by hand (the only place we
+/// need URL parsing, so `url::Url` isn't pulled in).
 #[allow(clippy::string_slice)] // All offsets come from `find()` (UTF-8 boundary) or are the literal `+ 3` after the ASCII `"://"`.
 fn origin_of(url: &str) -> Option<String> {
     let scheme_end = url.find("://")?;

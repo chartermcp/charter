@@ -42,33 +42,28 @@ const WRAP_WIDTH: usize = 72;
 // convention would put literal backticks in front of the user.
 #[allow(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
-// `after_help` renders on both `-h` and `--help`; `after_long_help` renders only
-// on `--help`, so `-h` stays a terse one-liner. `charter mcp --help` output is
-// unchanged by this switch.
+// `after_long_help` renders only on `--help`, so `-h` stays a terse one-liner.
 #[command(after_long_help = config_help())]
 pub(crate) struct McpArgs {
     /// Skip applying the database schema on startup
     ///
-    /// Shares CHARTER_DISABLE_SCHEMA_INIT with `charter serve`, so one variable
-    /// governs both. Set it when the database is migrated out-of-band and a
-    /// missing table should be a hard error rather than something a restart
-    /// silently creates.
+    /// Shares CHARTER_DISABLE_SCHEMA_INIT with `charter serve`. Set it when
+    /// the database is migrated out-of-band and a missing table should be a
+    /// hard error rather than something a restart silently creates.
     #[arg(long, env = "CHARTER_DISABLE_SCHEMA_INIT", value_parser = crate::flags::truthy)]
     no_schema_init: bool,
 }
 
 impl McpArgs {
-    // sync entrypoint: dispatch stays uniform across subcommands
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         // Captured before the runtime starts so the `async move` block below
-        // owns a handle without borrowing `ctx` across the block.
+        // owns a handle without borrowing `ctx`.
         let telemetry = ctx.telemetry();
 
-        // Two threads, not one: the embedded worker below is a second
-        // independently-progressing concern, and on a current-thread runtime a
-        // burst of job work would show up as latency on the client's next tool
-        // call. Two rather than `available_parallelism()` because this is a
-        // per-client child process — a desktop app may have several running.
+        // Two threads, not one: the embedded worker is a second
+        // independently-progressing concern that would otherwise show up as
+        // client-facing latency. Not `available_parallelism()` — this is a
+        // per-client child process, and a desktop app may run several.
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -81,8 +76,7 @@ impl McpArgs {
             let pg = db::Postgres::connect(&options)
                 .await
                 .map_err(std::io::Error::other)?;
-            // Taken before `pg` moves into the trait object: the schema call
-            // and the worker both need the native pool.
+            // Taken before `pg` moves into the trait object below.
             let pool = pg.pool().clone();
 
             if self.no_schema_init {
@@ -95,11 +89,9 @@ impl McpArgs {
 
             let db: Arc<dyn Database> = Arc::new(pg);
 
-            // The banner waits until the pool is open and the schema is in
-            // place so `✓ postgres connected` can't lie, and goes to stderr
-            // because stdout is the JSON-RPC channel. A client that spawns us
-            // as a child pipes stderr to its log, where a banner is only noise
-            // — so print it for a human only.
+            // Waits until the pool is open and the schema is in place so
+            // `✓ postgres connected` can't lie; goes to stderr (not stdout,
+            // the JSON-RPC channel) and only when a human is attached.
             let banner = banner(
                 &connection_label(&options.url),
                 &mcp_server::tools(),
@@ -108,9 +100,7 @@ impl McpArgs {
             crate::output::banner_if_tty(&banner)?;
 
             // Nothing else consumes the queue in a stdio-only setup, so run a
-            // worker for exactly as long as the session lasts. The shutdown
-            // fires whether `as_stdio` returned cleanly or with an error, so a
-            // failed session can't leave the worker holding the runtime open.
+            // worker for exactly as long as the session lasts.
             let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
             let worker = tokio::spawn(async move {
                 server::jobs::worker(pool, telemetry)
@@ -120,10 +110,8 @@ impl McpArgs {
                     .await
             });
 
-            // The `tracing` subscriber `cli::run()` installs writes to stderr
-            // (see `crate::logging`), never stdout — so it and this module's
-            // stdio session can coexist without either corrupting the other's
-            // channel.
+            // The `tracing` subscriber writes to stderr, never stdout, so it
+            // can coexist with this module's stdio session.
             let session = DatabaseService::new(db).as_stdio().await;
 
             // A receive error means the worker is already gone; either way the
@@ -150,10 +138,8 @@ fn config_help() -> String {
     )
 }
 
-/// The startup banner, as one block ready to write.
-///
-/// Built as a string rather than written line by line so it can be asserted
-/// against whole, and so nothing else can interleave with a half-written banner.
+/// The startup banner, as one block ready to write — built as a string, not
+/// written line by line, so nothing can interleave with a half-written banner.
 fn banner(target: &str, tools: &[ToolInfo], queues: &[&str]) -> String {
     let listing: String = group(tools)
         .into_iter()
@@ -240,10 +226,10 @@ fn indent(block: &str) -> String {
 
 /// A `host/database` label for a connection URL.
 ///
-/// Hand-parsed rather than handed to `PgConnectOptions`, which fills unset parts
-/// from `PGHOST` and friends — the label should describe the URL we were given,
-/// not what libpq would make of it. Userinfo is dropped, so a password in
-/// `DATABASE_URL` can never reach the terminal.
+/// Hand-parsed rather than handed to `PgConnectOptions` (which fills unset
+/// parts from `PGHOST` and friends) so the label describes the URL we were
+/// given. Userinfo is dropped, so a password in `DATABASE_URL` never reaches
+/// the terminal.
 fn connection_label(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
@@ -289,9 +275,8 @@ mod tests {
 
     use super::*;
 
-    /// The queue set a real session reports. Spelled out rather than taken
-    /// from `server::jobs::QUEUES` so the exact-layout assertion below stays a
-    /// statement about *this* module's formatting, not about that list.
+    /// Spelled out rather than taken from `server::jobs::QUEUES`, so the
+    /// layout assertions below test this module's formatting, not that list.
     const QUEUES: &[&str] = &["default", "imports", "webhooks"];
 
     fn tool(name: &str, group: ToolGroup) -> ToolInfo {
@@ -339,8 +324,6 @@ mod tests {
     fn the_worker_line_lists_every_queue() {
         let banner = banner("db/x", &[tool("get_record", ToolGroup::Data)], QUEUES);
 
-        // The queues the embedded worker consumes are the one part of the
-        // banner a user checks against a job that isn't running.
         assert!(
             banner.contains("✓ worker running              default, imports, webhooks\n"),
             "{banner}"
@@ -438,9 +421,7 @@ mod tests {
         assert!(help.contains("\"args\": [\"mcp\"]"));
     }
 
-    /// A `value_parser` whose output type disagrees with `ArgAction::SetTrue` is
-    /// a debug-assert failure, so this catches a malformed derive under
-    /// `cargo test` rather than at first run.
+    /// Catches a malformed derive under `cargo test` rather than at first run.
     #[test]
     fn the_derive_is_well_formed() {
         <McpArgs as clap::Args>::augment_args(clap::Command::new("mcp")).debug_assert();

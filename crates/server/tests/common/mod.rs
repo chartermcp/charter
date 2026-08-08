@@ -1,6 +1,9 @@
-//! Shared integration-test helpers: a throwaway Postgres testcontainer plus
-//! seeders for the auth tables (`users` / `api_keys` / `sessions`) and a
-//! signed-session-cookie minter that mirrors the server's cookie scheme.
+//! Shared integration-test helpers for the tests remaining in this crate
+//! (e.g. `telemetry.rs`, which injects a custom otel recorder unreachable
+//! from outside `server`): a throwaway Postgres testcontainer plus seeders
+//! for `users` / `api_keys` and the registry (`resources`/`fields`/
+//! `permissions`) fixtures. Session/cookie helpers now live in the `tests`
+//! workspace member's `TestApp` harness (`tests/src/lib.rs`).
 
 #![allow(
     dead_code,
@@ -20,8 +23,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{Duration as ChronoDuration, Utc};
-use db::auth::{ApiKeys, CreateApiKey, CreateSession, CreateUser, Sessions, Users};
+use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
 use db::{
     CreateField, CreatePermission, CreateResource, Database, Fields, Manager, Permissions,
     Resources,
@@ -35,37 +37,14 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres as PostgresImage;
 use uuid::Uuid;
 
-/// The cookie signing key the tests pass to `AppState::with_cookie_key`, reused
-/// here to sign session cookies. Must be >= 64 bytes for `cookie::Key::from`.
-pub const COOKIE_KEY: &[u8] =
-    b"charter-server-integration-test-cookie-signing-key-aaaaaaaaaaaaaaaaaaaaaa";
-
-/// Matches `services::auth::cookies::SESSION_COOKIE_NAME`.
-pub const SESSION_COOKIE_NAME: &str = "charter_auth_session_token";
-
-/// A running Postgres testcontainer plus a connected pool. Holding `_container`
-/// keeps the container alive for the lifetime of the test.
+/// A running Postgres testcontainer plus a connected pool (holding `_container` keeps it alive).
 pub struct TestDb {
     _container: testcontainers::ContainerAsync<PostgresImage>,
     pub pool: PgPool,
 }
 
-/// Start a throwaway Postgres, connect a pool, apply the standard schema
-/// (registry + auth + queue tables, plus the `ledger` module), and stamp the
-/// `setup` table as installed so the `require_setup` gate opens.
-///
-/// Most tests drive the data/auth/metadata planes, which are all closed until
-/// install; stamping here keeps them green without running the real install
-/// flow. Tests that exercise install itself use [`start_db_uninstalled`].
+/// Start a throwaway Postgres and apply the standard schema (registry + auth + queue + `ledger`).
 pub async fn start_db() -> TestDb {
-    let db = start_db_uninstalled().await;
-    mark_installed(&db.pool).await;
-    db
-}
-
-/// Like [`start_db`], but leaves the `setup` table empty (not installed) so the
-/// setup/gating tests can drive the real `POST /v1/metadata/setup` flow.
-pub async fn start_db_uninstalled() -> TestDb {
     let container = PostgresImage::default()
         .with_tag("17-alpine")
         .start()
@@ -96,19 +75,7 @@ pub async fn start_db_uninstalled() -> TestDb {
     }
 }
 
-/// Stamp the singleton `setup` row as installed. `installed_by` is nullable, so
-/// no user row is required. Idempotent via the `_setup_singleton` unique index.
-pub async fn mark_installed(pool: &PgPool) {
-    sqlx::query(
-        "INSERT INTO setup (started_at, installed_at) VALUES (CURRENT_DATE, CURRENT_DATE) \
-         ON CONFLICT DO NOTHING",
-    )
-    .execute(pool)
-    .await
-    .expect("stamp setup installed");
-}
-
-/// SHA-256(base64url, no pad) — the same hashing the server applies to a bearer
+/// SHA-256(base64url, no pad) — matches the server's hashing of a bearer
 /// token before looking it up in `api_keys.key`.
 pub fn hash_api_key(plaintext: &str) -> String {
     let mut hasher = Sha256::new();
@@ -118,12 +85,18 @@ pub fn hash_api_key(plaintext: &str) -> String {
 
 /// Insert a user and return its id.
 pub async fn seed_user(pool: &PgPool) -> Uuid {
-    Users::new(pool.clone())
+    seed_user_with_role(pool, "user").await
+}
+
+/// Seed a user with an explicit `role` (`"admin"` is what passes `require_admin`).
+pub async fn seed_user_with_role(pool: &PgPool, role: &str) -> Uuid {
+    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    Users::new(db)
         .create(CreateUser {
             name: "Test User".to_owned(),
             email: format!("user-{}@example.com", Uuid::new_v4()),
             email_verified: Some(true),
-            role: Some("user".to_owned()),
+            role: Some(role.to_owned()),
             ..Default::default()
         })
         .await
@@ -131,12 +104,12 @@ pub async fn seed_user(pool: &PgPool) -> Uuid {
         .id
 }
 
-/// Mint an API key for `user_id`, persist its hash, and return the plaintext
-/// token to send as `Authorization: Bearer <token>`.
+/// Mint an API key for `user_id` and return the plaintext bearer token.
 pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
     let plaintext = format!("sna_{}", Uuid::new_v4().simple());
     let key_hash = hash_api_key(&plaintext);
-    ApiKeys::new(pool.clone())
+    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    ApiKeys::new(db)
         .create(CreateApiKey {
             user_id,
             key_hash,
@@ -146,40 +119,6 @@ pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
         .expect("create api key");
     plaintext
 }
-
-/// Overwrite a user's `role` column — the metadata gating tests promote a
-/// freshly-seeded user to the admin role (default `"admin"`).
-pub async fn set_role(pool: &PgPool, user_id: Uuid, role: &str) {
-    sqlx::query("UPDATE users SET role = $1 WHERE id = $2")
-        .bind(role)
-        .bind(user_id)
-        .execute(pool)
-        .await
-        .expect("set user role");
-}
-
-/// Create a live (1 h) session for `user_id` and return its opaque token.
-pub async fn mint_session(pool: &PgPool, user_id: Uuid) -> String {
-    let token = Uuid::new_v4().simple().to_string();
-    Sessions::new(pool.clone())
-        .create(CreateSession {
-            user_id,
-            token: token.clone(),
-            expires_at: Utc::now() + ChronoDuration::hours(1),
-            ip_address: None,
-            user_agent: None,
-        })
-        .await
-        .expect("create session");
-    token
-}
-
-// ---------------------------------------------------------------------------
-// Registry fixtures: build resources + fields + permissions directly through
-// the `db` repositories (the server data plane needs a matched `(role, action)`
-// permission and a projected field set, unlike the earlier bare-resource
-// smoke tests).
-// ---------------------------------------------------------------------------
 
 /// A field spec for [`register_resource`]. Defaults mirror `CreateField`'s
 /// (`required`/`sortable`/`searchable` off); flip the flags a test needs.
@@ -230,8 +169,8 @@ impl FieldSpec {
     }
 }
 
-/// A permission spec for [`register_resource`]: which `(role, action)` gets
-/// which fields, plus an optional row-filter.
+/// A permission spec for [`register_resource`]: `(role, action)` → fields,
+/// plus an optional row-filter.
 pub struct PermSpec {
     pub role: &'static str,
     pub action: &'static str,
@@ -255,10 +194,8 @@ impl PermSpec {
     }
 }
 
-/// Register `name` in the registry (enabled, non-anonymous by default),
-/// create its data table, add the given fields + permissions, and return the
-/// new resource id. `anonymous = true` opens the resource to unauthenticated
-/// callers.
+/// Register `name`, create its data table, add the given fields + permissions,
+/// and return the new resource id (`anonymous = true` opens it to unauthenticated callers).
 pub async fn register_resource(
     pool: &PgPool,
     name: &str,
@@ -317,21 +254,4 @@ pub async fn register_resource(
     }
 
     resource.id
-}
-
-/// Sign `token` into the value of a `Cookie:` header, using the same key and
-/// cookie name the server verifies against. Returns the full `name=value` pair.
-pub fn signed_session_cookie(token: &str) -> String {
-    use cookie::{Cookie, CookieJar, Key};
-
-    let key = Key::from(COOKIE_KEY);
-    let mut jar = CookieJar::new();
-    jar.signed_mut(&key)
-        .add(Cookie::new(SESSION_COOKIE_NAME, token.to_owned()));
-    let value = jar
-        .get(SESSION_COOKIE_NAME)
-        .expect("signed cookie present")
-        .value()
-        .to_owned();
-    format!("{SESSION_COOKIE_NAME}={value}")
 }

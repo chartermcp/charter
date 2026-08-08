@@ -1,13 +1,8 @@
 //! Laravel-style job batch tracking: `Queue::dispatch_batch` plus the worker
-//! finalization path. Verifies that:
-//!
-//! - Every job in a batch decrements `pending_jobs` exactly once on a
-//!   terminal outcome (success OR permanent failure — not on retry).
-//! - The failing job's id lands in `failed_job_ids` and `failed_jobs` is
-//!   incremented.
-//! - `finished_at` stamps when `pending_jobs` hits zero.
-//! - Cancelling a batch makes the worker skip remaining jobs without
-//!   running their handler.
+//! finalization path. Verifies that `pending_jobs` decrements exactly once per
+//! terminal outcome (not on retry), failures land in `failed_job_ids`,
+//! `finished_at` stamps when `pending_jobs` hits zero, and a cancelled batch's
+//! remaining jobs are skipped without running their handler.
 
 #![allow(
     clippy::unwrap_used,
@@ -81,11 +76,8 @@ async fn wait_for_batch_finish(batches: &Batches, batch_id: uuid::Uuid, timeout:
     }
 }
 
-// ---------------------------------------------------------------------------
-// BatchedJob: every Nth value fails permanently (MAX_ATTEMPTS = 1), the rest
-// succeed silently. Lets a single test drive both "success → record_success"
-// and "permanent failure → record_failure" branches in one batch.
-// ---------------------------------------------------------------------------
+// BatchedJob: every Nth value fails permanently, the rest succeed — drives
+// both the success and permanent-failure branches in one batch.
 
 #[derive(Serialize, Deserialize)]
 struct BatchedJob {
@@ -96,9 +88,7 @@ struct BatchedJob {
 #[async_trait]
 impl Job for BatchedJob {
     const JOB_TYPE: &'static str = "test.batched";
-    // No retries — a failing job goes straight to permanent failure so the
-    // batch counters update immediately and the test doesn't have to wait
-    // for backoff.
+    // No retries, so batch counters update immediately without waiting on backoff.
     const MAX_ATTEMPTS: i32 = 1;
 
     async fn handle(self, _ctx: JobContext) -> Result<(), JobError> {
@@ -123,7 +113,7 @@ async fn dispatch_batch_finalizes_counters() {
     let jobs: Vec<BatchedJob> = (0..25_i64)
         .map(|v| BatchedJob {
             value: v,
-            fail: v % 7 == 0 && v != 0, // 7, 14, 21
+            fail: v % 7 == 0 && v != 0,
         })
         .collect();
     let expected_failures =
@@ -175,11 +165,8 @@ async fn dispatch_batch_finalizes_counters() {
     handle.await.unwrap();
 }
 
-// ---------------------------------------------------------------------------
-// CancellableJob: increments a shared counter to prove it ran. Used by the
-// cancel test to assert that cancelled batches' remaining jobs are dropped
-// without invoking the handler.
-// ---------------------------------------------------------------------------
+// CancellableJob: records a row to prove it ran, so the cancel test can
+// assert that cancelled batches' remaining jobs never invoke the handler.
 
 #[derive(Serialize, Deserialize)]
 struct CancellableJob;
@@ -235,8 +222,7 @@ async fn cancelled_batch_skips_remaining_jobs() {
             .expect("worker run");
     });
 
-    // Wait until the queue is drained (cancelled jobs are completed
-    // immediately without running the handler).
+    // Cancelled jobs complete immediately without running the handler.
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let (pending,): (i64,) =

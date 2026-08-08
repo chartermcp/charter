@@ -14,9 +14,8 @@ use crate::{
 };
 
 /// A short, stable discriminator for a [`DatabaseError`], used as the
-/// `exception.type` tag on a failed span. Deliberately not the full
-/// `Display` message (which can carry constraint names, details, or other
-/// high-cardinality text) — dashboards and alerts group on this instead.
+/// `exception.type` span tag. Not the full `Display` message, which can carry
+/// high-cardinality text (constraint names, details) unsuitable for grouping.
 const fn error_kind(err: &DatabaseError) -> &'static str {
     match err {
         DatabaseError::InvalidJsonKey(_) => "invalid_json_key",
@@ -29,15 +28,10 @@ const fn error_kind(err: &DatabaseError) -> &'static str {
 }
 
 /// Bind `params` positionally and read column 0 of each row as jsonb. Shared by
-/// [`Postgres::execute`] (over the pool) and [`PgTransaction::execute`] (over a
-/// transaction's connection) so the binding/decoding rules stay identical. The
-/// runtime string goes through `AssertSqlSafe` (sqlx's vetted-query gate) and
-/// values are bound, never interpolated.
-///
-/// `table` is always `None` on the [`otel::db_span`]/[`DbQueryMetric`] this
-/// opens: the table name (if any) is embedded in the caller's `sql` text, not
-/// passed structurally, so it can't be attached as a `db.sql.table` tag
-/// without parsing the statement — which this deliberately does not do.
+/// [`Postgres::execute`] and [`PgTransaction::execute`] so binding/decoding rules
+/// stay identical. `table` is always `None` on the span/metric here: the table
+/// name is embedded in the caller's `sql` text, not passed structurally, so it
+/// can't be attached as a tag without parsing the statement.
 async fn run_execute<'e, E>(
     executor: E,
     sql: &str,
@@ -66,7 +60,7 @@ where
                         None => q.bind(n.as_f64().unwrap_or_default()),
                     },
                     Value::String(s) => q.bind(s.clone()),
-                    // Arrays and objects bind as jsonb.
+                    // sqlx encodes serde_json::Value as jsonb.
                     other @ (Value::Array(_) | Value::Object(_)) => q.bind(other.clone()),
                 };
             }
@@ -94,16 +88,9 @@ where
     out
 }
 
-/// Postgres-backed [`Database`] (native, sqlx).
-///
-/// Wraps a `PgPool`; the portable DML lives in the `Database` impl below, and a
-/// few Postgres-only extras (jsonb containment search, restore, hard delete) stay
-/// as inherent methods off the port.
-///
-/// All read/update/delete operations transparently filter out soft-deleted rows
-/// (`deleted_at IS NULL`). Use `restore` or `hard_delete` to operate on
-/// soft-deleted rows directly. `Postgres` never mutates the schema — use `Manager`
-/// for that.
+/// Postgres-backed [`Database`] (native, sqlx). Wraps a `PgPool`; read/update/
+/// delete operations filter out soft-deleted rows unless using `restore` or
+/// `hard_delete`. Never mutates the schema — use `Manager` for that.
 #[derive(Debug, Clone)]
 pub struct Postgres {
     pool: PgPool,
@@ -111,8 +98,7 @@ pub struct Postgres {
 }
 
 impl Postgres {
-    /// Wraps `pool` with a no-op [`otel::Handle`]. Use [`Postgres::with_telemetry`]
-    /// to attach a real one.
+    /// Wraps `pool` with a no-op [`otel::Handle`]. Use [`Postgres::with_telemetry`] for a real one.
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
@@ -126,8 +112,8 @@ impl Postgres {
         Self { telemetry, ..self }
     }
 
-    /// Creates a `Postgres` instance from an explicit connection URL, using the
-    /// default pool size. Use [`Postgres::connect`] to set it.
+    /// Creates a `Postgres` instance from a connection URL, using the default
+    /// pool size. Use [`Postgres::connect`] to set it.
     pub async fn from_url(url: &str) -> Result<Self> {
         Self::connect(&ConnectOptions::new(url)).await
     }
@@ -189,8 +175,7 @@ impl Postgres {
 
 #[async_trait]
 impl Database for Postgres {
-    /// Round-trip a trivial `SELECT 1` to confirm the pool can reach Postgres.
-    /// Touches no tables so it works before any schema exists.
+    /// Touches no tables, so it works before any schema exists.
     async fn ping(&self) -> Result<()> {
         let scope = self.telemetry.db_span(DbOperation::Ping, None);
         let started = Instant::now();
@@ -283,7 +268,6 @@ impl Database for Postgres {
         out
     }
 
-    /// Filter / sort / paginate via the parameterized builder in `query`.
     async fn list(&self, table: &str, query: &DbListQuery) -> Result<Vec<Record>> {
         let scope = self.telemetry.db_span(DbOperation::Select, Some(table));
         let started = Instant::now();
@@ -419,7 +403,6 @@ impl Database for Postgres {
         out
     }
 
-    /// Soft delete: sets `deleted_at = now()` if the row is currently live.
     async fn delete(&self, table: &str, id: Uuid) -> Result<bool> {
         let scope = self.telemetry.db_span(DbOperation::Delete, Some(table));
         let started = Instant::now();
@@ -455,8 +438,7 @@ impl Database for Postgres {
         out
     }
 
-    /// Bind `params` positionally and read column 0 of each row as jsonb. See
-    /// [`run_execute`] for the binding rules.
+    /// See [`run_execute`] for the binding rules.
     async fn execute(&self, sql: &str, params: &[Value]) -> Result<Vec<Value>> {
         run_execute(&self.pool, sql, params, &self.telemetry).await
     }
@@ -470,11 +452,9 @@ impl Database for Postgres {
     }
 }
 
-/// Concrete [`Transaction`] handle wrapping an owned sqlx transaction.
-///
-/// The transaction is held in an `Option` so [`Transaction::commit`] can move it
-/// out by value (sqlx's `commit` consumes `self`) while keeping the object-safe
-/// `&mut self` receiver. Dropping the handle without committing rolls back.
+/// Concrete [`Transaction`] handle wrapping an owned sqlx transaction, held in
+/// an `Option` so `commit` (which consumes `self` in sqlx) can move it out
+/// while keeping the object-safe `&mut self` receiver.
 struct PgTransaction {
     tx: Option<sqlx::Transaction<'static, sqlx::Postgres>>,
     telemetry: otel::Handle,

@@ -1,8 +1,8 @@
 //! Error type for the docs handlers.
 //!
 //! Render and database failures both surface as a plain-text 500, mirroring
-//! `internal_error` in `crates/api/src/handlers/openapi.rs`. A missing resource
-//! is *not* an error — handlers render the HTML 404 page directly.
+//! `internal_error` in `crates/server/src/handlers/openapi.rs`. A missing
+//! resource is *not* an error — handlers render the HTML 404 page directly.
 
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};

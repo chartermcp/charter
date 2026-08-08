@@ -1,7 +1,6 @@
-//! `POST /api/auth/sign-in/email` — password sign-in.
-//!
-//! Returns 200 + a `Set-Cookie` session cookie. A single undifferentiated 401
-//! `INVALID_CREDENTIALS` covers unknown email OR bad password (no enumeration).
+//! `POST /api/auth/sign-in/email` — password sign-in. Returns 200 + a
+//! `Set-Cookie` session cookie; a single 401 `INVALID_CREDENTIALS` covers
+//! unknown email or bad password (no enumeration).
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -24,61 +23,66 @@ pub(crate) async fn handler(
     jar: SignedCookieJar,
     JsonBody(body): JsonBody<SignInRequest>,
 ) -> Result<impl IntoResponse, AuthError> {
-    let auth = state.auth();
-    let config = auth.config();
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "sign_in", "auth", async {
+        let auth = state.auth();
+        let config = auth.config();
 
-    if !config.email_password_enabled {
-        return Err(AuthError::Forbidden);
-    }
+        if !config.email_password_enabled {
+            return Err(AuthError::Forbidden);
+        }
 
-    let email = body.email.trim().to_lowercase();
-    let Some(user) = auth.users().find_by_email(&email).await? else {
-        return Err(AuthError::InvalidCredentials);
-    };
+        let email = body.email.trim().to_lowercase();
+        let Some(user) = auth.users().find_by_email(&email).await? else {
+            return Err(AuthError::InvalidCredentials);
+        };
 
-    if config.require_email_verification && !user.email_verified {
-        return Err(AuthError::InvalidCredentials);
-    }
+        if config.require_email_verification && !user.email_verified {
+            return Err(AuthError::InvalidCredentials);
+        }
 
-    let Some(credential) = auth.accounts().find_credential(user.id).await? else {
-        return Err(AuthError::InvalidCredentials);
-    };
-    let Some(stored_hash) = credential.password.as_deref() else {
-        return Err(AuthError::InvalidCredentials);
-    };
+        let Some(credential) = auth.accounts().find_credential(user.id).await? else {
+            return Err(AuthError::InvalidCredentials);
+        };
+        let Some(stored_hash) = credential.password.as_deref() else {
+            return Err(AuthError::InvalidCredentials);
+        };
 
-    if !password::verify(&body.password, stored_hash)? {
-        return Err(AuthError::InvalidCredentials);
-    }
+        if !password::verify(&body.password, stored_hash)? {
+            return Err(AuthError::InvalidCredentials);
+        }
 
-    let token = tokens::random_session_token();
-    let ttl = if matches!(body.remember_me, Some(false)) {
-        chrono::Duration::hours(24)
-    } else {
-        session_duration(config.session_ttl)
-    };
-    let expires_at = Utc::now() + ttl;
+        let token = tokens::random_session_token();
+        let ttl = if matches!(body.remember_me, Some(false)) {
+            chrono::Duration::hours(24)
+        } else {
+            session_duration(config.session_ttl)
+        };
+        let expires_at = Utc::now() + ttl;
 
-    let session = auth
-        .sessions()
-        .create(CreateSession {
-            user_id: user.id,
-            token: token.clone(),
-            expires_at,
-            ip_address: None,
-            user_agent: None,
-        })
-        .await?;
+        let session = auth
+            .sessions()
+            .create(CreateSession {
+                user_id: user.id,
+                token: token.clone(),
+                expires_at,
+                ip_address: None,
+                user_agent: None,
+            })
+            .await?;
 
-    let jar = cookies::set_session(jar, token.clone(), expires_at, config.cookie_secure);
+        let jar = cookies::set_session(jar, token.clone(), expires_at, config.cookie_secure);
 
-    let user_id = user.id;
-    let doc: Document<Value> = Document::new(resource("user", user_id, &user)).with_meta(json!({
-        "token": token,
-        "session": session,
-        "redirect": false,
-        "url": body.callback_url,
-    }));
+        let user_id = user.id;
+        let doc: Document<Value> =
+            Document::new(resource("user", user_id, &user)).with_meta(json!({
+                "token": token,
+                "session": session,
+                "redirect": false,
+                "url": body.callback_url,
+            }));
 
-    Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))
+        Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))
+    })
+    .await
 }

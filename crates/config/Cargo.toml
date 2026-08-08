@@ -5,6 +5,9 @@ edition = "2024"
 
 [dependencies]
 db = { path = "../db" }
+# Telemetry port only — this crate serves no HTTP, so the `axum` feature
+# (the auto-instrumentation middleware) is dead weight here.
+otel = { path = "../otel", default-features = false }
 registry = { path = "../registry" }
 types = { path = "../types" }
 validation = { path = "../validation" }

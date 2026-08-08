@@ -1,9 +1,7 @@
-//! Integration tests: GET /api/auth/get-session.
-//!
-//! With a valid cookie the endpoint returns the session as the primary resource
-//! plus the user under `included`. Anonymous and expired requests both render
-//! `{ "data": null }`; an expired session is purged from the DB as a side
-//! effect.
+//! Integration tests: GET /api/auth/get-session. With a valid cookie the
+//! endpoint returns the session plus the user under `included`. Anonymous
+//! and expired requests both render `{ "data": null }`; an expired session
+//! is purged from the DB as a side effect.
 
 #![allow(
     clippy::unwrap_used,
@@ -90,7 +88,6 @@ async fn get_session_expired_returns_null_and_purges_row() {
     let email = format!("exp-{}@example.test", Uuid::new_v4());
     let user_id = app.signup(&client, "Alice Example", &email, PASSWORD).await;
 
-    // Force the session into the past.
     sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1")
         .bind(user_id)
         .execute(&app.pool)
@@ -107,7 +104,6 @@ async fn get_session_expired_returns_null_and_purges_row() {
     let body: Value = response.json().await.expect("json body");
     assert!(body["data"].is_null(), "expired session renders data:null");
 
-    // The expired row is purged on read.
     let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&app.pool)

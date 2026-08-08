@@ -1,13 +1,6 @@
 //! OAuth code-flow business logic (`authorize` + `callback`) as [`AuthState`]
-//! methods. The handlers stay thin: they read/write the `charter_oauth_state`
-//! and session cookies and emit the 302/400, while everything that touches the
-//! DB, the provider HTTP endpoints, PKCE, and CSRF lives here.
-//!
-//! Ported from `crates/api/src/services/auth/oauth/flow.rs`. The only
-//! crate-specific changes: the methods hang off `AuthState` (not the api's
-//! `AuthService`), errors are the server's [`AuthError`], and the session TTL
-//! uses the saturating [`session_duration`](crate::handlers::auth::session_duration)
-//! helper rather than the fallible `chrono::Duration::from_std` + `expect`.
+//! methods. Handlers stay thin (cookies + 302/400); DB access, provider HTTP
+//! calls, PKCE, and CSRF live here.
 
 use axum::http::header;
 use chrono::{DateTime, Utc};
@@ -18,13 +11,14 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::handlers::auth::session_duration;
+use crate::services::auth::AuthConfig;
 use crate::services::auth::AuthState;
 use crate::services::auth::error::AuthError;
 use crate::services::auth::tokens;
 
 use super::pkce;
 use super::profile::OAuthProfile;
-use super::provider::{Provider, ProviderConfig};
+use super::provider::{OAuthProviders, Provider, ProviderConfig};
 use super::state::OAuthStateCookie;
 
 /// What the authorize handler needs: the provider `Location`, the state cookie
@@ -55,14 +49,9 @@ impl AuthState {
         callback_url: Option<&str>,
     ) -> Result<AuthorizeOutcome, AuthError> {
         let config = self.config();
-        let provider = Provider::from_path(provider_param)
-            .ok_or_else(|| AuthError::BadRequest("provider".to_owned()))?;
-        let cfg = config
-            .providers
-            .get(provider)
-            .ok_or_else(|| AuthError::BadRequest("provider not configured".to_owned()))?;
+        let (provider, cfg) = resolve_provider(provider_param, &config.providers)?;
 
-        let redirect_to = resolve_redirect(self, callback_url)?;
+        let redirect_to = resolve_redirect(config, callback_url)?;
 
         let verifier = pkce::random_verifier();
         let challenge = pkce::s256_challenge(&verifier);
@@ -99,63 +88,17 @@ impl AuthState {
     ) -> Result<CallbackOutcome, AuthError> {
         let config = self.config();
 
-        // -------- 1. parse + provider validation ---------------------------
-        let provider = Provider::from_path(provider_param)
-            .ok_or_else(|| AuthError::BadRequest("provider".to_owned()))?;
-        let cfg = config
-            .providers
-            .get(provider)
-            .ok_or_else(|| AuthError::BadRequest("provider not configured".to_owned()))?;
+        let (provider, cfg, code, saved) =
+            match precheck_callback(provider_param, query, saved, &config.providers)? {
+                PrecheckOutcome::Proceed {
+                    provider,
+                    cfg,
+                    code,
+                    saved,
+                } => (provider, cfg, code, saved),
+                PrecheckOutcome::Reject => return Ok(CallbackOutcome::Reject),
+            };
 
-        // Provider-side error path. RFC 6749 §4.1.2.1.
-        if let Some(err) = query.error.as_deref() {
-            let detail = query
-                .error_description
-                .as_deref()
-                .unwrap_or("provider returned an error");
-            tracing::warn!(
-                provider = provider.as_str(),
-                err,
-                detail,
-                "oauth provider error"
-            );
-            return Ok(CallbackOutcome::Reject);
-        }
-
-        let code = query
-            .code
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| AuthError::BadRequest("code".to_owned()))?;
-        let state_param = query
-            .state
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| AuthError::BadRequest("state".to_owned()))?;
-
-        // -------- 2. verify state cookie -----------------------------------
-        let Some(saved) = saved else {
-            return Err(AuthError::BadRequest("missing state cookie".to_owned()));
-        };
-
-        // Constant-time compare so the CSRF check can't be turned into a timing
-        // oracle, and provider check bound to *this* state.
-        if saved.provider != provider.as_str()
-            || saved
-                .csrf
-                .as_bytes()
-                .ct_eq(state_param.as_bytes())
-                .unwrap_u8()
-                == 0
-        {
-            tracing::warn!(
-                provider = provider.as_str(),
-                "oauth state mismatch (CSRF protection)"
-            );
-            return Ok(CallbackOutcome::Reject);
-        }
-
-        // -------- 3. exchange code for tokens ------------------------------
         let token = exchange_code(
             &self.http,
             cfg,
@@ -165,15 +108,12 @@ impl AuthState {
         )
         .await?;
 
-        // -------- 4. fetch userinfo ----------------------------------------
         let userinfo = fetch_userinfo(&self.http, cfg, &token.access_token).await?;
         let profile =
             OAuthProfile::parse(provider, &userinfo).map_err(|_| AuthError::InvalidCredentials)?;
 
-        // -------- 5. link / create local user + account --------------------
         let user_id = upsert_user_and_account(self, provider, &profile, &token).await?;
 
-        // -------- 6. session -----------------------------------------------
         let session_token = tokens::random_session_token();
         let expires_at = Utc::now() + session_duration(config.session_ttl);
 
@@ -195,16 +135,110 @@ impl AuthState {
     }
 }
 
-/// Callback query parameters (re-declared here so the DTO lives next to the
-/// flow logic that consumes it). The handler parses these via `Query`.
+/// Callback query parameters, parsed by the handler via `Query`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CallbackParams {
     pub(crate) code: Option<String>,
     pub(crate) state: Option<String>,
-    /// Some providers return `error` + `error_description` instead of a code
-    /// (user denied consent, invalid scope, etc.).
+    /// Providers return `error` + `error_description` instead of a code when
+    /// the user denies consent or scope is invalid.
     pub(crate) error: Option<String>,
     pub(crate) error_description: Option<String>,
+}
+
+/// Result of [`precheck_callback`]: proceed to token exchange, or a "soft"
+/// rejection (provider `error=`, CSRF mismatch) treated as
+/// [`CallbackOutcome::Reject`] without an [`AuthError`].
+enum PrecheckOutcome<'a> {
+    Proceed {
+        provider: Provider,
+        cfg: &'a ProviderConfig,
+        code: &'a str,
+        saved: OAuthStateCookie,
+    },
+    Reject,
+}
+
+/// Resolve `provider_param` (the raw `{provider}` path segment) to a known
+/// [`Provider`] with a configured [`ProviderConfig`]. Shared by
+/// `oauth_authorize` and `precheck_callback` so the validation rules and
+/// [`AuthError::BadRequest`] messages can't drift between them.
+fn resolve_provider<'a>(
+    provider_param: &str,
+    providers: &'a OAuthProviders,
+) -> Result<(Provider, &'a ProviderConfig), AuthError> {
+    let provider = Provider::from_path(provider_param)
+        .ok_or_else(|| AuthError::BadRequest("provider".to_owned()))?;
+    let cfg = providers
+        .get(provider)
+        .ok_or_else(|| AuthError::BadRequest("provider not configured".to_owned()))?;
+    Ok((provider, cfg))
+}
+
+/// Pure, pre-network half of [`AuthState::oauth_callback`]: provider lookup,
+/// provider `error=` passthrough, missing `code`/`state`/state-cookie, and
+/// the constant-time CSRF/provider-binding check.
+fn precheck_callback<'a>(
+    provider_param: &str,
+    query: &'a CallbackParams,
+    saved: Option<OAuthStateCookie>,
+    providers: &'a OAuthProviders,
+) -> Result<PrecheckOutcome<'a>, AuthError> {
+    let (provider, cfg) = resolve_provider(provider_param, providers)?;
+
+    // Provider-side error path. RFC 6749 §4.1.2.1.
+    if let Some(err) = query.error.as_deref() {
+        let detail = query
+            .error_description
+            .as_deref()
+            .unwrap_or("provider returned an error");
+        tracing::warn!(
+            provider = provider.as_str(),
+            err,
+            detail,
+            "oauth provider error"
+        );
+        return Ok(PrecheckOutcome::Reject);
+    }
+
+    let code = query
+        .code
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AuthError::BadRequest("code".to_owned()))?;
+    let state_param = query
+        .state
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AuthError::BadRequest("state".to_owned()))?;
+
+    let Some(saved) = saved else {
+        return Err(AuthError::BadRequest("missing state cookie".to_owned()));
+    };
+
+    // Constant-time compare so the CSRF check can't be turned into a timing
+    // oracle, and provider check bound to *this* state.
+    if saved.provider != provider.as_str()
+        || saved
+            .csrf
+            .as_bytes()
+            .ct_eq(state_param.as_bytes())
+            .unwrap_u8()
+            == 0
+    {
+        tracing::warn!(
+            provider = provider.as_str(),
+            "oauth state mismatch (CSRF protection)"
+        );
+        return Ok(PrecheckOutcome::Reject);
+    }
+
+    Ok(PrecheckOutcome::Proceed {
+        provider,
+        cfg,
+        code,
+        saved,
+    })
 }
 
 fn build_auth_url(
@@ -246,8 +280,7 @@ fn build_auth_url(
 /// origins. Without this check an attacker can craft
 /// `/oauth/google/authorize?callbackURL=https://evil.example/steal` and the
 /// callback handler would 302 the just-authenticated user there.
-fn resolve_redirect(state: &AuthState, requested: Option<&str>) -> Result<String, AuthError> {
-    let config = state.config();
+fn resolve_redirect(config: &AuthConfig, requested: Option<&str>) -> Result<String, AuthError> {
     let Some(url) = requested.filter(|s| !s.is_empty()) else {
         return Ok(config.base_url.clone());
     };
@@ -259,10 +292,6 @@ fn resolve_redirect(state: &AuthState, requested: Option<&str>) -> Result<String
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Token exchange + userinfo fetch
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize)]
 struct TokenResponse {
@@ -324,8 +353,7 @@ async fn fetch_userinfo(
         .get(&cfg.userinfo_url)
         .bearer_auth(access_token)
         .header(header::ACCEPT, "application/json")
-        // GitHub requires a `User-Agent`. Sending one always is harmless for
-        // other providers.
+        // GitHub requires a User-Agent; harmless for other providers.
         .header(header::USER_AGENT, "charter-auth/0.1")
         .send()
         .await
@@ -348,10 +376,6 @@ async fn fetch_userinfo(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Account linking
-// ---------------------------------------------------------------------------
-
 async fn upsert_user_and_account(
     state: &AuthState,
     provider: Provider,
@@ -360,16 +384,14 @@ async fn upsert_user_and_account(
 ) -> Result<Uuid, AuthError> {
     let accounts = state.accounts();
 
-    // 1. If we already have an `account` row for (provider, accountId), reuse
-    //    its user. This is the steady-state path — every login after the first.
+    // Steady-state path: an `account` row for (provider, accountId) already
+    // exists, reuse its user.
     if let Some(existing) = accounts
         .find_by_provider(provider.as_str(), &profile.account_id)
         .await?
     {
-        // Refresh cached tokens so callers get fresh access tokens after each
-        // login (matches Better Auth's behavior). We don't fail login on a
-        // refresh-cache error — the user is still authenticated — but we emit a
-        // warning so stale tokens don't drift silently.
+        // Refresh cached tokens; don't fail login on a refresh-cache error
+        // (the user is still authenticated) but warn so drift is visible.
         if let Err(err) = accounts
             .update_tokens(
                 existing.id,
@@ -395,17 +417,12 @@ async fn upsert_user_and_account(
         return Ok(existing.user_id);
     }
 
-    // 2. No account yet. If a local user exists with this email, link to it;
-    //    otherwise create a fresh user. Account linking by email is safe iff the
-    //    provider reports the email as verified — otherwise an attacker could
-    //    register a Google account with someone else's email and then sign in as
-    //    them by adding a GitHub account with the same address.
+    // No account yet. Link to an existing local user by email only if the
+    // provider verified it — otherwise an attacker could register a Google
+    // account with someone else's email and sign in as them via GitHub.
     let users = state.users();
     let user_id = if let Some(existing) = users.find_by_email(&profile.email).await? {
         if !profile.email_verified {
-            // Email collision against an existing local user, but the provider
-            // didn't vouch for the email. Refuse to link silently — surface
-            // INVALID_CREDENTIALS rather than auto-merging.
             tracing::warn!(
                 email = profile.email,
                 provider = provider.as_str(),
@@ -485,5 +502,282 @@ mod tests {
             &[],
         );
         assert!(url.starts_with("https://idp.example/auth?foo=bar&response_type=code"));
+    }
+
+    fn google_providers() -> OAuthProviders {
+        OAuthProviders {
+            google: Some(ProviderConfig {
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+                auth_url: "https://idp.example/auth".into(),
+                token_url: "https://idp.example/token".into(),
+                userinfo_url: "https://idp.example/userinfo".into(),
+                scopes: vec!["openid".into()],
+            }),
+            github: None,
+        }
+    }
+
+    #[test]
+    fn resolve_provider_rejects_unknown_provider() {
+        let providers = google_providers();
+
+        let err = resolve_provider("myspace", &providers).expect_err("myspace is not a Provider");
+        assert!(matches!(err, AuthError::BadRequest(ref m) if m == "provider"));
+    }
+
+    #[test]
+    fn resolve_provider_rejects_known_but_unconfigured_provider() {
+        let providers = google_providers();
+
+        let err = resolve_provider("github", &providers).expect_err("github has no ProviderConfig");
+        assert!(matches!(err, AuthError::BadRequest(ref m) if m == "provider not configured"));
+    }
+
+    fn params(code: Option<&str>, state: Option<&str>) -> CallbackParams {
+        CallbackParams {
+            code: code.map(str::to_owned),
+            state: state.map(str::to_owned),
+            error: None,
+            error_description: None,
+        }
+    }
+
+    fn saved_state(provider: &str, csrf: &str) -> OAuthStateCookie {
+        OAuthStateCookie {
+            provider: provider.to_owned(),
+            csrf: csrf.to_owned(),
+            pkce_verifier: "verifier".into(),
+            redirect_to: "http://localhost:3000".into(),
+        }
+    }
+
+    /// Unwraps `Err(AuthError::BadRequest(_))`, panicking otherwise, so tests
+    /// can assert on the exact message.
+    fn bad_request_message(result: Result<PrecheckOutcome<'_>, AuthError>) -> String {
+        match result {
+            Err(AuthError::BadRequest(m)) => m,
+            other => panic!("expected Err(BadRequest(_)), got {other:?}"),
+        }
+    }
+
+    impl std::fmt::Debug for PrecheckOutcome<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::Proceed { provider, .. } => {
+                    write!(f, "Proceed {{ provider: {provider:?}, .. }}")
+                }
+                Self::Reject => write!(f, "Reject"),
+            }
+        }
+    }
+
+    #[test]
+    fn precheck_rejects_unknown_provider() {
+        let providers = google_providers();
+        let query = params(Some("code"), Some("state"));
+
+        let msg = bad_request_message(precheck_callback("myspace", &query, None, &providers));
+        assert_eq!(msg, "provider");
+    }
+
+    #[test]
+    fn precheck_rejects_known_but_unconfigured_provider() {
+        let providers = google_providers();
+        let query = params(Some("code"), Some("state"));
+
+        let msg = bad_request_message(precheck_callback("github", &query, None, &providers));
+        assert_eq!(msg, "provider not configured");
+    }
+
+    #[test]
+    fn precheck_rejects_missing_code() {
+        let providers = google_providers();
+        let query = params(None, Some("state"));
+        let saved = saved_state("google", "state");
+
+        let msg = bad_request_message(precheck_callback("google", &query, Some(saved), &providers));
+        assert_eq!(msg, "code");
+    }
+
+    #[test]
+    fn precheck_rejects_missing_state() {
+        let providers = google_providers();
+        let query = params(Some("code"), None);
+        let saved = saved_state("google", "csrf");
+
+        let msg = bad_request_message(precheck_callback("google", &query, Some(saved), &providers));
+        assert_eq!(msg, "state");
+    }
+
+    #[test]
+    fn precheck_rejects_missing_state_cookie() {
+        let providers = google_providers();
+        let query = params(Some("code"), Some("state"));
+
+        let msg = bad_request_message(precheck_callback("google", &query, None, &providers));
+        assert_eq!(msg, "missing state cookie");
+    }
+
+    #[test]
+    fn precheck_rejects_csrf_state_mismatch() {
+        let providers = google_providers();
+        let query = params(Some("code"), Some("tampered-state"));
+        // Same provider, different CSRF token.
+        let saved = saved_state("google", "actual-csrf");
+
+        let outcome = precheck_callback("google", &query, Some(saved), &providers)
+            .expect("soft rejection is Ok(Reject), not Err");
+        assert!(matches!(outcome, PrecheckOutcome::Reject));
+    }
+
+    #[test]
+    fn precheck_rejects_state_minted_for_a_different_provider() {
+        let providers = google_providers();
+        let query = params(Some("code"), Some("csrf"));
+        // provider=github cookie, replayed against the google callback.
+        let saved = saved_state("github", "csrf");
+
+        let outcome = precheck_callback("google", &query, Some(saved), &providers)
+            .expect("soft rejection is Ok(Reject), not Err");
+        assert!(matches!(outcome, PrecheckOutcome::Reject));
+    }
+
+    #[test]
+    fn precheck_rejects_provider_error_response() {
+        let providers = google_providers();
+        let mut query = params(Some("code"), Some("csrf"));
+        query.error = Some("access_denied".into());
+
+        // Error passthrough happens before code/state/cookie checks, so this
+        // must reject even though `saved` is `None`.
+        let outcome = precheck_callback("google", &query, None, &providers)
+            .expect("soft rejection is Ok(Reject), not Err");
+        assert!(matches!(outcome, PrecheckOutcome::Reject));
+    }
+
+    fn test_auth_config(trusted: Vec<&str>) -> AuthConfig {
+        AuthConfig {
+            cookie_signing_key: vec![0; 64],
+            session_ttl: std::time::Duration::from_secs(60),
+            cookie_secure: false,
+            email_password_enabled: true,
+            require_email_verification: false,
+            default_role: "user".into(),
+            admin_role: "admin".into(),
+            base_url: "http://localhost:3000".into(),
+            trusted_origins: trusted.into_iter().map(String::from).collect(),
+            password_policy: credentials::PasswordPolicy::default(),
+            providers: OAuthProviders::default(),
+        }
+    }
+
+    #[test]
+    fn resolve_redirect_accepts_a_trusted_callback_url() {
+        let config = test_auth_config(vec!["https://app.example.com"]);
+
+        let redirect = resolve_redirect(&config, Some("https://app.example.com/welcome"))
+            .expect("trusted origin must resolve");
+        assert_eq!(redirect, "https://app.example.com/welcome");
+    }
+
+    #[test]
+    fn resolve_redirect_rejects_an_untrusted_callback_url() {
+        let config = test_auth_config(vec![]);
+
+        let err = resolve_redirect(&config, Some("https://evil.example/steal"))
+            .expect_err("untrusted origin must be rejected");
+        assert!(matches!(err, AuthError::BadRequest(_)));
+    }
+
+    /// `Database` stub that panics if invoked: `oauth_authorize`'s
+    /// provider-validation failure must return before any DB access.
+    struct UnreachableDb;
+
+    #[async_trait::async_trait]
+    impl db::Database for UnreachableDb {
+        async fn ping(&self) -> db::DatabaseResult<()> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn insert(&self, _table: &str, _data: &Value) -> db::DatabaseResult<db::Record> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn get(&self, _table: &str, _id: Uuid) -> db::DatabaseResult<Option<db::Record>> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn list(
+            &self,
+            _table: &str,
+            _query: &db::DbListQuery,
+        ) -> db::DatabaseResult<Vec<db::Record>> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn list_by_ids(
+            &self,
+            _table: &str,
+            _ids: &[Uuid],
+        ) -> db::DatabaseResult<Vec<db::Record>> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn count(
+            &self,
+            _table: &str,
+            _filter: Option<&db::DbListQuery>,
+        ) -> db::DatabaseResult<i64> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn update(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _data: &Value,
+        ) -> db::DatabaseResult<Option<db::Record>> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn delete(&self, _table: &str, _id: Uuid) -> db::DatabaseResult<bool> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn execute(&self, _sql: &str, _params: &[Value]) -> db::DatabaseResult<Vec<Value>> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn begin(&self) -> db::DatabaseResult<Box<dyn db::Transaction>> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+    }
+
+    /// `AuthState` with only `google` configured, backed by `UnreachableDb`.
+    fn test_auth_state_with_google() -> AuthState {
+        let mut config = test_auth_config(vec![]);
+        config.providers = google_providers();
+        AuthState::new(std::sync::Arc::new(UnreachableDb), config)
+    }
+
+    #[test]
+    fn oauth_authorize_rejects_unknown_provider() {
+        let state = test_auth_state_with_google();
+
+        let Err(err) = state.oauth_authorize("myspace", None) else {
+            panic!("myspace is not a Provider, expected Err");
+        };
+        assert!(matches!(err, AuthError::BadRequest(ref m) if m == "provider"));
+    }
+
+    #[test]
+    fn oauth_authorize_rejects_known_but_unconfigured_provider() {
+        let state = test_auth_state_with_google();
+
+        let Err(err) = state.oauth_authorize("github", None) else {
+            panic!("github has no ProviderConfig, expected Err");
+        };
+        assert!(matches!(err, AuthError::BadRequest(ref m) if m == "provider not configured"));
     }
 }

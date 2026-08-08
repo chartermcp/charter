@@ -2,10 +2,7 @@
 //!
 //! Both transports live on [`DatabaseService`] itself — [`DatabaseService::as_stdio`]
 //! for a client that spawns `charter mcp` as a child process, and
-//! [`DatabaseService::to_http`] for the `/mcp` mount inside the HTTP server. They
-//! are kept here rather than in the `server` or root crates so `rmcp` stays an
-//! implementation detail of this one, the same way `docs::router` hides its
-//! renderer.
+//! [`DatabaseService::to_http`] for the `/mcp` mount inside the HTTP server.
 
 #![cfg_attr(
     test,

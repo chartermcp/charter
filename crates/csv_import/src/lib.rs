@@ -1,19 +1,7 @@
 //! CSV import logic: parse a CSV payload, map its columns to a resource's
-//! fields, and validate every row.
-//!
-//! Parsing/validation is pure logic (no HTTP). The `web` crate calls into the
-//! parse + validate surface from the `/v1/{resource}/import` handler, then
-//! stages rows and dispatches `api::jobs::ImportBatchJob` (the background
-//! inserter) for the worker to run.
-//!
-//! ## Surface
-//!
-//! - [`parse_csv`] — read a CSV reader into a [`ParsedCsv`].
-//! - [`preview`] — build a [`PreviewReport`] describing column mapping,
-//!   missing required fields, unknown headers, and (sampled) type mismatches.
-//! - [`validate_rows`] — strict per-row coercion + validation, producing an
-//!   ordered `Vec<Map<String, Value>>` ready to insert. Required fields
-//!   **must** be present in the CSV; the importer never auto-injects values.
+//! fields, and validate every row. Pure logic (no HTTP) — the `server` crate
+//! calls [`parse_csv`], [`preview`], and [`validate_rows`] from the import
+//! handler, then dispatches a background job to insert the validated rows.
 
 #![cfg_attr(
     test,

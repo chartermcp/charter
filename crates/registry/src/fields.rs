@@ -15,10 +15,6 @@ use crate::RegistryError;
 use crate::rules::{LONG_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX, check_field_shape};
 
 /// Validate-then-persist wrapper over [`db::Fields`].
-///
-/// Mirrors `db::Fields`'s naming and `::new(db: Arc<dyn Database>)`
-/// constructor shape, so a call site migrating from `db::Fields` to this
-/// type only needs to change a `use`.
 #[derive(Clone)]
 pub struct Fields {
     repo: db::Fields,
@@ -72,16 +68,12 @@ impl Fields {
     }
 
     /// Validate `input` against the field's *effective* type (the row's
-    /// current type unless the patch changes it — see the module-level note
-    /// on `check_field_shape`), shape the jsonb columns, then apply the
-    /// patch. `None` means no row matched `id`, preserving the handler's
-    /// existing 404 behavior.
+    /// current type unless the patch changes it), shape the jsonb columns,
+    /// then apply the patch. `None` means no row matched `id`.
     ///
-    /// This needs a read (unlike every other `create`/`update` in this
-    /// crate, which are pure validate-then-write) because `enum_values` and
-    /// `relations` must be checked against whatever type the row will
-    /// actually have *after* the write, not just the type named in this
-    /// particular PATCH body.
+    /// Needs a read first (unlike other `create`/`update` methods here)
+    /// because `enum_values`/`relations` must be checked against the type
+    /// the row will have *after* the write.
     pub async fn update(
         &self,
         id: Uuid,
@@ -97,8 +89,8 @@ impl Fields {
             v.check("type", &t.as_str(), |s| one_of(s, FieldType::ALL));
         }
 
-        // enum_values is 2-state (matches db::UpdateField: set-or-leave, no
-        // clear) — an absent key falls back to whatever the row already has.
+        // enum_values is 2-state (set-or-leave, no clear): absent falls back
+        // to the existing row value.
         let effective_enum_values: Option<Vec<String>> = match &input.enum_values {
             Some(vs) => Some(vs.clone()),
             None => existing
@@ -106,10 +98,9 @@ impl Fields {
                 .as_ref()
                 .and_then(|v| serde_json::from_value(v.clone()).ok()),
         };
-        // relations is 3-state. `Some(None)` is an explicit clear-to-NULL,
-        // so the effective value is `None` even when the effective type is
-        // `relation` — which correctly surfaces "relations required" rather
-        // than silently keeping stale relations data.
+        // relations is 3-state: `Some(None)` is an explicit clear-to-NULL,
+        // so it stays `None` even for an effective `relation` type, correctly
+        // surfacing "relations required" instead of keeping stale data.
         let effective_relations: Option<Value> = match &input.relations {
             Some(Some(v)) => Some(v.clone()),
             Some(None) => None,
@@ -122,10 +113,6 @@ impl Fields {
             effective_relations.as_ref(),
         );
 
-        // Closes a gap versus the original `UpdateFieldInput::validate`,
-        // which only checked `type` on the update path: `display_name`,
-        // `description`, and `content_type` now get the same max_length
-        // enforcement create already applies.
         if let Some(Some(d)) = &input.display_name {
             v.check("display_name", &d.as_str(), |s| {
                 max_length(s, SHORT_TEXT_MAX)
@@ -173,26 +160,18 @@ impl Fields {
         Ok(self.repo.delete(id).await?)
     }
 
-    /// DB-free validation entry point for `CreateFieldInput`.
-    ///
-    /// Lets `crates/config` validate a field before running its own upsert
-    /// SQL, without a `Database` handle. Skips the `type` `one_of` check
-    /// that [`Self::validate_create`] applies: config builds `field_type`
-    /// from its own closed `config::types::FieldType` enum (see
-    /// `crates/config/src/types.rs`), which the YAML/TOML parser already
-    /// rejects an unknown variant for — re-checking a value that can only
-    /// ever be valid would just be redundant work on every import.
+    /// DB-free validation entry point for `CreateFieldInput`, used by
+    /// `crates/config` without a `Database` handle. Skips the `type`
+    /// `one_of` check since config's own enum already guarantees validity.
     pub fn validate_shape(input: &CreateFieldInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         push_shape_errors(&mut v, input);
         v.finish()
     }
 
-    /// The HTTP/MCP-facing validation `create` uses: everything
-    /// [`Self::validate_shape`] checks, plus the `type` `one_of` check that
-    /// only applies when `field_type` arrives as an unconstrained wire
-    /// string (see `types::FieldType`'s doc for why it stays a `String`
-    /// rather than a typed enum at the DTO level).
+    /// HTTP/MCP-facing validation: everything [`Self::validate_shape`]
+    /// checks, plus the `type` `one_of` check against unconstrained wire
+    /// input.
     fn validate_create(input: &CreateFieldInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         v.check("type", &input.field_type.as_str(), |s| {
@@ -330,14 +309,26 @@ mod tests {
 
     #[test]
     fn validate_shape_skips_the_type_one_of_check() {
-        // An out-of-vocabulary `field_type` would fail `Fields::create`'s
-        // internal `validate_create` (via the `type` one_of check) but is
-        // accepted by `validate_shape`, since config guarantees a valid type
-        // before it ever gets here.
         let input = CreateFieldInput {
             field_type: "not-a-real-type".to_owned(),
             ..valid()
         };
         assert!(Fields::validate_shape(&input).is_ok());
+    }
+
+    #[test]
+    fn validate_create_rejects_invalid_type() {
+        let input = CreateFieldInput {
+            field_type: "spaceship".to_owned(),
+            ..valid()
+        };
+        let err = Fields::validate_create(&input).expect_err("out-of-vocabulary type is invalid");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "type" && e.code == "invalid_value"),
+            "{:?}",
+            err.errors
+        );
     }
 }

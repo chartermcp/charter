@@ -2,18 +2,12 @@
 //!
 //! Resolves the request's [`Principal`](crate::handlers::auth::principal::Principal)
 //! (cookie OR bearer) and rejects anyone whose `role` doesn't match the
-//! configured admin role. All auth-resolution failures collapse to a single
-//! `401 unauthorized` JSON:API envelope — the caller doesn't need to distinguish
-//! missing vs invalid vs expired credentials.
+//! configured admin role, collapsing all auth-resolution failures to a single
+//! `401 unauthorized` JSON:API envelope.
 //!
 //! On success it stashes the resolved admin as a [`ledger::Actor`] on the
-//! request extensions so the registry write handlers (including the merged
-//! `ledger` crate, which must not depend on `auth`) can record who made the
-//! change without re-running auth resolution.
-//!
-//! Ported from `crates/api/src/middleware/require_admin.rs`. The wire contract
-//! is `api`'s (lowercase JSON:API `unauthorized`/`forbidden` codes), matching
-//! `tests/tests/metadata_auth.rs`.
+//! request extensions so write handlers (including the merged `ledger` crate,
+//! which must not depend on `auth`) can record who made the change.
 
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
@@ -40,7 +34,18 @@ pub(crate) async fn require_admin(
         return forbidden();
     }
 
+    // Tags the active HTTP span, mirroring `resource_context`, so admin-gated
+    // requests aren't a blind spot on the auth-method/role dashboards. Runs
+    // before any downstream handler opens its own span.
+    let scope = state.telemetry().current();
+    scope.auth_method(crate::middleware::resource_context::auth_method_of(Some(
+        &principal,
+    )));
+
     let user = principal.user();
+    if let Some(role) = user.role.as_deref() {
+        scope.user_role(role);
+    }
     parts.extensions.insert(Actor(Entity {
         kind: "user".to_owned(),
         id: user.id.to_string(),

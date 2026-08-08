@@ -1,9 +1,7 @@
 //! Integration tests: POST /api/auth/sign-in/email — password sign-in.
-//!
-//! Asserts the HTTP/JSON:API contract AND the database side effects: a
-//! successful sign-in mints exactly one new `sessions` row; a failed sign-in
-//! mints none. Unknown email and wrong password are indistinguishable (no
-//! account enumeration).
+//! Asserts the HTTP/JSON:API contract AND DB side effects: success mints
+//! exactly one new `sessions` row, failure mints none, and unknown email vs.
+//! wrong password are indistinguishable (no account enumeration).
 
 #![allow(
     clippy::unwrap_used,
@@ -32,9 +30,8 @@ async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
 
 #[tokio::test]
 async fn sign_in_email_succeeds_and_creates_session_row() {
-    // Arrange — create the user on the app's own client (gets one session),
-    // then sign in on a SEPARATE fresh client so the new session is the only
-    // one we inspect via `meta.token`.
+    // Sign in on a SEPARATE fresh client, so the new session is the only one
+    // reachable via `meta.token` (the app's own client already has one from signup).
     let app = TestApp::spawn().await;
     let email = format!("signin-{}@example.test", Uuid::new_v4());
     let user_id = app
@@ -42,7 +39,6 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
         .await;
     let before = session_count(&app, user_id).await;
 
-    // Act
     let client = TestApp::cookie_client();
     let response = client
         .post(app.url("/api/auth/sign-in/email"))
@@ -51,7 +47,6 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
         .await
         .expect("sign-in completes");
 
-    // Assert — HTTP/JSON:API contract.
     assert_eq!(response.status(), 200, "expected 200 OK");
     let has_cookie = response
         .cookies()
@@ -67,8 +62,7 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
     assert!(body["meta"]["session"].is_object(), "meta carries session");
     let token = body["meta"]["token"].as_str().expect("meta.token");
 
-    // Assert — DB side effect: the new session row exists, is owned by the
-    // user, expires in the future, and the count went up by exactly one.
+    // DB side effect: new session row owned by the user, expiring in the future.
     let row: (Uuid, bool) =
         sqlx::query_as("SELECT user_id, expires_at > now() FROM sessions WHERE token = $1")
             .bind(token)
@@ -86,15 +80,13 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
 
 #[tokio::test]
 async fn sign_in_email_remember_me_false_uses_long_ttl() {
-    // The harness sets `session_ttl` to 1h; `rememberMe: false` overrides that
-    // to a 24h transient session, so its expiry is *further* out than a default
-    // sign-in's. Assert both windows.
+    // The harness sets `session_ttl` to 1h; `rememberMe: false` overrides it to
+    // a 24h transient session — expiry *further* out than a default sign-in's.
     let app = TestApp::spawn().await;
     let email = format!("ttl-{}@example.test", Uuid::new_v4());
     app.signup(&app.client, "Alice Example", &email, PASSWORD)
         .await;
 
-    // Default sign-in → ~1h expiry.
     let default_client = TestApp::cookie_client();
     let default_resp = default_client
         .post(app.url("/api/auth/sign-in/email"))
@@ -113,7 +105,6 @@ async fn sign_in_email_remember_me_false_uses_long_ttl() {
     .expect("default ttl check");
     assert!(default_short, "default session should expire within ~1h");
 
-    // rememberMe:false → ~24h expiry.
     let remember_client = TestApp::cookie_client();
     let remember_resp = remember_client
         .post(app.url("/api/auth/sign-in/email"))
@@ -157,7 +148,6 @@ async fn sign_in_email_rejects_wrong_password() {
         body["errors"][0]["code"].as_str(),
         Some("INVALID_CREDENTIALS")
     );
-    // No session minted on a failed sign-in.
     assert_eq!(
         session_count(&app, user_id).await,
         before,
@@ -203,8 +193,7 @@ async fn sign_in_email_rejects_unknown_email_without_enumeration() {
 async fn sign_in_email_rejects_missing_fields() {
     let app = TestApp::spawn().await;
 
-    // Valid JSON but missing `password` → the `JsonBody` extractor rejects it
-    // before the handler runs.
+    // Missing `password` → the `JsonBody` extractor rejects it before the handler runs.
     let response = TestApp::cookie_client()
         .post(app.url("/api/auth/sign-in/email"))
         .json(&json!({ "email": "alice@example.test" }))

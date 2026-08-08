@@ -2,10 +2,7 @@
 //! validate-then-persist wrapper.
 //!
 //! Like `fields`, a permission is a child of a resource and carries a
-//! `resource` relationship. The `fields`/`filters`/`checks` jsonb translation
-//! that used to live in `PermissionService`, then inline in the handlers,
-//! now lives in `crates/registry` (see its module doc) so the MCP tool
-//! surface and the config importer share the same shaping and validation.
+//! `resource` relationship.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -61,38 +58,53 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Collection, MetadataError> {
-    let rows = registry::Permissions::new(state.db())
-        .list(PermissionsFilter {
-            resource_id: q.resource_id,
-            role: q.role,
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "permissions", async {
+        let rows = registry::Permissions::new(state.db())
+            .list(PermissionsFilter {
+                resource_id: q.resource_id,
+                role: q.role,
+            })
+            .await?;
+        Ok(Collection {
+            data: rows.iter().map(AsResource::as_resource).collect(),
         })
-        .await?;
-    Ok(Collection {
-        data: rows.iter().map(AsResource::as_resource).collect(),
     })
+    .await
 }
 
 pub(crate) async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Document, MetadataError> {
-    let row = registry::Permissions::new(state.db())
-        .get(id)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "read", "permissions", async {
+        let row = registry::Permissions::new(state.db())
+            .get(id)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     Parsed(body): Parsed<CreatePermissionInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
-    let row = registry::Permissions::new(state.db()).create(body).await?;
-    Ok(Created(Document {
-        data: row.as_resource(),
-    }))
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "create", "permissions", async {
+        let row = registry::Permissions::new(state.db()).create(body).await?;
+        // Same rationale as `fields::create`: no cache-keying resource name
+        // on the row, and mutations are rare — whole-cache wipe.
+        state.resource_cache().invalidate_all();
+        Ok(Created(Document {
+            data: row.as_resource(),
+        }))
+    })
+    .await
 }
 
 pub(crate) async fn update(
@@ -100,22 +112,32 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdatePermissionInput>,
 ) -> Result<Document, MetadataError> {
-    let row = registry::Permissions::new(state.db())
-        .update(id, body)
-        .await?
-        .ok_or(MetadataError::NotFound)?;
-    Ok(Document {
-        data: row.as_resource(),
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "update", "permissions", async {
+        let row = registry::Permissions::new(state.db())
+            .update(id, body)
+            .await?
+            .ok_or(MetadataError::NotFound)?;
+        state.resource_cache().invalidate_all();
+        Ok(Document {
+            data: row.as_resource(),
+        })
     })
+    .await
 }
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
-    if registry::Permissions::new(state.db()).delete(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(MetadataError::NotFound)
-    }
+    let telemetry = state.telemetry();
+    crate::telemetry::with_resource_span(&telemetry, "delete", "permissions", async {
+        if registry::Permissions::new(state.db()).delete(id).await? {
+            state.resource_cache().invalidate_all();
+            Ok(StatusCode::NO_CONTENT)
+        } else {
+            Err(MetadataError::NotFound)
+        }
+    })
+    .await
 }

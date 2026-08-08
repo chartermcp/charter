@@ -29,10 +29,8 @@ pub(crate) struct Shell {
 
 impl Shell {
     /// Build the shell from the resource list, marking the active nav entry.
-    /// `display_name` and `version` are the Charter application name and version
-    /// supplied by the router; the spec's own `info` block is intentionally not
-    /// used for either (its `title`/`version` come from the `openapi` crate, not
-    /// the operator's configuration).
+    /// `display_name`/`version` come from the router, not the spec's own
+    /// `info` block (that reflects the `openapi` crate, not this deployment).
     pub(crate) fn new(
         spec: &Value,
         display_name: &str,

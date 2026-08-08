@@ -13,13 +13,11 @@
 //! Shared persistence kernel for the database-backed crates.
 //!
 //! Holds the Postgres [`Pool`] alias, the structured [`Error`] type (with its
-//! constraint-violation classification), and [`connect`]. It depends on nothing
-//! else in the workspace, so bounded contexts such as `fields` can own their
-//! repositories without cycling back through the larger `db` crate.
-//!
-//! The kernel reads no environment variables: connection settings arrive as a
-//! [`ConnectOptions`] value. Resolving those settings — from flags, a config
-//! file, or the environment — is the composition root's job.
+//! constraint-violation classification), and [`connect`]. Depends on nothing
+//! else in the workspace, so bounded contexts like `fields` can own their
+//! repositories without cycling back through the larger `db` crate. Reads no
+//! environment variables itself — the composition root resolves
+//! [`ConnectOptions`] and hands it down.
 
 use sqlx::PgPool;
 use sqlx::error::ErrorKind;
@@ -57,9 +55,8 @@ impl From<sqlx::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Classify a raw `sqlx::Error` into one of the structured constraint-violation
-/// variants when possible, otherwise wrap it as `Sqlx`. This is the only place
-/// the crate inspects `PgDatabaseError` directly.
+/// Classify a raw `sqlx::Error` into a structured constraint-violation
+/// variant when possible, otherwise wrap it as `Sqlx`.
 fn classify_error(err: sqlx::Error) -> Error {
     let Some(db_err) = err.as_database_error() else {
         return Error::Sqlx(err);
@@ -90,11 +87,9 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
 /// Pool size used when [`ConnectOptions`] doesn't override it.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 
-/// Everything [`connect`] needs to open a pool.
-///
-/// The kernel never sources these itself. The composition root resolves them —
-/// `charter serve` reads `DATABASE_URL` and `DATABASE_MAX_CONNECTIONS`, tests
-/// pass a container URL — and hands the result down.
+/// Everything [`connect`] needs to open a pool. The composition root
+/// resolves these (`charter serve` from env vars, tests from a container
+/// URL) and hands the result down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectOptions {
     /// libpq-style connection URL.
@@ -132,9 +127,8 @@ impl From<String> for ConnectOptions {
     }
 }
 
-/// Open a pool from explicit [`ConnectOptions`].
-///
-/// The returned pool is cheap to clone and is shared by `Manager` and `Client`.
+/// Open a pool from explicit [`ConnectOptions`]. The returned pool is cheap
+/// to clone and shared by `Manager` and `Client`.
 pub async fn connect(options: &ConnectOptions) -> Result<PgPool> {
     PgPoolOptions::new()
         .max_connections(options.max_connections)

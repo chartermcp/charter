@@ -9,20 +9,14 @@ use std::sync::Arc;
 /// Subcommands read it; nothing mutates it.
 #[derive(Debug, Clone)]
 pub(crate) struct Ctx {
-    // The value that seeded `crate::telemetry::install`'s filter derivation,
-    // carried here for any subcommand that later wants to vary its own
-    // behavior by verbosity. The install itself reads `cli.global.verbose`
-    // directly in `crate::run`, before this `Ctx` can exist — its handle is
-    // one of this struct's own fields — so nothing currently reads the field
-    // back off a built `Ctx`, unlike every other field here.
+    // Seeded `crate::telemetry::install`'s filter derivation; kept for any
+    // subcommand that later wants to vary behavior by verbosity, though
+    // nothing currently reads it back.
     #[allow(dead_code)]
     pub verbosity: u8,
-    // Not `pub`: every consumer needs an owned clone to hand to `server`/
-    // `queue` constructors (`ServerOptions`, `server::jobs::worker`), so the
-    // `telemetry()` accessor is the one place that does the `Arc::clone` —
-    // `clippy::clone_on_ref_ptr` is workspace-denied on a bare `.clone()`
-    // call against an `Arc`, so a direct field read here would just push
-    // that same clone onto every call site instead of centralizing it.
+    // Not `pub`: `telemetry()` is the one place that does the `Arc::clone`,
+    // centralizing what would otherwise be a `clippy::clone_on_ref_ptr` at
+    // every call site.
     telemetry: otel::Handle,
 }
 
@@ -34,12 +28,8 @@ impl Ctx {
         }
     }
 
-    /// A clone of the process telemetry handle — cheap, since [`otel::Handle`]
-    /// is an `Arc` under the hood. Hand this to anything downstream that
-    /// needs to emit spans or metrics (`ServerOptions`,
-    /// `server::jobs::worker`, ...); [`crate::run`] retains the original to
-    /// call [`otel::Telemetry::shutdown`] once, after every subcommand
-    /// returns.
+    /// A cheap clone of the process telemetry handle ([`otel::Handle`] is an
+    /// `Arc`), for anything downstream that needs to emit spans or metrics.
     pub(crate) fn telemetry(&self) -> otel::Handle {
         Arc::clone(&self.telemetry)
     }

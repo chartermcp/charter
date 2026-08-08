@@ -1,7 +1,7 @@
 //! End-to-end tests for the read-only ledger HTTP API mounted at
 //! `/v1/metadata/ledger`: admin-guarded, paginated, and filterable by `action`
-//! and `subject`. Records are seeded in-process via `Ledger::append` (there are
-//! no write endpoints), then read back over HTTP as an authenticated admin.
+//! and `subject`. Records are seeded in-process via `Ledger::append` (there
+//! are no write endpoints), then read back over HTTP as an admin.
 
 #![allow(
     clippy::unwrap_used,
@@ -28,8 +28,8 @@ fn user(kind: &str, id: &str) -> Entity {
     }
 }
 
-/// Spawn an app, seed three audit records, and return the app, an authenticated
-/// admin client, and the id of the `subscription.created` record.
+/// Spawn an app, seed three audit records, and return the app, an admin
+/// client, and the id of the `subscription.created` record.
 async fn setup() -> (TestApp, reqwest::Client, Uuid) {
     let app = TestApp::spawn().await;
     let ledger = PostgresLedger::new(app.pool.clone());
@@ -84,6 +84,35 @@ async fn get(app: &TestApp, admin: &reqwest::Client, path: &str) -> (u16, Value)
 }
 
 #[tokio::test]
+async fn healthz_answers_without_credentials() {
+    // The liveness probe sits outside every auth/resource layer.
+    let app = TestApp::spawn().await;
+
+    let resp = app
+        .client
+        .get(app.url("/healthz"))
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.text().await.expect("body"), "ok");
+}
+
+#[tokio::test]
+async fn readyz_reports_ready_when_db_reachable() {
+    let app = TestApp::spawn().await;
+
+    let resp = app
+        .client
+        .get(app.url("/readyz"))
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.text().await.expect("body"), "ready");
+}
+
+#[tokio::test]
 async fn index_lists_all_records_with_pagination_meta() {
     let (app, admin, _sub) = setup().await;
 
@@ -105,7 +134,6 @@ async fn index_filters_by_action_and_subject() {
     assert_eq!(by_action["data"].as_array().expect("data").len(), 2);
     assert_eq!(by_action["meta"]["total"], 2);
 
-    // subject `user/1` appears on one order.paid and the subscription.created.
     let (_s, by_subject) = get(
         &app,
         &admin,
@@ -115,7 +143,6 @@ async fn index_filters_by_action_and_subject() {
     assert_eq!(by_subject["data"].as_array().expect("data").len(), 2);
     assert_eq!(by_subject["meta"]["total"], 2);
 
-    // action + subject together narrows to the single matching record.
     let (_s, both) = get(
         &app,
         &admin,
@@ -178,4 +205,21 @@ async fn index_requires_admin() {
         403,
         "non-admin must be forbidden"
     );
+}
+
+#[tokio::test]
+async fn index_rejects_anonymous_with_401() {
+    // The `ledger` plane shares `require_admin` with `/v1/metadata/resources`,
+    // but nothing else probes the ledger route's own anonymous-401 case.
+    let app = TestApp::spawn().await;
+
+    let response = reqwest::Client::new()
+        .get(app.url("/v1/metadata/ledger"))
+        .send()
+        .await
+        .expect("request completes");
+
+    assert_eq!(response.status().as_u16(), 401);
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthorized"));
 }

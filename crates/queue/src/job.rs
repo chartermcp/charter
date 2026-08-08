@@ -11,17 +11,10 @@ use crate::backoff;
 use crate::error::JobError;
 use crate::postgres::PostgresQueue;
 
-/// User-defined background work.
-///
-/// A `Job` is just a `Serialize + DeserializeOwned` struct — the payload that
-/// gets stored in `queue_jobs.payload`. Implementors define `handle` (what to
-/// actually do) and the worker drives the lifecycle:
-///
-/// 1. Dispatcher serializes the job and writes a row.
-/// 2. Worker claims it via `FOR UPDATE SKIP LOCKED` and calls `handle`.
-/// 3. `Ok(())` → row deleted. `Err(JobError)` → either retried with
-///    [`Job::backoff`] delay, or moved to `queue_failed_jobs` once
-///    `MAX_ATTEMPTS` is exhausted.
+/// User-defined background work: a `Serialize + DeserializeOwned` struct
+/// stored in `queue_jobs.payload`. A worker claims it, calls `handle`, and
+/// on `Err` either retries with [`Job::backoff`] delay or moves it to
+/// `queue_failed_jobs` once `MAX_ATTEMPTS` is exhausted.
 #[async_trait]
 pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// String discriminator stored in `queue_jobs.job_type`. Must be stable
@@ -43,14 +36,10 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     }
 }
 
-/// Per-execution context handed to [`Job::handle`].
-///
-/// Exposes the backend-agnostic [`Database`] port (for record DML) plus the raw
-/// [`Pool`] still used by repositories not yet ported to it, a [`Queue`] handle
-/// (so a job can enqueue follow-up work), the optional `batch_id` this job
-/// belongs to, and an [`otel::Handle`] for spans/metrics. The handle defaults
-/// to [`otel::noop()`] when the worker isn't configured with telemetry, so
-/// handlers can always call it directly without branching on an `Option`.
+/// Per-execution context handed to [`Job::handle`]: the backend-agnostic
+/// [`Database`] port, a [`Queue`] handle for enqueueing follow-up work, the
+/// optional `batch_id`, and an [`otel::Handle`] (defaults to
+/// [`otel::noop()`] so handlers never branch on `Option`).
 #[derive(Clone)]
 pub struct JobContext {
     pub job_id: Uuid,

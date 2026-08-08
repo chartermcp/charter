@@ -1,41 +1,20 @@
 //! Guards against telemetry-induced telemetry.
 //!
-//! # The loop this module exists to break
+//! The OTLP exporters are `tonic` gRPC clients, and `h2`/`hyper`/`tonic`
+//! narrate their own HTTP/2 traffic with `tracing` spans/events. The SDK's
+//! `enter_telemetry_suppressed_scope()` guard is thread-local and doesn't
+//! cover the reactor thread doing the actual socket I/O, so without a cut
+//! here every export becomes log records describing its own transmission,
+//! batched and exported, generating more of the same. Measured on `charter
+//! migrate -vv` against a refused collector: 1,075,925 stderr lines and 368
+//! MB in 30 seconds, versus 1 line with telemetry off. [`is_telemetry_internal`]
+//! is that cut — pipeline-dependency events never reach the OTLP or trace
+//! bridges.
 //!
-//! The OTLP exporters are `tonic` gRPC clients. Exporting a batch means real
-//! HTTP/2 traffic, and `h2`/`hyper`/`tonic` narrate that traffic with
-//! `tracing` spans and events — one per frame, per flush, per window update.
-//!
-//! The OpenTelemetry SDK knows this and guards its batch-processor threads with
-//! `Context::enter_telemetry_suppressed_scope()`, so log records emitted
-//! *there* are dropped rather than re-queued. But that guard is thread-local,
-//! and the actual socket I/O does not run on those threads — it runs on the
-//! reactor driving the tonic channel, which in charter's case is the CLI's
-//! dedicated export runtime. Nothing suppresses anything there.
-//!
-//! So without this module every h2 frame event became a log record, which was
-//! batched and exported over h2, which emitted more frame events. Measured on
-//! `charter migrate -vv` against a refused collector: **1,075,925 stderr lines
-//! and 368 MB in 30 seconds**, versus 1 line with telemetry off. The batches
-//! were 90 KB of log records describing the transmission of log records.
-//!
-//! [`is_telemetry_internal`] is the cut. Events from the telemetry pipeline's
-//! own dependencies never reach the OTLP bridge or the OpenTelemetry trace layer, so an
-//! export can no longer generate the traffic for the next one.
-//!
-//! # Reporting failures without becoming the noise
-//!
-//! Cutting the loop still leaves the SDK's own diagnostics, which report every
-//! failed batch: 96 raw `BatchLogProcessor.ExportError` lines in a 30-second
-//! run against a collector that simply was not there. That volume buries the
-//! one line an operator actually needs, and the raw gRPC text ("transport
-//! error: tcp connect error: Connection refused") reads like charter failed
-//! rather than like charter's telemetry sidecar failed.
-//!
-//! [`ExportFailureReporter`] takes ownership of those events: one line on the
-//! first failure naming the endpoint and stating the process is unaffected,
-//! then at most one line per [`REPORT_INTERVAL`] carrying the count of what
-//! was suppressed in between.
+//! Cutting the loop still leaves the SDK's own per-batch failure
+//! diagnostics (96 raw lines in the same 30s run). [`ExportFailureReporter`]
+//! collapses those into one line on first failure, then at most one line
+//! per [`REPORT_INTERVAL`] with a suppressed-count.
 
 use std::io::Write as _;
 use std::sync::Mutex;
@@ -55,32 +34,20 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The OpenTelemetry crates, whose diagnostics [`ExportFailureReporter`] owns.
 ///
-/// `opentelemetry_sdk` is listed separately even though `opentelemetry` looks
-/// like it should cover it: these targets come from `env!("CARGO_PKG_NAME")`,
-/// and that package is named with an *underscore* while its siblings
-/// (`opentelemetry-otlp`, `opentelemetry-appender-tracing`) use hyphens.
-/// [`is_crate`] treats `-` as a name boundary but not `_`, because `_` is a
-/// legal character inside a crate name — so the hyphenated siblings are
-/// covered by the `opentelemetry` entry and the underscored one is not.
+/// `opentelemetry_sdk` is listed separately because `env!("CARGO_PKG_NAME")`
+/// keeps its underscore, unlike the hyphenated `opentelemetry-otlp` /
+/// `opentelemetry-appender-tracing` siblings covered by `opentelemetry`.
 const OTEL_CRATES: [&str; 2] = ["opentelemetry", "opentelemetry_sdk"];
 
 /// The transport stack the exporters run on, which narrates every HTTP/2
 /// frame it sends — including the frames carrying the telemetry itself.
-///
-/// `hyper_util` is listed separately from `hyper` for the same
-/// name-boundary reason: they are distinct crates.
 const TRANSPORT_CRATES: [&str; 5] = ["tonic", "hyper", "hyper_util", "h2", "tower"];
 
 /// Whether `target` names `krate` or a module inside it.
 ///
-/// Boundary-aware rather than a bare `starts_with`, which would swallow any
-/// unrelated crate sharing a prefix — `hyperfine` is not `hyper`, and a naive
-/// prefix test would silently stop exporting its logs.
-///
-/// Both separators are required: `::` for module paths (`h2::proto::streams`),
-/// and `-` because the SDK's own diagnostics set `target` from
-/// `env!("CARGO_PKG_NAME")`, which keeps the hyphen (`opentelemetry-sdk`,
-/// `opentelemetry-otlp`).
+/// Boundary-aware rather than a bare `starts_with` (`hyperfine` is not
+/// `hyper`). Both `::` (module paths) and `-` (`CARGO_PKG_NAME` targets like
+/// `opentelemetry-sdk`) count as boundaries.
 fn is_crate(target: &str, krate: &str) -> bool {
     target
         .strip_prefix(krate)
@@ -93,10 +60,7 @@ fn is_otel(target: &str) -> bool {
 }
 
 /// Whether this event or span belongs to the telemetry pipeline itself and
-/// must not be fed back into it.
-///
-/// See the module docs: bridging these is what turned a refused connection
-/// into 368 MB of stderr.
+/// must not be fed back into it (see module docs).
 pub(crate) fn is_telemetry_internal(target: &str) -> bool {
     is_otel(target) || TRANSPORT_CRATES.iter().any(|krate| is_crate(target, krate))
 }
@@ -104,26 +68,20 @@ pub(crate) fn is_telemetry_internal(target: &str) -> bool {
 /// Whether this is an OpenTelemetry SDK failure diagnostic that
 /// [`ExportFailureReporter`] reports in throttled form.
 ///
-/// Deliberately narrower than [`is_telemetry_internal`] in two ways. Only the
-/// OpenTelemetry crates: `h2` and `hyper` lines at `-vv` are ordinary
-/// dependency logs the operator asked for, and quieting those belongs in the
-/// CLI's filter, not here. And only `WARN`/`ERROR`: the SDK's `debug`/`info`
-/// diagnostics are low-volume and still worth seeing verbatim.
+/// Narrower than [`is_telemetry_internal`]: only OpenTelemetry crates (`h2`/
+/// `hyper` at `-vv` are ordinary logs the operator asked for) and only
+/// `WARN`/`ERROR` (SDK `debug`/`info` stays verbatim).
 fn is_sdk_failure(meta: &Metadata<'_>) -> bool {
     is_otel(meta.target()) && *meta.level() <= Level::WARN
 }
 
-/// The per-layer filter predicate for the `fmt` layer.
-///
-/// Suppresses exactly the events [`ExportFailureReporter`] re-emits in
-/// throttled form, so a failing collector produces one line rather than one
-/// per failed batch.
+/// `fmt` layer filter: suppresses events [`ExportFailureReporter`] re-emits
+/// in throttled form.
 pub(crate) fn fmt_allows(meta: &Metadata<'_>) -> bool {
     !is_sdk_failure(meta)
 }
 
-/// The per-layer filter predicate for the OTLP layers (trace bridge and log
-/// bridge).
+/// OTLP layer filter (trace bridge and log bridge).
 pub(crate) fn export_allows(meta: &Metadata<'_>) -> bool {
     !is_telemetry_internal(meta.target())
 }
@@ -147,10 +105,8 @@ impl Visit for Failure {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
             "name" => self.name = Some(value.to_owned()),
-            // `error` is what the export paths carry; `message` is what the
-            // lifecycle warnings (queue-full, emit-after-shutdown) carry.
-            // Whichever arrives first wins, so an event with both keeps the
-            // more specific one.
+            // `error` (export failures) or `message` (lifecycle warnings);
+            // first one wins.
             "error" | "message" if self.detail.is_none() => {
                 self.detail = Some(value.to_owned());
             }
@@ -159,12 +115,9 @@ impl Visit for Failure {
     }
 }
 
-/// Render the operator-facing line for a failure.
-///
-/// Split out from [`ExportFailureReporter::on_event`] so the wording is unit
-/// testable without installing a subscriber — `install_tracing_subscriber` can
-/// only run once per process, which puts the assembled layer stack out of
-/// reach of ordinary tests.
+/// Render the operator-facing line for a failure. Split out from
+/// [`ExportFailureReporter::on_event`] so it's unit testable without
+/// installing a subscriber (which can only happen once per process).
 fn message(endpoint: &str, failure: &Failure, suppressed: u64) -> String {
     let detail = match (failure.name.as_deref(), failure.detail.as_deref()) {
         (Some(name), Some(detail)) => format!("{name}: {detail}"),
@@ -193,9 +146,8 @@ pub(crate) struct ExportFailureReporter {
 }
 
 impl ExportFailureReporter {
-    /// Build a reporter for the collector at `endpoint`, which is named in
-    /// every line it writes — an operator seeing "export is failing" needs to
-    /// know *where* charter was trying to send it.
+    /// Build a reporter for the collector at `endpoint`, named in every
+    /// line it writes.
     pub(crate) fn new(endpoint: impl Into<String>) -> Self {
         Self {
             endpoint: endpoint.into(),
@@ -205,18 +157,11 @@ impl ExportFailureReporter {
     }
 
     /// Decide whether this failure gets a line, returning how many were
-    /// suppressed since the last one.
-    ///
-    /// Takes `now` rather than reading the clock so the throttle can be tested
-    /// across a 60-second window without a test that sleeps for 60 seconds.
-    ///
-    /// A poisoned lock is recovered rather than propagated: this runs inside
-    /// `on_event`, where a panic would unwind through the subscriber on some
-    /// unrelated thread's logging call.
+    /// suppressed since the last one. Takes `now` rather than reading the
+    /// clock so the 60s throttle window is testable without sleeping.
     fn should_report(&self, now: Instant) -> Option<u64> {
-        // The guard is confined to this block so it is released before the
-        // counter is touched — holding it across the atomics would serialize
-        // every failing export behind one mutex for no benefit.
+        // Guard confined to this block so it's released before the atomics
+        // are touched.
         let report = {
             let mut last = self
                 .last_report
@@ -225,9 +170,7 @@ impl ExportFailureReporter {
 
             match *last {
                 Some(prev) if now.duration_since(prev) < REPORT_INTERVAL => false,
-                // Both the first failure ever and the first after a quiet
-                // window report, the latter carrying everything skipped in
-                // between.
+                // First failure ever, or first after a quiet window.
                 Some(_) | None => {
                     *last = Some(now);
                     true
@@ -256,14 +199,9 @@ impl<S: Subscriber> Layer<S> for ExportFailureReporter {
         let mut failure = Failure::default();
         event.record(&mut failure);
 
-        // Written straight to the handle rather than through `tracing`:
-        // re-entering the subscriber from inside `on_event` is exactly the
-        // recursion this module exists to prevent. `writeln!` on a locked
-        // handle instead of `eprintln!` also keeps `clippy::print_stderr`
-        // satisfied — the same trade `crates/cli/src/output.rs` makes.
-        //
-        // A failed write is dropped: stderr being broken is not a reason to
-        // do anything louder about a telemetry hiccup.
+        // Written straight to the handle, not through `tracing`: re-entering
+        // the subscriber from `on_event` is the recursion this module
+        // exists to prevent. Write failures are dropped as non-critical.
         let line = message(&self.endpoint, &failure, suppressed);
         drop(writeln!(std::io::stderr().lock(), "{line}"));
     }
@@ -281,9 +219,6 @@ mod tests {
     fn telemetry_pipeline_crates_are_internal() {
         for target in [
             "opentelemetry",
-            // The real target the SDK emits under — underscore, not hyphen.
-            // Getting this wrong is silent: the loop stays open and the
-            // reporter never fires.
             "opentelemetry_sdk",
             "opentelemetry-otlp",
             "opentelemetry-appender-tracing",
@@ -320,8 +255,6 @@ mod tests {
 
     #[test]
     fn crate_matching_respects_name_boundaries() {
-        // A bare `starts_with` would classify all of these as pipeline
-        // internals and silently stop exporting their logs.
         for target in ["hyperfine", "h2o", "towerify", "tonicity", "opentelemetryx"] {
             assert!(
                 !is_telemetry_internal(target),
@@ -332,8 +265,8 @@ mod tests {
 
     #[test]
     fn only_sdk_warnings_and_errors_are_taken_over_by_the_reporter() {
-        // `Metadata` can't be constructed outside `tracing`, so drive the
-        // level half of the predicate through the callsites the macros make.
+        // Metadata can't be constructed directly, so drive the level check
+        // through real callsites instead.
         let seen = Arc::new(Mutex::new(Vec::new()));
 
         tracing::subscriber::with_default(
@@ -341,8 +274,6 @@ mod tests {
                 seen: Arc::clone(&seen),
             }),
             || {
-                // `name:` first, then `target:` — the argument order the
-                // SDK's own `otel_error!`/`otel_warn!` macros expand to.
                 tracing::error!(name: "Export", target: "opentelemetry_sdk", error = "boom");
                 tracing::warn!(name: "Queue", target: "opentelemetry_sdk", message = "full");
                 tracing::info!(name: "Start", target: "opentelemetry_sdk", message = "up");
@@ -366,10 +297,6 @@ mod tests {
     }
 
     /// Records `(target, is_sdk_failure)` for every event it sees.
-    ///
-    /// Owns its buffer through an `Arc` rather than borrowing one: `Layer`
-    /// carries a `'static` bound, so a lifetime parameter here would not
-    /// satisfy the impl.
     struct Recorder {
         seen: Arc<Mutex<Vec<(String, bool)>>>,
     }

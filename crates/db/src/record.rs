@@ -6,10 +6,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// A row in the standard table shape: identity, timestamps, the soft-delete
-/// marker, and the flexible `data` JSON blob.
-///
-/// The `sqlx::FromRow` derive lets the native [`crate::Postgres`] backend
-/// `query_as` directly into it.
+/// marker, and the flexible `data` JSON blob. `sqlx::FromRow` lets the native
+/// [`crate::Postgres`] backend `query_as` directly into it.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Record {
     pub id: Uuid,

@@ -1,12 +1,10 @@
 //! `?include=` path parser for JSON:API sideloading.
 //!
-//! Ported from `api/src/handlers/include_query.rs` in Phase 2 (Track A).
-//!
-//! Each path is a dot-separated chain of relation field names rooted at
-//! the request's resource. The parser validates the **top-level** name
-//! against the caller's allowed relation fields and rejects anything
-//! deeper than [`MAX_DEPTH`]; deeper names are resolved by the BFS in
-//! `crate::services::resource`'s sideloader because the relation target's own
+//! Each path is a dot-separated chain of relation field names rooted at the
+//! request's resource. The parser validates only the **top-level** name
+//! against the caller's allowed relation fields and rejects anything deeper
+//! than [`MAX_DEPTH`]; deeper names are resolved by the BFS in
+//! `crate::services::resource`'s sideloader, since the relation target's own
 //! field set isn't known until then.
 
 use std::collections::{BTreeMap, HashMap};
@@ -14,14 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use db::FieldRow;
 use validation::ParamError;
 
-/// Tree of include paths. An empty child map marks a leaf.
-///
-/// `?include=listed_by,listed_by.favorites` parses to:
-/// ```text
-/// { "listed_by" -> { "favorites" -> {} } }
-/// ```
-///
-/// Wrapped in a newtype because Rust forbids recursive type aliases.
+/// Tree of include paths. An empty child map marks a leaf. Newtype wrapper
+/// because Rust forbids recursive type aliases.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IncludeTree(pub(crate) BTreeMap<String, Self>);
 

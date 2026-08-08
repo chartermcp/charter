@@ -1,14 +1,9 @@
 //! Parses the generated `OpenAPI` spec (`serde_json::Value`) into the
 //! [`crate::model`] view-models the templates render.
 //!
-//! Pure: `(spec, resources, fields) -> models`. The spec is the source of
-//! truth for *what* is documented (which paths/verbs/schemas exist); the
-//! typed [`FieldRow`]s only supply declaration order and `display_name`, which
-//! the spec drops. Unit-testable with hand-built rows + `openapi::build_spec`.
-//!
-//! Type/constraint and operator handling mirrors `crates/openapi/src/spec.rs`
-//! (`base_schema_for_type`, `apply_declared_validations`, `operators_for`);
-//! keep the two in sync.
+//! Pure: `(spec, resources, fields) -> models`. The spec is the source of truth
+//! for what's documented; the typed [`FieldRow`]s only supply declaration order
+//! and `display_name`. Type/operator handling mirrors `crates/openapi/src/spec.rs` — keep in sync.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,24 +19,9 @@ use crate::model::{
 /// JSON:API media type the spec keys request/response content under.
 const JSONAPI: &str = "application/vnd.api+json";
 
-/// Canonical operator order for a tidy filter list (mirrors `operators_for`).
-const OP_ORDER: &[&str] = &[
-    "eq",
-    "neq",
-    "gt",
-    "gte",
-    "lt",
-    "lte",
-    "in",
-    "nin",
-    "is_null",
-    "is_not_null",
-    "like",
-    "ilike",
-    "contains",
-    "starts_with",
-    "ends_with",
-];
+/// Canonical operator order for a tidy filter list, sourced from
+/// `db::DbFilterOp::ALL` (also consumed by `operators_for` in openapi/spec.rs).
+const OP_ORDER: &[&str] = db::DbFilterOp::ALL;
 
 /// Structural (non-filter) list query parameters, in display order.
 const STRUCTURAL: &[&str] = &["_limit", "_offset", "_sort", "fields", "include"];
@@ -127,10 +107,8 @@ const API_KEY_OPS: &[AuthOp] = &[
 ];
 
 /// The `/docs/metadata/{slug}` pages: (slug, page label, lede, operations).
-/// Order is the sidebar/page/TOC order. These are the admin-only `/v1/metadata/*`
-/// registry endpoints (require the admin role); the spec only carries them when
-/// loaded with `include_registry` (see `crate::load`). Op paths must match the
-/// keys emitted by `crates/openapi/src/metadata.rs`.
+/// These are the admin-only `/v1/metadata/*` registry endpoints, present only
+/// when the spec is loaded with `include_registry` (see `crate::load`).
 const METADATA_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     (
         "resources",
@@ -246,7 +224,6 @@ pub(crate) fn resource_doc(
 ) -> Option<ResourceDoc> {
     let coll_key = format!("/v1/{name}");
     let paths = spec.get("paths")?;
-    // Must be a documented resource.
     paths.get(&coll_key)?;
 
     let resource = resources.iter().find(|r| r.name == name);
@@ -303,10 +280,6 @@ fn toc_item(anchor: &str, label: &str) -> TocItem {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Properties
-// ---------------------------------------------------------------------------
-
 fn build_properties(
     response_props: &Map<String, Value>,
     field_order: &[&FieldRow],
@@ -316,7 +289,7 @@ fn build_properties(
     let mut system = Vec::new();
     let mut seen = BTreeSet::new();
 
-    // Declared fields first, in DB order, labelled with `display_name`.
+    // Declared fields first, in DB order.
     for field in field_order {
         if let Some(schema) = response_props.get(&field.name) {
             let label = field
@@ -333,9 +306,8 @@ fn build_properties(
         }
     }
 
-    // Anything else the spec exposes: server-managed timestamps go to the
-    // system table; the rest (defensive — shouldn't normally happen) are
-    // appended in alphabetical order.
+    // Anything else the spec exposes: timestamps go to the system table,
+    // the rest (shouldn't normally happen) appended alphabetically.
     for (name, schema) in response_props {
         if seen.contains(name) {
             continue;
@@ -414,10 +386,6 @@ fn enum_values(schema: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------
-// Filters
-// ---------------------------------------------------------------------------
-
 fn build_filters(
     coll: Option<&Value>,
     field_order: &[&FieldRow],
@@ -456,7 +424,6 @@ fn build_filters(
         }
     }
 
-    // Sort each group's operators canonically.
     for params in groups.values_mut() {
         params.sort_by_key(|p| op_rank(&p.op));
     }
@@ -475,7 +442,6 @@ fn build_filters(
         filter_groups.push(FilterGroup { field, params });
     }
 
-    // Structural params in their canonical display order.
     let structural_params = STRUCTURAL
         .iter()
         .filter_map(|name| {
@@ -533,10 +499,6 @@ fn structural_description(name: &str, param: &Value) -> String {
     }
     .to_owned()
 }
-
-// ---------------------------------------------------------------------------
-// Operations
-// ---------------------------------------------------------------------------
 
 fn build_operations(
     paths: &Value,
@@ -672,10 +634,6 @@ fn error_responses(op: &Value) -> Vec<ErrorResponse> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Auth pages
-// ---------------------------------------------------------------------------
-
 /// Static sidebar entries for the Authentication section. `name` carries a
 /// `/` (`auth/{slug}`) so it can never collide with a resource name.
 pub(crate) fn auth_nav() -> Vec<NavItem> {
@@ -691,8 +649,7 @@ pub(crate) fn auth_nav() -> Vec<NavItem> {
 }
 
 /// Build the page model for `/docs/auth/{slug}`, or `None` when the slug is
-/// unknown. Operations whose path/verb the spec doesn't carry are skipped
-/// (defensive — the auth paths are always emitted).
+/// unknown.
 pub(crate) fn auth_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
     let (_, label, intro, ops) = AUTH_GROUPS.iter().find(|(s, ..)| *s == slug)?;
     let paths = spec.get("paths")?;
@@ -718,11 +675,9 @@ pub(crate) fn auth_toc(page: &AuthPageDoc) -> Vec<TocItem> {
         .collect()
 }
 
-/// Build one auth `OperationDoc` from the spec. Unlike resource operations,
-/// the examples are embedded in the spec (`content.<media>.example`) rather
-/// than synthesized, and the errors table keeps only 4xx/5xx statuses so the
-/// OAuth `302`s stay out of it (their redirect behavior is described in the
-/// operation text).
+/// Build one auth `OperationDoc` from the spec. Examples are embedded in the
+/// spec rather than synthesized; the errors table keeps only 4xx/5xx so
+/// OAuth `302`s stay out of it.
 fn auth_operation(paths: &Value, (id, label, method, path): &AuthOp) -> Option<OperationDoc> {
     let op = paths.get(*path)?.get(method.to_lowercase())?;
     Some(OperationDoc {
@@ -782,9 +737,8 @@ fn embedded_response_examples(op: &Value) -> Vec<ExampleDoc> {
     out
 }
 
-/// Documented 4xx/5xx responses (status + description). Stricter than
-/// [`error_responses`], which keeps everything non-2xx — that would file the
-/// OAuth redirects under "Errors".
+/// Documented 4xx/5xx responses. Stricter than [`error_responses`] (which
+/// keeps all non-2xx), so OAuth redirects don't land under "Errors".
 fn client_server_errors(op: &Value) -> Vec<ErrorResponse> {
     error_responses(op)
         .into_iter()
@@ -803,14 +757,8 @@ fn status_label(status: &str) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Metadata (admin) pages
-// ---------------------------------------------------------------------------
-//
 // The admin `/v1/metadata/*` registry endpoints are structurally identical to
-// the auth surface (plain-JSON requests, JSON:API responses, examples embedded
-// in the spec), so these reuse the auth page model (`AuthPageDoc`) and the
-// embedded-example operation builder (`auth_operation`).
+// the auth surface, so these reuse `AuthPageDoc` and `auth_operation`.
 
 /// Static sidebar entries for the Metadata section. `name` carries a `/`
 /// (`metadata/{slug}`) so it can never collide with a resource name.
@@ -835,8 +783,7 @@ pub(crate) fn metadata_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
         .iter()
         .filter_map(|op| auth_operation(paths, op))
         .collect();
-    // The registry paths are opt-in; if none resolved, the spec wasn't built
-    // with `include_registry`, so there's no page to show.
+    // Opt-in: an empty result means the spec wasn't built with `include_registry`.
     if operations.is_empty() {
         return None;
     }
@@ -851,10 +798,6 @@ pub(crate) fn metadata_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
 pub(crate) fn metadata_toc(page: &AuthPageDoc) -> Vec<TocItem> {
     auth_toc(page)
 }
-
-// ---------------------------------------------------------------------------
-// Spec navigation helpers
-// ---------------------------------------------------------------------------
 
 /// Drill to an operation's attributes `properties` map. `container` is
 /// `"responses"` (then `status`) or `"requestBody"` (then `status` is unused).
@@ -883,8 +826,8 @@ fn attributes_props(
         return Map::new();
     };
 
-    // Response schemas wrap the resource object in `data.items` (collection)
-    // or `data` (single); the create request uses `data` directly.
+    // Collection responses wrap the object in `data.items`; single responses
+    // and create requests use `data` directly.
     let data = schema.get("properties").and_then(|p| p.get("data"));
     let Some(resource_object) = data.and_then(|d| d.get("items")).or(data) else {
         return Map::new();
@@ -930,10 +873,6 @@ fn subset(props: &Map<String, Value>, n: usize) -> Map<String, Value> {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Text helpers
-// ---------------------------------------------------------------------------
 
 fn render_value(value: &Value) -> String {
     match value {
@@ -1046,7 +985,6 @@ mod tests {
 
     #[test]
     fn operations_match_spec_verbs() {
-        // The op set the docs render must equal the verbs the spec exposes.
         let (spec, resources, fields) = fixture();
         let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
         let ids: Vec<&str> = doc.operations.iter().map(|o| o.id.as_str()).collect();
@@ -1141,11 +1079,9 @@ mod tests {
         let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
         let import = doc.operations.iter().find(|o| o.id == "import").unwrap();
 
-        // CSV request example.
         let req = import.request.as_ref().expect("import has a CSV request");
         assert_eq!(req.media_type, "text/csv");
 
-        // Both preview (200) and accepted (202) response bodies are rendered.
         let labels: Vec<&str> = import.responses.iter().map(|r| r.label.as_str()).collect();
         assert!(
             labels.iter().any(|l| l.contains("200")),
@@ -1215,7 +1151,6 @@ mod tests {
         assert_eq!(ok.media_type, JSONAPI);
         assert!(ok.body.contains("\"token\""));
 
-        // api-key create renders its 201 with the plaintext key in meta.
         let keys = auth_page(&spec, "api-keys").unwrap();
         let create = keys
             .operations
@@ -1251,8 +1186,7 @@ mod tests {
 
     #[test]
     fn resource_names_ignore_auth_paths() {
-        // The spec now always carries /api/auth/* — resource nav must not
-        // pick those up.
+        // /api/auth/* is always in the spec; resource nav must not pick it up.
         let (spec, ..) = fixture();
         assert_eq!(resource_names(&spec), vec!["things".to_owned()]);
         let empty = openapi::build_spec(&[], &[], &[], false);
@@ -1288,8 +1222,7 @@ mod tests {
 
     #[test]
     fn metadata_pages_absent_without_registry() {
-        // The default (public) spec omits the registry routes, so there is no
-        // metadata page to render.
+        // The default (public) spec omits the registry routes.
         let public = openapi::build_spec(&[], &[], &[], false);
         assert!(metadata_page(&public, "resources").is_none());
     }

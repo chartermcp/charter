@@ -7,9 +7,9 @@
 //! - `flow`     — the authorize/callback business logic (methods on
 //!   [`AuthState`](super::AuthState)).
 //!
-//! Ported from `crates/api/src/services/auth/oauth/**` (US-005). The provider
-//! config types are the canonical definitions (US-003, D2); the flow code is
-//! server-native (drives `AuthState` directly, no `AuthService` layer).
+//! The provider config types are the canonical definitions (US-003); the flow
+//! code drives [`AuthState`](super::AuthState) directly, with no separate
+//! `AuthService` layer.
 
 pub(crate) mod flow;
 pub(crate) mod pkce;

@@ -1,17 +1,9 @@
-//! `OpenAPI` document endpoints (`/openapi.json`, `/openapi.yaml`). Mounted at
-//! the root by [`crate::Server`], outside the auth/resource middleware layers,
-//! and toggled by the `--no-openapi` flag plus [`disabled_from_env`].
+//! `OpenAPI` document endpoints (`/openapi.json`, `/openapi.yaml`), mounted
+//! at the root outside the auth/resource middleware layers.
 //!
-//! The heavy lifting (spec generation, YAML serialization) lives in the
-//! `openapi` crate; this module is just the HTTP shell — it loads the
-//! registry tables, hands them to [`openapi::build_spec`], and writes the
-//! result back with the right content-type. The row loading mirrors
-//! `crates/docs/src/load.rs`, which feeds the same spec to the docs site.
-//!
-//! The spec is rebuilt on every request rather than cached: `Resources::list`
-//! / `Fields::list` / `Permissions::list` are each a single short query, so
-//! a fresh spec costs a handful of round-trips and changes show up
-//! immediately when registry rows are edited.
+//! This is just the HTTP shell; spec generation lives in the `openapi` crate.
+//! The spec is rebuilt on every request (uncached) since the underlying
+//! registry queries are cheap and edits should show up immediately.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,13 +19,10 @@ use serde_json::Value;
 
 use crate::state::AppState;
 
-/// Query-param flag toggled by `?registry=true`. Any other value (including
-/// `false`) is treated as off so the canonical "show me everything" call
-/// is the literal documented form.
+/// Query-param flag toggled by `?registry=true`; any other value is off.
 const REGISTRY_FLAG: &str = "registry";
 
-/// Build the `OpenAPI` router. Owns its full paths so the composition root can
-/// `.merge` it alongside the API router.
+/// Builds the `OpenAPI` router, mountable via `.merge` on the composition root.
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/openapi.json", get(json))
@@ -41,12 +30,7 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Honor `CHARTER_DISABLE_OPENAPI` (opt-out).
-///
-/// Unset — or any non-truthy value — means the endpoints are mounted. Truthy
-/// values (matching the casing rules of `docs::disabled_from_env`) skip the
-/// merge entirely, so an unmounted path falls through to the standard 404
-/// handler.
+/// Whether `CHARTER_DISABLE_OPENAPI` opts out of mounting the endpoints.
 #[must_use]
 pub fn disabled_from_env() -> bool {
     std::env::var("CHARTER_DISABLE_OPENAPI").is_ok_and(|v| {
@@ -113,11 +97,8 @@ fn json_response(value: &Value) -> Response {
     resp
 }
 
-/// `text/yaml` rather than the RFC 9512 `application/yaml`: browsers have no
-/// renderer for the `application/*` form and save it to disk instead, while
-/// `text/*` (minus a small blocklist that YAML isn't on) is displayed inline as
-/// plain text. `Content-Disposition: inline` restates that for anything that
-/// sniffs the type differently.
+/// Uses `text/yaml` rather than `application/yaml` so browsers display it
+/// inline instead of downloading it.
 fn yaml_response(value: &Value) -> Response {
     let mut resp = Response::new(Body::from(openapi::to_yaml_string(value)));
     let headers = resp.headers_mut();

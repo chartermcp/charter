@@ -11,17 +11,11 @@ use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 
-/// Per-provider flush budget.
-///
-/// Each provider's bare `shutdown()` defaults to 5s, so three unreachable
-/// providers cost ~15s of process-exit latency — measured at +5s on a single
-/// black-holed endpoint. One second each keeps the common case (a collector
-/// that is simply gone) cheap without truncating a flush to a collector that
-/// is merely slow.
-///
-/// This is a courtesy, not a guarantee: `SdkMeterProvider::shutdown_with_timeout`
-/// ignores the duration it is handed. The enforceable bound lives in the
-/// caller — see `cli::telemetry::shutdown`.
+/// Per-provider flush budget. Each provider's bare `shutdown()` defaults to
+/// 5s, so three unreachable providers cost ~15s of exit latency; 1s each
+/// keeps the common "collector is gone" case cheap. Courtesy, not a
+/// guarantee: `SdkMeterProvider::shutdown_with_timeout` ignores this value —
+/// the enforceable bound lives in `cli::telemetry::shutdown`.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct ShutdownHandle {

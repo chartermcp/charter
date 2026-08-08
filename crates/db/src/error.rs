@@ -1,9 +1,6 @@
-//! Backend-agnostic error type for the [`crate::Database`] port.
-//!
-//! Mirrors the structured constraint-violation variants that the Postgres
-//! `kernel` classifies, minus anything sqlx-specific: the raw-driver case becomes
-//! [`DatabaseError::Backend`]. `From<sqlx::Error>` applies the same classification
-//! the kernel uses.
+//! Backend-agnostic error type for the [`crate::Database`] port. Mirrors the
+//! structured constraint-violation variants the Postgres `kernel` classifies,
+//! minus anything sqlx-specific — the raw-driver case becomes [`DatabaseError::Backend`].
 
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseError {
@@ -23,8 +20,7 @@ pub enum DatabaseError {
     NotNullViolation { column: Option<String> },
     #[error("check violation{}", .constraint.as_deref().map(|c| format!(" on `{c}`")).unwrap_or_default())]
     CheckViolation { constraint: Option<String> },
-    /// Any backend failure with no structured classification (in place of
-    /// wrapping a raw driver error).
+    /// Any backend failure with no structured classification.
     #[error("{0}")]
     Backend(String),
 }
@@ -33,9 +29,8 @@ pub type DatabaseResult<T> = Result<T, DatabaseError>;
 
 /// Classify a raw `sqlx::Error` into a structured constraint-violation variant
 /// when possible, otherwise carry its message as [`DatabaseError::Backend`].
-/// This is the same logic the Postgres kernel applies; it lives here because
-/// `DatabaseError` owns the conversion and the orphan rule forbids it in the
-/// `Database` impl modules.
+/// Lives here (not the `Database` impl modules) because the orphan rule
+/// requires `DatabaseError` to own the conversion.
 impl From<sqlx::Error> for DatabaseError {
     fn from(err: sqlx::Error) -> Self {
         use sqlx::error::ErrorKind;
@@ -59,13 +54,11 @@ impl From<sqlx::Error> for DatabaseError {
     }
 }
 
-/// Lift a port error into the Postgres `kernel::Error`, so the typed
-/// repositories (which return `kernel::Result`) can `?` on `Database` calls.
-///
-/// Structured constraint violations map 1:1 — that's what lets callers keep
-/// classifying them (e.g. a unique violation → HTTP 409). The unstructured
-/// [`DatabaseError::Backend`] case has no `kernel::Error` analogue, so it rides
-/// in as `Sqlx(Protocol)` (the same catch-all bucket a raw driver error lands in).
+/// Lift a port error into the Postgres `kernel::Error`, so typed repositories
+/// (which return `kernel::Result`) can `?` on `Database` calls. Structured
+/// violations map 1:1, letting callers classify them (e.g. unique violation →
+/// HTTP 409); [`DatabaseError::Backend`] has no analogue, so it rides in as
+/// `Sqlx(Protocol)`.
 impl From<DatabaseError> for kernel::Error {
     fn from(err: DatabaseError) -> Self {
         match err {

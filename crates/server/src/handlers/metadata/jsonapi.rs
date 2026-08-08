@@ -1,10 +1,6 @@
-//! Minimal JSON:API 1.1 response types.
-//!
-//! Each registry handler converts its DB row type into a [`Resource`] via the
-//! [`AsResource`] trait, wraps it in [`Document`] (single) or [`Collection`]
-//! (many), and returns. The `IntoResponse` impls set
-//! `Content-Type: application/vnd.api+json` and serialize the JSON:API
-//! document.
+//! Minimal JSON:API 1.1 response types. Handlers convert a DB row into a
+//! [`Resource`] via [`AsResource`], wrap it in [`Document`] or [`Collection`],
+//! and return it; `IntoResponse` sets `Content-Type: application/vnd.api+json`.
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -36,8 +32,7 @@ pub(crate) struct Collection {
     pub data: Vec<Resource>,
 }
 
-/// Convert a row into a JSON:API resource object. The type name (the URL
-/// collection segment — `resources`, `fields`, …) is provided by the impl.
+/// Convert a row into a JSON:API resource object.
 pub(crate) trait AsResource {
     fn as_resource(&self) -> Resource;
 }

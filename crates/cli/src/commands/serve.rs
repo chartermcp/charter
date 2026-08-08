@@ -56,21 +56,12 @@ pub(crate) struct ServeArgs {
     )]
     port: u16,
 
-    // `value_parser` is mandatory on these four. clap runs env values through
-    // the argument's value parser, and the default parser for a `bool` field is
-    // `BoolValueParser`, which accepts only the byte-exact strings `"true"` and
-    // `"false"` — so `CHARTER_DISABLE_DOCS=1`, or a bare `KEY=` line from a
-    // `.env` file, would abort the process during argument parsing.
-    // `flags::truthy` accepts the same `1/true/on/yes` spellings the rest of the
-    // codebase uses.
-    //
-    // The names reuse the existing `CHARTER_DISABLE_*` variables rather than
-    // minting new ones. `crates/server/src/lib.rs` independently gates each
-    // router mount with `self.options.x_enabled && !x_disabled_from_env()`, so
-    // pointing the flag at the same variable gives one name per concept instead
-    // of two: the server's own check becomes redundant rather than conflicting,
-    // and `charter dev` — which has no `--no-*` flags — keeps its env opt-outs
-    // through that server-side path.
+    // `value_parser` is mandatory on these four: clap's default `bool` parser
+    // rejects anything but byte-exact `"true"`/`"false"`, which would abort
+    // on `CHARTER_DISABLE_DOCS=1`. The names reuse the existing
+    // `CHARTER_DISABLE_*` variables that `crates/server/src/lib.rs` already
+    // gates each router mount on, so this flag and that env check share one
+    // name per concept instead of two.
     /// Disable the docs page
     #[arg(long, env = "CHARTER_DISABLE_DOCS", value_parser = crate::flags::truthy)]
     no_docs: bool,
@@ -91,8 +82,8 @@ pub(crate) struct ServeArgs {
     ///
     /// By default the server applies the schema once, right after connecting,
     /// so a fresh database needs no separate `charter migrate` step. Set this
-    /// for a deployment that migrates out-of-band and wants a missing table to
-    /// be a hard error rather than something a restart silently creates.
+    /// for a deployment that migrates out-of-band and wants a missing table
+    /// to be a hard error.
     #[arg(long, env = "CHARTER_DISABLE_SCHEMA_INIT", value_parser = crate::flags::truthy)]
     no_schema_init: bool,
 
@@ -116,12 +107,9 @@ pub(crate) struct ServeArgs {
 }
 
 impl ServeArgs {
-    // sync entrypoint: dispatch stays uniform across subcommands
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
-        // Connection and sizing settings are environment-only. A URL with
-        // credentials in it never lands in shell history or `ps`, and the two
-        // sizing knobs follow it so deployment config lives in one place —
-        // which is `crate::settings`, where all three of these now come from.
+        // Environment-only: a URL with credentials never lands in shell
+        // history or `ps`, and the sizing knobs follow it into one place.
         let database_url = crate::settings::database_url()?;
         let max_connections = crate::settings::env_number("DATABASE_MAX_CONNECTIONS")?
             .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
@@ -153,9 +141,7 @@ mod tests {
 
     use clap::CommandFactory;
 
-    /// A `value_parser` whose output type disagrees with `ArgAction::SetTrue` is
-    /// a debug-assert failure, so this catches a malformed derive under
-    /// `cargo test` rather than at first run.
+    /// Catches a malformed derive under `cargo test` rather than at first run.
     #[test]
     fn the_derive_is_well_formed() {
         crate::args::Cli::command().debug_assert();

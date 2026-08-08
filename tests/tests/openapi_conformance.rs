@@ -1,16 +1,11 @@
-//! Contract-conformance coverage: the generated `OpenAPI` spec is the source of
-//! truth, and these tests assert the *live* handlers behave the way the spec
-//! advertises. The point is drift detection — if a handler gains or loses a
-//! verb, a required attribute, an enum value, or an auth requirement without the
-//! spec following suit (or vice-versa), one of these tests fails.
+//! Drift-detection coverage: asserts the *live* handlers behave the way the
+//! generated `OpenAPI` spec advertises, so a handler can't gain or lose a
+//! verb, required attribute, enum value, or auth requirement without one of
+//! these tests failing.
 //!
-//! Flow mirrors the product lifecycle:
-//!   1. spawn an app and import `examples/homes.yaml`
-//!   2. fetch `/openapi.json?registry=true` (the contract)
-//!   3. sign up one client per role (public / user / agent / admin)
-//!   4. exercise `/v1/{resource}` and `/v1/metadata/*` and compare to the spec
-//!
-//! Structure: every test is arrange / act / assert.
+//! Every step below reuses one app/container and one spec fetch — none of
+//! them mutate the registry (no resource/field/permission CRUD anywhere in
+//! this file), so a single shared `TestApp` + spec `Value` is sufficient.
 
 #![allow(
     clippy::unwrap_used,
@@ -22,9 +17,7 @@
     clippy::str_to_string
 )]
 
-use std::path::PathBuf;
-
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -38,10 +31,6 @@ struct Roles {
     admin: reqwest::Client,
 }
 
-fn homes_yaml_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/homes.yaml")
-}
-
 /// Descend a JSON document by a fixed key path. Mirrors the helper in
 /// `openapi.rs`; kept local so the two suites stay independent.
 fn walk<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
@@ -52,58 +41,7 @@ fn walk<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
     Some(cur)
 }
 
-/// Spawn an app, import the homes registry, create the four role clients, and
-/// fetch the registry-flavored spec. Returns everything the tests below need.
-async fn fixture() -> (TestApp, Roles, Value) {
-    let app = TestApp::spawn().await;
-    app.import_registry(&homes_yaml_path()).await;
-
-    let (user, _user_id) = app
-        .signup_with_role(
-            "Reg User",
-            &format!("user-{}@example.test", Uuid::new_v4()),
-            "correct-horse-battery-staple",
-            None,
-        )
-        .await;
-    let (agent, agent_id) = app
-        .signup_with_role(
-            "Agent",
-            &format!("agent-{}@example.test", Uuid::new_v4()),
-            "correct-horse-battery-staple",
-            Some("agent"),
-        )
-        .await;
-    let (admin, _admin_id) = app
-        .signup_with_role(
-            "Admin",
-            &format!("admin-{}@example.test", Uuid::new_v4()),
-            "correct-horse-battery-staple",
-            Some("admin"),
-        )
-        .await;
-
-    // The spec is unauthenticated; `?registry=true` opts the metadata paths in.
-    let spec: Value = reqwest::Client::new()
-        .get(app.url("/openapi.json?registry=true"))
-        .send()
-        .await
-        .expect("openapi.json?registry=true request")
-        .json()
-        .await
-        .expect("openapi.json body");
-
-    let roles = Roles {
-        public: reqwest::Client::new(),
-        user,
-        agent,
-        agent_id,
-        admin,
-    };
-    (app, roles, spec)
-}
-
-/// A complete, valid `properties` attribute set owned by the agent. Tests clone
+/// A complete, valid `properties` attribute set owned by the agent. Steps clone
 /// this and drop/override keys to provoke specific failures.
 fn valid_property_attrs(agent_id: Uuid) -> Map<String, Value> {
     let Value::Object(map) = json!({
@@ -148,17 +86,13 @@ async fn create_property(app: &TestApp, roles: &Roles) -> Uuid {
         .expect("created id")
 }
 
-// ---------------------------------------------------------------------------
-// handler -> spec parity (the drift catcher)
-// ---------------------------------------------------------------------------
+async fn step_item_path_documents_every_routed_verb(app: &TestApp, roles: &Roles, spec: &Value) {
+    step("item_path_documents_every_routed_verb");
 
-#[tokio::test]
-async fn item_path_documents_every_routed_verb() {
-    // Arrange: a real, agent-owned property so item-path verbs hit a live row
-    // (GET/PUT/PATCH -> 200, DELETE -> 204) rather than a record-not-found 404,
-    // keeping "is this route wired?" unambiguous.
-    let (app, roles, spec) = fixture().await;
-    let id = create_property(&app, &roles).await;
+    // A real, agent-owned property so item-path verbs hit a live row
+    // (GET/PUT/PATCH -> 200, DELETE -> 204) rather than a record-not-found
+    // 404, keeping "is this route wired?" unambiguous.
+    let id = create_property(app, roles).await;
     let item = app.url(&format!("/v1/properties/{id}"));
     let full = json!({
         "data": { "type": "properties", "attributes": valid_property_attrs(roles.agent_id) }
@@ -167,7 +101,7 @@ async fn item_path_documents_every_routed_verb() {
         "data": { "type": "properties", "attributes": { "title": "Conformance Patched" } }
     });
 
-    // Act: probe each verb the item route can carry. Order matters — DELETE last.
+    // Order matters — DELETE last, since it removes the row.
     let probes = [
         ("get", roles.agent.get(&item).send().await),
         ("patch", roles.agent.patch(&item).json(&patch).send().await),
@@ -175,9 +109,8 @@ async fn item_path_documents_every_routed_verb() {
         ("delete", roles.agent.delete(&item).send().await),
     ];
 
-    // Assert: any verb the router actually serves (status != 405) MUST be
-    // documented on the spec's item path. This fails the moment a handler is
-    // added without updating the generator.
+    // Any verb the router serves (status != 405) must be documented on the
+    // spec's item path — catches a handler added without regenerating the spec.
     #[allow(clippy::literal_string_with_formatting_args)] // URL path template, not a format string
     let spec_item = &spec["paths"]["/v1/properties/{id}"];
     for (verb, result) in probes {
@@ -196,13 +129,11 @@ async fn item_path_documents_every_routed_verb() {
     }
 }
 
-#[tokio::test]
-async fn collection_path_documents_routed_verbs() {
-    // Arrange.
-    let (app, roles, spec) = fixture().await;
+async fn step_collection_path_documents_routed_verbs(app: &TestApp, roles: &Roles, spec: &Value) {
+    step("collection_path_documents_routed_verbs");
+
     let collection = app.url("/v1/properties");
 
-    // Act: GET (list) and POST (create) are the collection verbs.
     let get_status = roles
         .agent
         .get(&collection)
@@ -219,7 +150,6 @@ async fn collection_path_documents_routed_verbs() {
         .expect("collection post")
         .status();
 
-    // Assert: both are routed and both are documented.
     assert_ne!(get_status.as_u16(), 405, "GET collection is routed");
     assert_ne!(post_status.as_u16(), 405, "POST collection is routed");
     let spec_collection = &spec["paths"]["/v1/properties"];
@@ -233,21 +163,18 @@ async fn collection_path_documents_routed_verbs() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// spec -> handler parity
-// ---------------------------------------------------------------------------
+async fn step_every_documented_resource_route_is_served(
+    app: &TestApp,
+    roles: &Roles,
+    spec: &Value,
+) {
+    step("every_documented_resource_route_is_served");
 
-#[tokio::test]
-async fn every_documented_resource_route_is_served() {
-    // Arrange: gather all data-plane collection operations the spec advertises.
     // Skip `{id}` items (a record-not-found 404 is indistinguishable from a
-    // route-missing 404 by status alone) and `/import` (needs a query+CSV body);
-    // both are covered by the parity test above and the metadata suite.
-    let (app, roles, spec) = fixture().await;
+    // route-missing 404 by status alone) and `/import` (needs a query+CSV
+    // body); both are covered by the parity test above and the metadata suite.
     let paths = spec["paths"].as_object().expect("paths object");
 
-    // Act + Assert: a documented route must answer with something other than a
-    // route/method miss when called by an authorized client.
     for (path, ops) in paths {
         if !path.starts_with("/v1/")
             || path.starts_with("/v1/metadata")
@@ -283,10 +210,6 @@ async fn every_documented_resource_route_is_served() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// request-schema conformance: required + enum
-// ---------------------------------------------------------------------------
-
 /// The `data.attributes` object schema from the properties create operation.
 fn create_attributes_schema(spec: &Value) -> &Value {
     walk(
@@ -308,11 +231,10 @@ fn create_attributes_schema(spec: &Value) -> &Value {
     .expect("create attributes schema present in spec")
 }
 
-#[tokio::test]
-async fn spec_required_attributes_are_enforced() {
-    // Arrange: read the required list straight from the spec.
-    let (app, roles, spec) = fixture().await;
-    let required: Vec<String> = create_attributes_schema(&spec)["required"]
+async fn step_spec_required_attributes_are_enforced(app: &TestApp, roles: &Roles, spec: &Value) {
+    step("spec_required_attributes_are_enforced");
+
+    let required: Vec<String> = create_attributes_schema(spec)["required"]
         .as_array()
         .expect("required array")
         .iter()
@@ -323,9 +245,8 @@ async fn spec_required_attributes_are_enforced() {
         "properties should declare required attributes"
     );
 
-    // Act + Assert: for each spec-required attribute, a create that omits *only*
-    // that key must be rejected 422 with an error pointing at the field. If the
-    // handler stops enforcing something the spec still lists, this fails.
+    // A create that omits *only* one required key must 422 with an error
+    // pointing at that field — catches the handler drifting from the spec.
     for field in &required {
         let mut attrs = valid_property_attrs(roles.agent_id);
         attrs.remove(field);
@@ -355,12 +276,11 @@ async fn spec_required_attributes_are_enforced() {
     }
 }
 
-#[tokio::test]
-async fn spec_enum_values_match_handler() {
-    // Arrange: read the documented enum for property_type.
-    let (app, roles, spec) = fixture().await;
+async fn step_spec_enum_values_match_handler(app: &TestApp, roles: &Roles, spec: &Value) {
+    step("spec_enum_values_match_handler");
+
     let enum_values: Vec<String> =
-        create_attributes_schema(&spec)["properties"]["property_type"]["enum"]
+        create_attributes_schema(spec)["properties"]["property_type"]["enum"]
             .as_array()
             .expect("property_type enum array")
             .iter()
@@ -371,7 +291,7 @@ async fn spec_enum_values_match_handler() {
         "property_type should have enum values"
     );
 
-    // Act + Assert (negative): a value outside the documented enum is rejected.
+    // Negative: a value outside the documented enum is rejected.
     let mut bad = valid_property_attrs(roles.agent_id);
     bad.insert("property_type".into(), json!("not-a-real-type"));
     let bad_resp = roles
@@ -394,7 +314,7 @@ async fn spec_enum_values_match_handler() {
         "bad enum should flag property_type: {bad_body}"
     );
 
-    // Act + Assert (positive): every documented enum value is actually accepted.
+    // Positive: every documented enum value is actually accepted.
     for (i, value) in enum_values.iter().enumerate() {
         let mut attrs = valid_property_attrs(roles.agent_id);
         attrs.insert("property_type".into(), json!(value));
@@ -416,14 +336,9 @@ async fn spec_enum_values_match_handler() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// security conformance: BearerAuth on metadata
-// ---------------------------------------------------------------------------
+async fn step_metadata_security_scheme_is_enforced(app: &TestApp, roles: &Roles, spec: &Value) {
+    step("metadata_security_scheme_is_enforced");
 
-#[tokio::test]
-async fn metadata_security_scheme_is_enforced() {
-    // Arrange: confirm the spec advertises BearerAuth on a metadata op...
-    let (app, roles, spec) = fixture().await;
     let security = &spec["paths"]["/v1/metadata/resources"]["get"]["security"];
     let advertises_bearer = security
         .as_array()
@@ -435,7 +350,7 @@ async fn metadata_security_scheme_is_enforced() {
         "spec must mark metadata GET as BearerAuth: {security}"
     );
 
-    // Act + Assert: ...and the handler enforces exactly that contract.
+    // The handler must enforce exactly that contract.
     let path = app.url("/v1/metadata/resources");
     let anon = roles.public.get(&path).send().await.expect("anon metadata");
     assert_eq!(anon.status(), 401, "anonymous metadata read is 401");
@@ -447,25 +362,74 @@ async fn metadata_security_scheme_is_enforced() {
     assert_eq!(admin.status(), 200, "admin metadata read is 200");
 }
 
-// ---------------------------------------------------------------------------
-// description accuracy
-// ---------------------------------------------------------------------------
+fn step_description_does_not_claim_item_verbs_unimplemented(spec: &Value) {
+    step("description_does_not_claim_item_verbs_unimplemented");
 
-#[tokio::test]
-async fn description_does_not_claim_item_verbs_unimplemented() {
-    // Arrange.
-    let (_app, _roles, spec) = fixture().await;
-
-    // Act.
     let description = spec["info"]["description"]
         .as_str()
         .expect("info.description present")
         .to_ascii_lowercase();
 
-    // Assert: now that PUT/PATCH/DELETE on items are implemented, the spec must
-    // not still advertise them as missing.
+    // Now that PUT/PATCH/DELETE on items are implemented, the spec must not
+    // still advertise them as missing.
     assert!(
         !description.contains("patch/delete"),
         "info.description still claims PATCH/DELETE are unimplemented: {description}"
     );
+}
+
+#[tokio::test]
+async fn openapi_spec_matches_live_handlers() {
+    let app = TestApp::spawn_with_homes_registry().await;
+
+    let (user, _user_id) = app
+        .signup_with_role(
+            "Reg User",
+            &unique_email("user"),
+            "correct-horse-battery-staple",
+            None,
+        )
+        .await;
+    let (agent, agent_id) = app
+        .signup_with_role(
+            "Agent",
+            &unique_email("agent"),
+            "correct-horse-battery-staple",
+            Some("agent"),
+        )
+        .await;
+    let (admin, _admin_id) = app
+        .signup_with_role(
+            "Admin",
+            &unique_email("admin"),
+            "correct-horse-battery-staple",
+            Some("admin"),
+        )
+        .await;
+
+    // Unauthenticated; `?registry=true` opts the metadata paths in.
+    let spec: Value = reqwest::Client::new()
+        .get(app.url("/openapi.json?registry=true"))
+        .send()
+        .await
+        .expect("openapi.json?registry=true request")
+        .json()
+        .await
+        .expect("openapi.json body");
+
+    let roles = Roles {
+        public: reqwest::Client::new(),
+        user,
+        agent,
+        agent_id,
+        admin,
+    };
+
+    step_item_path_documents_every_routed_verb(&app, &roles, &spec).await;
+    step_collection_path_documents_routed_verbs(&app, &roles, &spec).await;
+    step_every_documented_resource_route_is_served(&app, &roles, &spec).await;
+    step_spec_required_attributes_are_enforced(&app, &roles, &spec).await;
+    step_spec_enum_values_match_handler(&app, &roles, &spec).await;
+    step_metadata_security_scheme_is_enforced(&app, &roles, &spec).await;
+    step_description_does_not_claim_item_verbs_unimplemented(&spec);
 }

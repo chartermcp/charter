@@ -1,9 +1,6 @@
 //! Errors surfaced by the [`Ledger`](crate::Ledger) backend and the read
-//! handlers.
-//!
-//! Raw-driver failures collapse into [`Error::Backend`]; sqlx errors route
-//! through [`kernel`]'s constraint classification for the message, and the
-//! axum/JSON:API response mapping lives alongside the read handlers.
+//! handlers. Raw-driver failures collapse into [`Error::Backend`], routed
+//! through [`kernel`]'s constraint classification for the message.
 
 use thiserror::Error;
 
@@ -15,16 +12,13 @@ pub enum Error {
     #[error("serialize ledger record: {0}")]
     Serialize(#[source] serde_json::Error),
 
-    /// Any backend failure with no structured classification. sqlx errors are
-    /// routed through [`kernel`]'s constraint classification for the message.
+    /// Any backend failure with no structured classification.
     #[error("{0}")]
     Backend(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Route raw `sqlx` errors through [`kernel`]'s constraint classification so a
-/// unique-key collision, etc. surfaces with a structured message.
 impl From<sqlx::Error> for Error {
     fn from(err: sqlx::Error) -> Self {
         Self::Backend(kernel::Error::from(err).to_string())

@@ -20,21 +20,17 @@ pub struct Entity {
     pub label: Option<String>,
 }
 
-/// The resolved acting principal for a request, carrying the subject [`Entity`]
-/// to stamp on audit records.
+/// The resolved acting principal for a request, carrying the subject
+/// [`Entity`] to stamp on audit records.
 ///
-/// An upstream auth layer (which knows about the `auth` crate) resolves the
-/// caller and stashes this in the request extensions, so audit-writing handlers
-/// in crates that must not depend on `auth` (e.g. `fields`, which `db` depends
-/// on) can name a subject by extracting `Option<Extension<Actor>>`.
+/// An upstream auth layer stashes this in request extensions so handlers in
+/// crates that can't depend on `auth` can name a subject via
+/// `Option<Extension<Actor>>`.
 #[derive(Debug, Clone)]
 pub struct Actor(pub Entity);
 
-/// One immutable audit record to append.
-///
-/// `action` is required; everything else is optional. `at` defaults to the
-/// write time, and `idempotency_key` makes the append a safe retry (a repeat
-/// returns the original record).
+/// One immutable audit record to append. `action` is required; everything
+/// else is optional. `idempotency_key` makes the append a safe retry.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppendRecord {
     pub action: String,
@@ -55,9 +51,7 @@ pub struct AppendRecord {
 }
 
 /// A persisted ledger row, mirroring the `ledger` table columns 1:1.
-///
-/// The `sqlx::FromRow` derive lets the native [`crate::PostgresLedger`] backend
-/// `query_as` directly into it.
+/// `sqlx::FromRow` lets [`crate::PostgresLedger`] `query_as` directly into it.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct LedgerRecord {
     pub id: Uuid,
@@ -77,9 +71,8 @@ pub struct LedgerRecord {
 pub(crate) const COLUMNS: &str = "id, action, subject, object, scope, data, context, \
      idempotency_key, at, created_at";
 
-/// Read filter for [`Ledger::list`] / [`Ledger::count`]. A `None` field is not
-/// constrained. `subject_type`/`subject_id` match the jsonb `subject->>'type'`
-/// and `subject->>'id'` of each record.
+/// Read filter for [`Ledger::list`] / [`Ledger::count`]. A `None` field is
+/// not constrained.
 #[derive(Debug, Clone, Default)]
 pub struct LedgerFilter {
     pub action: Option<String>,
@@ -94,23 +87,17 @@ pub(crate) const FILTER_CLAUSE: &str = "WHERE ($1::text IS NULL OR action = $1)
        AND ($2::text IS NULL OR subject->>'type' = $2)
        AND ($3::text IS NULL OR subject->>'id' = $3)";
 
-/// Append-only audit-record store, agnostic to the backing store.
-///
-/// Writes go through [`Ledger::append`], which stores an immutable
-/// [`AppendRecord`] and is idempotent on `idempotency_key`. Records are never
-/// updated or deleted; the read side is a paginated, filterable [`Ledger::list`]
-/// plus a single-record [`Ledger::get`]. Construction (and the `enrich` context
-/// merged into every record) is an inherent concern of each concrete backend.
+/// Append-only audit-record store, agnostic to the backing store. Writes are
+/// idempotent on `idempotency_key`; records are never updated or deleted.
 #[async_trait::async_trait]
 pub trait Ledger: Send + Sync {
-    /// Append one immutable record and return the persisted row.
-    ///
-    /// When `record.idempotency_key` is set and already present, no new row is
-    /// written and the original record is returned, so retries are safe.
+    /// Append one immutable record and return the persisted row. If
+    /// `record.idempotency_key` already exists, returns the original record
+    /// instead of writing a new one.
     async fn append(&self, record: AppendRecord) -> Result<LedgerRecord>;
 
-    /// List records matching `filter`, newest first, paginated by `limit` /
-    /// `offset`. The caller is responsible for clamping `limit`/`offset`.
+    /// List records matching `filter`, newest first, paginated by
+    /// `limit`/`offset` (caller clamps these).
     async fn list(
         &self,
         filter: &LedgerFilter,
@@ -118,8 +105,7 @@ pub trait Ledger: Send + Sync {
         offset: i64,
     ) -> Result<Vec<LedgerRecord>>;
 
-    /// Count records matching `filter`, ignoring pagination — drives the
-    /// `total` in the list response's pagination meta.
+    /// Count records matching `filter`, ignoring pagination.
     async fn count(&self, filter: &LedgerFilter) -> Result<i64>;
 
     /// Fetch a single record by id.
@@ -139,8 +125,8 @@ pub(crate) fn empty_object() -> Value {
 }
 
 /// Merge `enrich` (the base) with a record's `context` (which wins on key
-/// conflicts). Both are treated as JSON objects; a non-object `context` is
-/// passed through only when there is no enrichment to merge into.
+/// conflicts). A non-object `context` passes through only when `enrich` has
+/// nothing to merge into.
 pub(crate) fn merge_context(enrich: &Value, context: Option<Value>) -> Value {
     let mut map = match enrich {
         Value::Object(m) => m.clone(),

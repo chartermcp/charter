@@ -1,9 +1,7 @@
 //! Integration tests for `/api/auth/api-key` and the bearer middleware:
-//! sign up → mint a key → use it as Bearer → revoke → 401.
-//!
-//! Every response (success and error) follows JSON:API:
-//! - success: `{ "data": { type, id, attributes }, "meta"? }`
-//! - error:   `{ "errors": [{ status, code, title, detail }] }`
+//! sign up → mint a key → use it as Bearer → revoke → 401. Every response
+//! follows JSON:API (`{ "data": ... }` on success, `{ "errors": [...] }` on
+//! failure).
 
 #![allow(
     clippy::unwrap_used,
@@ -46,8 +44,7 @@ async fn signup_and_mint_key(app: &TestApp) -> (String, String, String) {
         .expect("create-key completes");
     assert_eq!(create_key.status(), 201, "create-key should be 201 Created");
     let body: Value = create_key.json().await.expect("json body");
-    // JSON:API: plaintext is exposed under `meta.key` (shown once); the
-    // primary resource is the api-key row itself.
+    // Plaintext is exposed under `meta.key` (shown once); the primary resource is the api-key row itself.
     assert_eq!(body["data"]["type"], json!("apiKey"));
     let key = body["meta"]["key"]
         .as_str()
@@ -67,8 +64,7 @@ async fn api_key_mints_authenticates_and_revokes() {
     let app = TestApp::spawn().await;
     let (email, key, key_id) = signup_and_mint_key(&app).await;
 
-    // Bearer call lands on /whoami via the api-key path (no cookie reused —
-    // build a fresh reqwest client to prove the key alone authenticates).
+    // Fresh client (no cookie reused) proves the key alone authenticates.
     let bearer_client = reqwest::Client::new();
     let whoami = bearer_client
         .get(app.url("/api/auth/whoami"))
@@ -84,7 +80,6 @@ async fn api_key_mints_authenticates_and_revokes() {
         Some(email.as_str())
     );
 
-    // Revoke through the cookie session that minted it.
     let revoke = app
         .client
         .delete(app.url(&format!("/api/auth/api-key/{key_id}")))
@@ -115,7 +110,6 @@ async fn api_key_mints_authenticates_and_revokes() {
 async fn api_key_create_requires_authentication() {
     let app = TestApp::spawn().await;
 
-    // No cookie, no bearer.
     let anon = reqwest::Client::new();
     let response = anon
         .post(app.url("/api/auth/api-key"))
@@ -133,8 +127,7 @@ async fn api_key_create_requires_authentication() {
 async fn api_key_list_only_shows_callers_own_keys() {
     let app = TestApp::spawn().await;
 
-    // User A: signup auto-mints an "Initial key", helper mints one more,
-    // then we explicitly mint a third.
+    // Signup auto-mints an "Initial key"; the helper mints a second, then we mint a third below.
     drop(signup_and_mint_key(&app).await);
 
     drop(
@@ -157,7 +150,6 @@ async fn api_key_list_only_shows_callers_own_keys() {
     let count_a = body_a["data"].as_array().expect("data is an array").len();
     assert_eq!(count_a, 3, "user A should see all of their keys");
 
-    // User B: separate client (no shared cookies), separate signup.
     let client_b = reqwest::Client::builder()
         .cookie_store(true)
         .build()
@@ -181,7 +173,7 @@ async fn api_key_list_only_shows_callers_own_keys() {
         .expect("list-B completes");
     let body_b: Value = list_b.json().await.expect("json body");
     let count_b = body_b["data"].as_array().expect("data is an array").len();
-    // B sees only their signup-minted "Initial key" — none of A's.
+    // count_b is just B's signup-minted "Initial key" — none of A's.
     assert_eq!(count_b, 1, "user B should see only their own initial key");
 }
 
@@ -189,10 +181,8 @@ async fn api_key_list_only_shows_callers_own_keys() {
 async fn api_key_revoke_other_users_key_is_forbidden() {
     let app = TestApp::spawn().await;
 
-    // User A mints a key.
     let (_, _key_a, key_id_a) = signup_and_mint_key(&app).await;
 
-    // User B signs in on a separate client.
     let client_b = reqwest::Client::builder()
         .cookie_store(true)
         .build()
@@ -259,7 +249,6 @@ async fn whoami_accepts_cookie_session() {
     let app = TestApp::spawn().await;
     let (email, _key, _id) = signup_and_mint_key(&app).await;
 
-    // Reuse the app's cookie-bearing client.
     let response = app
         .client
         .get(app.url("/api/auth/whoami"))
@@ -277,7 +266,7 @@ async fn whoami_accepts_cookie_session() {
 }
 
 /// Create then revoke an api-key, asserting the DB row directly: ownership +
-/// label on create, and a hard delete (row gone) on revoke.
+/// label on create, hard delete on revoke.
 #[tokio::test]
 async fn api_key_create_and_revoke_db_state() {
     let app = TestApp::spawn().await;

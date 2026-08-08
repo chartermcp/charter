@@ -8,15 +8,12 @@ use super::provider::Provider;
 
 #[derive(Debug, Clone)]
 pub(super) struct OAuthProfile {
-    /// Provider's stable account identifier — Google's `sub`, GitHub's `id`.
-    /// Stored as a text column so we don't have to think about i64 vs string
-    /// per provider.
+    /// Provider's stable account identifier — Google's `sub`, GitHub's `id`
+    /// — stored as text regardless of the provider's native type.
     pub account_id: String,
-    /// Provider-reported email. Required: we won't materialize a local user
-    /// without one.
+    /// Required: we won't materialize a local user without one.
     pub email: String,
-    /// Whether the provider says the email has been verified (Google
-    /// `email_verified`, GitHub has no equivalent so we treat scope as proof).
+    /// Whether the provider says the email is verified.
     pub email_verified: bool,
     pub name: Option<String>,
     pub image: Option<String>,
@@ -72,10 +69,8 @@ fn parse_github(v: &Value) -> Result<OAuthProfile, ProfileError> {
     let parsed: GithubUser =
         serde_json::from_value(v.clone()).map_err(|e| ProfileError::Parse(e.to_string()))?;
     let email = parsed.email.ok_or(ProfileError::MissingField("email"))?;
-    // GitHub doesn't surface verified status on the public user object — the
-    // best signal we get is that the user opted to send `user:email` scope.
-    // Treat email as unverified unless someone implements the additional
-    // `/user/emails` lookup. Conservative.
+    // GitHub doesn't surface verified status on the public user object;
+    // treat as unverified until `/user/emails` is implemented.
     Ok(OAuthProfile {
         account_id: parsed.id.to_string(),
         email,
