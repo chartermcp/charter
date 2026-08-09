@@ -104,7 +104,7 @@ impl DevArgs {
                 "\n  Seeded a control-plane admin (shown once):\n\
                  \x20   email     {DEV_ADMIN_EMAIL}\n\
                  \x20   password  {password}\n\
-                 \x20   token     POST {server_url}/api/admin/dev-token\n"
+                 \x20   token     POST {server_url}/api/admin/dev-token\n\n"
             );
         }
         crate::output::banner(&banner)?;
