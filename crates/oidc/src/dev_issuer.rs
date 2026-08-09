@@ -170,14 +170,14 @@ mod tests {
     async fn a_minted_token_validates_against_its_own_issuer() {
         let issuer = DevIssuer::generate("charter-control-plane").expect("generate");
         let token = issuer
-            .mint("admin-1", "dev@localhost", "Dev", Duration::from_secs(300))
+            .mint("admin-1", "dev@local.host", "Dev", Duration::from_secs(300))
             .expect("mint");
 
         let claims = issuer.validator().verify(&token).await.expect("verify");
 
         assert_eq!(claims.sub, "admin-1");
         assert_eq!(claims.iss, DEV_ISSUER);
-        assert_eq!(claims.verified_email(), Some("dev@localhost"));
+        assert_eq!(claims.verified_email(), Some("dev@local.host"));
     }
 
     /// Two processes issue tokens worthless to each other, even though both
@@ -188,7 +188,7 @@ mod tests {
         let theirs = DevIssuer::generate("charter-control-plane").expect("generate");
 
         let forged = theirs
-            .mint("admin-1", "dev@localhost", "Dev", Duration::from_secs(300))
+            .mint("admin-1", "dev@local.host", "Dev", Duration::from_secs(300))
             .expect("mint");
 
         let err = mine
@@ -204,7 +204,7 @@ mod tests {
     async fn a_token_for_another_audience_is_rejected() {
         let issuer = DevIssuer::generate("some-other-client").expect("generate");
         let token = issuer
-            .mint("admin-1", "dev@localhost", "Dev", Duration::from_secs(300))
+            .mint("admin-1", "dev@local.host", "Dev", Duration::from_secs(300))
             .expect("mint");
 
         let mut config = OidcConfig::new(DEV_ISSUER, "charter-control-plane");
@@ -225,7 +225,7 @@ mod tests {
     async fn an_expired_token_is_rejected() {
         let issuer = DevIssuer::generate("charter-control-plane").expect("generate");
         let token = issuer
-            .mint("admin-1", "dev@localhost", "Dev", Duration::ZERO)
+            .mint("admin-1", "dev@local.host", "Dev", Duration::ZERO)
             .expect("mint");
         tokio::time::sleep(Duration::from_millis(1_100)).await;
 
@@ -245,7 +245,7 @@ mod tests {
     async fn a_mismatched_issuer_is_rejected() {
         let issuer = DevIssuer::generate("charter-control-plane").expect("generate");
         let token = issuer
-            .mint("admin-1", "dev@localhost", "Dev", Duration::from_secs(300))
+            .mint("admin-1", "dev@local.host", "Dev", Duration::from_secs(300))
             .expect("mint");
 
         let config = OidcConfig::new(

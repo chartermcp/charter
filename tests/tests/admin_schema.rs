@@ -76,14 +76,14 @@ async fn the_password_hash_is_never_serialized() {
     Admins::new(app.db())
         .create(CreateAdmin {
             name: "Dev".to_owned(),
-            email: "dev@localhost".to_owned(),
+            email: "dev@local.host".to_owned(),
             password_hash: Some("$argon2id$v=19$m=19456,t=2,p=1$abc$def".to_owned()),
         })
         .await
         .expect("create admin");
 
     let row = Admins::new(app.db())
-        .find_by_email("dev@localhost")
+        .find_by_email("dev@local.host")
         .await
         .expect("lookup")
         .expect("admin exists");

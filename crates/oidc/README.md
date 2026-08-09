@@ -27,12 +27,12 @@ The fastest path. `charter dev` runs an in-process issuer and needs none of the 
 charter dev
 ```
 
-On first run it seeds a `dev@localhost` operator and prints a **randomly generated password once** in the banner. Exchange it for a token:
+On first run it seeds a `dev@local.host` operator and prints a **randomly generated password once** in the banner. Exchange it for a token:
 
 ```sh
 curl -sX POST localhost:3000/api/admin/dev-token \
   -H 'content-type: application/json' \
-  -d '{"email":"dev@localhost","password":"<from the banner>"}'
+  -d '{"email":"dev@local.host","password":"<from the banner>"}'
 # => { "data": {...}, "meta": { "token": "eyJhbGciOiJFUzI1NiIs..." } }
 
 curl -s localhost:3000/v1/metadata/resources -H "authorization: Bearer $TOKEN"

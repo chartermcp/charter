@@ -9,7 +9,7 @@ use server::{Server, ServerOptions, password, tokens};
 const ADMIN_AUDIENCE: &str = "charter-control-plane";
 
 /// Email of the operator seeded on a first run.
-const DEV_ADMIN_EMAIL: &str = "dev@localhost";
+const DEV_ADMIN_EMAIL: &str = "dev@local.host";
 
 /// Example invocations shown at the end of `charter dev --help`.
 const EXAMPLES: &str = "\
