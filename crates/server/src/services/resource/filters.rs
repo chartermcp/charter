@@ -37,10 +37,10 @@ pub(crate) fn project_fields(fields: &[FieldRow], permission_fields: &Value) -> 
         .collect()
 }
 
-/// Evaluate the JSONB `filters` array from a permission row against a fetched
-/// record. `None`/empty filters always match. Only `operator: eq` and
-/// `claim: id` are supported today (the "row-belongs-to-caller" pattern);
-/// unknown operators or claims fail closed.
+/// Check a record against a permission's filters. No filters means it matches.
+///
+/// Only `operator: eq` and `claim: id` are supported, which covers scoping rows
+/// to their owner. Anything else matches nothing rather than everything.
 pub(super) fn row_matches_filters(
     record: &Record,
     filters: Option<&Value>,
@@ -69,15 +69,30 @@ pub(super) fn row_matches_filters(
     true
 }
 
-/// Resolve a `claim:` reference from the principal. Only `id` is supported
-/// today (the user's UUID as a string, matching relation field storage).
+/// Look up what a `claim:` in a permission filter refers to, as a UUID string.
+///
+/// `id` means the acting person, so a service account gets `None` and matches
+/// nothing. Scope rows to a service account with `service_account_id` instead.
 fn resolve_claim(claim: &str, principal: Option<&Principal>) -> Option<Value> {
     let principal = principal?;
-    if claim == "id" {
-        return Some(Value::String(principal.user().id.to_string()));
+    match claim {
+        "id" => principal
+            .user_id()
+            .map(|id| Value::String(id.to_string()))
+            .or_else(|| {
+                tracing::debug!(
+                    "permission filter claims `id` but the caller is not a user — failing closed",
+                );
+                None
+            }),
+        "service_account_id" => principal
+            .service_account_id()
+            .map(|id| Value::String(id.to_string())),
+        other => {
+            tracing::warn!(claim = other, "unknown permission claim — failing closed");
+            None
+        }
     }
-    tracing::warn!(claim = claim, "unknown permission claim — failing closed");
-    None
 }
 
 fn filter_op_matches(op: &str, actual: Option<&Value>, expected: Option<&Value>) -> bool {
@@ -99,14 +114,14 @@ fn filter_op_matches(op: &str, actual: Option<&Value>, expected: Option<&Value>)
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::auth::UserRow;
+    use db::auth::{ServiceAccountRow, UserRow};
     use db::{FieldRow, PermissionRow, Record};
     use serde_json::{Value, json};
     use uuid::Uuid;
 
     use super::{filter_op_matches, pick_permission, project_fields, row_matches_filters};
     use crate::context::Action;
-    use crate::handlers::auth::principal::Principal;
+    use crate::handlers::auth::principal::{KeyOwner, Principal};
 
     fn field(name: &str) -> FieldRow {
         FieldRow {
@@ -157,7 +172,7 @@ mod tests {
 
     fn principal_with_id(id: Uuid) -> Principal {
         Principal::ApiKey {
-            user: UserRow {
+            owner: KeyOwner::User(UserRow {
                 id,
                 name: "Test User".to_owned(),
                 email: "test@example.com".to_owned(),
@@ -169,9 +184,22 @@ mod tests {
                 banned: None,
                 ban_reason: None,
                 ban_expires: None,
-            },
-            key_id: Uuid::new_v4(),
-            permissions: None,
+            }),
+        }
+    }
+
+    /// A key owned by a machine identity, which has no user id at all.
+    fn service_account_principal(id: Uuid) -> Principal {
+        Principal::ApiKey {
+            owner: KeyOwner::ServiceAccount(ServiceAccountRow {
+                id,
+                name: "ci".to_owned(),
+                description: None,
+                role: "agent".to_owned(),
+                disabled: false,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            }),
         }
     }
 
@@ -245,6 +273,46 @@ mod tests {
         let rec = record(json!({ "owner_id": Uuid::new_v4().to_string() }));
         let filters = json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }]);
         let principal = principal_with_id(Uuid::new_v4());
+        assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
+    }
+
+    /// A machine identity is nobody's stand-in: `claim: "id"` must resolve to
+    /// nothing for it, so a permission scoped to "rows you own" yields no rows
+    /// rather than quietly matching another identity's.
+    #[test]
+    fn row_matches_filters_fails_closed_for_a_service_account_on_the_id_claim() {
+        let account_id = Uuid::new_v4();
+        // The row is even "owned" by this account's id, and it still must not
+        // match — `id` means the acting *user*, not whoever is acting.
+        let rec = record(json!({ "owner_id": account_id.to_string() }));
+        let filters = json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }]);
+        let principal = service_account_principal(account_id);
+
+        assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
+    }
+
+    /// The escape hatch that makes the fail-closed rule above usable: a
+    /// permission can scope rows to the acting service account explicitly.
+    #[test]
+    fn row_matches_filters_accepts_a_service_account_on_its_own_claim() {
+        let account_id = Uuid::new_v4();
+        let rec = record(json!({ "owner_id": account_id.to_string() }));
+        let filters =
+            json!([{ "field": "owner_id", "operator": "eq", "claim": "service_account_id" }]);
+        let principal = service_account_principal(account_id);
+
+        assert!(row_matches_filters(&rec, Some(&filters), Some(&principal)));
+    }
+
+    /// The mirror of the above: a human must not match a service-account claim.
+    #[test]
+    fn row_matches_filters_fails_closed_for_a_user_on_the_service_account_claim() {
+        let user_id = Uuid::new_v4();
+        let rec = record(json!({ "owner_id": user_id.to_string() }));
+        let filters =
+            json!([{ "field": "owner_id", "operator": "eq", "claim": "service_account_id" }]);
+        let principal = principal_with_id(user_id);
+
         assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
     }
 

@@ -3,20 +3,14 @@
 //! clap accepts any `Fn(&str) -> Result<T, E>` as a `value_parser`, so these are
 //! plain functions rather than `TypedValueParser` implementations.
 
-/// Parse a boolean flag the way the rest of the codebase reads truthiness
-/// (trim + ASCII-lowercase, matching the `disabled_from_env()` helpers
-/// elsewhere in the project — see `crates/docs`, `crates/mcp_server`, and
-/// `crates/server/src/handlers/{openapi,metadata}`).
-///
-/// clap's default `bool` parser only accepts byte-exact `"true"`/`"false"`,
-/// which would abort on `CHARTER_DISABLE_DOCS=1`. Accepts `1`/`true`/`on`/
-/// `yes` as true and empty/`0`/`false`/`off`/`no` as false; empty maps to
-/// false so a bare `KEY=` line in `.env` means "leave this alone".
+/// Parses a boolean flag the way the rest of the codebase reads truthiness:
+/// `1`/`true`/`on`/`yes` are true, empty/`0`/`false`/`off`/`no` are false.
+/// clap's default parser only accepts byte-exact `"true"`/`"false"`, which
+/// would reject `CHARTER_DISABLE_DOCS=1`.
 ///
 /// # Errors
 ///
-/// Errors on an unrecognised value, naming it and the accepted spellings —
-/// a typo like `flase` should not silently be read as "not truthy".
+/// Errors on an unrecognised value, naming it and the accepted spellings.
 pub(crate) fn truthy(value: &str) -> Result<bool, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Ok(true),

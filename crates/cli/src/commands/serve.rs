@@ -1,12 +1,9 @@
 use server::{Server, ServerOptions};
 use std::net::{IpAddr, SocketAddr};
 
-/// Usage examples and the environment settings appended to the end of
-/// `serve --help`.
-///
-/// This block covers only the settings that have no flag — the three listed
-/// below. Everything else is documented inline on its own flag, where clap
-/// renders the fallback as `[env: NAME=…]`.
+/// Usage examples and env settings appended to `serve --help`. Only the
+/// settings with no flag are listed; everything else is documented inline
+/// on its own flag as clap's `[env: NAME=…]` fallback.
 const EXAMPLES: &str = "\
 Examples:
   charter serve
@@ -56,12 +53,10 @@ pub(crate) struct ServeArgs {
     )]
     port: u16,
 
-    // `value_parser` is mandatory on these four: clap's default `bool` parser
-    // rejects anything but byte-exact `"true"`/`"false"`, which would abort
-    // on `CHARTER_DISABLE_DOCS=1`. The names reuse the existing
-    // `CHARTER_DISABLE_*` variables that `crates/server/src/lib.rs` already
-    // gates each router mount on, so this flag and that env check share one
-    // name per concept instead of two.
+    // clap's default `bool` parser rejects anything but byte-exact
+    // `"true"`/`"false"`, which would abort on `CHARTER_DISABLE_DOCS=1`,
+    // hence `value_parser`. Names reuse the `CHARTER_DISABLE_*` vars
+    // `crates/server/src/lib.rs` already gates each router mount on.
     /// Disable the docs page
     #[arg(long, env = "CHARTER_DISABLE_DOCS", value_parser = crate::flags::truthy)]
     no_docs: bool,
@@ -129,6 +124,10 @@ impl ServeArgs {
                 worker_enabled: !self.no_worker,
                 worker_concurrency: self.worker_concurrency,
                 telemetry: ctx.telemetry(),
+                // Always `None`: the control plane's password login only
+                // exists under `charter dev`. Enabling it in production
+                // means editing this line, not an environment variable.
+                dev_issuer: None,
             },
         )
         .run()

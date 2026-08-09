@@ -8,9 +8,8 @@ use crate::error::JobError;
 use crate::job::{Job, JobContext};
 
 /// One per registered `Job` impl: deserializes the payload, invokes the
-/// handler, and finalizes via `complete`/`fail` (plus batch-counter update)
-/// so the worker loop only has to look up the runner by `job_type` and
-/// spawn it.
+/// handler, and finalizes via `complete`/`fail`, so the worker loop only
+/// has to look up the runner by `job_type` and spawn it.
 pub(crate) type Runner =
     Arc<dyn Fn(ClaimedJob, JobContext, Jobs, Batches) -> BoxFuture<'static, ()> + Send + Sync>;
 

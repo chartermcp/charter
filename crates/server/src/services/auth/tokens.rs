@@ -3,16 +3,19 @@
 //! - Session cookies are 32 random bytes emitted as URL-safe base64 (no
 //!   padding). Stored verbatim in `session.token`.
 //! - API keys carry a configurable prefix (default `sna_`) plus 32 random
-//!   bytes. Stored in the DB as SHA-256(base64url-no-pad) of the full
-//!   plaintext — matches Better Auth's `defaultKeyHasher`.
+//!   bytes. Stored in `api_keys.token_hash` as SHA-256(base64url-no-pad) of
+//!   the full plaintext.
+//!
+//! The API-key half is `pub` so the CLI mints keys through this same code —
+//! a second copy of the hashing could drift and stop keys validating.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
-/// Default prefix matching Better Auth's existing Charter keys (`sna_…`).
-pub(crate) const DEFAULT_API_KEY_PREFIX: &str = "sna_";
+/// Default prefix every Charter API key carries (`sna_…`).
+pub const DEFAULT_API_KEY_PREFIX: &str = "sna_";
 
 /// 32 random bytes (256 bits of entropy), URL-safe base64, no padding.
 /// Length is 43 characters.
@@ -24,24 +27,27 @@ pub(crate) fn random_session_token() -> String {
 
 /// Mint a fresh plaintext API key. Returns the full token (`{prefix}{random}`)
 /// — the caller hashes it with [`hash_api_key`] before persisting.
-pub(crate) fn random_api_key(prefix: &str) -> String {
+pub fn random_api_key(prefix: &str) -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     let suffix = URL_SAFE_NO_PAD.encode(bytes);
     format!("{prefix}{suffix}")
 }
 
-/// Hash an API key the same way Better Auth does: SHA-256 → base64url, no
-/// padding. Compared via indexed equality lookup, not manual `==`.
-pub(crate) fn hash_api_key(plaintext: &str) -> String {
+/// Hash an API key: SHA-256 → base64url, no padding.
+///
+/// Plain SHA-256 rather than a password KDF is correct here — the input is 256
+/// bits of generated entropy, not a human-chosen secret, so there is nothing to
+/// brute-force. Compared via indexed equality lookup, never a manual `==`.
+pub fn hash_api_key(plaintext: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(plaintext.as_bytes());
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-/// First `n` characters of the plaintext key, stored as a display hint
-/// (e.g. `sna_abc…`). Defaults to 6 chars, matching Better Auth.
-pub(crate) fn key_prefix_hint(plaintext: &str, n: usize) -> String {
+/// First `n` characters of the plaintext key, stored in `token_prefix` as a
+/// display hint (e.g. `sna_ab…`). Callers pass 6.
+pub fn key_prefix_hint(plaintext: &str, n: usize) -> String {
     plaintext.chars().take(n).collect()
 }
 

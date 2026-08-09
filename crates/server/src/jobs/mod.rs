@@ -1,9 +1,7 @@
 //! Background queue jobs owned by the `server` crate.
 //!
-//! Job *definitions* live here, next to the services that dispatch them;
-//! [`worker`] is the one place that says which of them a worker process runs
-//! (`charter work`, the embedded worker under `serve --worker` / `dev`, and
-//! `charter mcp`'s stdio session all go through it).
+//! Definitions live here, next to whatever dispatches them. [`worker`] is the
+//! single place that says which ones a worker process actually runs.
 
 pub mod import_batch;
 pub mod webhook_delivery;
@@ -11,23 +9,18 @@ pub mod webhook_delivery;
 pub use import_batch::ImportBatchJob;
 pub use webhook_delivery::WebhookDeliveryJob;
 
-/// Every queue a first-party job is dispatched onto, plus `"default"` for a
-/// future job that doesn't override [`queue::Job::QUEUE`].
+/// Every queue a job is dispatched onto, plus `"default"`.
 ///
-/// A job dispatched onto a queue not in this list sits in `queue_jobs`
-/// untouched, since `queue::Worker::new` only listens on `"default"` until
-/// [`worker`] adds the rest. Adding a first-party job means adding its queue
-/// here *and* a `.register::<J>()` call in [`worker`]; missing either fails
-/// silently, which `queues_cover_every_registered_job` below exists to catch.
+/// A new job needs its queue listed here *and* a `.register::<J>()` in
+/// [`worker`]. Miss either and the job silently never runs, which
+/// `queues_cover_every_registered_job` below is there to catch.
 pub const QUEUES: &[&str] = &[
     "default",
     <ImportBatchJob as queue::Job>::QUEUE,
     <WebhookDeliveryJob as queue::Job>::QUEUE,
 ];
 
-/// Build a [`queue::Worker`] registered with every first-party job, consuming
-/// [`QUEUES`]. The caller still sizes it (`.concurrency(...)`, queue subset,
-/// etc.); this fixes only *which job types* it knows how to run.
+/// Build a worker that knows how to run every job. The caller still sizes it.
 #[must_use]
 pub fn worker(pool: db::Pool, telemetry: otel::Handle) -> queue::Worker {
     queue::Worker::new(pool)

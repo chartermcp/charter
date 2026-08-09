@@ -1,24 +1,28 @@
-//! `require_admin` gate for the `/v1/metadata` registry + ledger subtree.
+//! The gate on `/v1/metadata` and the ledger. Requires an [`AdminPrincipal`],
+//! so a session cookie or API key can never get through.
 //!
-//! Resolves the request's [`Principal`](crate::handlers::auth::principal::Principal)
-//! (cookie OR bearer) and rejects anyone whose `role` doesn't match the
-//! configured admin role, collapsing all auth-resolution failures to a single
-//! `401 unauthorized` JSON:API envelope.
+//! Being an admin is the entire decision, so there is no "allowed in but not
+//! permitted" case and no `403` — every failure is the same `401`.
 //!
-//! On success it stashes the resolved admin as a [`ledger::Actor`] on the
-//! request extensions so write handlers (including the merged `ledger` crate,
-//! which must not depend on `auth`) can record who made the change.
+//! On success the admin is stashed as a [`ledger::Actor`], which is how write
+//! handlers record who made a change without depending on this module.
 
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
 use ledger::{Actor, Entity};
+use otel::AuthMethod;
 use validation::ErrorDocument;
 
-use crate::handlers::auth::principal::Principal;
+use crate::handlers::admin::principal::AdminPrincipal;
 use crate::state::AppState;
 
+/// Role recorded on traces. Fixed, because admins don't have roles — it exists
+/// so control-plane traffic is separable on a dashboard.
+const ADMIN_ROLE_ATTR: &str = "admin";
+
+/// Reject anyone who isn't a control-plane operator.
 pub(crate) async fn require_admin(
     State(state): State<AppState>,
     req: Request,
@@ -26,53 +30,38 @@ pub(crate) async fn require_admin(
 ) -> Response {
     let (mut parts, body) = req.into_parts();
 
-    let Ok(principal) = Principal::from_request_parts(&mut parts, &state).await else {
+    let Ok(principal) = AdminPrincipal::from_request_parts(&mut parts, &state).await else {
         return unauthorized();
     };
 
-    if principal.user().role.as_deref() != Some(state.auth().config().admin_role.as_str()) {
-        return forbidden();
-    }
-
-    // Tags the active HTTP span, mirroring `resource_context`, so admin-gated
-    // requests aren't a blind spot on the auth-method/role dashboards. Runs
-    // before any downstream handler opens its own span.
+    // Mirrors `resource_context`, so these requests still show up on the
+    // auth dashboards.
     let scope = state.telemetry().current();
-    scope.auth_method(crate::middleware::resource_context::auth_method_of(Some(
-        &principal,
-    )));
+    scope.auth_method(AuthMethod::Oidc);
+    scope.user_role(ADMIN_ROLE_ATTR);
 
-    let user = principal.user();
-    if let Some(role) = user.role.as_deref() {
-        scope.user_role(role);
-    }
+    // The label carries the external identity, so an audit record names more
+    // than the local row.
     parts.extensions.insert(Actor(Entity {
-        kind: "user".to_owned(),
-        id: user.id.to_string(),
-        label: Some(user.name.clone()),
+        kind: "admin".to_owned(),
+        id: principal.admin.id.to_string(),
+        label: Some(format!(
+            "{} ({}#{})",
+            principal.admin.name, principal.claims.iss, principal.claims.sub
+        )),
     }));
 
     next.run(Request::from_parts(parts, body)).await
 }
 
-/// `401 unauthorized` — no usable admin credential resolved.
+/// The one response for every rejection. Telling them apart would let a caller
+/// work out which addresses are operators.
 fn unauthorized() -> Response {
     ErrorDocument::single(
         StatusCode::UNAUTHORIZED,
         "unauthorized",
         "Unauthorized",
-        "authentication required",
+        "control-plane authentication required",
     )
     .into_response_with(StatusCode::UNAUTHORIZED)
-}
-
-/// `403 forbidden` — authenticated, but not the admin role.
-fn forbidden() -> Response {
-    ErrorDocument::single(
-        StatusCode::FORBIDDEN,
-        "forbidden",
-        "Forbidden",
-        "admin role required",
-    )
-    .into_response_with(StatusCode::FORBIDDEN)
 }

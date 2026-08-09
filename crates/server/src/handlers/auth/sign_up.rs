@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
+use db::auth::{ApiKeyOwner, CreateAccount, CreateApiKey, CreateSession, CreateUser};
 use serde_json::{Value, json};
 use validation::{Document, resource};
 
@@ -100,22 +100,13 @@ pub(crate) async fn handler(
         // Mint an API key too so CLI/script callers have a bearer credential; plaintext
         // is returned in `meta.apiKey` exactly once, the table stores only the hash.
         let api_key_plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
-        let api_key_hash = tokens::hash_api_key(&api_key_plaintext);
-        let api_key_start = Some(tokens::key_prefix_hint(&api_key_plaintext, 6));
         auth.api_keys()
             .create(CreateApiKey {
-                user_id: user.id,
+                owner: ApiKeyOwner::User(user.id),
                 name: Some("Initial key".to_owned()),
-                prefix: Some(tokens::DEFAULT_API_KEY_PREFIX.to_owned()),
-                start: api_key_start,
-                key_hash: api_key_hash,
-                config_id: None,
+                token_prefix: tokens::key_prefix_hint(&api_key_plaintext, 6),
+                token_hash: tokens::hash_api_key(&api_key_plaintext),
                 expires_at: None,
-                permissions: None,
-                metadata: None,
-                rate_limit_enabled: None,
-                rate_limit_max: None,
-                rate_limit_time_window: None,
             })
             .await?;
 

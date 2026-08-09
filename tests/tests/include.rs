@@ -1,16 +1,9 @@
 //! Integration tests for JSON:API `?include=` sideloading on
-//! `/v1/{resource}` GET endpoints, against `examples/homes.yaml`. Covers
-//! many-to-one relations, nested dotted-path includes, permission
-//! enforcement (400 `INVALID_INCLUDE`), dedupe, FK-null, soft-deleted
-//! targets, empty parent sets, self-referential cycles, and row-filters.
+//! `/v1/{resource}` GET endpoints, against `examples/homes.yaml`.
 //!
-//! Chained into two scenarios that each share one Postgres testcontainer
-//! across their steps (see `tests/src/lib.rs` for why): scenario A covers
-//! everything that only *adds* data, and scenario B is split out because its
-//! two steps perform terminal mutations (soft-deleting the agent's registry
-//! row, then rewriting the shared `user -> users.read` filter to exclude
-//! every registry user) that would permanently break scenario A's later
-//! assertions if run in the same container.
+//! Split into two scenarios that share one Postgres testcontainer each:
+//! one only adds data, the other holds two steps whose mutations would
+//! otherwise break the first scenario's assertions.
 
 #![allow(
     clippy::unwrap_used,
@@ -35,9 +28,7 @@ struct Roles {
     agent_id: Uuid,
 }
 
-/// Sign up a `user`-role client and an `agent`-role client, and mirror both
-/// into the registry's `_users` table so `?include=listed_by` has a target
-/// row to resolve.
+/// Sign up a `user`-role client and an `agent`-role client.
 async fn setup_roles(app: &TestApp) -> Roles {
     let user_email = unique_email("user");
     let (user_client, user_id) = app
@@ -59,9 +50,9 @@ async fn setup_roles(app: &TestApp) -> Roles {
         )
         .await;
 
-    // The registry `users` resource is a separate `_users` table from auth's
-    // `users`, and signups aren't mirrored into it automatically — without
-    // this, `?include=listed_by` would resolve to an empty target table.
+    // The registry's `_users` table is separate from auth's `users` and
+    // isn't mirrored automatically; without this, `?include=listed_by`
+    // would have no target row to resolve.
     mirror_user_to_registry(app, user_id, "Regular User", &user_email, "user").await;
     mirror_user_to_registry(app, agent_id, "Agent Smith", &agent_email, "agent").await;
 
@@ -94,7 +85,6 @@ async fn mirror_user_to_registry(
         .expect("mirror user into registry");
 }
 
-/// Default attribute bag for a property listed by `roles.agent`.
 async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) -> Uuid {
     let mut attributes = json!({
         "title": "Sunny 3BR",
@@ -157,8 +147,6 @@ async fn create_favorite(app: &TestApp, roles: &Roles, property_id: Uuid) -> Uui
         .expect("response carries favorite id")
 }
 
-/// Look up a metadata `resources` row's id by name; several helpers below
-/// need it to attach permissions/fields to an existing homes.yaml resource.
 async fn resource_id(app: &TestApp, name: &str) -> Uuid {
     Resources::new(app.db())
         .find(name)
@@ -169,14 +157,9 @@ async fn resource_id(app: &TestApp, name: &str) -> Uuid {
         .id
 }
 
-/// Create an ad-hoc permission row for a role that doesn't otherwise exist
-/// in homes.yaml, used to exercise permission-boundary tests.
-///
-/// Goes through the admin metadata API rather than writing the row directly:
-/// `resource_context` caches resolved resources by path segment, and only the
-/// registry CRUD handlers call `ResourceCache::invalidate_all`. A direct store
-/// write would be invisible to a chained scenario that already warmed the cache
-/// for `resource`, leaving the 60s TTL as the only backstop.
+/// Create an ad-hoc permission row via the admin API rather than a direct
+/// store write, since only the registry CRUD handlers invalidate the
+/// resolved-resource cache a prior step may have already warmed.
 async fn add_permission(
     app: &TestApp,
     admin: &reqwest::Client,
@@ -343,24 +326,13 @@ async fn include_resolves_relations_across_shapes() {
 
     // Granting the `limited` role goes through the admin metadata API so the
     // resource cache — warmed by every step above — is invalidated.
-    let (admin, _admin_id) = app
-        .signup_with_role(
-            "Registry Admin",
-            &unique_email("admin"),
-            "correct-horse-battery-staple",
-            Some("admin"),
-        )
-        .await;
+    let admin = app.admin_client().await;
     step_include_target_unreadable_returns_400(&app, &admin).await;
 }
 
 /// Split out from `include_resolves_relations_across_shapes`: both steps
-/// perform terminal mutations that permanently break every assertion in
-/// that scenario. `soft_delete_registry_user` soft-deletes the agent's
-/// `_users` row, and `override_users_user_read_filter` rewrites the shared
-/// `user -> users.read` permission filter to exclude every registry user.
-/// After either runs, `include=listed_by` returns nothing for the `user`
-/// role forever in that container.
+/// mutate data in ways that would permanently break that scenario's later
+/// assertions if run in the same container.
 #[tokio::test]
 async fn include_target_becomes_unreadable() {
     let app = TestApp::spawn_with_homes_registry().await;
@@ -370,7 +342,6 @@ async fn include_target_becomes_unreadable() {
     step_include_respects_permission_row_filters(&app, &roles).await;
 }
 
-/// Sets `relationships.listed_by.data` linkage and adds the user to `included`.
 async fn step_include_top_level_many_to_one(app: &TestApp, roles: &Roles) {
     step("include_top_level_many_to_one");
     let _ = create_property_with(app, roles, json!({})).await;
@@ -423,7 +394,6 @@ async fn step_include_works_on_show_endpoint(app: &TestApp, roles: &Roles) {
     assert_eq!(users.len(), 1, "single user in included: {body}");
 }
 
-/// Nested include resolves both hops: the property and its `listed_by` user.
 async fn step_include_nested_two_levels(app: &TestApp, roles: &Roles) {
     step("include_nested_two_levels");
     let property_id = create_property_with(app, roles, json!({})).await;
@@ -456,7 +426,6 @@ async fn step_include_nested_two_levels(app: &TestApp, roles: &Roles) {
     );
 }
 
-/// Same agent listed twice — the included user set must still dedupe to one entry.
 async fn step_include_dedupes_by_type_and_id(app: &TestApp, roles: &Roles) {
     step("include_dedupes_by_type_and_id");
     let _ = create_property_with(app, roles, json!({ "title": "First" })).await;
@@ -477,7 +446,6 @@ async fn step_include_dedupes_by_type_and_id(app: &TestApp, roles: &Roles) {
     assert_eq!(count, 1, "user appears exactly once: {body}");
 }
 
-/// Duplicate paths merge into one tree — response must equal a single mention.
 async fn step_include_duplicate_paths_merge(app: &TestApp, roles: &Roles) {
     step("include_duplicate_paths_merge");
     let _ = create_property_with(app, roles, json!({})).await;
@@ -629,7 +597,6 @@ async fn step_include_with_empty_parent_set(app: &TestApp, roles: &Roles) {
     );
 }
 
-/// Permission row-filters on the target type apply to the include fetch too.
 async fn step_include_respects_permission_row_filters(app: &TestApp, roles: &Roles) {
     step("include_respects_permission_row_filters");
     // Filter excludes every existing row (no mirrored user has primary_role = "nobody").
@@ -669,12 +636,8 @@ async fn step_include_respects_permission_row_filters(app: &TestApp, roles: &Rol
     );
 }
 
-// Unknown include name, non-relation include target, a role-filtered-out
-// field, and the depth cap are covered at the unit level in
-// `http::include_query::tests` instead (`unknown_top_level_errors`,
-// `non_relation_top_level_errors`, `depth_cap_errors`): an allowed-set miss
-// and a truly-unknown name hit the same `allowed.get(top) == None` branch,
-// so the integration-level equivalents were redundant and removed.
+// Unknown include name, non-relation include target, role-filtered fields, and the depth
+// cap are covered at the unit level instead, in `http::include_query::tests`.
 
 /// A role with no read on the target resource gets 400 `INVALID_INCLUDE`,
 /// not 403 — the request itself is legal, only the include subtree isn't.

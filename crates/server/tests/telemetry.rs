@@ -27,7 +27,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use common::{
-    FieldSpec, PermSpec, mint_api_key, register_resource, seed_user, seed_user_with_role, start_db,
+    FieldSpec, PermSpec, mint_api_key, register_resource, seed_admin_token, seed_user, start_db,
 };
 
 /// Boot `state`'s router wrapped with `otel::instrument` (the layer `Server::run` applies
@@ -333,9 +333,8 @@ async fn db_queries_are_counted() {
     );
 }
 
-/// Regression guard: `with_telemetry` used to rebuild only the `db` port, leaving
-/// `ledger` writes untelemetried even with a live collector. `Ledger::append` must now
-/// open its own `db.insert` span tagged `db.sql.table = "ledger"`.
+/// Regression guard: `with_telemetry` must instrument `ledger` as well as `db`.
+/// `Ledger::append` opens its own `db.insert` span tagged `db.sql.table = "ledger"`.
 #[tokio::test]
 async fn an_audited_mutation_emits_a_ledger_db_span() {
     drop(tracing_subscriber::fmt().with_test_writer().try_init());
@@ -414,11 +413,16 @@ async fn a_registry_create_opens_a_handler_span_tagged_resources() {
 
     let test_db = start_db().await;
     let pool = &test_db.pool;
-    let admin_id = seed_user_with_role(pool, "admin").await;
-    let bearer = format!("Bearer {}", mint_api_key(pool, admin_id).await);
+    let (issuer, token) = seed_admin_token(pool).await;
+    let bearer = format!("Bearer {token}");
 
     let recorder = Recorder::new();
     let state = server::AppState::new(pool.clone()).with_telemetry(recorder.handle());
+    let db = state.db();
+    let state = state.with_admin_auth(server::AdminAuthState::with_dev_issuer(
+        db,
+        Arc::new(issuer),
+    ));
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -445,11 +449,16 @@ async fn a_registry_not_found_tags_the_wire_error_code_on_the_span() {
 
     let test_db = start_db().await;
     let pool = &test_db.pool;
-    let admin_id = seed_user_with_role(pool, "admin").await;
-    let bearer = format!("Bearer {}", mint_api_key(pool, admin_id).await);
+    let (issuer, token) = seed_admin_token(pool).await;
+    let bearer = format!("Bearer {token}");
 
     let recorder = Recorder::new();
     let state = server::AppState::new(pool.clone()).with_telemetry(recorder.handle());
+    let db = state.db();
+    let state = state.with_admin_auth(server::AdminAuthState::with_dev_issuer(
+        db,
+        Arc::new(issuer),
+    ));
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -508,11 +517,16 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
 
     let test_db = start_db().await;
     let pool = &test_db.pool;
-    let admin_id = seed_user_with_role(pool, "admin").await;
-    let bearer = format!("Bearer {}", mint_api_key(pool, admin_id).await);
+    let (issuer, token) = seed_admin_token(pool).await;
+    let bearer = format!("Bearer {token}");
 
     let recorder = Recorder::new();
     let state = server::AppState::new(pool.clone()).with_telemetry(recorder.handle());
+    let db = state.db();
+    let state = state.with_admin_auth(server::AdminAuthState::with_dev_issuer(
+        db,
+        Arc::new(issuer),
+    ));
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -531,12 +545,14 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
         .into_iter()
         .find(|s| s.attr("charter.auth.method").is_some())
         .expect("require_admin tagged some span with the auth method");
-    assert_eq!(tagged.attr("charter.auth.method"), Some("api_key"));
+    assert_eq!(tagged.attr("charter.auth.method"), Some("oidc"));
     assert_eq!(tagged.attr("charter.user.role"), Some("admin"));
 }
 
-/// A rejected non-admin must never reach a registry handler, so no `charter.handler.*`
-/// span should exist for the request.
+/// A rejected data-plane credential must never reach a registry handler, so no
+/// `charter.handler.*` span should exist for the request. The status is 401
+/// rather than 403: an API key is not an under-privileged operator, it is not an
+/// operator at all.
 #[tokio::test]
 async fn a_non_admin_rejection_opens_no_handler_span() {
     drop(tracing_subscriber::fmt().with_test_writer().try_init());
@@ -556,13 +572,13 @@ async fn a_non_admin_rejection_opens_no_handler_span() {
         .send()
         .await
         .expect("GET /v1/metadata/resources completes");
-    assert_eq!(response.status(), 403);
+    assert_eq!(response.status(), 401);
 
     assert!(
         !recorder
             .spans()
             .iter()
             .any(|s| s.name().starts_with("charter.handler.")),
-        "a 403 must short-circuit before any handler span opens"
+        "a rejected credential must short-circuit before any handler span opens"
     );
 }

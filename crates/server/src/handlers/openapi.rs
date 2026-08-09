@@ -22,7 +22,7 @@ use crate::state::AppState;
 /// Query-param flag toggled by `?registry=true`; any other value is off.
 const REGISTRY_FLAG: &str = "registry";
 
-/// Builds the `OpenAPI` router, mountable via `.merge` on the composition root.
+/// Builds the `OpenAPI` router, mountable via `.merge` on the main app router.
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/openapi.json", get(json))

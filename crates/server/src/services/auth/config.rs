@@ -22,8 +22,6 @@ pub struct AuthConfig {
     pub require_email_verification: bool,
     /// Role assigned to new users when no other role is specified.
     pub default_role: String,
-    /// Role required to access `/v1/metadata` endpoints. Defaults to `"admin"`.
-    pub admin_role: String,
     /// Public base URL of this server; used for the OAuth `redirect_uri` and
     /// the default post-login redirect target.
     pub base_url: String,
@@ -83,10 +81,8 @@ impl AuthConfig {
         let default_role =
             std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
 
-        let admin_role = std::env::var("CHARTER_ADMIN_ROLE").unwrap_or_else(|_| "admin".to_owned());
-
         let base_url =
-            std::env::var("BETTER_AUTH_URL").unwrap_or_else(|_| "http://localhost:8000".into());
+            std::env::var("CHARTER_BASE_URL").unwrap_or_else(|_| "http://localhost:8000".into());
 
         let trusted_origins: Vec<String> = std::env::var("CHARTER_TRUSTED_ORIGINS")
             .ok()
@@ -105,7 +101,6 @@ impl AuthConfig {
             email_password_enabled,
             require_email_verification,
             default_role,
-            admin_role,
             base_url,
             trusted_origins,
             password_policy: credentials::PasswordPolicy::from_env(),
@@ -187,7 +182,6 @@ mod tests {
             email_password_enabled: true,
             require_email_verification: false,
             default_role: "user".into(),
-            admin_role: "admin".into(),
             base_url: base.into(),
             trusted_origins: trusted.into_iter().map(String::from).collect(),
             password_policy: credentials::PasswordPolicy::default(),

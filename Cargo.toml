@@ -19,6 +19,7 @@ members = [
     "crates/types",
     "crates/cli",
     "crates/registry",
+    "crates/oidc",
 ]
 default-members = [
     ".",
@@ -40,6 +41,7 @@ default-members = [
     "crates/types",
     "crates/cli",
     "crates/registry",
+    "crates/oidc",
 ]
 resolver = "3"
 
@@ -47,7 +49,7 @@ resolver = "3"
 # `charter --version` and the MCP banner both expand `CARGO_PKG_VERSION`, but
 # from inside `cli` now that the clap derive lives there.
 [workspace.package]
-version = "2.0.0"
+version = "1.0.0"
 
 [package]
 name = "charter"

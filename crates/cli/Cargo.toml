@@ -12,6 +12,7 @@ config = { path = "../config" }
 db = { path = "../db" }
 ledger = { path = "../ledger" }
 mcp_server = { path = "../mcp_server" }
+oidc = { path = "../oidc" }
 otel = { path = "../otel" }
 server = { path = "../server" }
 # `migrate`, `import` and `mcp` each build a current-thread runtime; `serve` and
@@ -26,6 +27,7 @@ tokio = { version = "1.52.3", features = [
 # events of its own now: the embedded worker's lifecycle in `mcp`/`work`, which
 # must go to stderr because `mcp`'s stdout is the JSON-RPC channel.
 tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [lints]

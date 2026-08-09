@@ -61,14 +61,7 @@ async fn setup() -> (TestApp, reqwest::Client, Uuid) {
         .await
         .expect("seed subscription.created");
 
-    let (admin, _id) = app
-        .signup_with_role(
-            "Ledger Admin",
-            &format!("admin-{}@example.test", Uuid::new_v4()),
-            PASSWORD,
-            Some("admin"),
-        )
-        .await;
+    let admin = app.admin_client().await;
     (app, admin, sub.id)
 }
 
@@ -200,10 +193,13 @@ async fn index_requires_admin() {
         .send()
         .await
         .expect("request completes");
+    // 401, not 403: a data-plane credential isn't an under-privileged operator,
+    // it's no operator at all, and the control plane doesn't distinguish
+    // "unknown" from "not permitted" in its responses.
     assert_eq!(
         response.status().as_u16(),
-        403,
-        "non-admin must be forbidden"
+        401,
+        "a data-plane session must not reach the ledger plane"
     );
 }
 

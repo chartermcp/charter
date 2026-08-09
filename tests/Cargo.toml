@@ -12,6 +12,7 @@ config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }
 db = { path = "../crates/db" }
 ledger = { path = "../crates/ledger" }
+oidc = { path = "../crates/oidc" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
 server = { path = "../crates/server" }

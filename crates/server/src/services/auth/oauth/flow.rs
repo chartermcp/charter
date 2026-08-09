@@ -216,8 +216,8 @@ fn precheck_callback<'a>(
         return Err(AuthError::BadRequest("missing state cookie".to_owned()));
     };
 
-    // Constant-time compare so the CSRF check can't be turned into a timing
-    // oracle, and provider check bound to *this* state.
+    // Constant-time compare so a mismatch can't be timed to guess the value;
+    // also confirms the state was issued for this provider.
     if saved.provider != provider.as_str()
         || saved
             .csrf
@@ -384,8 +384,8 @@ async fn upsert_user_and_account(
 ) -> Result<Uuid, AuthError> {
     let accounts = state.accounts();
 
-    // Steady-state path: an `account` row for (provider, accountId) already
-    // exists, reuse its user.
+    // Common case: an `account` row for (provider, accountId) already
+    // exists, so reuse its user.
     if let Some(existing) = accounts
         .find_by_provider(provider.as_str(), &profile.account_id)
         .await?
@@ -664,7 +664,6 @@ mod tests {
             email_password_enabled: true,
             require_email_verification: false,
             default_role: "user".into(),
-            admin_role: "admin".into(),
             base_url: "http://localhost:3000".into(),
             trusted_origins: trusted.into_iter().map(String::from).collect(),
             password_policy: credentials::PasswordPolicy::default(),

@@ -1,15 +1,9 @@
 //! The MCP tool surface over the [`db::Database`] port and the [`registry`]
-//! validate-then-persist layer.
+//! validate-then-persist layer: `get_record`/`list_records` wrap the port,
+//! the schema-mutation tools wrap `registry::{Resources, Fields, Permissions}`.
 //!
-//! `get_record`/`list_records` translate one [`db::Database`] method into a
-//! schema-described request/response pair. The nine schema-mutation tools
-//! (`create_resource` through `delete_permission`) wrap
-//! `registry::{Resources, Fields, Permissions}`, which own validation and
-//! jsonb shaping shared with the HTTP metadata API.
-//!
-//! Filter, sort, and paging semantics are ported from the HTTP query grammar
-//! in `crates/server/src/http/list_query.rs` — the two planes must agree, so
-//! treat that file as the source of truth when changing anything here.
+//! Filter, sort, and paging semantics must stay in sync with the HTTP query
+//! grammar in `crates/server/src/http/list_query.rs`.
 
 use std::sync::Arc;
 

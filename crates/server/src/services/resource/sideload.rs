@@ -46,8 +46,8 @@ pub(super) async fn resolve(
     if include.is_empty() {
         return Ok(sideload);
     }
-    // Deliberately not short-circuiting on empty parent_records: the include
-    // tree must still be permission-validated even when there are zero rows.
+    // The include tree must still be permission-validated even with zero
+    // parent rows, so this doesn't return early on an empty `parent_records`.
 
     let mut cache: HashMap<String, ResourceWithRelations> = HashMap::new();
     let mut seen: HashSet<(String, Uuid)> = HashSet::new();

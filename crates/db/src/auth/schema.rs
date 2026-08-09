@@ -1,14 +1,28 @@
 //! Schema setup for the auth tables.
 //!
-//! All identifiers are `snake_case` so no quoting is needed (Better Auth's
-//! `camelCase` shape is mirrored at the JSON layer via serde, not at the DB).
+//! Two separate sets: `users` / `sessions` / `accounts` / `service_accounts` /
+//! `api_keys` for the people using the API, and `admins` / `admin_identities`
+//! for the operators running Charter. Keeping them apart is what stops an end
+//! user reaching the registry by editing their own record.
+//!
+//! Columns are `snake_case` here; the `camelCase` wire shape comes from serde.
 
 use sqlx::PgPool;
 
 use crate::Result;
 
-/// Create every auth table plus their indexes, idempotently, in a single
-/// transaction.
+/// Tables Charter used to create and no longer does. Dropped on teardown so a
+/// reset doesn't strand them. Children first, since two of them reference
+/// `oauth_applications`.
+const LEGACY_TABLES: &[&str] = &[
+    "DROP TABLE IF EXISTS invitations CASCADE",
+    "DROP TABLE IF EXISTS oauth_consents CASCADE",
+    "DROP TABLE IF EXISTS oauth_access_tokens CASCADE",
+    "DROP TABLE IF EXISTS oauth_applications CASCADE",
+    "DROP TABLE IF EXISTS verifications CASCADE",
+];
+
+/// Create every auth table and index, in one transaction. Safe to re-run.
 #[allow(clippy::too_many_lines)] // sequence of CREATE TABLE/INDEX blocks; splitting just shuffles SQL
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
@@ -67,12 +81,50 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
 
+    // Control-plane operators. Kept out of `users` so that nothing an end user
+    // can do to their own record reaches this table.
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS verifications (
+        r"CREATE TABLE IF NOT EXISTS admins (
+            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            name           text NOT NULL,
+            email          text NOT NULL,
+            disabled       boolean NOT NULL DEFAULT false,
+            password_hash  text,
+            created_at     timestamptz NOT NULL DEFAULT now(),
+            updated_at     timestamptz NOT NULL DEFAULT now()
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    // Which external login maps to which admin, filled in on first sign-in.
+    // Its own table so an admin can later have more than one, the same way
+    // `accounts` works for users.
+    sqlx::query(
+        r"CREATE TABLE IF NOT EXISTS admin_identities (
+            id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            admin_id   uuid NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+            issuer     text NOT NULL,
+            subject    text NOT NULL,
+            email      text NOT NULL,
+            linked_at  timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (issuer, subject)
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    // Machine identities that own API keys the way a person does, so a key
+    // doesn't die when whoever created it leaves. `role` has no default —
+    // giving a machine access should be a deliberate choice.
+    sqlx::query(
+        r"CREATE TABLE IF NOT EXISTS service_accounts (
             id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            identifier   text NOT NULL,
-            value        text NOT NULL,
-            expires_at   timestamptz NOT NULL,
+            name         text NOT NULL,
+            description  text,
+            role         text NOT NULL,
+            disabled     boolean NOT NULL DEFAULT false,
+            created_by   uuid REFERENCES admins(id) ON DELETE SET NULL,
             created_at   timestamptz NOT NULL DEFAULT now(),
             updated_at   timestamptz NOT NULL DEFAULT now()
         )",
@@ -80,100 +132,25 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
 
+    // Exactly one of `user_id` / `service_account_id` is set, enforced by the
+    // database, so a key is never ownerless or owned twice. Both keep a real
+    // foreign key, so deleting an owner takes its keys with it.
     sqlx::query(
         r"CREATE TABLE IF NOT EXISTS api_keys (
-            id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            config_id                text NOT NULL DEFAULT 'default',
-            name                     text,
-            start                    text,
-            reference_id             uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            prefix                   text,
-            key                      text NOT NULL,
-            refill_interval          bigint,
-            refill_amount            integer,
-            last_refill_at           timestamptz,
-            enabled                  boolean DEFAULT true,
-            rate_limit_enabled       boolean DEFAULT true,
-            rate_limit_time_window   bigint,
-            rate_limit_max           integer,
-            request_count            bigint NOT NULL DEFAULT 0,
-            remaining                integer,
-            last_request             timestamptz,
-            expires_at               timestamptz,
-            created_at               timestamptz NOT NULL DEFAULT now(),
-            updated_at               timestamptz NOT NULL DEFAULT now(),
-            permissions              text,
-            metadata                 text
-        )",
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS oauth_applications (
-            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            name           text NOT NULL,
-            icon           text,
-            metadata       text,
-            client_id      text NOT NULL UNIQUE,
-            client_secret  text,
-            redirect_urls  text NOT NULL,
-            type           text NOT NULL,
-            disabled       boolean DEFAULT false,
-            user_id        uuid REFERENCES users(id) ON DELETE CASCADE,
-            created_at     timestamptz NOT NULL DEFAULT now(),
-            updated_at     timestamptz NOT NULL DEFAULT now()
-        )",
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS oauth_access_tokens (
-            id                          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            access_token                text NOT NULL UNIQUE,
-            refresh_token               text NOT NULL UNIQUE,
-            access_token_expires_at     timestamptz NOT NULL,
-            refresh_token_expires_at    timestamptz NOT NULL,
-            client_id                   text NOT NULL REFERENCES oauth_applications(client_id) ON DELETE CASCADE,
-            user_id                     uuid REFERENCES users(id) ON DELETE CASCADE,
-            scopes                      text NOT NULL,
-            created_at                  timestamptz NOT NULL DEFAULT now(),
-            updated_at                  timestamptz NOT NULL DEFAULT now(),
-            audience                    text
-        )",
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS oauth_consents (
-            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            client_id      text NOT NULL REFERENCES oauth_applications(client_id) ON DELETE CASCADE,
-            user_id        uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            scopes         text NOT NULL,
-            created_at     timestamptz NOT NULL DEFAULT now(),
-            updated_at     timestamptz NOT NULL DEFAULT now(),
-            consent_given  boolean NOT NULL
-        )",
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS invitations (
-            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            email          text NOT NULL,
-            name           text NOT NULL,
-            role           text,
-            data           text,
-            token_hash     text NOT NULL,
-            status         text NOT NULL DEFAULT 'pending',
-            expires_at     timestamptz NOT NULL,
-            accepted_at    timestamptz,
-            invited_by_id  uuid REFERENCES users(id) ON DELETE SET NULL,
-            created_at     timestamptz NOT NULL DEFAULT now(),
-            updated_at     timestamptz NOT NULL DEFAULT now()
+            id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            name                text,
+            token_prefix        text NOT NULL,
+            token_hash          text NOT NULL,
+            user_id             uuid REFERENCES users(id) ON DELETE CASCADE,
+            service_account_id  uuid REFERENCES service_accounts(id) ON DELETE CASCADE,
+            enabled             boolean NOT NULL DEFAULT true,
+            expires_at          timestamptz,
+            last_request        timestamptz,
+            request_count       bigint NOT NULL DEFAULT 0,
+            created_at          timestamptz NOT NULL DEFAULT now(),
+            updated_at          timestamptz NOT NULL DEFAULT now(),
+            CONSTRAINT api_keys_exactly_one_owner
+                CHECK (num_nonnulls(user_id, service_account_id) = 1)
         )",
     )
     .execute(&mut *tx)
@@ -199,15 +176,16 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)",
         "CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts (user_id)",
         "CREATE INDEX IF NOT EXISTS idx_accounts_provider ON accounts (provider_id, account_id)",
-        "CREATE INDEX IF NOT EXISTS idx_verifications_identifier ON verifications (identifier)",
-        "CREATE INDEX IF NOT EXISTS idx_api_keys_key ON api_keys (key)",
-        "CREATE INDEX IF NOT EXISTS idx_api_keys_reference_id ON api_keys (reference_id)",
-        "CREATE INDEX IF NOT EXISTS idx_api_keys_config_id ON api_keys (config_id)",
-        "CREATE INDEX IF NOT EXISTS idx_oauth_access_tokens_client_id ON oauth_access_tokens (client_id)",
-        "CREATE INDEX IF NOT EXISTS idx_oauth_access_tokens_user_id ON oauth_access_tokens (user_id)",
-        "CREATE INDEX IF NOT EXISTS idx_oauth_consents_user_client ON oauth_consents (user_id, client_id)",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idxinvitations_token_hash ON invitations (token_hash)",
-        "CREATE INDEX IF NOT EXISTS idxinvitations_email ON invitations (email)",
+        // Case-insensitive, so `Jane@Corp.com` finds the row created as
+        // `jane@corp.com` instead of quietly making a second admin.
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email ON admins (lower(email))",
+        "CREATE INDEX IF NOT EXISTS idx_admin_identities_admin_id ON admin_identities (admin_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_service_accounts_name ON service_accounts (name)",
+        // Unique: this is looked up on every authenticated request, and two
+        // rows sharing a hash would make the answer arbitrary.
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_token_hash ON api_keys (token_hash)",
+        "CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys (user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_api_keys_service_account_id ON api_keys (service_account_id)",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -216,16 +194,21 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Drop every auth table in dependency order. Used by tests.
+/// Drop every auth table, children first. Used by tests and
+/// `charter migrate --reset`.
+///
+/// Clears [`LEGACY_TABLES`] too, since nothing else names them any more.
 pub(crate) async fn drop_schema(pool: &PgPool) -> Result<()> {
+    for sql in LEGACY_TABLES {
+        sqlx::query(*sql).execute(pool).await?;
+    }
+
     for sql in [
         "DROP TABLE IF EXISTS token_throttles CASCADE",
-        "DROP TABLE IF EXISTS invitations CASCADE",
-        "DROP TABLE IF EXISTS oauth_consents CASCADE",
-        "DROP TABLE IF EXISTS oauth_access_tokens CASCADE",
-        "DROP TABLE IF EXISTS oauth_applications CASCADE",
         "DROP TABLE IF EXISTS api_keys CASCADE",
-        "DROP TABLE IF EXISTS verifications CASCADE",
+        "DROP TABLE IF EXISTS service_accounts CASCADE",
+        "DROP TABLE IF EXISTS admin_identities CASCADE",
+        "DROP TABLE IF EXISTS admins CASCADE",
         "DROP TABLE IF EXISTS accounts CASCADE",
         "DROP TABLE IF EXISTS sessions CASCADE",
         "DROP TABLE IF EXISTS users CASCADE",

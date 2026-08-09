@@ -8,10 +8,9 @@ use serde_json::{Value, json};
 
 /// Map a port error onto the error the MCP client sees.
 ///
-/// A misspelled `table` isn't distinguishable here: [`db::safe_table_name`]
-/// coerces any string into an identifier and never fails, so a typo comes back
-/// from Postgres as `Backend("… relation \"_typo\" does not exist …")`. Passing
-/// that text through is what lets the model correct itself.
+/// [`db::safe_table_name`] never fails on a typo'd `table`, so a bad name
+/// surfaces as a raw Postgres `Backend` message; passing it through lets the
+/// model correct itself.
 pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
     match err {
         DatabaseError::InvalidJsonKey(key) => ErrorData::invalid_params(
@@ -33,13 +32,10 @@ pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
 
 /// Map a [`registry::RegistryError`] onto the error the MCP client sees.
 ///
-/// `NotFound`, `Validation`, and the four structured `Database` constraint
-/// variants are all caller mistakes and come back as `invalid_params`.
-/// `Validation` additionally carries the full list of failed checks in
-/// `data`, so the model can fix every issue in one round trip instead of one
-/// at a time. Anything else — an unclassified backend failure, or a
-/// `serde_json` round-trip failure while shaping jsonb — is ours, so it's
-/// `internal_error`.
+/// Caller mistakes (`NotFound`, `Validation`, and constraint violations) map
+/// to `invalid_params`; `Validation` also carries the full failed-check list
+/// in `data` so the model can fix everything in one round trip. Anything
+/// else is `internal_error`.
 pub(crate) fn registry_error(err: RegistryError) -> ErrorData {
     let message = err.to_string();
     match err {

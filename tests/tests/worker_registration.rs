@@ -1,9 +1,7 @@
-//! Guards `server::jobs::worker` — the allow-list every worker process
-//! (`charter work`, `charter serve --worker`, `charter dev`, `charter mcp`) is
-//! built from. Two things fail silently rather than loudly: an unregistered
-//! `job_type` is failed *permanently* instead of retried, and a job on a queue
-//! missing from `.queues(...)` sits in `queue_jobs` forever while looking
-//! healthy. Neither is observable from a unit test.
+//! Guards `server::jobs::worker`, the job-type allow-list every worker
+//! process is built from. An unregistered `job_type` fails permanently
+//! instead of retrying, and a job on a queue missing from `.queues(...)` sits
+//! in `queue_jobs` forever looking healthy — neither is observable from a unit test.
 
 #![allow(
     clippy::unwrap_used,
@@ -80,11 +78,9 @@ async fn wait_until_drained(pool: &Pool, timeout: Duration) {
     }
 }
 
-/// Dispatch both first-party job types with **no** `.queues(...)` override, so
-/// the allow-list's own defaults are what's under test. The webhook job runs
-/// for real against a mock endpoint; the import job targets a nonexistent
-/// `csv_imports` row, which its handler no-ops — still proving it was claimed,
-/// deserialized, and run (full import behaviour is covered elsewhere).
+/// Dispatches both first-party job types with no `.queues(...)` override, so the
+/// allow-list's own defaults are under test. The import job targets a nonexistent
+/// `csv_imports` row — its handler no-ops, but that still proves the job was claimed and run.
 #[tokio::test]
 async fn the_shared_allow_list_runs_every_first_party_job() {
     let db = fresh_db().await;

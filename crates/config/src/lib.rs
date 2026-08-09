@@ -60,13 +60,10 @@ pub enum Error {
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
     /// A resource/field/permission failed the shared shape checks in
-    /// `registry::{Resources,Fields,Permissions}::validate_shape`.
-    ///
-    /// Deliberately not `#[error(transparent)]` over a bare
-    /// `validation::ValidationErrors`, whose own `Display` is just an error
-    /// count — useless at the CLI, which prints `config::Error` via `Display`
-    /// with no other formatting. `kind`/`name` say what failed; `details`
-    /// (built by [`Error::validation`]) lists every `field (code): message`.
+    /// `registry::{Resources,Fields,Permissions}::validate_shape`. `kind`/`name`
+    /// say what failed; `details` (built by [`Error::validation`]) lists every
+    /// `field (code): message`, since the CLI prints this error via `Display`
+    /// with no other formatting.
     #[error("{kind} `{name}` failed validation: {details}")]
     Validation {
         kind: &'static str,
@@ -78,9 +75,8 @@ pub enum Error {
 }
 
 impl Error {
-    /// Build [`Error::Validation`] from a `validate_shape` failure, tagging it
-    /// with which config entity (`"resource"`/`"field"`/`"permission"`) and
-    /// name it belongs to.
+    /// Builds [`Error::Validation`] from a `validate_shape` failure, tagged
+    /// with the entity kind and name it belongs to.
     fn validation(
         kind: &'static str,
         name: impl Into<String>,

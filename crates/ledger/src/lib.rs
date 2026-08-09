@@ -1,8 +1,8 @@
 //! Ledger bounded context: a simple, append-only audit-record store behind
 //! the [`Ledger`] port, backed by [`PostgresLedger`] plus a read-only HTTP
 //! surface ([`routes`]). Writes go through [`Ledger::append`]; records are
-//! never updated or deleted. The crate never opens a connection itself — the
-//! composition root applies [`STATEMENTS`] via `db::ensure_schema`.
+//! never updated or deleted. The crate never opens a connection itself — its
+//! caller applies [`STATEMENTS`] via `db::ensure_schema`.
 
 #![cfg_attr(
     test,

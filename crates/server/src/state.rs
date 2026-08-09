@@ -11,10 +11,11 @@ use db::{Database, Ledger, Pool};
 use queue::Queue;
 
 use crate::middleware::resource_cache::ResourceCache;
+use crate::services::admin::{AdminAuthConfig, AdminAuthState};
 use crate::services::auth::{AuthConfig, AuthState};
 
 /// The infrastructure ports the application is built on, assembled by the
-/// composition root and handed to [`AppState::from_backends`]. Bare-pool
+/// binary's startup code and handed to [`AppState::from_backends`]. Bare-pool
 /// constructors derive these from a single `db::Pool` instead.
 pub struct Backends {
     /// Backend-agnostic record/registry data port; also backs the typed
@@ -38,6 +39,9 @@ pub struct AppState {
     ledger: Arc<dyn Ledger>,
     queue: Arc<dyn Queue>,
     auth: AuthState,
+    /// Control-plane auth. Separate from `auth` so the two planes share no
+    /// resolution code; `None` validator means the control plane is closed.
+    admin_auth: AdminAuthState,
     /// In-process resource-metadata cache; see `middleware::resource_cache`.
     resources: ResourceCache,
     /// Defaults to `otel::noop()`.
@@ -78,12 +82,15 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), auth_config);
+        let admin_auth =
+            AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
+            admin_auth,
             resources: ResourceCache::new(),
             telemetry,
         }
@@ -100,12 +107,15 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env());
+        let admin_auth =
+            AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
+            admin_auth,
             resources: ResourceCache::new(),
             telemetry,
         }
@@ -122,12 +132,15 @@ impl AppState {
         );
         let queue: Arc<dyn Queue> = Arc::new(queue::PostgresQueue::new(pool.clone()));
         let auth = AuthState::new(Arc::clone(&db), config);
+        let admin_auth =
+            AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
+            admin_auth,
             resources: ResourceCache::new(),
             telemetry,
         }
@@ -144,6 +157,21 @@ impl AppState {
     pub async fn connect(options: &db::ConnectOptions) -> db::DatabaseResult<Self> {
         let pg = db::Postgres::connect(options).await?;
         Ok(Self::from_pool(pg.pool().clone(), AuthConfig::from_env()))
+    }
+
+    /// Replace control-plane auth wholesale.
+    ///
+    /// `Server::run` uses this to install a dev issuer, which is the only
+    /// way one ever reaches a running server.
+    #[must_use]
+    pub fn with_admin_auth(mut self, admin_auth: AdminAuthState) -> Self {
+        self.admin_auth = admin_auth;
+        self
+    }
+
+    /// Control-plane auth dependencies.
+    pub(crate) const fn admin_auth(&self) -> &AdminAuthState {
+        &self.admin_auth
     }
 
     /// The database port.
@@ -178,11 +206,9 @@ impl AppState {
         Arc::clone(&self.telemetry)
     }
 
-    /// Attach a telemetry handle, replacing the default no-op one. Rebuilds
-    /// the `db`/`ledger` ports over the existing pool so both emit
-    /// spans/metrics too. Assumes bare-pool-derived backends; callers with a
-    /// custom `db`/`ledger` via [`Backends`] should set telemetry at
-    /// construction time instead.
+    /// Attach a telemetry handle, rebuilding the `db` and `ledger` ports over
+    /// the same pool so they report too. Callers who supplied their own via
+    /// [`Backends`] should set telemetry when constructing instead.
     #[must_use]
     pub fn with_telemetry(mut self, telemetry: otel::Handle) -> Self {
         self.db =

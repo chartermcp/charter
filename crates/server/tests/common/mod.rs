@@ -23,11 +23,12 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
+use db::auth::{Admins, ApiKeyOwner, ApiKeys, CreateAdmin, CreateApiKey, CreateUser, Users};
 use db::{
     CreateField, CreatePermission, CreateResource, Database, Fields, Manager, Permissions,
     Resources,
 };
+use oidc::DevIssuer;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -76,7 +77,7 @@ pub async fn start_db() -> TestDb {
 }
 
 /// SHA-256(base64url, no pad) — matches the server's hashing of a bearer
-/// token before looking it up in `api_keys.key`.
+/// token before looking it up in `api_keys.token_hash`.
 pub fn hash_api_key(plaintext: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(plaintext.as_bytes());
@@ -107,17 +108,52 @@ pub async fn seed_user_with_role(pool: &PgPool, role: &str) -> Uuid {
 /// Mint an API key for `user_id` and return the plaintext bearer token.
 pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
     let plaintext = format!("sna_{}", Uuid::new_v4().simple());
-    let key_hash = hash_api_key(&plaintext);
     let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
     ApiKeys::new(db)
         .create(CreateApiKey {
-            user_id,
-            key_hash,
-            ..Default::default()
+            owner: ApiKeyOwner::User(user_id),
+            name: None,
+            token_prefix: plaintext.chars().take(6).collect(),
+            token_hash: hash_api_key(&plaintext),
+            expires_at: None,
         })
         .await
         .expect("create api key");
     plaintext
+}
+
+/// Audience the control plane validates against in these tests.
+pub const ADMIN_AUDIENCE: &str = "charter-control-plane";
+
+/// Seed a control-plane operator and mint a token that claims it.
+///
+/// Returns the issuer too: the caller must install its validator on the
+/// `AppState` via `with_admin_auth`, since a `DevIssuer`'s keys exist only in
+/// the process that generated them.
+pub async fn seed_admin_token(pool: &PgPool) -> (DevIssuer, String) {
+    let issuer = DevIssuer::generate(ADMIN_AUDIENCE).expect("generate dev issuer");
+    let email = format!("admin-{}@example.test", Uuid::new_v4());
+
+    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    Admins::new(db)
+        .create(CreateAdmin {
+            name: "Telemetry Admin".to_owned(),
+            email: email.clone(),
+            password_hash: None,
+        })
+        .await
+        .expect("create admin");
+
+    let token = issuer
+        .mint(
+            "telemetry-subject",
+            &email,
+            "Telemetry Admin",
+            Duration::from_secs(300),
+        )
+        .expect("mint admin token");
+
+    (issuer, token)
 }
 
 /// A field spec for [`register_resource`]. Defaults mirror `CreateField`'s

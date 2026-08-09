@@ -1,22 +1,10 @@
-//! In-process cache for resolved resource metadata (`db::ResourceWithRelations`).
-//!
-//! Mirrors `crate::services::auth::cache::AuthCache`: a small moka [`Cache`]
-//! with a TTL plus explicit invalidation, fronting the three sequential
-//! queries `db::Resources::find` used to run on every dynamic
+//! Caches resolved resource metadata, saving three queries on every
 //! `/v1/{resource}` request.
 //!
-//! Keyed by the exact `{resource}` path segment `resource_context` passes to
-//! `find` (name or UUID — `find` resolves either), so the same resource can
-//! live under two keys; that's why mutation handlers evict the whole cache
-//! rather than by name.
-//!
-//! The registry CRUD handlers call [`ResourceCache::invalidate_all`] after
-//! every successful mutation. Two other paths mutate the same tables without
-//! going through those handlers — YAML config import (`crates/config::import`)
-//! and the MCP tool surface (`crates/mcp_server::DatabaseService`), both of
-//! which write directly against the registry — so for those the 60s TTL is
-//! the sole staleness backstop. Both are read-heavy admin/tooling paths, so
-//! that bounded staleness is an acceptable trade.
+//! A resource can be cached under both its name and its id, so mutations clear
+//! the whole cache rather than a single key. Config import and the MCP tools
+//! write to the registry without going through the handlers that clear it, so
+//! there the TTL is the only thing keeping entries fresh.
 
 use std::sync::Arc;
 use std::time::Duration;

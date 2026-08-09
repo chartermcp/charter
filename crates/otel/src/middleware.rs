@@ -1,16 +1,8 @@
 //! Axum middleware that auto-instruments every HTTP request through a
-//! [`crate::Handle`].
-//!
-//! Apply with [`crate::instrument`]. The layer:
-//!
-//! - opens an HTTP span via [`crate::Telemetry::http_span`], named from the
-//!   matched-route template (or the raw URI path when the request didn't
-//!   reach a route),
-//! - lets downstream middleware substitute a resource-specific route via
-//!   [`RouteOverride`] before the response is finalized,
-//! - tags the span with `http.route` and `http.status_code`, and marks it
-//!   as an error for 5xx responses,
-//! - emits one [`crate::Telemetry::record_http_request`] call.
+//! [`crate::Handle`]: opens an HTTP span, tags it with the route and status
+//! code (marking 5xx responses as errors), and records one
+//! [`crate::Telemetry::record_http_request`] call. Apply with
+//! [`crate::instrument`].
 
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;

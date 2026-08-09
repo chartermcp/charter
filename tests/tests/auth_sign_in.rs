@@ -19,7 +19,6 @@ use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
 
-/// Count the live `sessions` rows for a user.
 async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
         .bind(user_id)

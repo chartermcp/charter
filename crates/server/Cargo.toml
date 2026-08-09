@@ -22,6 +22,7 @@ hmac = "0.12"
 ledger = { path = "../ledger" }
 queue = { path = "../queue" }
 mcp_server = { path = "../mcp_server" }
+oidc = { path = "../oidc" }
 otel = { path = "../otel" }
 indexmap = { version = "2", features = ["serde"] }
 moka = { version = "0.12", features = ["future"] }
@@ -58,6 +59,7 @@ reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
 ] }
+oidc = { path = "../oidc" }
 ring = "0.17"
 serde_json = "1"
 sha2 = "0.10"

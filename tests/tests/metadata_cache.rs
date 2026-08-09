@@ -109,7 +109,6 @@ async fn step_cache_hit_returns_consistent_data_across_repeated_requests(app: &T
     assert_eq!(second.status(), 200);
     let second_body: Value = second.json().await.expect("second json");
 
-    // A warm hit must return exactly what the miss that warmed it returned.
     assert_eq!(
         first_body, second_body,
         "a warm cache hit must return the same data as the miss that warmed it"
@@ -316,14 +315,7 @@ async fn step_resource_disable_takes_effect_immediately_not_after_ttl(
 #[tokio::test]
 async fn metadata_cache_invalidation() {
     let app = TestApp::spawn_with_homes_registry().await;
-    let (admin, _admin_id) = app
-        .signup_with_role(
-            "Cache Admin",
-            &unique_email("admin"),
-            PASSWORD,
-            Some("admin"),
-        )
-        .await;
+    let admin = app.admin_client().await;
     let resource_id = resource_id_by_name(&app, &admin, "properties").await;
 
     step_cache_hit_returns_consistent_data_across_repeated_requests(&app).await;

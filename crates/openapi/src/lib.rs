@@ -26,6 +26,7 @@
     )
 )]
 
+mod admin;
 mod auth;
 mod metadata;
 mod schemas;

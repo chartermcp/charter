@@ -1,19 +1,10 @@
-//! End-to-end coverage for `POST /v1/{resource}/import`: the happy `import`
-//! path (with a real worker draining the dispatched batch), validation
-//! failure, role-permission denial, and the "no JWT auto-injection" contract.
+//! End-to-end coverage for `POST /v1/{resource}/import`: the happy path with a real worker
+//! draining the batch, validation failure, permission denial, and the "no JWT
+//! auto-injection" contract. Preview diagnostics/mapping logic is unit-tested separately in
+//! `crates/csv_import/src/preview.rs`.
 //!
-//! `?action=preview`'s diagnostics/mapping logic is unit-tested directly in
-//! `crates/csv_import/src/preview.rs`; the test here only pins the handler's
-//! wire-JSON formatting step (`preview_response` in
-//! `crates/server/src/handlers/records.rs`) and the no-staging invariant.
-//!
-//! Two scenarios share this file's fixtures. The worker-draining scenario
-//! (`import_dispatches_batch_and_worker_inserts_rows`) stays alone in its own
-//! `#[tokio::test]`: it runs a real queue `Worker` behind a 30s
-//! `wait_for_batch_finish` poll, and its unscoped `_properties`/
-//! `csv_import_rows` counts only hold on a pristine DB. The remaining four
-//! tests are cheap and don't touch those tables in a way that collides, so
-//! they're chained onto one Postgres container as ordered steps.
+//! The worker-draining test runs alone in its own `#[tokio::test]`, since its unscoped row
+//! counts only hold on a pristine DB; the other four chain onto one container as steps.
 
 #![allow(
     clippy::unwrap_used,
@@ -83,11 +74,9 @@ async fn load_resource(app: &TestApp, name: &str) -> ResourceWithRelations {
         .expect("resource exists")
 }
 
-/// Mirror the `create` permission row onto a fresh `import` row for the same
-/// role — the middleware maps `POST /v1/{r}/import` to `Action::Import`, so
-/// it's looked up separately from `create` even with an identical field list.
-/// Idempotent: no-ops if the registry already seeded an `import` row (e.g.
-/// `agent → properties`) rather than colliding on the unique key.
+/// Mirrors the `create` permission onto a fresh `import` row for the same
+/// role, since the middleware looks `import` up separately from `create`.
+/// No-ops if an `import` row already exists, to stay idempotent.
 async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
     let permissions = Permissions::new(app.db());
     let resource = load_resource(app, resource_name).await;
@@ -244,15 +233,9 @@ async fn import_validation_and_permission_denial() {
     step_forbidden_without_import_permission(&app, &roles).await;
 }
 
-/// Split from `import_validation_and_permission_denial` rather than chained onto
-/// it, because the two make contradictory demands on the same cached resource.
-/// `forbidden_without_import_permission` requires `favorites` to have *no*
-/// `import` permission and warms `resource_context`'s cache with that fact,
-/// while this scenario grants one. The grant has to be a direct store write —
-/// `import` is deliberately absent from `registry::rules::HTTP_ACTIONS`, so the
-/// metadata API rejects it (see the unit test in `crates/registry/src/permissions.rs`)
-/// — and direct writes never call `ResourceCache::invalidate_all`. Chained, the
-/// grant stays invisible behind the warm cache until the 60s TTL expires.
+/// Kept separate: granting `favorites` an `import` permission would collide
+/// with another step's cached (no-import) state. The grant writes directly
+/// to the store, which skips cache invalidation until the 60s TTL expires.
 #[tokio::test]
 async fn import_requires_explicit_user_id_with_no_jwt_injection() {
     let (app, roles) = setup().await;
@@ -268,9 +251,9 @@ async fn step_validation_failure_returns_422_with_row_pointers(app: &TestApp, ro
                Sunny 3BR,750000,3,2,castle,active,123 Main,Austin,TX\n\
                Cozy 2BR,400000,2,1,condo,active,456 Oak,Austin,TX\n";
 
-    // Delta-form rather than absolute-zero: this scenario chains other steps
-    // onto the same DB, so only "unchanged since before this request" is a
-    // valid invariant, not "the tables are empty."
+    // Counted before and after (not from zero): this scenario chains steps
+    // onto the same DB, so "unchanged since this request" is the only valid
+    // invariant.
     let (stage_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
         .fetch_one(&app.pool)
         .await
@@ -329,7 +312,8 @@ async fn step_preview_returns_flattened_mapping_and_stages_nothing(app: &TestApp
     // present, so they should surface in `missing_required`.
     let csv = "title,price,unknown_col\nNice Home,500000,foo\n";
 
-    // Delta-form: see the comment in the validation-failure step above.
+    // Same before/after pattern as the validation-failure step above, and
+    // for the same reason.
     let (stage_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM csv_imports")
         .fetch_one(&app.pool)
         .await
@@ -397,9 +381,9 @@ async fn step_preview_returns_flattened_mapping_and_stages_nothing(app: &TestApp
 
 async fn step_forbidden_without_import_permission(app: &TestApp, roles: &Roles) {
     step("forbidden_without_import_permission");
-    // Unlike `agent → properties`, homes.yaml doesn't seed favorites/import,
-    // so `add_import_permission` is deliberately skipped: `user` only has
-    // `create` on favorites, not `import`.
+    // homes.yaml doesn't seed favorites/import (unlike agent -> properties),
+    // so `add_import_permission` is skipped here: `user` only has `create`
+    // on favorites, not `import`.
     let csv = "property_id,user_id\n\
                00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000002\n";
 
@@ -473,8 +457,8 @@ async fn step_no_jwt_auto_injection_for_user_id(app: &TestApp, roles: &Roles) {
     );
 }
 
-/// Create one property as agent and return its id; used by the favorites
-/// test so the foreign-key constraint on `property_id` is satisfied.
+/// Returns the id of a freshly created property, to satisfy the favorites
+/// test's foreign-key constraint on `property_id`.
 async fn create_property(app: &TestApp, roles: &Roles) -> Uuid {
     let response = roles
         .agent

@@ -1,31 +1,20 @@
-//! Stream policy for everything the CLI writes, and the one place the
-//! print-macro lint is turned off.
+//! Everything the CLI prints goes through here.
 //!
-//! `clippy.toml` disallows `print!`/`println!`/`eprint!`/`eprintln!`
-//! workspace-wide in favor of `tracing`, which is right for diagnostics but
-//! wrong for a command's actual output — a `charter export` row needs to be
-//! clean, pipeable text, not wrapped in a timestamp and level.
+//! **stdout is the result** — the part a script would pipe — and **stderr is
+//! everything else**: status, banners, warnings, errors. That split also keeps
+//! `charter mcp`'s stdout a clean JSON-RPC channel.
 //!
-//! Split by *stream*, not by macro: **stdout is the result** — the part a
-//! script can pipe ([`result`] and [`prompt`] are its only writers here) —
-//! and **stderr is everything else** (status, banners, warnings, errors),
-//! which also keeps `charter mcp`'s stdout a clean JSON-RPC channel.
-//!
-//! The lint allow lives here, once, so a stray `println!` elsewhere in the
-//! crate still warns and points at this module.
+//! The print macros are banned elsewhere in favour of `tracing`, so the lint is
+//! switched off here and only here.
 #![allow(clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr)]
 
 use std::fmt;
 use std::io::{self, BufRead, IsTerminal, Write};
 
-/// Write one line to `writer`, appending the newline the way `println!`
-/// would, in a single `write_all` + `flush` so nothing else on the stream
-/// can land in between.
+/// Write one line, in a single write so nothing interleaves.
 ///
-/// Unlike `println!`/`eprintln!`, does not panic when the reader has gone
-/// away — the `charter export | head` case, where later writes fail with
-/// [`io::ErrorKind::BrokenPipe`]. That case is treated as "the reader is
-/// done", not an error; anything else still propagates.
+/// A reader that has gone away — `charter export | head` — counts as done
+/// rather than as an error, so this can't panic the way `println!` would.
 fn write_line(mut writer: impl Write, args: fmt::Arguments<'_>) -> io::Result<()> {
     let line = format!("{args}\n");
     match writer
@@ -38,40 +27,32 @@ fn write_line(mut writer: impl Write, args: fmt::Arguments<'_>) -> io::Result<()
     }
 }
 
-/// A command's result, on stdout — the output it exists to produce, as
-/// opposed to status text about producing it. Call with `format_args!(...)`.
+/// A command's actual output, on stdout. Call with `format_args!(...)`.
 pub(crate) fn result(args: fmt::Arguments<'_>) -> io::Result<()> {
     write_line(io::stdout(), args)
 }
 
-/// Progress or status text, on stderr — e.g. "Created ./foo". Kept off
-/// stdout so it never lands in a pipeline next to the actual result.
+/// Progress text, on stderr, so it never lands in a pipeline.
 pub(crate) fn status(args: fmt::Arguments<'_>) -> io::Result<()> {
     write_line(io::stderr(), args)
 }
 
-/// A warning, on stderr. Distinct from [`status`] only in intent at the
-/// call site; both land on the same stream.
+/// A warning, on stderr. Same stream as [`status`]; separate for clarity at
+/// the call site.
 pub(crate) fn warn(args: fmt::Arguments<'_>) -> io::Result<()> {
     write_line(io::stderr(), args)
 }
 
-/// Write a pre-built, newline-terminated banner to stderr, unconditionally.
-///
-/// Use this, not [`banner_if_tty`], for a banner that must survive being
-/// redirected — `charter dev 2>&1 | tee dev.log` still needs it even though
-/// `tee`'s end of the pipe is never a terminal.
+/// Write a banner to stderr, whether or not anyone is watching. Use this for
+/// one that still matters when the output is redirected to a file.
 pub(crate) fn banner(text: &str) -> io::Result<()> {
     let mut stderr = io::stderr();
     stderr.write_all(text.as_bytes())?;
     stderr.flush()
 }
 
-/// Write a pre-built banner to stderr, only when stderr is a terminal.
-///
-/// For decoration rather than content — e.g. `charter mcp`'s startup banner,
-/// which is noise in the log of a client that spawns it as a child process.
-/// [`banner`] is the unconditional counterpart.
+/// Write a banner only when stderr is a terminal. For decoration, which is
+/// just noise in a log.
 pub(crate) fn banner_if_tty(text: &str) -> io::Result<()> {
     if io::stderr().is_terminal() {
         banner(text)
@@ -80,11 +61,8 @@ pub(crate) fn banner_if_tty(text: &str) -> io::Result<()> {
     }
 }
 
-/// Print `message` with no trailing newline, flush so the cursor stays on
-/// the prompt line, then read one line from stdin.
-///
-/// Returns the answer verbatim, including the trailing newline `read_line`
-/// leaves in place; callers are expected to trim it.
+/// Ask a question and read the answer, leaving the cursor on the prompt line.
+/// The answer comes back untrimmed, newline included.
 pub(crate) fn prompt(message: &str) -> io::Result<String> {
     let mut stdout = io::stdout();
     stdout.write_all(message.as_bytes())?;
@@ -95,14 +73,8 @@ pub(crate) fn prompt(message: &str) -> io::Result<String> {
     Ok(line)
 }
 
-/// Report a bootstrap failure to stderr.
-///
-/// The only `pub` item in this module: `src/main.rs` calls this to report
-/// failures from before [`crate::run`] is even reached, through the same
-/// stream policy as everything else here.
-///
-/// Infallible: the process is exiting non-zero regardless, so a write error
-/// here is discarded rather than given anywhere to go.
+/// Report a startup failure to stderr, for errors raised before the CLI is
+/// running properly. Can't itself fail — the process is exiting either way.
 pub fn report_error(message: impl fmt::Display) {
     drop(write_line(io::stderr(), format_args!("error: {message}")));
 }
@@ -113,7 +85,7 @@ mod tests {
 
     use super::*;
 
-    /// Drives `write_line`'s error handling without a real fd.
+    /// Lets a test drive write failures without a real file descriptor.
     struct FailingWriter(io::ErrorKind);
 
     impl Write for FailingWriter {

@@ -9,6 +9,11 @@ trivial-copy-size-limit       = 16
 single-char-binding-names-threshold = 4
 upper-case-acronyms-aggressive = true
 
+# Prose abbreviations `doc_markdown` mistakes for identifiers. Backticking them
+# would render English as code. `".."` extends clippy's default list rather than
+# replacing it.
+doc-valid-idents = ["IdP", "OpenID", ".."]
+
 disallowed-macros = [
   { path = "std::dbg",      reason = "leftover debug output" },
   { path = "std::print",    reason = "use tracing instead" },

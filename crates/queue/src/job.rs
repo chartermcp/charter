@@ -11,10 +11,12 @@ use crate::backoff;
 use crate::error::JobError;
 use crate::postgres::PostgresQueue;
 
-/// User-defined background work: a `Serialize + DeserializeOwned` struct
-/// stored in `queue_jobs.payload`. A worker claims it, calls `handle`, and
-/// on `Err` either retries with [`Job::backoff`] delay or moves it to
-/// `queue_failed_jobs` once `MAX_ATTEMPTS` is exhausted.
+/// User-defined background work: a `Serialize + DeserializeOwned` struct stored
+/// in `queue_jobs.payload`.
+///
+/// A worker claims it, calls `handle`, and on `Err` either retries with
+/// [`Job::backoff`] delay or moves it to `queue_failed_jobs` once
+/// `MAX_ATTEMPTS` is exhausted.
 #[async_trait]
 pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// String discriminator stored in `queue_jobs.job_type`. Must be stable
@@ -36,10 +38,11 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     }
 }
 
-/// Per-execution context handed to [`Job::handle`]: the backend-agnostic
-/// [`Database`] port, a [`Queue`] handle for enqueueing follow-up work, the
-/// optional `batch_id`, and an [`otel::Handle`] (defaults to
-/// [`otel::noop()`] so handlers never branch on `Option`).
+/// Per-execution context handed to [`Job::handle`].
+///
+/// Carries the backend-agnostic [`Database`] port, a [`Queue`] handle for
+/// enqueueing follow-up work, the optional `batch_id`, and an [`otel::Handle`]
+/// (defaults to [`otel::noop()`] so handlers never branch on `Option`).
 #[derive(Clone)]
 pub struct JobContext {
     pub job_id: Uuid,

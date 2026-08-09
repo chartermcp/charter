@@ -331,10 +331,9 @@ impl Telemetry for Recorder {
         scope
     }
 
-    /// Approximates "the active span" as the most recently opened one,
-    /// since a `Recorder` can't see `tracing::Span::current()`. Holds for
-    /// charter's real call order; if an outer span is enriched after an
-    /// inner one opens, assertions should use `spans()` instead.
+    /// Approximates "the active span" as the most recently opened one, since
+    /// a `Recorder` can't see `tracing::Span::current()`. If an outer span
+    /// is enriched after an inner one opens, use `spans()` instead.
     fn current(&self) -> Scope {
         let recorded = lock(&self.events).iter().rev().find_map(|e| match e {
             Recorded::Span(record) => Some(Arc::clone(&record.attrs)),

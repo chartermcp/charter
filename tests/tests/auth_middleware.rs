@@ -1,9 +1,6 @@
-//! Coverage for auth middleware credential handling the public sign-in API
-//! can't exercise directly: a correctly-signed cookie for a never-issued
-//! token, a cookie with an invalid signature, and the historical hardcoded
-//! stub bearer token. All three must 401 — distinct from the "well-formed
-//! but unknown API key" case in `api_key_flow.rs`. Reached through
-//! `/api/auth/whoami`, the generic auth probe other TestApp-suite tests use.
+//! Coverage for auth middleware credential paths the public sign-in API can't
+//! exercise directly: a signed cookie for a token with no session row, a
+//! cookie with a bad signature, and the historical hardcoded stub bearer token.
 
 #![allow(
     clippy::unwrap_used,
@@ -21,10 +18,8 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row() {
-    // Signs a token with the middleware's key but never creates a matching
-    // `sessions` row — something a real sign-in can't produce. Isolates the
-    // DB-lookup half of session auth: signature verifies, but `resolve_cookie`
-    // finds no row and maps that to `SESSION_EXPIRED`.
+    // Signs a token with the middleware's key but skips creating a matching
+    // `sessions` row — something a real sign-in can't produce.
     let app = TestApp::spawn().await;
     let phantom_token = Uuid::new_v4().simple().to_string();
 
@@ -50,8 +45,8 @@ async fn rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row() {
 
 #[tokio::test]
 async fn rejects_a_cookie_with_an_invalid_signature() {
-    // Any value that isn't a valid signed cookie proves the same thing:
-    // `SignedCookieJar` drops a cookie whose HMAC fails, same as no cookie.
+    // `SignedCookieJar` drops a cookie whose HMAC fails to verify, so this is
+    // treated identically to sending no cookie at all.
     let app = TestApp::spawn().await;
 
     let response = reqwest::Client::new()

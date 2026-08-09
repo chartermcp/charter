@@ -1,10 +1,7 @@
-//! Span/metric wrapper for the registry SQL this crate issues directly.
-//!
-//! Unlike the record data plane, config's import/export path talks to sqlx
-//! directly rather than through `db`'s instrumented `Database` port, so
-//! without this every registry read/upsert would be a hole in the trace.
-//! [`traced`] is the single chokepoint: it opens the `db.{operation}` span,
-//! tags the outcome, and emits the `charter.db.*` pair.
+//! Span/metric wrapper for the registry SQL this crate issues directly,
+//! since it bypasses `db`'s instrumented `Database` port. [`traced`] is the
+//! chokepoint that opens the `db.{operation}` span and emits the
+//! `charter.db.*` metrics.
 
 use std::future::Future;
 use std::time::Instant;
@@ -32,13 +29,10 @@ const fn error_kind(err: &Error) -> &'static str {
     }
 }
 
-/// Run one statement inside a `db.{operation}` span against `table`, tagging
-/// the row count (via `rows`) on success or the failure kind on error, then
-/// emit `charter.db.queries` / `charter.db.query.duration`.
-///
-/// `sql` is recorded as `db.query.text` only when
-/// [`otel::Telemetry::capture_sql`] permits it, honored uniformly across the
-/// workspace even though registry SQL embeds no user literals.
+/// Runs one statement inside a `db.{operation}` span against `table`,
+/// recording the row count or failure kind, then emits
+/// `charter.db.queries` / `charter.db.query.duration`. Records `sql` as
+/// `db.query.text` only when [`otel::Telemetry::capture_sql`] allows it.
 pub(crate) async fn traced<T, F>(
     telemetry: &otel::Handle,
     operation: DbOperation,

@@ -1,6 +1,6 @@
 //! The `ledger` table DDL, exposed as plain `&str` consts.
 //!
-//! Applied by the composition root alongside the core schema:
+//! Applied by the caller alongside the core schema:
 //!
 //! ```ignore
 //! db::ensure_schema(&pool, &[ledger::STATEMENTS]).await?;

@@ -83,7 +83,6 @@ async fn wait_until_drained(pool: &Pool, timeout: Duration) {
     }
 }
 
-// Writes its value into `job_runs`.
 #[derive(Serialize, Deserialize)]
 struct CounterJob {
     value: i64,

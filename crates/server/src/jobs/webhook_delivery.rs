@@ -22,10 +22,9 @@ use uuid::Uuid;
 
 /// Process-wide client, reused across deliveries for connection pooling
 /// since each job is deserialized fresh from the queue row. The 10s timeout
-/// keeps a hung endpoint from occupying a worker permit (concurrency
-/// defaults to 4, shared with CSV imports) for anywhere near the
-/// `MAX_ATTEMPTS = 5` retry budget. `build()` only fails on TLS backend
-/// init, which can't happen with rustls compiled in.
+/// keeps a hung endpoint from occupying a worker permit through the whole
+/// retry budget. `build()` only fails on TLS init, which can't happen with
+/// rustls compiled in.
 static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -33,9 +32,11 @@ static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .unwrap_or_else(|_| reqwest::Client::new())
 });
 
-/// Payload for `webhooks.deliver` jobs. Carries only the webhook id plus the
-/// event envelope; URL/headers/secret are read back from the row at delivery
-/// time so config edits take effect without re-enqueueing.
+/// Payload for `webhooks.deliver` jobs.
+///
+/// Carries only the webhook id plus the event envelope; URL/headers/secret are
+/// read back from the row at delivery time so config edits take effect without
+/// re-enqueueing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhookDeliveryJob {
     pub webhook_id: Uuid,

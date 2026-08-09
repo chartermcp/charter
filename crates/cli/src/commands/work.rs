@@ -98,9 +98,9 @@ impl WorkArgs {
             }
 
             // Ctrl-C stops claiming; in-flight jobs drain before `run`
-            // returns. No shutdown call here on purpose: `crate::run` owns
-            // the one shutdown, made after this function returns, so nothing
-            // exported here is lost to a flush that ran too early.
+            // returns. No shutdown call here: `crate::run` owns the one
+            // shutdown, made after this returns, so nothing is lost to an
+            // early flush.
             worker
                 .run(async {
                     drop(tokio::signal::ctrl_c().await);

@@ -28,9 +28,10 @@ pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
 pub use router::router;
+pub use services::admin::{AdminAuthConfig, AdminAuthState};
 pub use services::auth::config::AuthConfig;
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
-pub use services::auth::tokens;
+pub use services::auth::{password, tokens};
 pub use state::{AppState, Backends};
 
 use std::future::Future;
@@ -39,12 +40,9 @@ use std::net::SocketAddr;
 use axum::Router;
 use axum::middleware::from_fn_with_state;
 
-/// The `/v1/metadata` registry CRUD (`resources`/`fields`/`permissions`/
-/// `webhooks`), pre-gated with `require_admin`.
+/// The `/v1/metadata` registry routes, already behind `require_admin`.
 ///
-/// [`metadata_router`] itself ships ungated so callers can layer their own
-/// guards; kept separate from `router` so `--no-metadata` /
-/// `CHARTER_DISABLE_METADATA` can drop just this subtree.
+/// Separate from `router` so `--no-metadata` can drop just this subtree.
 pub fn registry_router(state: AppState) -> Router {
     handlers::metadata::router(state.clone()).layer(from_fn_with_state(
         state,
@@ -78,6 +76,12 @@ pub struct ServerOptions {
     /// Telemetry port, threaded onto `AppState` and the embedded worker.
     /// Defaults to [`otel::noop()`].
     pub telemetry: otel::Handle,
+    /// An in-process token issuer, which mounts `POST /api/admin/dev-token`.
+    ///
+    /// Only `charter dev` sets this. It's a value rather than a setting so that
+    /// turning the dev login on in production would mean editing `serve.rs`,
+    /// not copying an environment variable.
+    pub dev_issuer: Option<std::sync::Arc<oidc::DevIssuer>>,
 }
 
 impl Default for ServerOptions {
@@ -91,6 +95,7 @@ impl Default for ServerOptions {
             worker_enabled: false,
             worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
             telemetry: otel::noop(),
+            dev_issuer: None,
         }
     }
 }
@@ -99,10 +104,11 @@ impl Default for ServerOptions {
 /// Matches `queue::Worker`'s own default.
 pub const DEFAULT_WORKER_CONCURRENCY: usize = 4;
 
+/// A configured HTTP server, ready to run via [`Server::run`].
 pub struct Server {
     addr: SocketAddr,
-    /// Postgres connection settings, resolved by the composition root and
-    /// passed in so this crate stays free of environment lookups.
+    /// Postgres connection settings, resolved by the caller and passed in so
+    /// this crate stays free of environment lookups.
     db: db::ConnectOptions,
     workers: Option<usize>,
     /// Binary's `CARGO_PKG_VERSION`, shown in the docs header.
@@ -144,10 +150,31 @@ impl Server {
             // Bind before connecting to the DB so port conflicts fail fast.
             let listener = tokio::net::TcpListener::bind(self.addr).await?;
             tracing::info!("listening on http://{}", listener.local_addr()?);
-            let state = AppState::connect(&self.db)
+            let mut state = AppState::connect(&self.db)
                 .await
                 .map_err(std::io::Error::other)?
                 .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
+
+            // A dev issuer replaces whatever the environment configured, so
+            // `charter dev` doesn't also need an IdP to reach its own registry.
+            if let Some(issuer) = &self.options.dev_issuer {
+                let db = state.db();
+                state = state.with_admin_auth(AdminAuthState::with_dev_issuer(
+                    db,
+                    std::sync::Arc::clone(issuer),
+                ));
+            }
+
+            // Warned here rather than where the config is read, so it reflects
+            // the final wiring: a dev issuer may have just supplied what the
+            // environment didn't.
+            if !state.admin_auth().is_enabled() {
+                tracing::warn!(
+                    "no OIDC issuer configured; the control plane (/v1/metadata) will \
+                     reject every request. Set OIDC_ISSUER_URL and OIDC_AUDIENCE, or \
+                     use `charter dev` for local development.",
+                );
+            }
 
             // Before any router is mounted: the docs renderer queries the
             // registry on first request, so the schema must already exist.

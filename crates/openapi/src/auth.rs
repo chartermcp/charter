@@ -7,6 +7,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
+use crate::schemas::{jsonapi_response, media_object};
 
 const JSON_MEDIA_TYPE: &str = "application/json";
 const TAG: &str = "auth";
@@ -323,8 +324,7 @@ fn api_key_create_operation() -> Value {
                 "type": "object",
                 "properties": {
                     "name": { "type": ["string", "null"], "description": "Human label for the key" },
-                    "expiresAt": { "type": ["string", "null"], "format": "date-time" },
-                    "permissions": { "description": "Optional scoped-permissions JSON blob" }
+                    "expiresAt": { "type": ["string", "null"], "format": "date-time" }
                 }
             }),
             json!({
@@ -421,8 +421,7 @@ fn token_operation() -> Value {
                 "required": ["email", "password"],
                 "properties": {
                     "email": { "type": "string", "format": "email" },
-                    "password": { "type": "string", "format": "password" },
-                    "permissions": { "description": "Optional scoped-permissions JSON blob" }
+                    "password": { "type": "string", "format": "password" }
                 }
             }),
             json!({
@@ -447,8 +446,7 @@ fn token_operation() -> Value {
                                     "type": "object",
                                     "properties": {
                                         "name": { "type": ["string", "null"] },
-                                        "prefix": { "type": ["string", "null"] },
-                                        "start": { "type": ["string", "null"] }
+                                        "tokenPrefix": { "type": "string" }
                                     }
                                 }
                             }
@@ -468,8 +466,7 @@ fn token_operation() -> Value {
                         "id": EXAMPLE_ID,
                         "attributes": {
                             "name": "Token - 2024-01-01 00:00:00",
-                            "prefix": "sna",
-                            "start": "sna_x6"
+                            "tokenPrefix": "sna_x6"
                         }
                     },
                     "meta": {
@@ -612,24 +609,6 @@ fn json_request(schema: Value, example: Value) -> Value {
     })
 }
 
-/// A JSON:API success response with an embedded example.
-fn jsonapi_response(description: &str, schema: Value, example: Value) -> Value {
-    json!({
-        "description": description,
-        "content": {
-            schemas::JSONAPI_MEDIA_TYPE: media_object(schema, example)
-        }
-    })
-}
-
-/// One `content.<media>` entry: schema + embedded example.
-fn media_object(schema: Value, example: Value) -> Value {
-    let mut media = Map::new();
-    media.insert("schema".to_owned(), schema);
-    media.insert("example".to_owned(), example);
-    Value::Object(media)
-}
-
 /// `{ data: null, meta: { success } }` — sign-out and key revocation.
 fn null_data_success_schema() -> Value {
     json!({
@@ -741,16 +720,15 @@ fn api_key_resource_schema() -> Value {
                 "properties": {
                     "id": { "type": "string", "format": "uuid" },
                     "name": { "type": ["string", "null"] },
-                    "prefix": { "type": ["string", "null"] },
-                    "start": { "type": ["string", "null"], "description": "First characters of the key, as a recognition hint" },
-                    "userId": { "type": "string", "format": "uuid" },
-                    "enabled": { "type": ["boolean", "null"] },
+                    "tokenPrefix": { "type": "string", "description": "First characters of the key, as a recognition hint" },
+                    "userId": { "type": ["string", "null"], "format": "uuid", "description": "Set for a user-owned key; null for a service-account key" },
+                    "serviceAccountId": { "type": ["string", "null"], "format": "uuid", "description": "Set for a service-account key; exactly one of this and userId is populated" },
+                    "enabled": { "type": "boolean" },
                     "expiresAt": { "type": ["string", "null"], "format": "date-time" },
                     "lastRequest": { "type": ["string", "null"], "format": "date-time" },
                     "requestCount": { "type": "integer", "format": "int64" },
                     "createdAt": { "type": "string", "format": "date-time" },
-                    "updatedAt": { "type": "string", "format": "date-time" },
-                    "permissions": { "description": "Decoded scoped-permissions JSON, when set" }
+                    "updatedAt": { "type": "string", "format": "date-time" }
                 }
             }
         }
@@ -764,16 +742,15 @@ fn api_key_resource_example() -> Value {
         "attributes": {
             "id": EXAMPLE_ID,
             "name": "CI deploy key",
-            "prefix": "sna",
-            "start": "sna_x6",
+            "tokenPrefix": "sna_x6",
             "userId": EXAMPLE_ID,
+            "serviceAccountId": null,
             "enabled": true,
             "expiresAt": null,
             "lastRequest": null,
             "requestCount": 0,
             "createdAt": EXAMPLE_TIMESTAMP,
-            "updatedAt": EXAMPLE_TIMESTAMP,
-            "permissions": null
+            "updatedAt": EXAMPLE_TIMESTAMP
         }
     })
 }

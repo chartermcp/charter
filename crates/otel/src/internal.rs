@@ -1,20 +1,12 @@
-//! Guards against telemetry-induced telemetry.
+//! Stops telemetry from reporting on itself.
 //!
-//! The OTLP exporters are `tonic` gRPC clients, and `h2`/`hyper`/`tonic`
-//! narrate their own HTTP/2 traffic with `tracing` spans/events. The SDK's
-//! `enter_telemetry_suppressed_scope()` guard is thread-local and doesn't
-//! cover the reactor thread doing the actual socket I/O, so without a cut
-//! here every export becomes log records describing its own transmission,
-//! batched and exported, generating more of the same. Measured on `charter
-//! migrate -vv` against a refused collector: 1,075,925 stderr lines and 368
-//! MB in 30 seconds, versus 1 line with telemetry off. [`is_telemetry_internal`]
-//! is that cut — pipeline-dependency events never reach the OTLP or trace
-//! bridges.
+//! The exporters send over HTTP/2, and those libraries log their own traffic —
+//! which then gets exported, producing more logs. Left alone that measured over
+//! a million lines in 30 seconds against an unreachable collector.
 //!
-//! Cutting the loop still leaves the SDK's own per-batch failure
-//! diagnostics (96 raw lines in the same 30s run). [`ExportFailureReporter`]
-//! collapses those into one line on first failure, then at most one line
-//! per [`REPORT_INTERVAL`] with a suppressed-count.
+//! [`is_telemetry_internal`] breaks the loop, and [`ExportFailureReporter`]
+//! collapses the SDK's own repeated failure messages into one line per
+//! [`REPORT_INTERVAL`].
 
 use std::io::Write as _;
 use std::sync::Mutex;
@@ -25,36 +17,28 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 
-/// How long [`ExportFailureReporter`] stays quiet between reports.
-///
-/// A collector outage is usually minutes-to-hours; a line a minute is enough
-/// to see it start, see it persist, and see it stop, without competing with
-/// the application's own logs.
+/// How long [`ExportFailureReporter`] stays quiet between reports — long
+/// enough to see an outage start, persist, and end without flooding logs.
 const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The OpenTelemetry crates, whose diagnostics [`ExportFailureReporter`] owns.
 ///
-/// `opentelemetry_sdk` is listed separately because `env!("CARGO_PKG_NAME")`
-/// keeps its underscore, unlike the hyphenated `opentelemetry-otlp` /
-/// `opentelemetry-appender-tracing` siblings covered by `opentelemetry`.
+/// `opentelemetry_sdk` is listed separately since its `CARGO_PKG_NAME` keeps
+/// the underscore, unlike its hyphenated `opentelemetry-*` siblings.
 const OTEL_CRATES: [&str; 2] = ["opentelemetry", "opentelemetry_sdk"];
 
 /// The transport stack the exporters run on, which narrates every HTTP/2
 /// frame it sends — including the frames carrying the telemetry itself.
 const TRANSPORT_CRATES: [&str; 5] = ["tonic", "hyper", "hyper_util", "h2", "tower"];
 
-/// Whether `target` names `krate` or a module inside it.
-///
-/// Boundary-aware rather than a bare `starts_with` (`hyperfine` is not
-/// `hyper`). Both `::` (module paths) and `-` (`CARGO_PKG_NAME` targets like
-/// `opentelemetry-sdk`) count as boundaries.
+/// Whether `target` names `krate` or a module inside it. Boundary-aware
+/// rather than a bare `starts_with`, so `hyperfine` doesn't match `hyper`.
 fn is_crate(target: &str, krate: &str) -> bool {
     target
         .strip_prefix(krate)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with("::") || rest.starts_with('-'))
 }
 
-/// Whether `target` belongs to one of the OpenTelemetry crates.
 fn is_otel(target: &str) -> bool {
     OTEL_CRATES.iter().any(|krate| is_crate(target, krate))
 }
@@ -66,11 +50,9 @@ pub(crate) fn is_telemetry_internal(target: &str) -> bool {
 }
 
 /// Whether this is an OpenTelemetry SDK failure diagnostic that
-/// [`ExportFailureReporter`] reports in throttled form.
-///
-/// Narrower than [`is_telemetry_internal`]: only OpenTelemetry crates (`h2`/
-/// `hyper` at `-vv` are ordinary logs the operator asked for) and only
-/// `WARN`/`ERROR` (SDK `debug`/`info` stays verbatim).
+/// [`ExportFailureReporter`] reports in throttled form: narrower than
+/// [`is_telemetry_internal`], since `h2`/`hyper` logs at `-vv` are ordinary
+/// operator-requested logs and SDK `debug`/`info` stays verbatim.
 fn is_sdk_failure(meta: &Metadata<'_>) -> bool {
     is_otel(meta.target()) && *meta.level() <= Level::WARN
 }
@@ -86,11 +68,9 @@ pub(crate) fn export_allows(meta: &Metadata<'_>) -> bool {
     !is_telemetry_internal(meta.target())
 }
 
-/// The fields worth quoting out of an SDK failure diagnostic.
-///
-/// The SDK emits these as `otel_error!(name: "...", error = ...)` or
-/// `otel_warn!(name: "...", message = ...)`, which reach `tracing` as a `name`
-/// field plus one of `error`/`message`.
+/// The fields worth quoting out of an SDK failure diagnostic: the SDK emits
+/// these as `otel_error!(name: "...", error = ...)` or `otel_warn!(name:
+/// "...", message = ...)`, reaching `tracing` as `name` plus `error`/`message`.
 #[derive(Default)]
 struct Failure {
     name: Option<String>,
@@ -117,7 +97,7 @@ impl Visit for Failure {
 
 /// Render the operator-facing line for a failure. Split out from
 /// [`ExportFailureReporter::on_event`] so it's unit testable without
-/// installing a subscriber (which can only happen once per process).
+/// installing a subscriber, which can only happen once per process.
 fn message(endpoint: &str, failure: &Failure, suppressed: u64) -> String {
     let detail = match (failure.name.as_deref(), failure.detail.as_deref()) {
         (Some(name), Some(detail)) => format!("{name}: {detail}"),
@@ -157,8 +137,8 @@ impl ExportFailureReporter {
     }
 
     /// Decide whether this failure gets a line, returning how many were
-    /// suppressed since the last one. Takes `now` rather than reading the
-    /// clock so the 60s throttle window is testable without sleeping.
+    /// suppressed since the last one. Takes `now` instead of reading the
+    /// clock so the throttle window is testable without sleeping.
     fn should_report(&self, now: Instant) -> Option<u64> {
         // Guard confined to this block so it's released before the atomics
         // are touched.
@@ -199,10 +179,10 @@ impl<S: Subscriber> Layer<S> for ExportFailureReporter {
         let mut failure = Failure::default();
         event.record(&mut failure);
 
-        // Written straight to the handle, not through `tracing`: re-entering
-        // the subscriber from `on_event` is the recursion this module
-        // exists to prevent. Write failures are dropped as non-critical.
+        // Written straight to stderr, not through `tracing`: re-entering the
+        // subscriber from `on_event` is the recursion this module prevents.
         let line = message(&self.endpoint, &failure, suppressed);
+        // Write failures here are non-critical; drop rather than propagate.
         drop(writeln!(std::io::stderr().lock(), "{line}"));
     }
 }

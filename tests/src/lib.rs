@@ -1,13 +1,7 @@
 //! Shared harness for outside-in integration tests. Each `TestApp::spawn()` gives a
-//! private Postgres container + a real HTTP server on an ephemeral port, so tests run in
-//! parallel without coordination.
-//!
-//! Prefer one `spawn` per *scenario*, not per assertion. `cargo nextest` runs every
-//! `#[test]` in its own process, so a shared `static` app would start a container per test
-//! anyway — the way to amortize startup is a single `#[tokio::test]` whose body is an
-//! ordered list of `step_*` calls chained on the state the previous step left behind.
-//! Scenarios that share a container must scope their assertions accordingly: prefer
-//! id-scoped or before/after-delta counts over absolute `SELECT COUNT(*)` totals.
+//! private Postgres container and a real HTTP server on an ephemeral port, so tests run in
+//! parallel without coordination. Prefer one `spawn` per scenario, chaining `step_*` calls,
+//! over one per assertion.
 
 #![allow(
     clippy::unwrap_used,
@@ -26,9 +20,13 @@ use std::time::Duration;
 
 use cookie::{Cookie, CookieJar, Key};
 use db::Pool;
-use db::auth::{UpdateUser, Users};
+use db::auth::{
+    AdminIdentities, Admins, ApiKeyOwner, ApiKeys, CreateAdmin, CreateApiKey, CreateServiceAccount,
+    LinkAdminIdentity, ServiceAccounts, UpdateUser, Users,
+};
+use oidc::DevIssuer;
 use serde_json::{Value, json};
-use server::{AuthConfig, OAuthProviders};
+use server::{AdminAuthState, AuthConfig, OAuthProviders, tokens};
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt};
@@ -36,10 +34,13 @@ use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+/// Audience the harness's dev issuer mints for, and validates against.
+pub const ADMIN_AUDIENCE: &str = "charter-control-plane";
+
 /// Name of the cookie carrying the opaque session token.
 ///
-/// Matches the private `SESSION_COOKIE_NAME` in `server::services::auth::cookies`,
-/// duplicated here since tests build raw `Cookie:` headers and can't reach that constant.
+/// Duplicated from the private constant in `server::services::auth::cookies`, which tests
+/// can't reach directly.
 pub const SESSION_COOKIE_NAME: &str = "charter_auth_session_token";
 
 /// Absolute path to `examples/homes.yaml`, the registry fixture the `/v1/*` scenarios import.
@@ -62,9 +63,8 @@ pub fn unique_email(prefix: &str) -> String {
 
 /// Print a marker naming the step about to run.
 ///
-/// `cargo nextest` only surfaces captured stdout when a test fails, so this turns a panic
-/// partway through a long chained scenario into an unambiguous "steps 1..n passed, n+1 is
-/// where it broke" trail.
+/// Captured stdout only surfaces on failure, so this turns a panic partway through a long
+/// chained scenario into an unambiguous trail of which step broke.
 pub fn step(name: &str) {
     println!("--- step: {name} ---");
 }
@@ -75,6 +75,9 @@ pub struct TestApp {
     pub client: reqwest::Client,
     pub pool: Pool,
     pub config: AuthConfig,
+    /// The in-process issuer backing this app's control plane, so tests can mint
+    /// admin tokens without standing up an IdP.
+    dev_issuer: Arc<DevIssuer>,
     _container: ContainerAsync<Postgres>,
     _server: tokio::task::JoinHandle<()>,
 }
@@ -169,7 +172,6 @@ impl TestApp {
             email_password_enabled: true,
             require_email_verification: false,
             default_role: "user".into(),
-            admin_role: "admin".into(),
             base_url: base_url.clone(),
             trusted_origins: vec![],
             providers: OAuthProviders::default(),
@@ -192,7 +194,13 @@ impl TestApp {
             // `crates/server/tests/telemetry.rs`, which injects a recorder.
             telemetry: otel::noop(),
         };
-        let state = server::AppState::from_parts(backends, config.clone());
+        // The control plane runs on a per-app dev issuer: real JWT validation, real
+        // `admins` lookup, ephemeral keys. Same code path production takes, minus the
+        // network round trip to an IdP.
+        let dev_issuer = Arc::new(DevIssuer::generate(ADMIN_AUDIENCE).expect("dev issuer"));
+        let state = server::AppState::from_parts(backends, config.clone()).with_admin_auth(
+            AdminAuthState::with_dev_issuer(Arc::clone(&db), Arc::clone(&dev_issuer)),
+        );
         // `registry_router` ships separately (mirroring `charter serve`), so merge it on
         // top to restore the `/v1/metadata/*` surface.
         let mut app = server::router(state.clone()).merge(server::registry_router(state.clone()));
@@ -218,6 +226,7 @@ impl TestApp {
             client,
             pool,
             config,
+            dev_issuer,
             _container: container,
             _server: server,
         }
@@ -245,8 +254,7 @@ impl TestApp {
     }
 
     /// Spin up a cookie client, sign a user up, and optionally promote them past the
-    /// default `user` role. Returns the authenticated client and the new user's id —
-    /// folds the `cookie_client` + `signup` + `set_role` dance role-matrix tests repeat.
+    /// default `user` role. Returns the authenticated client and the new user's id.
     pub async fn signup_with_role(
         &self,
         name: &str,
@@ -311,10 +319,224 @@ impl TestApp {
             .expect("user exists");
     }
 
+    /// Create a control-plane operator, mirroring `charter admin create`.
+    ///
+    /// The row starts unclaimed: no identity is bound until a token bearing a verified
+    /// matching email arrives, which is the flow `admin_jwt` then exercises.
+    pub async fn seed_admin(&self, email: &str, name: &str) -> Uuid {
+        Admins::new(self.db())
+            .create(CreateAdmin {
+                name: name.to_owned(),
+                email: email.to_owned(),
+                password_hash: None,
+            })
+            .await
+            .expect("create admin")
+            .id
+    }
+
+    /// Create an admin that can use the `charter dev` password login.
+    ///
+    /// Hashes through `server::password` rather than a fixture string, so the test
+    /// exercises the same verification the handler performs.
+    pub async fn seed_admin_with_password(&self, email: &str, name: &str, password: &str) -> Uuid {
+        Admins::new(self.db())
+            .create(CreateAdmin {
+                name: name.to_owned(),
+                email: email.to_owned(),
+                password_hash: Some(server::password::hash(password).expect("hash password")),
+            })
+            .await
+            .expect("create admin")
+            .id
+    }
+
+    /// Bind an IdP identity to an admin, mirroring `charter admin link-identity`.
+    pub async fn link_admin_identity(&self, admin_id: Uuid, issuer: &str, subject: &str) {
+        AdminIdentities::new(self.db())
+            .link(LinkAdminIdentity {
+                admin_id,
+                issuer: issuer.to_owned(),
+                subject: subject.to_owned(),
+                email: "linked@example.test".to_owned(),
+            })
+            .await
+            .expect("link admin identity");
+    }
+
+    /// Mint a control-plane token for `subject`, asserting a verified `email`.
+    ///
+    /// Signed by this app's ephemeral key and validated through the same
+    /// `oidc::Validator` a production deployment uses — only the key source differs.
+    pub fn admin_jwt(&self, subject: &str, email: &str) -> String {
+        self.dev_issuer
+            .mint(subject, email, "Test Admin", Duration::from_secs(300))
+            .expect("mint admin token")
+    }
+
+    /// The happy path in one call: create an admin, then mint a token whose first use
+    /// claims it. Most control-plane scenarios only need this.
+    pub async fn admin_token(&self, email: &str) -> String {
+        self.seed_admin(email, "Test Admin").await;
+        self.admin_jwt(&format!("subject-{email}"), email)
+    }
+
+    /// A client that carries a control-plane bearer token on every request.
+    ///
+    /// Returns the same `reqwest::Client` type as `signup_with_role`, so call sites driving
+    /// `/v1/metadata` don't need to change beyond how the client is obtained.
+    pub async fn admin_client(&self) -> reqwest::Client {
+        self.admin_client_for(&unique_email("admin")).await
+    }
+
+    /// [`Self::admin_client`] for a specific address, when a test needs to name it.
+    pub async fn admin_client_for(&self, email: &str) -> reqwest::Client {
+        let token = self.admin_token(email).await;
+        let mut headers = reqwest::header::HeaderMap::new();
+        let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+            .expect("bearer header");
+        // Keeps the credential out of `reqwest`'s debug output.
+        value.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+
+        reqwest::Client::builder()
+            .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("build admin client")
+    }
+
+    /// A token from a *different* ephemeral issuer — correctly formed and correctly
+    /// signed, just not by a key this app trusts.
+    ///
+    /// Not a method: it has nothing to do with this app's own issuer.
+    #[must_use]
+    pub fn foreign_admin_jwt(email: &str) -> String {
+        let other = DevIssuer::generate(ADMIN_AUDIENCE).expect("second dev issuer");
+        other
+            .mint("intruder", email, "Intruder", Duration::from_secs(300))
+            .expect("mint")
+    }
+
+    /// Create a service account, mirroring what `charter service-account create` does.
+    ///
+    /// No HTTP route mints machine identities, so tests seed this straight into the
+    /// database the same way `set_role` does.
+    pub async fn create_service_account(&self, name: &str, role: &str) -> Uuid {
+        ServiceAccounts::new(self.db())
+            .create(CreateServiceAccount {
+                name: name.to_owned(),
+                description: None,
+                role: role.to_owned(),
+            })
+            .await
+            .expect("create service account")
+            .id
+    }
+
+    /// Mint a key owned by `account_id` and return the plaintext bearer token.
+    ///
+    /// Hashes through `server::tokens` rather than reimplementing SHA-256 here, so the
+    /// test can't pass against a hash format the server no longer uses.
+    pub async fn service_account_key(&self, account_id: Uuid) -> String {
+        let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
+        ApiKeys::new(self.db())
+            .create(CreateApiKey {
+                owner: ApiKeyOwner::ServiceAccount(account_id),
+                name: Some("test key".to_owned()),
+                token_prefix: tokens::key_prefix_hint(&plaintext, 6),
+                token_hash: tokens::hash_api_key(&plaintext),
+                expires_at: None,
+            })
+            .await
+            .expect("create service-account key");
+        plaintext
+    }
+
+    /// Flip a service account's `disabled` flag.
+    pub async fn set_service_account_disabled(&self, account_id: Uuid, disabled: bool) {
+        ServiceAccounts::new(self.db())
+            .set_disabled(account_id, disabled)
+            .await
+            .expect("set service account disabled");
+    }
+
+    /// Register a resource whose read permission is filtered to "rows owned by the
+    /// caller", and seed exactly one row owned by `owner_id`.
+    ///
+    /// `claim` selects which identity the filter resolves against (`id` for the acting
+    /// user, `service_account_id` for a machine identity), so a test can check that
+    /// scoping from the outside.
+    pub async fn register_owner_scoped_resource(
+        &self,
+        name: &str,
+        role: &str,
+        claim: &str,
+        owner_id: Uuid,
+    ) -> Uuid {
+        let db = self.db();
+
+        let resource = db::Resources::new(Arc::clone(&db))
+            .create(db::CreateResource {
+                name: name.to_owned(),
+                enabled: Some(true),
+                allow_anonymous_access: Some(false),
+                ..Default::default()
+            })
+            .await
+            .expect("create resource");
+
+        db::Manager::new(self.pool.clone())
+            .ensure_table(name)
+            .await
+            .expect("create data table");
+
+        db::Fields::new(Arc::clone(&db))
+            .create(db::CreateField {
+                resource_id: resource.id,
+                name: "owner_id".to_owned(),
+                field_type: "string".to_owned(),
+                ..Default::default()
+            })
+            .await
+            .expect("create owner_id field");
+
+        // `read` and `delete` both carry the filter. Only the write paths actually
+        // enforce it today (`Records::load_writable_row`); `index`/`show` ignore
+        // `ctx.filters` entirely, so assert ownership scoping through `delete`.
+        let permissions = db::Permissions::new(Arc::clone(&db));
+        for action in ["read", "delete"] {
+            permissions
+                .create(db::CreatePermission {
+                    resource_id: resource.id,
+                    role: role.to_owned(),
+                    action: action.to_owned(),
+                    fields: json!(["owner_id"]),
+                    filters: Some(json!([{
+                        "field": "owner_id", "operator": "eq", "claim": claim
+                    }])),
+                    checks: None,
+                })
+                .await
+                .expect("create permission");
+        }
+
+        // Seeded directly rather than over HTTP: the point of the test is the
+        // filter, and writing through the API would itself be subject to it.
+        let table = db::safe_table_name(name);
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO \"{table}\" (data) \
+             VALUES (jsonb_build_object('owner_id', $1::text)) RETURNING id"
+        )))
+        .bind(owner_id.to_string())
+        .fetch_one(&self.pool)
+        .await
+        .expect("seed row")
+    }
+
     /// Hand-sign a `Cookie:` header for `token`, bypassing the sign-in handler entirely —
-    /// `token` need not correspond to a real `sessions` row. Reach for this only to prove
-    /// the DB lookup (not just the signature check) gates access; otherwise prefer
-    /// `signup`/`signup_with_role`, which exercise the real issuance path.
+    /// `token` need not correspond to a real `sessions` row. Use this only to prove the DB
+    /// lookup (not just the signature check) gates access; otherwise prefer `signup`.
     pub fn signed_session_cookie(&self, token: &str) -> String {
         let key = Key::from(self.config.cookie_signing_key.as_slice());
         let mut jar = CookieJar::new();

@@ -1,8 +1,7 @@
 //! Telemetry coverage for `config::Store`. `config` talks to sqlx directly
-//! rather than through `db`'s instrumented `Database` port, so without its
-//! own `db.*` spans the registry import/export path would be a trace blind
-//! spot. Tests inject an `otel::testing::Recorder` into `Store::with_telemetry`
-//! directly — no HTTP — using `TestApp` only for its Postgres pool.
+//! rather than through `db`'s instrumented `Database` port, so without its own
+//! `db.*` spans the registry import/export path would go untraced. Tests
+//! inject a `Recorder` into `Store::with_telemetry` directly, using `TestApp` only for its Postgres pool.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +16,7 @@
 use integration_tests::TestApp;
 use otel::testing::Recorder;
 
-/// Every table an import writes, and the operation it writes with.
+/// Tables touched by both an import (write) and an export (read).
 const IMPORTED_TABLES: [&str; 4] = ["resources", "fields", "permissions", "webhooks"];
 
 fn minimal_config() -> config::Config {

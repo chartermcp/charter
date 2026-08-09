@@ -1,0 +1,35 @@
+[package]
+name = "oidc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Resource-server side only: this crate validates tokens, it never obtains
+# them. `openidconnect` is built around the relying-party code-exchange flow
+# Charter doesn't perform, so `jsonwebtoken` plus hand-rolled discovery is both
+# smaller and a closer fit — and matches how `services::auth::oauth` already
+# hand-rolls its OAuth client on `reqwest`.
+jsonwebtoken = { version = "11", default-features = false, features = [
+    "rust_crypto",
+] }
+# Pinned to the version `jsonwebtoken`'s rust_crypto backend already resolves,
+# so the dev issuer's key generation doesn't pull a second copy of p256 into
+# the tree. `jwk` gives the public-key -> JWK encoding the validator needs.
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "jwk"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1.52.3", features = ["sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+base64 = "0.22"
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

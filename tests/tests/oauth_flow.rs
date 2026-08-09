@@ -32,7 +32,6 @@ fn google_provider(mock_url: &str) -> ProviderConfig {
     }
 }
 
-/// Spin up `TestApp` with Google configured against a wiremock mock server.
 async fn spawn_with_google() -> (TestApp, MockServer) {
     let mock = MockServer::start().await;
     let cfg = google_provider(&mock.uri());
@@ -46,7 +45,6 @@ async fn spawn_with_google() -> (TestApp, MockServer) {
     (app, mock)
 }
 
-/// Stub the standard "happy" token + userinfo responses.
 async fn stub_happy_provider(mock: &MockServer, sub: &str, email: &str, verified: bool) {
     Mock::given(method("POST"))
         .and(path("/oauth2/token"))

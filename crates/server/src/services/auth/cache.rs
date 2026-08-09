@@ -7,22 +7,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use db::auth::UserRow;
 use moka::future::Cache;
 use uuid::Uuid;
+
+use crate::handlers::auth::principal::KeyOwner;
 
 const TTL: Duration = Duration::from_secs(60);
 const MAX_CAPACITY: u64 = 10_000;
 
-/// Cached snapshot of an authenticated bearer call. Stores the resolved
-/// `UserRow` (not just `user_id`) so the middleware avoids a second DB read
-/// inside the TTL window.
+/// Cached snapshot of an authenticated bearer call.
+///
+/// Stores the fully resolved [`KeyOwner`] (not just its id) so the middleware
+/// avoids a second DB read inside the TTL window. The 60s ceiling is also what
+/// bounds how long a disabled service account keeps working.
 #[derive(Debug, Clone)]
 pub(crate) struct CachedAuth {
     pub(crate) key_id: Uuid,
-    pub(crate) user: UserRow,
-    /// Decoded `api_keys.permissions`, or `None` for admin/unrestricted keys.
-    pub(crate) permissions: Option<serde_json::Value>,
+    pub(crate) owner: KeyOwner,
     /// Earliest of (`api_keys.expires_at`, now+TTL).
     pub(crate) expires_at: DateTime<Utc>,
 }

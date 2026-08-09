@@ -63,10 +63,8 @@ pub struct PreviewReport {
     pub total_rows: usize,
 }
 
-/// Build a [`PreviewReport`] for `parsed` against `writable_fields` (the
-/// fields the caller's role can write): column mapping, unknown headers
-/// (silently dropped on import), missing required fields, and per-column
-/// type mismatches.
+/// Build a [`PreviewReport`] for `parsed` against `writable_fields` — the
+/// fields the caller's role can write.
 #[must_use]
 pub fn preview(parsed: &ParsedCsv, writable_fields: &[FieldRow]) -> PreviewReport {
     let mut mapping = Vec::with_capacity(parsed.headers.len());

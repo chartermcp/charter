@@ -4,11 +4,9 @@
 /// as JSON `null` (clear to SQL NULL), `Some(Some(v))` = key present with a
 /// value.
 ///
-/// A plain derive on `Option<Option<T>>` cannot make this distinction: the
-/// outer `Option`'s `Deserialize` impl treats a JSON `null` token as
-/// `visit_none()` regardless of `T`, collapsing `Some(None)` into `None`.
-/// Pairing this with `#[serde(default)]` restores it — `default` covers the
-/// missing-key case, and this function only runs when the key is present.
+/// A plain `Option<Option<T>>` can't tell those apart — serde collapses a JSON
+/// `null` into the outer `None`. Pair this with `#[serde(default)]`, which
+/// covers the missing key, since this only runs when the key is present.
 pub fn some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,

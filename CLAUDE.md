@@ -54,9 +54,18 @@ Do not report a task as done if any of these fail.
 
 - Check `Cargo.toml` before adding external crates. Rely on existing primitives and dependencies whenever possible.
 
-### Documentation
+### Comments & Documentation
 
-- All public structs, traits, and functions must carry complete markdown doc comments (`///`).
+**Comments are short and explain WHY, not what.** The code already says what it does. Default to writing none, and add one only where a reader would otherwise be puzzled.
+
+- **Public items** (`pub` structs, traits, enums, functions) get a `///` doc comment. One line in most cases — what it's for, plus anything a caller can't see from the signature (panics, errors, ordering, side effects).
+- **Private items** get a comment only when the logic is genuinely non-obvious: a workaround, a subtle ordering requirement, a security-relevant choice, a non-intuitive edge case. A private helper with a clear name and five obvious lines needs nothing.
+- **Module docs** (`//!`) are one or two sentences saying what lives in the module. Not an essay, and no `# Why this exists` sections.
+- **Length**: aim for one line, at most three. If an explanation needs a paragraph, it belongs in the crate README or a design doc, not above a function.
+- **Plain language.** Say "stops a token meant for another app being reused here", not "the confused-deputy defense". Avoid insider shorthand ("load-bearing", "fails closed", "composition root", "amplification vector") unless the term is genuinely the clearest option.
+- **Don't narrate the diff or the decision process.** No "changed from X", "deliberately not Y", "we could have used Z but". Rejected alternatives belong in the commit message or PR.
+- **Don't restate the code.** `// increment the counter` above `count += 1` is noise. Same for comments that just re-say the function name.
+- Tests follow the same rule: a descriptive test name usually replaces the comment entirely.
 
 ## 5. Testing Strategy
 

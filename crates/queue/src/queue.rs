@@ -54,9 +54,11 @@ pub trait Queue: Send + Sync {
     async fn enqueue_batch(&self, spec: BatchSpec) -> Result<DispatchedBatch>;
 }
 
-/// Ergonomic dispatch surface over any [`Queue`], blanket-implemented so
-/// it's callable on `Arc<dyn Queue>`. Each method serializes the [`Job`]
-/// into an [`EnqueueSpec`] and delegates to the object-safe core.
+/// Ergonomic dispatch surface over any [`Queue`], blanket-implemented so it's
+/// callable on `Arc<dyn Queue>`.
+///
+/// Each method serializes the [`Job`] into an [`EnqueueSpec`] and delegates to
+/// the object-safe core.
 #[async_trait::async_trait]
 pub trait QueueExt: Queue {
     /// Run as soon as a worker is free.

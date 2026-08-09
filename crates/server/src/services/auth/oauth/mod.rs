@@ -6,10 +6,6 @@
 //! - `profile`  — provider-specific userinfo → normalized `OAuthProfile`.
 //! - `flow`     — the authorize/callback business logic (methods on
 //!   [`AuthState`](super::AuthState)).
-//!
-//! The provider config types are the canonical definitions (US-003); the flow
-//! code drives [`AuthState`](super::AuthState) directly, with no separate
-//! `AuthService` layer.
 
 pub(crate) mod flow;
 pub(crate) mod pkce;

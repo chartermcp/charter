@@ -1,21 +1,8 @@
-//! Conversions from the parsed config wire types (`crate::types`) into the
-//! shared `types::Create*Input` DTOs that
-//! `registry::{Resources,Fields,Permissions}::validate_shape` accept, so
-//! `crate::sync::import` can validate a row before running its own upsert SQL,
-//! without needing a `db::Database` handle.
+//! Turns parsed config into the shared `Create*Input` DTOs, so an import can be
+//! validated before any SQL runs.
 //!
-//! `Resource` converts via a plain `From` impl. `Field`/`Permission` need an
-//! extra resolved `resource_id: Uuid` alongside the reference, and a
-//! `(&Field, Uuid)` tuple isn't "fundamental" under Rust's orphan rules the
-//! way a bare reference is, so [`field_input`]/[`permission_input`] are plain
-//! functions instead of `From` impls.
-//!
-//! Config's booleans always resolve to a concrete `bool` at parse time (every
-//! field has a default), so they convert to `Some(value)`, never `None`, on
-//! the DTOs' `Option<bool>` fields. `FieldType`/`Action` are already closed
-//! enums enforced by serde, so converting them to the DTOs' `String` fields
-//! can never produce an out-of-vocabulary value — that's why
-//! `Fields`/`Permissions::validate_shape` skip the `one_of` allow-list check.
+//! Fields and permissions also need a resolved `resource_id`, which the orphan
+//! rules won't allow as a `From` impl, so those are plain functions.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -34,9 +21,8 @@ impl From<&Resource> for types::CreateResourceInput {
     }
 }
 
-/// Convert a config `Field` plus its already-resolved `resource_id` into
-/// `CreateFieldInput`. See the module doc for why this is a plain function
-/// rather than a `From` impl.
+/// Converts a `Field` into `CreateFieldInput`, filling in the resolved
+/// `resource_id` (see the module doc for why this isn't a `From` impl).
 pub(crate) fn field_input(f: &Field, resource_id: Uuid) -> types::CreateFieldInput {
     types::CreateFieldInput {
         resource_id,
@@ -75,9 +61,9 @@ pub(crate) fn field_input(f: &Field, resource_id: Uuid) -> types::CreateFieldInp
     }
 }
 
-/// Convert a config `Permission` plus its already-resolved `resource_id`
-/// into `CreatePermissionInput`. See the module doc for why this is a plain
-/// function rather than a `From` impl.
+/// Converts a `Permission` into `CreatePermissionInput`, filling in the
+/// resolved `resource_id` (see the module doc for why this isn't a `From`
+/// impl).
 pub(crate) fn permission_input(p: &Permission, resource_id: Uuid) -> types::CreatePermissionInput {
     types::CreatePermissionInput {
         resource_id,

@@ -20,9 +20,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Most call sites outside this crate should depend on the object-safe
-//! [`Telemetry`] trait rather than `Otel` directly, using [`noop`] or
-//! [`testing::Recorder`] where a live collector isn't available.
+//! Depend on the [`Telemetry`] trait rather than `Otel` itself, so tests can
+//! substitute [`noop`] or [`testing::Recorder`]. See `README.md`.
 
 #![cfg_attr(
     test,
@@ -142,7 +141,7 @@ impl Otel {
     }
 
     /// Begin building a span.
-    #[allow(clippy::unused_self)] // intentional: keeps the fluent API consistent with counter/histogram/gauge and reserves room for per-instance behavior
+    #[allow(clippy::unused_self)] // matches the fluent counter/histogram/gauge API; leaves room for per-instance behavior later
     pub fn span(&self, name: &'static str) -> SpanBuilder {
         SpanBuilder::new(name)
     }

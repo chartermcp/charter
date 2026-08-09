@@ -1,7 +1,7 @@
 //! Reusable component schemas referenced from generated path operations.
 //! Kept out of [`spec`](super::spec) so the per-resource generator stays readable.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// Build the `components` object. `security_schemes` is added unconditionally
 /// so consumers can reuse `BearerAuth` even on resource endpoints they secure
@@ -79,3 +79,24 @@ pub(crate) fn error_response(description: &str) -> Value {
 
 /// JSON:API media type used by every resource endpoint.
 pub(crate) const JSONAPI_MEDIA_TYPE: &str = "application/vnd.api+json";
+
+/// One `content.<media>` entry: schema + embedded example.
+pub(crate) fn media_object(schema: Value, example: Value) -> Value {
+    let mut media = Map::new();
+    media.insert("schema".to_owned(), schema);
+    media.insert("example".to_owned(), example);
+    Value::Object(media)
+}
+
+/// A JSON:API success response with an embedded example.
+///
+/// Shared by every module that emits operations, so the `content` shape is
+/// described in exactly one place.
+pub(crate) fn jsonapi_response(description: &str, schema: Value, example: Value) -> Value {
+    json!({
+        "description": description,
+        "content": {
+            JSONAPI_MEDIA_TYPE: media_object(schema, example)
+        }
+    })
+}

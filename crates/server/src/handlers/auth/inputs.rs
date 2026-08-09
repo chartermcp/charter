@@ -8,7 +8,6 @@ use axum::extract::{FromRequest, Request};
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 use validation::rules::{email as email_rule, required_str};
 use validation::{Validate, ValidationErrors, Validator};
@@ -102,9 +101,6 @@ impl Validate for ChangePasswordRequest {
 pub(crate) struct TokenRequest {
     pub(crate) email: String,
     pub(crate) password: String,
-    /// Optional scoped permissions, applied verbatim to the new api-key row.
-    #[serde(default)]
-    pub(crate) permissions: Option<Value>,
 }
 
 impl Validate for TokenRequest {
@@ -123,9 +119,6 @@ pub(crate) struct CreateApiKeyRequest {
     /// Optional absolute expiry. If omitted the key never expires.
     #[serde(default)]
     pub(crate) expires_at: Option<DateTime<Utc>>,
-    /// Optional JSON `KeyPermissions` blob, stored as a text column.
-    #[serde(default)]
-    pub(crate) permissions: Option<Value>,
 }
 
 impl Validate for CreateApiKeyRequest {
@@ -134,43 +127,42 @@ impl Validate for CreateApiKeyRequest {
     }
 }
 
+/// Wire projection of an `api_keys` row. Never carries `token_hash`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApiKeySummary {
     pub(crate) id: Uuid,
     pub(crate) name: Option<String>,
-    pub(crate) prefix: Option<String>,
-    pub(crate) start: Option<String>,
-    pub(crate) user_id: Uuid,
-    pub(crate) enabled: Option<bool>,
+    /// Leading characters of the plaintext, so a key is recognizable in a
+    /// listing without exposing anything usable.
+    pub(crate) token_prefix: String,
+    /// Set for a user-owned key; `null` for a service-account key.
+    pub(crate) user_id: Option<Uuid>,
+    /// Set for a service-account key; `null` for a user-owned key. Exactly one
+    /// of this and `userId` is ever populated.
+    pub(crate) service_account_id: Option<Uuid>,
+    pub(crate) enabled: bool,
     pub(crate) expires_at: Option<DateTime<Utc>>,
     pub(crate) last_request: Option<DateTime<Utc>>,
     pub(crate) request_count: i64,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
-    /// Decoded JSON if `apikey.permissions` parsed successfully.
-    pub(crate) permissions: Option<Value>,
 }
 
 impl From<db::auth::ApiKeyRow> for ApiKeySummary {
     fn from(row: db::auth::ApiKeyRow) -> Self {
-        let permissions = row
-            .permissions
-            .as_deref()
-            .and_then(|s| serde_json::from_str(s).ok());
         Self {
             id: row.id,
             name: row.name,
-            prefix: row.prefix,
-            start: row.start,
-            user_id: row.reference_id,
+            token_prefix: row.token_prefix,
+            user_id: row.user_id,
+            service_account_id: row.service_account_id,
             enabled: row.enabled,
             expires_at: row.expires_at,
             last_request: row.last_request,
             request_count: row.request_count,
             created_at: row.created_at,
             updated_at: row.updated_at,
-            permissions,
         }
     }
 }

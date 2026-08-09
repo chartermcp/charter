@@ -1,19 +1,9 @@
 //! Full CRUD coverage for the admin-only registry endpoints
-//! (`/v1/metadata/{resources,fields,permissions,webhooks}`).
+//! (`/v1/metadata/{resources,fields,permissions,webhooks}`). Requests are flat JSON, not
+//! JSON:API-enveloped, and unknown keys are silently dropped rather than rejected.
 //!
-//! Wire shape differs from the data-plane `/v1/{resource}` endpoints:
-//! requests are flat (`{"name": "widgets"}`), not JSON:API-enveloped;
-//! responses are enveloped; unknown request keys are silently dropped
-//! (serde default) instead of rejected as `unknown_field`.
-//!
-//! There is no `/v1/metadata/roles` endpoint — role is a string column on
-//! `permissions`/`users`, exercised through `permissions` instead.
-//!
-//! Chained into three scenarios that each share one Postgres testcontainer
-//! across their steps (see `tests/src/lib.rs`): a CRUD-lifecycle scenario, a
-//! validation-error scenario, and an admin-gate scenario. Every list
-//! assertion here is `.any(|r| r.id == id)`-scoped rather than an absolute
-//! count, so sharing state across steps in the same scenario is safe.
+//! List assertions use `.any(|r| r.id == id)` rather than exact counts, since steps
+//! share one Postgres container and state carries across them.
 
 #![allow(
     clippy::unwrap_used,
@@ -37,20 +27,11 @@ fn unique_name(prefix: &str) -> String {
     format!("{prefix}_{}", Uuid::new_v4().simple())
 }
 
-/// Sign up an authenticated admin client against an already-spawned, registry-imported app.
 async fn setup_admin(app: &TestApp) -> reqwest::Client {
-    let (admin, _id) = app
-        .signup_with_role(
-            "Registry Admin",
-            &unique_email("admin"),
-            PASSWORD,
-            Some("admin"),
-        )
-        .await;
-    admin
+    app.admin_client().await
 }
 
-/// Create a metadata `resources` row and return its id (parent for `fields`/`permissions`).
+/// Fields and permissions in the tests below are created against this resource's id.
 async fn create_resource(app: &TestApp, admin: &reqwest::Client, name: &str) -> Uuid {
     let response = admin
         .post(app.url("/v1/metadata/resources"))
@@ -71,18 +52,14 @@ async fn create_resource(app: &TestApp, admin: &reqwest::Client, name: &str) -> 
         .expect("resource id in response")
 }
 
-/// Status code + parsed body, the two things every assertion below wants.
-/// Splitting them out avoids re-parsing the response body twice per test.
+/// Avoids re-parsing the response body twice in each assertion below.
 async fn status_and_body(response: reqwest::Response) -> (u16, Value) {
     let status = response.status().as_u16();
     let body: Value = response.json().await.expect("json body");
     (status, body)
 }
 
-/// Full round trip per sub-resource: create -> list -> get -> patch -> delete
-/// -> get-after-delete 404 -> second delete is idempotently 404 (not 500).
-/// Each step creates under a `unique_name()` and deletes what it created, so
-/// the four steps are order-independent.
+// Each step creates and deletes its own row, so the four are order-independent.
 #[tokio::test]
 async fn metadata_full_crud_lifecycles() {
     let app = TestApp::spawn_with_homes_registry().await;
@@ -94,9 +71,6 @@ async fn metadata_full_crud_lifecycles() {
     step_webhooks_full_crud_lifecycle(&app, &admin).await;
 }
 
-/// Request-validation and error-mapping cases across the three sub-resources
-/// that accept writes. Each step is a single request/assert with no
-/// shared-state dependency on the others.
 #[tokio::test]
 async fn metadata_validation_errors() {
     let app = TestApp::spawn_with_homes_registry().await;
@@ -113,10 +87,9 @@ async fn metadata_validation_errors() {
     step_permissions_unknown_resource_id_is_400_foreign_key(&app, &admin).await;
 }
 
-/// The admin gate must apply uniformly across all four sub-resources and
-/// verbs — a per-sub-resource oversight here would be an auth hole. Neither
-/// step depends on the registry being imported, so they share this
-/// scenario's plain app.
+/// Checked uniformly across all four sub-resources so a gap doesn't slip
+/// through unnoticed. Uses the plain app since neither step needs the
+/// registry imported.
 #[tokio::test]
 async fn metadata_admin_gate() {
     let app = TestApp::spawn().await;
@@ -205,8 +178,6 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
 
 async fn step_resources_missing_name_is_422_missing_field(app: &TestApp, admin: &reqwest::Client) {
     step("resources_missing_name_is_422_missing_field");
-    // `name` is the only hard-required key; omitting it is a serde-level
-    // missing field -> 422 with a root-relative pointer.
     let response = admin
         .post(app.url("/v1/metadata/resources"))
         .json(&json!({}))
@@ -217,9 +188,8 @@ async fn step_resources_missing_name_is_422_missing_field(app: &TestApp, admin: 
     let (status, body) = status_and_body(response).await;
     assert_eq!(status, 422);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("missing_field"));
-    // Metadata's flat (non-JSON:API) request shape means the pointer is
-    // root-relative (`/name`), not the `/data/attributes/name` used on the
-    // data-plane endpoints.
+    // The flat request shape means the pointer is root-relative (`/name`),
+    // not `/data/attributes/name` like the data-plane endpoints.
     assert_eq!(
         body["errors"][0]["source"]["pointer"].as_str(),
         Some("/name")
@@ -238,7 +208,6 @@ async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &re
         .await
         .expect("create dup");
 
-    // Unique violation surfaces as a 409 conflict.
     let (status, body) = status_and_body(response).await;
     assert_eq!(status, 409);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("conflict"));
@@ -246,7 +215,6 @@ async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &re
 
 async fn step_resources_empty_body_is_400_invalid_json(app: &TestApp, admin: &reqwest::Client) {
     step("resources_empty_body_is_400_invalid_json");
-    // JSON content-type but a zero-length body.
     let response = admin
         .post(app.url("/v1/metadata/resources"))
         .header(CONTENT_TYPE, "application/json")
@@ -262,7 +230,6 @@ async fn step_resources_empty_body_is_400_invalid_json(app: &TestApp, admin: &re
 
 async fn step_resources_wrong_content_type_is_415(app: &TestApp, admin: &reqwest::Client) {
     step("resources_wrong_content_type_is_415");
-    // Valid JSON body, but mislabeled content type.
     let response = admin
         .post(app.url("/v1/metadata/resources"))
         .header(CONTENT_TYPE, "text/plain")
@@ -288,7 +255,6 @@ async fn step_resources_extra_keys_are_dropped_not_rejected(
         .await
         .expect("create extra key");
 
-    // Metadata silently drops unknowns instead of rejecting them.
     assert_eq!(response.status(), 201);
     let body: Value = response.json().await.expect("create json");
     assert!(
@@ -324,8 +290,7 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     assert_eq!(created["data"]["type"], json!("fields"));
     assert_eq!(created["data"]["attributes"]["name"], json!(field_name));
     assert_eq!(created["data"]["attributes"]["type"], json!("string"));
-    // Fields are metadata-only, but still expose a JSON:API relationship
-    // linkage back to their parent resource.
+    // Fields still expose a JSON:API relationship back to their parent resource.
     assert_eq!(
         created["data"]["relationships"]["resource"]["data"]["id"].as_str(),
         Some(resource_id.to_string().as_str())
@@ -382,8 +347,6 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
 
 async fn step_fields_missing_required_is_422_missing_field(app: &TestApp, admin: &reqwest::Client) {
     step("fields_missing_required_is_422_missing_field");
-    // resource_id/name/type are all serde-required; the first missing one
-    // surfaces as `missing_field`.
     let response = admin
         .post(app.url("/v1/metadata/fields"))
         .json(&json!({}))
@@ -401,7 +364,6 @@ async fn step_fields_unknown_resource_id_is_400_foreign_key(
     admin: &reqwest::Client,
 ) {
     step("fields_unknown_resource_id_is_400_foreign_key");
-    // Syntactically valid but nonexistent parent.
     let response = admin
         .post(app.url("/v1/metadata/fields"))
         .json(&json!({
@@ -636,8 +598,11 @@ async fn step_metadata_subresources_reject_non_admin(app: &TestApp) {
         let collection = app.url(&format!("/v1/metadata/{sub}"));
         let item = app.url(&format!("/v1/metadata/{sub}/{}", Uuid::new_v4()));
 
+        // 401 rather than 403 throughout: control-plane access is membership in
+        // `admins`, so there is no authenticated-but-unauthorized state to
+        // report — and a distinct status would leak who is an operator.
         let get = user.get(&collection).send().await.expect("user get");
-        assert_eq!(get.status(), 403, "non-admin GET {sub}");
+        assert_eq!(get.status(), 401, "non-admin GET {sub}");
 
         let post = user
             .post(&collection)
@@ -645,9 +610,9 @@ async fn step_metadata_subresources_reject_non_admin(app: &TestApp) {
             .send()
             .await
             .expect("user post");
-        assert_eq!(post.status(), 403, "non-admin POST {sub}");
+        assert_eq!(post.status(), 401, "non-admin POST {sub}");
 
         let delete = user.delete(&item).send().await.expect("user delete");
-        assert_eq!(delete.status(), 403, "non-admin DELETE {sub}");
+        assert_eq!(delete.status(), 401, "non-admin DELETE {sub}");
     }
 }

@@ -1,7 +1,8 @@
-//! `Principal` extractor: resolves a request to an authenticated user via
-//! `Authorization: Bearer <api-key>` (preferred) or the signed session cookie.
-//! Mirrors [`crate::middleware::auth`] but hands back the full [`UserRow`]
-//! rather than the middleware's `AuthUser { id }` shape.
+//! Works out who is making a request, from an API key in the `Authorization`
+//! header or from the session cookie.
+//!
+//! Data plane only. The control plane has its own extractor sharing no code with
+//! this one, so neither plane's credentials work on the other.
 
 use axum::extract::FromRequestParts;
 use axum::http::HeaderMap;
@@ -9,8 +10,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::{Key, SignedCookieJar};
 use chrono::Utc;
-use db::auth::{SessionRow, UserRow};
-use serde_json::Value;
+use db::auth::{ApiKeyOwner, ServiceAccountRow, SessionRow, UserRow};
 use uuid::Uuid;
 
 use crate::services::auth::AuthState;
@@ -23,28 +23,104 @@ use crate::state::AppState;
 /// Cache TTL (seconds) for a non-expiring API key.
 const CACHE_FALLBACK_TTL_SECS: i64 = 60;
 
-/// Whoever made the request, resolved from bearer-or-cookie. Only `user()` is
-/// consumed today; the rest is retained for a forthcoming authorization layer.
+/// Whom an API key belongs to. Always exactly one of the two, enforced by the
+/// `api_keys_exactly_one_owner` constraint.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
+pub(crate) enum KeyOwner {
+    User(UserRow),
+    ServiceAccount(ServiceAccountRow),
+}
+
+/// Whoever made the request.
+#[derive(Debug, Clone)]
 pub(crate) enum Principal {
     Session {
         user: UserRow,
+        #[allow(dead_code)] // Carried for handlers that revoke the current session.
         session: SessionRow,
     },
     ApiKey {
-        user: UserRow,
-        key_id: Uuid,
-        /// Decoded `apikey.permissions` JSON. `None` means the key is
-        /// unrestricted.
-        permissions: Option<Value>,
+        owner: KeyOwner,
     },
 }
 
 impl Principal {
-    pub(crate) const fn user(&self) -> &UserRow {
+    /// The role matched against `permissions.role`. `None` means no role at
+    /// all, which gets no permissions rather than a default set.
+    pub(crate) fn role(&self) -> Option<&str> {
         match self {
-            Self::Session { user, .. } | Self::ApiKey { user, .. } => user,
+            Self::Session { user, .. }
+            | Self::ApiKey {
+                owner: KeyOwner::User(user),
+                ..
+            } => user.role.as_deref(),
+            Self::ApiKey {
+                owner: KeyOwner::ServiceAccount(account),
+                ..
+            } => Some(&account.role),
+        }
+    }
+
+    /// The acting user's id, or `None` for a service account. Permission
+    /// filters on `claim: "id"` read this, so a service account matches no rows
+    /// rather than standing in for someone.
+    pub(crate) const fn user_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Session { user, .. }
+            | Self::ApiKey {
+                owner: KeyOwner::User(user),
+                ..
+            } => Some(user.id),
+            Self::ApiKey {
+                owner: KeyOwner::ServiceAccount(_),
+                ..
+            } => None,
+        }
+    }
+
+    /// The acting service account's id, or `None` for a human.
+    pub(crate) const fn service_account_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Session { .. }
+            | Self::ApiKey {
+                owner: KeyOwner::User(_),
+                ..
+            } => None,
+            Self::ApiKey {
+                owner: KeyOwner::ServiceAccount(account),
+                ..
+            } => Some(account.id),
+        }
+    }
+
+    /// `(kind, id)` for audit records. Not a `ledger` type, so auth doesn't
+    /// depend on the audit crate.
+    pub(crate) const fn identity(&self) -> (&'static str, Uuid) {
+        match self {
+            Self::Session { user, .. }
+            | Self::ApiKey {
+                owner: KeyOwner::User(user),
+                ..
+            } => ("user", user.id),
+            Self::ApiKey {
+                owner: KeyOwner::ServiceAccount(account),
+                ..
+            } => ("service_account", account.id),
+        }
+    }
+
+    /// Display label for audit records.
+    pub(crate) fn label(&self) -> &str {
+        match self {
+            Self::Session { user, .. }
+            | Self::ApiKey {
+                owner: KeyOwner::User(user),
+                ..
+            } => &user.name,
+            Self::ApiKey {
+                owner: KeyOwner::ServiceAccount(account),
+                ..
+            } => &account.name,
         }
     }
 }
@@ -90,9 +166,7 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
         && cached.expires_at > Utc::now()
     {
         return Ok(Principal::ApiKey {
-            user: cached.user,
-            key_id: cached.key_id,
-            permissions: cached.permissions,
+            owner: cached.owner,
         });
     }
 
@@ -106,14 +180,34 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
         return Err(AuthError::SessionExpired);
     }
 
-    let Some(user) = auth.users().get(row.reference_id).await? else {
+    // A key with no owner is corrupt; don't guess who was meant.
+    let Some(owner_ref) = row.owner() else {
+        tracing::error!(
+            key_id = %row.id,
+            "api_keys row has no single owner; refusing to authenticate",
+        );
         return Err(AuthError::InvalidCredentials);
     };
 
-    let permissions = row
-        .permissions
-        .as_deref()
-        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let owner = match owner_ref {
+        ApiKeyOwner::User(user_id) => {
+            let Some(user) = auth.users().get(user_id).await? else {
+                return Err(AuthError::InvalidCredentials);
+            };
+            KeyOwner::User(user)
+        }
+        ApiKeyOwner::ServiceAccount(account_id) => {
+            let Some(account) = auth.service_accounts().get(account_id).await? else {
+                return Err(AuthError::InvalidCredentials);
+            };
+            // Checked here rather than stored on the key, so disabling an
+            // account doesn't mean revoking all its keys one by one.
+            if account.disabled {
+                return Err(AuthError::InvalidCredentials);
+            }
+            KeyOwner::ServiceAccount(account)
+        }
+    };
 
     let cache_until = row
         .expires_at
@@ -124,21 +218,16 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
             hashed,
             CachedAuth {
                 key_id: row.id,
-                user: user.clone(),
-                permissions: permissions.clone(),
+                owner: owner.clone(),
                 expires_at: cache_until,
             },
         )
         .await;
 
-    // Errors swallowed: it's a usage counter, not part of the auth decision.
+    // Just a usage counter, so a failure here doesn't matter.
     drop(auth.api_keys().touch(row.id).await);
 
-    Ok(Principal::ApiKey {
-        user,
-        key_id: row.id,
-        permissions,
-    })
+    Ok(Principal::ApiKey { owner })
 }
 
 async fn resolve_cookie(auth: &AuthState, token: &str) -> Result<Principal, AuthError> {

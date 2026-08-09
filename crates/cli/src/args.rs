@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    DevArgs, ExportArgs, ImportArgs, InitArgs, McpArgs, MigrateArgs, ServeArgs, WorkArgs,
+    AdminArgs, DevArgs, ExportArgs, ImportArgs, InitArgs, McpArgs, MigrateArgs, ServeArgs,
+    ServiceAccountArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -25,11 +26,10 @@ pub(crate) struct Cli {
 #[derive(clap::Args)]
 pub(crate) struct GlobalArgs {
     /// Increase logging detail; repeat for more
-    // `value_parser` is load-bearing: the derive's default parser for an
-    // `ArgAction::Count` field rejects an empty string, which would abort
-    // startup on a bare `CHARTER_VERBOSE=` line in a `.env` file.
-    // Note: on the CLI the flag increments (`-vv` = 2); from the env it's
-    // absolute (`CHARTER_VERBOSE=2` = 2). That's clap's asymmetry, not ours.
+    // The default parser for an `ArgAction::Count` field rejects an empty
+    // string, which would abort startup on a bare `CHARTER_VERBOSE=` line
+    // in `.env`, hence the explicit `value_parser`. On the CLI the flag
+    // increments (`-vv` = 2); from the env it's absolute (`=2` means 2).
     #[arg(
         short,
         long,
@@ -41,11 +41,10 @@ pub(crate) struct GlobalArgs {
     pub verbose: u8,
 
     /// Load env vars from this file [default: ./.env when present]
-    // This field is never read — `peek_env_file()` resolves the same value
-    // itself before `Cli::parse()` runs, so the file can feed clap's other
-    // `env = ...` fallbacks. Declared here only so clap accepts the flag and
-    // documents it in `--help`; no `default_value`, since a default would
-    // falsely claim `.env` was loaded even when it doesn't exist.
+    // Never read directly — `peek_env_file()` resolves this value before
+    // `Cli::parse()` runs, so the file can feed clap's other `env = ...`
+    // fallbacks. No `default_value`: that would claim `.env` was loaded
+    // even when it doesn't exist.
     #[arg(long, value_name = "PATH", global = true, env = "CHARTER_ENV_FILE")]
     pub env_file: Option<PathBuf>,
 }
@@ -60,15 +59,15 @@ pub(crate) enum Command {
     Init(InitArgs),
     Export(ExportArgs),
     Mcp(McpArgs),
+    ServiceAccount(ServiceAccountArgs),
+    Admin(AdminArgs),
 }
 
 /// Resolve the env file to load, before the full clap parse.
 ///
-/// Precedence matches every other flag: `--env-file` on the command line,
-/// then `CHARTER_ENV_FILE`, then `./.env` (in the binary's `env::init`).
-/// Hand-rolled because the file must be loaded into the process environment
-/// *before* [`crate::run`] parses — by the time clap resolves `env = ...`
-/// fallbacks it would be too late for the file's contents to feed them.
+/// Precedence: `--env-file`, then `CHARTER_ENV_FILE`, then `./.env`.
+/// Hand-rolled because the file must be loaded before [`crate::run`]
+/// parses — by then it's too late for clap's `env = ...` fallbacks to see it.
 pub fn peek_env_file() -> Option<PathBuf> {
     let args = std::env::args_os().skip(1);
     peek_env_file_in(args, std::env::var_os("CHARTER_ENV_FILE"))

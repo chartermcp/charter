@@ -1,13 +1,7 @@
-//! Canonical home for registry input DTOs.
-//!
-//! Wire-level shapes for creating/updating resources, fields, and
-//! permissions, shared by three independent front doors to the registry:
-//! the HTTP metadata API, the MCP tool surface, and the YAML config
-//! importer. Stays free of any dependency on `db`, `validation`, or any
-//! other workspace crate so all three can depend on it without pulling in
-//! each other's transitive dependencies. Validation and persistence types
-//! stay in `validation::rules` and `db`, applied to these DTOs by the
-//! crates that own the request path.
+//! Wire-level DTOs for creating/updating resources, fields, and permissions,
+//! shared by the HTTP metadata API, the MCP tool surface, and the YAML
+//! config importer. Kept free of `db`/`validation` dependencies so all three
+//! can depend on this crate without pulling in each other's dependencies.
 
 #![cfg_attr(
     test,

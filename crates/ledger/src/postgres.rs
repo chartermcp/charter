@@ -32,8 +32,8 @@ const fn error_kind(err: &Error) -> &'static str {
 }
 
 /// Append-only audit-record store backed by Postgres via sqlx. Cheap to
-/// clone. Telemetry defaults to [`otel::noop()`] until a composition root
-/// chains [`with_telemetry`](PostgresLedger::with_telemetry).
+/// clone. Telemetry does nothing until a caller chains
+/// [`with_telemetry`](PostgresLedger::with_telemetry).
 #[derive(Debug, Clone)]
 pub struct PostgresLedger {
     pool: PgPool,

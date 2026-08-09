@@ -1,9 +1,6 @@
-//! Dynamic resource handlers (`/v1/{resource}` + `/import`), thin REST-style
-//! adapters (`index`/`show`/`store`/`replace`/`update`/`destroy`/`import`)
-//! over [`ResourceService`](crate::services::resource::ResourceService).
-//!
-//! Each handler parses the request, calls one `state.records().*` method, and
-//! maps the [`ServiceError`] / success payload to a JSON:API response.
+//! The `/v1/{resource}` handlers. Each one parses the request, calls a single
+//! [`ResourceService`](crate::services::resource::ResourceService) method, and
+//! renders the result as JSON:API.
 
 use std::collections::HashMap;
 
@@ -21,6 +18,7 @@ use validation::{
 };
 
 use crate::context::{Action, ResourceContext};
+use crate::handlers::auth::principal::Principal;
 use crate::http::list_query;
 use crate::middleware::resource_context::MiddlewarePrincipal;
 use crate::services::resource::{
@@ -98,11 +96,8 @@ pub(crate) async fn show(
     }
 }
 
-/// JSON:API request envelope for `POST /v1/{resource}`:
-/// `{ "data": { "type": "<resource>", "attributes": { ... } } }`.
-///
-/// `Validate` is a no-op; the real checks depend on the per-request
-/// `ResourceContext` and run in the service.
+/// Request body for `POST /v1/{resource}`. Validation is a no-op here — the
+/// real checks need the per-request `ResourceContext` and run in the service.
 #[derive(Debug, Deserialize)]
 pub(crate) struct StoreRequest {
     pub data: StoreData,
@@ -281,13 +276,11 @@ pub(crate) struct ImportQuery {
     action: String,
 }
 
-/// `POST /v1/{resource}/import?action=<preview|import>` — `preview`
-/// analyzes the uploaded CSV against the resource schema and returns a
-/// report; `import` strictly validates every row and, if all pass, stages
-/// them and dispatches a batched import job, returning 202 with the batch id.
+/// `POST /v1/{resource}/import?action=<preview|import>`. `preview` reports how
+/// the CSV would land; `import` stages every row and queues a job, returning
+/// 202 with the batch id, or rejects the whole file if any row fails.
 ///
-/// The `resource_context` middleware already validated `Action::Import` for
-/// this route, so no separate permission check happens here.
+/// Permission was already checked by the `resource_context` middleware.
 pub(crate) async fn import(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
@@ -363,7 +356,9 @@ pub(crate) async fn import(
             preview_response(&resource_name, &report)
         }
         ImportAction::Import => {
-            let created_by = principal.as_ref().map(|p| p.user().id);
+            // `None` for a service-account caller: the import is attributed to
+            // no human, rather than to a stand-in one.
+            let created_by = principal.as_ref().and_then(Principal::user_id);
             match scope
                 .run(
                     state

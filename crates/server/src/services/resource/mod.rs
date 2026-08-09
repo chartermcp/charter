@@ -1,8 +1,6 @@
-//! `ResourceService` — the generic, schema-driven data plane serving every
-//! registry-defined resource's `/v1/{resource}` CRUD + `/import` routes.
-//! Business logic (permission filters, validation, includes, CSV staging) is
-//! split across this module and [`filters`], [`validate`], [`csv_staging`],
-//! [`sideload`].
+//! `ResourceService` — serves `/v1/{resource}` for every resource the registry
+//! defines. The work is split across this module and [`filters`], [`validate`],
+//! [`csv_staging`], and [`sideload`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -650,14 +648,14 @@ fn select_attribute_fields(allowed: &[FieldRow], requested: Option<&[String]>) -
         .collect()
 }
 
-/// The acting-user subject for an audit entry. A `None` principal (a
-/// resource that opts into `allow_anonymous_access`) records no subject.
+/// Who to record against an audit entry, or nothing for an anonymous call.
+/// `kind` separates a person from a machine identity.
 fn user_subject(principal: &Principal) -> Entity {
-    let user = principal.user();
+    let (kind, id) = principal.identity();
     Entity {
-        kind: "user".to_owned(),
-        id: user.id.to_string(),
-        label: Some(user.name.clone()),
+        kind: kind.to_owned(),
+        id: id.to_string(),
+        label: Some(principal.label().to_owned()),
     }
 }
 

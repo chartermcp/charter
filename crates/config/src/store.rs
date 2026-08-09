@@ -5,14 +5,10 @@ use sqlx::PgPool;
 use crate::types::Config;
 use crate::{Result, export, sync};
 
-/// Reads and writes registry config against Postgres.
+/// Reads and writes registry config against Postgres. The only part of this
+/// crate that touches a database; parsing is all free functions.
 ///
-/// This is the only door to the database side of this crate: the parsing
-/// helpers ([`crate::from_yaml`], [`crate::to_yaml`], ...) stay free functions
-/// because they touch no pool.
-///
-/// Telemetry defaults to [`otel::noop()`], so every statement is inert until a
-/// composition root chains [`Store::with_telemetry`].
+/// Telemetry does nothing until [`Store::with_telemetry`] supplies a handle.
 ///
 /// ```no_run
 /// # async fn run(pool: sqlx::PgPool, telemetry: otel::Handle) -> Result<(), config::Error> {
@@ -58,16 +54,11 @@ impl Store {
         export::export_yaml(&self.pool, &self.telemetry).await
     }
 
-    /// Apply `cfg` to the database.
-    ///
-    /// Upserts registry rows and (for each enabled resource) creates the
-    /// matching data table via `db::Manager`. Idempotent — each upsert's `DO
-    /// UPDATE` is gated on a real difference, so re-running an unchanged
-    /// config touches no rows and writes no ledger entries.
-    ///
-    /// Pruning is intentionally not done here: rows present in the database
-    /// but absent from `cfg` are left alone. Use [`Store::delete_resource`] /
-    /// [`Store::delete_webhook`] to remove things explicitly.
+    /// Applies `cfg` to the database: upserts registry rows and creates a data
+    /// table for each enabled resource. Idempotent — re-running an unchanged
+    /// config writes nothing. Rows in the database but missing from `cfg` are
+    /// left alone; use [`Store::delete_resource`] / [`Store::delete_webhook`]
+    /// to remove them explicitly.
     pub async fn import(&self, cfg: &Config) -> Result<()> {
         sync::import(&self.pool, cfg, &self.telemetry).await
     }

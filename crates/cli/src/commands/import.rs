@@ -23,9 +23,9 @@ Examples:
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ImportArgs {
     /// Path to the YAML or TOML configuration file
-    // `path` is required (no default), but clap treats an env-supplied value
-    // as satisfying that requirement — with CHARTER_CONFIG_PATH set,
-    // `charter import` runs with no arguments at all. Intended.
+    // `path` has no default, but clap treats an env value as satisfying a
+    // required arg — with CHARTER_CONFIG_PATH set, `charter import` runs
+    // with no arguments at all.
     #[arg(long, value_name = "PATH", env = "CHARTER_CONFIG_PATH")]
     path: std::path::PathBuf,
 }

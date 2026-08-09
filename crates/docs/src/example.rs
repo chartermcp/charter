@@ -98,10 +98,8 @@ pub(crate) fn collection_envelope(type_name: &str, props: &Map<String, Value>) -
 }
 
 /// The `csv_import_preview` (200) body for `?action=preview`. Mirrors
-/// `openapi::spec::import_preview_response_schema`; `props` are the
-/// resource's writable (create-request) fields. Maps the first couple of
-/// columns, then adds one unknown header and one sampled type mismatch so
-/// every section of the report is illustrated.
+/// `openapi::spec::import_preview_response_schema`, with one unknown header
+/// and one sampled type mismatch so the whole report shape is illustrated.
 pub(crate) fn import_preview_envelope(type_name: &str, props: &Map<String, Value>) -> Value {
     let mut mapping: Vec<Value> = props
         .iter()

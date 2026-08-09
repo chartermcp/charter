@@ -10,14 +10,10 @@
         clippy::str_to_string,
     )
 )]
-//! Shared persistence kernel for the database-backed crates.
-//!
-//! Holds the Postgres [`Pool`] alias, the structured [`Error`] type (with its
-//! constraint-violation classification), and [`connect`]. Depends on nothing
-//! else in the workspace, so bounded contexts like `fields` can own their
-//! repositories without cycling back through the larger `db` crate. Reads no
-//! environment variables itself — the composition root resolves
-//! [`ConnectOptions`] and hands it down.
+//! Shared persistence kernel for the database-backed crates: the Postgres
+//! [`Pool`] alias, the structured [`Error`] type, and [`connect`]. Reads no
+//! environment variables itself — callers resolve [`ConnectOptions`] and
+//! pass it in.
 
 use sqlx::PgPool;
 use sqlx::error::ErrorKind;
@@ -87,9 +83,9 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
 /// Pool size used when [`ConnectOptions`] doesn't override it.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 
-/// Everything [`connect`] needs to open a pool. The composition root
-/// resolves these (`charter serve` from env vars, tests from a container
-/// URL) and hands the result down.
+/// Everything [`connect`] needs to open a pool. Callers resolve these
+/// (`charter serve` from env vars, tests from a container URL) and pass
+/// the result in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectOptions {
     /// libpq-style connection URL.

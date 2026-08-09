@@ -61,7 +61,20 @@ const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
          returned exactly once when minted.",
         API_KEY_OPS,
     ),
+    (
+        "control-plane",
+        "Control Plane",
+        "Administering Charter itself: the registry, the metadata surface, and \
+         the ledger. This is a separate plane from the endpoints above — it \
+         accepts only a bearer JWT from the configured OIDC issuer, never a \
+         session cookie or an API key, whatever role that credential carries. \
+         Operators are provisioned out of band with `charter admin create`; a \
+         successful sign-in never creates one.",
+        CONTROL_PLANE_OPS,
+    ),
 ];
+
+const CONTROL_PLANE_OPS: &[AuthOp] = &[("admin-whoami", "Who am I", "GET", "/api/admin/whoami")];
 
 const SESSION_OPS: &[AuthOp] = &[
     ("sign-up", "Sign up", "POST", "/api/auth/sign-up/email"),
@@ -1196,7 +1209,14 @@ mod tests {
     #[test]
     fn auth_nav_targets_auth_routes() {
         let hrefs: Vec<String> = auth_nav().into_iter().map(|i| i.href).collect();
-        assert_eq!(hrefs, vec!["/docs/auth/sessions", "/docs/auth/api-keys"]);
+        assert_eq!(
+            hrefs,
+            vec![
+                "/docs/auth/sessions",
+                "/docs/auth/api-keys",
+                "/docs/auth/control-plane",
+            ]
+        );
         assert!(
             auth_nav().iter().all(|i| i.name.contains('/')),
             "auth nav names carry a `/` so they can't collide with resources"

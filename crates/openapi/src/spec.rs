@@ -37,6 +37,10 @@ pub fn build_spec(
     // Auth is mounted unconditionally by the api crate, so always in the spec.
     crate::auth::add_auth_paths(&mut paths);
 
+    // Likewise the control plane's `whoami`. Its dev-only sibling is
+    // deliberately absent — see `crate::admin`.
+    crate::admin::add_admin_paths(&mut paths);
+
     json!({
         "openapi": OPENAPI_VERSION,
         "info": info(),

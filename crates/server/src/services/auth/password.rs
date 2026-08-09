@@ -2,9 +2,8 @@
 //! t=2, p=1). Hash output is the standard PHC string, stored verbatim in
 //! `account.password`.
 //!
-//! The error type is localized to `argon2`'s own rather than folded into
-//! [`crate::services::auth::error::AuthError`] directly, so callers convert
-//! at the boundary instead of this module depending on the auth error type.
+//! `hash` and `verify` are `pub` so the CLI produces hashes the server accepts;
+//! a second copy could drift and lock operators out.
 
 use argon2::password_hash::SaltString;
 use argon2::password_hash::rand_core::OsRng;
@@ -26,14 +25,14 @@ fn hasher() -> Argon2<'static> {
 }
 
 /// Hash a plaintext password. Returns the standard `$argon2id$...` PHC string.
-pub(crate) fn hash(password: &str) -> Result<String> {
+pub fn hash(password: &str) -> Result<String> {
     let salt = SaltString::generate(&mut OsRng);
     let hash = hasher().hash_password(password.as_bytes(), &salt)?;
     Ok(hash.to_string())
 }
 
 /// Constant-time verify against a PHC string previously produced by `hash`.
-pub(crate) fn verify(password: &str, phc: &str) -> Result<bool> {
+pub fn verify(password: &str, phc: &str) -> Result<bool> {
     let parsed = PasswordHash::new(phc)?;
     Ok(hasher()
         .verify_password(password.as_bytes(), &parsed)

@@ -7,69 +7,79 @@ use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, Result};
 
-/// Bearer token row. `key` stores the SHA-256(base64url-no-pad) hash of the
-/// plaintext token; `reference_id` is the owning user id.
+/// Who a key belongs to. An enum rather than two `Option`s, so callers can't
+/// end up handling an owner that is neither or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiKeyOwner {
+    User(Uuid),
+    ServiceAccount(Uuid),
+}
+
+impl ApiKeyOwner {
+    /// The underlying row id, whichever arm this is.
+    #[must_use]
+    pub const fn id(&self) -> Uuid {
+        match self {
+            Self::User(id) | Self::ServiceAccount(id) => *id,
+        }
+    }
+}
+
+/// An API key.
 ///
-/// Serializes as Better-Auth's camelCase wire format but deserializes from the
-/// port's `snake_case` `to_jsonb(row)` projection via `#[serde(alias = ...)]`
-/// on each renamed field.
+/// `token_hash` is a plain SHA-256 of the key, not a password hash: the key is
+/// randomly generated, so there is nothing to guess. `token_prefix` is its
+/// first few characters, so a key is recognizable in a listing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiKeyRow {
     pub id: Uuid,
-    #[serde(rename = "configId", alias = "config_id")]
-    pub config_id: String,
     pub name: Option<String>,
-    pub start: Option<String>,
-    #[serde(rename = "referenceId", alias = "reference_id")]
-    pub reference_id: Uuid,
-    pub prefix: Option<String>,
-    pub key: String,
-    #[serde(rename = "refillInterval", alias = "refill_interval")]
-    pub refill_interval: Option<i64>,
-    #[serde(rename = "refillAmount", alias = "refill_amount")]
-    pub refill_amount: Option<i32>,
-    #[serde(rename = "lastRefillAt", alias = "last_refill_at")]
-    pub last_refill_at: Option<DateTime<Utc>>,
-    pub enabled: Option<bool>,
-    #[serde(rename = "rateLimitEnabled", alias = "rate_limit_enabled")]
-    pub rate_limit_enabled: Option<bool>,
-    #[serde(rename = "rateLimitTimeWindow", alias = "rate_limit_time_window")]
-    pub rate_limit_time_window: Option<i64>,
-    #[serde(rename = "rateLimitMax", alias = "rate_limit_max")]
-    pub rate_limit_max: Option<i32>,
-    #[serde(rename = "requestCount", alias = "request_count")]
-    pub request_count: i64,
-    pub remaining: Option<i32>,
-    #[serde(rename = "lastRequest", alias = "last_request")]
-    pub last_request: Option<DateTime<Utc>>,
+    #[serde(rename = "tokenPrefix", alias = "token_prefix")]
+    pub token_prefix: String,
+    #[serde(rename = "tokenHash", alias = "token_hash")]
+    pub token_hash: String,
+    #[serde(rename = "userId", alias = "user_id")]
+    pub user_id: Option<Uuid>,
+    #[serde(rename = "serviceAccountId", alias = "service_account_id")]
+    pub service_account_id: Option<Uuid>,
+    pub enabled: bool,
     #[serde(rename = "expiresAt", alias = "expires_at")]
     pub expires_at: Option<DateTime<Utc>>,
+    #[serde(rename = "lastRequest", alias = "last_request")]
+    pub last_request: Option<DateTime<Utc>>,
+    #[serde(rename = "requestCount", alias = "request_count")]
+    pub request_count: i64,
     #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
     #[serde(rename = "updatedAt", alias = "updated_at")]
     pub updated_at: DateTime<Utc>,
-    /// JSON-encoded `KeyPermissions` blob (text per Better Auth schema).
-    pub permissions: Option<String>,
-    /// JSON-encoded user metadata (text per Better Auth schema).
-    pub metadata: Option<String>,
+}
+
+impl ApiKeyRow {
+    /// Who this key belongs to.
+    ///
+    /// `None` means the row has no owner, which the database shouldn't allow.
+    /// Treat it as corrupt and refuse the key rather than guessing.
+    #[must_use]
+    pub const fn owner(&self) -> Option<ApiKeyOwner> {
+        match (self.user_id, self.service_account_id) {
+            (Some(id), None) => Some(ApiKeyOwner::User(id)),
+            (None, Some(id)) => Some(ApiKeyOwner::ServiceAccount(id)),
+            (Some(_), Some(_)) | (None, None) => None,
+        }
+    }
 }
 
 /// Insert input for [`ApiKeys::create`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CreateApiKey {
-    pub user_id: Uuid,
+    pub owner: ApiKeyOwner,
     pub name: Option<String>,
-    pub prefix: Option<String>,
-    pub start: Option<String>,
-    /// Hashed key (SHA-256 base64url no padding).
-    pub key_hash: String,
-    pub config_id: Option<String>,
+    /// Leading characters of the plaintext, for display.
+    pub token_prefix: String,
+    /// SHA-256 base64url no padding of the full plaintext.
+    pub token_hash: String,
     pub expires_at: Option<DateTime<Utc>>,
-    pub permissions: Option<String>,
-    pub metadata: Option<String>,
-    pub rate_limit_enabled: Option<bool>,
-    pub rate_limit_max: Option<i32>,
-    pub rate_limit_time_window: Option<i64>,
 }
 
 /// Query builder over the `api_keys` table.
@@ -94,58 +104,67 @@ impl ApiKeys {
         Ok(rows.into_iter().next())
     }
 
-    /// Look up by hashed key, for bearer-token validation.
-    pub async fn find_by_hash(&self, key_hash: &str) -> Result<Option<ApiKeyRow>> {
+    /// Look up by hashed token, for bearer validation. Disabled keys never
+    /// match, so a revoked key fails as if it had never existed.
+    pub async fn find_by_hash(&self, token_hash: &str) -> Result<Option<ApiKeyRow>> {
         let rows = self
             .db
             .query_as::<ApiKeyRow>(
-                "SELECT to_jsonb(k) FROM api_keys k \
-                 WHERE k.key = $1 AND COALESCE(k.enabled, true)",
-                &[json!(key_hash)],
+                "SELECT to_jsonb(k) FROM api_keys k WHERE k.token_hash = $1 AND k.enabled",
+                &[json!(token_hash)],
             )
             .await?;
         Ok(rows.into_iter().next())
     }
 
     pub async fn list_for_user(&self, user_id: Uuid) -> Result<Vec<ApiKeyRow>> {
-        let rows = self
-            .db
+        self.db
             .query_as::<ApiKeyRow>(
                 "SELECT to_jsonb(k) FROM api_keys k \
-                 WHERE k.reference_id = $1::uuid ORDER BY k.created_at DESC",
+                 WHERE k.user_id = $1::uuid ORDER BY k.created_at DESC",
                 &[json!(user_id)],
             )
-            .await?;
-        Ok(rows)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn list_for_service_account(&self, account_id: Uuid) -> Result<Vec<ApiKeyRow>> {
+        self.db
+            .query_as::<ApiKeyRow>(
+                "SELECT to_jsonb(k) FROM api_keys k \
+                 WHERE k.service_account_id = $1::uuid ORDER BY k.created_at DESC",
+                &[json!(account_id)],
+            )
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn create(&self, input: CreateApiKey) -> Result<ApiKeyRow> {
+        // Only one of the two columns is ever bound; the table's CHECK
+        // constraint is what actually guarantees that, so a future caller
+        // can't quietly set both.
+        let (user_id, service_account_id) = match input.owner {
+            ApiKeyOwner::User(id) => (Some(id), None),
+            ApiKeyOwner::ServiceAccount(id) => (None, Some(id)),
+        };
+
         let rows = self
             .db
             .query_as::<ApiKeyRow>(
                 "WITH inserted AS (
                      INSERT INTO api_keys
-                         (config_id, name, start, reference_id, prefix, key,
-                          expires_at, permissions, metadata,
-                          rate_limit_enabled, rate_limit_max, rate_limit_time_window)
-                     VALUES (COALESCE($1, 'default'), $2, $3, $4::uuid, $5, $6,
-                             $7::timestamptz, $8, $9, $10::boolean, $11::int, $12::bigint)
+                         (name, token_prefix, token_hash, user_id, service_account_id, expires_at)
+                     VALUES ($1, $2, $3, $4::uuid, $5::uuid, $6::timestamptz)
                      RETURNING *
                  )
                  SELECT to_jsonb(inserted) FROM inserted",
                 &[
-                    json!(input.config_id),
                     json!(input.name),
-                    json!(input.start),
-                    json!(input.user_id),
-                    json!(input.prefix),
-                    json!(input.key_hash),
+                    json!(input.token_prefix),
+                    json!(input.token_hash),
+                    json!(user_id),
+                    json!(service_account_id),
                     json!(input.expires_at),
-                    json!(input.permissions),
-                    json!(input.metadata),
-                    json!(input.rate_limit_enabled),
-                    json!(input.rate_limit_max),
-                    json!(input.rate_limit_time_window),
                 ],
             )
             .await?;

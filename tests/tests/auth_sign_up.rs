@@ -80,12 +80,10 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
     assert!(!row.1, "email should not be verified on signup");
 }
 
-/// Table-driven; cases share a single `TestApp` since spinning up a Postgres
-/// container per case would be wasteful. Covers only the password cases,
-/// which are checked against the config-driven `PasswordPolicy` in the
-/// handler and so can't be exercised without going through the HTTP surface.
-/// The email/name cases are pure `SignUpRequest::validate` logic and are
-/// unit-tested directly in `crates/server/src/handlers/auth/inputs.rs`.
+/// Table-driven, sharing one `TestApp`. Only password cases live here since
+/// they depend on the handler's `PasswordPolicy` config; email/name
+/// validation is pure logic, unit-tested in
+/// `crates/server/src/handlers/auth/inputs.rs`.
 #[tokio::test]
 async fn sign_up_email_rejects_weak_password_per_policy() {
     struct Case {
@@ -110,11 +108,9 @@ async fn sign_up_email_rejects_weak_password_per_policy() {
         },
     ];
 
-    // Arrange
     let app = TestApp::spawn().await;
 
     for case in cases {
-        // Act
         let response = app
             .client
             .post(app.url("/api/auth/sign-up/email"))
@@ -221,7 +217,6 @@ async fn sign_up_email_rejects_duplicate_email_without_leaking() {
         .expect("first request completes");
     assert_eq!(first.status(), 200, "first signup should succeed");
 
-    // Same email a second time.
     let response = app
         .client
         .post(app.url("/api/auth/sign-up/email"))
@@ -289,10 +284,6 @@ async fn wrong_method_returns_jsonapi_405() {
     );
 }
 
-/// A successful signup writes a complete footprint: the user, a credential
-/// (`provider_id='credential'`) password row, one session whose token matches
-/// `meta.token`, and one initial api-key owned by the user. Locks the side
-/// effects the handler must preserve.
 #[tokio::test]
 async fn sign_up_email_creates_credential_session_and_initial_key() {
     let app = TestApp::spawn().await;
@@ -339,7 +330,7 @@ async fn sign_up_email_creates_credential_session_and_initial_key() {
         .expect("session row");
     assert_eq!(db_token, meta_token, "session token matches meta.token");
 
-    let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE reference_id = $1")
+    let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&app.pool)
         .await

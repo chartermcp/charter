@@ -278,18 +278,21 @@ async fn api_key_create_and_revoke_db_state() {
         .await
         .expect("user row");
 
-    // Created row: owned by the caller, named, and not disabled.
-    let row: (Uuid, Option<String>, Option<bool>) =
-        sqlx::query_as("SELECT reference_id, name, enabled FROM api_keys WHERE id = $1")
-            .bind(key_uuid)
-            .fetch_one(&app.pool)
-            .await
-            .expect("api-key row exists");
-    assert_eq!(row.0, user_id, "key is owned by the caller");
-    assert_eq!(row.1.as_deref(), Some("smoke-test"), "key name persisted");
-    assert_ne!(row.2, Some(false), "freshly minted key is not disabled");
+    let row: (Option<Uuid>, Option<Uuid>, Option<String>, bool) = sqlx::query_as(
+        "SELECT user_id, service_account_id, name, enabled FROM api_keys WHERE id = $1",
+    )
+    .bind(key_uuid)
+    .fetch_one(&app.pool)
+    .await
+    .expect("api-key row exists");
+    assert_eq!(row.0, Some(user_id), "key is owned by the caller");
+    assert_eq!(
+        row.1, None,
+        "an HTTP-minted key has no service-account owner"
+    );
+    assert_eq!(row.2.as_deref(), Some("smoke-test"), "key name persisted");
+    assert!(row.3, "freshly minted key is not disabled");
 
-    // Revoke is a hard delete.
     let revoke = app
         .client
         .delete(app.url(&format!("/api/auth/api-key/{key_id}")))

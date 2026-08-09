@@ -1,8 +1,6 @@
-//! `resource_context` middleware: loads the targeted resource + the caller's
-//! role-scoped permission, projects the allowed fields, and stashes a
-//! [`ResourceContext`] + [`MiddlewarePrincipal`] on the request extensions
-//! for the dynamic handlers/service. Resolves the [`Principal`] itself
-//! (falling back to anonymous) and decides the `Action` from the HTTP verb.
+//! Loads the resource being addressed and the caller's permission on it, then
+//! stashes both on the request for the handlers. Works out who is calling
+//! (anonymous if nobody) and which action from the HTTP verb.
 
 use std::collections::HashMap;
 
@@ -19,11 +17,10 @@ use crate::handlers::auth::principal::Principal;
 use crate::services::resource::{pick_permission, project_fields};
 use crate::state::AppState;
 
-/// Load the resource named by the `resource` path param, pick the
-/// `(role, action)` permission row, and stash a `ResourceContext` for the
-/// downstream handler. Path params are extracted as a map so the same layer
-/// works for both `/v1/{resource}` and `/v1/{resource}/{id}` — a
-/// single-typed `Path` extractor errors on more than one parameter.
+/// Resolve the resource and permission, and stash them for the handler.
+///
+/// Path params come out as a map so one layer covers both `/v1/{resource}` and
+/// `/v1/{resource}/{id}`; a typed extractor rejects the second parameter.
 pub(crate) async fn resource_context(
     State(state): State<AppState>,
     Path(params): Path<HashMap<String, String>>,
@@ -119,8 +116,8 @@ pub(crate) async fn resource_context(
 
     let role = principal
         .as_ref()
-        .and_then(|p| p.user().role.clone())
-        .unwrap_or_else(|| "anonymous".to_owned());
+        .and_then(|p| p.role())
+        .map_or_else(|| "anonymous".to_owned(), ToOwned::to_owned);
 
     scope.user_role(&role);
     scope.auth_method(auth_method_of(principal.as_ref()));
@@ -236,6 +233,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{Principal, auth_method_of, substitute_resource};
+    use crate::handlers::auth::principal::KeyOwner;
 
     #[test]
     fn substitutes_the_resource_segment_in_a_bare_collection_route() {
@@ -306,9 +304,7 @@ mod tests {
     #[test]
     fn api_key_principal_maps_to_api_key() {
         let principal = Principal::ApiKey {
-            user: fake_user(),
-            key_id: Uuid::nil(),
-            permissions: None,
+            owner: KeyOwner::User(fake_user()),
         };
         assert_eq!(auth_method_of(Some(&principal)), AuthMethod::ApiKey);
     }

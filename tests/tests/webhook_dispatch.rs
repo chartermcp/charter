@@ -1,13 +1,6 @@
 //! End-to-end coverage for webhook dispatch: a record mutation on the dynamic
 //! `/v1/{resource}` plane should enqueue a `webhooks.deliver` job for every
-//! enabled webhook whose `event_pattern` matches the event, and skip the
-//! rest. Asserts on the `queue_jobs` table rather than standing up a worker —
-//! delivery itself is the job's separate responsibility.
-//!
-//! All three scenarios chain onto one Postgres container as ordered steps.
-//! `delivery_jobs_for` scopes its query by `webhook_id` so each step's
-//! assertions are immune to earlier steps' still-enabled webhooks firing on
-//! later steps' `create_property` calls.
+//! enabled webhook whose `event_pattern` matches the event, and skip the rest.
 
 #![allow(
     clippy::unwrap_used,
@@ -29,14 +22,7 @@ const PASSWORD: &str = "correct-horse-battery-staple";
 async fn setup() -> (TestApp, reqwest::Client, reqwest::Client) {
     let app = TestApp::spawn_with_homes_registry().await;
 
-    let (admin, _) = app
-        .signup_with_role(
-            "Webhook Admin",
-            &unique_email("admin"),
-            PASSWORD,
-            Some("admin"),
-        )
-        .await;
+    let admin = app.admin_client().await;
     let (agent, _) = app
         .signup_with_role(
             "Agent Smith",
@@ -94,10 +80,9 @@ async fn create_property(app: &TestApp, agent: &reqwest::Client) -> reqwest::Res
         .expect("create property")
 }
 
-/// Fetch the enqueued `webhooks.deliver` payloads for one webhook. Scoped by
-/// `webhook_id` so a chained scenario's earlier webhooks, which keep firing on
-/// later steps' record creates, don't leak into this step's assertions. The
-/// harness's `sqlx` has no `json` feature, so `jsonb` is cast to text and reparsed.
+/// Fetch the enqueued `webhooks.deliver` payloads for one webhook, scoped by
+/// `webhook_id` so earlier steps' still-enabled webhooks don't leak into this
+/// step's assertions. `sqlx` here has no `json` feature, so `jsonb` is cast to text and reparsed.
 async fn delivery_jobs_for(app: &TestApp, webhook_id: &str) -> Vec<Value> {
     let rows: Vec<(String,)> = sqlx::query_as(
         "SELECT payload::text FROM queue_jobs \

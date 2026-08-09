@@ -88,9 +88,11 @@ where
     out
 }
 
-/// Postgres-backed [`Database`] (native, sqlx). Wraps a `PgPool`; read/update/
-/// delete operations filter out soft-deleted rows unless using `restore` or
-/// `hard_delete`. Never mutates the schema — use `Manager` for that.
+/// Postgres-backed [`Database`] (native, sqlx).
+///
+/// Wraps a `PgPool`; read/update/delete operations filter out soft-deleted rows
+/// unless using `restore` or `hard_delete`. Never mutates the schema — use
+/// `Manager` for that.
 #[derive(Debug, Clone)]
 pub struct Postgres {
     pool: PgPool,

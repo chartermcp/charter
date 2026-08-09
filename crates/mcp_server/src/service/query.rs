@@ -84,10 +84,9 @@ impl FilterParam {
         })
     }
 
-    /// Explicit `kind` wins; otherwise infer it from the JSON type of `value`.
-    /// Arrays probe their first item, so `in` over numbers still casts
-    /// numerically. `Timestamp` is only reachable by asking for it — an RFC
-    /// 3339 string is indistinguishable from any other string here.
+    /// Explicit `kind` wins; otherwise infers from the JSON type of `value`
+    /// (arrays probe their first item). `timestamp` is only reachable by
+    /// asking for it explicitly.
     fn resolve_kind(&self) -> FieldKind {
         if let Some(kind) = self.kind {
             return kind.into();
@@ -257,10 +256,9 @@ mod tests {
 
     use super::{FieldKind, FilterOp, FilterParam, ValueKind, build_query};
 
-    /// `FilterOp` is its own enum rather than a re-export of [`db::DbFilterOp`],
-    /// so nothing structurally forces its wire vocabulary to track the
-    /// canonical one — this walks every variant and checks its wire name
-    /// against what it maps to.
+    /// `FilterOp` isn't a re-export of [`db::DbFilterOp`], so nothing forces
+    /// its wire vocabulary to track the canonical one — this walks every
+    /// variant and checks its wire name against what it maps to.
     #[test]
     fn filter_op_wire_names_match_the_canonical_db_filter_op_vocabulary() {
         let all_ops = [

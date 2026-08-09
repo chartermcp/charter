@@ -1,19 +1,9 @@
 //! Settings read straight from the environment rather than through clap.
 //!
-//! Most of the CLI's settings ride clap's `env = ...` fallback (see
-//! [`crate::flags`]). The ones here deliberately do not: a connection URL
-//! carries credentials, and an env-only setting never lands in shell
+//! These skip clap's `env = ...` fallback (see [`crate::flags`]) because a
+//! connection URL carries credentials, which should never land in shell
 //! history or `ps`.
-//!
-//! Not to be confused with the `.env` *file* loader in the binary crate's
-//! `env` module, which populates the environment this module then reads.
 
-/// Read a required setting, or fail naming the variable that was missing.
-///
-/// # Errors
-///
-/// Returns [`std::io::ErrorKind::NotFound`] when the variable is unset or
-/// not valid Unicode.
 fn required(key: &str) -> std::io::Result<String> {
     std::env::var(key).map_err(|_| {
         std::io::Error::new(
@@ -27,7 +17,7 @@ fn required(key: &str) -> std::io::Result<String> {
 ///
 /// # Errors
 ///
-/// Returns an error when `DATABASE_URL` is unset — see [`required`].
+/// Returns an error when `DATABASE_URL` is unset.
 pub(crate) fn database_url() -> std::io::Result<String> {
     required("DATABASE_URL")
 }

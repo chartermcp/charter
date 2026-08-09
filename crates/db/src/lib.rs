@@ -19,7 +19,7 @@
 //! `PgPool` and calls `sqlx` directly, bypassing the [`Database`] port, so
 //! those queries emit no `db.*`/`charter.db.*` telemetry — routing them
 //! through the port needs transaction support for `FOR UPDATE SKIP LOCKED`
-//! claiming and remains a deliberate follow-up.
+//! claiming, which hasn't been done yet.
 
 mod database;
 mod error;
@@ -69,5 +69,7 @@ pub use queue::{BatchRow, Batches, ClaimedJob, CreateBatch, EnqueueJob, JobRow, 
 pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
 };
-pub use schema::{drop_schema, ensure_schema};
+pub use schema::{
+    SCHEMA_VERSION, SchemaState, drop_schema, ensure_schema, reset_schema, schema_state,
+};
 pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};

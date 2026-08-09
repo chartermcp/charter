@@ -26,13 +26,11 @@ pub struct ValidatedRow {
     pub attributes: Map<String, Value>,
 }
 
-/// Validate every CSV row against `writable_fields`. Returns one
-/// `ValidatedRow` per data row on success. Aggregates per-cell failures —
-/// caller decides how many to surface.
+/// Validate every CSV row against `writable_fields`, aggregating per-cell
+/// failures so the caller can decide how many to surface.
 ///
-/// Headers that don't match a writable field are silently dropped (they
-/// surface as `unknown_headers` in [`crate::preview`]; a strict-import client
-/// should call `preview` first to catch them).
+/// Unmapped headers are silently dropped; call [`crate::preview`] first to
+/// catch them as `unknown_headers`.
 pub fn validate_rows(
     parsed: &ParsedCsv,
     writable_fields: &[FieldRow],

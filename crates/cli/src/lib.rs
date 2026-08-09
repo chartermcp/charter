@@ -56,12 +56,13 @@ pub fn run() -> std::io::Result<()> {
         Command::Import(args) => args.run(&ctx),
         Command::Export(args) => args.run(&ctx),
         Command::Mcp(args) => args.run(&ctx),
+        Command::ServiceAccount(args) => args.run(&ctx),
+        Command::Admin(args) => args.run(&ctx),
     };
 
-    // Flush batched spans/metrics before the process exits. Runs on both the
-    // success and error path — a failing subcommand still ran queries, jobs,
-    // or requests worth exporting, and `?`-style early return from this
-    // function would otherwise skip it entirely.
+    // Flush batched spans/metrics before exit, on both the success and
+    // error path — a failing subcommand still ran queries or jobs worth
+    // exporting, and returning early would otherwise skip this.
     telemetry::shutdown(&ctx.telemetry());
 
     result

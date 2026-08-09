@@ -1,12 +1,9 @@
-//! Route assembly: wires the dynamic data-plane handlers behind the
-//! [`resource_context`] middleware, the `/api/auth/*` authentication surface,
-//! the ungated liveness/readiness probes, and the admin-gated read-only
-//! `ledger` plane ([`require_admin`]).
+//! Assembles the routes: the `/v1/{resource}` handlers behind
+//! [`resource_context`], the `/api/auth` and `/api/admin` surfaces, the health
+//! probes, and the read-only ledger behind [`require_admin`].
 //!
-//! Registry CRUD (`handlers::metadata::router`) is *not* mounted here:
-//! `server::metadata_router` ships ungated by design, so the server
-//! binary/tests mount the pre-gated [`crate::registry_router`] on top,
-//! honoring `--no-metadata`.
+//! Registry CRUD is not mounted here — `server::metadata_router` ships ungated
+//! so callers can add their own gate, which [`crate::registry_router`] does.
 //!
 //! [`resource_context`]: crate::middleware::resource_context::resource_context
 //! [`require_admin`]: crate::middleware::require_admin::require_admin
@@ -18,7 +15,7 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post, put};
 use validation::ErrorDocument;
 
-use crate::handlers::{auth, health, records};
+use crate::handlers::{admin, auth, health, records};
 use crate::middleware::require_admin::require_admin;
 use crate::middleware::resource_context::resource_context;
 use crate::state::AppState;
@@ -40,10 +37,16 @@ pub fn router(state: AppState) -> Router {
         .merge(v1)
         .nest("/api/auth", auth::router().with_state(state.clone()));
 
+    // The control plane's own surface. Each route carries its own gate rather
+    // than sharing a layer with the data plane, and `dev-token` is present only
+    // when a dev issuer exists to sign for it.
+    let control_plane = admin::router(&state).with_state(state.clone());
+
     // Health probes sit outside every auth/resource layer.
     Router::new()
         .merge(health::router(state.clone()))
         .merge(data_plane)
+        .nest("/api/admin", control_plane)
         .nest("/v1/metadata", metadata_subtree(state))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)

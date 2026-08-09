@@ -1,10 +1,9 @@
-//! End-to-end coverage for the `examples/homes.yaml` registry: import the
-//! YAML, create one user per role, and exercise the `/v1/{resource}` CRUD verbs from each role.
+//! End-to-end coverage for the `examples/homes.yaml` registry: imports the
+//! YAML, creates one user per role, and exercises the `/v1/{resource}` CRUD
+//! verbs from each role.
 //!
-//! Assertions are grouped into 8 chained scenarios so one Postgres testcontainer serves many
-//! assertions instead of one per test (see `tests/src/lib.rs` for the rationale). Each scenario
-//! is a `#[tokio::test]` whose body is `setup()` followed by an ordered list of `step_*` calls
-//! sharing that scenario's single `TestApp`.
+//! Scenarios chain `step_*` calls against one shared `TestApp` so a single
+//! Postgres testcontainer covers many assertions.
 
 #![allow(
     clippy::unwrap_used,
@@ -20,7 +19,6 @@ use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Three clients: anonymous, default `user` role, and `agent` role.
 struct Roles {
     public: reqwest::Client,
     user: reqwest::Client,
@@ -29,7 +27,6 @@ struct Roles {
     agent_id: Uuid,
 }
 
-/// Spin up an app, import `homes.yaml`, and create one user per role.
 async fn setup() -> (TestApp, Roles) {
     let app = TestApp::spawn_with_homes_registry().await;
 
@@ -61,7 +58,6 @@ async fn setup() -> (TestApp, Roles) {
     (app, roles)
 }
 
-/// POST a minimally valid property as the agent and return the new id.
 async fn create_property(app: &TestApp, roles: &Roles) -> Uuid {
     create_property_with(app, roles, json!({})).await
 }
@@ -893,7 +889,6 @@ async fn seed_three_addresses(app: &TestApp, roles: &Roles) {
     .await;
 }
 
-/// Pull the `title` attribute off every row in a list response, in order.
 fn titles_of(body: &Value) -> Vec<&str> {
     body["data"]
         .as_array()

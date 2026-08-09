@@ -173,8 +173,10 @@ pub(crate) fn is_safe_field_name(name: &str) -> bool {
 }
 
 /// Escape LIKE/ILIKE wildcards (`%`, `_`, `\`) so a caller-supplied value is
-/// treated as a literal substring by Postgres. Shared by the HTTP and MCP
-/// filter parsers — this SQL-injection-adjacent logic has exactly one home.
+/// treated as a literal substring by Postgres.
+///
+/// Shared by the HTTP and MCP filter parsers — this SQL-injection-adjacent
+/// logic has exactly one home.
 #[must_use]
 pub fn escape_like_pattern(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());

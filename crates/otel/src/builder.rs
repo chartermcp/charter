@@ -143,10 +143,9 @@ impl OtelBuilder {
         self
     }
 
-    /// Skip the OTLP metrics exporter. Calls to `otel.counter(...)` etc.
-    /// still type-check and run, but record into a no-op meter provider.
-    /// Use this when your backend (e.g. Jaeger v2 with default config) only
-    /// accepts traces and would log `Unimplemented` errors otherwise.
+    /// Skip the OTLP metrics exporter; `otel.counter(...)` etc. still
+    /// type-check and run, but record into a no-op meter provider. Use this
+    /// when your backend only accepts traces (e.g. Jaeger v2 default config).
     #[must_use]
     pub const fn disable_metrics(mut self) -> Self {
         self.metrics_enabled = false;
@@ -154,9 +153,9 @@ impl OtelBuilder {
     }
 
     /// Skip the OTLP log exporter and the `tracing` → `OTel` log bridge.
-    /// Stdout `fmt` logging via the installed subscriber is unaffected.
-    /// Use this when your backend doesn't accept logs (e.g. Jaeger v2 with
-    /// default config).
+    /// Stdout `fmt` logging via the installed subscriber is unaffected. Use
+    /// this when your backend doesn't accept logs (e.g. Jaeger v2 default
+    /// config).
     #[must_use]
     pub const fn disable_logs(mut self) -> Self {
         self.logs_enabled = false;
@@ -328,12 +327,10 @@ fn build_logger_provider(endpoint: &str, resource: Resource) -> Result<SdkLogger
 
 /// Assemble and install the process-wide subscriber.
 ///
-/// `crate::internal::export_allows` filters *both* OTLP layers (not just
-/// logs) to keep the pipeline's own dependencies (`h2`, `hyper`, `tonic`,
-/// the SDK) out of the trace/log bridges — otherwise exporting a batch
-/// produces HTTP/2 events that feed the next batch (see [`crate::internal`]
-/// docs). `MetricsLayer` is left unfiltered since it only reacts to
-/// specially-named fields none of these crates emit.
+/// `crate::internal::export_allows` filters both OTLP layers to keep the
+/// pipeline's own dependencies out of the trace/log bridges (see
+/// [`crate::internal`]); `MetricsLayer` needs no filter since it only reacts
+/// to specially-named fields those crates don't emit.
 fn install_subscriber(
     service_name: &str,
     endpoint: &str,
@@ -359,8 +356,6 @@ fn install_subscriber(
         .with(filter)
         // stderr, not stdout: `charter mcp` uses stdout as its JSON-RPC
         // channel, so a log line there would corrupt the protocol stream.
-        // `internal::fmt_allows` withholds SDK failure diagnostics, which
-        // the reporter layer below re-emits throttled instead.
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::io::stderr)

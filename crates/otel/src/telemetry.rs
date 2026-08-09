@@ -178,9 +178,9 @@ pub(crate) trait ScopeSink: std::fmt::Debug + Send + Sync {
 /// An enrichment guard over a **non-entered** [`tracing::Span`].
 ///
 /// Setters take `&self` and return `&Self` so a handler can open a span once
-/// and keep tagging it as more becomes known. Deliberately exposes no way to
-/// obtain an `EnteredSpan` — [`Scope::run`] and [`Scope::in_scope`] are the
-/// only entry points, so a guard can never be held across an `.await`.
+/// and keep tagging it as more becomes known. There's no way to obtain an
+/// `EnteredSpan`: [`Scope::run`] and [`Scope::in_scope`] are the only entry
+/// points, so a guard can never be held across an `.await`.
 #[derive(Clone, Debug)]
 pub struct Scope {
     span: tracing::Span,
@@ -478,6 +478,8 @@ pub enum AuthMethod {
     ApiKey,
     /// A cookie-backed session.
     Session,
+    /// A control-plane bearer JWT, validated against the configured issuer.
+    Oidc,
     /// No principal was resolved.
     Anonymous,
 }
@@ -489,6 +491,7 @@ impl AuthMethod {
         match self {
             Self::ApiKey => "api_key",
             Self::Session => "session",
+            Self::Oidc => "oidc",
             Self::Anonymous => "anonymous",
         }
     }
@@ -593,9 +596,7 @@ pub(crate) fn trace_context_from_current() -> Option<TraceContext> {
 ///
 /// The parent must be set on a span that is *built but not entered*:
 /// `tracing-opentelemetry` starts the underlying `OTel` span on first entry
-/// and rejects `set_parent` afterward ("Span has already been started"). An
-/// earlier design tried re-parenting `Span::current()` from inside the job
-/// handler, which failed silently on every call.
+/// and rejects `set_parent` afterward ("Span has already been started").
 pub(crate) fn build_linked_span(name: &str, cx: &TraceContext) -> tracing::Span {
     let mut carrier = MapCarrier(HashMap::new());
     carrier

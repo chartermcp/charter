@@ -1,11 +1,9 @@
-//! Drift-detection coverage: asserts the *live* handlers behave the way the
-//! generated `OpenAPI` spec advertises, so a handler can't gain or lose a
-//! verb, required attribute, enum value, or auth requirement without one of
-//! these tests failing.
+//! Checks that the live handlers match what the generated `OpenAPI` spec
+//! advertises — a handler can't gain or lose a verb, required attribute,
+//! enum value, or auth requirement without one of these tests failing.
 //!
-//! Every step below reuses one app/container and one spec fetch — none of
-//! them mutate the registry (no resource/field/permission CRUD anywhere in
-//! this file), so a single shared `TestApp` + spec `Value` is sufficient.
+//! All steps share one app and one spec fetch, since none of them mutate the
+//! registry.
 
 #![allow(
     clippy::unwrap_used,
@@ -62,7 +60,6 @@ fn valid_property_attrs(agent_id: Uuid) -> Map<String, Value> {
     map
 }
 
-/// POST a valid property as the agent and return its id.
 async fn create_property(app: &TestApp, roles: &Roles) -> Uuid {
     let response = roles
         .agent
@@ -210,7 +207,6 @@ async fn step_every_documented_resource_route_is_served(
     }
 }
 
-/// The `data.attributes` object schema from the properties create operation.
 fn create_attributes_schema(spec: &Value) -> &Value {
     walk(
         spec,
@@ -355,8 +351,10 @@ async fn step_metadata_security_scheme_is_enforced(app: &TestApp, roles: &Roles,
     let anon = roles.public.get(&path).send().await.expect("anon metadata");
     assert_eq!(anon.status(), 401, "anonymous metadata read is 401");
 
+    // A data-plane credential gets the same 401 as no credential: it is not a
+    // control-plane identity, regardless of the role it carries.
     let non_admin = roles.user.get(&path).send().await.expect("user metadata");
-    assert_eq!(non_admin.status(), 403, "non-admin metadata read is 403");
+    assert_eq!(non_admin.status(), 401, "non-admin metadata read is 401");
 
     let admin = roles.admin.get(&path).send().await.expect("admin metadata");
     assert_eq!(admin.status(), 200, "admin metadata read is 200");
@@ -370,8 +368,6 @@ fn step_description_does_not_claim_item_verbs_unimplemented(spec: &Value) {
         .expect("info.description present")
         .to_ascii_lowercase();
 
-    // Now that PUT/PATCH/DELETE on items are implemented, the spec must not
-    // still advertise them as missing.
     assert!(
         !description.contains("patch/delete"),
         "info.description still claims PATCH/DELETE are unimplemented: {description}"
@@ -398,14 +394,7 @@ async fn openapi_spec_matches_live_handlers() {
             Some("agent"),
         )
         .await;
-    let (admin, _admin_id) = app
-        .signup_with_role(
-            "Admin",
-            &unique_email("admin"),
-            "correct-horse-battery-staple",
-            Some("admin"),
-        )
-        .await;
+    let admin = app.admin_client().await;
 
     // Unauthenticated; `?registry=true` opts the metadata paths in.
     let spec: Value = reqwest::Client::new()

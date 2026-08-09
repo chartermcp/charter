@@ -60,10 +60,9 @@ impl McpArgs {
         // owns a handle without borrowing `ctx`.
         let telemetry = ctx.telemetry();
 
-        // Two threads, not one: the embedded worker is a second
-        // independently-progressing concern that would otherwise show up as
-        // client-facing latency. Not `available_parallelism()` — this is a
-        // per-client child process, and a desktop app may run several.
+        // Two threads: the embedded worker runs independently so it doesn't
+        // add client-facing latency. Not `available_parallelism()` — this
+        // is a per-client child process, and a desktop app may run several.
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -226,10 +225,9 @@ fn indent(block: &str) -> String {
 
 /// A `host/database` label for a connection URL.
 ///
-/// Hand-parsed rather than handed to `PgConnectOptions` (which fills unset
-/// parts from `PGHOST` and friends) so the label describes the URL we were
-/// given. Userinfo is dropped, so a password in `DATABASE_URL` never reaches
-/// the terminal.
+/// Hand-parsed rather than using `PgConnectOptions`, so the label reflects
+/// the URL given rather than filled-in defaults; userinfo is dropped so a
+/// password in `DATABASE_URL` never reaches the terminal.
 fn connection_label(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);

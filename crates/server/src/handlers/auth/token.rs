@@ -1,15 +1,14 @@
 //! `POST /api/auth/token` — exchange `(email, password)` for a fresh Charter
 //! API key. 200 on success; 429 + `Retry-After` when throttled.
 //!
-//! Brute-force protection: failures increment a counter keyed by `(scope, ip)`.
-//! After 5 failures in 15 min the endpoint returns 429 without ever calling
-//! argon2, so the hash cost can't be used to amplify an attack.
+//! Failures are counted per `(scope, ip)`. After 5 in 15 minutes it returns 429
+//! without hashing anything, so guessing can't also tie up the server.
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use db::auth::CreateApiKey;
+use db::auth::{ApiKeyOwner, CreateApiKey};
 use serde_json::{Value, json};
 use validation::{Document, Valid, resource};
 
@@ -73,14 +72,6 @@ pub(crate) async fn handler(
         drop(throttles.clear(&scope, &ip).await);
 
         let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
-        let key_hash = tokens::hash_api_key(&plaintext);
-        let start = Some(tokens::key_prefix_hint(&plaintext, 6));
-
-        let permissions = body
-            .permissions
-            .as_ref()
-            .map(|v| serde_json::to_string(v).unwrap_or_default())
-            .filter(|s| !s.is_empty());
 
         let now = Utc::now();
         let name = Some(format!("Token - {}", now.format("%Y-%m-%d %H:%M:%S")));
@@ -88,26 +79,18 @@ pub(crate) async fn handler(
         let row = auth
             .api_keys()
             .create(CreateApiKey {
-                user_id: user.id,
+                owner: ApiKeyOwner::User(user.id),
                 name,
-                prefix: Some(tokens::DEFAULT_API_KEY_PREFIX.to_owned()),
-                start,
-                key_hash,
-                config_id: None,
+                token_prefix: tokens::key_prefix_hint(&plaintext, 6),
+                token_hash: tokens::hash_api_key(&plaintext),
                 expires_at: None,
-                permissions,
-                metadata: None,
-                rate_limit_enabled: None,
-                rate_limit_max: None,
-                rate_limit_time_window: None,
             })
             .await?;
 
         let roles = roles_of(&user);
         let key_attrs = json!({
             "name": row.name,
-            "prefix": row.prefix,
-            "start": row.start,
+            "tokenPrefix": row.token_prefix,
         });
 
         let doc: Document<Value> =

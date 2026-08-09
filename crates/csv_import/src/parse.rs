@@ -4,10 +4,9 @@ use crate::error::ImportError;
 
 /// In-memory CSV: header row + every data row as a `Vec<String>` of raw cells.
 ///
-/// Whitespace around cells is preserved by `csv` (no implicit trim); the
-/// coercion layer trims when interpreting numeric/bool/etc. types but leaves
-/// `string`/`text` cells alone so leading/trailing spaces in user data
-/// survive a round trip.
+/// Cell whitespace is preserved (no implicit trim); the coercion layer trims
+/// numeric/bool/etc. types but leaves `string`/`text` alone so user
+/// whitespace survives a round trip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedCsv {
     pub headers: Vec<String>,
@@ -16,10 +15,8 @@ pub struct ParsedCsv {
 
 /// Parse `reader` as a CSV with a single header row.
 ///
-/// The first non-empty row is treated as the header; every subsequent row is
-/// a data row aligned by position. Rows with fewer cells than the header are
-/// padded with empty strings; extra cells are dropped (the column wasn't in
-/// the header so we have nowhere to put them).
+/// Short rows are padded with empty strings to match the header width; extra
+/// cells beyond the header count are dropped.
 pub fn parse_csv<R: io::Read>(reader: R) -> Result<ParsedCsv, ImportError> {
     let mut rdr = csv::ReaderBuilder::new()
         .has_headers(true)

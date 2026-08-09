@@ -194,9 +194,8 @@ pub(crate) async fn import(pool: &PgPool, cfg: &Config, telemetry: &otel::Handle
     Ok(())
 }
 
-/// Whether an upsert inserted a new row, updated an existing one, or matched an
-/// existing row that needed no change. Derived from each upsert's conditional
-/// `DO UPDATE ... WHERE` + `RETURNING ... (xmax::text::bigint = 0)`.
+/// Outcome of an upsert, derived from the `DO UPDATE ... WHERE` guard and
+/// `RETURNING ... (xmax::text::bigint = 0)`.
 #[derive(Clone, Copy)]
 enum Outcome {
     Created,
@@ -205,8 +204,7 @@ enum Outcome {
 }
 
 impl Outcome {
-    /// Classify an upsert that returned a row: `inserted` (from `xmax = 0`) is
-    /// true for a fresh insert, false for an update.
+    /// `inserted` is `xmax = 0`: true for a fresh insert, false for an update.
     const fn from_insert(inserted: bool) -> Self {
         if inserted {
             Self::Created
