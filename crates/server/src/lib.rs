@@ -54,7 +54,7 @@ pub fn registry_router(state: AppState) -> Router {
 /// changes the registry.
 ///
 /// Separate from `router` so `--no-mcp` can drop just this subtree.
-pub fn mcp_router(state: AppState) -> Router {
+pub fn mcp_router(state: &AppState) -> Router {
     let cache = state.resource_cache();
     mcp_server::DatabaseService::new(state.db())
         .on_schema_change(move || cache.invalidate_all())
@@ -217,7 +217,7 @@ impl Server {
             }
 
             if self.options.mcp_enabled && !mcp_server::disabled_from_env() {
-                app = app.merge(mcp_router(state.clone()));
+                app = app.merge(mcp_router(&state));
             }
 
             // Outermost, after every merge, so it sees every route and opens

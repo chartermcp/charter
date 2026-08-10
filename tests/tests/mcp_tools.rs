@@ -51,7 +51,7 @@ async fn fresh_db() -> DbHarness {
 async fn spawn(pool: db::Pool) -> (String, Arc<dyn Database>) {
     let state = server::AppState::new(pool);
     let db = state.db();
-    let app = server::router(state.clone()).merge(server::mcp_router(state));
+    let app = server::router(state.clone()).merge(server::mcp_router(&state));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

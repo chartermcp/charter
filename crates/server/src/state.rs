@@ -14,9 +14,11 @@ use crate::middleware::resource_cache::ResourceCache;
 use crate::services::admin::{AdminAuthConfig, AdminAuthState};
 use crate::services::auth::{AuthConfig, AuthState};
 
-/// The infrastructure ports the application is built on, assembled by the
-/// binary's startup code and handed to [`AppState::from_backends`]. Bare-pool
-/// constructors derive these from a single `db::Pool` instead.
+/// The infrastructure ports the application is built on.
+///
+/// Assembled by the binary's startup code and handed to
+/// [`AppState::from_backends`]; bare-pool constructors derive them from a
+/// single `db::Pool` instead.
 pub struct Backends {
     /// Backend-agnostic record/registry data port; also backs the typed
     /// `db::auth::*` repositories via [`AuthState`].
