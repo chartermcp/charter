@@ -12,6 +12,8 @@ sha2 = "0.11.0"
 thiserror = "2"
 uuid = { version = "1", features = ["serde"] }
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
+# `Patch<T>`, the 3-state PATCH encoding shared by every Update* struct here.
+types = { path = "../types" }
 
 # Native Postgres backend.
 kernel = { path = "../kernel" }

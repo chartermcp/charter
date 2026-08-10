@@ -349,10 +349,15 @@ fn kind_of(field_type: &str) -> FieldKind {
 
 fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
     match op {
+        // Only an affirmative value is accepted: the SQL emitted for `is_null`
+        // is driven by `filter.op` alone (see `db::query::push_filter`), so
+        // `false`/`0` here would silently run as `is_null` instead of negating
+        // it — the caller wants `is_not_null` for that.
         DbFilterOp::IsNull | DbFilterOp::IsNotNull => match raw {
-            "true" | "false" | "1" | "0" => Ok(DbFilterValue::None),
+            "true" | "1" => Ok(DbFilterValue::None),
             _ => Err(format!(
-                "is_null / is_not_null take true|false (got {raw:?})"
+                "is_null / is_not_null take true|1; to negate, use the other \
+                operator instead of passing false (got {raw:?})"
             )),
         },
         DbFilterOp::In | DbFilterOp::Nin => parse_list(kind, raw),
@@ -429,7 +434,7 @@ mod tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    use db::ResourceRow;
+    use db::{DbFilterOp, ResourceRow};
 
     use super::{FieldRow, HashMap, MAX_LIMIT, ResourceContext, parse};
     use crate::context::Action;
@@ -555,6 +560,38 @@ mod tests {
         let errs = parse(&raw, &context).expect_err("unknown filter operator must be rejected");
         assert_eq!(errs[0].code, "UNKNOWN_OPERATOR");
         assert_eq!(errs[0].parameter, "price__zzz");
+    }
+
+    #[test]
+    fn filter_is_null_true_is_accepted() {
+        let context = ctx(vec![field("price", "number", true, false)]);
+        let raw = raw_params(&[("price__is_null", "true")]);
+
+        let opts = parse(&raw, &context).expect("is_null=true must be accepted");
+        assert_eq!(opts.filters.len(), 1);
+        assert_eq!(opts.filters[0].op, DbFilterOp::IsNull);
+    }
+
+    #[test]
+    fn filter_is_null_1_is_accepted() {
+        let context = ctx(vec![field("price", "number", true, false)]);
+        let raw = raw_params(&[("price__is_null", "1")]);
+
+        let opts = parse(&raw, &context).expect("is_null=1 must be accepted");
+        assert_eq!(opts.filters.len(), 1);
+        assert_eq!(opts.filters[0].op, DbFilterOp::IsNull);
+    }
+
+    #[test]
+    fn filter_is_null_false_is_rejected() {
+        let context = ctx(vec![field("price", "number", true, false)]);
+        let raw = raw_params(&[("price__is_null", "false")]);
+
+        // `false` must not silently run as `is_null`; the SQL is driven by the
+        // operator alone, so this value can only mislead.
+        let errs = parse(&raw, &context).expect_err("is_null=false must be rejected");
+        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].parameter, "price__is_null");
     }
 
     #[test]

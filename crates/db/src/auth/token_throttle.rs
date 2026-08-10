@@ -84,7 +84,7 @@ impl TokenThrottles {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("UPSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("UPSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 

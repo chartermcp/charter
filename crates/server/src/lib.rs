@@ -29,7 +29,7 @@ pub use handlers::openapi::{
 };
 pub use router::router;
 pub use services::admin::{AdminAuthConfig, AdminAuthState};
-pub use services::auth::config::AuthConfig;
+pub use services::auth::config::{AuthConfig, is_production};
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};
 pub use state::{AppState, Backends};
@@ -50,9 +50,20 @@ pub fn registry_router(state: AppState) -> Router {
     ))
 }
 
+/// The `/mcp` tool surface, wired to clear the resource cache when a tool
+/// changes the registry.
+///
+/// Separate from `router` so `--no-mcp` can drop just this subtree.
+pub fn mcp_router(state: AppState) -> Router {
+    let cache = state.resource_cache();
+    mcp_server::DatabaseService::new(state.db())
+        .on_schema_change(move || cache.invalidate_all())
+        .to_http()
+}
+
 /// Toggles for the optional sub-routers, set from the `serve` flags. Each
 /// field is mounted only when both the flag and its env opt-out allow it.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct ServerOptions {
     /// Mounts the `/docs` site. Cleared by `--no-docs`.
@@ -117,6 +128,8 @@ pub struct Server {
 }
 
 impl Server {
+    /// Configure a server; call [`Server::run`] to start it. `workers: None` sizes the
+    /// runtime to the host's available parallelism.
     pub const fn new(
         addr: SocketAddr,
         db: db::ConnectOptions,
@@ -204,7 +217,7 @@ impl Server {
             }
 
             if self.options.mcp_enabled && !mcp_server::disabled_from_env() {
-                app = app.merge(mcp_server::DatabaseService::new(state.db()).to_http());
+                app = app.merge(mcp_router(state.clone()));
             }
 
             // Outermost, after every merge, so it sees every route and opens
@@ -288,7 +301,7 @@ async fn shutdown_when_set(mut rx: tokio::sync::watch::Receiver<bool>) {
 }
 
 // signal handler registration failing is unrecoverable
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used)]
 async fn shutdown_signal() {
     let ctrl_c = async { tokio::signal::ctrl_c().await.expect("ctrl-c handler") };
 

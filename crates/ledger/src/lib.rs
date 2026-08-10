@@ -41,8 +41,7 @@ pub(crate) const TYPE_NAME: &str = "ledger";
 /// the admin/setup guards.
 pub fn routes<S>() -> axum::Router<S>
 where
-    kernel::Pool: axum::extract::FromRef<S>,
-    otel::Handle: axum::extract::FromRef<S>,
+    std::sync::Arc<dyn Ledger>: axum::extract::FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
     use axum::routing::get;

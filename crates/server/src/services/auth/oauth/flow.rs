@@ -41,7 +41,7 @@ pub(crate) enum CallbackOutcome {
     Reject,
 }
 
-#[allow(clippy::multiple_inherent_impl)] // AuthState is intentionally split: the repository bundle lives in `mod.rs`, the OAuth flow here.
+#[expect(clippy::multiple_inherent_impl)] // AuthState is intentionally split: the repository bundle lives in `mod.rs`, the OAuth flow here.
 impl AuthState {
     pub(crate) fn oauth_authorize(
         &self,
@@ -109,8 +109,10 @@ impl AuthState {
         .await?;
 
         let userinfo = fetch_userinfo(&self.http, cfg, &token.access_token).await?;
-        let profile =
-            OAuthProfile::parse(provider, &userinfo).map_err(|_| AuthError::InvalidCredentials)?;
+        let profile = OAuthProfile::parse(provider, &userinfo).map_err(|err| {
+            tracing::error!(?err, "oauth profile parse failed");
+            AuthError::InvalidCredentials
+        })?;
 
         let user_id = upsert_user_and_account(self, provider, &profile, &token).await?;
 

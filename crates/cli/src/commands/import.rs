@@ -18,7 +18,7 @@ Examples:
 /// success.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
-#[allow(clippy::doc_markdown)]
+#[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ImportArgs {
@@ -85,8 +85,6 @@ impl ImportArgs {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
 
     #[test]

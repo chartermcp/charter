@@ -2,16 +2,16 @@
 //! single-record show. No write handlers — records are appended
 //! programmatically via [`Ledger::append`].
 
+use std::sync::Arc;
+
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
-use kernel::Pool;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use validation::{Document, resource};
 
 use crate::error::Error;
-use crate::postgres::PostgresLedger;
 use crate::repository::{Ledger, LedgerFilter, LedgerRecord};
 
 /// Pagination defaults, matching the data-plane list grammar (`_limit`,
@@ -69,8 +69,7 @@ fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
 }
 
 pub(crate) async fn index(
-    State(pool): State<Pool>,
-    State(telemetry): State<otel::Handle>,
+    State(ledger): State<Arc<dyn Ledger>>,
     Query(q): Query<ListQuery>,
 ) -> Result<impl IntoResponse, Error> {
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
@@ -81,7 +80,6 @@ pub(crate) async fn index(
         subject_id: q.subject_id,
     };
 
-    let ledger = PostgresLedger::new(pool).with_telemetry(telemetry);
     let rows = ledger.list(&filter, limit, offset).await?;
     let total = ledger.count(&filter).await?;
 
@@ -90,14 +88,9 @@ pub(crate) async fn index(
 }
 
 pub(crate) async fn show(
-    State(pool): State<Pool>,
-    State(telemetry): State<otel::Handle>,
+    State(ledger): State<Arc<dyn Ledger>>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, Error> {
-    let row = PostgresLedger::new(pool)
-        .with_telemetry(telemetry)
-        .get(id)
-        .await?
-        .ok_or(Error::NotFound)?;
+    let row = ledger.get(id).await?.ok_or(Error::NotFound)?;
     Ok(Document::new(to_resource(&row)))
 }

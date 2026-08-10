@@ -141,7 +141,7 @@ impl Accounts {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 
@@ -160,7 +160,7 @@ impl Accounts {
     }
 
     /// Replace cached OAuth tokens (typically after a refresh).
-    #[allow(clippy::too_many_arguments)] // OAuth token bundle; struct wrapper adds no clarity at the single call site
+    #[expect(clippy::too_many_arguments)] // OAuth token bundle; struct wrapper adds no clarity at the single call site
     pub async fn update_tokens(
         &self,
         id: Uuid,

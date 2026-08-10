@@ -1,7 +1,7 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use db::Database;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -17,7 +17,14 @@ use crate::postgres::PostgresQueue;
 /// A worker claims it, calls `handle`, and on `Err` either retries with
 /// [`Job::backoff`] delay or moves it to `queue_failed_jobs` once
 /// `MAX_ATTEMPTS` is exhausted.
-#[async_trait]
+///
+/// Only ever used as a generic bound (`J: Job`), never `dyn Job`, so `handle`
+/// is a native `async fn` rather than `#[async_trait]` — no per-call boxed
+/// future. Written as `-> impl Future<...> + Send` rather than the `async fn`
+/// shorthand so the signature carries the `Send` bound the worker relies on
+/// to box the job future across its `tokio::spawn` boundary (see
+/// `registry::make_runner`); implementors can still use `async fn` in the
+/// `impl` block.
 pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// String discriminator stored in `queue_jobs.job_type`. Must be stable
     /// across deploys and unique per `Job` impl.
@@ -30,7 +37,7 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Total attempts before the job is permanently failed.
     const MAX_ATTEMPTS: i32 = 3;
 
-    async fn handle(self, ctx: JobContext) -> Result<(), JobError>;
+    fn handle(self, ctx: JobContext) -> impl Future<Output = Result<(), JobError>> + Send;
 
     /// Delay before retrying after the given (1-based) attempt failed.
     fn backoff(attempt: u32) -> Duration {

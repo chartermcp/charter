@@ -45,6 +45,7 @@ pub struct Validator {
 }
 
 impl Validator {
+    /// Start with no errors recorded.
     pub fn new() -> Self {
         Self::default()
     }
@@ -79,10 +80,12 @@ impl Validator {
         });
     }
 
+    /// True if no errors have been recorded yet.
     pub fn is_empty(&self) -> bool {
         self.errors.is_empty()
     }
 
+    /// Convert the accumulated errors into a result; `Ok(())` if none were recorded.
     pub fn finish(self) -> Result<(), ValidationErrors> {
         if self.errors.is_empty() {
             Ok(())

@@ -98,7 +98,7 @@ impl ServiceAccounts {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 

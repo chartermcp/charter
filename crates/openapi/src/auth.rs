@@ -7,9 +7,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
-use crate::schemas::{jsonapi_response, media_object};
+use crate::schemas::{id_path_parameter, json_request, jsonapi_response};
 
-const JSON_MEDIA_TYPE: &str = "application/json";
 const TAG: &str = "auth";
 
 /// Stable sample values shared with `crates/docs/src/example.rs` for deterministic docs.
@@ -599,16 +598,6 @@ fn oauth_callback_operation() -> Value {
     })
 }
 
-/// `requestBody` for a plain-JSON auth endpoint, with an embedded example.
-fn json_request(schema: Value, example: Value) -> Value {
-    json!({
-        "required": true,
-        "content": {
-            JSON_MEDIA_TYPE: media_object(schema, example)
-        }
-    })
-}
-
 /// `{ data: null, meta: { success } }` — sign-out and key revocation.
 fn null_data_success_schema() -> Value {
     json!({
@@ -755,15 +744,6 @@ fn api_key_resource_example() -> Value {
     })
 }
 
-fn id_path_parameter() -> Value {
-    json!({
-        "name": "id",
-        "in": "path",
-        "required": true,
-        "schema": { "type": "string", "format": "uuid" }
-    })
-}
-
 fn provider_path_parameter() -> Value {
     json!({
         "name": "provider",
@@ -812,7 +792,7 @@ mod tests {
     fn signup_request_documents_schema_and_example() {
         let spec = build_spec(&[], &[], &[], false);
         let body = &spec["paths"]["/api/auth/sign-up/email"]["post"]["requestBody"];
-        let content = &body["content"][JSON_MEDIA_TYPE];
+        let content = &body["content"][schemas::JSON_MEDIA_TYPE];
         let required = content["schema"]["required"].as_array().unwrap();
         let required: Vec<&str> = required.iter().filter_map(Value::as_str).collect();
         assert_eq!(required, vec!["name", "email", "password"]);

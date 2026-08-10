@@ -30,8 +30,12 @@ pub(crate) async fn require_admin(
 ) -> Response {
     let (mut parts, body) = req.into_parts();
 
-    let Ok(principal) = AdminPrincipal::from_request_parts(&mut parts, &state).await else {
-        return unauthorized();
+    let principal = match AdminPrincipal::from_request_parts(&mut parts, &state).await {
+        Ok(principal) => principal,
+        Err(err) => {
+            tracing::warn!(auth.error = %err, "control-plane principal resolution failed");
+            return unauthorized();
+        }
     };
 
     // Mirrors `resource_context`, so these requests still show up on the

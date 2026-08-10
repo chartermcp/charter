@@ -49,7 +49,7 @@ pub(crate) async fn handler(
         let user = match users
             .create(CreateUser {
                 name: body.name.trim().to_owned(),
-                email: email.clone(),
+                email,
                 email_verified: Some(false),
                 image: None,
                 role: Some(config.default_role.clone()),

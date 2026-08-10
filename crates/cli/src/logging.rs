@@ -4,14 +4,16 @@
 //! Named `logging` rather than `tracing` so it doesn't shadow the crate.
 use tracing_subscriber::EnvFilter;
 
-/// Work out the log filter from `verbosity`. Both subscriber paths call this,
-/// so they can't disagree about what `-v` means.
+/// Work out the log filter from `verbosity` and the raw `RUST_LOG` value.
+/// Both subscriber paths call this, so they can't disagree about what `-v`
+/// means. Takes `rust_log` explicitly rather than reading the environment
+/// itself, so tests can drive it without mutating process globals.
 ///
 /// A usable `RUST_LOG` wins outright. Otherwise `0` is `info`, `1` is `debug`,
 /// and anything more is `trace`. The floor is `info` rather than `warn` because
 /// the bind-address line has to be visible with no flags to diagnose a port
 /// conflict.
-pub(crate) fn filter(verbosity: u8) -> String {
+pub(crate) fn filter(verbosity: u8, rust_log: Option<&str>) -> String {
     let default_level = match verbosity {
         0 => "info",
         1 => "debug",
@@ -32,9 +34,9 @@ pub(crate) fn filter(verbosity: u8) -> String {
         )
     };
 
-    match std::env::var("RUST_LOG") {
+    match rust_log {
         // Check it parses, rather than passing on something broken.
-        Ok(value) if EnvFilter::try_new(&value).is_ok() => value,
+        Some(value) if EnvFilter::try_new(value).is_ok() => value.to_owned(),
         _ => default,
     }
 }
@@ -44,30 +46,18 @@ pub(crate) fn filter(verbosity: u8) -> String {
 /// Writes to stderr, since `charter mcp` uses stdout for JSON-RPC. Installing
 /// twice is harmless; the second call does nothing.
 pub(crate) fn install(verbosity: u8) {
+    let rust_log = std::env::var("RUST_LOG").ok();
     drop(
         tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
-            .with_env_filter(EnvFilter::new(filter(verbosity)))
+            .with_env_filter(EnvFilter::new(filter(verbosity, rust_log.as_deref())))
             .try_init(),
     );
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
-
-    /// `RUST_LOG` is process-wide and these tests run in parallel, so they
-    /// have to take turns.
-    static RUST_LOG_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Take the lock, ignoring poisoning so one panic doesn't fail the rest.
-    fn lock_rust_log() -> std::sync::MutexGuard<'static, ()> {
-        RUST_LOG_GUARD
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
 
     #[test]
     fn installing_twice_does_not_panic() {
@@ -77,14 +67,6 @@ mod tests {
 
     #[test]
     fn filter_falls_back_to_verbosity_when_rust_log_is_unset_or_unparseable() {
-        let _guard = lock_rust_log();
-
-        // SAFETY: `_guard` excludes every other test that touches `RUST_LOG`.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::remove_var("RUST_LOG");
-        }
-
         // Checked individually, so adding another noisy dependency later
         // doesn't look like a regression.
         let floored = [
@@ -97,7 +79,7 @@ mod tests {
             "opentelemetry_sdk=info",
         ];
 
-        let quiet = filter(0);
+        let quiet = filter(0, None);
         assert_eq!(quiet, "info,sqlx::postgres::notice=warn");
         for directive in floored {
             assert!(
@@ -107,7 +89,7 @@ mod tests {
         }
 
         for (verbosity, level) in [(1, "debug"), (2, "trace"), (3, "trace")] {
-            let value = filter(verbosity);
+            let value = filter(verbosity, None);
             assert!(
                 value.starts_with(level),
                 "filter({verbosity}) should default to {level}: {value}"
@@ -129,7 +111,7 @@ mod tests {
     fn filter_output_always_parses_as_an_env_filter() {
         // `install` passes this straight to `EnvFilter::new`, which panics.
         for verbosity in 0..=3u8 {
-            let value = filter(verbosity);
+            let value = filter(verbosity, None);
             assert!(
                 EnvFilter::try_new(&value).is_ok(),
                 "filter({verbosity}) produced an unparseable directive list: {value}"
@@ -139,22 +121,9 @@ mod tests {
 
     #[test]
     fn filter_lets_a_parseable_rust_log_win_outright() {
-        let _guard = lock_rust_log();
-
-        // SAFETY: `_guard` excludes every other test that touches `RUST_LOG`.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("RUST_LOG", "warn");
-        }
         // Wins at every level, over both kinds of quietening above.
         for verbosity in 0..=3u8 {
-            assert_eq!(filter(verbosity), "warn");
-        }
-
-        // SAFETY: restore process state so later tests see it unset again.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::remove_var("RUST_LOG");
+            assert_eq!(filter(verbosity, Some("warn")), "warn");
         }
     }
 }

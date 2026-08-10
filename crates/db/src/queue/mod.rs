@@ -80,6 +80,52 @@ impl Jobs {
         enqueue_one_tx(tx, &input).await
     }
 
+    /// Enqueue many jobs in one round trip, inside an existing transaction.
+    /// The jobs are packed into a single jsonb array and exploded server-side
+    /// with `WITH ORDINALITY`, so the `ORDER BY ord` on the insert's source
+    /// keeps the returned ids in the same order as `inputs`.
+    pub async fn enqueue_many_in(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        inputs: &[EnqueueJob],
+    ) -> Result<Vec<Uuid>> {
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let elems: Vec<serde_json::Value> = inputs
+            .iter()
+            .map(|input| {
+                serde_json::json!({
+                    "queue": input.queue,
+                    "job_type": input.job_type,
+                    "payload": input.payload,
+                    "max_attempts": input.max_attempts,
+                    "available_at": input.available_at,
+                    "batch_id": input.batch_id,
+                })
+            })
+            .collect();
+
+        let rows: Vec<(Uuid,)> = sqlx::query_as(
+            r"INSERT INTO queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
+              SELECT j->>'queue',
+                     j->>'job_type',
+                     j->'payload',
+                     (j->>'max_attempts')::int,
+                     (j->>'available_at')::timestamptz,
+                     (j->>'batch_id')::uuid
+              FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS t(j, ord)
+              ORDER BY ord
+              RETURNING id",
+        )
+        .bind(serde_json::Value::Array(elems))
+        .fetch_all(&mut **tx)
+        .await?;
+
+        Ok(rows.into_iter().map(|(id,)| id).collect())
+    }
+
     /// Atomically reserve the next runnable job from any of `queues`. If the
     /// worker dies before `complete`/`fail`, the row becomes claimable again
     /// once `reserved_until` (bounded by `visibility_secs`) is past.

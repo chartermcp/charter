@@ -8,8 +8,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
+use crate::schemas::{id_path_parameter, json_request, jsonapi_response};
 
-const JSON_MEDIA_TYPE: &str = "application/json";
 const TAG: &str = "metadata";
 
 /// Stable sample values for deterministic generated examples: `EXAMPLE_ID` is
@@ -498,34 +498,6 @@ fn admin_security() -> Value {
     json!([{ "BearerAuth": [] }])
 }
 
-/// `requestBody` for a plain-JSON registry endpoint, with an embedded example.
-fn json_request(schema: Value, example: Value) -> Value {
-    json!({
-        "required": true,
-        "content": {
-            JSON_MEDIA_TYPE: media_object(schema, example)
-        }
-    })
-}
-
-/// A JSON:API success response with an embedded example.
-fn jsonapi_response(description: &str, schema: Value, example: Value) -> Value {
-    json!({
-        "description": description,
-        "content": {
-            schemas::JSONAPI_MEDIA_TYPE: media_object(schema, example)
-        }
-    })
-}
-
-/// One `content.<media>` entry: schema + embedded example.
-fn media_object(schema: Value, example: Value) -> Value {
-    let mut media = Map::new();
-    media.insert("schema".to_owned(), schema);
-    media.insert("example".to_owned(), example);
-    Value::Object(media)
-}
-
 /// `{ data: <resource> }`.
 fn single_schema(resource: &Value) -> Value {
     json!({
@@ -631,15 +603,6 @@ fn retry_config_schema() -> Value {
     })
 }
 
-fn id_path_parameter() -> Value {
-    json!({
-        "name": "id",
-        "in": "path",
-        "required": true,
-        "schema": { "type": "string", "format": "uuid" }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,7 +644,7 @@ mod tests {
     fn create_documents_schema_and_example() {
         let spec = build_spec(&[], &[], &[], true);
         let body = &spec["paths"]["/v1/metadata/fields"]["post"]["requestBody"];
-        let content = &body["content"][JSON_MEDIA_TYPE];
+        let content = &body["content"][schemas::JSON_MEDIA_TYPE];
         let required: Vec<&str> = content["schema"]["required"]
             .as_array()
             .unwrap()

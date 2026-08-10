@@ -177,7 +177,7 @@ impl Manager {
         for (i, segment) in path.iter().enumerate() {
             let escaped = escape_sql_literal(segment)?;
             let op = if i == path.len() - 1 { "->>" } else { "->" };
-            #[allow(clippy::expect_used)] // invariant: write! to String never fails
+            #[expect(clippy::expect_used)] // invariant: write! to String never fails
             {
                 write!(expr, "{op}'{escaped}'").expect("write! to String cannot fail");
             }

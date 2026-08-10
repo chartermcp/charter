@@ -251,10 +251,10 @@ impl FromRef<AppState> for Key {
     }
 }
 
-// Lets the merged read-only `ledger` routes extract `State<Pool>`.
-impl FromRef<AppState> for Pool {
+// Lets the merged read-only `ledger` routes extract `State<Arc<dyn Ledger>>`.
+impl FromRef<AppState> for Arc<dyn Ledger> {
     fn from_ref(state: &AppState) -> Self {
-        state.pool()
+        state.ledger()
     }
 }
 

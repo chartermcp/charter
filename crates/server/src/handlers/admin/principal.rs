@@ -6,14 +6,14 @@
 //! `admins` table is itself the permission; there is no role to compare.
 
 use axum::extract::FromRequestParts;
-use axum::http::header::AUTHORIZATION;
+use axum::http::StatusCode;
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use db::auth::AdminRow;
 use oidc::Claims;
 use validation::ErrorDocument;
 
+use crate::http::bearer_token;
 use crate::services::admin::resolve_admin;
 use crate::state::AppState;
 
@@ -71,7 +71,7 @@ impl FromRequestParts<AppState> for AdminPrincipal {
             return Err(AdminRejection);
         };
 
-        let Some(token) = bearer_token(&parts.headers) else {
+        let Some(token) = bearer_token::parse(&parts.headers) else {
             return Err(AdminRejection);
         };
 
@@ -98,14 +98,4 @@ impl FromRequestParts<AppState> for AdminPrincipal {
             }
         }
     }
-}
-
-/// Pull out the bearer token, accepting either capitalization.
-fn bearer_token(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
-    let rest = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))?;
-    let trimmed = rest.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }

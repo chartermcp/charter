@@ -9,6 +9,7 @@ use db::Record;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use types::Patch;
 use uuid::Uuid;
 
 /// A record as returned by the tools.
@@ -263,14 +264,13 @@ impl From<CreateResourceParams> for types::CreateResourceInput {
 }
 
 /// Arguments for `update_resource`.
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct UpdateResourceParams {
     /// Resource to update, by name or UUID.
     pub resource: String,
     /// New description. Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub description: Option<Option<String>>,
+    #[serde(default)]
+    pub description: Patch<String>,
     /// Whether the resource is exposed through the API. Omit to leave
     /// unchanged.
     #[serde(default)]
@@ -397,7 +397,6 @@ impl CreateFieldParams {
 }
 
 /// Arguments for `update_field`.
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct UpdateFieldParams {
     /// UUID of the field to update.
@@ -422,14 +421,14 @@ pub struct UpdateFieldParams {
     #[serde(default)]
     pub unique: Option<bool>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub display_name: Option<Option<String>>,
+    #[serde(default)]
+    pub display_name: Patch<String>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub description: Option<Option<String>>,
+    #[serde(default)]
+    pub description: Patch<String>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub content_type: Option<Option<String>>,
+    #[serde(default)]
+    pub content_type: Patch<String>,
     /// Omit to leave unchanged. This column has no PATCH-clear state — pass
     /// a value or omit the key.
     #[serde(default)]
@@ -443,11 +442,11 @@ pub struct UpdateFieldParams {
     #[serde(default)]
     pub validations: Option<Vec<Value>>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub generated_from: Option<Option<Value>>,
+    #[serde(default)]
+    pub generated_from: Patch<Value>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub relations: Option<Option<RelationParam>>,
+    #[serde(default)]
+    pub relations: Patch<RelationParam>,
 }
 
 impl From<UpdateFieldParams> for types::UpdateFieldInput {
@@ -465,9 +464,7 @@ impl From<UpdateFieldParams> for types::UpdateFieldInput {
             enum_values: params.enum_values,
             validations: params.validations,
             generated_from: params.generated_from,
-            relations: params
-                .relations
-                .map(|inner| inner.map(RelationParam::into_value)),
+            relations: params.relations.map(RelationParam::into_value),
         }
     }
 }
@@ -529,7 +526,6 @@ impl GrantPermissionParams {
 }
 
 /// Arguments for `update_permission`.
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct UpdatePermissionParams {
     /// UUID of the permission to update.
@@ -546,11 +542,11 @@ pub struct UpdatePermissionParams {
     #[serde(default)]
     pub fields: Option<Vec<String>>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub filters: Option<Option<Vec<Value>>>,
+    #[serde(default)]
+    pub filters: Patch<Vec<Value>>,
     /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default, deserialize_with = "types::some")]
-    pub checks: Option<Option<Vec<Value>>>,
+    #[serde(default)]
+    pub checks: Patch<Vec<Value>>,
 }
 
 impl From<UpdatePermissionParams> for types::UpdatePermissionInput {
@@ -632,7 +628,7 @@ impl From<db::ResourceRow> for ResourceOut {
 /// A field as returned by the schema tools.
 ///
 /// Mirrors [`db::FieldRow`] field-for-field.
-#[allow(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
+#[expect(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct FieldOut {
     /// Primary key of the field.
@@ -747,6 +743,7 @@ impl From<db::PermissionRow> for PermissionOut {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use types::Patch;
     use uuid::Uuid;
 
     use super::{CreateResourceParams, DeleteFieldParams, UpdateFieldParams};
@@ -776,27 +773,27 @@ mod tests {
             sortable: None,
             searchable: None,
             unique: None,
-            display_name: None,
-            description: None,
-            content_type: None,
+            display_name: Patch::Unchanged,
+            description: Patch::Unchanged,
+            content_type: Patch::Unchanged,
             default_value: None,
             enum_values: None,
             validations: None,
-            generated_from: None,
-            relations: Some(Some(super::RelationParam {
+            generated_from: Patch::Unchanged,
+            relations: Patch::Set(super::RelationParam {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
                 cardinality: "many-to-one".to_owned(),
-            })),
+            }),
         };
         let input = types::UpdateFieldInput::from(params);
         assert_eq!(
             input.relations,
-            Some(Some(json!({
+            Patch::Set(json!({
                 "resource": "users",
                 "field": "id",
                 "type": "many-to-one",
-            })))
+            }))
         );
     }
 
@@ -809,17 +806,17 @@ mod tests {
             sortable: None,
             searchable: None,
             unique: None,
-            display_name: None,
-            description: None,
-            content_type: None,
+            display_name: Patch::Unchanged,
+            description: Patch::Unchanged,
+            content_type: Patch::Unchanged,
             default_value: None,
             enum_values: None,
             validations: None,
-            generated_from: None,
-            relations: Some(None),
+            generated_from: Patch::Unchanged,
+            relations: Patch::Clear,
         };
         let input = types::UpdateFieldInput::from(params);
-        assert_eq!(input.relations, Some(None));
+        assert_eq!(input.relations, Patch::Clear);
     }
 
     #[test]

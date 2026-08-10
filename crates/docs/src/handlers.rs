@@ -21,11 +21,12 @@ use crate::views::{
 /// `GET /docs` — the introduction page and resource index.
 pub(crate) async fn landing(State(state): State<DocsState>) -> Result<Response, DocsError> {
     let Loaded { spec, .. } = load::load(&state.db).await?;
+    let nav = build::nav(&spec);
     let template = LandingTemplate {
         toc: landing_toc(),
         description: build::spec_description(&spec),
-        resources: build::nav(&spec),
-        shell: Shell::new(&spec, &state.display_name, None, state.version),
+        resources: nav.clone(),
+        shell: Shell::new(nav, &state.display_name, None, state.version),
     };
     views::render(&template, StatusCode::OK)
 }
@@ -41,16 +42,17 @@ pub(crate) async fn resource(
         fields,
     } = load::load(&state.db).await?;
 
+    let nav = build::nav(&spec);
     if let Some(doc) = build::resource_doc(&spec, &resources, &fields, &name) {
         let template = ResourceTemplate {
             toc: build::resource_toc(&doc),
-            shell: Shell::new(&spec, &state.display_name, Some(name), state.version),
+            shell: Shell::new(nav, &state.display_name, Some(name), state.version),
             resource: doc,
         };
         views::render(&template, StatusCode::OK)
     } else {
         let template = NotFoundTemplate {
-            shell: Shell::new(&spec, &state.display_name, None, state.version),
+            shell: Shell::new(nav, &state.display_name, None, state.version),
             toc: Vec::new(),
             message: format!("No resource named \u{201c}{name}\u{201d} is documented."),
         };
@@ -64,12 +66,13 @@ pub(crate) async fn auth_page(
     Path(group): Path<String>,
 ) -> Result<Response, DocsError> {
     let Loaded { spec, .. } = load::load(&state.db).await?;
+    let nav = build::nav(&spec);
 
     if let Some(page) = build::auth_page(&spec, &group) {
         let template = AuthTemplate {
             toc: build::auth_toc(&page),
             shell: Shell::new(
-                &spec,
+                nav,
                 &state.display_name,
                 Some(format!("auth/{group}")),
                 state.version,
@@ -79,7 +82,7 @@ pub(crate) async fn auth_page(
         views::render(&template, StatusCode::OK)
     } else {
         let template = NotFoundTemplate {
-            shell: Shell::new(&spec, &state.display_name, None, state.version),
+            shell: Shell::new(nav, &state.display_name, None, state.version),
             toc: Vec::new(),
             message: format!("No authentication page named \u{201c}{group}\u{201d} is documented."),
         };
@@ -94,12 +97,13 @@ pub(crate) async fn metadata_page(
     Path(group): Path<String>,
 ) -> Result<Response, DocsError> {
     let Loaded { spec, .. } = load::load(&state.db).await?;
+    let nav = build::nav(&spec);
 
     if let Some(page) = build::metadata_page(&spec, &group) {
         let template = MetadataTemplate {
             toc: build::metadata_toc(&page),
             shell: Shell::new(
-                &spec,
+                nav,
                 &state.display_name,
                 Some(format!("metadata/{group}")),
                 state.version,
@@ -109,7 +113,7 @@ pub(crate) async fn metadata_page(
         views::render(&template, StatusCode::OK)
     } else {
         let template = NotFoundTemplate {
-            shell: Shell::new(&spec, &state.display_name, None, state.version),
+            shell: Shell::new(nav, &state.display_name, None, state.version),
             toc: Vec::new(),
             message: format!("No metadata page named \u{201c}{group}\u{201d} is documented."),
         };

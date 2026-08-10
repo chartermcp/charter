@@ -5,6 +5,7 @@
 //! `value` (`claim`-based filters are skipped with a warn-log). A shared
 //! `HashSet<(type, id)>` prevents re-emission and cycles.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use db::{Cardinality, FieldRow, Record, ResourceWithRelations};
@@ -52,31 +53,27 @@ pub(super) async fn resolve(
     let mut cache: HashMap<String, ResourceWithRelations> = HashMap::new();
     let mut seen: HashSet<(String, Uuid)> = HashSet::new();
     let mut errors: Vec<ParamError> = Vec::new();
+    let mut walk = WalkState {
+        cache: &mut cache,
+        seen: &mut seen,
+        sideload: &mut sideload,
+    };
 
-    let mut current: Vec<Frame> = vec![Frame {
+    let mut current = vec![Frame {
         type_name: parent_ctx.resource.name.clone(),
-        records: parent_records.to_vec(),
+        records: Cow::Borrowed(parent_records),
         allowed_fields: parent_ctx.allowed_fields.clone(),
         subtree: include.clone(),
         is_root: true,
     }];
 
     while !current.is_empty() {
-        let mut next: Vec<Frame> = Vec::new();
+        let mut next = Vec::new();
 
         for frame in &current {
             for (relation_name, subtree) in frame.subtree.iter() {
-                let outcome = process_relation(
-                    service,
-                    role,
-                    frame,
-                    relation_name,
-                    subtree,
-                    &mut cache,
-                    &mut seen,
-                    &mut sideload,
-                )
-                .await;
+                let outcome =
+                    process_relation(service, role, frame, relation_name, subtree, &mut walk).await;
                 match outcome {
                     Ok(Some(next_frame)) => next.push(next_frame),
                     Ok(None) => {}
@@ -95,9 +92,12 @@ pub(super) async fn resolve(
     Ok(sideload)
 }
 
-struct Frame {
+struct Frame<'a> {
     type_name: String,
-    records: Vec<Record>,
+    /// The root frame borrows the caller's records; every child frame owns
+    /// rows freshly fetched via `list_by_ids`, so only the root avoids a
+    /// clone of every parent record (including its arbitrary-size `data`).
+    records: Cow<'a, [Record]>,
     allowed_fields: Vec<FieldRow>,
     subtree: IncludeTree,
     /// `true` only for the parent frame; child frames don't emit
@@ -110,17 +110,23 @@ enum StepError {
     Fatal(String),
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn process_relation(
+/// The BFS walk state threaded through every `process_relation` step: a
+/// resource-metadata cache, a dedup/cycle-guard set, and the accumulating
+/// result. Bundled together since they're always read and mutated as a unit.
+struct WalkState<'a> {
+    cache: &'a mut HashMap<String, ResourceWithRelations>,
+    seen: &'a mut HashSet<(String, Uuid)>,
+    sideload: &'a mut Sideload,
+}
+
+async fn process_relation<'a>(
     service: &ResourceService,
     role: &str,
-    frame: &Frame,
+    frame: &Frame<'a>,
     relation_name: &str,
     subtree: &IncludeTree,
-    cache: &mut HashMap<String, ResourceWithRelations>,
-    seen: &mut HashSet<(String, Uuid)>,
-    sideload: &mut Sideload,
-) -> Result<Option<Frame>, StepError> {
+    walk: &mut WalkState<'_>,
+) -> Result<Option<Frame<'a>>, StepError> {
     let field = frame
         .allowed_fields
         .iter()
@@ -156,7 +162,7 @@ async fn process_relation(
 
     let target_type = rel.resource.as_str();
 
-    if !cache.contains_key(target_type) {
+    if !walk.cache.contains_key(target_type) {
         let loaded = service
             .resources
             .find(target_type)
@@ -167,9 +173,9 @@ async fn process_relation(
                     "include target resource {target_type:?} does not exist"
                 )))
             })?;
-        cache.insert(target_type.to_owned(), loaded);
+        walk.cache.insert(target_type.to_owned(), loaded);
     }
-    let target = &cache[target_type];
+    let target = &walk.cache[target_type];
 
     let perm = pick_permission(&target.permissions, role, Action::Read).ok_or_else(|| {
         StepError::Bad(bad(format!(
@@ -186,7 +192,7 @@ async fn process_relation(
 
     let mut back_pointers: Vec<(Uuid, Option<Uuid>)> = Vec::with_capacity(frame.records.len());
     let mut id_set: HashSet<Uuid> = HashSet::new();
-    for record in &frame.records {
+    for record in frame.records.iter() {
         let raw = record.data.as_object().and_then(|m| m.get(relation_name));
         let fk = extract_fk(raw, record.id, relation_name);
         back_pointers.push((record.id, fk));
@@ -216,7 +222,7 @@ async fn process_relation(
                 }),
                 _ => json!({ "data": null }),
             };
-            sideload
+            walk.sideload
                 .by_parent
                 .entry(*parent_id)
                 .or_default()
@@ -227,8 +233,8 @@ async fn process_relation(
     let mut next_records = Vec::new();
     for (id, row) in rows_by_id {
         // Already-seen records aren't re-emitted or re-followed — cycle termination.
-        if seen.insert((target_type.to_owned(), id)) {
-            sideload
+        if walk.seen.insert((target_type.to_owned(), id)) {
+            walk.sideload
                 .included
                 .push(to_resource_object(target_type, row.clone(), &allowed));
             next_records.push(row);
@@ -240,7 +246,7 @@ async fn process_relation(
     }
     Ok(Some(Frame {
         type_name: target_type.to_owned(),
-        records: next_records,
+        records: Cow::Owned(next_records),
         allowed_fields: allowed,
         subtree: subtree.clone(),
         is_root: false,

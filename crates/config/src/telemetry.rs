@@ -72,14 +72,14 @@ where
 ///
 /// Takes `&Vec<T>` rather than `&[T]` because it's a `fn` pointer passed to
 /// [`traced`]; the deref coercion clippy's `ptr_arg` suggests can't happen there.
-#[allow(clippy::ptr_arg)]
+#[expect(clippy::ptr_arg)]
 pub(crate) fn len_of<T>(rows: &Vec<T>) -> u64 {
     u64::try_from(rows.len()).unwrap_or(u64::MAX)
 }
 
 /// `rows` callback for a statement returning at most one row. Takes
 /// `&Option<T>` for the same reason as [`len_of`].
-#[allow(clippy::ref_option)]
+#[expect(clippy::ref_option)]
 pub(crate) fn one_if_some<T>(row: &Option<T>) -> u64 {
     u64::from(row.is_some())
 }

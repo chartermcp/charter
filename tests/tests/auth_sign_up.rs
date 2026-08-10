@@ -11,7 +11,7 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, assert_json_api_error};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -120,8 +120,7 @@ async fn sign_up_email_rejects_weak_password_per_policy() {
             .expect("request completes");
 
         let status = response.status();
-        assert_jsonapi_content_type(&response);
-        let body: Value = response.json().await.expect("json body");
+        let body = assert_json_api_error(response, 422).await;
         assert_eq!(
             status, 422,
             "case {:?}: expected 422, got {} (body={body})",
@@ -165,9 +164,9 @@ async fn sign_up_email_rejects_missing_fields() {
         .expect("request completes");
 
     // JSON:API 400 envelope, not axum's default text/plain 422.
-    assert_eq!(response.status(), 400, "expected 400 Bad Request");
-    assert_jsonapi_content_type(&response);
-    let body: Value = response.json().await.expect("json body");
+    let status = response.status();
+    let body = assert_json_api_error(response, 400).await;
+    assert_eq!(status, 400, "expected 400 Bad Request");
     assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
     assert!(
         body["errors"][0]["detail"]
@@ -191,9 +190,9 @@ async fn sign_up_email_rejects_empty_body() {
         .await
         .expect("request completes");
 
-    assert_eq!(response.status(), 400);
-    assert_jsonapi_content_type(&response);
-    let body: Value = response.json().await.expect("json body");
+    let status = response.status();
+    let body = assert_json_api_error(response, 400).await;
+    assert_eq!(status, 400);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
 }
 
@@ -227,9 +226,9 @@ async fn sign_up_email_rejects_duplicate_email_without_leaking() {
 
     // Same envelope as an invalid email format, with no hint the address
     // already exists.
-    assert_eq!(response.status(), 422);
-    assert_jsonapi_content_type(&response);
-    let body: Value = response.json().await.expect("json body");
+    let status = response.status();
+    let body = assert_json_api_error(response, 422).await;
+    assert_eq!(status, 422);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("invalid_email"));
     assert_eq!(
         body["errors"][0]["title"].as_str(),
@@ -258,9 +257,9 @@ async fn unknown_route_returns_jsonapi_404() {
         .await
         .expect("request completes");
 
-    assert_eq!(response.status(), 404);
-    assert_jsonapi_content_type(&response);
-    let body: Value = response.json().await.expect("json body");
+    let status = response.status();
+    let body = assert_json_api_error(response, 404).await;
+    assert_eq!(status, 404);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
 }
 
@@ -275,9 +274,9 @@ async fn wrong_method_returns_jsonapi_405() {
         .await
         .expect("request completes");
 
-    assert_eq!(response.status(), 405);
-    assert_jsonapi_content_type(&response);
-    let body: Value = response.json().await.expect("json body");
+    let status = response.status();
+    let body = assert_json_api_error(response, 405).await;
+    assert_eq!(status, 405);
     assert_eq!(
         body["errors"][0]["code"].as_str(),
         Some("METHOD_NOT_ALLOWED")

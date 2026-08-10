@@ -30,15 +30,16 @@ impl IncludeTree {
         self.0.iter()
     }
 
+    /// Look up a direct child by segment name; `None` when absent, never a
+    /// panic. Real callers (`sideload.rs`) use [`Self::iter`] instead — this
+    /// exists for tests that check a specific path landed where expected.
+    #[cfg(test)]
+    pub(crate) fn get(&self, key: &str) -> Option<&Self> {
+        self.0.get(key)
+    }
+
     fn entry(&mut self, key: String) -> &mut Self {
         self.0.entry(key).or_default()
-    }
-}
-
-impl std::ops::Index<&str> for IncludeTree {
-    type Output = Self;
-    fn index(&self, key: &str) -> &Self {
-        &self.0[key]
     }
 }
 
@@ -160,7 +161,10 @@ mod tests {
         let allowed = HashMap::from([("listed_by", &listed_by)]);
         let tree = parse_include("listed_by", &allowed, "properties").expect("parses");
         assert!(tree.0.contains_key("listed_by"));
-        assert!(tree["listed_by"].is_empty(), "leaf");
+        assert!(
+            tree.get("listed_by").expect("listed_by present").is_empty(),
+            "leaf"
+        );
     }
 
     #[test]
@@ -168,7 +172,12 @@ mod tests {
         let property_id = relation_field("property_id");
         let allowed = HashMap::from([("property_id", &property_id)]);
         let tree = parse_include("property_id.listed_by", &allowed, "favorites").expect("parses");
-        assert!(tree["property_id"].0.contains_key("listed_by"));
+        assert!(
+            tree.get("property_id")
+                .expect("property_id present")
+                .0
+                .contains_key("listed_by")
+        );
     }
 
     #[test]

@@ -54,6 +54,6 @@ pub(crate) struct ResourceContext {
     pub(crate) allowed_fields: Vec<FieldRow>,
     pub(crate) filters: Option<Value>,
     /// Row-level check array; carried for parity, not yet consumed.
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub(crate) checks: Option<Value>,
 }

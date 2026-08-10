@@ -52,7 +52,7 @@ pub trait Database: Send + Sync {
     async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 
     /// Begin a transaction; dropping the handle without [`Transaction::commit`]
-    /// rolls back. Backends without transaction support return [`DatabaseError::Backend`].
+    /// rolls back. Backends without transaction support return [`DatabaseError::Internal`].
     async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>>;
 }
 
@@ -64,7 +64,7 @@ pub trait Transaction: Send {
     async fn execute(&mut self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 
     /// Commit the transaction. After this — or on drop without committing — the
-    /// handle is spent and further calls return [`DatabaseError::Backend`].
+    /// handle is spent and further calls return [`DatabaseError::Internal`].
     async fn commit(&mut self) -> DatabaseResult<()>;
 }
 
@@ -74,7 +74,7 @@ pub trait Transaction: Send {
 #[async_trait::async_trait]
 pub trait DatabaseExt: Database {
     /// Run a statement and deserialize each (single-jsonb-column) row into
-    /// `T`. A shape mismatch surfaces as [`DatabaseError::Backend`].
+    /// `T`. A shape mismatch surfaces as [`DatabaseError::Internal`].
     async fn query_as<T: DeserializeOwned>(
         &self,
         sql: &str,
@@ -85,7 +85,7 @@ pub trait DatabaseExt: Database {
             .into_iter()
             .map(serde_json::from_value)
             .collect::<Result<Vec<T>, _>>()
-            .map_err(|e| DatabaseError::Backend(e.to_string()))
+            .map_err(|e| DatabaseError::Internal(e.to_string()))
     }
 }
 
@@ -106,7 +106,7 @@ pub trait TransactionExt: Transaction {
             .into_iter()
             .map(serde_json::from_value)
             .collect::<Result<Vec<T>, _>>()
-            .map_err(|e| DatabaseError::Backend(e.to_string()))
+            .map_err(|e| DatabaseError::Internal(e.to_string()))
     }
 }
 

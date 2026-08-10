@@ -24,7 +24,8 @@ pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
         | DatabaseError::ForeignKeyViolation { .. }
         | DatabaseError::NotNullViolation { .. }
         | DatabaseError::CheckViolation { .. }
-        | DatabaseError::Backend(_) => {
+        | DatabaseError::Backend(_)
+        | DatabaseError::Internal(_) => {
             ErrorData::internal_error(format!("query against {table:?} failed: {err}"), None)
         }
     }

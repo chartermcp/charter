@@ -22,48 +22,15 @@ use std::time::{Duration, Instant};
 use db::{
     Batches, CreatePermission, Permissions, PermissionsFilter, ResourceWithRelations, Resources,
 };
-use integration_tests::{TestApp, step, unique_email};
+use integration_tests::{Roles, TestApp, signup_homes_roles, step};
 use queue::Worker;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-struct Roles {
-    user: reqwest::Client,
-    user_id: Uuid,
-    agent: reqwest::Client,
-    agent_id: Uuid,
-}
-
 async fn setup() -> (TestApp, Roles) {
     let app = TestApp::spawn_with_homes_registry().await;
-
-    let (user, user_id) = app
-        .signup_with_role(
-            "Regular User",
-            &unique_email("user"),
-            "correct-horse-battery-staple",
-            None,
-        )
-        .await;
-
-    let (agent, agent_id) = app
-        .signup_with_role(
-            "Agent Smith",
-            &unique_email("agent"),
-            "correct-horse-battery-staple",
-            Some("agent"),
-        )
-        .await;
-
-    (
-        app,
-        Roles {
-            user,
-            user_id,
-            agent,
-            agent_id,
-        },
-    )
+    let roles = signup_homes_roles(&app).await;
+    (app, roles)
 }
 
 async fn load_resource(app: &TestApp, name: &str) -> ResourceWithRelations {

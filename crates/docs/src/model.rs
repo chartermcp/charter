@@ -4,6 +4,7 @@
 //! spec; the `#[derive(Template)]` wrappers in [`crate::views`] borrow these.
 
 /// A single entry in the left navigation sidebar (and the landing-page grid).
+#[derive(Clone)]
 pub(crate) struct NavItem {
     /// Resource name as it appears in the spec / URL (e.g. `properties`).
     pub(crate) name: String,

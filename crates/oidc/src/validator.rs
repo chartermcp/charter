@@ -136,9 +136,16 @@ impl Validator {
     fn check_lifetime(&self, claims: &Claims) -> Result<()> {
         let max = self.config.max_token_lifetime.as_secs();
         let start = claims.iat.unwrap_or_else(unix_now);
-        let lifetime = claims.exp.saturating_sub(start);
+        // `checked_sub` + the `> 0` filter, rather than `saturating_sub`, so a
+        // token with `iat` after `exp` is rejected instead of silently
+        // clamping to a "lifetime" of zero and skipping the cap below.
+        let lifetime = claims
+            .exp
+            .checked_sub(start)
+            .filter(|&l| l > 0)
+            .ok_or_else(|| OidcError::Invalid("exp is not after iat".to_owned()))?;
 
-        if lifetime > 0 && u64::try_from(lifetime).unwrap_or(u64::MAX) > max {
+        if u64::try_from(lifetime).unwrap_or(u64::MAX) > max {
             return Err(OidcError::LifetimeTooLong {
                 actual: lifetime,
                 max,
@@ -376,6 +383,24 @@ mod tests {
         let err = v.check_lifetime(&claims).expect_err("must reject");
 
         assert!(matches!(err, OidcError::LifetimeTooLong { .. }), "{err:?}");
+    }
+
+    /// `iat` after `exp` must not saturate to a zero lifetime and pass.
+    #[test]
+    fn rejects_a_token_whose_iat_is_after_its_exp() {
+        let v = validator();
+        let issued = unix_now();
+        let claims: Claims = serde_json::from_value(serde_json::json!({
+            "iss": "https://idp.test/realms/charter",
+            "sub": "abc",
+            "iat": issued,
+            "exp": issued - 60,
+        }))
+        .expect("claims");
+
+        let err = v.check_lifetime(&claims).expect_err("must reject");
+
+        assert!(matches!(err, OidcError::Invalid(_)), "{err:?}");
     }
 
     #[test]

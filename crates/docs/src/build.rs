@@ -692,7 +692,7 @@ pub(crate) fn auth_toc(page: &AuthPageDoc) -> Vec<TocItem> {
 /// spec rather than synthesized; the errors table keeps only 4xx/5xx so
 /// OAuth `302`s stay out of it.
 fn auth_operation(paths: &Value, (id, label, method, path): &AuthOp) -> Option<OperationDoc> {
-    let op = paths.get(*path)?.get(method.to_lowercase())?;
+    let op = paths.get(*path)?.get(verb_key(method))?;
     Some(OperationDoc {
         id: (*id).to_owned(),
         label: (*label).to_owned(),
@@ -711,6 +711,18 @@ fn auth_operation(paths: &Value, (id, label, method, path): &AuthOp) -> Option<O
         responses: embedded_response_examples(op),
         errors: client_server_errors(op),
     })
+}
+
+/// The spec's lowercase verb key for an `AuthOp`'s UPPERCASE `method`; avoids
+/// a `to_lowercase` allocation per operation per page render.
+fn verb_key(method: &str) -> &'static str {
+    match method {
+        "GET" => "get",
+        "POST" => "post",
+        "PATCH" => "patch",
+        "DELETE" => "delete",
+        _ => unreachable!("AUTH_GROUPS/METADATA_GROUPS only use GET/POST/PATCH/DELETE"),
+    }
 }
 
 /// The request body's embedded example, when the operation takes a body.

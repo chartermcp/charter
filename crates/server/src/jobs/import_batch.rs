@@ -12,8 +12,10 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use async_trait::async_trait;
-use db::{CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Resources};
+use db::{
+    CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database,
+    DatabaseError, Record, Resources, TransactionExt, safe_table_name,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -23,9 +25,12 @@ use uuid::Uuid;
 pub struct ImportBatchJob {
     pub import_id: Uuid,
     pub row_ids: Vec<Uuid>,
+    /// W3C trace context captured at dispatch, for span linking.
+    /// `serde(default)` keeps pre-deploy queue rows deserializable.
+    #[serde(default)]
+    pub trace: Option<otel::TraceContext>,
 }
 
-#[async_trait]
 impl queue::Job for ImportBatchJob {
     const JOB_TYPE: &'static str = "csv.import.batch";
     const QUEUE: &'static str = "imports";
@@ -86,70 +91,68 @@ impl queue::Job for ImportBatchJob {
         let import_rows = CsvImportRows::new(Arc::clone(&ctx.db));
         let start = Instant::now();
 
-        for row in rows {
-            match ctx.db.insert(&resource_name, &row.payload).await {
-                Ok(record) => {
-                    if let Err(err) = import_rows
-                        .record_outcome(
-                            row.id,
-                            &CsvImportRowUpdate {
-                                status: CsvImportRowStatus::Inserted,
-                                error: None,
-                                inserted_record_id: Some(record.id),
-                            },
-                        )
-                        .await
-                    {
-                        tracing::error!(
-                            error = %err,
-                            row_id = %row.id,
-                            "record_outcome (inserted) failed"
-                        );
-                    }
-                    ctx.telemetry.add_to_counter(
-                        "csv.import.rows.success",
-                        1,
-                        &[("resource", resource_name.as_str())],
-                    );
-                }
-                Err(err) => {
-                    let msg = err.to_string();
-                    if let Err(e) = import_rows
-                        .record_outcome(
-                            row.id,
-                            &CsvImportRowUpdate {
-                                status: CsvImportRowStatus::Failed,
-                                error: Some(msg.clone()),
-                                inserted_record_id: None,
-                            },
-                        )
-                        .await
-                    {
-                        tracing::error!(
-                            error = %e,
-                            row_id = %row.id,
-                            "record_outcome (failed) failed"
-                        );
-                    }
-                    ctx.telemetry.add_to_counter(
-                        "csv.import.rows.failed",
-                        1,
-                        &[
-                            ("resource", resource_name.as_str()),
-                            ("error_kind", classify_db_error(&err)),
-                        ],
-                    );
-                    tracing::warn!(
-                        row_id = %row.id,
-                        import_id = %self.import_id,
-                        error = %msg,
-                        "import row insert failed"
-                    );
-                }
-            }
-        }
+        // A new span parented to the dispatching request, so the batch shows
+        // up in the originating trace. Must be new: the enclosing `queue.job`
+        // span is already entered, and a started span's parent can no longer
+        // be set.
+        let scope = match self.trace.as_ref() {
+            Some(trace) => ctx.telemetry.linked_span("csv.import.batch", trace),
+            None => ctx.telemetry.current(),
+        };
+        scope.resource(&resource_name);
 
-        #[allow(clippy::cast_precision_loss)]
+        scope
+            .run(async {
+                for row in rows {
+                    match insert_and_record_outcome(&ctx.db, &import_rows, &resource_name, &row)
+                        .await
+                    {
+                        Ok(()) => {
+                            ctx.telemetry.add_to_counter(
+                                "csv.import.rows.success",
+                                1,
+                                &[("resource", resource_name.as_str())],
+                            );
+                        }
+                        Err(err) => {
+                            let msg = err.to_string();
+                            if let Err(e) = import_rows
+                                .record_outcome(
+                                    row.id,
+                                    &CsvImportRowUpdate {
+                                        status: CsvImportRowStatus::Failed,
+                                        error: Some(msg.clone()),
+                                        inserted_record_id: None,
+                                    },
+                                )
+                                .await
+                            {
+                                tracing::error!(
+                                    error = %e,
+                                    row_id = %row.id,
+                                    "record_outcome (failed) failed"
+                                );
+                            }
+                            ctx.telemetry.add_to_counter(
+                                "csv.import.rows.failed",
+                                1,
+                                &[
+                                    ("resource", resource_name.as_str()),
+                                    ("error_kind", classify_db_error(&err)),
+                                ],
+                            );
+                            tracing::warn!(
+                                row_id = %row.id,
+                                import_id = %self.import_id,
+                                error = %msg,
+                                "import row insert failed"
+                            );
+                        }
+                    }
+                }
+            })
+            .await;
+
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         ctx.telemetry.record_histogram(
             "csv.import.job.duration_ms",
@@ -162,15 +165,56 @@ impl queue::Job for ImportBatchJob {
     }
 }
 
+/// Inserts `row` into the resource table and stamps its `csv_import_rows`
+/// outcome in one transaction, so a failure between the two steps can never
+/// leave the row `Pending` with the record already inserted — a retry would
+/// otherwise re-select that still-`Pending` row and insert a duplicate.
+async fn insert_and_record_outcome(
+    db: &Arc<dyn Database>,
+    import_rows: &CsvImportRows,
+    resource_name: &str,
+    row: &CsvImportRow,
+) -> Result<(), DatabaseError> {
+    let mut tx = db.begin().await?;
+
+    let table = safe_table_name(resource_name);
+    let sql = format!(
+        r#"INSERT INTO "{table}" AS t (data) VALUES ($1::jsonb)
+           RETURNING to_jsonb(t)"#
+    );
+    let inserted: Vec<Record> = tx
+        .query_as(&sql, std::slice::from_ref(&row.payload))
+        .await?;
+    let record = inserted
+        .into_iter()
+        .next()
+        .ok_or_else(|| DatabaseError::Internal("insert returned no row".to_owned()))?;
+
+    import_rows
+        .record_outcome_in(
+            &mut *tx,
+            row.id,
+            &CsvImportRowUpdate {
+                status: CsvImportRowStatus::Inserted,
+                error: None,
+                inserted_record_id: Some(record.id),
+            },
+        )
+        .await?;
+
+    tx.commit().await
+}
+
 /// Coarse error bucket for the per-row `csv.import.rows.failed` counter.
 /// Keeps cardinality bounded (no SQL state strings in the attribute value).
-const fn classify_db_error(err: &db::DatabaseError) -> &'static str {
+const fn classify_db_error(err: &DatabaseError) -> &'static str {
     match err {
-        db::DatabaseError::UniqueViolation { .. } => "unique_violation",
-        db::DatabaseError::ForeignKeyViolation { .. } => "foreign_key_violation",
-        db::DatabaseError::NotNullViolation { .. } => "not_null_violation",
-        db::DatabaseError::CheckViolation { .. } => "check_violation",
-        db::DatabaseError::InvalidJsonKey(_) => "invalid_json_key",
-        db::DatabaseError::Backend(_) => "backend",
+        DatabaseError::UniqueViolation { .. } => "unique_violation",
+        DatabaseError::ForeignKeyViolation { .. } => "foreign_key_violation",
+        DatabaseError::NotNullViolation { .. } => "not_null_violation",
+        DatabaseError::CheckViolation { .. } => "check_violation",
+        DatabaseError::InvalidJsonKey(_) => "invalid_json_key",
+        DatabaseError::Backend(_) => "backend",
+        DatabaseError::Internal(_) => "internal",
     }
 }

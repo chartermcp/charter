@@ -3,6 +3,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use types::Patch;
 use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, FieldRow, PermissionRow, Result};
@@ -28,12 +29,9 @@ pub struct CreateResource {
     pub allow_anonymous_access: Option<bool>,
 }
 
-/// Outer `Some` means the caller is updating that field; inner `Option`
-/// carries the new value, with `None` meaning "set to NULL".
-#[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateResource {
-    pub description: Option<Option<String>>,
+    pub description: Patch<String>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
     pub allow_anonymous_access: Option<bool>,
@@ -161,13 +159,12 @@ impl Resources {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateResource) -> Result<Option<ResourceRow>> {
-        let description_set = input.description.is_some();
-        let description_value = input.description.unwrap_or(None);
+        let (description_set, description_value) = input.description.into_sql();
 
         let rows = self
             .db

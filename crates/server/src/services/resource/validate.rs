@@ -18,7 +18,7 @@ const TEXT_MAX: usize = 65_536;
 /// allowed field runs required + type-shape + declared rules, and the result
 /// is a map ready to persist as the JSONB `data` column.
 pub(super) fn project_and_validate(
-    attributes: &Map<String, Value>,
+    mut attributes: Map<String, Value>,
     envelope_extras: &Map<String, Value>,
     allowed_fields: &[FieldRow],
 ) -> Result<Map<String, Value>, ValidationErrors> {
@@ -46,15 +46,15 @@ pub(super) fn project_and_validate(
     }
 
     for field in allowed_fields {
-        match attributes.get(&field.name) {
+        match attributes.remove(&field.name) {
             None | Some(Value::Null) => {
                 if field.required && !has_default(field) {
                     v.push(&field.name, "required", "must not be empty");
                 }
             }
             Some(value) => {
-                validate_field_value(&mut v, field, value);
-                out.insert(field.name.clone(), value.clone());
+                validate_field_value(&mut v, field, &value);
+                out.insert(field.name.clone(), value);
             }
         }
     }
@@ -66,7 +66,7 @@ pub(super) fn project_and_validate(
 /// client sent are projected and type-checked; absent required fields are
 /// preserved rather than flagged.
 pub(super) fn project_partial(
-    attributes: &Map<String, Value>,
+    attributes: Map<String, Value>,
     envelope_extras: &Map<String, Value>,
     allowed_fields: &[FieldRow],
 ) -> Result<Map<String, Value>, ValidationErrors> {
@@ -104,8 +104,8 @@ pub(super) fn project_partial(
             out.insert(field.name.clone(), Value::Null);
             continue;
         }
-        validate_field_value(&mut v, field, value);
-        out.insert(field.name.clone(), value.clone());
+        validate_field_value(&mut v, field, &value);
+        out.insert(field.name.clone(), value);
     }
 
     v.finish().map(|()| out)
@@ -356,7 +356,7 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "property_type": "spaceship" }));
 
-        let err = project_and_validate(&attributes, &Map::new(), &fields)
+        let err = project_and_validate(attributes, &Map::new(), &fields)
             .expect_err("invalid enum value must be rejected");
         let e = err
             .errors
@@ -371,7 +371,7 @@ mod tests {
         let fields = vec![enum_field("status", true, &["active", "pending", "sold"])];
         let attributes = attrs(&json!({ "status": "haunted" }));
 
-        let err = project_partial(&attributes, &Map::new(), &fields)
+        let err = project_partial(attributes, &Map::new(), &fields)
             .expect_err("invalid enum value must be rejected");
         let e = err
             .errors
@@ -391,7 +391,7 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "title": "ab" }));
 
-        let err = project_and_validate(&attributes, &Map::new(), &fields)
+        let err = project_and_validate(attributes, &Map::new(), &fields)
             .expect_err("short title must be rejected");
         let e = err
             .errors
@@ -411,7 +411,7 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "bedrooms": 2.5 }));
 
-        let err = project_and_validate(&attributes, &Map::new(), &fields)
+        let err = project_and_validate(attributes, &Map::new(), &fields)
             .expect_err("fractional bedrooms must be rejected");
         let e = err
             .errors
@@ -428,7 +428,7 @@ mod tests {
         let fields: Vec<FieldRow> = vec![];
         let attributes = attrs(&json!({ "data": { "anything": "goes" } }));
 
-        let err = project_and_validate(&attributes, &Map::new(), &fields)
+        let err = project_and_validate(attributes, &Map::new(), &fields)
             .expect_err("attribute outside the allowed set must be rejected");
         let e = err
             .errors
@@ -445,7 +445,7 @@ mod tests {
         let fields: Vec<FieldRow> = vec![];
         let attributes = attrs(&json!({ "listed_by": Uuid::nil().to_string() }));
 
-        let err = project_partial(&attributes, &Map::new(), &fields)
+        let err = project_partial(attributes, &Map::new(), &fields)
             .expect_err("attribute outside the allowed set must be rejected");
         let e = err
             .errors
@@ -460,7 +460,7 @@ mod tests {
         let fields: Vec<FieldRow> = vec![];
         let envelope_extras = attrs(&json!({ "this": "that" }));
 
-        let err = project_and_validate(&Map::new(), &envelope_extras, &fields)
+        let err = project_and_validate(Map::new(), &envelope_extras, &fields)
             .expect_err("envelope-level extra must be rejected");
         let e = err
             .errors
@@ -484,7 +484,7 @@ mod tests {
         };
         let fields = vec![title, status];
 
-        let err = project_and_validate(&Map::new(), &Map::new(), &fields)
+        let err = project_and_validate(Map::new(), &Map::new(), &fields)
             .expect_err("missing required attributes must be rejected");
         let required_fields: Vec<&str> = err
             .errors
@@ -515,7 +515,7 @@ mod tests {
         ];
         let attributes = attrs(&json!({ "title": "ab", "bedrooms": 2.5 }));
 
-        let err = project_and_validate(&attributes, &Map::new(), &fields)
+        let err = project_and_validate(attributes, &Map::new(), &fields)
             .expect_err("both fields must be rejected");
         let fields_with_errors: Vec<&str> = err.errors.iter().map(|e| e.field.as_str()).collect();
         assert!(

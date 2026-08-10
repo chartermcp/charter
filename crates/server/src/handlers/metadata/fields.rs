@@ -4,7 +4,7 @@
 //! Each row carries a `resource` relationship, since fields are children of
 //! `resources`.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use db::{FieldRow, FieldsFilter};
@@ -19,6 +19,7 @@ use crate::handlers::metadata::jsonapi::{
     AsResource, Collection, Created, Document, Resource, one_relationship,
 };
 use crate::handlers::metadata::resources::TYPE_NAME as RESOURCE_TYPE;
+use crate::http::query::Query;
 use crate::state::AppState;
 
 /// JSON:API `type` for field objects.

@@ -40,7 +40,7 @@ const WRAP_WIDTH: usize = 72;
 /// over HTTP at /mcp instead.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
-#[allow(clippy::doc_markdown)]
+#[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 // `after_long_help` renders only on `--help`, so `-h` stays a terse one-liner.
 #[command(after_long_help = config_help())]
@@ -269,8 +269,6 @@ fn split_host_port(value: &str) -> (&str, Option<u16>) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
 
     /// Spelled out rather than taken from `server::jobs::QUEUES`, so the

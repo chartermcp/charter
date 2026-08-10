@@ -18,7 +18,7 @@ const PARALLELISM: u32 = 1;
 fn hasher() -> Argon2<'static> {
     // Parameters are compile-time constants well within argon2's accepted
     // ranges (m >= 8, t >= 1, p >= 1); construction cannot fail.
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used)]
     let params = Params::new(MEMORY_KIB, TIME_COST, PARALLELISM, None)
         .expect("argon2 params are constant and valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)

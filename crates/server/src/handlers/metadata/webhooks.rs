@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
 use serde_json::{Value, json};
+use types::Patch;
 use uuid::Uuid;
 use validation::Valid;
 
@@ -121,20 +122,16 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "webhooks", async {
-        // The doubled `Option` distinguishes "key absent" (leave alone) from
-        // "key present but null" (clear the column).
         let headers = match body.headers {
-            Some(Some(h)) => Some(Some(serde_json::to_value(h)?)),
-            Some(None) => Some(None),
-            None => None,
+            Patch::Set(h) => Patch::Set(serde_json::to_value(h)?),
+            Patch::Clear => Patch::Clear,
+            Patch::Unchanged => Patch::Unchanged,
         };
-        let retry_config = body
-            .retry_config
-            .map(|opt| opt.as_ref().map(retry_config_to_value));
+        let retry_config = body.retry_config.map(|rc| retry_config_to_value(&rc));
         let field_ids = match body.field_ids {
-            Some(Some(ids)) => Some(Some(serde_json::to_value(ids)?)),
-            Some(None) => Some(None),
-            None => None,
+            Patch::Set(ids) => Patch::Set(serde_json::to_value(ids)?),
+            Patch::Clear => Patch::Clear,
+            Patch::Unchanged => Patch::Unchanged,
         };
 
         let row = Webhooks::new(state.db())

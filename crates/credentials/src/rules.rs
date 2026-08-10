@@ -58,27 +58,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uppercase() {
+    fn has_uppercase_accepts_a_string_containing_an_uppercase_letter() {
         assert!(has_uppercase("Abc").is_ok());
+    }
+
+    #[test]
+    fn has_uppercase_rejects_a_string_with_no_uppercase_letter() {
         assert!(has_uppercase("abc").is_err());
     }
 
     #[test]
-    fn lowercase() {
+    fn has_lowercase_accepts_a_string_containing_a_lowercase_letter() {
         assert!(has_lowercase("ABc").is_ok());
+    }
+
+    #[test]
+    fn has_lowercase_rejects_a_string_with_no_lowercase_letter() {
         assert!(has_lowercase("ABC").is_err());
     }
 
     #[test]
-    fn number() {
+    fn has_number_accepts_a_string_containing_a_digit() {
         assert!(has_number("ab1").is_ok());
+    }
+
+    #[test]
+    fn has_number_rejects_a_string_with_no_digit() {
         assert!(has_number("abc").is_err());
     }
 
     #[test]
-    fn special() {
+    fn has_special_accepts_a_string_containing_a_special_character() {
         assert!(has_special("ab!").is_ok());
         assert!(has_special("ab#c").is_ok());
+    }
+
+    #[test]
+    fn has_special_rejects_a_string_with_no_special_character() {
         assert!(has_special("abc1").is_err());
         // A space is whitespace, not a special character.
         assert!(has_special("ab c").is_err());

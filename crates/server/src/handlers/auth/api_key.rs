@@ -22,7 +22,7 @@ pub(crate) async fn create(
     Valid(body): Valid<CreateApiKeyRequest>,
 ) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
-    crate::telemetry::with_resource_span(&telemetry, "create", "auth.api_key", async {
+    crate::telemetry::with_resource_span(&telemetry, "create", "auth.api_key", async move {
         let auth = state.auth();
 
         // This endpoint mints keys for the calling human only. Service-account
@@ -36,7 +36,7 @@ pub(crate) async fn create(
             .api_keys()
             .create(CreateApiKey {
                 owner: ApiKeyOwner::User(user_id),
-                name: body.name.clone(),
+                name: body.name,
                 token_prefix: tokens::key_prefix_hint(&plaintext, 6),
                 token_hash: tokens::hash_api_key(&plaintext),
                 expires_at: body.expires_at,

@@ -146,7 +146,7 @@ impl CsvImports {
             )
             .await?;
         ids.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("csv_imports insert returned no id".to_owned()).into()
+            DatabaseError::Internal("csv_imports insert returned no id".to_owned()).into()
         })
     }
 
@@ -287,6 +287,33 @@ impl CsvImportRows {
                 ],
             )
             .await?;
+        Ok(())
+    }
+
+    /// Same as [`Self::record_outcome`], but inside an existing transaction —
+    /// lets a caller land the resource-table insert and this status write
+    /// together, so a failure here can't leave the row `Pending` with the
+    /// record already inserted.
+    pub async fn record_outcome_in(
+        &self,
+        tx: &mut dyn Transaction,
+        id: Uuid,
+        update: &CsvImportRowUpdate,
+    ) -> Result<()> {
+        tx.execute(
+            r"UPDATE csv_import_rows
+              SET status = $2,
+                  error = $3,
+                  inserted_record_id = $4::uuid
+              WHERE id = $1::uuid",
+            &[
+                json!(id),
+                json!(update.status.as_str()),
+                json!(update.error),
+                json!(update.inserted_record_id),
+            ],
+        )
+        .await?;
         Ok(())
     }
 

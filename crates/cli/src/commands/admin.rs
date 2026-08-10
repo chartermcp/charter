@@ -27,7 +27,6 @@ Examples:
 /// Admins administer Charter itself: the registry, the metadata surface, and
 /// the ledger. They are a separate identity from the users of your API, so no
 /// change to a user's record can grant control-plane access.
-#[allow(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct AdminArgs {
@@ -95,7 +94,7 @@ impl AdminArgs {
         if let AdminCommand::Create {
             password: Some(_), ..
         } = &self.command
-            && is_production()
+            && server::is_production()
         {
             return Err(std::io::Error::other(
                 "`--password` sets a credential for the `charter dev` login, which is \
@@ -239,15 +238,6 @@ impl AdminArgs {
             Ok(())
         })
     }
-}
-
-/// Whether `APP_ENV` names a production environment, matching how
-/// `AuthConfig::from_env` reads the same variable.
-fn is_production() -> bool {
-    matches!(
-        std::env::var("APP_ENV").as_deref(),
-        Ok("production" | "prod")
-    )
 }
 
 /// Look up by email, turning "no such admin" into a clear error rather than a

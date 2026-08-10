@@ -24,6 +24,7 @@ const fn error_kind(err: &DatabaseError) -> &'static str {
         DatabaseError::NotNullViolation { .. } => "not_null_violation",
         DatabaseError::CheckViolation { .. } => "check_violation",
         DatabaseError::Backend(_) => "backend",
+        DatabaseError::Internal(_) => "internal",
     }
 }
 
@@ -122,9 +123,7 @@ impl Postgres {
 
     /// Creates a `Postgres` instance from explicit [`ConnectOptions`].
     pub async fn connect(options: &ConnectOptions) -> Result<Self> {
-        let pool = connect(options)
-            .await
-            .map_err(|e| DatabaseError::Backend(e.to_string()))?;
+        let pool = connect(options).await?;
         Ok(Self::new(pool))
     }
 
@@ -468,14 +467,14 @@ impl Transaction for PgTransaction {
         let conn = self
             .tx
             .as_deref_mut()
-            .ok_or_else(|| DatabaseError::Backend("transaction already finished".to_owned()))?;
+            .ok_or_else(|| DatabaseError::Internal("transaction already finished".to_owned()))?;
         run_execute(conn, sql, params, &self.telemetry).await
     }
 
     async fn commit(&mut self) -> Result<()> {
         self.tx
             .take()
-            .ok_or_else(|| DatabaseError::Backend("transaction already finished".to_owned()))?
+            .ok_or_else(|| DatabaseError::Internal("transaction already finished".to_owned()))?
             .commit()
             .await?;
         Ok(())

@@ -12,7 +12,7 @@ pub(crate) struct Ctx {
     // Seeded `crate::telemetry::install`'s filter derivation; kept for any
     // subcommand that later wants to vary behavior by verbosity, though
     // nothing currently reads it back.
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub verbosity: u8,
     // Not `pub`: `telemetry()` is the one place that does the `Arc::clone`,
     // centralizing what would otherwise be a `clippy::clone_on_ref_ptr` at

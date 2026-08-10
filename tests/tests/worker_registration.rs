@@ -17,13 +17,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use db::{CreateWebhook, Database, Pool, Webhooks};
+use integration_tests::raw_postgres;
 use queue::{PostgresQueue, QueueExt};
 use serde_json::json;
 use server::jobs::{ImportBatchJob, WebhookDeliveryJob};
-use sqlx::postgres::PgPoolOptions;
 use testcontainers::ContainerAsync;
-use testcontainers::ImageExt;
-use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path};
@@ -35,26 +33,7 @@ struct DbHarness {
 }
 
 async fn fresh_db() -> DbHarness {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
-        .start()
-        .await
-        .expect("start postgres");
-    let host = container.get_host().await.expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("container port");
-    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&url)
-        .await
-        .expect("connect pg");
-    db::ensure_schema(&pool, &[ledger::STATEMENTS])
-        .await
-        .expect("ensure schema");
+    let (pool, container) = raw_postgres(&[ledger::STATEMENTS]).await;
     DbHarness {
         pool,
         _container: container,
@@ -123,6 +102,8 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
         .dispatch(ImportBatchJob {
             import_id: Uuid::new_v4(),
             row_ids: vec![Uuid::new_v4()],
+            // No originating request span (dispatched directly, not via ResourceService).
+            trace: None,
         })
         .await
         .expect("dispatch import batch");

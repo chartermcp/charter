@@ -23,7 +23,6 @@ const LEGACY_TABLES: &[&str] = &[
 ];
 
 /// Create every auth table and index, in one transaction. Safe to re-run.
-#[allow(clippy::too_many_lines)] // sequence of CREATE TABLE/INDEX blocks; splitting just shuffles SQL
 pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
 

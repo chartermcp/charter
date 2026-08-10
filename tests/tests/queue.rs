@@ -16,15 +16,12 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use db::Pool;
+use integration_tests::raw_postgres;
 use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
 use testcontainers::ContainerAsync;
-use testcontainers::ImageExt;
-use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 
 struct DbHarness {
@@ -33,24 +30,7 @@ struct DbHarness {
 }
 
 async fn fresh_db() -> DbHarness {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
-        .start()
-        .await
-        .expect("start postgres");
-    let host = container.get_host().await.expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("container port");
-    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&url)
-        .await
-        .expect("connect pg");
-    db::ensure_schema(&pool, &[]).await.expect("ensure schema");
+    let (pool, container) = raw_postgres(&[]).await;
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS job_runs (
             id    bigserial PRIMARY KEY,
@@ -88,7 +68,6 @@ struct CounterJob {
     value: i64,
 }
 
-#[async_trait]
 impl Job for CounterJob {
     const JOB_TYPE: &'static str = "test.counter";
 
@@ -111,7 +90,6 @@ static FLAKY_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 #[derive(Serialize, Deserialize)]
 struct FlakyJob;
 
-#[async_trait]
 impl Job for FlakyJob {
     const JOB_TYPE: &'static str = "test.flaky";
     const MAX_ATTEMPTS: i32 = 3;

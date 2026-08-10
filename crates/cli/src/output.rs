@@ -4,9 +4,8 @@
 //! everything else**: status, banners, warnings, errors. That split also keeps
 //! `charter mcp`'s stdout a clean JSON-RPC channel.
 //!
-//! The print macros are banned elsewhere in favour of `tracing`, so the lint is
-//! switched off here and only here.
-#![allow(clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr)]
+//! The print macros are banned elsewhere in favour of `tracing`; this module
+//! writes stdout/stderr directly instead.
 
 use std::fmt;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -81,8 +80,6 @@ pub fn report_error(message: impl fmt::Display) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
 
     /// Lets a test drive write failures without a real file descriptor.

@@ -79,6 +79,7 @@ async fn openapi_endpoint_returns_404_when_disabled() {
     // registry being populated.
     let app = TestApp::spawn_opts(SpawnOptions {
         openapi_enabled: false,
+        ..SpawnOptions::default()
     })
     .await;
 

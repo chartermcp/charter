@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::Patch;
+
 /// Body of `POST /v1/metadata/permissions`.
 ///
 /// `action` is deliberately `String`, not [`crate::enums::Action`] — see the
@@ -22,16 +24,15 @@ pub struct CreatePermissionInput {
 /// Body of `PATCH /v1/metadata/permissions/:id`.
 ///
 /// `filters` and `checks` are nullable columns, so each needs the 3-state
-/// encoding from [`crate::de::some`] to distinguish "leave unchanged" from
-/// "clear to SQL NULL".
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
+/// encoding of [`Patch`] to distinguish "leave unchanged" from "clear to
+/// SQL NULL".
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct UpdatePermissionInput {
     pub role: Option<String>,
     pub action: Option<String>,
     pub fields: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub filters: Option<Option<Vec<Value>>>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub checks: Option<Option<Vec<Value>>>,
+    #[serde(default)]
+    pub filters: Patch<Vec<Value>>,
+    #[serde(default)]
+    pub checks: Patch<Vec<Value>>,
 }

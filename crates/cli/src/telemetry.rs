@@ -83,11 +83,12 @@ pub(crate) fn install(verbosity: u8) -> otel::Handle {
 
     // Pass the resolved filter, not the raw verbosity, or this would override
     // `RUST_LOG` instead of losing to it.
+    let rust_log = std::env::var("RUST_LOG").ok();
     match otel::Otel::builder()
         .service_name("charter")
         .service_version(env!("CARGO_PKG_VERSION"))
         .otlp_endpoint(endpoint)
-        .env_filter(crate::logging::filter(verbosity))
+        .env_filter(crate::logging::filter(verbosity, rust_log.as_deref()))
         .install_tracing_subscriber()
         .build()
     {

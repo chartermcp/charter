@@ -1,6 +1,8 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::Patch;
+
 /// Body of `POST /v1/metadata/resources`.
 ///
 /// Booleans are `Option<bool>` so an absent key falls back to the column
@@ -19,13 +21,38 @@ pub struct CreateResourceInput {
 ///
 /// Every field uses `Option<T>` so only the keys present in the request body
 /// are applied to the row; `description` additionally needs the 3-state
-/// encoding documented on [`crate::de::some`] because it is nullable.
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
+/// encoding of [`Patch`] because it is nullable.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct UpdateResourceInput {
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub description: Option<Option<String>>,
+    #[serde(default)]
+    pub description: Patch<String>,
     pub enabled: Option<bool>,
     pub read_only: Option<bool>,
     pub allow_anonymous_access: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateResourceInput;
+    use crate::Patch;
+
+    #[test]
+    fn description_key_absent_is_unchanged() {
+        let input: UpdateResourceInput = serde_json::from_str("{}").expect("deserializes");
+        assert_eq!(input.description, Patch::Unchanged);
+    }
+
+    #[test]
+    fn description_key_present_as_null_is_clear() {
+        let input: UpdateResourceInput =
+            serde_json::from_str(r#"{"description": null}"#).expect("deserializes");
+        assert_eq!(input.description, Patch::Clear);
+    }
+
+    #[test]
+    fn description_key_present_with_value_is_set() {
+        let input: UpdateResourceInput =
+            serde_json::from_str(r#"{"description": "hi"}"#).expect("deserializes");
+        assert_eq!(input.description, Patch::Set("hi".to_owned()));
+    }
 }

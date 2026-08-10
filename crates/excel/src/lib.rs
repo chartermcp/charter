@@ -19,31 +19,39 @@ use std::path::Path;
 
 use calamine::{Data, Range, Reader, open_workbook_auto};
 
+/// Failure opening the workbook file or reading one of its sheets.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     Calamine(#[from] calamine::Error),
 }
 
+/// Shorthand for a result carrying an [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Every sheet found in the workbook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workbook {
     pub sheets: Vec<Sheet>,
 }
 
+/// One worksheet: its name and the columns inferred from its header and data rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
     pub name: String,
     pub columns: Vec<Column>,
 }
 
+/// A column's header name and its inferred [`ColumnType`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
     pub ty: ColumnType,
 }
 
+/// A column's data type, inferred by scanning every row below the header.
+///
+/// `Empty` covers both "no data rows" and "every value in this column was blank".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnType {
     String,

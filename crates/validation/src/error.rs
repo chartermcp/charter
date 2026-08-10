@@ -21,6 +21,7 @@ where
 }
 
 impl<T: Serialize> Document<T> {
+    /// Build a document with just `data`; `meta` and `included` are left unset.
     pub const fn new(data: T) -> Self {
         Self {
             data,
@@ -29,12 +30,14 @@ impl<T: Serialize> Document<T> {
         }
     }
 
+    /// Attach a top-level `meta` object.
     #[must_use]
     pub fn with_meta(mut self, meta: Value) -> Self {
         self.meta = Some(meta);
         self
     }
 
+    /// Attach top-level `included` resources.
     #[must_use]
     pub fn with_included(mut self, included: Vec<Value>) -> Self {
         self.included = Some(included);
@@ -61,7 +64,7 @@ impl<T: Serialize> IntoResponse for Document<T> {
 
 /// Build a JSON:API resource object `{ type, id, attributes }`. `id` is
 /// stringified per the spec.
-#[allow(clippy::needless_pass_by_value)] // ergonomic: callers pass UUIDs/ints by value
+#[expect(clippy::needless_pass_by_value)] // ergonomic: callers pass UUIDs/ints by value
 pub fn resource(type_: &'static str, id: impl ToString, attributes: impl Serialize) -> Value {
     serde_json::json!({
         "type": type_,
@@ -262,7 +265,7 @@ mod tests {
     use super::{field_to_pointer, path_to_pointer};
 
     #[test]
-    fn plain_field() {
+    fn field_to_pointer_converts_a_plain_field_to_an_attributes_pointer() {
         assert_eq!(field_to_pointer("name"), "/data/attributes/name");
     }
 
@@ -284,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn dotted_field() {
+    fn field_to_pointer_converts_a_dotted_path_to_nested_segments() {
         assert_eq!(
             field_to_pointer("relations.resource"),
             "/data/attributes/relations/resource"
@@ -292,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn array_index() {
+    fn field_to_pointer_converts_a_bracketed_index_to_a_numeric_segment() {
         assert_eq!(
             field_to_pointer("enum_values[0]"),
             "/data/attributes/enum_values/0"

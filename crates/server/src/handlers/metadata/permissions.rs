@@ -4,7 +4,7 @@
 //! Like `fields`, a permission is a child of a resource and carries a
 //! `resource` relationship.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use db::{PermissionRow, PermissionsFilter};
@@ -19,6 +19,7 @@ use crate::handlers::metadata::jsonapi::{
     AsResource, Collection, Created, Document, Resource, one_relationship,
 };
 use crate::handlers::metadata::resources::TYPE_NAME as RESOURCE_TYPE;
+use crate::http::query::Query;
 use crate::state::AppState;
 
 /// JSON:API `type` for permission objects.

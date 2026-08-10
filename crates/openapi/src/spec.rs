@@ -2,12 +2,13 @@
 //!
 //! No DB, no Axum types — just `serde_json::Value`, so most of it is unit-testable.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use db::{FieldRow, PermissionRow, ResourceRow};
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
+use crate::schemas::id_path_parameter;
 
 const OPENAPI_VERSION: &str = "3.1.0";
 
@@ -75,14 +76,22 @@ fn group_by_resource<'a>(
         .map(|r| (r, Vec::new(), Vec::new()))
         .collect();
 
+    // Avoids an O(resources) rescan per field/permission; build_spec runs on
+    // every /openapi.json request and /docs/* page render.
+    let index: HashMap<_, usize> = out
+        .iter()
+        .enumerate()
+        .map(|(i, (r, _, _))| (r.id, i))
+        .collect();
+
     for field in fields {
-        if let Some(entry) = out.iter_mut().find(|(r, _, _)| r.id == field.resource_id) {
-            entry.1.push(field);
+        if let Some(&i) = index.get(&field.resource_id) {
+            out[i].1.push(field);
         }
     }
     for perm in permissions {
-        if let Some(entry) = out.iter_mut().find(|(r, _, _)| r.id == perm.resource_id) {
-            entry.2.push(perm);
+        if let Some(&i) = index.get(&perm.resource_id) {
+            out[i].2.push(perm);
         }
     }
     // Alphabetical order keeps the generated spec reproducible.
@@ -655,15 +664,6 @@ fn include_parameter(fields: &[&FieldRow]) -> Value {
         }
     }
     param
-}
-
-fn id_path_parameter() -> Value {
-    json!({
-        "name": "id",
-        "in": "path",
-        "required": true,
-        "schema": { "type": "string", "format": "uuid" }
-    })
 }
 
 /// Filter operators for a field. `db::DbFilterOp` is the source of truth for
@@ -1305,35 +1305,42 @@ mod tests {
         );
     }
 
+    /// Path to the `properties` create endpoint's `attributes` subschema,
+    /// shared by the four `create_schema_*` tests below.
+    fn create_attributes(spec: &Value) -> &Value {
+        &spec["paths"]["/v1/properties"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
+            ["schema"]["properties"]["data"]["properties"]["attributes"]
+    }
+
     #[test]
-    fn create_schema_honors_min_length_relation_type_and_default_exclusion() {
-        // Enum/integer-promotion covered elsewhere; this covers `minLength`,
-        // `relation` -> uuid string, and a required field with a default
-        // being excluded from `required` (mirrors the create rule in post.rs).
+    fn create_schema_applies_min_length_from_field_validations() {
         let r = resource("properties", true, false);
         let mut title = field(r.id, "title", "string");
         title.required = true;
         title.validations = Some(json!([{ "rule": "minLength", "value": 3 }]));
-        let mut listed_by = field(r.id, "listed_by", "relation");
-        listed_by.required = true;
-        let mut price = field(r.id, "price", "number");
-        price.required = true;
-        let mut status = field(r.id, "status", "string");
-        status.required = true;
-        status.default_value = Some(json!("active"));
 
-        let fields = vec![title, listed_by, price, status];
+        let fields = vec![title];
         let perms = [permission(r.id, "agent", "create")];
         let spec = build_spec(&[r], &fields, &perms, false);
-
-        let attrs = &spec["paths"]["/v1/properties"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
-            ["schema"]["properties"]["data"]["properties"]["attributes"];
+        let attrs = create_attributes(&spec);
 
         assert_eq!(
             attrs["properties"]["title"]["type"].as_str(),
             Some("string")
         );
         assert_eq!(attrs["properties"]["title"]["minLength"].as_u64(), Some(3));
+    }
+
+    #[test]
+    fn create_schema_maps_relation_fields_to_a_uuid_string() {
+        let r = resource("properties", true, false);
+        let mut listed_by = field(r.id, "listed_by", "relation");
+        listed_by.required = true;
+
+        let fields = vec![listed_by];
+        let perms = [permission(r.id, "agent", "create")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+        let attrs = create_attributes(&spec);
 
         assert_eq!(
             attrs["properties"]["listed_by"]["type"].as_str(),
@@ -1343,6 +1350,22 @@ mod tests {
             attrs["properties"]["listed_by"]["format"].as_str(),
             Some("uuid")
         );
+    }
+
+    #[test]
+    fn create_schema_marks_required_fields_without_a_default_as_required() {
+        let r = resource("properties", true, false);
+        let mut title = field(r.id, "title", "string");
+        title.required = true;
+        let mut listed_by = field(r.id, "listed_by", "relation");
+        listed_by.required = true;
+        let mut price = field(r.id, "price", "number");
+        price.required = true;
+
+        let fields = vec![title, listed_by, price];
+        let perms = [permission(r.id, "agent", "create")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+        let attrs = create_attributes(&spec);
 
         let required: Vec<&str> = attrs["required"]
             .as_array()
@@ -1356,6 +1379,32 @@ mod tests {
                 "expected `{expected}` in required, got {required:?}"
             );
         }
+    }
+
+    #[test]
+    fn create_schema_excludes_a_required_field_that_has_a_default_value() {
+        let r = resource("properties", true, false);
+        let mut title = field(r.id, "title", "string");
+        title.required = true;
+        let mut status = field(r.id, "status", "string");
+        status.required = true;
+        status.default_value = Some(json!("active"));
+
+        let fields = vec![title, status];
+        let perms = [permission(r.id, "agent", "create")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+        let attrs = create_attributes(&spec);
+
+        let required: Vec<&str> = attrs["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(
+            required.contains(&"title"),
+            "title has no default; it should be required, got {required:?}"
+        );
         assert!(
             !required.contains(&"status"),
             "status has a default; it should be optional at create time"

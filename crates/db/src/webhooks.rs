@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use kernel::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use types::Patch;
 use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt};
@@ -44,25 +45,28 @@ pub struct CreateWebhook {
     pub field_ids: Option<Value>,
 }
 
-/// Partial update. Outer `Some` = "write this column"; inner `Option` on the
-/// nullable JSON columns distinguishes `Some(None)` (set NULL) from `None`
-/// (leave untouched).
-#[allow(clippy::option_option)] // outer Some = "update this column"; inner Option = SQL NULL
+/// Partial update. `headers`/`retry_config`/`field_ids` are nullable JSON
+/// columns, so each uses [`Patch`] to distinguish "leave untouched" from
+/// "set NULL".
 #[derive(Debug, Clone, Default)]
 pub struct UpdateWebhook {
     pub url: Option<String>,
     pub event_pattern: Option<String>,
     pub enabled: Option<bool>,
-    pub headers: Option<Option<Value>>,
-    pub retry_config: Option<Option<Value>>,
-    pub field_ids: Option<Option<Value>>,
+    pub headers: Patch<Value>,
+    pub retry_config: Patch<Value>,
+    pub field_ids: Patch<Value>,
 }
 
-/// Encode a jsonb-column value for the [`crate::Database`] port: serialize to
-/// text and re-parse under an explicit `$n::jsonb` cast, since the port binds
-/// bare scalars as native types, which a `jsonb` column rejects.
+/// Encode a jsonb-column value for the [`crate::Database`] port: objects and
+/// arrays already bind natively as jsonb, so only scalars need the
+/// `$n::jsonb` round trip through text. `None` becomes SQL NULL.
 fn jsonb_param(value: Option<&Value>) -> Value {
-    value.map_or(Value::Null, |v| Value::String(v.to_string()))
+    match value {
+        None => Value::Null,
+        Some(v @ (Value::Object(_) | Value::Array(_))) => v.clone(),
+        Some(v) => Value::String(v.to_string()),
+    }
 }
 
 /// Query builder over the `webhooks` table.
@@ -120,17 +124,14 @@ impl Webhooks {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateWebhook) -> Result<Option<WebhookRow>> {
-        let headers_set = input.headers.is_some();
-        let headers_value = input.headers.unwrap_or(None);
-        let retry_set = input.retry_config.is_some();
-        let retry_value = input.retry_config.unwrap_or(None);
-        let field_ids_set = input.field_ids.is_some();
-        let field_ids_value = input.field_ids.unwrap_or(None);
+        let (headers_set, headers_value) = input.headers.into_sql();
+        let (retry_set, retry_value) = input.retry_config.into_sql();
+        let (field_ids_set, field_ids_value) = input.field_ids.into_sql();
 
         let rows = self
             .db

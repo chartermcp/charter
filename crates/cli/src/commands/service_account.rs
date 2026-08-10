@@ -24,7 +24,6 @@ Examples:
 /// A service account is a non-human identity that owns API keys. Unlike a
 /// user's key, it has no owner whose departure revokes it, which is what makes
 /// it the right credential for CI and other automation.
-#[allow(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ServiceAccountArgs {

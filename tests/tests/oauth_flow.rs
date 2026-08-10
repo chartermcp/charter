@@ -12,14 +12,12 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
-use serde_json::{Value, json};
+use integration_tests::{TestApp, assert_json_api_error};
+use serde_json::json;
 use server::{AuthConfig, OAuthProviders, ProviderConfig};
 use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-const JSONAPI_CT: &str = "application/vnd.api+json";
 
 fn google_provider(mock_url: &str) -> ProviderConfig {
     ProviderConfig {
@@ -87,19 +85,6 @@ fn pkce_challenge_from(location: &str) -> String {
         .find(|(k, _)| k == "code_challenge")
         .map(|(_, v)| v.into_owned())
         .expect("Location has a `code_challenge`")
-}
-
-fn assert_jsonapi(response: &reqwest::Response) {
-    let ct = response
-        .headers()
-        .get("content-type")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
-    assert!(
-        ct.starts_with(JSONAPI_CT),
-        "expected {JSONAPI_CT}, got {ct:?}"
-    );
 }
 
 #[tokio::test]
@@ -579,9 +564,9 @@ async fn callback_token_endpoint_failure_returns_401() {
         .await
         .unwrap();
 
-    assert_eq!(response.status(), 401);
-    assert_jsonapi(&response);
-    let body: Value = response.json().await.unwrap();
+    let status = response.status();
+    let body = assert_json_api_error(response, 401).await;
+    assert_eq!(status, 401);
     assert_eq!(
         body["errors"][0]["code"].as_str(),
         Some("INVALID_CREDENTIALS")

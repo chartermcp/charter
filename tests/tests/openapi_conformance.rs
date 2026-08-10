@@ -108,7 +108,7 @@ async fn step_item_path_documents_every_routed_verb(app: &TestApp, roles: &Roles
 
     // Any verb the router serves (status != 405) must be documented on the
     // spec's item path — catches a handler added without regenerating the spec.
-    #[allow(clippy::literal_string_with_formatting_args)] // URL path template, not a format string
+    #[expect(clippy::literal_string_with_formatting_args)] // URL path template, not a format string
     let spec_item = &spec["paths"]["/v1/properties/{id}"];
     for (verb, result) in probes {
         let status = result.unwrap_or_else(|e| panic!("{verb} probe transport error: {e}"));

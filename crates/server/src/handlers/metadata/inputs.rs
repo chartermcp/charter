@@ -8,6 +8,7 @@
 use indexmap::IndexMap;
 use registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
 use serde::Deserialize;
+use types::Patch;
 use validation::rules::{http_url, max_length, required_str};
 use validation::{Validate, ValidationErrors, Validator};
 
@@ -54,15 +55,17 @@ impl Validate for CreateWebhookInput {
     }
 }
 
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
 #[derive(Debug, Deserialize)]
 pub(crate) struct UpdateWebhookInput {
     pub url: Option<String>,
     pub event_pattern: Option<String>,
     pub enabled: Option<bool>,
-    pub headers: Option<Option<IndexMap<String, String>>>,
-    pub retry_config: Option<Option<RetryConfigInput>>,
-    pub field_ids: Option<Option<Vec<String>>>,
+    #[serde(default)]
+    pub headers: Patch<IndexMap<String, String>>,
+    #[serde(default)]
+    pub retry_config: Patch<RetryConfigInput>,
+    #[serde(default)]
+    pub field_ids: Patch<Vec<String>>,
 }
 
 impl Validate for UpdateWebhookInput {
@@ -79,7 +82,7 @@ impl Validate for UpdateWebhookInput {
                     max_length(s, SHORT_TEXT_MAX)
                 });
         }
-        if let Some(Some(rc)) = &self.retry_config {
+        if let Some(rc) = self.retry_config.as_set() {
             validate_retry_config(&mut v, rc);
         }
         v.finish()

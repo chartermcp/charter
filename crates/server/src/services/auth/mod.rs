@@ -9,6 +9,7 @@ pub(crate) mod cookies;
 pub(crate) mod error;
 pub(crate) mod oauth;
 pub mod password;
+pub(crate) mod throttle;
 pub mod tokens;
 
 use std::sync::Arc;

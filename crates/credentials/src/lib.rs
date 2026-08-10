@@ -29,7 +29,7 @@ pub const DEFAULT_MIN_LENGTH: usize = 8;
 
 /// Password requirements plus the password-signup toggle, sourced from the
 /// environment. Cheap to clone; held inside the auth config.
-#[allow(clippy::struct_excessive_bools)] // independent operator-set policy flags
+#[expect(clippy::struct_excessive_bools)] // independent operator-set policy flags
 #[derive(Debug, Clone)]
 pub struct PasswordPolicy {
     /// Minimum number of characters. Counted by Unicode scalar values, not

@@ -33,7 +33,7 @@ Examples:
 /// Use `charter serve` when you need to size the connection pool or the worker
 /// threads from the environment, or to turn surfaces off.
 // clap prints these doc comments as help text, so no backticks.
-#[allow(clippy::doc_markdown)]
+#[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct DevArgs {
@@ -62,7 +62,7 @@ impl DevArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
         // Catches running the wrong subcommand on a real host. `serve.rs`
         // simply has no code that can build a `DevIssuer`.
-        if is_production() {
+        if server::is_production() {
             return Err(std::io::Error::other(
                 "`charter dev` enables an email/password login for the control plane \
                  and is not safe to run in production. APP_ENV says this is production; \
@@ -132,15 +132,6 @@ impl DevArgs {
     }
 }
 
-/// Whether `APP_ENV` says this is production, read the same way `AuthConfig`
-/// reads it.
-fn is_production() -> bool {
-    matches!(
-        std::env::var("APP_ENV").as_deref(),
-        Ok("production" | "prod")
-    )
-}
-
 /// Create a first operator if the database has none, returning the password
 /// generated for them. Returns `None` if any admin already exists.
 ///
@@ -186,8 +177,6 @@ fn bootstrap_dev_admin(database_url: &str) -> std::io::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
 
     #[test]

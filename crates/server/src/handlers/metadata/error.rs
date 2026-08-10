@@ -107,7 +107,9 @@ const fn database_error_code(err: &db::Error) -> &'static str {
         db::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
         db::Error::NotNullViolation { .. } => "missing_field",
         db::Error::CheckViolation { .. } => "check_violation",
-        db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) => "internal_error",
+        db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_) => {
+            "internal_error"
+        }
     }
 }
 
@@ -215,7 +217,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 format!("value violates check constraint `{constraint}`"),
             )
         }
-        other @ (db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_)) => {
+        other @ (db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_)) => {
             if undefined_table_code(&other) {
                 tracing::error!(
                     error = %other,
@@ -259,7 +261,7 @@ fn parse_key_detail(detail: &str) -> Option<KeyDetail> {
     // `) ` is the actual postgres terminator; a naive `rfind(')')` would
     // over-eat if a value itself contains `)`.
     let end = rest.find(") ")?;
-    #[allow(clippy::string_slice)] // invariant: `end` is a byte offset returned by str::find
+    #[expect(clippy::string_slice)] // invariant: `end` is a byte offset returned by str::find
     let vals = &rest[..end];
     let columns = cols.split(", ").map(|s| s.trim().to_owned()).collect();
     let values = vals.split(", ").map(|s| s.trim().to_owned()).collect();
@@ -271,14 +273,14 @@ mod tests {
     use super::parse_key_detail;
 
     #[test]
-    fn single_column_unique() {
+    fn parse_key_detail_extracts_a_single_column_key() {
         let kd = parse_key_detail("Key (name)=(posts) already exists.").expect("parse");
         assert_eq!(kd.columns, vec!["name"]);
         assert_eq!(kd.values, vec!["posts"]);
     }
 
     #[test]
-    fn compound_unique() {
+    fn parse_key_detail_extracts_a_compound_column_key() {
         let kd = parse_key_detail("Key (resource_id, name)=(abc-123, title) already exists.")
             .expect("parse");
         assert_eq!(kd.columns, vec!["resource_id", "name"]);
@@ -286,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn fk_violation_shape() {
+    fn parse_key_detail_extracts_the_column_from_a_foreign_key_violation_message() {
         let kd = parse_key_detail(
             r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#,
         )

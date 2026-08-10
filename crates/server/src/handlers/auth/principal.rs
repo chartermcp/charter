@@ -5,14 +5,13 @@
 //! this one, so neither plane's credentials work on the other.
 
 use axum::extract::FromRequestParts;
-use axum::http::HeaderMap;
-use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::{Key, SignedCookieJar};
 use chrono::Utc;
 use db::auth::{ApiKeyOwner, ServiceAccountRow, SessionRow, UserRow};
 use uuid::Uuid;
 
+use crate::http::bearer_token;
 use crate::services::auth::AuthState;
 use crate::services::auth::cache::CachedAuth;
 use crate::services::auth::cookies;
@@ -36,7 +35,7 @@ pub(crate) enum KeyOwner {
 pub(crate) enum Principal {
     Session {
         user: UserRow,
-        #[allow(dead_code)] // Carried for handlers that revoke the current session.
+        #[expect(dead_code)] // Carried for handlers that revoke the current session.
         session: SessionRow,
     },
     ApiKey {
@@ -131,7 +130,7 @@ impl FromRequestParts<AppState> for Principal {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AuthError> {
         let auth = state.auth();
 
-        if let Some(token) = bearer_token(&parts.headers) {
+        if let Some(token) = bearer_token::parse(&parts.headers) {
             return resolve_bearer(auth, &token).await;
         }
 
@@ -146,17 +145,6 @@ impl FromRequestParts<AppState> for Principal {
 
         Err(AuthError::Unauthenticated)
     }
-}
-
-/// Extract a bearer token from the `Authorization` header, accepting a
-/// `Bearer `/`bearer ` prefix; `None` if missing, non-ASCII, or empty.
-fn bearer_token(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
-    let rest = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))?;
-    let trimmed = rest.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {

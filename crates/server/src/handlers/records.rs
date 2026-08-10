@@ -22,7 +22,8 @@ use crate::handlers::auth::principal::Principal;
 use crate::http::list_query;
 use crate::middleware::resource_context::MiddlewarePrincipal;
 use crate::services::resource::{
-    ImportDispatch, ListResult, MutationResult, ServiceError, ShowResult, row_error_limit,
+    ImportDispatch, ListResult, MutationResult, ServiceError, ShowResult, WriteEnvelope,
+    row_error_limit,
 };
 use crate::state::AppState;
 
@@ -114,15 +115,15 @@ pub(crate) struct StoreData {
     #[serde(default)]
     pub attributes: Map<String, Value>,
     // Accepted so they aren't flagged as unknown, but not consumed here yet.
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub id: Option<Value>,
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub lid: Option<Value>,
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub relationships: Option<Value>,
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub links: Option<Value>,
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub meta: Option<Value>,
     /// Catch-all for undefined envelope members; each surfaces as an
     /// `unknown_field` error.
@@ -148,14 +149,13 @@ pub(crate) async fn store(
     let scope = state
         .telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    let envelope = WriteEnvelope {
+        type_name: body.data.type_name,
+        attributes: body.data.attributes,
+        envelope_extras: body.data.extras,
+    };
     match scope
-        .run(state.records().create(
-            &ctx,
-            principal.as_ref(),
-            body.data.type_name.as_deref(),
-            &body.data.attributes,
-            &body.data.extras,
-        ))
+        .run(state.records().create(&ctx, principal.as_ref(), envelope))
         .await
     {
         Ok(MutationResult { data }) => Document::new(data).into_response_with(StatusCode::CREATED),
@@ -177,15 +177,17 @@ pub(crate) async fn replace(
         .telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
+    let envelope = WriteEnvelope {
+        type_name: body.data.type_name,
+        attributes: body.data.attributes,
+        envelope_extras: body.data.extras,
+    };
     match scope
-        .run(state.records().replace(
-            &ctx,
-            principal.as_ref(),
-            id,
-            body.data.type_name.as_deref(),
-            &body.data.attributes,
-            &body.data.extras,
-        ))
+        .run(
+            state
+                .records()
+                .replace(&ctx, principal.as_ref(), id, envelope),
+        )
         .await
     {
         Ok(MutationResult { data }) => {
@@ -214,15 +216,17 @@ pub(crate) async fn update(
         .telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
+    let envelope = WriteEnvelope {
+        type_name: body.data.type_name,
+        attributes: body.data.attributes,
+        envelope_extras: body.data.extras,
+    };
     match scope
-        .run(state.records().update(
-            &ctx,
-            principal.as_ref(),
-            id,
-            body.data.type_name.as_deref(),
-            &body.data.attributes,
-            &body.data.extras,
-        ))
+        .run(
+            state
+                .records()
+                .update(&ctx, principal.as_ref(), id, envelope),
+        )
         .await
     {
         Ok(MutationResult { data }) => {
@@ -273,7 +277,7 @@ pub(crate) async fn destroy(
 
 #[derive(Deserialize)]
 pub(crate) struct ImportQuery {
-    action: String,
+    action: Option<String>,
 }
 
 /// `POST /v1/{resource}/import?action=<preview|import>`. `preview` reports how
@@ -298,15 +302,9 @@ pub(crate) async fn import(
         return internal_error("import handler invoked with the wrong action");
     }
 
-    let action = match query.action.trim() {
-        "preview" => ImportAction::Preview,
-        "import" => ImportAction::Import,
-        other => {
-            return bad_request(
-                "INVALID_ACTION",
-                format!("`action` must be `preview` or `import`, got `{other}`"),
-            );
-        }
+    let action = match parse_import_action(query.action.as_deref()) {
+        Ok(action) => action,
+        Err(detail) => return bad_request("INVALID_ACTION", detail),
     };
 
     if body.is_empty() {
@@ -374,10 +372,26 @@ pub(crate) async fn import(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ImportAction {
     Preview,
     Import,
+}
+
+/// Maps the raw `?action=` value to an [`ImportAction`], or the detail
+/// message for the caller's `INVALID_ACTION` 400 response when it's
+/// missing, blank, or unrecognized.
+fn parse_import_action(raw: Option<&str>) -> Result<ImportAction, String> {
+    match raw.unwrap_or("").trim() {
+        "preview" => Ok(ImportAction::Preview),
+        "import" => Ok(ImportAction::Import),
+        "" => {
+            Err("`action` query parameter is required and must be `preview` or `import`".to_owned())
+        }
+        other => Err(format!(
+            "`action` must be `preview` or `import`, got `{other}`"
+        )),
+    }
 }
 
 /// Maps a [`ServiceError`] to its JSON:API response, tagging the handler's
@@ -597,4 +611,83 @@ fn validation_failed_response(errs: &RowErrors) -> Response {
         });
     }
     ErrorDocument { errors }.into_response_with(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    async fn body_json(resp: Response) -> Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn recognizes_preview_and_import() {
+        assert_eq!(
+            parse_import_action(Some("preview")),
+            Ok(ImportAction::Preview)
+        );
+        assert_eq!(
+            parse_import_action(Some("import")),
+            Ok(ImportAction::Import)
+        );
+    }
+
+    #[test]
+    fn trims_surrounding_whitespace() {
+        assert_eq!(
+            parse_import_action(Some("  preview  ")),
+            Ok(ImportAction::Preview)
+        );
+    }
+
+    #[test]
+    fn blank_action_is_treated_as_missing() {
+        let missing = parse_import_action(None).expect_err("missing action must be rejected");
+        let blank = parse_import_action(Some("   ")).expect_err("blank action must be rejected");
+        assert_eq!(
+            missing, blank,
+            "a blank `?action=` should read identically to an absent one"
+        );
+        assert!(
+            missing.contains("required"),
+            "detail should say `action` is required, not merely unrecognized: {missing}"
+        );
+    }
+
+    #[test]
+    fn unrecognized_action_names_the_bad_value() {
+        let detail = parse_import_action(Some("frobnicate"))
+            .expect_err("unrecognized action must be rejected");
+        assert!(
+            detail.contains("frobnicate"),
+            "detail should name the unrecognized value: {detail}"
+        );
+    }
+
+    /// Exercises the same `parse_import_action` -> `bad_request` composition
+    /// the handler uses, so the JSON:API shape for a missing `?action=` is
+    /// covered end-to-end (this is the case that previously never reached
+    /// the handler at all, back when `action` was a required `String`).
+    #[tokio::test]
+    async fn missing_action_is_a_json_api_bad_request() {
+        let detail = parse_import_action(None).expect_err("missing action must be rejected");
+        let response = bad_request("INVALID_ACTION", detail);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let body = body_json(response).await;
+        assert_eq!(body["errors"][0]["status"], "400");
+        assert_eq!(body["errors"][0]["code"], "INVALID_ACTION");
+        assert_eq!(body["errors"][0]["title"], "Bad Request");
+        let detail = body["errors"][0]["detail"].as_str().unwrap_or_default();
+        assert!(
+            detail.contains("required"),
+            "detail should say `action` is required, not merely unrecognized: {detail}"
+        );
+    }
 }

@@ -141,7 +141,7 @@ impl Otel {
     }
 
     /// Begin building a span.
-    #[allow(clippy::unused_self)] // matches the fluent counter/histogram/gauge API; leaves room for per-instance behavior later
+    #[expect(clippy::unused_self)] // matches the fluent counter/histogram/gauge API; leaves room for per-instance behavior later
     pub fn span(&self, name: &'static str) -> SpanBuilder {
         SpanBuilder::new(name)
     }

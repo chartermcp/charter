@@ -29,7 +29,7 @@ pub struct Resource {
     pub allow_anonymous_access: bool,
 }
 
-#[allow(clippy::struct_excessive_bools)] // mirrors the field row 1:1 in YAML & DB
+#[expect(clippy::struct_excessive_bools)] // mirrors the field row 1:1 in YAML & DB
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Field {

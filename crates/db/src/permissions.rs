@@ -3,6 +3,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use types::Patch;
 use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, Result};
@@ -30,14 +31,13 @@ pub struct CreatePermission {
     pub checks: Option<Value>,
 }
 
-#[allow(clippy::option_option)] // outer Some = "update this column"; inner Option = SQL NULL
 #[derive(Debug, Clone, Default)]
 pub struct UpdatePermission {
     pub role: Option<String>,
     pub action: Option<String>,
     pub fields: Option<Value>,
-    pub filters: Option<Option<Value>>,
-    pub checks: Option<Option<Value>>,
+    pub filters: Patch<Value>,
+    pub checks: Patch<Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -46,11 +46,15 @@ pub struct PermissionsFilter {
     pub role: Option<String>,
 }
 
-/// Encode a jsonb-column value for the [`crate::Database`] port: serialize to
-/// text and re-parse with an explicit `$n::jsonb` cast, since the port binds
-/// bare scalars as native types, which a `jsonb` column rejects.
+/// Encode a jsonb-column value for the [`crate::Database`] port: objects and
+/// arrays already bind natively as jsonb, so only scalars need the
+/// `$n::jsonb` round trip through text. `None` becomes SQL NULL.
 fn jsonb_param(value: Option<&Value>) -> Value {
-    value.map_or(Value::Null, |v| Value::String(v.to_string()))
+    match value {
+        None => Value::Null,
+        Some(v @ (Value::Object(_) | Value::Array(_))) => v.clone(),
+        Some(v) => Value::String(v.to_string()),
+    }
 }
 
 #[derive(Clone)]
@@ -138,15 +142,13 @@ impl Permissions {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdatePermission) -> Result<Option<PermissionRow>> {
-        let filters_set = input.filters.is_some();
-        let filters_value = input.filters.unwrap_or(None);
-        let checks_set = input.checks.is_some();
-        let checks_value = input.checks.unwrap_or(None);
+        let (filters_set, filters_value) = input.filters.into_sql();
+        let (checks_set, checks_value) = input.checks.into_sql();
 
         let rows = self
             .db

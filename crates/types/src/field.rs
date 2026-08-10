@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::Patch;
+
 /// Body of `POST /v1/metadata/fields`.
 ///
 /// `field_type` is deliberately `String`, not [`crate::enums::FieldType`] —
@@ -31,12 +33,11 @@ pub struct CreateFieldInput {
 /// Body of `PATCH /v1/metadata/fields/:id`.
 ///
 /// `display_name`, `description`, `content_type`, `generated_from`, and
-/// `relations` are nullable columns, so each needs the 3-state encoding from
-/// [`crate::de::some`] to distinguish "leave unchanged" from "clear to
-/// SQL NULL". `default_value`, `enum_values`, and `validations` are plain
-/// `Option<T>` — the originals in `crates/server` never gave those a NULL
-/// state, so this mirrors that rather than introducing new behavior.
-#[allow(clippy::option_option)] // outer Some = update column; inner None = SQL NULL
+/// `relations` are nullable columns, so each needs the 3-state encoding of
+/// [`Patch`] to distinguish "leave unchanged" from "clear to SQL NULL".
+/// `default_value`, `enum_values`, and `validations` are plain `Option<T>` —
+/// the originals in `crates/server` never gave those a NULL state, so this
+/// mirrors that rather than introducing new behavior.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct UpdateFieldInput {
     #[serde(rename = "type")]
@@ -45,17 +46,43 @@ pub struct UpdateFieldInput {
     pub sortable: Option<bool>,
     pub searchable: Option<bool>,
     pub unique: Option<bool>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub display_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub description: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub content_type: Option<Option<String>>,
+    #[serde(default)]
+    pub display_name: Patch<String>,
+    #[serde(default)]
+    pub description: Patch<String>,
+    #[serde(default)]
+    pub content_type: Patch<String>,
     pub default_value: Option<Value>,
     pub enum_values: Option<Vec<String>>,
     pub validations: Option<Vec<Value>>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub generated_from: Option<Option<Value>>,
-    #[serde(default, deserialize_with = "crate::de::some")]
-    pub relations: Option<Option<Value>>,
+    #[serde(default)]
+    pub generated_from: Patch<Value>,
+    #[serde(default)]
+    pub relations: Patch<Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateFieldInput;
+    use crate::Patch;
+
+    #[test]
+    fn display_name_key_absent_is_unchanged() {
+        let input: UpdateFieldInput = serde_json::from_str("{}").expect("deserializes");
+        assert_eq!(input.display_name, Patch::Unchanged);
+    }
+
+    #[test]
+    fn display_name_key_present_as_null_is_clear() {
+        let input: UpdateFieldInput =
+            serde_json::from_str(r#"{"display_name": null}"#).expect("deserializes");
+        assert_eq!(input.display_name, Patch::Clear);
+    }
+
+    #[test]
+    fn display_name_key_present_with_value_is_set() {
+        let input: UpdateFieldInput =
+            serde_json::from_str(r#"{"display_name": "Title"}"#).expect("deserializes");
+        assert_eq!(input.display_name, Patch::Set("Title".to_owned()));
+    }
 }

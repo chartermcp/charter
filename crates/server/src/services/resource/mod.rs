@@ -2,6 +2,7 @@
 //! defines. The work is split across this module and [`filters`], [`validate`],
 //! [`csv_staging`], and [`sideload`].
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -49,23 +50,37 @@ pub(crate) struct ResourceService {
 
 /// Domain errors surfaced by the data-plane service; the handler in
 /// [`crate::handlers::records`] maps each variant to a JSON:API error response.
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum ServiceError {
     /// Query-string / include parse failures → 400 `from_param_errors`.
+    #[error("request parameters failed validation")]
     BadParams(Vec<ParamError>),
-    Validation(ValidationErrors),
+    #[error(transparent)]
+    Validation(#[from] ValidationErrors),
     /// `data.type` disagreed with the path resource → 409 `TYPE_MISMATCH`.
-    TypeMismatch {
-        resource: String,
-    },
+    #[error("`data.type` must be `{resource}`")]
+    TypeMismatch { resource: String },
     /// Row missing, soft-deleted, or filtered out by the permission's
     /// row-filter → 404 (never 403, to avoid leaking existence).
+    #[error("record not found")]
     NotFound,
+    #[error("one or more CSV rows failed validation")]
     RowValidation(RowErrors),
+    #[error("CSV must contain at least one data row")]
     EmptyCsv,
+    #[error("CSV exceeds maximum row count")]
     TooManyRows,
-    Internal {
-        detail: &'static str,
-    },
+    #[error("{detail}")]
+    Internal { detail: &'static str },
+}
+
+/// The JSON:API `data` envelope for a write (`create`/`replace`/`update`),
+/// owned so `attributes`/`envelope_extras` can be projected into the stored
+/// row without cloning every value.
+pub(crate) struct WriteEnvelope {
+    pub(crate) type_name: Option<String>,
+    pub(crate) attributes: Map<String, Value>,
+    pub(crate) envelope_extras: Map<String, Value>,
 }
 
 /// A list (`index`) result: projected `data`, deduped `included` resources,
@@ -225,16 +240,19 @@ impl ResourceService {
         &self,
         ctx: &ResourceContext,
         principal: Option<&Principal>,
-        type_name: Option<&str>,
-        attributes: &Map<String, Value>,
-        envelope_extras: &Map<String, Value>,
+        envelope: WriteEnvelope,
     ) -> Result<MutationResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
+        let WriteEnvelope {
+            type_name,
+            attributes,
+            envelope_extras,
+        } = envelope;
 
-        check_type(type_name, resource_name)?;
+        check_type(type_name.as_deref(), resource_name)?;
 
         let projected =
-            validate::project_and_validate(attributes, envelope_extras, &ctx.allowed_fields)
+            validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
 
         match self
@@ -269,25 +287,27 @@ impl ResourceService {
 
     /// Full replacement of a record's attributes, after checking the
     /// permission row-filter; clobbers the row's `data` JSONB.
-    #[allow(clippy::too_many_arguments)] // JSON:API envelope trio mirrors `create`'s shape; bundling into a struct would only relocate the noise
     pub(crate) async fn replace(
         &self,
         ctx: &ResourceContext,
         principal: Option<&Principal>,
         id: Uuid,
-        type_name: Option<&str>,
-        attributes: &Map<String, Value>,
-        envelope_extras: &Map<String, Value>,
+        envelope: WriteEnvelope,
     ) -> Result<MutationResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
+        let WriteEnvelope {
+            type_name,
+            attributes,
+            envelope_extras,
+        } = envelope;
 
-        check_type(type_name, resource_name)?;
+        check_type(type_name.as_deref(), resource_name)?;
 
         // Check row-ownership before spending validation cycles on the body.
         let existing = self.load_writable_row(ctx, principal, id).await?;
 
         let projected =
-            validate::project_and_validate(attributes, envelope_extras, &ctx.allowed_fields)
+            validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
 
         match self
@@ -323,24 +343,27 @@ impl ResourceService {
 
     /// Partial update: only supplied attributes are validated and shallow-
     /// merged over the existing row's `data`; absent fields are preserved.
-    #[allow(clippy::too_many_arguments)] // JSON:API envelope trio mirrors `create`'s shape; bundling into a struct would only relocate the noise
     pub(crate) async fn update(
         &self,
         ctx: &ResourceContext,
         principal: Option<&Principal>,
         id: Uuid,
-        type_name: Option<&str>,
-        attributes: &Map<String, Value>,
-        envelope_extras: &Map<String, Value>,
+        envelope: WriteEnvelope,
     ) -> Result<MutationResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
+        let WriteEnvelope {
+            type_name,
+            attributes,
+            envelope_extras,
+        } = envelope;
 
-        check_type(type_name, resource_name)?;
+        check_type(type_name.as_deref(), resource_name)?;
 
         let existing = self.load_writable_row(ctx, principal, id).await?;
 
-        let projected = validate::project_partial(attributes, envelope_extras, &ctx.allowed_fields)
-            .map_err(ServiceError::Validation)?;
+        let projected =
+            validate::project_partial(attributes, &envelope_extras, &ctx.allowed_fields)
+                .map_err(ServiceError::Validation)?;
 
         let mut merged = if let Value::Object(map) = existing.data.clone() {
             map
@@ -491,7 +514,7 @@ impl ResourceService {
 
     /// Synchronously analyze the uploaded CSV against the role-visible schema
     /// and return a structured preview report.
-    #[allow(clippy::unused_self)]
+    #[expect(clippy::unused_self)]
     pub(crate) fn import_preview(
         &self,
         ctx: &ResourceContext,
@@ -541,11 +564,15 @@ impl ResourceService {
             csv_staging::stage_rows(self, ctx.resource.id, created_by, total_rows, validated)
                 .await?;
 
+        // Captured once so every job in the batch links back to the request
+        // that triggered the import, same as `WebhookService::dispatch_event`.
+        let trace = self.webhooks.telemetry.trace_context();
         let jobs: Vec<ImportBatchJob> = row_ids
             .chunks(ROWS_PER_JOB)
             .map(|chunk| ImportBatchJob {
                 import_id,
                 row_ids: chunk.to_vec(),
+                trace: trace.clone(),
             })
             .collect();
         let batch_count = jobs.len();
@@ -598,15 +625,15 @@ pub(crate) fn to_resource_object(
     record: Record,
     attribute_fields: &[FieldRow],
 ) -> Value {
-    let source = if let Value::Object(map) = record.data {
+    let mut source = if let Value::Object(map) = record.data {
         map
     } else {
         Map::new()
     };
     let mut attributes = Map::new();
     for field in attribute_fields {
-        if let Some(v) = source.get(&field.name) {
-            attributes.insert(field.name.clone(), v.clone());
+        if let Some(v) = source.remove(&field.name) {
+            attributes.insert(field.name.clone(), v);
         }
     }
     attributes.insert("created_at".into(), json!(record.created_at));
@@ -636,16 +663,21 @@ fn build_object(
 
 /// Narrow `allowed_fields` to those requested via `?fields=...`, preserving
 /// registry order. Returns the full allowed set if no `fields` param was given.
-fn select_attribute_fields(allowed: &[FieldRow], requested: Option<&[String]>) -> Vec<FieldRow> {
+fn select_attribute_fields<'a>(
+    allowed: &'a [FieldRow],
+    requested: Option<&[String]>,
+) -> Cow<'a, [FieldRow]> {
     let Some(requested) = requested else {
-        return allowed.to_vec();
+        return Cow::Borrowed(allowed);
     };
     let want: HashSet<&str> = requested.iter().map(String::as_str).collect();
-    allowed
-        .iter()
-        .filter(|f| want.contains(f.name.as_str()))
-        .cloned()
-        .collect()
+    Cow::Owned(
+        allowed
+            .iter()
+            .filter(|f| want.contains(f.name.as_str()))
+            .cloned()
+            .collect(),
+    )
 }
 
 /// Who to record against an audit entry, or nothing for an anonymous call.

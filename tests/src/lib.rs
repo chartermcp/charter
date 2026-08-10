@@ -34,6 +34,46 @@ use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+/// Start a fresh Postgres testcontainer, connect a pool, and apply `modules`' schema.
+///
+/// Replaces the bootstrap `ledger.rs`, `queue.rs`, `queue_batch.rs`, and
+/// `worker_registration.rs` each hand-rolled with drifting `max_connections`.
+///
+/// `max_connections(8)`: the queue suite's two-worker tests each run
+/// `.concurrency(4)`, so two workers plus incidental setup/assertion queries can hold up
+/// to 8 connections at once. `ledger.rs`'s single-connection usage just never gets close
+/// to the ceiling, so the one value suits both.
+///
+/// The returned `ContainerAsync` must be held by the caller for as long as the pool is
+/// used — once it drops, the container stops and every connection breaks.
+pub async fn raw_postgres(modules: &[&[&str]]) -> (Pool, ContainerAsync<Postgres>) {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("start postgres container");
+
+    let host = container.get_host().await.expect("container host");
+    let port = container
+        .get_host_port_ipv4(5432)
+        .await
+        .expect("container port");
+    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&url)
+        .await
+        .expect("connect to test postgres");
+
+    db::ensure_schema(&pool, modules)
+        .await
+        .expect("apply schema");
+
+    (pool, container)
+}
+
 /// Audience the harness's dev issuer mints for, and validates against.
 pub const ADMIN_AUDIENCE: &str = "charter-control-plane";
 
@@ -90,12 +130,15 @@ pub struct SpawnOptions {
     /// disable-flag test flips it off rather than mutating process env vars (which
     /// would race against other parallel tests).
     pub openapi_enabled: bool,
+    /// Merges the `/docs` site. Defaults `true`, mirroring `openapi_enabled`.
+    pub docs_enabled: bool,
 }
 
 impl Default for SpawnOptions {
     fn default() -> Self {
         Self {
             openapi_enabled: true,
+            docs_enabled: true,
         }
     }
 }
@@ -206,7 +249,10 @@ impl TestApp {
         let mut app = server::router(state.clone()).merge(server::registry_router(state.clone()));
         // OpenAPI endpoints sit outside the auth gate, merged the same way `charter serve` does.
         if options.openapi_enabled {
-            app = app.merge(server::openapi_router(state));
+            app = app.merge(server::openapi_router(state.clone()));
+        }
+        if options.docs_enabled {
+            app = app.merge(docs::router(state.db(), "Charter Test".to_owned(), "test"));
         }
 
         let server = tokio::spawn(async move {
@@ -310,7 +356,7 @@ impl TestApp {
             .update(
                 user_id,
                 UpdateUser {
-                    role: Some(Some(role.to_owned())),
+                    role: types::Patch::Set(role.to_owned()),
                     ..Default::default()
                 },
             )
@@ -549,4 +595,150 @@ impl TestApp {
             .to_owned();
         format!("{SESSION_COOKIE_NAME}={value}")
     }
+}
+
+/// One client per common `examples/homes.yaml` role.
+///
+/// Plus the ids permission checks and ownership fields key off of: an
+/// anonymous client, a `user`, and an `agent` (the only role the fixture
+/// lets create `properties`).
+pub struct Roles {
+    pub public: reqwest::Client,
+    pub user: reqwest::Client,
+    pub user_id: Uuid,
+    pub agent: reqwest::Client,
+    pub agent_id: Uuid,
+}
+
+/// Sign up a `user`-role client and an `agent`-role client.
+///
+/// `app` must already carry the homes registry (i.e. be spawned via
+/// [`TestApp::spawn_with_homes_registry`]) — the opening move
+/// `homes_registry.rs`, `include.rs`, and `import_endpoint.rs` each hand-rolled.
+pub async fn signup_homes_roles(app: &TestApp) -> Roles {
+    let (user, user_id) = app
+        .signup_with_role(
+            "Regular User",
+            &unique_email("user"),
+            "correct-horse-battery-staple",
+            None,
+        )
+        .await;
+
+    let (agent, agent_id) = app
+        .signup_with_role(
+            "Agent Smith",
+            &unique_email("agent"),
+            "correct-horse-battery-staple",
+            Some("agent"),
+        )
+        .await;
+
+    Roles {
+        public: reqwest::Client::new(),
+        user,
+        user_id,
+        agent,
+        agent_id,
+    }
+}
+
+/// POST a `properties` row as `roles.agent`, merging `overrides` onto the
+/// fixture's ~10-field base attribute set, and return the new row's id.
+pub async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) -> Uuid {
+    let mut attributes = json!({
+        "title": "Sunny 3BR",
+        "price": 750_000,
+        "bedrooms": 3,
+        "bathrooms": 2,
+        "property_type": "house",
+        "status": "active",
+        "address": "123 Main St",
+        "city": "Austin",
+        "state": "TX",
+        "zip_code": "78701",
+        "listed_by": roles.agent_id.to_string(),
+    });
+    if let (Value::Object(base), Value::Object(over)) = (&mut attributes, &overrides) {
+        for (k, v) in over {
+            base.insert(k.clone(), v.clone());
+        }
+    }
+    let response = roles
+        .agent
+        .post(app.url("/v1/properties"))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": attributes,
+            }
+        }))
+        .send()
+        .await
+        .expect("agent create property");
+    assert_eq!(
+        response.status(),
+        201,
+        "agent should be able to create properties: {:?}",
+        response.text().await.ok()
+    );
+    let body: Value = response.json().await.expect("create-property json");
+    body["data"]["id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .expect("response carries property id")
+}
+
+/// Assert a response is a spec-compliant JSON:API error envelope
+/// (<https://jsonapi.org/format/#errors>) and return the parsed body.
+pub async fn assert_json_api_error(response: reqwest::Response, expected_status: u16) -> Value {
+    assert_eq!(
+        response.status().as_u16(),
+        expected_status,
+        "unexpected HTTP status",
+    );
+    let ct = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let body: Value = response.json().await.expect("json body");
+    assert!(
+        ct.starts_with("application/vnd.api+json"),
+        "Content-Type must be vnd.api+json, got {ct:?} body={body}"
+    );
+    assert!(
+        body.get("data").is_none(),
+        "JSON:API error doc must not include `data`: {body}"
+    );
+    let errors = body["errors"]
+        .as_array()
+        .unwrap_or_else(|| panic!("`errors` must be an array: {body}"));
+    assert!(!errors.is_empty(), "errors array must not be empty: {body}");
+    let status_str = expected_status.to_string();
+    for err in errors {
+        assert_eq!(
+            err["status"].as_str(),
+            Some(status_str.as_str()),
+            "error.status mirrors HTTP status: {err}"
+        );
+        assert!(
+            err["title"].is_string(),
+            "error.title must be a string: {err}"
+        );
+        assert!(
+            err["code"].is_string(),
+            "error.code must be a string: {err}"
+        );
+        if let Some(source) = err.get("source") {
+            if let Some(pointer) = source.get("pointer").and_then(Value::as_str) {
+                assert!(
+                    pointer.is_empty() || pointer.starts_with('/'),
+                    "source.pointer must be an RFC 6901 JSON Pointer (got {pointer:?})"
+                );
+            }
+        }
+    }
+    body
 }

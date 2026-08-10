@@ -41,6 +41,11 @@ pub enum Error {
     CheckViolation { constraint: Option<String> },
     #[error(transparent)]
     Sqlx(sqlx::Error),
+    /// An internal invariant was violated, with no underlying driver error to
+    /// attach as a source. The neutral catch-all for callers that have only a
+    /// message, so they don't have to misfile it as a driver-level `Sqlx` variant.
+    #[error("{0}")]
+    Internal(String),
 }
 
 impl From<sqlx::Error> for Error {

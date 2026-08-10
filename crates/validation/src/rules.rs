@@ -66,7 +66,7 @@ pub fn http_url(value: &str) -> Result<(), (&'static str, String)> {
         ));
     }
     let scheme_end = if lc.starts_with("https://") { 8 } else { 7 };
-    #[allow(clippy::string_slice)] // invariant: scheme prefix is ASCII (checked above)
+    #[expect(clippy::string_slice)] // invariant: scheme prefix is ASCII (checked above)
     let host_etc = &lower[scheme_end..];
     if host_etc.is_empty() {
         return Err(("invalid_url", "missing host".to_owned()));

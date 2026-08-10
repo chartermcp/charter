@@ -6,7 +6,6 @@
 
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use serde_json::Value;
 
 use crate::build;
 use crate::error::DocsError;
@@ -28,16 +27,16 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
-    /// Build the shell from the resource list, marking the active nav entry.
-    /// `display_name`/`version` come from the router, not the spec's own
-    /// `info` block (that reflects the `openapi` crate, not this deployment).
+    /// Build the shell, marking the active nav entry. `nav` is built by the
+    /// caller (not from `spec`) so the landing page, which needs both,
+    /// doesn't rebuild it twice. `display_name`/`version` come from the
+    /// router, not the spec's own `info` (which reflects the `openapi` crate).
     pub(crate) fn new(
-        spec: &Value,
+        mut nav: Vec<NavItem>,
         display_name: &str,
         current: Option<String>,
         version: &str,
     ) -> Self {
-        let mut nav = build::nav(spec);
         let mut auth_nav = build::auth_nav();
         let mut metadata_nav = build::metadata_nav();
         if let Some(active) = current.as_deref() {

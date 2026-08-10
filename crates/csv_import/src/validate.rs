@@ -53,7 +53,6 @@ pub fn validate_rows(
 
     for (row_index, row) in parsed.rows.iter().enumerate() {
         let mut attributes: Map<String, Value> = Map::new();
-        let mut populated_field_names: Vec<&str> = Vec::new();
 
         for (col_idx, cell) in row.iter().enumerate() {
             let Some(field) = column_field.get(col_idx).copied().flatten() else {
@@ -61,7 +60,6 @@ pub fn validate_rows(
             };
             match coerce(cell, &field.field_type, field.enum_values.as_ref()) {
                 Coerced::Value(v) => {
-                    populated_field_names.push(field.name.as_str());
                     attributes.insert(field.name.clone(), v);
                 }
                 Coerced::Empty => {
@@ -91,7 +89,7 @@ pub fn validate_rows(
             if !field.required || has_usable_default(field) {
                 continue;
             }
-            if !populated_field_names.iter().any(|n| *n == field.name) {
+            if !attributes.contains_key(field.name.as_str()) {
                 errors.push(RowError {
                     row_index,
                     field: field.name.clone(),

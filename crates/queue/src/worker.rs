@@ -24,7 +24,7 @@ const IDLE_MAX_BACKOFF: Duration = Duration::from_secs(5);
 /// Background-job runtime. Configured at startup (which queues to consume,
 /// how many in-flight jobs to allow), then driven by [`Worker::run`] until
 /// the provided shutdown signal fires.
-#[allow(clippy::struct_field_names)] // `worker_id` is the documented forensics column name
+#[expect(clippy::struct_field_names)] // `worker_id` is the documented forensics column name
 pub struct Worker {
     pool: Pool,
     queues: Vec<String>,

@@ -3,6 +3,7 @@
 //! (anonymous if nobody) and which action from the HTTP verb.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::{Method, StatusCode};
@@ -14,6 +15,7 @@ use validation::ErrorDocument;
 
 use crate::context::{Action, ResourceContext};
 use crate::handlers::auth::principal::Principal;
+use crate::middleware::resource_cache::LookupError;
 use crate::services::resource::{pick_permission, project_fields};
 use crate::state::AppState;
 
@@ -173,25 +175,26 @@ pub(crate) async fn resource_context(
 #[derive(Clone)]
 pub(crate) struct MiddlewarePrincipal(pub Option<Principal>);
 
-/// Read-through cache lookup in front of `db::Resources::find`. On a miss,
-/// falls back to `find` and populates the cache; `Ok(None)` is deliberately
-/// never cached — see `middleware::resource_cache`.
+/// Read-through cache lookup in front of `db::Resources::find`, deduping
+/// concurrent misses on the same key — see `middleware::resource_cache`.
+/// `Ok(None)` is deliberately never cached.
 async fn load_resource(
     state: &AppState,
     resource_param: &str,
-) -> db::Result<Option<db::ResourceWithRelations>> {
-    let cache = state.resource_cache();
-    if let Some(cached) = cache.get(resource_param).await {
-        return Ok(Some(cached));
+) -> Result<Option<db::ResourceWithRelations>, Arc<LookupError>> {
+    let db = state.db();
+    let key = resource_param.to_owned();
+    match state
+        .resource_cache()
+        .get_or_fetch(resource_param.to_owned(), async move {
+            Resources::new(db).find(&key).await
+        })
+        .await
+    {
+        Ok(found) => Ok(Some(found)),
+        Err(err) if matches!(err.as_ref(), LookupError::NotFound) => Ok(None),
+        Err(err) => Err(err),
     }
-
-    let loaded = Resources::new(state.db()).find(resource_param).await?;
-    if let Some(loaded) = &loaded {
-        cache
-            .insert(resource_param.to_owned(), loaded.clone())
-            .await;
-    }
-    Ok(loaded)
 }
 
 fn internal_error(detail: &'static str) -> Response {

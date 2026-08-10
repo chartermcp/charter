@@ -7,7 +7,7 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -15,15 +15,11 @@ use validation::{Document, Valid, Validate, ValidationErrors, resource};
 
 use crate::handlers::auth::client_ip;
 use crate::services::auth::error::AuthError;
-use crate::services::auth::password;
+use crate::services::auth::{password, throttle};
 use crate::state::AppState;
 
 /// How long a dev token lasts: about one working session.
 const TOKEN_TTL: Duration = Duration::from_secs(60 * 60);
-
-/// Throttle window, matching `/api/auth/token`.
-const THROTTLE_WINDOW_SECS: i64 = 15 * 60;
-const MAX_FAILED_ATTEMPTS: i32 = 5;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct DevTokenRequest {
@@ -58,15 +54,10 @@ pub(crate) async fn handler(
         let email = body.email.trim().to_lowercase();
         let scope = format!("admin-dev-token:{email}");
         let throttles = state.auth().token_throttles();
-        let window_cutoff = Utc::now() - chrono::Duration::seconds(THROTTLE_WINDOW_SECS);
+        let window_cutoff = throttle::window_cutoff(Utc::now());
 
         // Before hashing, so a locked-out attacker can't keep us busy.
-        if let Some(row) = throttles.find(&scope, &ip).await?
-            && row.window_start >= window_cutoff
-            && row.count >= MAX_FAILED_ATTEMPTS
-        {
-            return Err(rate_limited(retry_after(row.window_start)));
-        }
+        throttle::check_and_throttle(&throttles, &scope, &ip, window_cutoff).await?;
 
         let admin = admin_auth.admins().find_by_email(&email).await?;
 
@@ -109,18 +100,4 @@ pub(crate) async fn handler(
         Ok(doc.into_response_with(StatusCode::OK))
     })
     .await
-}
-
-/// Seconds until the throttle window resets.
-fn retry_after(window_start: DateTime<Utc>) -> i64 {
-    let elapsed = (Utc::now() - window_start).num_seconds().max(0);
-    (THROTTLE_WINDOW_SECS - elapsed).max(1)
-}
-
-fn rate_limited(retry_after_secs: i64) -> AuthError {
-    // `.max(1)` guarantees a positive value, so the unsigned cast is safe.
-    let secs = u64::try_from(retry_after_secs.max(1)).unwrap_or(1);
-    AuthError::RateLimited {
-        retry_after_secs: secs,
-    }
 }

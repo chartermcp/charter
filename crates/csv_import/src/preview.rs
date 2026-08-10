@@ -7,7 +7,7 @@ use crate::parse::ParsedCsv;
 /// pieces the client needs to render a mapping UI and decide how to prepare
 /// the CSV.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // mirrors FieldRow columns 1:1
+#[expect(clippy::struct_excessive_bools)] // mirrors FieldRow columns 1:1
 pub struct FieldRef {
     pub name: String,
     pub field_type: String,
@@ -68,21 +68,23 @@ pub struct PreviewReport {
 #[must_use]
 pub fn preview(parsed: &ParsedCsv, writable_fields: &[FieldRow]) -> PreviewReport {
     let mut mapping = Vec::with_capacity(parsed.headers.len());
-    let mut unknown_headers = Vec::new();
 
     for header in &parsed.headers {
         let field = writable_fields
             .iter()
             .find(|f| f.name == *header)
             .map(FieldRef::from_row);
-        if field.is_none() {
-            unknown_headers.push(header.clone());
-        }
         mapping.push(ColumnMapping {
             header: header.clone(),
             field,
         });
     }
+
+    let unknown_headers = mapping
+        .iter()
+        .filter(|m| m.field.is_none())
+        .map(|m| m.header.clone())
+        .collect();
 
     let missing_required: Vec<String> = writable_fields
         .iter()

@@ -40,8 +40,6 @@ pub(crate) fn level(value: &str) -> Result<u8, String> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
 
     #[test]

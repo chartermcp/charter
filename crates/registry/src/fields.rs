@@ -6,7 +6,7 @@ use db::{
     CreateField as DbCreateField, Database, FieldRow, FieldsFilter, UpdateField as DbUpdateField,
 };
 use serde_json::Value;
-use types::{CreateFieldInput, FieldType, UpdateFieldInput};
+use types::{CreateFieldInput, FieldType, Patch, UpdateFieldInput};
 use uuid::Uuid;
 use validation::rules::{identifier, max_length, one_of, required_str};
 use validation::{ValidationErrors, Validator};
@@ -98,13 +98,13 @@ impl Fields {
                 .as_ref()
                 .and_then(|v| serde_json::from_value(v.clone()).ok()),
         };
-        // relations is 3-state: `Some(None)` is an explicit clear-to-NULL,
-        // so it stays `None` even for an effective `relation` type, correctly
+        // relations is 3-state: `Clear` is an explicit clear-to-NULL, so it
+        // stays `None` even for an effective `relation` type, correctly
         // surfacing "relations required" instead of keeping stale data.
         let effective_relations: Option<Value> = match &input.relations {
-            Some(Some(v)) => Some(v.clone()),
-            Some(None) => None,
-            None => existing.relations.clone(),
+            Patch::Set(v) => Some(v.clone()),
+            Patch::Clear => None,
+            Patch::Unchanged => existing.relations.clone(),
         };
         check_field_shape(
             &mut v,
@@ -113,15 +113,15 @@ impl Fields {
             effective_relations.as_ref(),
         );
 
-        if let Some(Some(d)) = &input.display_name {
+        if let Some(d) = input.display_name.as_set() {
             v.check("display_name", &d.as_str(), |s| {
                 max_length(s, SHORT_TEXT_MAX)
             });
         }
-        if let Some(Some(d)) = &input.description {
+        if let Some(d) = input.description.as_set() {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
-        if let Some(Some(ct)) = &input.content_type {
+        if let Some(ct) = input.content_type.as_set() {
             v.check("content_type", &ct.as_str(), |s| {
                 max_length(s, SHORT_TEXT_MAX)
             });

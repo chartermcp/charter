@@ -16,52 +16,39 @@
 )]
 
 use db::{CreateField, Fields, Permissions, PermissionsFilter, Resources, UpdatePermission};
-use integration_tests::{TestApp, step, unique_email};
+use integration_tests::{
+    Roles, TestApp, create_property_with, signup_homes_roles, step, unique_email,
+};
 use serde_json::{Value, json};
 use sqlx::Executor;
+use types::Patch;
 use uuid::Uuid;
 
-struct Roles {
-    user: reqwest::Client,
-    user_id: Uuid,
-    agent: reqwest::Client,
-    agent_id: Uuid,
-}
-
-/// Sign up a `user`-role client and an `agent`-role client.
+/// Sign up a `user`-role client and an `agent`-role client, then mirror both
+/// into the registry's `_users` table (separate from auth's `users`, and not
+/// mirrored automatically) so `?include=listed_by` has a target row to
+/// resolve. The mirrored `email` is a fresh throwaway, not the signup
+/// address: nothing in this file asserts against it, only the linked id and
+/// `name`/`primary_role`.
 async fn setup_roles(app: &TestApp) -> Roles {
-    let user_email = unique_email("user");
-    let (user_client, user_id) = app
-        .signup_with_role(
-            "Regular User",
-            &user_email,
-            "correct-horse-battery-staple",
-            None,
-        )
-        .await;
-
-    let agent_email = unique_email("agent");
-    let (agent_client, agent_id) = app
-        .signup_with_role(
-            "Agent Smith",
-            &agent_email,
-            "correct-horse-battery-staple",
-            Some("agent"),
-        )
-        .await;
-
-    // The registry's `_users` table is separate from auth's `users` and
-    // isn't mirrored automatically; without this, `?include=listed_by`
-    // would have no target row to resolve.
-    mirror_user_to_registry(app, user_id, "Regular User", &user_email, "user").await;
-    mirror_user_to_registry(app, agent_id, "Agent Smith", &agent_email, "agent").await;
-
-    Roles {
-        user: user_client,
-        user_id,
-        agent: agent_client,
-        agent_id,
-    }
+    let roles = signup_homes_roles(app).await;
+    mirror_user_to_registry(
+        app,
+        roles.user_id,
+        "Regular User",
+        &unique_email("user-mirror"),
+        "user",
+    )
+    .await;
+    mirror_user_to_registry(
+        app,
+        roles.agent_id,
+        "Agent Smith",
+        &unique_email("agent-mirror"),
+        "agent",
+    )
+    .await;
+    roles
 }
 
 async fn mirror_user_to_registry(
@@ -83,44 +70,6 @@ async fn mirror_user_to_registry(
         .execute(&app.pool)
         .await
         .expect("mirror user into registry");
-}
-
-async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) -> Uuid {
-    let mut attributes = json!({
-        "title": "Sunny 3BR",
-        "price": 750_000,
-        "bedrooms": 3,
-        "bathrooms": 2,
-        "property_type": "house",
-        "status": "active",
-        "address": "123 Main St",
-        "city": "Austin",
-        "state": "TX",
-        "zip_code": "78701",
-        "listed_by": roles.agent_id.to_string(),
-    });
-    if let (Value::Object(base), Value::Object(over)) = (&mut attributes, &overrides) {
-        for (k, v) in over {
-            base.insert(k.clone(), v.clone());
-        }
-    }
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties"))
-        .json(&json!({ "data": { "type": "properties", "attributes": attributes } }))
-        .send()
-        .await
-        .expect("agent create property");
-    assert_eq!(
-        response.status(),
-        201,
-        "agent should be able to create properties"
-    );
-    let body: Value = response.json().await.expect("create-property json");
-    body["data"]["id"]
-        .as_str()
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .expect("response carries property id")
 }
 
 async fn create_favorite(app: &TestApp, roles: &Roles, property_id: Uuid) -> Uuid {
@@ -207,7 +156,7 @@ async fn override_users_user_read_filter(app: &TestApp, filter: Value) {
         .update(
             perm.id,
             UpdatePermission {
-                filters: Some(Some(filter)),
+                filters: Patch::Set(filter),
                 ..Default::default()
             },
         )

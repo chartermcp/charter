@@ -39,6 +39,7 @@ impl FieldType {
         "relation",
     ];
 
+    /// The lowercase wire representation, e.g. `"datetime"`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::String => "string",
@@ -54,6 +55,8 @@ impl FieldType {
         }
     }
 
+    /// Parse a wire representation from [`FieldType::ALL`]. Returns `None` for
+    /// anything else.
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "string" => Self::String,
@@ -90,6 +93,7 @@ pub enum Action {
 }
 
 impl Action {
+    /// The lowercase wire representation, e.g. `"create"`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Create => "create",
@@ -100,6 +104,8 @@ impl Action {
         }
     }
 
+    /// Parse a wire representation (`create`, `read`, `update`, `delete`,
+    /// `import`). Returns `None` for anything else.
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "create" => Self::Create,

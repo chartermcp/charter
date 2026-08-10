@@ -92,14 +92,11 @@ impl Queue for PostgresQueue {
             )
             .await?;
 
-        let mut job_ids = Vec::with_capacity(jobs.len());
-        for job in jobs {
-            let id = self
-                .jobs
-                .enqueue_in(&mut tx, to_db_job(job, Some(batch_id)))
-                .await?;
-            job_ids.push(id);
-        }
+        let inputs: Vec<EnqueueJob> = jobs
+            .into_iter()
+            .map(|job| to_db_job(job, Some(batch_id)))
+            .collect();
+        let job_ids = self.jobs.enqueue_many_in(&mut tx, &inputs).await?;
 
         tx.commit().await?;
 

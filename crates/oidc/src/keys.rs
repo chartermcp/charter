@@ -46,6 +46,11 @@ impl CachedJwks {
     }
 }
 
+/// Wrap an error behind `context` into [`OidcError::KeysUnavailable`].
+fn keys_unavailable(context: &str, err: impl std::fmt::Display) -> OidcError {
+    OidcError::KeysUnavailable(format!("{context}: {err}"))
+}
+
 /// Fetch the issuer's public keys: read its discovery document, then follow the
 /// `jwks_uri` it advertises.
 ///
@@ -58,14 +63,12 @@ pub(crate) async fn fetch_jwks(http: &reqwest::Client, issuer: &str) -> Result<J
         .get(&discovery_url)
         .send()
         .await
-        .map_err(|err| OidcError::KeysUnavailable(format!("discovery request failed: {err}")))?
+        .map_err(|err| keys_unavailable("discovery request failed", err))?
         .error_for_status()
-        .map_err(|err| OidcError::KeysUnavailable(format!("discovery returned an error: {err}")))?
+        .map_err(|err| keys_unavailable("discovery returned an error", err))?
         .json()
         .await
-        .map_err(|err| {
-            OidcError::KeysUnavailable(format!("discovery document did not parse: {err}"))
-        })?;
+        .map_err(|err| keys_unavailable("discovery document did not parse", err))?;
 
     if crate::normalize_issuer(&document.issuer) != issuer {
         return Err(OidcError::IssuerMismatch {
@@ -77,10 +80,10 @@ pub(crate) async fn fetch_jwks(http: &reqwest::Client, issuer: &str) -> Result<J
     http.get(&document.jwks_uri)
         .send()
         .await
-        .map_err(|err| OidcError::KeysUnavailable(format!("jwks request failed: {err}")))?
+        .map_err(|err| keys_unavailable("jwks request failed", err))?
         .error_for_status()
-        .map_err(|err| OidcError::KeysUnavailable(format!("jwks returned an error: {err}")))?
+        .map_err(|err| keys_unavailable("jwks returned an error", err))?
         .json()
         .await
-        .map_err(|err| OidcError::KeysUnavailable(format!("jwks did not parse: {err}")))
+        .map_err(|err| keys_unavailable("jwks did not parse", err))
 }

@@ -14,7 +14,6 @@ use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use db::Webhooks;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,7 +47,6 @@ pub struct WebhookDeliveryJob {
     pub trace: Option<otel::TraceContext>,
 }
 
-#[async_trait]
 impl queue::Job for WebhookDeliveryJob {
     const JOB_TYPE: &'static str = "webhooks.deliver";
     const QUEUE: &'static str = "webhooks";

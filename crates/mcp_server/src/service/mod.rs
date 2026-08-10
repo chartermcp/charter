@@ -38,15 +38,40 @@ pub use dto::{
 use errors::{db_error, registry_error};
 use query::build_query;
 
+/// Run after a tool changes resources, fields, or permissions.
+type SchemaHook = Arc<dyn Fn() + Send + Sync>;
+
+/// The MCP tool router, bound to a [`Database`] shared by every tool call.
 #[derive(Clone)]
 pub struct DatabaseService {
     db: Arc<dyn Database>,
+    on_schema_change: Option<SchemaHook>,
 }
 
 #[tool_router]
 impl DatabaseService {
+    /// Build a service over `db`.
     pub fn new(db: Arc<dyn Database>) -> Self {
-        Self { db }
+        Self {
+            db,
+            on_schema_change: None,
+        }
+    }
+
+    /// Register a callback run after every successful schema mutation.
+    ///
+    /// These tools bypass the HTTP metadata handlers, so a host that caches
+    /// resource metadata needs this to drop stale entries.
+    #[must_use]
+    pub fn on_schema_change(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_schema_change = Some(Arc::new(hook));
+        self
+    }
+
+    fn schema_changed(&self) {
+        if let Some(hook) = &self.on_schema_change {
+            hook();
+        }
     }
 
     /// Serve the tool surface over stdio until the client hangs up.
@@ -69,12 +94,18 @@ impl DatabaseService {
     /// connection pool.
     pub fn to_http(&self) -> Router {
         let db = Arc::clone(&self.db);
+        let on_schema_change = self.on_schema_change.clone();
 
         // Default config only accepts `Host: localhost | 127.0.0.1 | ::1` (rmcp's
         // DNS-rebinding guard) — widen with `.with_allowed_hosts([..])` if this
         // needs to be reachable under a real hostname.
         let service = StreamableHttpService::new(
-            move || Ok(Self::new(Arc::clone(&db))),
+            move || {
+                Ok(Self {
+                    db: Arc::clone(&db),
+                    on_schema_change: on_schema_change.clone(),
+                })
+            },
             Arc::new(LocalSessionManager::default()),
             StreamableHttpServerConfig::default(),
         );
@@ -161,6 +192,7 @@ impl DatabaseService {
             .create(params.into())
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(ResourceOut::from(row)))
     }
 
@@ -180,6 +212,7 @@ impl DatabaseService {
             .update(id, params.into())
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(UpdateResourceResult {
             found: row.is_some(),
             resource: row.map(ResourceOut::from),
@@ -203,6 +236,7 @@ impl DatabaseService {
             .delete(id)
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(DeleteResult { deleted }))
     }
 
@@ -220,6 +254,7 @@ impl DatabaseService {
             .create(params.into_input(resource_id))
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(FieldOut::from(row)))
     }
 
@@ -241,6 +276,7 @@ impl DatabaseService {
             .update(field_id, params.into())
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(UpdateFieldResult {
             found: row.is_some(),
             field: row.map(FieldOut::from),
@@ -263,6 +299,7 @@ impl DatabaseService {
             .delete(params.field_id)
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(DeleteResult { deleted }))
     }
 
@@ -280,6 +317,7 @@ impl DatabaseService {
             .create(params.into_input(resource_id))
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(PermissionOut::from(row)))
     }
 
@@ -299,6 +337,7 @@ impl DatabaseService {
             .update(permission_id, params.into())
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(UpdatePermissionResult {
             found: row.is_some(),
             permission: row.map(PermissionOut::from),
@@ -318,6 +357,7 @@ impl DatabaseService {
             .delete(params.permission_id)
             .await
             .map_err(registry_error)?;
+        self.schema_changed();
         Ok(Json(DeleteResult { deleted }))
     }
 }

@@ -75,7 +75,7 @@ impl Resources {
         input: UpdateResourceInput,
     ) -> Result<Option<ResourceRow>, RegistryError> {
         let mut v = Validator::new();
-        if let Some(Some(d)) = &input.description {
+        if let Some(d) = input.description.as_set() {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
         v.finish()?;

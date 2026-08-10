@@ -9,11 +9,12 @@ use chrono::{DateTime, Utc};
 use kernel::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use types::Patch;
 use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt};
 
-#[allow(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
+#[expect(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldRow {
     pub id: Uuid,
@@ -98,9 +99,6 @@ pub struct CreateField {
     pub relations: Option<Value>,
 }
 
-/// Outer `Some` = "the caller is updating this column"; inner `Option` carries
-/// the value, with `None` = SQL NULL.
-#[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateField {
     pub field_type: Option<String>,
@@ -108,14 +106,14 @@ pub struct UpdateField {
     pub sortable: Option<bool>,
     pub searchable: Option<bool>,
     pub is_unique: Option<bool>,
-    pub display_name: Option<Option<String>>,
-    pub description: Option<Option<String>>,
-    pub content_type: Option<Option<String>>,
+    pub display_name: Patch<String>,
+    pub description: Patch<String>,
+    pub content_type: Patch<String>,
     pub default_value: Option<Value>,
     pub enum_values: Option<Value>,
     pub validations: Option<Value>,
-    pub generated_from: Option<Option<Value>>,
-    pub relations: Option<Option<Value>>,
+    pub generated_from: Patch<Value>,
+    pub relations: Patch<Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -123,12 +121,15 @@ pub struct FieldsFilter {
     pub resource_id: Option<Uuid>,
 }
 
-/// Encode a jsonb-column value for the [`crate::Database`] port: serialize to
-/// text and re-parse with an explicit `$n::jsonb` cast, since the port binds a
-/// bare scalar `Value` as its matching native type, which a `jsonb` column
-/// would reject. `None` becomes SQL NULL.
+/// Encode a jsonb-column value for the [`crate::Database`] port: objects and
+/// arrays already bind natively as jsonb, so only scalars need the
+/// `$n::jsonb` round trip through text. `None` becomes SQL NULL.
 fn jsonb_param(value: Option<&Value>) -> Value {
-    value.map_or(Value::Null, |v| Value::String(v.to_string()))
+    match value {
+        None => Value::Null,
+        Some(v @ (Value::Object(_) | Value::Array(_))) => v.clone(),
+        Some(v) => Value::String(v.to_string()),
+    }
 }
 
 #[derive(Clone)]
@@ -209,21 +210,16 @@ impl Fields {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateField) -> Result<Option<FieldRow>> {
-        let display_name_set = input.display_name.is_some();
-        let display_name_value = input.display_name.unwrap_or(None);
-        let description_set = input.description.is_some();
-        let description_value = input.description.unwrap_or(None);
-        let content_type_set = input.content_type.is_some();
-        let content_type_value = input.content_type.unwrap_or(None);
-        let generated_from_set = input.generated_from.is_some();
-        let generated_from_value = input.generated_from.unwrap_or(None);
-        let relations_set = input.relations.is_some();
-        let relations_value = input.relations.unwrap_or(None);
+        let (display_name_set, display_name_value) = input.display_name.into_sql();
+        let (description_set, description_value) = input.description.into_sql();
+        let (content_type_set, content_type_value) = input.content_type.into_sql();
+        let (generated_from_set, generated_from_value) = input.generated_from.into_sql();
+        let (relations_set, relations_value) = input.relations.into_sql();
 
         let rows = self
             .db

@@ -94,8 +94,6 @@ fn peek_env_file_in<I: Iterator<Item = OsString>>(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
     use clap::CommandFactory;
 

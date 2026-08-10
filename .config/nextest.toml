@@ -2,10 +2,9 @@
 #
 # Most of this workspace's tests spin up their own throwaway Postgres
 # testcontainer (see tests/src/lib.rs, crates/server/tests/common/mod.rs), so
-# they're wait-bound on Docker/Postgres startup rather than CPU-bound. nextest's
-# CPU-count default for test-threads (2 on the GHA runner) leaves most of that
-# wait time unoverlapped. Bump it well past core count and let nextest's own
-# scheduler bound real concurrency; re-tune down if this destabilizes runs
-# (e.g. Docker daemon overload, connection pool exhaustion).
+# they're wait-bound on Docker/Postgres startup rather than CPU-bound. Some
+# overlap beats nextest's CPU-count default, but pushing far past it stalls runs
+# instead of speeding them up (Docker daemon overload, connection pool
+# exhaustion, and on macOS a Gatekeeper scan per freshly built test binary).
 [profile.default]
-test-threads = 16
+test-threads = 4

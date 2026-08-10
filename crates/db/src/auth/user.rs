@@ -3,6 +3,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use types::Patch;
 use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, Result};
@@ -40,19 +41,16 @@ pub struct CreateUser {
     pub role: Option<String>,
 }
 
-/// Outer `Some` means the caller is updating that field; inner `Option`
-/// carries the new value, with `None` meaning "set to NULL".
-#[allow(clippy::option_option)] // documented 3-state update encoding (see struct doc)
 #[derive(Debug, Clone, Default)]
 pub struct UpdateUser {
     pub name: Option<String>,
     pub email: Option<String>,
     pub email_verified: Option<bool>,
-    pub image: Option<Option<String>>,
-    pub role: Option<Option<String>>,
-    pub banned: Option<Option<bool>>,
-    pub ban_reason: Option<Option<String>>,
-    pub ban_expires: Option<Option<DateTime<Utc>>>,
+    pub image: Patch<String>,
+    pub role: Patch<String>,
+    pub banned: Patch<bool>,
+    pub ban_reason: Patch<String>,
+    pub ban_expires: Patch<DateTime<Utc>>,
 }
 
 /// Query builder over the `users` table.
@@ -120,21 +118,16 @@ impl Users {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Backend("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateUser) -> Result<Option<UserRow>> {
-        let image_set = input.image.is_some();
-        let image_value = input.image.unwrap_or(None);
-        let role_set = input.role.is_some();
-        let role_value = input.role.unwrap_or(None);
-        let banned_set = input.banned.is_some();
-        let banned_value = input.banned.unwrap_or(None);
-        let ban_reason_set = input.ban_reason.is_some();
-        let ban_reason_value = input.ban_reason.unwrap_or(None);
-        let ban_expires_set = input.ban_expires.is_some();
-        let ban_expires_value = input.ban_expires.unwrap_or(None);
+        let (image_set, image_value) = input.image.into_sql();
+        let (role_set, role_value) = input.role.into_sql();
+        let (banned_set, banned_value) = input.banned.into_sql();
+        let (ban_reason_set, ban_reason_value) = input.ban_reason.into_sql();
+        let (ban_expires_set, ban_expires_value) = input.ban_expires.into_sql();
 
         let rows = self
             .db

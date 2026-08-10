@@ -4,8 +4,13 @@
 //! connection URL carries credentials, which should never land in shell
 //! history or `ps`.
 
-fn required(key: &str) -> std::io::Result<String> {
-    std::env::var(key).map_err(|_| {
+/// `lookup` is taken explicitly rather than read from the environment
+/// directly, so tests can drive it without mutating process globals.
+fn required(
+    key: &str,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> std::io::Result<String> {
+    lookup(key).map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
             format!("{key} not set — put it in .env or the environment"),
@@ -19,20 +24,25 @@ fn required(key: &str) -> std::io::Result<String> {
 ///
 /// Returns an error when `DATABASE_URL` is unset.
 pub(crate) fn database_url() -> std::io::Result<String> {
-    required("DATABASE_URL")
+    required("DATABASE_URL", |key| std::env::var(key))
 }
 
 /// Read an optional numeric setting from the environment.
 ///
 /// An unset variable is `None`, but a malformed one is an error rather than
-/// a silent fallback to the default.
+/// a silent fallback to the default. `lookup` is taken explicitly rather than
+/// read from the environment directly, so tests can drive it without
+/// mutating process globals.
 ///
 /// # Errors
 ///
 /// Returns [`std::io::ErrorKind::InvalidInput`] when the variable is set to
 /// something that doesn't parse as `T`.
-pub(crate) fn env_number<T: std::str::FromStr>(key: &str) -> std::io::Result<Option<T>> {
-    let Ok(raw) = std::env::var(key) else {
+pub(crate) fn env_number<T: std::str::FromStr>(
+    key: &str,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> std::io::Result<Option<T>> {
+    let Ok(raw) = lookup(key) else {
         return Ok(None);
     };
 
@@ -46,17 +56,20 @@ pub(crate) fn env_number<T: std::str::FromStr>(key: &str) -> std::io::Result<Opt
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use super::*;
 
-    // Each test uses a key unique to itself so nothing races with a sibling
-    // test in the same binary; `database_url()` itself is untested for
-    // absence since it reads a fixed key the environment may already set.
+    // Each test injects its own `lookup` closure instead of touching the
+    // process environment, so nothing races with a sibling test in the same
+    // binary; `database_url()` itself is untested for absence since it reads
+    // a fixed key through the real `std::env::var`.
+
+    fn absent(_: &str) -> Result<String, std::env::VarError> {
+        Err(std::env::VarError::NotPresent)
+    }
 
     #[test]
     fn a_missing_variable_is_reported_with_its_name() {
-        let err = required("CHARTER_TEST_SETTINGS_ABSENT").unwrap_err();
+        let err = required("CHARTER_TEST_SETTINGS_ABSENT", absent).unwrap_err();
 
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         assert!(
@@ -68,32 +81,26 @@ mod tests {
 
     #[test]
     fn a_present_variable_is_returned() {
-        // SAFETY: this key is unique to this test, so no other thread reads it.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("CHARTER_TEST_SETTINGS_PRESENT", "postgres://localhost/db");
-        };
+        let value = required("CHARTER_TEST_SETTINGS_PRESENT", |_| {
+            Ok("postgres://localhost/db".to_owned())
+        })
+        .unwrap();
 
-        assert_eq!(
-            required("CHARTER_TEST_SETTINGS_PRESENT").unwrap(),
-            "postgres://localhost/db"
-        );
+        assert_eq!(value, "postgres://localhost/db");
     }
 
     #[test]
     fn an_unset_variable_is_none() {
-        assert_eq!(env_number::<u32>("CHARTER_TEST_SERVE_UNSET").unwrap(), None);
+        assert_eq!(
+            env_number::<u32>("CHARTER_TEST_SERVE_UNSET", absent).unwrap(),
+            None
+        );
     }
 
     #[test]
     fn a_malformed_value_is_rejected() {
-        // SAFETY: this key is unique to this test, so no other thread reads it.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("CHARTER_TEST_SERVE_BAD", "twelve");
-        };
-
-        let err = env_number::<u32>("CHARTER_TEST_SERVE_BAD").unwrap_err();
+        let err =
+            env_number::<u32>("CHARTER_TEST_SERVE_BAD", |_| Ok("twelve".to_owned())).unwrap_err();
 
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
         assert!(err.to_string().contains("expected a number"), "{err}");
@@ -101,15 +108,9 @@ mod tests {
 
     #[test]
     fn surrounding_whitespace_is_tolerated() {
-        // SAFETY: this key is unique to this test, so no other thread reads it.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("CHARTER_TEST_SERVE_PADDED", " 32 ");
-        };
+        let value =
+            env_number::<u32>("CHARTER_TEST_SERVE_PADDED", |_| Ok(" 32 ".to_owned())).unwrap();
 
-        assert_eq!(
-            env_number::<u32>("CHARTER_TEST_SERVE_PADDED").unwrap(),
-            Some(32)
-        );
+        assert_eq!(value, Some(32));
     }
 }

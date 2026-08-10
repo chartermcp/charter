@@ -94,8 +94,8 @@ impl Permissions {
             .as_ref()
             .map(serde_json::to_value)
             .transpose()?;
-        let filters = input.filters.map(|opt| opt.map(Value::Array));
-        let checks = input.checks.map(|opt| opt.map(Value::Array));
+        let filters = input.filters.map(Value::Array);
+        let checks = input.checks.map(Value::Array);
 
         let row = self
             .repo

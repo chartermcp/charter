@@ -35,13 +35,19 @@ pub struct AuthConfig {
     pub providers: OAuthProviders,
 }
 
+/// Whether `APP_ENV` names a production environment.
+#[must_use]
+pub fn is_production() -> bool {
+    matches!(
+        std::env::var("APP_ENV").as_deref(),
+        Ok("production" | "prod")
+    )
+}
+
 impl AuthConfig {
     /// Load from environment variables, falling back to dev-safe defaults.
     pub fn from_env() -> Self {
-        let cookie_secure = matches!(
-            std::env::var("APP_ENV").as_deref(),
-            Ok("production" | "prod")
-        );
+        let cookie_secure = is_production();
 
         let cookie_signing_key = std::env::var("COOKIE_SIGNING_KEY")
             .ok()
@@ -140,7 +146,7 @@ impl AuthConfig {
 
 /// Extract `scheme://host[:port]` from a URL by hand (the only place we
 /// need URL parsing, so `url::Url` isn't pulled in).
-#[allow(clippy::string_slice)] // All offsets come from `find()` (UTF-8 boundary) or are the literal `+ 3` after the ASCII `"://"`.
+#[expect(clippy::string_slice)] // All offsets come from `find()` (UTF-8 boundary) or are the literal `+ 3` after the ASCII `"://"`.
 fn origin_of(url: &str) -> Option<String> {
     let scheme_end = url.find("://")?;
     let scheme = &url[..scheme_end];

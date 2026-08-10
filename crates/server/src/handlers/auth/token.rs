@@ -7,7 +7,7 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use db::auth::{ApiKeyOwner, CreateApiKey};
 use serde_json::{Value, json};
 use validation::{Document, Valid, resource};
@@ -15,12 +15,8 @@ use validation::{Document, Valid, resource};
 use crate::handlers::auth::inputs::TokenRequest;
 use crate::handlers::auth::{client_ip, roles_of};
 use crate::services::auth::error::AuthError;
-use crate::services::auth::{password, tokens};
+use crate::services::auth::{password, throttle, tokens};
 use crate::state::AppState;
-
-/// Throttle window, in seconds (15 minutes).
-const THROTTLE_WINDOW_SECS: i64 = 15 * 60;
-const MAX_FAILED_ATTEMPTS: i32 = 5;
 
 pub(crate) async fn handler(
     State(state): State<AppState>,
@@ -41,15 +37,10 @@ pub(crate) async fn handler(
         let email = body.email.trim().to_lowercase();
         let scope = format!("token:{email}");
         let throttles = auth.token_throttles();
-        let window_cutoff = Utc::now() - chrono::Duration::seconds(THROTTLE_WINDOW_SECS);
+        let window_cutoff = throttle::window_cutoff(Utc::now());
 
         // Pre-check throttle so an attacker can't burn argon2 cycles trying.
-        if let Some(row) = throttles.find(&scope, &ip).await?
-            && row.window_start >= window_cutoff
-            && row.count >= MAX_FAILED_ATTEMPTS
-        {
-            return Err(rate_limited(retry_after(row.window_start)));
-        }
+        throttle::check_and_throttle(&throttles, &scope, &ip, window_cutoff).await?;
 
         let Some(user) = auth.users().find_by_email(&email).await? else {
             throttles.record_failure(&scope, &ip, window_cutoff).await?;
@@ -108,18 +99,4 @@ pub(crate) async fn handler(
         Ok(doc.into_response_with(StatusCode::OK))
     })
     .await
-}
-
-/// Seconds until the current throttle window rolls over (minimum 1).
-fn retry_after(window_start: DateTime<Utc>) -> i64 {
-    let elapsed = (Utc::now() - window_start).num_seconds().max(0);
-    (THROTTLE_WINDOW_SECS - elapsed).max(1)
-}
-
-fn rate_limited(retry_after_secs: i64) -> AuthError {
-    // `.max(1)` guarantees a positive value, so the unsigned cast is safe.
-    let secs = u64::try_from(retry_after_secs.max(1)).unwrap_or(1);
-    AuthError::RateLimited {
-        retry_after_secs: secs,
-    }
 }

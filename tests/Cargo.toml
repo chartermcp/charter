@@ -11,11 +11,14 @@ path = "src/lib.rs"
 config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }
 db = { path = "../crates/db" }
+docs = { path = "../crates/docs" }
 ledger = { path = "../crates/ledger" }
+mcp_server = { path = "../crates/mcp_server" }
 oidc = { path = "../crates/oidc" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
 server = { path = "../crates/server" }
+types = { path = "../crates/types" }
 
 axum = "0.8.9"
 cookie = { version = "0.18", features = ["signed"] }
@@ -48,6 +51,12 @@ serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 ring = "0.17"
 base64 = "0.22"
+# Client-only: `mcp_tools.rs` drives `mcp_server::DatabaseService::to_http()` over real
+# HTTP the same way a real MCP client would, rather than calling tool methods in-process.
+rmcp = { version = "2.2.0", default-features = false, features = [
+    "client",
+    "transport-streamable-http-client-reqwest",
+] }
 
 [lints]
 workspace = true

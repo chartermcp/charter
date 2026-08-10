@@ -83,7 +83,7 @@ fn unquote(value: &str) -> &str {
         if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
             // SAFETY of slicing: the first and last bytes are ASCII quote chars,
             // so indices 1 and value.len() - 1 are guaranteed UTF-8 boundaries.
-            #[allow(clippy::string_slice)] // bounds are ASCII-anchored above
+            #[expect(clippy::string_slice)] // bounds are ASCII-anchored above
             return &value[1..value.len() - 1];
         }
     }
@@ -92,7 +92,7 @@ fn unquote(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
+    #![expect(clippy::unwrap_used)]
 
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -173,11 +173,12 @@ mod tests {
         let scratch = Scratch::new();
         scratch.write(DEFAULT_ENV_FILE, "CHARTER_TEST_PRECEDENCE=from-file\n");
 
-        // SAFETY: this key is unique to this test, so no other thread reads it.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("CHARTER_TEST_PRECEDENCE", "from-shell");
-        };
+        // `load` only sets a key that isn't already present (see its doc
+        // comment), so loading it once here stands in for "already in the
+        // shell environment" without a second, unaudited env mutation.
+        let shell = scratch.write("shell.env", "CHARTER_TEST_PRECEDENCE=from-shell\n");
+        load(&shell).unwrap();
+
         init_from(&scratch.0, None).unwrap();
 
         assert_eq!(

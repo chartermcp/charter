@@ -16,14 +16,14 @@
     )
 )]
 
-mod de;
 mod enums;
 mod field;
+mod patch;
 mod permission;
 mod resource;
 
-pub use de::some;
 pub use enums::{Action, FieldType};
 pub use field::{CreateFieldInput, UpdateFieldInput};
+pub use patch::Patch;
 pub use permission::{CreatePermissionInput, UpdatePermissionInput};
 pub use resource::{CreateResourceInput, UpdateResourceInput};

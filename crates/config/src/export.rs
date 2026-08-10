@@ -29,9 +29,9 @@ const WEBHOOKS_SQL: &str = r"SELECT name, url, event_pattern, enabled, headers, 
 
 /// Read the registry tables and reconstruct a `Config`. See
 /// [`crate::Store::export`] for the public entry point.
-#[allow(clippy::too_many_lines)] // straight-line query + collect per registry table; splitting would just shuffle SQL
+#[expect(clippy::too_many_lines)] // straight-line query + collect per registry table; splitting would just shuffle SQL
 pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Config> {
-    #[allow(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
+    #[expect(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
     let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = traced(
         telemetry,
         DbOperation::Select,
@@ -225,7 +225,7 @@ pub(crate) async fn export_yaml(pool: &PgPool, telemetry: &otel::Handle) -> Resu
     Ok(serde_yaml_ng::to_string(&cfg)?)
 }
 
-#[allow(clippy::struct_excessive_bools)] // mirrors `fields` row 1:1
+#[expect(clippy::struct_excessive_bools)] // mirrors `fields` row 1:1
 #[derive(sqlx::FromRow)]
 struct FieldRow {
     resource_id: Uuid,

@@ -27,10 +27,10 @@ Environment:
 /// prints the URLs on startup.
 // One bool per `--no-*` opt-out flag; grouping them into an enum would only
 // obscure the clap derive.
-#[allow(clippy::struct_excessive_bools)]
+#[expect(clippy::struct_excessive_bools)]
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
-#[allow(clippy::doc_markdown)]
+#[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ServeArgs {
@@ -106,9 +106,11 @@ impl ServeArgs {
         // Environment-only: a URL with credentials never lands in shell
         // history or `ps`, and the sizing knobs follow it into one place.
         let database_url = crate::settings::database_url()?;
-        let max_connections = crate::settings::env_number("DATABASE_MAX_CONNECTIONS")?
-            .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
-        let workers = crate::settings::env_number("CHARTER_HTTP_WORKERS")?;
+        let max_connections =
+            crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
+                .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
+        let workers =
+            crate::settings::env_number("CHARTER_HTTP_WORKERS", |key| std::env::var(key))?;
 
         Server::new(
             SocketAddr::new(self.host, self.port),
@@ -136,8 +138,6 @@ impl ServeArgs {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic, clippy::expect_used)]
-
     use clap::CommandFactory;
 
     /// Catches a malformed derive under `cargo test` rather than at first run.

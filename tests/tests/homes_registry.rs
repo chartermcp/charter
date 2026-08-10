@@ -15,96 +15,21 @@
     clippy::str_to_string
 )]
 
-use integration_tests::{TestApp, step, unique_email};
+use integration_tests::{
+    Roles, TestApp, assert_json_api_error, create_property_with, signup_homes_roles, step,
+    unique_email,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-struct Roles {
-    public: reqwest::Client,
-    user: reqwest::Client,
-    user_id: Uuid,
-    agent: reqwest::Client,
-    agent_id: Uuid,
-}
-
 async fn setup() -> (TestApp, Roles) {
     let app = TestApp::spawn_with_homes_registry().await;
-
-    let (user, user_id) = app
-        .signup_with_role(
-            "Regular User",
-            &unique_email("user"),
-            "correct-horse-battery-staple",
-            None,
-        )
-        .await;
-
-    let (agent, agent_id) = app
-        .signup_with_role(
-            "Agent Smith",
-            &unique_email("agent"),
-            "correct-horse-battery-staple",
-            Some("agent"),
-        )
-        .await;
-
-    let roles = Roles {
-        public: reqwest::Client::new(),
-        user,
-        user_id,
-        agent,
-        agent_id,
-    };
+    let roles = signup_homes_roles(&app).await;
     (app, roles)
 }
 
 async fn create_property(app: &TestApp, roles: &Roles) -> Uuid {
     create_property_with(app, roles, json!({})).await
-}
-
-/// Like `create_property` but lets a test override individual attributes.
-async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value) -> Uuid {
-    let mut attributes = json!({
-        "title": "Sunny 3BR",
-        "price": 750_000,
-        "bedrooms": 3,
-        "bathrooms": 2,
-        "property_type": "house",
-        "status": "active",
-        "address": "123 Main St",
-        "city": "Austin",
-        "state": "TX",
-        "zip_code": "78701",
-        "listed_by": roles.agent_id.to_string(),
-    });
-    if let (Value::Object(base), Value::Object(over)) = (&mut attributes, &overrides) {
-        for (k, v) in over {
-            base.insert(k.clone(), v.clone());
-        }
-    }
-    let response = roles
-        .agent
-        .post(app.url("/v1/properties"))
-        .json(&json!({
-            "data": {
-                "type": "properties",
-                "attributes": attributes,
-            }
-        }))
-        .send()
-        .await
-        .expect("agent create property");
-    assert_eq!(
-        response.status(),
-        201,
-        "agent should be able to create properties: {:?}",
-        response.text().await.ok()
-    );
-    let body: Value = response.json().await.expect("create-property json");
-    body["data"]["id"]
-        .as_str()
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .expect("response carries property id")
 }
 
 async fn step_get_properties_allows_user_and_agent_but_rejects_anonymous(
@@ -200,60 +125,6 @@ async fn step_get_unknown_resource_is_404(app: &TestApp, roles: &Roles) {
     assert_eq!(response.status(), 404);
     let body: Value = response.json().await.expect("json body");
     assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
-}
-
-/// Assert a response is a spec-compliant JSON:API error envelope
-/// (<https://jsonapi.org/format/#errors>) and return the parsed body.
-async fn assert_json_api_error(response: reqwest::Response, expected_status: u16) -> Value {
-    assert_eq!(
-        response.status().as_u16(),
-        expected_status,
-        "unexpected HTTP status",
-    );
-    let ct = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_owned();
-    let body: Value = response.json().await.expect("json body");
-    assert!(
-        ct.starts_with("application/vnd.api+json"),
-        "Content-Type must be vnd.api+json, got {ct:?} body={body}"
-    );
-    assert!(
-        body.get("data").is_none(),
-        "JSON:API error doc must not include `data`: {body}"
-    );
-    let errors = body["errors"]
-        .as_array()
-        .unwrap_or_else(|| panic!("`errors` must be an array: {body}"));
-    assert!(!errors.is_empty(), "errors array must not be empty: {body}");
-    let status_str = expected_status.to_string();
-    for err in errors {
-        assert_eq!(
-            err["status"].as_str(),
-            Some(status_str.as_str()),
-            "error.status mirrors HTTP status: {err}"
-        );
-        assert!(
-            err["title"].is_string(),
-            "error.title must be a string: {err}"
-        );
-        assert!(
-            err["code"].is_string(),
-            "error.code must be a string: {err}"
-        );
-        if let Some(source) = err.get("source") {
-            if let Some(pointer) = source.get("pointer").and_then(Value::as_str) {
-                assert!(
-                    pointer.is_empty() || pointer.starts_with('/'),
-                    "source.pointer must be an RFC 6901 JSON Pointer (got {pointer:?})"
-                );
-            }
-        }
-    }
-    body
 }
 
 async fn step_post_properties_is_agent_only(app: &TestApp, roles: &Roles) {

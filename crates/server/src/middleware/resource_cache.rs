@@ -2,10 +2,12 @@
 //! `/v1/{resource}` request.
 //!
 //! A resource can be cached under both its name and its id, so mutations clear
-//! the whole cache rather than a single key. Config import and the MCP tools
-//! write to the registry without going through the handlers that clear it, so
-//! there the TTL is the only thing keeping entries fresh.
+//! the whole cache rather than a single key. The MCP schema tools bypass the
+//! handlers, so they clear it through `DatabaseService::on_schema_change`.
+//! CLI `config import` runs in another process, where the TTL is the only
+//! thing keeping entries fresh.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,6 +34,18 @@ struct Inner {
     by_key: Cache<String, ResourceWithRelations>,
 }
 
+/// Outcome of a [`ResourceCache::get_or_fetch`] miss: distinguishes a
+/// genuine "no such resource" from a lookup failure, so a caller coalesced
+/// onto another in-flight caller's `find` (not just the one that ran it)
+/// still gets an accurate 404-vs-500 signal.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LookupError {
+    #[error("resource not found")]
+    NotFound,
+    #[error(transparent)]
+    Db(#[from] db::Error),
+}
+
 impl ResourceCache {
     pub(crate) fn new() -> Self {
         Self {
@@ -44,17 +58,32 @@ impl ResourceCache {
         }
     }
 
-    /// Look up a cached entry. `None` means "miss"; the caller falls back to
-    /// `db::Resources::find` and calls [`Self::insert`]. Negative results are
-    /// deliberately never cached, so a just-created resource is found on the
-    /// next request rather than waiting out the TTL.
-    pub(crate) async fn get(&self, key: &str) -> Option<ResourceWithRelations> {
-        self.inner.by_key.get(key).await
-    }
-
-    /// Populate the cache after a miss.
-    pub(crate) async fn insert(&self, key: String, value: ResourceWithRelations) {
-        self.inner.by_key.insert(key, value).await;
+    /// Read-through lookup: a cache hit returns immediately; a miss runs
+    /// `find` and populates the cache. Concurrent misses on the same key are
+    /// coalesced into a single `find` call (moka's `try_get_with`), so an
+    /// expiring 60s TTL no longer lets every in-flight request re-run the
+    /// same 3-query lookup. Negative results (`find` returning `Ok(None)`)
+    /// and lookup failures are deliberately never cached, so a just-created
+    /// resource is found on the next request rather than waiting out the
+    /// TTL.
+    pub(crate) async fn get_or_fetch<F>(
+        &self,
+        key: String,
+        find: F,
+    ) -> Result<ResourceWithRelations, Arc<LookupError>>
+    where
+        F: Future<Output = db::Result<Option<ResourceWithRelations>>>,
+    {
+        self.inner
+            .by_key
+            .try_get_with(key, async move {
+                match find.await {
+                    Ok(Some(found)) => Ok(found),
+                    Ok(None) => Err(LookupError::NotFound),
+                    Err(err) => Err(LookupError::Db(err)),
+                }
+            })
+            .await
     }
 
     /// Evict every cached entry. Not `async`: moka's `invalidate_all` only

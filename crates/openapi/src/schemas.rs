@@ -80,6 +80,10 @@ pub(crate) fn error_response(description: &str) -> Value {
 /// JSON:API media type used by every resource endpoint.
 pub(crate) const JSONAPI_MEDIA_TYPE: &str = "application/vnd.api+json";
 
+/// Plain JSON media type used by endpoints that don't speak JSON:API
+/// (auth and metadata registry request bodies).
+pub(crate) const JSON_MEDIA_TYPE: &str = "application/json";
+
 /// One `content.<media>` entry: schema + embedded example.
 pub(crate) fn media_object(schema: Value, example: Value) -> Value {
     let mut media = Map::new();
@@ -98,5 +102,25 @@ pub(crate) fn jsonapi_response(description: &str, schema: Value, example: Value)
         "content": {
             JSONAPI_MEDIA_TYPE: media_object(schema, example)
         }
+    })
+}
+
+/// `requestBody` for a plain-JSON endpoint, with an embedded example.
+pub(crate) fn json_request(schema: Value, example: Value) -> Value {
+    json!({
+        "required": true,
+        "content": {
+            JSON_MEDIA_TYPE: media_object(schema, example)
+        }
+    })
+}
+
+/// A required `{id}` path parameter (UUID).
+pub(crate) fn id_path_parameter() -> Value {
+    json!({
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "format": "uuid" }
     })
 }

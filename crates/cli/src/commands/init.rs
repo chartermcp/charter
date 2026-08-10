@@ -26,7 +26,7 @@ impl InitArgs {
     // `&self` is unused (no fields), but every subcommand dispatches as
     // `args.run(&ctx)`; an associated function here would break that
     // uniformity for no gain.
-    #[allow(clippy::unused_self)]
+    #[expect(clippy::unused_self)]
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> Result<()> {
         let cwd = std::env::current_dir()?;
         output::status(format_args!(
