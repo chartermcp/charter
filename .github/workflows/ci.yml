@@ -6,6 +6,10 @@
 # artifact nextest needs — splitting them across jobs compiles the dependency
 # graph twice and holds two full copies of the cache.
 #
+# The Codeberg mirror runs the same two recipes from
+# .forgejo/workflows/ci.yml, which differs only in runner and caching. Keep the
+# two in step when changing either.
+#
 # SUPPLY-CHAIN HARDENING NOTES (read before modifying):
 #   - Trigger is `pull_request`, NEVER `pull_request_target`. pull_request runs
 #     with a token scoped to the PR's merge commit and exposes no repo/org
