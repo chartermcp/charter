@@ -40,7 +40,7 @@ fmt:
 # Formatting check + clippy lints (no tests).
 lint:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked
+    cargo clippy --workspace --all-targets --locked -- -D warnings
 
 # Fast local gate: formatting, lints, and tests must all pass.
 [parallel]
@@ -50,9 +50,9 @@ ok: lint test
 test:
     cargo nextest run --workspace --locked
 
-# Full PR gate (run before opening a PR): fmt check + clippy + coverage (runs tests), then the release binary.
+# Full PR gate (run before opening a PR): fmt check, clippy, then the test suite.
 ci: lint test
-    @echo "✓ ci passed — fmt, clippy, coverage, and release binary"
+    @echo "✓ ci passed — fmt, clippy, tests"
 
 # Open an HTML coverage report (uses the cargo-llvm-cov alias).
 cov:

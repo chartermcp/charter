@@ -1,5 +1,10 @@
-# CI gate for charter: runs `just lint` (fmt check + clippy) and `just test`
-# (nextest) as separate parallel jobs on every PR and on pushes to main.
+# CI gate for charter: one job running `just lint` (fmt check + clippy) then
+# `just test` (nextest), on every PR and on pushes to main.
+#
+# Both live in a single job on purpose. `cargo clippy` wraps only workspace
+# members (RUSTC_WORKSPACE_WRAPPER), so every dependency it builds is the same
+# artifact nextest needs — splitting them across jobs compiles the dependency
+# graph twice and holds two full copies of the cache.
 #
 # SUPPLY-CHAIN HARDENING NOTES (read before modifying):
 #   - Trigger is `pull_request`, NEVER `pull_request_target`. pull_request runs
@@ -25,6 +30,8 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  # Also on main: `save-if` below writes the cache only from there, so these
+  # runs are what every PR restores from.
   push:
     branches: [main]
 
@@ -41,12 +48,15 @@ env:
   # One-shot CI run: incremental artifacts are never reused, so they only add
   # cache size and time.
   CARGO_INCREMENTAL: 0
+  # Transient registry/network blips shouldn't read as a red build.
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  lint:
-    name: just lint (fmt check + clippy)
+  check:
+    name: just lint + just test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -74,41 +84,25 @@ jobs:
       - name: Cache cargo/target
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
+          # Named rather than derived from the job, so renaming or splitting the
+          # job later doesn't silently start from a cold cache.
+          shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install just
-        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
-        with:
-          tool: just
-
-      - name: just lint (fmt check + clippy)
-        run: just lint
-
-  test:
-    name: just test
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-
-      - name: Install Rust 1.97.1
-        run: |
-          rustup toolchain install 1.97.1 --profile minimal
-          rustup default 1.97.1
-
-      - name: Cache cargo/target
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # A failing test on main still leaves the dependency build cached.
+          cache-on-failure: true
 
       - name: Install just, nextest
         uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
         with:
           tool: just,nextest
 
+      - name: just lint (fmt check + clippy)
+        run: just lint
+
+      # Runs even when lint failed, so one push reports both problems rather
+      # than hiding the test result behind a formatting nit. `!cancelled()`
+      # rather than `always()`: a run superseded by `cancel-in-progress` should
+      # stop, not burn a full test cycle.
       - name: just test
+        if: ${{ !cancelled() }}
         run: just test
