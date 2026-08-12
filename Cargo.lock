@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "config"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "db",
@@ -774,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "credentials"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "validation",
 ]
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "csv_import"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "csv",
