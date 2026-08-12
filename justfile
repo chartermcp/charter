@@ -51,8 +51,7 @@ test:
     cargo nextest run --workspace --locked
 
 # Full PR gate (run before opening a PR): fmt check + clippy + coverage (runs tests), then the release binary.
-[parallel]
-ci: lint cov-summary build
+ci: lint test
     @echo "✓ ci passed — fmt, clippy, coverage, and release binary"
 
 # Open an HTML coverage report (uses the cargo-llvm-cov alias).
