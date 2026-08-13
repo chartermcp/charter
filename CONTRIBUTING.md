@@ -1,0 +1,116 @@
+# Contributing to Charter
+
+Thanks for your interest in Charter. This document covers the two things you need
+before opening a pull request: how to sign off your commits, and how to check your
+work locally.
+
+## Developer Certificate of Origin
+
+Charter uses the [Developer Certificate of Origin](https://developercertificate.org/)
+(DCO). There is no CLA to sign — instead, you certify that you wrote the contribution
+or otherwise have the right to submit it under the project's license, by adding a
+`Signed-off-by` line to each commit.
+
+Git does this for you:
+
+```sh
+git commit -s                 # appends the trailer using your git user.name/user.email
+git commit --amend -s         # add it to a commit that missed it
+git rebase --signoff main     # add it to every commit on your branch
+```
+
+The trailer looks like this, and must match the author of the commit:
+
+```
+Signed-off-by: Jane Developer <jane@example.com>
+```
+
+CI rejects any pull request containing a commit without one. Use your real name; an
+anonymous or pseudonymous sign-off does not satisfy the DCO.
+
+### Developer Certificate of Origin 1.1
+
+```
+Developer Certificate of Origin
+Version 1.1
+
+Copyright (C) 2004, 2006 The Linux Foundation and its contributors.
+
+Everyone is permitted to copy and distribute verbatim copies of this
+license document, but changing it is not allowed.
+
+
+Developer's Certificate of Origin 1.1
+
+By making a contribution to this project, I certify that:
+
+(a) The contribution was created in whole or in part by me and I
+    have the right to submit it under the open source license
+    indicated in the file; or
+
+(b) The contribution is based upon previous work that, to the best
+    of my knowledge, is covered under an appropriate open source
+    license and I have the right under that license to submit that
+    work with modifications, whether created in whole or in part
+    by me, under the same license (unless I am permitted to submit
+    under a different license), as indicated in the file; or
+
+(c) The contribution was provided directly to me by some other
+    person who certified (a), (b) or (c) and I have not modified
+    it.
+
+(d) I understand and agree that this project and the contribution
+    are public and that a record of the contribution (including all
+    personal information I submit with it, including my sign-off) is
+    maintained indefinitely and may be redistributed consistent with
+    this project or the open source license(s) involved.
+```
+
+## Building and testing
+
+Charter is a Cargo workspace. You need a recent stable Rust toolchain and a running
+Docker daemon — the integration suite starts real Postgres containers rather than
+mocking the database.
+
+```sh
+just build       # cargo build
+just test        # cargo nextest run --workspace --locked
+just lint        # cargo fmt --check + cargo clippy -- -D warnings
+just ok          # everything CI runs
+```
+
+Before opening a pull request, run these four in order and make sure each passes:
+
+```sh
+cargo check
+cargo test
+cargo clippy -- -D warnings
+cargo fmt --check
+```
+
+CI runs `just lint` and `just test` on every pull request, so a failure here is a
+failure there.
+
+## Code conventions
+
+The full set lives in [CLAUDE.md](CLAUDE.md). The ones worth knowing up front:
+
+- No `unsafe`. It is denied workspace-wide.
+- No `.unwrap()` or `.expect()` outside test code. Propagate with `?`.
+- Prefer exhaustive `match` over a `_` fallback where explicit handling is safer.
+- Comments explain **why**, not what, and are usually unnecessary. Public items get a
+  one-line `///` doc; private items get a comment only when the logic is genuinely
+  non-obvious.
+- Prefer integration tests. The suite lives in the `tests` workspace member and drives
+  the app through a real HTTP server against a real database.
+
+## Reporting bugs and requesting features
+
+Open an issue. For a bug, include what you expected, what happened, and the smallest
+set of steps that reproduces it. If it involves a resource schema, the relevant part
+of your config file is usually the fastest way to explain the setup.
+
+## License
+
+By contributing, you agree that your contributions will be licensed under the
+[Apache License 2.0](LICENSE), the same license that covers the project.

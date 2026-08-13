@@ -1,7 +1,10 @@
 [package]
 name = "registry"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 # The shared validation + mutation layer for registry resources, fields, and
 # permissions. Depends on `types` (wire DTOs), `db` (repositories), and

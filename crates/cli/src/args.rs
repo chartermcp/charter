@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    AdminArgs, DevArgs, ExportArgs, ImportArgs, InitArgs, McpArgs, MigrateArgs, ServeArgs,
-    ServiceAccountArgs, WorkArgs,
+    AdminArgs, DevArgs, ExportArgs, FieldsArgs, ImportArgs, InitArgs, McpArgs, MigrateArgs,
+    PermissionsArgs, ResourcesArgs, ServeArgs, ServiceAccountArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -61,6 +61,12 @@ pub(crate) enum Command {
     Mcp(McpArgs),
     ServiceAccount(ServiceAccountArgs),
     Admin(AdminArgs),
+    Resources(ResourcesArgs),
+    // Boxed: `FieldsArgs`'s ~30-flag `create`/`update` variants make it far
+    // larger than every sibling variant here, which would otherwise bloat
+    // `Command` itself to that size.
+    Fields(Box<FieldsArgs>),
+    Permissions(PermissionsArgs),
 }
 
 /// Resolve the env file to load, before the full clap parse.

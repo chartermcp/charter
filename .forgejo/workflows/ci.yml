@@ -1,6 +1,7 @@
 # CI gate for charter on Codeberg (Forgejo Actions). Mirrors
-# .github/workflows/ci.yml — same `just lint` then `just test`, same triggers —
-# with the differences Forgejo forces. Change one, change the other.
+# .github/workflows/ci.yml — same DCO check, same `just lint` then `just test`,
+# same triggers — with the differences Forgejo forces. Change one, change the
+# other.
 #
 # WHY A SEPARATE FILE: Forgejo looks for workflows in .forgejo/workflows first
 # and only falls back to .github/workflows when that directory is absent. So
@@ -49,6 +50,48 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
+  # Mirrors the GitHub workflow's `dco` job. Runs on the same self-hosted
+  # runner, but it is a git-log walk with no build, so it costs seconds.
+  dco:
+    name: DCO sign-off
+    runs-on: charter-ci
+    timeout-minutes: 5
+    if: ${{ github.event_name == 'pull_request' }}
+
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          # The default shallow fetch has no base..head range to walk.
+          fetch-depth: 0
+
+      # SHAs arrive via `env:` rather than `${{ }}` inside `run:`, per the
+      # shell-injection note above — even though these two are 40-hex.
+      - name: Verify every commit is signed off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          failed=0
+          for sha in $(git rev-list --no-merges "$BASE_SHA".."$HEAD_SHA"); do
+            if git log -1 --format=%B "$sha" | grep -qiE '^Signed-off-by: .+ <.+@.+>'; then
+              continue
+            fi
+            if [ "$failed" -eq 0 ]; then
+              echo "These commits are missing a Signed-off-by trailer:"
+            fi
+            echo "  $sha  $(git log -1 --format=%s "$sha")"
+            failed=1
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo
+            echo "Charter requires the Developer Certificate of Origin; see CONTRIBUTING.md."
+            echo "Fix the whole branch with:  git rebase --signoff $BASE_SHA"
+            exit 1
+          fi
+          echo "All commits carry a Signed-off-by trailer."
+
   check:
     name: just lint + just test
     runs-on: charter-ci

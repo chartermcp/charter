@@ -1,7 +1,10 @@
 [package]
 name = "docs"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [dependencies]
 askama = "0.16"

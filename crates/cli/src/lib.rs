@@ -22,9 +22,12 @@ mod args;
 mod commands;
 mod ctx;
 mod flags;
+mod json;
 mod logging;
 mod output;
+mod registry_errors;
 mod settings;
+mod table;
 mod telemetry;
 
 pub use args::peek_env_file;
@@ -58,6 +61,9 @@ pub fn run() -> std::io::Result<()> {
         Command::Mcp(args) => args.run(&ctx),
         Command::ServiceAccount(args) => args.run(&ctx),
         Command::Admin(args) => args.run(&ctx),
+        Command::Resources(args) => args.run(&ctx),
+        Command::Fields(args) => args.run(&ctx),
+        Command::Permissions(args) => args.run(&ctx),
     };
 
     // Flush batched spans/metrics before exit, on both the success and

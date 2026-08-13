@@ -147,13 +147,35 @@ impl Manager {
     ) -> Result<String> {
         let safe_table = safe_table_name(table);
         let escaped_key = escape_sql_literal(key)?;
-        let index_name = safe_table_name(&format!("idx_{safe_table}_data_{key}"));
+        let index_name = Self::data_key_index_name(table, key);
         let unique_kw = if unique { "UNIQUE " } else { "" };
         let sql = format!(
             r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}'))"#
         );
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
+    }
+
+    /// Drops the index [`Self::ensure_data_key_index`] would create for
+    /// `key`, if it exists. Safe to call whether or not the index was ever
+    /// created. `table` must be the *resource* name, not a name a `Manager`
+    /// method already returned — `safe_table_name` is not idempotent and
+    /// would prefix a second underscore, targeting the wrong identifier.
+    pub async fn drop_data_key_index(&self, table: &str, key: &str) -> Result<()> {
+        let index_name = Self::data_key_index_name(table, key);
+        let sql = format!(r#"DROP INDEX IF EXISTS "{index_name}""#);
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// The index name [`Self::ensure_data_key_index`] and
+    /// [`Self::drop_data_key_index`] both target, so a caller can name an
+    /// existing index without issuing any DDL. Same `table` rule as those
+    /// two: pass the *resource* name.
+    #[must_use]
+    pub fn data_key_index_name(table: &str, key: &str) -> String {
+        let safe_table = safe_table_name(table);
+        safe_table_name(&format!("idx_{safe_table}_data_{key}"))
     }
 
     /// Btree expression index on a nested jsonb path extracted as text.

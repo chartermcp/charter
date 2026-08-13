@@ -1,7 +1,10 @@
 [package]
 name = "mcp_server"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [dependencies]
 # `transport-io` is what gives us `stdio()`. It only turns on tokio's `io-std`

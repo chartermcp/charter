@@ -2,6 +2,9 @@
 name = "integration-tests"
 version = "1.0.0"
 edition = "2024"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 publish = false
 
 [lib]
@@ -17,6 +20,7 @@ mcp_server = { path = "../crates/mcp_server" }
 oidc = { path = "../crates/oidc" }
 otel = { path = "../crates/otel" }
 queue = { path = "../crates/queue" }
+registry = { path = "../crates/registry" }
 server = { path = "../crates/server" }
 types = { path = "../crates/types" }
 

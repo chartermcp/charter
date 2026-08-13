@@ -1,5 +1,6 @@
-# CI gate for charter: one job running `just lint` (fmt check + clippy) then
-# `just test` (nextest), on every PR and on pushes to main.
+# CI gate for charter: `just lint` (fmt check + clippy) then `just test`
+# (nextest), on every PR and on pushes to main, plus a DCO sign-off check that
+# runs on pull requests only.
 #
 # Both live in a single job on purpose. `cargo clippy` wraps only workspace
 # members (RUSTC_WORKSPACE_WRAPPER), so every dependency it builds is the same
@@ -57,6 +58,50 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
+  # Separate from `check` so a missing sign-off reports in seconds rather than
+  # behind a full build. Hand-rolled instead of a third-party DCO action: the
+  # check is ten lines, and it keeps the "no unpinned third-party code" and
+  # "no secrets" properties above intact.
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ github.event_name == 'pull_request' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          # The default shallow fetch has no base..head range to walk.
+          fetch-depth: 0
+
+      # SHAs arrive via `env:` rather than `${{ }}` inside `run:`, per the
+      # shell-injection note above — even though these two are 40-hex.
+      - name: Verify every commit is signed off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          failed=0
+          for sha in $(git rev-list --no-merges "$BASE_SHA".."$HEAD_SHA"); do
+            if git log -1 --format=%B "$sha" | grep -qiE '^Signed-off-by: .+ <.+@.+>'; then
+              continue
+            fi
+            if [ "$failed" -eq 0 ]; then
+              echo "These commits are missing a Signed-off-by trailer:"
+            fi
+            echo "  $sha  $(git log -1 --format=%s "$sha")"
+            failed=1
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo
+            echo "Charter requires the Developer Certificate of Origin; see CONTRIBUTING.md."
+            echo "Fix the whole branch with:  git rebase --signoff $BASE_SHA"
+            exit 1
+          fi
+          echo "All commits carry a Signed-off-by trailer."
+
   check:
     name: just lint + just test
     runs-on: ubuntu-latest

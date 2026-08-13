@@ -50,11 +50,18 @@ resolver = "3"
 # from inside `cli` now that the clap derive lives there.
 [workspace.package]
 version = "1.0.0"
+license = "Apache-2.0"
+authors = ["Snaapi LLC"]
+repository = "https://github.com/snaapi/charter"
 
 [package]
 name = "charter"
 version.workspace = true
 edition = "2024"
+description = "Open source next-gen API engine built on modern tooling backed by proven industry best practices. Easily turn data into production MCP servers and APIs."
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true
@@ -133,6 +140,10 @@ cli = { path = "crates/cli" }
 # silently becoming a profile setting (or a lint).
 [profile.release]
 strip = true
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
 
 # Full debug info (the default) makes dev/test object files large enough that
 # the linker's memory/disk footprint can exceed what CI runners have, causing

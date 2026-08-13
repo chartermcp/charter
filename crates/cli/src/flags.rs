@@ -38,6 +38,56 @@ pub(crate) fn level(value: &str) -> Result<u8, String> {
         .map_err(|_| format!("expected a number in 0-255, got `{value}`"))
 }
 
+/// Parse a clap argument as an arbitrary JSON value.
+///
+/// # Errors
+///
+/// Errors on malformed JSON, naming the underlying parse failure.
+pub(crate) fn json_value(raw: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(raw).map_err(|e| format!("invalid JSON: {e}"))
+}
+
+/// Parse a clap argument as a JSON value that must be a top-level array.
+///
+/// Returns the `Value`, not a `Vec`: clap reads a `Vec<T>` field as a
+/// repeatable flag whose parser yields one `T` per occurrence, so a parser
+/// returning `Vec<_>` panics on downcast when the value is read.
+///
+/// # Errors
+///
+/// Errors on malformed JSON, or on well-formed JSON whose top-level shape
+/// isn't an array.
+pub(crate) fn json_array(raw: &str) -> Result<serde_json::Value, String> {
+    // No `_` fallback: every non-array variant is named explicitly so the
+    // error keeps naming the actual type instead of falling back silently.
+    match json_value(raw)? {
+        values @ serde_json::Value::Array(_) => Ok(values),
+        other @ (serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_)
+        | serde_json::Value::Object(_)) => Err(format!(
+            "expected a JSON array, got {}",
+            json_type_name(&other)
+        )),
+    }
+}
+
+/// Names a JSON value's top-level type, for error messages that shouldn't
+/// dump a potentially large value verbatim.
+const fn json_type_name(value: &serde_json::Value) -> &'static str {
+    // No `_` fallback: a new `serde_json::Value` variant must fail to
+    // compile here rather than silently reporting the wrong type name.
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +159,53 @@ mod tests {
 
         let nonsense = level("abc").unwrap_err();
         assert!(nonsense.contains("abc"), "{nonsense}");
+    }
+
+    #[test]
+    fn json_value_accepts_a_scalar() {
+        assert_eq!(json_value("42"), Ok(serde_json::json!(42)));
+    }
+
+    #[test]
+    fn json_value_accepts_an_object() {
+        assert_eq!(
+            json_value(r#"{"name":"posts"}"#),
+            Ok(serde_json::json!({"name": "posts"}))
+        );
+    }
+
+    #[test]
+    fn json_value_accepts_an_array() {
+        assert_eq!(json_value("[1,2,3]"), Ok(serde_json::json!([1, 2, 3])));
+    }
+
+    #[test]
+    fn json_value_rejects_malformed_input() {
+        let err = json_value("{not json}").unwrap_err();
+
+        assert!(err.contains("invalid JSON"), "{err}");
+    }
+
+    #[test]
+    fn json_array_accepts_an_array() {
+        assert_eq!(
+            json_array(r#"["a","b"]"#),
+            Ok(serde_json::json!(["a", "b"]))
+        );
+    }
+
+    #[test]
+    fn json_array_rejects_malformed_input() {
+        let err = json_array("[1,2").unwrap_err();
+
+        assert!(err.contains("invalid JSON"), "{err}");
+    }
+
+    #[test]
+    fn json_array_rejects_a_well_formed_object() {
+        let err = json_array(r#"{"name":"posts"}"#).unwrap_err();
+
+        assert!(err.contains("expected a JSON array"), "{err}");
+        assert!(err.contains("an object"), "{err}");
     }
 }
