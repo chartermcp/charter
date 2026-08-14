@@ -25,16 +25,45 @@ pub use service::{
     UpdateResourceParams, UpdateResourceResult, ValueKind, tools,
 };
 
+/// The spelling both env flags below accept for "yes".
+fn truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes"
+    )
+}
+
 /// Checks if the MCP server is disabled from the environment variable.
 ///
 /// Mirrors `docs::disabled_from_env`: the opt-out lives with the thing it turns
 /// off, so the `server` crate only has to ask.
 #[must_use]
 pub fn disabled_from_env() -> bool {
-    std::env::var("CHARTER_DISABLE_MCP_SERVER").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    std::env::var("CHARTER_DISABLE_MCP_SERVER").is_ok_and(|v| truthy(&v))
+}
+
+/// Checks if the MCP server should narrow itself to protocol `2026-07-28` and
+/// reject older clients, from the environment variable.
+#[must_use]
+pub fn strict_from_env() -> bool {
+    std::env::var("CHARTER_MCP_STRICT").is_ok_and(|v| truthy(&v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truthy;
+
+    #[test]
+    fn truthy_values_are_recognized_case_insensitively() {
+        for value in ["1", "true", "TRUE", "on", "On", "yes", " yes "] {
+            assert!(truthy(value), "{value:?} should be truthy");
+        }
+    }
+
+    #[test]
+    fn falsy_values_are_rejected() {
+        for value in ["0", "false", "no", "off", "garbage", ""] {
+            assert!(!truthy(value), "{value:?} should be falsy");
+        }
+    }
 }

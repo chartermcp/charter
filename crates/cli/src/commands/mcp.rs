@@ -111,7 +111,10 @@ impl McpArgs {
 
             // The `tracing` subscriber writes to stderr, never stdout, so it
             // can coexist with this module's stdio session.
-            let session = DatabaseService::new(db).as_stdio().await;
+            let session = DatabaseService::new(db)
+                .strict(mcp_server::strict_from_env())
+                .as_stdio()
+                .await;
 
             // A receive error means the worker is already gone; either way the
             // session is over.

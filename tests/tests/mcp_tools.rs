@@ -1,12 +1,17 @@
 //! End-to-end coverage for `mcp_server::DatabaseService::to_http()`: the same `/mcp`
 //! composition `Server::run` mounts, driven by a real `rmcp` streamable-HTTP client
-//! rather than calling tool methods in-process. Boots its own Postgres testcontainer
-//! and router (`crates/server/tests/telemetry.rs`'s `spawn`/`serve` pattern), since
-//! `TestApp` never mounts the MCP router.
+//! rather than calling tool methods in-process. Uses `TestApp` (via
+//! `SpawnOptions::mcp_enabled`) so control-plane JWTs mint the same way every other
+//! control-plane scenario does — `/mcp` sits behind `require_admin`, so nothing here
+//! can connect without one.
 //!
-//! `server::router` is merged in alongside the MCP router so `grant_permission`'s
-//! effect can be checked against a real `/v1/{resource}` request, the same way a
-//! caller of both surfaces would observe it.
+//! `server::router` is merged in by `TestApp` alongside the MCP router so
+//! `grant_permission`'s effect can be checked against a real `/v1/{resource}` request,
+//! the same way a caller of both surfaces would observe it.
+//!
+//! Two client builders are kept side by side deliberately: [`mcp_client`] negotiates
+//! the 2026-07-28 `server/discover` lifecycle, and [`legacy_mcp_client`] speaks the
+//! older `initialize` handshake. Charter promises to serve both, so both get exercised.
 
 #![allow(
     clippy::unwrap_used,
@@ -21,58 +26,57 @@
 use std::sync::Arc;
 
 use db::auth::{ApiKeyOwner, ApiKeys, CreateApiKey, CreateUser, Users};
-use db::{CreateField, CreateResource, Database, Fields, Manager, Resources};
-use integration_tests::raw_postgres;
-use rmcp::model::{CallToolRequestParams, ClientInfo, JsonObject};
+use db::{CreateField, CreateResource, Fields, Manager, Resources};
+use integration_tests::{SpawnOptions, TestApp, unique_email};
+use rmcp::model::{
+    CallToolRequestParams, ClientInfo, JsonObject, ProtocolVersion, RequestMetaObject,
+};
+use rmcp::service::{ClientLifecycleMode, ClientServiceExt};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
-use rmcp::{RoleClient, ServiceExt, service::RunningService};
+use rmcp::{RoleClient, service::RunningService};
 use serde_json::{Value, json};
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 
-struct DbHarness {
-    pool: db::Pool,
-    _container: ContainerAsync<Postgres>,
-}
-
-async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres(&[]).await;
-    DbHarness {
-        pool,
-        _container: container,
-    }
-}
-
-/// Boot `server::router` merged with the `/mcp` tool router on one ephemeral port —
-/// the same composition `Server::run` performs in production — and return the base
-/// URL plus a raw `Database` port for out-of-band assertions.
-async fn spawn(pool: db::Pool) -> (String, Arc<dyn Database>) {
-    let state = server::AppState::new(pool);
-    let db = state.db();
-    let app = server::router(state.clone()).merge(server::mcp_router(&state));
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
-    let addr = listener.local_addr().expect("local_addr");
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("axum::serve");
-    });
-
-    (format!("http://{addr}"), db)
-}
-
-/// Connect an MCP client to `base_url`'s `/mcp` endpoint.
-async fn mcp_client(base_url: &str) -> RunningService<RoleClient, ClientInfo> {
+/// Connect to `base_url`'s `/mcp` endpoint, authenticated as `admin_jwt`, negotiating
+/// the 2026-07-28 `server/discover` lifecycle.
+///
+/// `ClientInfo::default().serve(transport)` (the old shape of this helper) only ever
+/// speaks the legacy `initialize` handshake — `ProtocolVersion::LATEST` in rmcp 3.x is
+/// still `V_2025_11_25` — so a suite built on it would pass while silently never
+/// exercising 2026-07-28 at all. `serve_with_lifecycle` with `Discover` is what
+/// actually drives `server/discover`.
+async fn mcp_client(base_url: &str, admin_jwt: &str) -> RunningService<RoleClient, ClientInfo> {
     let transport = StreamableHttpClientTransport::from_config(
-        StreamableHttpClientTransportConfig::with_uri(format!("{base_url}/mcp")),
+        StreamableHttpClientTransportConfig::with_uri(format!("{base_url}/mcp"))
+            .auth_header(admin_jwt),
     );
     ClientInfo::default()
-        .serve(transport)
+        .serve_with_lifecycle(
+            transport,
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            },
+        )
         .await
-        .expect("mcp client connects and initializes")
+        .expect("mcp client connects and negotiates 2026-07-28")
+}
+
+/// Like [`mcp_client`], but speaks the legacy `initialize` handshake instead of
+/// `server/discover` — proves the server still serves clients that haven't adopted
+/// the newer discovery lifecycle.
+async fn legacy_mcp_client(
+    base_url: &str,
+    admin_jwt: &str,
+) -> RunningService<RoleClient, ClientInfo> {
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(format!("{base_url}/mcp"))
+            .auth_header(admin_jwt),
+    );
+    ClientInfo::default()
+        .serve_with_lifecycle(transport, ClientLifecycleMode::Initialize)
+        .await
+        .expect("legacy mcp client connects and initializes")
 }
 
 fn args(value: Value) -> JsonObject {
@@ -108,8 +112,9 @@ async fn call_tool(
 /// Seed a resource with a `name` field and no permissions, plus its physical data
 /// table — the same shape `create_resource`/`create_field` build, minus the round
 /// trip, so tests that aren't specifically about those two tools can seed faster.
-async fn seed_resource(db: &Arc<dyn Database>, pool: &db::Pool, name: &str) -> Uuid {
-    let resource = Resources::new(Arc::clone(db))
+async fn seed_resource(app: &TestApp, name: &str) -> Uuid {
+    let db = app.db();
+    let resource = Resources::new(Arc::clone(&db))
         .create(CreateResource {
             name: name.to_owned(),
             enabled: Some(true),
@@ -119,12 +124,12 @@ async fn seed_resource(db: &Arc<dyn Database>, pool: &db::Pool, name: &str) -> U
         .await
         .expect("create resource");
 
-    Manager::new(pool.clone())
+    Manager::new(app.pool.clone())
         .ensure_table(name)
         .await
         .expect("create data table");
 
-    Fields::new(Arc::clone(db))
+    Fields::new(Arc::clone(&db))
         .create(CreateField {
             resource_id: resource.id,
             name: "name".to_owned(),
@@ -138,12 +143,16 @@ async fn seed_resource(db: &Arc<dyn Database>, pool: &db::Pool, name: &str) -> U
 }
 
 /// Seed a user with `role` and mint a usable API key, mirroring
-/// `TestApp::signup_with_role` minus the HTTP round trip (no `TestApp` here).
-async fn seed_user_with_role(db: &Arc<dyn Database>, role: &str) -> String {
-    let user = Users::new(Arc::clone(db))
+/// `TestApp::signup_with_role` minus the HTTP round trip (no session, just a role
+/// and a bearer key) — what `grant_permission_lets_a_previously_denied_caller_succeed`
+/// needs to prove the `/v1/{resource}` side of the grant, and specific enough to this
+/// scenario that it doesn't belong in the shared harness.
+async fn seed_user_with_role(app: &TestApp, role: &str) -> String {
+    let db = app.db();
+    let user = Users::new(Arc::clone(&db))
         .create(CreateUser {
             name: "MCP Test User".to_owned(),
-            email: format!("mcp-user-{}@example.test", Uuid::new_v4()),
+            email: unique_email("mcp-user"),
             email_verified: Some(true),
             role: Some(role.to_owned()),
             ..Default::default()
@@ -152,7 +161,7 @@ async fn seed_user_with_role(db: &Arc<dyn Database>, role: &str) -> String {
         .expect("create user");
 
     let plaintext = server::tokens::random_api_key(server::tokens::DEFAULT_API_KEY_PREFIX);
-    ApiKeys::new(Arc::clone(db))
+    ApiKeys::new(Arc::clone(&db))
         .create(CreateApiKey {
             owner: ApiKeyOwner::User(user.id),
             name: Some("mcp test key".to_owned()),
@@ -167,9 +176,9 @@ async fn seed_user_with_role(db: &Arc<dyn Database>, role: &str) -> String {
 
 #[tokio::test]
 async fn create_resource_persists_a_resources_row() {
-    let harness = fresh_db().await;
-    let (base_url, db) = spawn(harness.pool.clone()).await;
-    let client = mcp_client(&base_url).await;
+    let app = TestApp::spawn().await;
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = mcp_client(&app.base_url, &admin_jwt).await;
 
     let name = format!("widgets_{}", Uuid::new_v4().simple());
     let structured = call_tool(
@@ -182,7 +191,7 @@ async fn create_resource_persists_a_resources_row() {
     assert_eq!(structured["enabled"].as_bool(), Some(true));
 
     // The tool's own response is not the source of truth — check the row landed.
-    let found = Resources::new(Arc::clone(&db))
+    let found = Resources::new(app.db())
         .find(&name)
         .await
         .expect("find resource")
@@ -198,17 +207,17 @@ async fn create_resource_persists_a_resources_row() {
 
 #[tokio::test]
 async fn grant_permission_lets_a_previously_denied_caller_succeed() {
-    let harness = fresh_db().await;
-    let (base_url, db) = spawn(harness.pool.clone()).await;
-    let client = mcp_client(&base_url).await;
+    let app = TestApp::spawn().await;
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = mcp_client(&app.base_url, &admin_jwt).await;
 
     let resource_name = format!("gadgets_{}", Uuid::new_v4().simple());
-    seed_resource(&db, &harness.pool, &resource_name).await;
-    let token = seed_user_with_role(&db, "member").await;
+    seed_resource(&app, &resource_name).await;
+    let token = seed_user_with_role(&app, "member").await;
 
     let http = reqwest::Client::new();
     let before = http
-        .get(format!("{base_url}/v1/{resource_name}"))
+        .get(app.url(&format!("/v1/{resource_name}")))
         .header("Authorization", format!("Bearer {token}"))
         .send()
         .await
@@ -232,7 +241,7 @@ async fn grant_permission_lets_a_previously_denied_caller_succeed() {
     .await;
 
     let after = http
-        .get(format!("{base_url}/v1/{resource_name}"))
+        .get(app.url(&format!("/v1/{resource_name}")))
         .header("Authorization", format!("Bearer {token}"))
         .send()
         .await
@@ -248,13 +257,14 @@ async fn grant_permission_lets_a_previously_denied_caller_succeed() {
 
 #[tokio::test]
 async fn list_records_and_get_record_return_a_seeded_row() {
-    let harness = fresh_db().await;
-    let (base_url, db) = spawn(harness.pool.clone()).await;
-    let client = mcp_client(&base_url).await;
+    let app = TestApp::spawn().await;
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = mcp_client(&app.base_url, &admin_jwt).await;
 
     let resource_name = format!("contacts_{}", Uuid::new_v4().simple());
-    seed_resource(&db, &harness.pool, &resource_name).await;
-    let seeded = db
+    seed_resource(&app, &resource_name).await;
+    let seeded = app
+        .db()
         .insert(&resource_name, &json!({ "name": "Ada Lovelace" }))
         .await
         .expect("seed a row directly through the db port");
@@ -291,6 +301,108 @@ async fn list_records_and_get_record_return_a_seeded_row() {
     .await;
     assert_eq!(missing["found"].as_bool(), Some(false));
     assert!(missing["record"].is_null());
+
+    drop(client.cancel().await);
+}
+
+/// This is the test the whole migration hinges on: it fails if the client ever
+/// silently regresses to the legacy `initialize` handshake, since only a real
+/// `server/discover` round trip populates `DiscoverResult::supported_versions` and
+/// the `_meta`-carried server identity this test reads.
+#[tokio::test]
+async fn discover_advertises_2026_07_28_and_the_charter_identity() {
+    let app = TestApp::spawn().await;
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = mcp_client(&app.base_url, &admin_jwt).await;
+
+    // The session itself negotiated this version during `serve_with_lifecycle` —
+    // checking it directly proves the *live connection* is 2026-07-28, not just that
+    // the server would have offered it.
+    let peer_info = client
+        .peer_info()
+        .expect("peer info recorded once the client has connected");
+    assert_eq!(peer_info.protocol_version, ProtocolVersion::V_2026_07_28);
+
+    let discovered = client
+        .discover(RequestMetaObject::new())
+        .await
+        .expect("server/discover succeeds");
+    assert!(
+        discovered
+            .supported_versions
+            .contains(&ProtocolVersion::V_2026_07_28),
+        "server should advertise 2026-07-28 among its supported versions: {:?}",
+        discovered.supported_versions
+    );
+    let identity = discovered
+        .server_info()
+        .expect("discover result carries the server's identity in _meta");
+    assert_eq!(identity.name, "charter");
+
+    drop(client.cancel().await);
+}
+
+#[tokio::test]
+async fn mcp_endpoint_rejects_an_unauthenticated_request() {
+    let app = TestApp::spawn().await;
+
+    let response = reqwest::Client::new()
+        .post(app.url("/mcp"))
+        .send()
+        .await
+        .expect("request completes");
+
+    assert_eq!(response.status(), 401);
+}
+
+#[tokio::test]
+async fn a_legacy_client_still_works_by_default() {
+    let app = TestApp::spawn().await;
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = legacy_mcp_client(&app.base_url, &admin_jwt).await;
+
+    let name = format!("legacy_widgets_{}", Uuid::new_v4().simple());
+    let structured = call_tool(
+        &client,
+        "create_resource",
+        json!({ "name": name, "description": "Created over the legacy handshake" }),
+    )
+    .await;
+    assert_eq!(structured["name"].as_str(), Some(name.as_str()));
+
+    drop(client.cancel().await);
+}
+
+/// Strict mode's `initialize` still returns `Ok` — `negotiate_protocol_version` falls
+/// back gracefully to the server's default rather than erroring on the handshake
+/// itself — but `to_http()` also turns off legacy session mode, so the connection
+/// never gets a session id and the legacy client's follow-up tool call has nowhere
+/// to land. That's where strict mode actually bites, so that's what this asserts.
+#[tokio::test]
+async fn strict_mode_rejects_a_legacy_client() {
+    let app = TestApp::spawn_opts(SpawnOptions {
+        mcp_strict: true,
+        ..Default::default()
+    })
+    .await;
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = legacy_mcp_client(&app.base_url, &admin_jwt).await;
+
+    let name = format!("strict_widgets_{}", Uuid::new_v4().simple());
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("create_resource").with_arguments(args(json!({
+                "name": name,
+                "description": "should never persist",
+            }))),
+        )
+        .await;
+
+    assert!(
+        result.is_err(),
+        "a legacy session's follow-up tool call should be rejected once the server is \
+         narrowed to 2026-07-28 only, got: {result:?}"
+    );
 
     drop(client.cancel().await);
 }

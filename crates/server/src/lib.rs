@@ -51,14 +51,31 @@ pub fn registry_router(state: AppState) -> Router {
 }
 
 /// The `/mcp` tool surface, wired to clear the resource cache when a tool
-/// changes the registry.
+/// changes the registry. Gated by `require_admin`: several tools mutate the
+/// schema, so this is not open to unauthenticated callers.
 ///
-/// Separate from `router` so `--no-mcp` can drop just this subtree.
+/// Separate from `router` so `--no-mcp` can drop just this subtree. Strict
+/// mode (narrowing to protocol `2026-07-28` only) is read from
+/// `CHARTER_MCP_STRICT`; see [`mcp_router_with_strict`] to set it explicitly.
 pub fn mcp_router(state: &AppState) -> Router {
+    mcp_router_with_strict(state, mcp_server::strict_from_env())
+}
+
+/// [`mcp_router`], but with strict mode forced rather than read from the
+/// environment.
+///
+/// Exists so integration tests can exercise `CHARTER_MCP_STRICT`'s effect
+/// without mutating process env, which would race other parallel tests.
+pub fn mcp_router_with_strict(state: &AppState, strict: bool) -> Router {
     let cache = state.resource_cache();
     mcp_server::DatabaseService::new(state.db())
+        .strict(strict)
         .on_schema_change(move || cache.invalidate_all())
         .to_http()
+        .layer(from_fn_with_state(
+            state.clone(),
+            middleware::require_admin::require_admin,
+        ))
 }
 
 /// Toggles for the optional sub-routers, set from the `serve` flags. Each

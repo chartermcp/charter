@@ -5,6 +5,7 @@
 //! Filter, sort, and paging semantics must stay in sync with the HTTP query
 //! grammar in `crates/server/src/http/list_query.rs`.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::Router;
@@ -13,6 +14,7 @@ use registry::{Fields, Permissions, RegistryError, Resources};
 use rmcp::{
     ErrorData, Json, ServerHandler,
     handler::server::wrapper::Parameters,
+    model::ProtocolVersion,
     serve_server, tool, tool_handler, tool_router,
     transport::{
         stdio,
@@ -46,15 +48,20 @@ type SchemaHook = Arc<dyn Fn() + Send + Sync>;
 pub struct DatabaseService {
     db: Arc<dyn Database>,
     on_schema_change: Option<SchemaHook>,
+    strict: bool,
 }
 
 #[tool_router]
 impl DatabaseService {
-    /// Build a service over `db`.
+    /// Build a service over `db`, serving every protocol revision the SDK knows.
+    ///
+    /// Callers that honour `CHARTER_MCP_STRICT` pass [`crate::strict_from_env`]
+    /// to [`Self::strict`].
     pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
             db,
             on_schema_change: None,
+            strict: false,
         }
     }
 
@@ -65,6 +72,17 @@ impl DatabaseService {
     #[must_use]
     pub fn on_schema_change(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_schema_change = Some(Arc::new(hook));
+        self
+    }
+
+    /// Narrow the surface to protocol `2026-07-28`, rejecting older clients.
+    ///
+    /// Taken as an argument rather than read from the environment here so an
+    /// integration test can exercise strict mode without mutating process env,
+    /// which would race other parallel tests.
+    #[must_use]
+    pub const fn strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
         self
     }
 
@@ -95,19 +113,33 @@ impl DatabaseService {
     pub fn to_http(&self) -> Router {
         let db = Arc::clone(&self.db);
         let on_schema_change = self.on_schema_change.clone();
+        let strict = self.strict;
 
         // Default config only accepts `Host: localhost | 127.0.0.1 | ::1` (rmcp's
         // DNS-rebinding guard) — widen with `.with_allowed_hosts([..])` if this
         // needs to be reachable under a real hostname.
+        let config = if strict {
+            // Rejects clients that haven't negotiated 2026-07-28, so this must
+            // stay paired with `supported_protocol_versions` also narrowing to
+            // that version — otherwise a server would advertise versions its
+            // own HTTP transport then refuses to serve.
+            StreamableHttpServerConfig::default()
+                .with_legacy_session_mode(false)
+                .with_stateless_protocol_metadata_required(true)
+        } else {
+            StreamableHttpServerConfig::default()
+        };
+
         let service = StreamableHttpService::new(
             move || {
                 Ok(Self {
                     db: Arc::clone(&db),
                     on_schema_change: on_schema_change.clone(),
+                    strict,
                 })
             },
             Arc::new(LocalSessionManager::default()),
-            StreamableHttpServerConfig::default(),
+            config,
         );
 
         Router::new().nest_service("/mcp", service)
@@ -362,8 +394,31 @@ impl DatabaseService {
     }
 }
 
-#[tool_handler]
-impl ServerHandler for DatabaseService {}
+#[tool_handler(
+    name = "charter",
+    instructions = "Manage a Charter-backed API's schema and data. Use get_record/list_records \
+                    to read rows, and the create/update/delete tools for resources, fields, and \
+                    permissions to shape which tables and columns the REST API exposes and who \
+                    can act on them."
+)]
+impl ServerHandler for DatabaseService {
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        protocol_versions(self.strict)
+    }
+}
+
+/// Strict mode narrows to `2026-07-28` only. This must stay paired with
+/// [`DatabaseService::to_http`] turning on `stateless_protocol_metadata_required`
+/// — rmcp clients negotiated below that version don't attach the per-request
+/// metadata it demands, so advertising older versions here would let them
+/// negotiate a version the transport then rejects.
+const fn protocol_versions(strict: bool) -> Cow<'static, [ProtocolVersion]> {
+    if strict {
+        Cow::Borrowed(&[ProtocolVersion::V_2026_07_28])
+    } else {
+        Cow::Borrowed(ProtocolVersion::KNOWN_VERSIONS)
+    }
+}
 
 /// Which plane of the API a tool belongs to.
 ///
@@ -449,9 +504,10 @@ async fn resolve_resource_id(db: &Arc<dyn Database>, id_or_name: &str) -> Result
 
 #[cfg(test)]
 mod tests {
+    use rmcp::model::ProtocolVersion;
     use serde_json::Value;
 
-    use super::{DatabaseService, ToolGroup, group_of, tools};
+    use super::{DatabaseService, ToolGroup, group_of, protocol_versions, tools};
 
     /// Every tool the router registers, alphabetized.
     const ALL_TOOL_NAMES: [&str; 11] = [
@@ -543,5 +599,18 @@ mod tests {
     fn there_is_no_create_role_or_create_relation() {
         assert_eq!(group_of("create_role"), ToolGroup::Data);
         assert_eq!(group_of("create_relation"), ToolGroup::Data);
+    }
+
+    #[test]
+    fn default_protocol_versions_include_2026_07_28() {
+        assert!(protocol_versions(false).contains(&ProtocolVersion::V_2026_07_28));
+    }
+
+    #[test]
+    fn strict_protocol_versions_are_only_2026_07_28() {
+        assert_eq!(
+            protocol_versions(true).as_ref(),
+            [ProtocolVersion::V_2026_07_28]
+        );
     }
 }

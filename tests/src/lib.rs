@@ -124,6 +124,7 @@ pub struct TestApp {
 
 /// Per-test app options that aren't part of `AuthConfig`. Add new fields (with sensible
 /// defaults) rather than introducing new `spawn_*` functions.
+#[expect(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct SpawnOptions {
     /// Merges the `/openapi.json`/`/openapi.yaml` routes. Defaults `true`; the
@@ -132,6 +133,12 @@ pub struct SpawnOptions {
     pub openapi_enabled: bool,
     /// Merges the `/docs` site. Defaults `true`, mirroring `openapi_enabled`.
     pub docs_enabled: bool,
+    /// Merges the `/mcp` tool surface. Defaults `true`.
+    pub mcp_enabled: bool,
+    /// Forces the `/mcp` mount's strict-protocol narrowing on or off, bypassing
+    /// `CHARTER_MCP_STRICT` (which would race other parallel tests). Defaults `false`,
+    /// same as the env var being unset. Ignored when `mcp_enabled` is `false`.
+    pub mcp_strict: bool,
 }
 
 impl Default for SpawnOptions {
@@ -139,6 +146,8 @@ impl Default for SpawnOptions {
         Self {
             openapi_enabled: true,
             docs_enabled: true,
+            mcp_enabled: true,
+            mcp_strict: false,
         }
     }
 }
@@ -253,6 +262,13 @@ impl TestApp {
         }
         if options.docs_enabled {
             app = app.merge(docs::router(state.db(), "Charter Test".to_owned(), "test"));
+        }
+        // Pre-gated (`require_admin`), like `registry_router`. Routed through
+        // `mcp_router_with_strict` rather than `mcp_router` so `mcp_strict` overrides
+        // `CHARTER_MCP_STRICT` instead of leaving the mount at the mercy of whatever a
+        // developer's shell happens to export.
+        if options.mcp_enabled {
+            app = app.merge(server::mcp_router_with_strict(&state, options.mcp_strict));
         }
 
         let server = tokio::spawn(async move {

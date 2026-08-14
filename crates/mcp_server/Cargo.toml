@@ -10,7 +10,7 @@ repository.workspace = true
 # `transport-io` is what gives us `stdio()`. It only turns on tokio's `io-std`
 # feature — the stdin/stdout handles, not a runtime. Every caller of
 # `DatabaseService::as_stdio` brings its own.
-rmcp = { version = "2.2.0", features = [
+rmcp = { version = "3.1.2", features = [
     "server",
     "transport-io",
     "transport-streamable-http-server",
