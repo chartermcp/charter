@@ -1,16 +1,5 @@
-# Keep the build context small and free of secrets / host artifacts.
-target
-.git
-.env
-.env.*
-!.env.example
-lcov.info
-**/*.md
-.devcontainer
-.claude
-examples
-clippy.toml
-compose.yaml
-depot.json
-justfile
-.zed
+# The image is assembled from prebuilt binaries, so the context is only what
+# `just dist-stage` (or the release workflow) staged in dist/. Nothing else is
+# sent to the daemon — no source tree, no .git, no .env.
+*
+!dist/

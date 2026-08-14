@@ -1,4 +1,7 @@
 /target
+# Staging area for release binaries (`just dist-stage`, and the release
+# workflow's image build).
+/dist
 .env
 lcov.info
 target/llvm-cov*

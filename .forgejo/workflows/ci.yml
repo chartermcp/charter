@@ -115,8 +115,8 @@ jobs:
           echo "CARGO_TARGET_DIR=$HOME/.cache/charter-ci/target" >> "$GITHUB_ENV"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      # Keep this version in step with the GitHub workflow and Dockerfile's
-      # rust:1.97-bookworm. `rustup default` on a toolchain that wasn't
+      # Keep this version in step with .forgejo/workflows/release.yml and both
+      # GitHub workflows. `rustup default` on a toolchain that wasn't
       # installed above silently fetches it *without* rustfmt/clippy, which
       # breaks `just lint` in a confusing way.
       - name: Install Rust 1.97.1 (rustfmt, clippy)

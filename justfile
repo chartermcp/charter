@@ -23,13 +23,34 @@ serve *args:
 
 # --- container --------------------------------------------------------------
 
-# Build the production image (multi-stage cargo-chef → distroless). tag defaults to latest.
+# Build the image from binaries staged in dist/ by `just dist` + `just dist-stage`.
 docker-build tag=("latest"):
-    docker build --platform=linux/amd64 -t {{ image }}:{{ tag }} .
+    docker build -t {{ image }}:{{ tag }} .
 
 # Run the image locally via .env (on macOS, DATABASE_URL must use host.docker.internal, not localhost).
 docker-run tag=("latest"):
-    docker run --platform=linux/amd64 --rm -p 3000:3000 --env-file .env {{ image }}:{{ tag }}
+    docker run --rm -p 3000:3000 --env-file .env {{ image }}:{{ tag }}
+
+# --- release ----------------------------------------------------------------
+
+# Bump every workspace crate to VERSION. Needs cargo-edit (`cargo install cargo-edit`).
+# Commit the result and merge it before tagging: the release workflow refuses a
+# tag whose version doesn't match the manifest.
+release-prep VERSION:
+    cargo set-version --workspace {{ VERSION }}
+    cargo update --workspace
+    @echo "Bumped to {{ VERSION }}. Next: git commit --signoff, merge to main, then git tag -s v{{ VERSION }}"
+
+# Cross-compile a static release binary the way CI does. Needs cargo-zigbuild
+# and zig; TARGET is e.g. x86_64-unknown-linux-musl or aarch64-unknown-linux-musl.
+dist TARGET:
+    cargo zigbuild --release --locked --bin charter --target {{ TARGET }}
+
+# ARCH is Docker's name (amd64/arm64), matching the Dockerfile's TARGETARCH.
+# Stage a locally-built binary as dist/charter-ARCH for `just docker-build`.
+dist-stage TARGET ARCH:
+    mkdir -p dist
+    cp target/{{ TARGET }}/release/charter dist/charter-{{ ARCH }}
 
 # --- quality ----------------------------------------------------------------
 

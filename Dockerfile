@@ -1,51 +1,34 @@
 # syntax=docker/dockerfile:1
 
-# Multi-stage build for the `charter` binary using cargo-chef for dependency-layer
-# caching: dependencies are compiled once and only rebuilt when Cargo.toml /
-# Cargo.lock change, so source-only edits get a fast incremental build.
+# Nothing compiles here. The binary is cross-compiled to a static musl target
+# first — by the release workflow, or locally with `just dist` — and this file
+# only lays it into a minimal base. That is what makes a multi-arch manifest
+# cheap: no QEMU, no per-arch Rust build inside the image.
+#
+# Build it with dist/charter-amd64 and dist/charter-arm64 in place:
+#   docker buildx build --platform linux/amd64,linux/arm64 .
 
-# ---- chef: shared base, pins the toolchain to match the dev environment ----
-FROM rust:1.97-bookworm AS chef
-RUN cargo install cargo-chef --locked
-WORKDIR /app
+# `static` rather than `cc`: the musl binaries link nothing at runtime, so
+# there is no libc to provide. Runs as non-root.
+FROM gcr.io/distroless/static-debian12:nonroot
 
-# ---- planner: distill the workspace into a dependency recipe ----
-FROM chef AS planner
-COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
+# Set by buildx per platform ("amd64" / "arm64"), which is why the artifacts are
+# named by Docker arch rather than by Rust target triple.
+ARG TARGETARCH
+COPY dist/charter-${TARGETARCH} /usr/local/bin/charter
 
-# ---- builder: cook deps (cached), then build the binary ----
-FROM chef AS builder
-# Build deps for common *-sys crates (aws-lc-rs/ring for rustls, etc.).
-# This layer lives only in the builder and never reaches the final image.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        pkg-config \
-        cmake \
-        clang \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=planner /app/recipe.json recipe.json
-# Cache the dependency build. Scoped to `--bin charter` so only the binary's
-# dependency graph is cooked into this layer.
-RUN cargo chef cook --release --recipe-path recipe.json --bin charter
-COPY . .
-RUN cargo build --release --locked --bin charter \
-    && strip target/release/charter
-
-# Final image: distroless (no shell, runs as non-root) for minimal attack surface.
-FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=builder /app/target/release/charter /usr/local/bin/charter
 # `serve` binds 0.0.0.0:3000 by default.
 EXPOSE 3000
 
-# Liveness probe via the binary itself — distroless has no shell or curl, so
-# `charter health` GETs /healthz on the default endpoint (http://localhost:3000)
-# and exits non-zero on failure. start-period covers migrations on first start;
-# use `charter health --ready` (/readyz) if you'd rather gate on the database.
+# Distroless has no shell or curl, so the binary probes on its own behalf.
+# `charter health` checks DATABASE_URL is set; `--connect` would also ping the
+# database, which is a readiness question rather than a liveness one and is
+# left to the orchestrator.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
     CMD ["/usr/local/bin/charter", "health"]
 
-# `serve` requires DATABASE_URL in the environment (inject at `docker run` time);
-# it applies migrations on start. Override CMD for other roles, e.g. ["work"].
+# `serve` requires DATABASE_URL in the environment (inject at `docker run`
+# time); it applies the schema on start. Override CMD for other roles, e.g.
+# ["work"].
 ENTRYPOINT ["/usr/local/bin/charter"]
 CMD ["serve"]
