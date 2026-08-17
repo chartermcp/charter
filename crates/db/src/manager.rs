@@ -218,7 +218,18 @@ impl Manager {
 
 #[cfg(test)]
 mod tests {
-    use super::escape_sql_literal;
+    use super::{Manager, escape_sql_literal};
+
+    // `ensure_data_key_index`/`drop_data_key_index` both delegate to
+    // `data_key_index_name`, so pinning its output guards against them ever
+    // computing different names for the same `(table, key)` pair.
+    #[test]
+    fn ensure_and_drop_compute_the_same_index_name() {
+        assert_eq!(
+            Manager::data_key_index_name("posts", "slug"),
+            "_idx__posts_data_slug"
+        );
+    }
 
     #[test]
     fn escapes_single_quotes() {

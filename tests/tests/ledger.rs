@@ -13,7 +13,7 @@
 )]
 
 use db::Pool;
-use integration_tests::raw_postgres;
+use integration_tests::{raw_postgres, step};
 use ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
 use serde_json::json;
 use testcontainers::ContainerAsync;
@@ -32,10 +32,9 @@ async fn fresh_db() -> DbHarness {
     }
 }
 
-#[tokio::test]
-async fn append_round_trips_and_merges_enrich() {
-    let harness = fresh_db().await;
-    let ledger = PostgresLedger::new(harness.pool.clone())
+async fn step_append_round_trips_and_merges_enrich(db: &DbHarness) {
+    step("append_round_trips_and_merges_enrich");
+    let ledger = PostgresLedger::new(db.pool.clone())
         .with_enrich(json!({ "service": "billing-api", "env": "prod" }));
 
     let record = ledger
@@ -77,10 +76,9 @@ async fn append_round_trips_and_merges_enrich() {
     );
 }
 
-#[tokio::test]
-async fn idempotency_key_dedupes() {
-    let harness = fresh_db().await;
-    let ledger = PostgresLedger::new(harness.pool.clone());
+async fn step_idempotency_key_dedupes(db: &DbHarness) {
+    step("idempotency_key_dedupes");
+    let ledger = PostgresLedger::new(db.pool.clone());
 
     let make = || AppendRecord {
         action: "order.paid".to_owned(),
@@ -99,8 +97,16 @@ async fn idempotency_key_dedupes() {
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger WHERE idempotency_key = $1")
         .bind("evt_123")
-        .fetch_one(&harness.pool)
+        .fetch_one(&db.pool)
         .await
         .expect("count rows");
     assert_eq!(count, 1, "no duplicate row written");
+}
+
+#[tokio::test]
+async fn append_and_idempotency() {
+    let db = fresh_db().await;
+
+    step_append_round_trips_and_merges_enrich(&db).await;
+    step_idempotency_key_dedupes(&db).await;
 }

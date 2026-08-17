@@ -1,8 +1,8 @@
-//! The `/api/admin` surface: the dev-only password login and `whoami`.
+//! `/api/admin/dev-token` and `/api/admin/whoami`: the dev-only password
+//! login and the control-plane identity check it feeds.
 //!
-//! `POST /api/admin/dev-token` exists only because a dev issuer is wired in.
-//! On a production server there is no such route to attack — see
-//! `handlers::admin::router`.
+//! Scenarios chain `step_*` calls against one shared `TestApp` so a single
+//! Postgres testcontainer covers the whole lifecycle.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,7 +14,7 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 
 const DEV_TOKEN_PATH: &str = "/api/admin/dev-token";
@@ -34,12 +34,28 @@ async fn post_dev_token(app: &TestApp, email: &str, password: &str) -> reqwest::
         .expect("dev-token request completes")
 }
 
-#[tokio::test]
-async fn a_correct_password_mints_a_usable_token() {
-    let app = TestApp::spawn().await;
-    seed_admin_with_password(&app, "ops@example.test").await;
+/// Same address as `email` but with alternating characters upper-cased —
+/// lets a step seed a mixed-case address while still logging in lower-case.
+fn mixed_case(email: &str) -> String {
+    email
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            if i % 2 == 0 {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
 
-    let response = post_dev_token(&app, "ops@example.test", PASSWORD).await;
+async fn step_a_correct_password_mints_a_usable_token(app: &TestApp) {
+    step("a_correct_password_mints_a_usable_token");
+    let email = unique_email("ops");
+    seed_admin_with_password(app, &email).await;
+
+    let response = post_dev_token(app, &email, PASSWORD).await;
     assert_eq!(response.status(), 200);
 
     let body: Value = response.json().await.expect("json body");
@@ -58,12 +74,12 @@ async fn a_correct_password_mints_a_usable_token() {
 
 /// The minted token self-links: `sub` is the admin's own id, so first use binds
 /// the identity back to exactly the row that authenticated.
-#[tokio::test]
-async fn the_minted_token_claims_its_own_admin_row() {
-    let app = TestApp::spawn().await;
-    seed_admin_with_password(&app, "ops@example.test").await;
+async fn step_the_minted_token_claims_its_own_admin_row(app: &TestApp) {
+    step("the_minted_token_claims_its_own_admin_row");
+    let email = unique_email("ops");
+    seed_admin_with_password(app, &email).await;
 
-    let body: Value = post_dev_token(&app, "ops@example.test", PASSWORD)
+    let body: Value = post_dev_token(app, &email, PASSWORD)
         .await
         .json()
         .await
@@ -81,7 +97,7 @@ async fn the_minted_token_claims_its_own_admin_row() {
         .expect("json body");
 
     assert_eq!(whoami["data"]["type"], "admin");
-    assert_eq!(whoami["data"]["attributes"]["email"], "ops@example.test");
+    assert_eq!(whoami["data"]["attributes"]["email"], email);
     assert_eq!(whoami["data"]["attributes"]["issuer"], "charter-dev");
 
     let admin_id = whoami["data"]["id"].as_str().expect("admin id");
@@ -96,19 +112,21 @@ async fn the_minted_token_claims_its_own_admin_row() {
 
 /// Wrong password, unknown address, and an admin with no password set all
 /// produce the same 401 — none of them should be distinguishable.
-#[tokio::test]
-async fn every_credential_failure_looks_the_same() {
-    let app = TestApp::spawn().await;
-    seed_admin_with_password(&app, "ops@example.test").await;
+async fn step_every_credential_failure_looks_the_same(app: &TestApp) {
+    step("every_credential_failure_looks_the_same");
+    let email = unique_email("ops");
+    seed_admin_with_password(app, &email).await;
     // An OIDC-only operator: exists, but has no password to check.
-    app.seed_admin("oidc-only@example.test", "Oidc Only").await;
+    let oidc_email = unique_email("oidc-only");
+    app.seed_admin(&oidc_email, "Oidc Only").await;
+    let unknown_email = unique_email("nobody");
 
-    for (case, email, password) in [
-        ("wrong password", "ops@example.test", "not-the-password"),
-        ("unknown address", "nobody@example.test", PASSWORD),
-        ("no password set", "oidc-only@example.test", PASSWORD),
+    for (case, addr, password) in [
+        ("wrong password", email.as_str(), "not-the-password"),
+        ("unknown address", unknown_email.as_str(), PASSWORD),
+        ("no password set", oidc_email.as_str(), PASSWORD),
     ] {
-        let response = post_dev_token(&app, email, password).await;
+        let response = post_dev_token(app, addr, password).await;
         assert_eq!(response.status(), 401, "case: {case}");
 
         let body: Value = response.json().await.expect("json body");
@@ -120,59 +138,34 @@ async fn every_credential_failure_looks_the_same() {
     }
 }
 
-#[tokio::test]
-async fn a_disabled_admin_cannot_mint_a_token() {
-    let app = TestApp::spawn().await;
-    seed_admin_with_password(&app, "ops@example.test").await;
+async fn step_a_disabled_admin_cannot_mint_a_token(app: &TestApp) {
+    step("a_disabled_admin_cannot_mint_a_token");
+    let email = unique_email("ops");
+    seed_admin_with_password(app, &email).await;
 
-    sqlx::query("UPDATE admins SET disabled = true WHERE lower(email) = 'ops@example.test'")
+    sqlx::query("UPDATE admins SET disabled = true WHERE lower(email) = lower($1)")
+        .bind(&email)
         .execute(&app.pool)
         .await
         .expect("disable admin");
 
-    let response = post_dev_token(&app, "ops@example.test", PASSWORD).await;
+    let response = post_dev_token(app, &email, PASSWORD).await;
     assert_eq!(response.status(), 401);
-}
-
-/// Throttling is checked *before* argon2, so a locked-out attacker can't keep
-/// spending the server's hashing budget.
-#[tokio::test]
-async fn repeated_failures_are_throttled() {
-    let app = TestApp::spawn().await;
-    seed_admin_with_password(&app, "ops@example.test").await;
-
-    for attempt in 1..=5 {
-        let response = post_dev_token(&app, "ops@example.test", "wrong").await;
-        assert_eq!(response.status(), 401, "attempt {attempt} should be 401");
-    }
-
-    let throttled = post_dev_token(&app, "ops@example.test", "wrong").await;
-    assert_eq!(throttled.status(), 429, "the sixth attempt is throttled");
-    assert!(
-        throttled.headers().contains_key("retry-after"),
-        "a 429 must say when to retry"
-    );
-
-    // And the lockout holds even once the password is right — otherwise it
-    // would only be slowing down the wrong guesses, not the attack.
-    let correct = post_dev_token(&app, "ops@example.test", PASSWORD).await;
-    assert_eq!(correct.status(), 429);
 }
 
 /// Email lookup is case-insensitive, matching `idx_admins_email`. Without this
 /// an operator could be locked out by their own mail client's capitalization.
-#[tokio::test]
-async fn the_login_is_case_insensitive_on_email() {
-    let app = TestApp::spawn().await;
-    seed_admin_with_password(&app, "Ops@Example.Test").await;
+async fn step_the_login_is_case_insensitive_on_email(app: &TestApp) {
+    step("the_login_is_case_insensitive_on_email");
+    let email = unique_email("ops");
+    seed_admin_with_password(app, &mixed_case(&email)).await;
 
-    let response = post_dev_token(&app, "ops@example.test", PASSWORD).await;
+    let response = post_dev_token(app, &email, PASSWORD).await;
     assert_eq!(response.status(), 200);
 }
 
-#[tokio::test]
-async fn whoami_requires_a_control_plane_token() {
-    let app = TestApp::spawn().await;
+async fn step_whoami_requires_a_control_plane_token(app: &TestApp) {
+    step("whoami_requires_a_control_plane_token");
 
     let anonymous = reqwest::Client::new()
         .get(app.url(WHOAMI_PATH))
@@ -187,9 +180,8 @@ async fn whoami_requires_a_control_plane_token() {
 
 /// A data-plane key must not satisfy `whoami` either — it's `AdminPrincipal`
 /// gated like every other control-plane route.
-#[tokio::test]
-async fn whoami_rejects_a_data_plane_key() {
-    let app = TestApp::spawn().await;
+async fn step_whoami_rejects_a_data_plane_key(app: &TestApp) {
+    step("whoami_rejects_a_data_plane_key");
     let account_id = app.create_service_account("probe", "admin").await;
     let key = app.service_account_key(account_id).await;
 
@@ -203,19 +195,42 @@ async fn whoami_rejects_a_data_plane_key() {
     assert_eq!(response.status(), 401);
 }
 
-/// A malformed body is a 400, distinct from a credential failure — this is a
-/// client bug, not a security check.
+/// Throttling is checked *before* argon2, so a locked-out attacker can't keep
+/// spending the server's hashing budget. Runs last: it's the only step that
+/// leaves throttle state mutated for its address.
+async fn step_repeated_failures_are_throttled(app: &TestApp) {
+    step("repeated_failures_are_throttled");
+    let email = unique_email("ops");
+    seed_admin_with_password(app, &email).await;
+
+    for attempt in 1..=5 {
+        let response = post_dev_token(app, &email, "wrong").await;
+        assert_eq!(response.status(), 401, "attempt {attempt} should be 401");
+    }
+
+    let throttled = post_dev_token(app, &email, "wrong").await;
+    assert_eq!(throttled.status(), 429, "the sixth attempt is throttled");
+    assert!(
+        throttled.headers().contains_key("retry-after"),
+        "a 429 must say when to retry"
+    );
+
+    // And the lockout holds even once the password is right — otherwise it
+    // would only be slowing down the wrong guesses, not the attack.
+    let correct = post_dev_token(app, &email, PASSWORD).await;
+    assert_eq!(correct.status(), 429);
+}
+
 #[tokio::test]
-async fn a_malformed_body_is_a_bad_request() {
+async fn admin_dev_token_lifecycle() {
     let app = TestApp::spawn().await;
 
-    let response = reqwest::Client::new()
-        .post(app.url(DEV_TOKEN_PATH))
-        .header("content-type", "application/json")
-        .body("{not json")
-        .send()
-        .await
-        .expect("request completes");
-
-    assert_eq!(response.status(), 400);
+    step_a_correct_password_mints_a_usable_token(&app).await;
+    step_the_minted_token_claims_its_own_admin_row(&app).await;
+    step_every_credential_failure_looks_the_same(&app).await;
+    step_a_disabled_admin_cannot_mint_a_token(&app).await;
+    step_the_login_is_case_insensitive_on_email(&app).await;
+    step_whoami_requires_a_control_plane_token(&app).await;
+    step_whoami_rejects_a_data_plane_key(&app).await;
+    step_repeated_failures_are_throttled(&app).await;
 }

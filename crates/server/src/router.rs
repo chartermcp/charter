@@ -81,3 +81,94 @@ fn metadata_subtree(state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), require_admin))
         .with_state(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    use super::router;
+    use crate::services::auth::AuthConfig;
+    use crate::services::auth::oauth::OAuthProviders;
+    use crate::state::AppState;
+
+    /// `AuthConfig::from_env` reads env vars, which is unwanted in a unit
+    /// test — build one by hand instead, mirroring the auth config's own
+    /// `test_config` helper.
+    fn test_auth_config() -> AuthConfig {
+        AuthConfig {
+            cookie_signing_key: vec![0; 64],
+            session_ttl: Duration::from_secs(60),
+            cookie_secure: false,
+            email_password_enabled: true,
+            require_email_verification: false,
+            default_role: "user".into(),
+            base_url: "http://localhost:3000".into(),
+            trusted_origins: Vec::new(),
+            password_policy: credentials::PasswordPolicy::default(),
+            providers: OAuthProviders::default(),
+        }
+    }
+
+    /// A lazily-connecting pool performs no I/O until a query runs, so this
+    /// never touches a real database.
+    fn test_state() -> AppState {
+        let pool = db::Pool::connect_lazy("postgres://u:p@127.0.0.1:1/never")
+            .expect("connect_lazy never performs I/O");
+        AppState::with_auth_config(pool, test_auth_config())
+    }
+
+    async fn body_json(response: axum::response::Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        serde_json::from_slice(&bytes).expect("json body")
+    }
+
+    #[tokio::test]
+    async fn unknown_route_is_jsonapi_404() {
+        let app = router(test_state());
+
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/auth/this-route-does-not-exist")
+            .body(Body::empty())
+            .expect("build request");
+        let response = app.oneshot(request).await.expect("request completes");
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/vnd.api+json")
+        );
+        let body = body_json(response).await;
+        assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
+    }
+
+    #[tokio::test]
+    async fn wrong_method_is_jsonapi_405() {
+        let app = router(test_state());
+
+        // sign-up is POST-only.
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/auth/sign-up/email")
+            .body(Body::empty())
+            .expect("build request");
+        let response = app.oneshot(request).await.expect("request completes");
+
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let body = body_json(response).await;
+        assert_eq!(
+            body["errors"][0]["code"].as_str(),
+            Some("METHOD_NOT_ALLOWED")
+        );
+    }
+}

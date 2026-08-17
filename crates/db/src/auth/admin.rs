@@ -163,3 +163,71 @@ impl Admins {
         Ok(!deleted.is_empty())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_row(password_hash: Option<String>) -> AdminRow {
+        AdminRow {
+            id: Uuid::nil(),
+            name: "Jane Doe".to_owned(),
+            email: "jane@example.test".to_owned(),
+            disabled: false,
+            password_hash,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    /// A password hash is a credential; it must never ride out in a serialized row.
+    #[test]
+    fn the_password_hash_is_never_serialized() {
+        let row = sample_row(Some("secret".to_owned()));
+
+        let encoded = serde_json::to_value(&row).expect("serialize");
+        assert!(
+            encoded.get("passwordHash").is_none(),
+            "the hash must not appear in a serialized admin, got: {encoded}"
+        );
+        assert!(encoded.get("password_hash").is_none());
+
+        let raw = encoded.to_string();
+        assert!(
+            !raw.contains("secret"),
+            "the hash value must not leak anywhere in the serialized admin, got: {raw}"
+        );
+    }
+
+    #[test]
+    fn password_hash_deserializes_from_its_camel_case_rename() {
+        let value = json!({
+            "id": Uuid::nil(),
+            "name": "Jane Doe",
+            "email": "jane@example.test",
+            "disabled": false,
+            "passwordHash": "secret",
+            "createdAt": Utc::now(),
+            "updatedAt": Utc::now(),
+        });
+
+        let row: AdminRow = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(row.password_hash.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn password_hash_deserializes_from_its_snake_case_alias() {
+        let value = json!({
+            "id": Uuid::nil(),
+            "name": "Jane Doe",
+            "email": "jane@example.test",
+            "disabled": false,
+            "password_hash": "secret",
+            "createdAt": Utc::now(),
+            "updatedAt": Utc::now(),
+        });
+
+        let row: AdminRow = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(row.password_hash.as_deref(), Some("secret"));
+    }
+}

@@ -17,7 +17,7 @@
 use std::time::{Duration, Instant};
 
 use db::{Batches, Pool};
-use integration_tests::raw_postgres;
+use integration_tests::{raw_postgres, step};
 use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,6 +31,10 @@ struct DbHarness {
 
 async fn fresh_db() -> DbHarness {
     let (pool, container) = raw_postgres(&[]).await;
+    sqlx::query("CREATE TABLE cancel_runs (id bigserial PRIMARY KEY)")
+        .execute(&pool)
+        .await
+        .expect("create cancel_runs");
     DbHarness {
         pool,
         _container: container,
@@ -82,9 +86,8 @@ impl Job for BatchedJob {
     }
 }
 
-#[tokio::test]
-async fn dispatch_batch_finalizes_counters() {
-    let db = fresh_db().await;
+async fn step_dispatch_batch_finalizes_counters(db: &DbHarness) {
+    step("dispatch_batch_finalizes_counters");
     let queue = PostgresQueue::new(db.pool.clone());
     let batches = Batches::new(db.pool.clone());
 
@@ -163,14 +166,8 @@ impl Job for CancellableJob {
     }
 }
 
-#[tokio::test]
-async fn cancelled_batch_skips_remaining_jobs() {
-    let db = fresh_db().await;
-    sqlx::query("CREATE TABLE cancel_runs (id bigserial PRIMARY KEY)")
-        .execute(&db.pool)
-        .await
-        .expect("create cancel_runs");
-
+async fn step_cancelled_batch_skips_remaining_jobs(db: &DbHarness) {
+    step("cancelled_batch_skips_remaining_jobs");
     let queue = PostgresQueue::new(db.pool.clone());
     let batches = Batches::new(db.pool.clone());
 
@@ -227,4 +224,12 @@ async fn cancelled_batch_skips_remaining_jobs() {
 
     tx.send(()).unwrap();
     handle.await.unwrap();
+}
+
+#[tokio::test]
+async fn batch_dispatch_and_cancellation() {
+    let db = fresh_db().await;
+
+    step_dispatch_batch_finalizes_counters(&db).await;
+    step_cancelled_batch_skips_remaining_jobs(&db).await;
 }

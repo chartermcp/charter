@@ -2,6 +2,11 @@
 //! `Queue` API, run a real `Worker` against a testcontainers Postgres, and
 //! observe persistence in `job_runs`. Exercises the FOR UPDATE SKIP LOCKED
 //! contract, particularly the two-worker case (surfaces double-claim bugs).
+//!
+//! All three steps share one Postgres container and one `job_runs` table;
+//! each dispatches into its own value range (1000s/2000s/3000s) so `job_runs`
+//! assertions can be scoped to a step's own rows without truncating between
+//! steps.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +22,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use db::Pool;
-use integration_tests::raw_postgres;
+use integration_tests::{raw_postgres, step};
 use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -63,6 +68,31 @@ async fn wait_until_drained(pool: &Pool, timeout: Duration) {
     }
 }
 
+/// Count `job_runs` rows with `value` in `[lo, hi)`, so each step can assert
+/// on just the rows its own dispatched value range produced.
+async fn count_job_runs_in_range(pool: &Pool, lo: i64, hi: i64) -> i64 {
+    let (n,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM job_runs WHERE value >= $1 AND value < $2")
+            .bind(lo)
+            .bind(hi)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    n
+}
+
+async fn count_distinct_job_runs_in_range(pool: &Pool, lo: i64, hi: i64) -> i64 {
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(DISTINCT value) FROM job_runs WHERE value >= $1 AND value < $2",
+    )
+    .bind(lo)
+    .bind(hi)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    n
+}
+
 #[derive(Serialize, Deserialize)]
 struct CounterJob {
     value: i64,
@@ -99,10 +129,12 @@ impl Job for FlakyJob {
         if n < 3 {
             return Err(JobError::msg(format!("not yet (attempt {n})")));
         }
+        // Lands in the 2000s range so it's distinguishable from the other
+        // steps' `job_runs` rows.
         ctx.db
             .execute(
                 "INSERT INTO job_runs (value) VALUES ($1)",
-                &[json!(ctx.attempt)],
+                &[json!(2000 + i64::from(ctx.attempt))],
             )
             .await
             .map_err(|e| JobError::msg(e.to_string()))?;
@@ -115,12 +147,11 @@ impl Job for FlakyJob {
     }
 }
 
-#[tokio::test]
-async fn dispatches_and_runs_jobs() {
-    let db = fresh_db().await;
+async fn step_dispatches_and_runs_jobs(db: &DbHarness) {
+    step("dispatches_and_runs_jobs");
     let queue = PostgresQueue::new(db.pool.clone());
 
-    for v in 0..10 {
+    for v in 1000..1010 {
         queue
             .dispatch(CounterJob { value: v })
             .await
@@ -142,23 +173,18 @@ async fn dispatches_and_runs_jobs() {
 
     wait_until_drained(&db.pool, Duration::from_secs(10)).await;
 
-    let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM job_runs")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let rows = count_job_runs_in_range(&db.pool, 1000, 2000).await;
     assert_eq!(rows, 10, "every dispatched job should have written a row");
 
     tx.send(()).unwrap();
     handle.await.unwrap();
 }
 
-#[tokio::test]
-async fn retries_with_backoff_then_succeeds() {
+async fn step_retries_with_backoff_then_succeeds(db: &DbHarness) {
+    step("retries_with_backoff_then_succeeds");
     FLAKY_ATTEMPTS.store(0, Ordering::SeqCst);
 
-    let db = fresh_db().await;
     let queue = PostgresQueue::new(db.pool.clone());
-
     queue.dispatch(FlakyJob).await.expect("dispatch");
 
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
@@ -181,16 +207,15 @@ async fn retries_with_backoff_then_succeeds() {
         3,
         "should have made exactly three attempts"
     );
-    let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM job_runs")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let rows = count_job_runs_in_range(&db.pool, 2000, 3000).await;
     assert_eq!(rows, 1, "exactly one successful row after retries");
 
-    let (failed,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_failed_jobs")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let (failed,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM queue_failed_jobs WHERE job_type = $1")
+            .bind(FlakyJob::JOB_TYPE)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
     assert_eq!(failed, 0, "should not have landed in queue_failed_jobs");
 
     tx.send(()).unwrap();
@@ -199,12 +224,11 @@ async fn retries_with_backoff_then_succeeds() {
 
 const N_FOR_TWO_WORKERS: i64 = 100;
 
-#[tokio::test]
-async fn two_workers_never_double_process() {
-    let db = fresh_db().await;
+async fn step_two_workers_never_double_process(db: &DbHarness) {
+    step("two_workers_never_double_process");
     let queue = PostgresQueue::new(db.pool.clone());
 
-    for v in 0..N_FOR_TWO_WORKERS {
+    for v in 3000..3000 + N_FOR_TWO_WORKERS {
         queue
             .dispatch(CounterJob { value: v })
             .await
@@ -238,18 +262,12 @@ async fn two_workers_never_double_process() {
 
     wait_until_drained(&db.pool, Duration::from_secs(20)).await;
 
-    let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM job_runs")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let rows = count_job_runs_in_range(&db.pool, 3000, 3000 + N_FOR_TWO_WORKERS).await;
     assert_eq!(
         rows, N_FOR_TWO_WORKERS,
         "FOR UPDATE SKIP LOCKED must give exactly-once delivery (no duplicates)"
     );
-    let (distinct,): (i64,) = sqlx::query_as("SELECT COUNT(DISTINCT value) FROM job_runs")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
+    let distinct = count_distinct_job_runs_in_range(&db.pool, 3000, 3000 + N_FOR_TWO_WORKERS).await;
     assert_eq!(
         distinct, N_FOR_TWO_WORKERS,
         "every dispatched value should appear exactly once"
@@ -259,4 +277,13 @@ async fn two_workers_never_double_process() {
     tx_b.send(()).unwrap();
     a.await.unwrap();
     b.await.unwrap();
+}
+
+#[tokio::test]
+async fn queue_dispatch_retry_and_concurrency() {
+    let db = fresh_db().await;
+
+    step_dispatches_and_runs_jobs(&db).await;
+    step_retries_with_backoff_then_succeeds(&db).await;
+    step_two_workers_never_double_process(&db).await;
 }

@@ -105,3 +105,229 @@ impl From<kernel::Error> for DatabaseError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::error::{DatabaseError as SqlxDatabaseError, ErrorKind};
+    use std::fmt;
+
+    /// A `dyn sqlx::error::DatabaseError` stand-in so the `ErrorKind` match in
+    /// `From<sqlx::Error>` can be driven directly, since the real
+    /// `PgDatabaseError` can only be produced by an actual Postgres round trip.
+    #[derive(Debug)]
+    struct FakeDbError {
+        kind: ErrorKind,
+    }
+
+    impl fmt::Display for FakeDbError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "fake db error")
+        }
+    }
+
+    impl std::error::Error for FakeDbError {}
+
+    impl SqlxDatabaseError for FakeDbError {
+        fn message(&self) -> &'static str {
+            "fake db error"
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            // `ErrorKind` is `#[non_exhaustive]` and not `Copy`, so rebuild it
+            // from the stored variant instead of moving out of `&self`.
+            match self.kind {
+                ErrorKind::UniqueViolation => ErrorKind::UniqueViolation,
+                ErrorKind::ForeignKeyViolation => ErrorKind::ForeignKeyViolation,
+                ErrorKind::NotNullViolation => ErrorKind::NotNullViolation,
+                ErrorKind::CheckViolation => ErrorKind::CheckViolation,
+                ErrorKind::ExclusionViolation => ErrorKind::ExclusionViolation,
+                ErrorKind::Other | _ => ErrorKind::Other,
+            }
+        }
+    }
+
+    fn sqlx_error_with_kind(kind: ErrorKind) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDbError { kind }))
+    }
+
+    #[test]
+    fn row_not_found_classifies_as_backend() {
+        let err: DatabaseError = sqlx::Error::RowNotFound.into();
+        assert!(matches!(
+            err,
+            DatabaseError::Backend(sqlx::Error::RowNotFound)
+        ));
+    }
+
+    #[test]
+    fn unique_violation_kind_classifies_as_unique_violation_variant() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::UniqueViolation).into();
+        assert!(matches!(err, DatabaseError::UniqueViolation { .. }));
+    }
+
+    #[test]
+    fn foreign_key_violation_kind_classifies_as_foreign_key_violation_variant() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::ForeignKeyViolation).into();
+        assert!(matches!(err, DatabaseError::ForeignKeyViolation { .. }));
+    }
+
+    #[test]
+    fn not_null_violation_kind_classifies_as_not_null_violation_variant() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::NotNullViolation).into();
+        assert!(matches!(err, DatabaseError::NotNullViolation { .. }));
+    }
+
+    #[test]
+    fn check_violation_kind_classifies_as_check_violation_variant() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::CheckViolation).into();
+        assert!(matches!(err, DatabaseError::CheckViolation { .. }));
+    }
+
+    #[test]
+    fn exclusion_violation_kind_falls_back_to_backend() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::ExclusionViolation).into();
+        assert!(matches!(err, DatabaseError::Backend(_)));
+    }
+
+    #[test]
+    fn other_kind_falls_back_to_backend() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::Other).into();
+        assert!(matches!(err, DatabaseError::Backend(_)));
+    }
+
+    #[test]
+    fn non_postgres_database_error_carries_no_constraint_metadata() {
+        let err: DatabaseError = sqlx_error_with_kind(ErrorKind::UniqueViolation).into();
+        let DatabaseError::UniqueViolation { constraint, detail } = err else {
+            panic!("expected UniqueViolation");
+        };
+        assert_eq!(constraint, None);
+        assert_eq!(detail, None);
+    }
+
+    #[test]
+    fn invalid_json_key_display_includes_key() {
+        let err = DatabaseError::InvalidJsonKey("foo.bar".to_string());
+        assert_eq!(err.to_string(), "invalid jsonb key or path: foo.bar");
+    }
+
+    #[test]
+    fn unique_violation_display_includes_constraint_when_present() {
+        let err = DatabaseError::UniqueViolation {
+            constraint: Some("users_email_key".to_string()),
+            detail: None,
+        };
+        assert_eq!(err.to_string(), "unique violation on `users_email_key`");
+    }
+
+    #[test]
+    fn unique_violation_display_omits_constraint_when_absent() {
+        let err = DatabaseError::UniqueViolation {
+            constraint: None,
+            detail: None,
+        };
+        assert_eq!(err.to_string(), "unique violation");
+    }
+
+    #[test]
+    fn foreign_key_violation_display_includes_constraint_when_present() {
+        let err = DatabaseError::ForeignKeyViolation {
+            constraint: Some("fk_owner".to_string()),
+            detail: None,
+        };
+        assert_eq!(err.to_string(), "foreign key violation on `fk_owner`");
+    }
+
+    #[test]
+    fn not_null_violation_display_includes_column_when_present() {
+        let err = DatabaseError::NotNullViolation {
+            column: Some("name".to_string()),
+        };
+        assert_eq!(err.to_string(), "not-null violation on `name`");
+    }
+
+    #[test]
+    fn check_violation_display_includes_constraint_when_present() {
+        let err = DatabaseError::CheckViolation {
+            constraint: Some("positive_amount".to_string()),
+        };
+        assert_eq!(err.to_string(), "check violation on `positive_amount`");
+    }
+
+    #[test]
+    fn backend_display_delegates_to_source_error() {
+        let err = DatabaseError::Backend(sqlx::Error::RowNotFound);
+        assert_eq!(
+            err.to_string(),
+            "no rows returned by a query that expected to return at least one row"
+        );
+    }
+
+    #[test]
+    fn internal_display_is_the_message_verbatim() {
+        let err = DatabaseError::Internal("invariant violated".to_string());
+        assert_eq!(err.to_string(), "invariant violated");
+    }
+
+    #[test]
+    fn structured_variants_round_trip_through_kernel_error() {
+        let cases = [
+            DatabaseError::InvalidJsonKey("k".to_string()),
+            DatabaseError::UniqueViolation {
+                constraint: Some("c".to_string()),
+                detail: Some("d".to_string()),
+            },
+            DatabaseError::ForeignKeyViolation {
+                constraint: Some("c".to_string()),
+                detail: None,
+            },
+            DatabaseError::NotNullViolation {
+                column: Some("col".to_string()),
+            },
+            DatabaseError::CheckViolation {
+                constraint: Some("c".to_string()),
+            },
+            DatabaseError::Internal("boom".to_string()),
+        ];
+
+        for case in cases {
+            let expected = case.to_string();
+            let kernel_err: kernel::Error = case.into();
+            let round_tripped: DatabaseError = kernel_err.into();
+            assert_eq!(round_tripped.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn backend_maps_to_kernel_sqlx_variant() {
+        let err = DatabaseError::Backend(sqlx::Error::RowNotFound);
+        let kernel_err: kernel::Error = err.into();
+        assert!(matches!(
+            kernel_err,
+            kernel::Error::Sqlx(sqlx::Error::RowNotFound)
+        ));
+    }
+
+    #[test]
+    fn kernel_sqlx_maps_to_backend() {
+        let kernel_err = kernel::Error::Sqlx(sqlx::Error::RowNotFound);
+        let err: DatabaseError = kernel_err.into();
+        assert!(matches!(
+            err,
+            DatabaseError::Backend(sqlx::Error::RowNotFound)
+        ));
+    }
+}

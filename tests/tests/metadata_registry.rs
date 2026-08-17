@@ -16,7 +16,6 @@
 )]
 
 use integration_tests::{TestApp, step, unique_email};
-use reqwest::header::CONTENT_TYPE;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -66,25 +65,12 @@ async fn metadata_full_crud_lifecycles() {
     let admin = setup_admin(&app).await;
 
     step_resources_full_crud_lifecycle(&app, &admin).await;
-    step_fields_full_crud_lifecycle(&app, &admin).await;
-    step_permissions_full_crud_lifecycle(&app, &admin).await;
-    step_webhooks_full_crud_lifecycle(&app, &admin).await;
-}
-
-#[tokio::test]
-async fn metadata_validation_errors() {
-    let app = TestApp::spawn_with_homes_registry().await;
-    let admin = setup_admin(&app).await;
-
-    step_resources_missing_name_is_422_missing_field(&app, &admin).await;
     step_resources_duplicate_name_is_409_conflict(&app, &admin).await;
-    step_resources_empty_body_is_400_invalid_json(&app, &admin).await;
-    step_resources_wrong_content_type_is_415(&app, &admin).await;
-    step_resources_extra_keys_are_dropped_not_rejected(&app, &admin).await;
-    step_fields_missing_required_is_422_missing_field(&app, &admin).await;
+    step_fields_full_crud_lifecycle(&app, &admin).await;
     step_fields_unknown_resource_id_is_400_foreign_key(&app, &admin).await;
-    step_permissions_missing_required_is_422(&app, &admin).await;
+    step_permissions_full_crud_lifecycle(&app, &admin).await;
     step_permissions_unknown_resource_id_is_400_foreign_key(&app, &admin).await;
+    step_webhooks_full_crud_lifecycle(&app, &admin).await;
 }
 
 /// Checked uniformly across all four sub-resources so a gap doesn't slip
@@ -176,26 +162,6 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     assert_eq!(delete_again.status(), 404);
 }
 
-async fn step_resources_missing_name_is_422_missing_field(app: &TestApp, admin: &reqwest::Client) {
-    step("resources_missing_name_is_422_missing_field");
-    let response = admin
-        .post(app.url("/v1/metadata/resources"))
-        .json(&json!({}))
-        .send()
-        .await
-        .expect("create empty");
-
-    let (status, body) = status_and_body(response).await;
-    assert_eq!(status, 422);
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("missing_field"));
-    // The flat request shape means the pointer is root-relative (`/name`),
-    // not `/data/attributes/name` like the data-plane endpoints.
-    assert_eq!(
-        body["errors"][0]["source"]["pointer"].as_str(),
-        Some("/name")
-    );
-}
-
 async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &reqwest::Client) {
     step("resources_duplicate_name_is_409_conflict");
     let name = unique_name("dupe");
@@ -211,58 +177,6 @@ async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &re
     let (status, body) = status_and_body(response).await;
     assert_eq!(status, 409);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("conflict"));
-}
-
-async fn step_resources_empty_body_is_400_invalid_json(app: &TestApp, admin: &reqwest::Client) {
-    step("resources_empty_body_is_400_invalid_json");
-    let response = admin
-        .post(app.url("/v1/metadata/resources"))
-        .header(CONTENT_TYPE, "application/json")
-        .body("")
-        .send()
-        .await
-        .expect("create empty body");
-
-    let (status, body) = status_and_body(response).await;
-    assert_eq!(status, 400);
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("invalid_json"));
-}
-
-async fn step_resources_wrong_content_type_is_415(app: &TestApp, admin: &reqwest::Client) {
-    step("resources_wrong_content_type_is_415");
-    let response = admin
-        .post(app.url("/v1/metadata/resources"))
-        .header(CONTENT_TYPE, "text/plain")
-        .body(r#"{"name":"widgets"}"#)
-        .send()
-        .await
-        .expect("create wrong ctype");
-
-    assert_eq!(response.status(), 415);
-}
-
-async fn step_resources_extra_keys_are_dropped_not_rejected(
-    app: &TestApp,
-    admin: &reqwest::Client,
-) {
-    step("resources_extra_keys_are_dropped_not_rejected");
-    let name = unique_name("extra");
-
-    let response = admin
-        .post(app.url("/v1/metadata/resources"))
-        .json(&json!({ "name": name, "totally_made_up": "ignored" }))
-        .send()
-        .await
-        .expect("create extra key");
-
-    assert_eq!(response.status(), 201);
-    let body: Value = response.json().await.expect("create json");
-    assert!(
-        body["data"]["attributes"]
-            .as_object()
-            .is_some_and(|a| !a.contains_key("totally_made_up")),
-        "unknown key must be dropped, not echoed: {body}"
-    );
 }
 
 async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client) {
@@ -343,20 +257,6 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
         .await
         .expect("get deleted field");
     assert_eq!(gone.status(), 404);
-}
-
-async fn step_fields_missing_required_is_422_missing_field(app: &TestApp, admin: &reqwest::Client) {
-    step("fields_missing_required_is_422_missing_field");
-    let response = admin
-        .post(app.url("/v1/metadata/fields"))
-        .json(&json!({}))
-        .send()
-        .await
-        .expect("create empty field");
-
-    let (status, body) = status_and_body(response).await;
-    assert_eq!(status, 422);
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("missing_field"));
 }
 
 async fn step_fields_unknown_resource_id_is_400_foreign_key(
@@ -440,20 +340,6 @@ async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Cl
         .await
         .expect("get deleted permission");
     assert_eq!(gone.status(), 404);
-}
-
-async fn step_permissions_missing_required_is_422(app: &TestApp, admin: &reqwest::Client) {
-    step("permissions_missing_required_is_422");
-    let response = admin
-        .post(app.url("/v1/metadata/permissions"))
-        .json(&json!({}))
-        .send()
-        .await
-        .expect("create empty permission");
-
-    let (status, body) = status_and_body(response).await;
-    assert_eq!(status, 422);
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("missing_field"));
 }
 
 async fn step_permissions_unknown_resource_id_is_400_foreign_key(

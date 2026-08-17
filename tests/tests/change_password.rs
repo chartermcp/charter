@@ -2,6 +2,10 @@
 //!
 //! The password policy is validated *before* the auth check, so a weak new
 //! password is a 422 even for an unauthenticated request.
+//!
+//! Scenarios chain `step_*` calls against one shared `TestApp`; each step
+//! signs up its own user via `unique_email` so the `sessions`/`accounts`
+//! assertions (scoped to that step's `user_id`) can't see another step's rows.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,7 +17,7 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -39,14 +43,13 @@ async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
         .expect("count sessions")
 }
 
-#[tokio::test]
-async fn change_password_updates_hash_and_reuses_session() {
-    let app = TestApp::spawn().await;
+async fn step_updates_hash_and_reuses_session(app: &TestApp) {
+    step("updates_hash_and_reuses_session");
     let client = TestApp::cookie_client();
-    let email = format!("cp-{}@example.test", Uuid::new_v4());
+    let email = unique_email("cp");
     let user_id = app.signup(&client, "Alice Example", &email, OLD_PW).await;
-    let old_hash = credential_hash(&app, user_id).await;
-    let before = session_count(&app, user_id).await;
+    let old_hash = credential_hash(app, user_id).await;
+    let before = session_count(app, user_id).await;
 
     let response = client
         .post(app.url("/api/auth/change-password"))
@@ -67,12 +70,12 @@ async fn change_password_updates_hash_and_reuses_session() {
         "meta carries token"
     );
 
-    let new_hash = credential_hash(&app, user_id).await;
+    let new_hash = credential_hash(app, user_id).await;
     assert_ne!(new_hash, old_hash, "password hash should change");
     assert!(!new_hash.is_empty(), "new hash is non-empty");
 
     assert_eq!(
-        session_count(&app, user_id).await,
+        session_count(app, user_id).await,
         before,
         "change-password must not mint a new session"
     );
@@ -93,13 +96,12 @@ async fn change_password_updates_hash_and_reuses_session() {
     assert_eq!(old_bad.status(), 401, "old password should be rejected");
 }
 
-#[tokio::test]
-async fn change_password_revokes_other_sessions() {
-    let app = TestApp::spawn().await;
+async fn step_revokes_other_sessions(app: &TestApp) {
+    step("revokes_other_sessions");
 
     // client1 creates the user (session #1) and is the caller.
     let client1 = TestApp::cookie_client();
-    let email = format!("rev-{}@example.test", Uuid::new_v4());
+    let email = unique_email("rev");
     let user_id = app.signup(&client1, "Alice Example", &email, OLD_PW).await;
 
     for _ in 0..2 {
@@ -111,7 +113,7 @@ async fn change_password_revokes_other_sessions() {
             .expect("extra sign-in");
         assert_eq!(resp.status(), 200);
     }
-    assert_eq!(session_count(&app, user_id).await, 3, "three live sessions");
+    assert_eq!(session_count(app, user_id).await, 3, "three live sessions");
 
     let response = client1
         .post(app.url("/api/auth/change-password"))
@@ -131,7 +133,7 @@ async fn change_password_revokes_other_sessions() {
         .to_owned();
 
     assert_eq!(
-        session_count(&app, user_id).await,
+        session_count(app, user_id).await,
         1,
         "only the caller's session should remain"
     );
@@ -146,12 +148,11 @@ async fn change_password_revokes_other_sessions() {
     );
 }
 
-#[tokio::test]
-async fn change_password_keeps_other_sessions_when_flag_absent() {
-    let app = TestApp::spawn().await;
+async fn step_keeps_other_sessions_when_flag_absent(app: &TestApp) {
+    step("keeps_other_sessions_when_flag_absent");
 
     let client1 = TestApp::cookie_client();
-    let email = format!("keep-{}@example.test", Uuid::new_v4());
+    let email = unique_email("keep");
     let user_id = app.signup(&client1, "Alice Example", &email, OLD_PW).await;
     for _ in 0..2 {
         TestApp::cookie_client()
@@ -161,7 +162,7 @@ async fn change_password_keeps_other_sessions_when_flag_absent() {
             .await
             .expect("extra sign-in");
     }
-    assert_eq!(session_count(&app, user_id).await, 3);
+    assert_eq!(session_count(app, user_id).await, 3);
 
     let response = client1
         .post(app.url("/api/auth/change-password"))
@@ -172,19 +173,18 @@ async fn change_password_keeps_other_sessions_when_flag_absent() {
     assert_eq!(response.status(), 200);
 
     assert_eq!(
-        session_count(&app, user_id).await,
+        session_count(app, user_id).await,
         3,
         "all sessions remain when revokeOtherSessions is absent"
     );
 }
 
-#[tokio::test]
-async fn change_password_rejects_wrong_current_password() {
-    let app = TestApp::spawn().await;
+async fn step_rejects_wrong_current_password(app: &TestApp) {
+    step("rejects_wrong_current_password");
     let client = TestApp::cookie_client();
-    let email = format!("wrong-{}@example.test", Uuid::new_v4());
+    let email = unique_email("wrong");
     let user_id = app.signup(&client, "Alice Example", &email, OLD_PW).await;
-    let old_hash = credential_hash(&app, user_id).await;
+    let old_hash = credential_hash(app, user_id).await;
 
     let response = client
         .post(app.url("/api/auth/change-password"))
@@ -200,19 +200,18 @@ async fn change_password_rejects_wrong_current_password() {
         Some("INVALID_CREDENTIALS")
     );
     assert_eq!(
-        credential_hash(&app, user_id).await,
+        credential_hash(app, user_id).await,
         old_hash,
         "hash must be unchanged after a failed verification"
     );
 }
 
-#[tokio::test]
-async fn change_password_rejects_weak_new_password() {
-    let app = TestApp::spawn().await;
+async fn step_rejects_weak_new_password(app: &TestApp) {
+    step("rejects_weak_new_password");
     let client = TestApp::cookie_client();
-    let email = format!("weak-{}@example.test", Uuid::new_v4());
+    let email = unique_email("weak");
     let user_id = app.signup(&client, "Alice Example", &email, OLD_PW).await;
-    let old_hash = credential_hash(&app, user_id).await;
+    let old_hash = credential_hash(app, user_id).await;
 
     let response = client
         .post(app.url("/api/auth/change-password"))
@@ -228,15 +227,14 @@ async fn change_password_rejects_weak_new_password() {
         Some("/data/attributes/newPassword")
     );
     assert_eq!(
-        credential_hash(&app, user_id).await,
+        credential_hash(app, user_id).await,
         old_hash,
         "hash must be unchanged when validation fails"
     );
 }
 
-#[tokio::test]
-async fn change_password_requires_authentication() {
-    let app = TestApp::spawn().await;
+async fn step_requires_authentication(app: &TestApp) {
+    step("requires_authentication");
 
     // No cookie; new password must still be valid to get past the policy
     // check (which runs first) and reach the auth check.
@@ -252,13 +250,12 @@ async fn change_password_requires_authentication() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
 }
 
-#[tokio::test]
-async fn change_password_rejects_expired_session() {
-    let app = TestApp::spawn().await;
+async fn step_rejects_expired_session(app: &TestApp) {
+    step("rejects_expired_session");
     let client = TestApp::cookie_client();
-    let email = format!("cpexp-{}@example.test", Uuid::new_v4());
+    let email = unique_email("cpexp");
     let user_id = app.signup(&client, "Alice Example", &email, OLD_PW).await;
-    let old_hash = credential_hash(&app, user_id).await;
+    let old_hash = credential_hash(app, user_id).await;
 
     sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1")
         .bind(user_id)
@@ -277,11 +274,20 @@ async fn change_password_rejects_expired_session() {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(body["errors"][0]["code"].as_str(), Some("SESSION_EXPIRED"));
 
-    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&app.pool)
-        .await
-        .expect("count sessions");
+    let remaining = session_count(app, user_id).await;
     assert_eq!(remaining, 0, "expired session should be purged");
-    assert_eq!(credential_hash(&app, user_id).await, old_hash);
+    assert_eq!(credential_hash(app, user_id).await, old_hash);
+}
+
+#[tokio::test]
+async fn change_password() {
+    let app = TestApp::spawn().await;
+
+    step_updates_hash_and_reuses_session(&app).await;
+    step_revokes_other_sessions(&app).await;
+    step_keeps_other_sessions_when_flag_absent(&app).await;
+    step_rejects_wrong_current_password(&app).await;
+    step_rejects_weak_new_password(&app).await;
+    step_requires_authentication(&app).await;
+    step_rejects_expired_session(&app).await;
 }

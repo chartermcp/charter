@@ -100,3 +100,54 @@ pub(crate) async fn handler(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::{Request, StatusCode};
+    use axum::response::IntoResponse;
+    use serde_json::Value;
+
+    use super::TokenRequest;
+    use crate::handlers::auth::inputs::JsonBody;
+
+    fn json_request(body: &'static str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("build request")
+    }
+
+    /// A missing field fails to deserialize into `TokenRequest`, so this never
+    /// reaches the handler's own empty-string check — it's rejected by the
+    /// extractor as malformed JSON.
+    #[tokio::test]
+    async fn rejects_missing_password_field_as_invalid_json() {
+        let req = json_request(r#"{"email":"x@y.test"}"#);
+
+        let Err(rejection) = JsonBody::<TokenRequest>::from_request(req, &()).await else {
+            panic!("missing password should fail to parse");
+        };
+        let response = rejection.into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        let body: Value = serde_json::from_slice(&bytes).expect("json body");
+        assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
+    }
+
+    #[tokio::test]
+    async fn parses_a_well_formed_request() {
+        let req = json_request(r#"{"email":"x@y.test","password":"pw"}"#);
+
+        let Ok(JsonBody(parsed)) = JsonBody::<TokenRequest>::from_request(req, &()).await else {
+            panic!("well-formed body should parse");
+        };
+        assert_eq!(parsed.email, "x@y.test");
+        assert_eq!(parsed.password, "pw");
+    }
+}

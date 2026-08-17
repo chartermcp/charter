@@ -2,6 +2,10 @@
 //! sign up → mint a key → use it as Bearer → revoke → 401. Every response
 //! follows JSON:API (`{ "data": ... }` on success, `{ "errors": [...] }` on
 //! failure).
+//!
+//! Scenarios chain `step_*` calls against one shared `TestApp`. Each step
+//! signs up its own user via `unique_email`, so list/DB-state assertions
+//! stay scoped to that step's own actor rather than a table-wide count.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,13 +17,14 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Sign up via cookie session and return the freshly minted bearer api-key.
+/// Sign up via cookie session (on the shared `app.client`) and return the
+/// freshly minted bearer api-key.
 async fn signup_and_mint_key(app: &TestApp) -> (String, String, String) {
-    let email = format!("ak-{}@example.test", Uuid::new_v4());
+    let email = unique_email("ak");
     let password = "correct-horse-battery-staple";
 
     let signup = app
@@ -59,10 +64,9 @@ async fn signup_and_mint_key(app: &TestApp) -> (String, String, String) {
     (email, key, key_id)
 }
 
-#[tokio::test]
-async fn api_key_mints_authenticates_and_revokes() {
-    let app = TestApp::spawn().await;
-    let (email, key, key_id) = signup_and_mint_key(&app).await;
+async fn step_mints_authenticates_and_revokes(app: &TestApp) {
+    step("mints_authenticates_and_revokes");
+    let (email, key, key_id) = signup_and_mint_key(app).await;
 
     // Fresh client (no cookie reused) proves the key alone authenticates.
     let bearer_client = reqwest::Client::new();
@@ -106,10 +110,8 @@ async fn api_key_mints_authenticates_and_revokes() {
     );
 }
 
-#[tokio::test]
-async fn api_key_create_requires_authentication() {
-    let app = TestApp::spawn().await;
-
+async fn step_create_requires_authentication(app: &TestApp) {
+    step("create_requires_authentication");
     let anon = reqwest::Client::new();
     let response = anon
         .post(app.url("/api/auth/api-key"))
@@ -123,12 +125,11 @@ async fn api_key_create_requires_authentication() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
 }
 
-#[tokio::test]
-async fn api_key_list_only_shows_callers_own_keys() {
-    let app = TestApp::spawn().await;
+async fn step_list_only_shows_callers_own_keys(app: &TestApp) {
+    step("list_only_shows_callers_own_keys");
 
     // Signup auto-mints an "Initial key"; the helper mints a second, then we mint a third below.
-    drop(signup_and_mint_key(&app).await);
+    drop(signup_and_mint_key(app).await);
 
     drop(
         app.client
@@ -154,7 +155,7 @@ async fn api_key_list_only_shows_callers_own_keys() {
         .cookie_store(true)
         .build()
         .expect("client B");
-    let email_b = format!("bob-{}@example.test", Uuid::new_v4());
+    let email_b = unique_email("bob");
     client_b
         .post(app.url("/api/auth/sign-up/email"))
         .json(&json!({
@@ -177,17 +178,16 @@ async fn api_key_list_only_shows_callers_own_keys() {
     assert_eq!(count_b, 1, "user B should see only their own initial key");
 }
 
-#[tokio::test]
-async fn api_key_revoke_other_users_key_is_forbidden() {
-    let app = TestApp::spawn().await;
+async fn step_revoke_other_users_key_is_forbidden(app: &TestApp) {
+    step("revoke_other_users_key_is_forbidden");
 
-    let (_, _key_a, key_id_a) = signup_and_mint_key(&app).await;
+    let (_, _key_a, key_id_a) = signup_and_mint_key(app).await;
 
     let client_b = reqwest::Client::builder()
         .cookie_store(true)
         .build()
         .expect("client B");
-    let email_b = format!("bob-{}@example.test", Uuid::new_v4());
+    let email_b = unique_email("bob");
     client_b
         .post(app.url("/api/auth/sign-up/email"))
         .json(&json!({
@@ -210,10 +210,8 @@ async fn api_key_revoke_other_users_key_is_forbidden() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
 }
 
-#[tokio::test]
-async fn whoami_rejects_invalid_bearer() {
-    let app = TestApp::spawn().await;
-
+async fn step_whoami_rejects_invalid_bearer(app: &TestApp) {
+    step("whoami_rejects_invalid_bearer");
     let response = reqwest::Client::new()
         .get(app.url("/api/auth/whoami"))
         .bearer_auth("sna_not_a_real_key")
@@ -229,10 +227,8 @@ async fn whoami_rejects_invalid_bearer() {
     );
 }
 
-#[tokio::test]
-async fn whoami_rejects_anonymous() {
-    let app = TestApp::spawn().await;
-
+async fn step_whoami_rejects_anonymous(app: &TestApp) {
+    step("whoami_rejects_anonymous");
     let response = reqwest::Client::new()
         .get(app.url("/api/auth/whoami"))
         .send()
@@ -244,10 +240,9 @@ async fn whoami_rejects_anonymous() {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
 }
 
-#[tokio::test]
-async fn whoami_accepts_cookie_session() {
-    let app = TestApp::spawn().await;
-    let (email, _key, _id) = signup_and_mint_key(&app).await;
+async fn step_whoami_accepts_cookie_session(app: &TestApp) {
+    step("whoami_accepts_cookie_session");
+    let (email, _key, _id) = signup_and_mint_key(app).await;
 
     let response = app
         .client
@@ -267,10 +262,9 @@ async fn whoami_accepts_cookie_session() {
 
 /// Create then revoke an api-key, asserting the DB row directly: ownership +
 /// label on create, hard delete on revoke.
-#[tokio::test]
-async fn api_key_create_and_revoke_db_state() {
-    let app = TestApp::spawn().await;
-    let (email, _key, key_id) = signup_and_mint_key(&app).await;
+async fn step_create_and_revoke_db_state(app: &TestApp) {
+    step("create_and_revoke_db_state");
+    let (email, _key, key_id) = signup_and_mint_key(app).await;
     let key_uuid = Uuid::parse_str(&key_id).unwrap();
     let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
         .bind(&email)
@@ -306,4 +300,18 @@ async fn api_key_create_and_revoke_db_state() {
         .await
         .expect("count api keys");
     assert_eq!(remaining, 0, "revoke hard-deletes the api-key row");
+}
+
+#[tokio::test]
+async fn api_key_flow() {
+    let app = TestApp::spawn().await;
+
+    step_mints_authenticates_and_revokes(&app).await;
+    step_create_requires_authentication(&app).await;
+    step_list_only_shows_callers_own_keys(&app).await;
+    step_revoke_other_users_key_is_forbidden(&app).await;
+    step_whoami_rejects_invalid_bearer(&app).await;
+    step_whoami_rejects_anonymous(&app).await;
+    step_whoami_accepts_cookie_session(&app).await;
+    step_create_and_revoke_db_state(&app).await;
 }

@@ -43,3 +43,106 @@ pub enum RegistryError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use validation::{FieldError, ValidationErrors};
+
+    fn json_error() -> serde_json::Error {
+        serde_json::from_str::<i32>("not json").unwrap_err()
+    }
+
+    #[test]
+    fn not_found_displays_fixed_message() {
+        let err = RegistryError::NotFound;
+        assert_eq!(err.to_string(), "resource not found");
+    }
+
+    #[test]
+    fn validation_display_delegates_to_validation_errors() {
+        let validation_err = ValidationErrors {
+            errors: vec![FieldError {
+                field: "name".to_string(),
+                code: "required",
+                message: "name is required".to_string(),
+            }],
+        };
+        let expected = validation_err.to_string();
+        let err = RegistryError::Validation(validation_err);
+        assert_eq!(err.to_string(), expected);
+    }
+
+    #[test]
+    fn database_display_delegates_to_db_error() {
+        let db_err = db::Error::Internal("connection pool exhausted".to_string());
+        let expected = db_err.to_string();
+        let err = RegistryError::Database(db_err);
+        assert_eq!(err.to_string(), expected);
+    }
+
+    #[test]
+    fn json_display_delegates_to_serde_json_error() {
+        let json_err = json_error();
+        let expected = json_err.to_string();
+        let err = RegistryError::Json(json_err);
+        assert_eq!(err.to_string(), expected);
+    }
+
+    #[test]
+    fn validation_errors_convert_into_validation_variant() {
+        let validation_err = ValidationErrors {
+            errors: vec![FieldError {
+                field: "email".to_string(),
+                code: "invalid",
+                message: "email is invalid".to_string(),
+            }],
+        };
+        let err: RegistryError = validation_err.into();
+        assert!(matches!(err, RegistryError::Validation(_)));
+    }
+
+    #[test]
+    fn db_error_converts_into_database_variant() {
+        let db_err = db::Error::Internal("boom".to_string());
+        let err: RegistryError = db_err.into();
+        assert!(matches!(err, RegistryError::Database(_)));
+    }
+
+    #[test]
+    fn serde_json_error_converts_into_json_variant() {
+        let err: RegistryError = json_error().into();
+        assert!(matches!(err, RegistryError::Json(_)));
+    }
+
+    #[test]
+    fn validation_variant_round_trips_the_field_error_list() {
+        let original = vec![
+            FieldError {
+                field: "name".to_string(),
+                code: "required",
+                message: "name is required".to_string(),
+            },
+            FieldError {
+                field: "relations.resource".to_string(),
+                code: "not_found",
+                message: "related resource does not exist".to_string(),
+            },
+        ];
+        let validation_err = ValidationErrors {
+            errors: original.clone(),
+        };
+
+        let err: RegistryError = validation_err.into();
+        let RegistryError::Validation(round_tripped) = err else {
+            panic!("expected Validation variant");
+        };
+
+        assert_eq!(round_tripped.errors.len(), original.len());
+        for (got, want) in round_tripped.errors.iter().zip(original.iter()) {
+            assert_eq!(got.field, want.field);
+            assert_eq!(got.code, want.code);
+            assert_eq!(got.message, want.message);
+        }
+    }
+}

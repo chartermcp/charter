@@ -1,6 +1,9 @@
 //! HTTP-level tests for service accounts as API-key owners: a machine
 //! identity has its own role, survives its creator leaving, and does not
 //! match row filters scoped to a human owner.
+//!
+//! Chained into one scenario against a single `TestApp` so the suite pays for
+//! one Postgres testcontainer instead of one per assertion.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,14 +15,13 @@
     clippy::str_to_string
 )]
 
-use integration_tests::{TestApp, unique_email};
+use integration_tests::{TestApp, step, unique_email};
 use uuid::Uuid;
 
 /// The `homes` fixture grants the `agent` role read access, so a service
 /// account with that role can drive the resource surface with no user involved.
-#[tokio::test]
-async fn a_service_account_key_authenticates_and_takes_its_own_role() {
-    let app = TestApp::spawn_with_homes_registry().await;
+async fn step_a_service_account_key_authenticates_and_takes_its_own_role(app: &TestApp) {
+    step("a_service_account_key_authenticates_and_takes_its_own_role");
     let account_id = app.create_service_account("ci", "agent").await;
     let key = app.service_account_key(account_id).await;
 
@@ -39,31 +41,24 @@ async fn a_service_account_key_authenticates_and_takes_its_own_role() {
 }
 
 /// `whoami` discriminates on `data.type`, so a caller can tell whether the
-/// credential it holds is a person's or a machine's.
-#[tokio::test]
-async fn whoami_reports_a_service_account_rather_than_a_user() {
-    let app = TestApp::spawn().await;
+/// credential it holds is a person's or a machine's. The full response shape
+/// (name/description/role/roles, no email) is covered by the unit tests
+/// alongside `whoami_document`; this just checks the HTTP contract.
+async fn step_whoami_resolves_a_service_account(app: &TestApp) {
+    step("whoami_resolves_a_service_account");
     let account_id = app.create_service_account("reporter", "agent").await;
     let key = app.service_account_key(account_id).await;
 
-    let body: serde_json::Value = app
+    let response = app
         .client
         .get(app.url("/api/auth/whoami"))
         .bearer_auth(&key)
         .send()
         .await
-        .expect("request completes")
-        .json()
-        .await
-        .expect("json body");
-
+        .expect("request completes");
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = response.json().await.expect("json body");
     assert_eq!(body["data"]["type"], "serviceAccount");
-    assert_eq!(body["data"]["id"], account_id.to_string());
-    assert_eq!(body["data"]["attributes"]["role"], "agent");
-    assert!(
-        body["data"]["attributes"]["email"].is_null(),
-        "a service account has no email"
-    );
 }
 
 /// Uses two keys because a resolved bearer is cached for 60s: reusing one key for both the
@@ -71,9 +66,8 @@ async fn whoami_reports_a_service_account_rather_than_a_user() {
 /// disabled check works. The second key is only used after the disable, so it hits the real
 /// database path — the same cache is why a disable can take up to 60s to stop a key already
 /// in flight, which is what the CLI tells the operator.
-#[tokio::test]
-async fn disabling_a_service_account_stops_its_keys() {
-    let app = TestApp::spawn_with_homes_registry().await;
+async fn step_disabling_a_service_account_stops_its_keys(app: &TestApp) {
+    step("disabling_a_service_account_stops_its_keys");
     let account_id = app.create_service_account("revocable", "agent").await;
     let warm_key = app.service_account_key(account_id).await;
     let cold_key = app.service_account_key(account_id).await;
@@ -111,9 +105,8 @@ async fn disabling_a_service_account_stops_its_keys() {
 
 /// Deleting the account cascades to its keys, so no row is left pointing at a
 /// vanished owner.
-#[tokio::test]
-async fn deleting_a_service_account_cascades_to_its_keys() {
-    let app = TestApp::spawn().await;
+async fn step_deleting_a_service_account_cascades_to_its_keys(app: &TestApp) {
+    step("deleting_a_service_account_cascades_to_its_keys");
     let account_id = app.create_service_account("doomed", "agent").await;
     let _key = app.service_account_key(account_id).await;
 
@@ -142,9 +135,8 @@ async fn deleting_a_service_account_cascades_to_its_keys() {
 
 /// The database, not application code, is what guarantees a key has exactly one
 /// owner. Both violations are rejected.
-#[tokio::test]
-async fn the_database_rejects_a_key_with_zero_or_two_owners() {
-    let app = TestApp::spawn().await;
+async fn step_the_database_rejects_a_key_with_zero_or_two_owners(app: &TestApp) {
+    step("the_database_rejects_a_key_with_zero_or_two_owners");
     let account_id = app.create_service_account("arc", "agent").await;
     let (_client, user_id) = app
         .signup_with_role("Arc", &unique_email("arc"), "correct-horse-battery", None)
@@ -176,18 +168,20 @@ async fn the_database_rejects_a_key_with_zero_or_two_owners() {
 ///
 /// Asserted through `delete`, since `load_writable_row` is the only path that currently
 /// evaluates `ctx.filters`.
-#[tokio::test]
-async fn a_service_account_fails_closed_against_an_owner_scoped_permission() {
-    let app = TestApp::spawn().await;
+///
+/// Registers the resource as `notes_scoped_a`, a name not requested earlier in this
+/// scenario, so the `ResourceCache` is cold and the direct-DB registration below is safe.
+async fn step_a_service_account_fails_closed_against_an_owner_scoped_permission(app: &TestApp) {
+    step("a_service_account_fails_closed_against_an_owner_scoped_permission");
     let account_id = app.create_service_account("scoped", "agent").await;
     let key = app.service_account_key(account_id).await;
     let row_id = app
-        .register_owner_scoped_resource("notes", "agent", "id", account_id)
+        .register_owner_scoped_resource("notes_scoped_a", "agent", "id", account_id)
         .await;
 
     let response = app
         .client
-        .delete(app.url(&format!("/v1/notes/{row_id}")))
+        .delete(app.url(&format!("/v1/notes_scoped_a/{row_id}")))
         .bearer_auth(&key)
         .send()
         .await
@@ -200,7 +194,7 @@ async fn a_service_account_fails_closed_against_an_owner_scoped_permission() {
         "claim `id` must not resolve for a service account, so the row is unreachable"
     );
 
-    let still_there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _notes WHERE id = $1")
+    let still_there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _notes_scoped_a WHERE id = $1")
         .bind(row_id)
         .fetch_one(&app.pool)
         .await
@@ -210,18 +204,20 @@ async fn a_service_account_fails_closed_against_an_owner_scoped_permission() {
 
 /// The escape hatch that makes the rule above workable: scope the permission to
 /// `service_account_id` and the same caller reaches its own row.
-#[tokio::test]
-async fn a_service_account_matches_a_permission_scoped_to_its_own_claim() {
-    let app = TestApp::spawn().await;
-    let account_id = app.create_service_account("scoped", "agent").await;
+///
+/// Registers the resource as `notes_scoped_b`, distinct from every resource name
+/// requested earlier in the scenario, so the `ResourceCache` is cold here too.
+async fn step_a_service_account_matches_a_permission_scoped_to_its_own_claim(app: &TestApp) {
+    step("a_service_account_matches_a_permission_scoped_to_its_own_claim");
+    let account_id = app.create_service_account("scoped_b", "agent").await;
     let key = app.service_account_key(account_id).await;
     let row_id = app
-        .register_owner_scoped_resource("notes", "agent", "service_account_id", account_id)
+        .register_owner_scoped_resource("notes_scoped_b", "agent", "service_account_id", account_id)
         .await;
 
     let response = app
         .client
-        .delete(app.url(&format!("/v1/notes/{row_id}")))
+        .delete(app.url(&format!("/v1/notes_scoped_b/{row_id}")))
         .bearer_auth(&key)
         .send()
         .await
@@ -232,4 +228,17 @@ async fn a_service_account_matches_a_permission_scoped_to_its_own_claim() {
         204,
         "claim `service_account_id` should resolve and match the row"
     );
+}
+
+#[tokio::test]
+async fn service_account_key_lifecycle() {
+    let app = TestApp::spawn_with_homes_registry().await;
+
+    step_a_service_account_key_authenticates_and_takes_its_own_role(&app).await;
+    step_whoami_resolves_a_service_account(&app).await;
+    step_disabling_a_service_account_stops_its_keys(&app).await;
+    step_deleting_a_service_account_cascades_to_its_keys(&app).await;
+    step_the_database_rejects_a_key_with_zero_or_two_owners(&app).await;
+    step_a_service_account_fails_closed_against_an_owner_scoped_permission(&app).await;
+    step_a_service_account_matches_a_permission_scoped_to_its_own_claim(&app).await;
 }

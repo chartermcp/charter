@@ -3,14 +3,17 @@
 //! HTTP request cycle: a matching `(role, action)` permission grants access,
 //! anything else 403s.
 //!
-//! The 60s resource-metadata cache (`server::middleware::resource_cache`)
-//! shapes how each scenario mutates state, exactly as
-//! `metadata_cache.rs` establishes: permissions seeded directly via
-//! `db::Permissions` *before* any request touches the resource are safe
-//! (nothing is cached yet), but a mutation made *between* two requests on the
-//! same resource must go through the admin HTTP endpoint, since only that
-//! path calls `state.resource_cache().invalidate_all()`. No sleeping, no
-//! fresh app per case.
+//! Permissions here are always seeded directly via `db::Permissions` before
+//! any request touches the resource, so nothing is cached yet — safe under
+//! the 60s resource-metadata cache (`server::middleware::resource_cache`).
+//! The case where a permission is mutated *between* two requests on the same
+//! resource (and must go through the admin HTTP endpoint to invalidate the
+//! warm cache entry) now lives in `metadata_cache.rs`'s
+//! `metadata_cache_invalidation` chain, alongside its other
+//! admin-mutation-invalidates-cache scenarios.
+//!
+//! All checks share one app/container; each registers its own
+//! uniquely-named resource before any request touches it.
 
 #![allow(
     clippy::unwrap_used,
@@ -25,8 +28,8 @@
 use std::sync::Arc;
 
 use db::{CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions, Resources};
-use integration_tests::{TestApp, assert_json_api_error, unique_email};
-use serde_json::{Value, json};
+use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
+use serde_json::json;
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
@@ -101,18 +104,18 @@ async fn grant_permission(app: &TestApp, resource_id: Uuid, role: &str, action: 
         .expect("seed permission");
 }
 
-#[tokio::test]
-async fn role_with_a_matching_read_permission_can_read() {
-    let app = TestApp::spawn().await;
-    let resource_id = seed_resource_with_table(&app, "widgets").await;
-    grant_permission(&app, resource_id, "member", "read").await;
+async fn step_role_with_a_matching_read_permission_can_read(app: &TestApp) {
+    step("role_with_a_matching_read_permission_can_read");
+
+    let resource_id = seed_resource_with_table(app, "widgets_read_ok").await;
+    grant_permission(app, resource_id, "member", "read").await;
 
     let (member, _member_id) = app
         .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
         .await;
 
     let response = member
-        .get(app.url("/v1/widgets"))
+        .get(app.url("/v1/widgets_read_ok"))
         .send()
         .await
         .expect("get widgets");
@@ -123,72 +126,10 @@ async fn role_with_a_matching_read_permission_can_read() {
     );
 }
 
-#[tokio::test]
-async fn deleting_the_permission_makes_the_identical_request_403() {
-    let app = TestApp::spawn().await;
-    let resource_id = seed_resource_with_table(&app, "widgets").await;
-    grant_permission(&app, resource_id, "member", "read").await;
-    let admin = app.admin_client().await;
+async fn step_a_resource_with_no_permissions_refuses_every_role(app: &TestApp) {
+    step("a_resource_with_no_permissions_refuses_every_role");
 
-    let (member, _member_id) = app
-        .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
-        .await;
-
-    // Warms the resource cache with the permission in place.
-    let warm = member
-        .get(app.url("/v1/widgets"))
-        .send()
-        .await
-        .expect("warm get");
-    assert_eq!(warm.status(), 200, "read starts allowed");
-
-    let list = admin
-        .get(app.url(&format!(
-            "/v1/metadata/permissions?resource_id={resource_id}&role=member"
-        )))
-        .send()
-        .await
-        .expect("list member permissions");
-    assert_eq!(list.status(), 200);
-    let body: Value = list.json().await.expect("permissions list json");
-    let permission_id = body["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["attributes"]["action"] == json!("read"))
-        .and_then(|row| row["id"].as_str())
-        .expect("member has a read permission on widgets");
-
-    // Through the admin HTTP endpoint, not `db::Permissions` directly — this
-    // is the path that calls `invalidate_all()` and actually clears the
-    // warm cache entry from the request above.
-    let delete = admin
-        .delete(app.url(&format!("/v1/metadata/permissions/{permission_id}")))
-        .send()
-        .await
-        .expect("delete permission");
-    assert_eq!(delete.status(), 204);
-
-    // A stale cache entry would still return 200 here.
-    let after = member
-        .get(app.url("/v1/widgets"))
-        .send()
-        .await
-        .expect("after get");
-    let error_body = assert_json_api_error(after, 403).await;
-    let detail = error_body["errors"][0]["detail"]
-        .as_str()
-        .expect("error detail is a string");
-    assert!(
-        detail.contains("member") && detail.contains("read"),
-        "error detail should name the role and action: {detail:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_resource_with_no_permissions_refuses_every_role() {
-    let app = TestApp::spawn().await;
-    seed_resource_with_table(&app, "widgets").await;
+    seed_resource_with_table(app, "widgets_no_perms").await;
 
     let (member, _member_id) = app
         .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
@@ -199,7 +140,7 @@ async fn a_resource_with_no_permissions_refuses_every_role() {
 
     for client in [&member, &guest] {
         let response = client
-            .get(app.url("/v1/widgets"))
+            .get(app.url("/v1/widgets_no_perms"))
             .send()
             .await
             .expect("get widgets");
@@ -207,19 +148,19 @@ async fn a_resource_with_no_permissions_refuses_every_role() {
     }
 }
 
-#[tokio::test]
-async fn a_permission_for_a_different_action_does_not_grant_read() {
-    let app = TestApp::spawn().await;
-    let resource_id = seed_resource_with_table(&app, "widgets").await;
+async fn step_a_permission_for_a_different_action_does_not_grant_read(app: &TestApp) {
+    step("a_permission_for_a_different_action_does_not_grant_read");
+
+    let resource_id = seed_resource_with_table(app, "widgets_wrong_action").await;
     // Only `create`, never `read`.
-    grant_permission(&app, resource_id, "member", "create").await;
+    grant_permission(app, resource_id, "member", "create").await;
 
     let (member, _member_id) = app
         .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
         .await;
 
     let response = member
-        .get(app.url("/v1/widgets"))
+        .get(app.url("/v1/widgets_wrong_action"))
         .send()
         .await
         .expect("get widgets");
@@ -231,4 +172,13 @@ async fn a_permission_for_a_different_action_does_not_grant_read() {
         detail.contains("member") && detail.contains("read"),
         "error detail should name the missing role/action combination: {detail:?}"
     );
+}
+
+#[tokio::test]
+async fn permission_matrix() {
+    let app = TestApp::spawn().await;
+
+    step_role_with_a_matching_read_permission_can_read(&app).await;
+    step_a_resource_with_no_permissions_refuses_every_role(&app).await;
+    step_a_permission_for_a_different_action_does_not_grant_read(&app).await;
 }

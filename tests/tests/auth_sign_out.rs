@@ -1,6 +1,9 @@
 //! Integration tests: POST /api/auth/sign-out. Deletion is token-scoped, so
 //! it never touches other users' sessions. A request with no session is a
 //! 200 no-op.
+//!
+//! Steps chain against one shared `TestApp` so a single Postgres testcontainer
+//! covers the whole lifecycle.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,15 +15,22 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
 
-#[tokio::test]
-async fn sign_out_deletes_session_row_and_clears_cookie() {
-    let app = TestApp::spawn().await;
+async fn total_session_count(app: &TestApp) -> i64 {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions")
+        .fetch_one(&app.pool)
+        .await
+        .expect("count sessions")
+}
+
+async fn step_deletes_session_row_and_clears_cookie(app: &TestApp) {
+    step("deletes_session_row_and_clears_cookie");
+
     let client = TestApp::cookie_client();
     let email = format!("out-{}@example.test", Uuid::new_v4());
     let user_id = app.signup(&client, "Alice Example", &email, PASSWORD).await;
@@ -54,9 +64,12 @@ async fn sign_out_deletes_session_row_and_clears_cookie() {
     assert_eq!(remaining, 0, "the signed-out session row must be deleted");
 }
 
-#[tokio::test]
-async fn sign_out_without_session_is_noop() {
-    let app = TestApp::spawn().await;
+async fn step_without_session_is_noop(app: &TestApp) {
+    step("without_session_is_noop");
+
+    // Relative delta rather than an absolute total, since earlier steps in
+    // this chain have already created and deleted sessions of their own.
+    let before = total_session_count(app).await;
 
     let response = TestApp::cookie_client()
         .post(app.url("/api/auth/sign-out"))
@@ -69,16 +82,15 @@ async fn sign_out_without_session_is_noop() {
     assert!(body["data"].is_null());
     assert_eq!(body["meta"]["success"], json!(true));
 
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
-        .fetch_one(&app.pool)
-        .await
-        .expect("count sessions");
-    assert_eq!(total, 0, "no session should have been created or touched");
+    let after = total_session_count(app).await;
+    assert_eq!(
+        after, before,
+        "no session should have been created or touched"
+    );
 }
 
-#[tokio::test]
-async fn sign_out_only_deletes_callers_session() {
-    let app = TestApp::spawn().await;
+async fn step_only_deletes_callers_session(app: &TestApp) {
+    step("only_deletes_callers_session");
 
     let client_a = TestApp::cookie_client();
     let email_a = format!("a-{}@example.test", Uuid::new_v4());
@@ -107,4 +119,13 @@ async fn sign_out_only_deletes_callers_session() {
         .await
         .expect("count B sessions");
     assert_eq!(b_sessions, 1, "B's session must remain intact");
+}
+
+#[tokio::test]
+async fn sign_out_lifecycle() {
+    let app = TestApp::spawn().await;
+
+    step_deletes_session_row_and_clears_cookie(&app).await;
+    step_without_session_is_noop(&app).await;
+    step_only_deletes_callers_session(&app).await;
 }

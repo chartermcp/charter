@@ -1,6 +1,9 @@
 //! Coverage for auth middleware credential paths the public sign-in API can't
 //! exercise directly: a signed cookie for a token with no session row, a
 //! cookie with a bad signature, and the historical hardcoded stub bearer token.
+//!
+//! Scenarios chain `step_*` calls against one shared `TestApp`; none of the
+//! three depends on state left by another, so the order is arbitrary.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,15 +15,14 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step};
 use serde_json::Value;
 use uuid::Uuid;
 
-#[tokio::test]
-async fn rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row() {
+async fn step_rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row(app: &TestApp) {
+    step("rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row");
     // Signs a token with the middleware's key but skips creating a matching
     // `sessions` row — something a real sign-in can't produce.
-    let app = TestApp::spawn().await;
     let phantom_token = Uuid::new_v4().simple().to_string();
 
     let response = reqwest::Client::new()
@@ -43,12 +45,10 @@ async fn rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row() {
     );
 }
 
-#[tokio::test]
-async fn rejects_a_cookie_with_an_invalid_signature() {
+async fn step_rejects_a_cookie_with_an_invalid_signature(app: &TestApp) {
+    step("rejects_a_cookie_with_an_invalid_signature");
     // `SignedCookieJar` drops a cookie whose HMAC fails to verify, so this is
     // treated identically to sending no cookie at all.
-    let app = TestApp::spawn().await;
-
     let response = reqwest::Client::new()
         .get(app.url("/api/auth/whoami"))
         .header(
@@ -75,12 +75,10 @@ async fn rejects_a_cookie_with_an_invalid_signature() {
     );
 }
 
-#[tokio::test]
-async fn rejects_the_historical_hardcoded_stub_bearer_token() {
+async fn step_rejects_the_historical_hardcoded_stub_bearer_token(app: &TestApp) {
+    step("rejects_the_historical_hardcoded_stub_bearer_token");
     // Regression guard: the middleware once accepted a literal "123456" stub
     // bearer token during early development.
-    let app = TestApp::spawn().await;
-
     let response = reqwest::Client::new()
         .get(app.url("/api/auth/whoami"))
         .header("Authorization", "Bearer 123456")
@@ -98,4 +96,13 @@ async fn rejects_the_historical_hardcoded_stub_bearer_token() {
         body["errors"][0]["code"].as_str(),
         Some("INVALID_CREDENTIALS")
     );
+}
+
+#[tokio::test]
+async fn auth_middleware_rejection_paths() {
+    let app = TestApp::spawn().await;
+
+    step_rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row(&app).await;
+    step_rejects_a_cookie_with_an_invalid_signature(&app).await;
+    step_rejects_the_historical_hardcoded_stub_bearer_token(&app).await;
 }

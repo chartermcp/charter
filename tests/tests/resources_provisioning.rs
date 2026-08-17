@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use db::{Database, Manager, Pool};
-use integration_tests::raw_postgres;
+use integration_tests::{raw_postgres, step};
 use sqlx::AssertSqlSafe;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;
@@ -65,9 +65,9 @@ fn create_input(name: &str) -> CreateResourceInput {
     }
 }
 
-#[tokio::test]
-async fn create_then_provision_makes_the_data_table_queryable() {
-    let harness = fresh_db().await;
+async fn step_create_then_provision_makes_the_data_table_queryable(harness: &DbHarness) {
+    step("create_then_provision_makes_the_data_table_queryable");
+
     let registry = harness.registry();
     let manager = harness.manager();
 
@@ -105,14 +105,14 @@ async fn create_then_provision_makes_the_data_table_queryable() {
     assert_eq!(count, 0);
 }
 
-#[tokio::test]
-async fn provisioning_is_idempotent() {
-    let harness = fresh_db().await;
+async fn step_provisioning_is_idempotent(harness: &DbHarness) {
+    step("provisioning_is_idempotent");
+
     let registry = harness.registry();
     let manager = harness.manager();
 
     let row = registry
-        .create(create_input("posts"))
+        .create(create_input("comments"))
         .await
         .expect("create resource metadata");
 
@@ -147,14 +147,14 @@ async fn provisioning_is_idempotent() {
     );
 }
 
-#[tokio::test]
-async fn metadata_delete_leaves_the_data_table_behind() {
-    let harness = fresh_db().await;
+async fn step_metadata_delete_leaves_the_data_table_behind(harness: &DbHarness) {
+    step("metadata_delete_leaves_the_data_table_behind");
+
     let registry = harness.registry();
     let manager = harness.manager();
 
     let row = registry
-        .create(create_input("posts"))
+        .create(create_input("articles"))
         .await
         .expect("create resource metadata");
     manager.ensure_table(&row.name).await.expect("ensure_table");
@@ -183,14 +183,14 @@ async fn metadata_delete_leaves_the_data_table_behind() {
     );
 }
 
-#[tokio::test]
-async fn purge_drops_the_data_table() {
-    let harness = fresh_db().await;
+async fn step_purge_drops_the_data_table(harness: &DbHarness) {
+    step("purge_drops_the_data_table");
+
     let registry = harness.registry();
     let manager = harness.manager();
 
     let row = registry
-        .create(create_input("posts"))
+        .create(create_input("notes"))
         .await
         .expect("create resource metadata");
     manager.ensure_table(&row.name).await.expect("ensure_table");
@@ -217,9 +217,9 @@ async fn purge_drops_the_data_table() {
     );
 }
 
-#[tokio::test]
-async fn drop_table_is_idempotent() {
-    let harness = fresh_db().await;
+async fn step_drop_table_is_idempotent(harness: &DbHarness) {
+    step("drop_table_is_idempotent");
+
     let manager = harness.manager();
 
     // No `create`/`ensure_table` at all: this is what makes `--purge` safe
@@ -237,28 +237,14 @@ async fn drop_table_is_idempotent() {
     );
 }
 
-/// `Manager::ensure_table`/`ensure_data_gin_index`/`drop_table` all sanitize
-/// their argument internally via `safe_table_name`, and the prefix it adds
-/// is not idempotent: re-sanitizing an already-sanitized name doubles the
-/// leading underscore. Callers must always pass the resource name, never a
-/// table name a `Manager` method already returned.
-#[test]
-fn safe_table_name_is_not_idempotent() {
-    assert_eq!(db::safe_table_name("posts"), "_posts");
-    assert_eq!(
-        db::safe_table_name(&db::safe_table_name("posts")),
-        "__posts"
-    );
-}
+async fn step_indexing_a_returned_table_name_targets_a_missing_table(harness: &DbHarness) {
+    step("indexing_a_returned_table_name_targets_a_missing_table");
 
-#[tokio::test]
-async fn indexing_a_returned_table_name_targets_a_missing_table() {
-    let harness = fresh_db().await;
     let registry = harness.registry();
     let manager = harness.manager();
 
     let row = registry
-        .create(create_input("posts"))
+        .create(create_input("events"))
         .await
         .expect("create resource metadata");
 
@@ -266,36 +252,36 @@ async fn indexing_a_returned_table_name_targets_a_missing_table() {
         .ensure_table(&row.name)
         .await
         .expect("ensure_table provisions the physical table");
-    assert_eq!(table, "_posts");
+    assert_eq!(table, "_events");
 
     // Passing the *returned* table name back in re-sanitizes it
-    // (`_posts` -> `__posts`), targeting a table that was never created.
-    // `CREATE INDEX ... ON "__posts"` must fail rather than silently
+    // (`_events` -> `__events`), targeting a table that was never created.
+    // `CREATE INDEX ... ON "__events"` must fail rather than silently
     // succeed against the wrong table.
     let err = manager
         .ensure_data_gin_index(&table)
         .await
-        .expect_err("indexing the returned table name must fail: `__posts` was never created");
+        .expect_err("indexing the returned table name must fail: `__events` was never created");
     let message = err.to_string();
     assert!(
-        message.contains("__posts"),
-        "expected the missing-relation error to name `__posts`, got: {message}"
+        message.contains("__events"),
+        "expected the missing-relation error to name `__events`, got: {message}"
     );
 
     manager
         .ensure_data_gin_index(&row.name)
         .await
-        .expect("indexing the resource name succeeds against the real _posts table");
+        .expect("indexing the resource name succeeds against the real _events table");
 }
 
-#[tokio::test]
-async fn provisioning_creates_the_gin_index_on_the_real_table() {
-    let harness = fresh_db().await;
+async fn step_provisioning_creates_the_gin_index_on_the_real_table(harness: &DbHarness) {
+    step("provisioning_creates_the_gin_index_on_the_real_table");
+
     let registry = harness.registry();
     let manager = harness.manager();
 
     let row = registry
-        .create(create_input("posts"))
+        .create(create_input("profiles"))
         .await
         .expect("create resource metadata");
 
@@ -310,9 +296,9 @@ async fn provisioning_creates_the_gin_index_on_the_real_table() {
 
     // Pin the positive case end to end via the actual catalog state, not
     // just "the call returned Ok". The index name itself goes through
-    // `safe_table_name` too (`idx__posts_data_gin` -> `_idx__posts_data_gin`).
+    // `safe_table_name` too (`idx__profiles_data_gin` -> `_idx__profiles_data_gin`).
     let tablenames: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
-        "SELECT tablename FROM pg_indexes WHERE indexname = '_idx__posts_data_gin'".to_owned(),
+        "SELECT tablename FROM pg_indexes WHERE indexname = '_idx__profiles_data_gin'".to_owned(),
     ))
     .fetch_all(&harness.pool)
     .await
@@ -320,31 +306,31 @@ async fn provisioning_creates_the_gin_index_on_the_real_table() {
 
     assert_eq!(
         tablenames,
-        vec!["_posts".to_owned()],
-        "the GIN index must exist on the real `_posts` table"
+        vec!["_profiles".to_owned()],
+        "the GIN index must exist on the real `_profiles` table"
     );
 }
 
-#[tokio::test]
-async fn provisioning_uses_safe_table_name_not_a_naive_prefix() {
-    let harness = fresh_db().await;
+async fn step_provisioning_uses_safe_table_name_not_a_naive_prefix(harness: &DbHarness) {
+    step("provisioning_uses_safe_table_name_not_a_naive_prefix");
+
     let registry = harness.registry();
     let manager = harness.manager();
 
-    // `Posts` passes `validation::rules::identifier` (uppercase ASCII
+    // `Listings` passes `validation::rules::identifier` (uppercase ASCII
     // letters are alphabetic/alphanumeric), but `db::safe_table_name`
     // lowercases every character, so the physical table name diverges from
     // a naive `format!("_{name}")`.
     let row = registry
-        .create(create_input("Posts"))
+        .create(create_input("Listings"))
         .await
         .expect("create resource metadata");
-    assert_eq!(row.name, "Posts", "metadata keeps the name as given");
+    assert_eq!(row.name, "Listings", "metadata keeps the name as given");
 
     let table = manager.ensure_table(&row.name).await.expect("ensure_table");
 
     assert_eq!(table, db::safe_table_name(&row.name));
-    assert_eq!(table, "_posts");
+    assert_eq!(table, "_listings");
     assert_ne!(table, format!("_{}", row.name));
     assert!(
         manager
@@ -352,4 +338,18 @@ async fn provisioning_uses_safe_table_name_not_a_naive_prefix() {
             .await
             .expect("table_exists check succeeds")
     );
+}
+
+#[tokio::test]
+async fn resource_table_provisioning_lifecycle() {
+    let harness = fresh_db().await;
+
+    step_create_then_provision_makes_the_data_table_queryable(&harness).await;
+    step_provisioning_is_idempotent(&harness).await;
+    step_metadata_delete_leaves_the_data_table_behind(&harness).await;
+    step_purge_drops_the_data_table(&harness).await;
+    step_drop_table_is_idempotent(&harness).await;
+    step_indexing_a_returned_table_name_targets_a_missing_table(&harness).await;
+    step_provisioning_creates_the_gin_index_on_the_real_table(&harness).await;
+    step_provisioning_uses_safe_table_name_not_a_naive_prefix(&harness).await;
 }

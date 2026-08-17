@@ -2,6 +2,9 @@
 //! endpoint returns the session plus the user under `included`. Anonymous
 //! and expired requests both render `{ "data": null }`; an expired session
 //! is purged from the DB as a side effect.
+//!
+//! Steps chain against one shared `TestApp` so a single Postgres testcontainer
+//! covers the whole lifecycle.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,15 +16,15 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step};
 use serde_json::Value;
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
 
-#[tokio::test]
-async fn get_session_returns_session_and_included_user() {
-    let app = TestApp::spawn().await;
+async fn step_returns_session_and_included_user(app: &TestApp) {
+    step("returns_session_and_included_user");
+
     let client = TestApp::cookie_client();
     let email = format!("sess-{}@example.test", Uuid::new_v4());
     let user_id = app.signup(&client, "Alice Example", &email, PASSWORD).await;
@@ -60,9 +63,15 @@ async fn get_session_returns_session_and_included_user() {
     assert_eq!(owner, user_id);
 }
 
-#[tokio::test]
-async fn get_session_without_cookie_returns_null() {
-    let app = TestApp::spawn().await;
+async fn step_without_cookie_returns_null(app: &TestApp) {
+    step("without_cookie_returns_null");
+
+    // Relative delta rather than an absolute total, since earlier steps in
+    // this chain have already created sessions of their own.
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+        .fetch_one(&app.pool)
+        .await
+        .expect("count sessions");
 
     let response = TestApp::cookie_client()
         .get(app.url("/api/auth/get-session"))
@@ -74,16 +83,16 @@ async fn get_session_without_cookie_returns_null() {
     let body: Value = response.json().await.expect("json body");
     assert!(body["data"].is_null(), "anonymous get-session is data:null");
 
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
         .fetch_one(&app.pool)
         .await
         .expect("count sessions");
-    assert_eq!(total, 0, "no session row should be implicitly created");
+    assert_eq!(after, before, "no session row should be implicitly created");
 }
 
-#[tokio::test]
-async fn get_session_expired_returns_null_and_purges_row() {
-    let app = TestApp::spawn().await;
+async fn step_expired_returns_null_and_purges_row(app: &TestApp) {
+    step("expired_returns_null_and_purges_row");
+
     let client = TestApp::cookie_client();
     let email = format!("exp-{}@example.test", Uuid::new_v4());
     let user_id = app.signup(&client, "Alice Example", &email, PASSWORD).await;
@@ -110,4 +119,13 @@ async fn get_session_expired_returns_null_and_purges_row() {
         .await
         .expect("count sessions");
     assert_eq!(remaining, 0, "expired session should be purged");
+}
+
+#[tokio::test]
+async fn get_session_lifecycle() {
+    let app = TestApp::spawn().await;
+
+    step_returns_session_and_included_user(&app).await;
+    step_without_cookie_returns_null(&app).await;
+    step_expired_returns_null_and_purges_row(&app).await;
 }

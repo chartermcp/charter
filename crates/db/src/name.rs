@@ -91,4 +91,13 @@ mod tests {
     fn empty_input_yields_valid_identifier() {
         assert_eq!(safe_table_name(""), "_");
     }
+
+    #[test]
+    fn is_not_idempotent_on_reapplication() {
+        // Re-sanitizing an already-sanitized name doubles the leading
+        // underscore — callers must always pass the original resource name,
+        // never a name `safe_table_name` already produced.
+        assert_eq!(safe_table_name("posts"), "_posts");
+        assert_eq!(safe_table_name(&safe_table_name("posts")), "__posts");
+    }
 }

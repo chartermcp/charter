@@ -130,7 +130,13 @@ fn validate_retry_config(v: &mut Validator, rc: &RetryConfigInput) {
 #[cfg(test)]
 mod tests {
     use super::{CreateWebhookInput, RetryConfigInput};
-    use validation::Validate;
+    use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+    use serde_json::Value;
+    use types::{CreateFieldInput, CreatePermissionInput, CreateResourceInput};
+    use validation::{Parsed, Validate};
 
     fn valid_retry() -> RetryConfigInput {
         RetryConfigInput {
@@ -203,5 +209,84 @@ mod tests {
                 .iter()
                 .any(|e| e.field == "retry_config.max_delay_ms" && e.code == "out_of_range")
         );
+    }
+
+    fn request(content_type: Option<&str>, body: &'static str) -> Request<Body> {
+        let mut builder = Request::builder().method("POST").uri("/");
+        if let Some(ct) = content_type {
+            builder = builder.header(header::CONTENT_TYPE, ct);
+        }
+        builder.body(Body::from(body)).unwrap()
+    }
+
+    async fn body_json(body: Body) -> Value {
+        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// Neither `Parsed<T>` nor its rejection derives `Debug`, so
+    /// `Result::unwrap_err` isn't available directly.
+    fn expect_rejection<T>(result: Result<T, Response>) -> Response {
+        match result {
+            Ok(_) => panic!("expected the request to be rejected"),
+            Err(response) => response,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_resource_missing_name_is_422_missing_field() {
+        let req = request(Some("application/json"), "{}");
+        let err = expect_rejection(Parsed::<CreateResourceInput>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(err.into_body()).await;
+        assert_eq!(body["errors"][0]["code"], "missing_field");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/name");
+    }
+
+    #[tokio::test]
+    async fn create_resource_empty_body_is_400_invalid_json() {
+        let req = request(Some("application/json"), "");
+        let err = expect_rejection(Parsed::<CreateResourceInput>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+        let body = body_json(err.into_body()).await;
+        assert_eq!(body["errors"][0]["code"], "invalid_json");
+    }
+
+    #[tokio::test]
+    async fn create_resource_wrong_content_type_is_415() {
+        let req = request(Some("text/plain"), r#"{"name":"posts"}"#);
+        let err = expect_rejection(Parsed::<CreateResourceInput>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+
+    /// `CreateResourceInput` has no `#[serde(deny_unknown_fields)]`, so
+    /// serde's default of silently ignoring unrecognized keys applies.
+    #[tokio::test]
+    async fn create_resource_extra_keys_are_dropped_not_rejected() {
+        let req = request(Some("application/json"), r#"{"name":"posts","bogus":1}"#);
+        let Parsed(value) = Parsed::<CreateResourceInput>::from_request(req, &())
+            .await
+            .unwrap_or_else(|_| panic!("unknown keys should be ignored, not rejected"));
+        assert_eq!(value.name, "posts");
+    }
+
+    #[tokio::test]
+    async fn create_field_missing_required_is_422_missing_field() {
+        let req = request(Some("application/json"), "{}");
+        let err = expect_rejection(Parsed::<CreateFieldInput>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(err.into_body()).await;
+        assert_eq!(body["errors"][0]["code"], "missing_field");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/resource_id");
+    }
+
+    #[tokio::test]
+    async fn create_permission_missing_required_is_422_missing_field() {
+        let req = request(Some("application/json"), "{}");
+        let err = expect_rejection(Parsed::<CreatePermissionInput>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(err.into_body()).await;
+        assert_eq!(body["errors"][0]["code"], "missing_field");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/resource_id");
     }
 }

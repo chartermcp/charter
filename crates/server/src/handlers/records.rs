@@ -615,6 +615,9 @@ fn validation_failed_response(errs: &RowErrors) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::{Request, header};
     use serde_json::Value;
 
     use super::*;
@@ -624,6 +627,93 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn json_request(body: &'static str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/properties")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    /// Unwrap the rejection out of a `Valid<StoreRequest>::from_request`
+    /// result; `Valid<T>` doesn't derive `Debug`, so `unwrap_err` isn't
+    /// available directly.
+    fn expect_rejection(result: Result<Valid<StoreRequest>, Response>) -> Response {
+        match result {
+            Ok(_) => panic!("expected the request to be rejected"),
+            Err(response) => response,
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_data_member_is_missing_field_at_data_pointer() {
+        let req = json_request("{}");
+        let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(err).await;
+        assert_eq!(body["errors"][0]["code"], "missing_field");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/data");
+    }
+
+    #[tokio::test]
+    async fn wrong_type_on_data_is_invalid_type_at_data_pointer() {
+        let req = json_request(r#"{"data": 5}"#);
+        let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(err).await;
+        assert_eq!(body["errors"][0]["code"], "invalid_type");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/data");
+    }
+
+    #[tokio::test]
+    async fn wrong_type_on_nested_attributes_is_invalid_type_at_nested_pointer() {
+        let req = json_request(r#"{"data":{"attributes":5}}"#);
+        let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(err).await;
+        assert_eq!(body["errors"][0]["code"], "invalid_type");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/data/attributes");
+    }
+
+    #[tokio::test]
+    async fn malformed_json_stays_400_with_no_pointer() {
+        let req = json_request("{not json");
+        let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+        let body = body_json(err).await;
+        assert_eq!(body["errors"][0]["code"], "invalid_json");
+        assert!(
+            body["errors"][0].get("source").is_none() || body["errors"][0]["source"].is_null(),
+            "syntax errors have no field pointer: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn standard_jsonapi_envelope_members_are_tolerated() {
+        let req = json_request(
+            r#"{"data":{"type":"properties","id":"x","lid":"y","relationships":{},"links":{},"meta":{},"attributes":{}}}"#,
+        );
+        let Valid(body) = Valid::<StoreRequest>::from_request(req, &())
+            .await
+            .expect("standard envelope members must parse");
+        assert_eq!(body.data.type_name.as_deref(), Some("properties"));
+        assert!(
+            body.data.extras.is_empty(),
+            "standard members must not land in extras: {:?}",
+            body.data.extras
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_envelope_keys_land_in_extras() {
+        let req = json_request(r#"{"data":{"attributes":{},"bogus":1}}"#);
+        let Valid(body) = Valid::<StoreRequest>::from_request(req, &())
+            .await
+            .expect("unknown keys are parsed, not rejected, at the extractor layer");
+        assert_eq!(body.data.extras.get("bogus"), Some(&json!(1)));
     }
 
     #[test]

@@ -1,5 +1,11 @@
 //! Integration tests for `POST /api/auth/token` — password → api-key
 //! exchange with brute-force throttling. JSON:API success/error shapes.
+//!
+//! Scenarios chain `step_*` calls against one shared `TestApp`. The throttle
+//! bucket is scoped per-`(scope, ip)` where `scope = "token:{email}"`, so
+//! every step signs up its own address; the two throttle-accruing steps run
+//! last and delta-assert only their own `(scope, ip)` row, never a
+//! table-wide count.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,12 +17,10 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
-async fn signup(app: &TestApp, password: &str) -> String {
-    let email = format!("tok-{}@example.test", Uuid::new_v4());
+async fn signup(app: &TestApp, email: &str, password: &str) {
     let response = app
         .client
         .post(app.url("/api/auth/sign-up/email"))
@@ -29,14 +33,13 @@ async fn signup(app: &TestApp, password: &str) -> String {
         .await
         .expect("signup completes");
     assert_eq!(response.status(), 200, "signup should succeed");
-    email
 }
 
-#[tokio::test]
-async fn token_exchange_succeeds_with_correct_password() {
-    let app = TestApp::spawn().await;
+async fn step_succeeds_with_correct_password(app: &TestApp) {
+    step("succeeds_with_correct_password");
     let password = "correct-horse-battery-staple";
-    let email = signup(&app, password).await;
+    let email = unique_email("tok-ok");
+    signup(app, &email, password).await;
 
     let anon = reqwest::Client::new();
     let response = anon
@@ -65,10 +68,10 @@ async fn token_exchange_succeeds_with_correct_password() {
     assert_eq!(whoami.status(), 200);
 }
 
-#[tokio::test]
-async fn token_exchange_rejects_wrong_password() {
-    let app = TestApp::spawn().await;
-    let email = signup(&app, "correct-horse-battery-staple").await;
+async fn step_rejects_wrong_password(app: &TestApp) {
+    step("rejects_wrong_password");
+    let email = unique_email("tok-wrong");
+    signup(app, &email, "correct-horse-battery-staple").await;
 
     let response = reqwest::Client::new()
         .post(app.url("/api/auth/token"))
@@ -85,26 +88,11 @@ async fn token_exchange_rejects_wrong_password() {
     );
 }
 
-#[tokio::test]
-async fn token_exchange_rejects_missing_fields() {
-    let app = TestApp::spawn().await;
-
-    let response = reqwest::Client::new()
-        .post(app.url("/api/auth/token"))
-        .json(&json!({ "email": "", "password": "" }))
-        .send()
-        .await
-        .expect("request completes");
-
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("BAD_REQUEST"));
-}
-
-#[tokio::test]
-async fn token_exchange_throttles_after_repeated_failures() {
-    let app = TestApp::spawn().await;
-    let email = signup(&app, "correct-horse-battery-staple").await;
+async fn step_throttles_after_repeated_failures(app: &TestApp) {
+    step("throttles_after_repeated_failures");
+    let password = "correct-horse-battery-staple";
+    let email = unique_email("tok-throttle");
+    signup(app, &email, password).await;
 
     let anon = reqwest::Client::new();
     let wrong = json!({ "email": email, "password": "wrong" });
@@ -129,7 +117,7 @@ async fn token_exchange_throttles_after_repeated_failures() {
     let response = anon
         .post(app.url("/api/auth/token"))
         .header("x-forwarded-for", "203.0.113.7")
-        .json(&json!({ "email": email, "password": "correct-horse-battery-staple" }))
+        .json(&json!({ "email": email, "password": password }))
         .send()
         .await
         .expect("request completes");
@@ -159,11 +147,12 @@ async fn token_exchange_throttles_after_repeated_failures() {
     assert_eq!(other_ip.status(), 401, "different IP starts a fresh bucket");
 }
 
-#[tokio::test]
-async fn token_exchange_records_and_clears_throttle_rows() {
-    let app = TestApp::spawn().await;
+async fn step_records_and_clears_throttle_rows(app: &TestApp) {
+    step("records_and_clears_throttle_rows");
     let password = "correct-horse-battery-staple";
-    let email = signup(&app, password).await;
+    let email = unique_email("tok-clear");
+    signup(app, &email, password).await;
+    let scope = format!("token:{email}");
     let ip = "203.0.113.55";
     let anon = reqwest::Client::new();
 
@@ -178,11 +167,13 @@ async fn token_exchange_records_and_clears_throttle_rows() {
             .expect("request completes");
         assert_eq!(response.status(), 401);
     }
-    let count: i32 = sqlx::query_scalar("SELECT count FROM token_throttles WHERE ip = $1")
-        .bind(ip)
-        .fetch_one(&app.pool)
-        .await
-        .expect("throttle row recorded");
+    let count: i32 =
+        sqlx::query_scalar("SELECT count FROM token_throttles WHERE scope = $1 AND ip = $2")
+            .bind(&scope)
+            .bind(ip)
+            .fetch_one(&app.pool)
+            .await
+            .expect("throttle row recorded");
     assert_eq!(count, 3, "each failure increments the throttle counter");
 
     let ok = anon
@@ -193,10 +184,25 @@ async fn token_exchange_records_and_clears_throttle_rows() {
         .await
         .expect("request completes");
     assert_eq!(ok.status(), 200);
-    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM token_throttles WHERE ip = $1")
-        .bind(ip)
-        .fetch_one(&app.pool)
-        .await
-        .expect("count throttle rows");
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM token_throttles WHERE scope = $1 AND ip = $2")
+            .bind(&scope)
+            .bind(ip)
+            .fetch_one(&app.pool)
+            .await
+            .expect("count throttle rows");
     assert_eq!(remaining, 0, "successful exchange clears the throttle row");
+}
+
+#[tokio::test]
+async fn token_exchange() {
+    let app = TestApp::spawn().await;
+
+    step_succeeds_with_correct_password(&app).await;
+    step_rejects_wrong_password(&app).await;
+    // Throttle-accruing steps run last: each uses its own unique email, but
+    // keep them after the non-throttling steps so a bug that leaked a bucket
+    // across scopes would show up here rather than poisoning earlier steps.
+    step_throttles_after_repeated_failures(&app).await;
+    step_records_and_clears_throttle_rows(&app).await;
 }

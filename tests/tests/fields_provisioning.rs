@@ -21,7 +21,7 @@
 use std::sync::Arc;
 
 use db::{Database, FieldRow, Manager, Pool};
-use integration_tests::raw_postgres;
+use integration_tests::{raw_postgres, step};
 use sqlx::AssertSqlSafe;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;
@@ -140,10 +140,10 @@ async fn index_is_unique(pool: &sqlx::PgPool, index_name: &str) -> bool {
     is_unique
 }
 
-#[tokio::test]
-async fn unique_field_provisions_a_btree_index_on_the_real_table() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_unique_field_provisions_a_btree_index_on_the_real_table(harness: &DbHarness) {
+    step("unique_field_provisions_a_btree_index_on_the_real_table");
+
+    let resource = seed_resource(harness, "posts").await;
     let fields = harness.fields();
     let manager = harness.manager();
 
@@ -170,10 +170,10 @@ async fn unique_field_provisions_a_btree_index_on_the_real_table() {
     );
 }
 
-#[tokio::test]
-async fn plain_field_provisions_nothing() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_plain_field_provisions_nothing(harness: &DbHarness) {
+    step("plain_field_provisions_nothing");
+
+    let resource = seed_resource(harness, "comments").await;
     let fields = harness.fields();
 
     // Not unique, not sortable, not a relation: `needs_jsonb_key_index`
@@ -185,17 +185,17 @@ async fn plain_field_provisions_nothing() {
         .await
         .expect("create field metadata");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__posts_data_body").await;
+    let tablenames = index_tablenames(&harness.pool, "_idx__comments_data_body").await;
     assert!(
         tablenames.is_empty(),
         "a plain field must not get a physical index"
     );
 }
 
-#[tokio::test]
-async fn metadata_delete_leaves_the_index_behind() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_metadata_delete_leaves_the_index_behind(harness: &DbHarness) {
+    step("metadata_delete_leaves_the_index_behind");
+
+    let resource = seed_resource(harness, "articles").await;
     let fields = harness.fields();
     let manager = harness.manager();
 
@@ -222,15 +222,15 @@ async fn metadata_delete_leaves_the_index_behind() {
     let tablenames = index_tablenames(&harness.pool, &index_name).await;
     assert_eq!(
         tablenames,
-        vec!["_posts".to_owned()],
+        vec!["_articles".to_owned()],
         "the index must survive a metadata-only delete"
     );
 }
 
-#[tokio::test]
-async fn purge_drops_the_index() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_purge_drops_the_index(harness: &DbHarness) {
+    step("purge_drops_the_index");
+
+    let resource = seed_resource(harness, "notes").await;
     let fields = harness.fields();
     let manager = harness.manager();
 
@@ -252,17 +252,17 @@ async fn purge_drops_the_index() {
         .await
         .expect("drop_data_key_index purges the physical index");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__posts_data_slug").await;
+    let tablenames = index_tablenames(&harness.pool, "_idx__notes_data_slug").await;
     assert!(
         tablenames.is_empty(),
         "the index must be gone after --purge"
     );
 }
 
-#[tokio::test]
-async fn drop_data_key_index_is_idempotent_and_safe_when_never_created() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_drop_data_key_index_is_idempotent_and_safe_when_never_created(harness: &DbHarness) {
+    step("drop_data_key_index_is_idempotent_and_safe_when_never_created");
+
+    let resource = seed_resource(harness, "events").await;
     let manager = harness.manager();
 
     // No `ensure_data_key_index` call at all: this is what makes `--purge`
@@ -278,26 +278,14 @@ async fn drop_data_key_index_is_idempotent_and_safe_when_never_created() {
         .await
         .expect("drop_data_key_index succeeds a second time");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__posts_data_slug").await;
+    let tablenames = index_tablenames(&harness.pool, "_idx__events_data_slug").await;
     assert!(tablenames.is_empty());
 }
 
-/// `Manager::ensure_data_key_index`/`drop_data_key_index` must compute the
-/// exact same index name from the same `(table, key)` pair, or a drop can
-/// silently miss the index a create actually made. Guards against the
-/// double-sanitization footgun `resources_provisioning.rs`'s
-/// `safe_table_name_is_not_idempotent` pins for tables.
-#[test]
-fn ensure_and_drop_compute_the_same_index_name() {
-    let safe_table = db::safe_table_name("posts");
-    let expected = db::safe_table_name(&format!("idx_{safe_table}_data_slug"));
-    assert_eq!(expected, "_idx__posts_data_slug");
-}
+async fn step_turning_unique_off_then_dropping_removes_the_index(harness: &DbHarness) {
+    step("turning_unique_off_then_dropping_removes_the_index");
 
-#[tokio::test]
-async fn turning_unique_off_then_dropping_removes_the_index() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+    let resource = seed_resource(harness, "profiles").await;
     let fields = harness.fields();
     let manager = harness.manager();
 
@@ -327,17 +315,17 @@ async fn turning_unique_off_then_dropping_removes_the_index() {
         .await
         .expect("drop_data_key_index");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__posts_data_slug").await;
+    let tablenames = index_tablenames(&harness.pool, "_idx__profiles_data_slug").await;
     assert!(
         tablenames.is_empty(),
         "the index must be gone once uniqueness is turned off and dropped"
     );
 }
 
-#[tokio::test]
-async fn turning_unique_on_actually_upgrades_a_non_unique_index() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_turning_unique_on_actually_upgrades_a_non_unique_index(harness: &DbHarness) {
+    step("turning_unique_on_actually_upgrades_a_non_unique_index");
+
+    let resource = seed_resource(harness, "listings").await;
     let fields = harness.fields();
     let manager = harness.manager();
     let table = db::safe_table_name(&resource.name);
@@ -410,4 +398,17 @@ async fn turning_unique_on_actually_upgrades_a_non_unique_index() {
         message.contains("duplicate key") || message.contains("unique"),
         "expected a unique-violation error, got: {message}"
     );
+}
+
+#[tokio::test]
+async fn field_index_provisioning_lifecycle() {
+    let harness = fresh_db().await;
+
+    step_unique_field_provisions_a_btree_index_on_the_real_table(&harness).await;
+    step_plain_field_provisions_nothing(&harness).await;
+    step_metadata_delete_leaves_the_index_behind(&harness).await;
+    step_purge_drops_the_index(&harness).await;
+    step_drop_data_key_index_is_idempotent_and_safe_when_never_created(&harness).await;
+    step_turning_unique_off_then_dropping_removes_the_index(&harness).await;
+    step_turning_unique_on_actually_upgrades_a_non_unique_index(&harness).await;
 }

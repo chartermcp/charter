@@ -2,6 +2,11 @@
 //! Asserts the HTTP/JSON:API contract AND DB side effects: success mints
 //! exactly one new `sessions` row, failure mints none, and unknown email vs.
 //! wrong password are indistinguishable (no account enumeration).
+//!
+//! Steps chain against one shared `TestApp` so a single Postgres testcontainer
+//! covers the whole lifecycle. Extractor-level rejection (missing password) is
+//! pure logic and unit-tested next to the handler in
+//! `crates/server/src/handlers/auth/sign_in.rs`.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,7 +18,7 @@
     clippy::str_to_string
 )]
 
-use integration_tests::TestApp;
+use integration_tests::{TestApp, step};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -27,16 +32,16 @@ async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
         .expect("count sessions")
 }
 
-#[tokio::test]
-async fn sign_in_email_succeeds_and_creates_session_row() {
+async fn step_succeeds_and_creates_session_row(app: &TestApp) {
+    step("succeeds_and_creates_session_row");
+
     // Sign in on a SEPARATE fresh client, so the new session is the only one
     // reachable via `meta.token` (the app's own client already has one from signup).
-    let app = TestApp::spawn().await;
     let email = format!("signin-{}@example.test", Uuid::new_v4());
     let user_id = app
         .signup(&app.client, "Alice Example", &email, PASSWORD)
         .await;
-    let before = session_count(&app, user_id).await;
+    let before = session_count(app, user_id).await;
 
     let client = TestApp::cookie_client();
     let response = client
@@ -71,17 +76,17 @@ async fn sign_in_email_succeeds_and_creates_session_row() {
     assert_eq!(row.0, user_id, "session belongs to the signed-in user");
     assert!(row.1, "session expires in the future");
     assert_eq!(
-        session_count(&app, user_id).await,
+        session_count(app, user_id).await,
         before + 1,
         "exactly one new session minted"
     );
 }
 
-#[tokio::test]
-async fn sign_in_email_remember_me_false_uses_long_ttl() {
+async fn step_remember_me_false_uses_long_ttl(app: &TestApp) {
+    step("remember_me_false_uses_long_ttl");
+
     // The harness sets `session_ttl` to 1h; `rememberMe: false` overrides it to
     // a 24h transient session — expiry *further* out than a default sign-in's.
-    let app = TestApp::spawn().await;
     let email = format!("ttl-{}@example.test", Uuid::new_v4());
     app.signup(&app.client, "Alice Example", &email, PASSWORD)
         .await;
@@ -125,14 +130,14 @@ async fn sign_in_email_remember_me_false_uses_long_ttl() {
     assert!(in_window, "rememberMe:false session should expire in ~24h");
 }
 
-#[tokio::test]
-async fn sign_in_email_rejects_wrong_password() {
-    let app = TestApp::spawn().await;
+async fn step_rejects_wrong_password(app: &TestApp) {
+    step("rejects_wrong_password");
+
     let email = format!("wrongpw-{}@example.test", Uuid::new_v4());
     let user_id = app
         .signup(&app.client, "Alice Example", &email, PASSWORD)
         .await;
-    let before = session_count(&app, user_id).await;
+    let before = session_count(app, user_id).await;
 
     let response = TestApp::cookie_client()
         .post(app.url("/api/auth/sign-in/email"))
@@ -148,15 +153,15 @@ async fn sign_in_email_rejects_wrong_password() {
         Some("INVALID_CREDENTIALS")
     );
     assert_eq!(
-        session_count(&app, user_id).await,
+        session_count(app, user_id).await,
         before,
         "failed sign-in must not create a session"
     );
 }
 
-#[tokio::test]
-async fn sign_in_email_rejects_unknown_email_without_enumeration() {
-    let app = TestApp::spawn().await;
+async fn step_rejects_unknown_email_without_enumeration(app: &TestApp) {
+    step("rejects_unknown_email_without_enumeration");
+
     let email = format!("ghost-{}@example.test", Uuid::new_v4());
 
     let response = TestApp::cookie_client()
@@ -188,26 +193,9 @@ async fn sign_in_email_rejects_unknown_email_without_enumeration() {
     assert_eq!(users, 0, "no user row should exist for the unknown email");
 }
 
-#[tokio::test]
-async fn sign_in_email_rejects_missing_fields() {
-    let app = TestApp::spawn().await;
+async fn step_echoes_callback_url(app: &TestApp) {
+    step("echoes_callback_url");
 
-    // Missing `password` → the `JsonBody` extractor rejects it before the handler runs.
-    let response = TestApp::cookie_client()
-        .post(app.url("/api/auth/sign-in/email"))
-        .json(&json!({ "email": "alice@example.test" }))
-        .send()
-        .await
-        .expect("request completes");
-
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
-}
-
-#[tokio::test]
-async fn sign_in_email_echoes_callback_url() {
-    let app = TestApp::spawn().await;
     let email = format!("cb-{}@example.test", Uuid::new_v4());
     app.signup(&app.client, "Alice Example", &email, PASSWORD)
         .await;
@@ -224,4 +212,15 @@ async fn sign_in_email_echoes_callback_url() {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(body["meta"]["url"].as_str(), Some(callback.as_str()));
     assert_eq!(body["meta"]["redirect"], json!(false));
+}
+
+#[tokio::test]
+async fn sign_in_email_lifecycle() {
+    let app = TestApp::spawn().await;
+
+    step_succeeds_and_creates_session_row(&app).await;
+    step_remember_me_false_uses_long_ttl(&app).await;
+    step_rejects_wrong_password(&app).await;
+    step_rejects_unknown_email_without_enumeration(&app).await;
+    step_echoes_callback_url(&app).await;
 }

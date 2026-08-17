@@ -2,10 +2,17 @@
 //!
 //! It takes a bearer JWT matching a row in `admins`. Nothing about a user grants
 //! it, which is why `admins` is its own table — see
-//! [`a_user_whose_role_column_says_admin_is_still_refused`].
+//! [`step_a_user_whose_role_column_says_admin_is_still_refused`].
 //!
 //! Every rejection is `401`, never `403`, so nobody can probe which addresses
 //! are operators.
+//!
+//! Rejecting a data-plane API key or service-account key is covered by
+//! `plane_isolation.rs`, not duplicated here.
+//!
+//! Chained onto one `TestApp::spawn()` so a single Postgres testcontainer
+//! covers every gate behavior; each step uses its own unique admin email so
+//! steps stay independent even though they share the `admins` table.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +24,7 @@
     clippy::str_to_string
 )]
 
-use integration_tests::{TestApp, unique_email};
+use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -54,10 +61,8 @@ async fn assert_unauthorized(response: reqwest::Response) {
     assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthorized"));
 }
 
-#[tokio::test]
-async fn metadata_rejects_anonymous_with_401() {
-    let app = TestApp::spawn().await;
-
+async fn step_metadata_rejects_anonymous_with_401(app: &TestApp) {
+    step("metadata_rejects_anonymous_with_401");
     let response = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
         .send()
@@ -67,10 +72,8 @@ async fn metadata_rejects_anonymous_with_401() {
     assert_unauthorized(response).await;
 }
 
-#[tokio::test]
-async fn metadata_rejects_anonymous_post_with_401() {
-    let app = TestApp::spawn().await;
-
+async fn step_metadata_rejects_anonymous_post_with_401(app: &TestApp) {
+    step("metadata_rejects_anonymous_post_with_401");
     let response = reqwest::Client::new()
         .post(app.url(RESOURCES_PATH))
         .json(&json!({ "name": "should_not_create" }))
@@ -85,16 +88,14 @@ async fn metadata_rejects_anonymous_post_with_401() {
 ///
 /// Before the split, `users.role == "admin"` was the entire wall between an API
 /// consumer and `delete_resource`. Setting that column must now be inert.
-#[tokio::test]
-async fn a_user_whose_role_column_says_admin_is_still_refused() {
-    let app = TestApp::spawn().await;
-
-    let user_id = signup_user(&app, &app.client).await;
+async fn step_a_user_whose_role_column_says_admin_is_still_refused(app: &TestApp) {
+    step("a_user_whose_role_column_says_admin_is_still_refused");
+    let client = TestApp::cookie_client();
+    let user_id = signup_user(app, &client).await;
     app.set_role(user_id, "admin").await;
 
     // Their session cookie.
-    let via_cookie = app
-        .client
+    let via_cookie = client
         .get(app.url(RESOURCES_PATH))
         .send()
         .await
@@ -102,7 +103,7 @@ async fn a_user_whose_role_column_says_admin_is_still_refused() {
     assert_unauthorized(via_cookie).await;
 
     // And their API key, which inherits the same role.
-    let key = mint_api_key(&app, &app.client).await;
+    let key = mint_api_key(app, &client).await;
     let via_key = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
         .bearer_auth(&key)
@@ -112,13 +113,12 @@ async fn a_user_whose_role_column_says_admin_is_still_refused() {
     assert_unauthorized(via_key).await;
 }
 
-#[tokio::test]
-async fn metadata_rejects_a_plain_user_cookie() {
-    let app = TestApp::spawn().await;
-    let _ = signup_user(&app, &app.client).await;
+async fn step_metadata_rejects_a_plain_user_cookie(app: &TestApp) {
+    step("metadata_rejects_a_plain_user_cookie");
+    let client = TestApp::cookie_client();
+    let _ = signup_user(app, &client).await;
 
-    let response = app
-        .client
+    let response = client
         .get(app.url(RESOURCES_PATH))
         .send()
         .await
@@ -127,44 +127,23 @@ async fn metadata_rejects_a_plain_user_cookie() {
     assert_unauthorized(response).await;
 }
 
-#[tokio::test]
-async fn metadata_rejects_a_data_plane_api_key() {
-    let app = TestApp::spawn().await;
-    let _ = signup_user(&app, &app.client).await;
-    let key = mint_api_key(&app, &app.client).await;
+async fn step_metadata_rejects_a_garbage_bearer_token(app: &TestApp) {
+    step("metadata_rejects_a_garbage_bearer_token");
+    for token in ["sna_not_a_real_key", "not-a-jwt", "a.b.c"] {
+        let response = reqwest::Client::new()
+            .get(app.url(RESOURCES_PATH))
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("request completes");
 
-    let response = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&key)
-        .send()
-        .await
-        .expect("request completes");
-
-    assert_unauthorized(response).await;
+        assert_eq!(response.status(), 401, "{token} should be refused");
+    }
 }
 
-#[tokio::test]
-async fn metadata_rejects_a_service_account_key() {
-    let app = TestApp::spawn().await;
-    let account_id = app.create_service_account("ci", "admin").await;
-    let key = app.service_account_key(account_id).await;
-
-    let response = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&key)
-        .send()
-        .await
-        .expect("request completes");
-
-    // Even with the literal role `admin`: a service account is a data-plane
-    // identity, and the control plane doesn't consult roles at all.
-    assert_unauthorized(response).await;
-}
-
-#[tokio::test]
-async fn an_admin_token_can_list_resources() {
-    let app = TestApp::spawn().await;
-    let token = app.admin_token("ops@example.test").await;
+async fn step_an_admin_token_can_list_resources(app: &TestApp) {
+    step("an_admin_token_can_list_resources");
+    let token = app.admin_token(&unique_email("ops-list")).await;
 
     let response = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
@@ -178,10 +157,9 @@ async fn an_admin_token_can_list_resources() {
     assert!(body["data"].is_array(), "list returns a data array");
 }
 
-#[tokio::test]
-async fn an_admin_token_can_create_a_resource() {
-    let app = TestApp::spawn().await;
-    let token = app.admin_token("ops@example.test").await;
+async fn step_an_admin_token_can_create_a_resource(app: &TestApp) {
+    step("an_admin_token_can_create_a_resource");
+    let token = app.admin_token(&unique_email("ops-create")).await;
 
     let response = reqwest::Client::new()
         .post(app.url(RESOURCES_PATH))
@@ -199,11 +177,11 @@ async fn an_admin_token_can_create_a_resource() {
 
 /// A token that is correctly formed and correctly signed — just not by a key
 /// this deployment trusts. This is the forged-token case.
-#[tokio::test]
-async fn a_token_from_another_issuer_is_refused() {
-    let app = TestApp::spawn().await;
-    app.seed_admin("ops@example.test", "Ops").await;
-    let forged = TestApp::foreign_admin_jwt("ops@example.test");
+async fn step_a_token_from_another_issuer_is_refused(app: &TestApp) {
+    step("a_token_from_another_issuer_is_refused");
+    let email = unique_email("ops-foreign-issuer");
+    app.seed_admin(&email, "Ops").await;
+    let forged = TestApp::foreign_admin_jwt(&email);
 
     let response = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
@@ -217,10 +195,15 @@ async fn a_token_from_another_issuer_is_refused() {
 
 /// No just-in-time provisioning: authenticating at the issuer is not the same
 /// as being an operator here.
-#[tokio::test]
-async fn a_valid_token_for_an_unknown_address_creates_nothing() {
-    let app = TestApp::spawn().await;
-    let token = app.admin_jwt("nobody-subject", "nobody@example.test");
+async fn step_a_valid_token_for_an_unknown_address_creates_nothing(app: &TestApp) {
+    step("a_valid_token_for_an_unknown_address_creates_nothing");
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+        .fetch_one(&app.pool)
+        .await
+        .expect("count admins");
+
+    let email = unique_email("nobody");
+    let token = app.admin_jwt("nobody-subject", &email);
 
     let response = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
@@ -230,20 +213,23 @@ async fn a_valid_token_for_an_unknown_address_creates_nothing() {
         .expect("request completes");
     assert_unauthorized(response).await;
 
-    let admins: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
         .fetch_one(&app.pool)
         .await
         .expect("count admins");
-    assert_eq!(admins, 0, "a rejected login must not provision an admin");
+    assert_eq!(
+        after, before,
+        "a rejected login must not provision an admin"
+    );
 }
 
 /// A disabled operator loses access immediately — the admin row is re-read on
 /// every request rather than trusted for the token's lifetime.
-#[tokio::test]
-async fn a_disabled_admin_is_refused_without_waiting_for_expiry() {
-    let app = TestApp::spawn().await;
-    let admin_id = app.seed_admin("ops@example.test", "Ops").await;
-    let token = app.admin_jwt("ops-subject", "ops@example.test");
+async fn step_a_disabled_admin_is_refused_without_waiting_for_expiry(app: &TestApp) {
+    step("a_disabled_admin_is_refused_without_waiting_for_expiry");
+    let email = unique_email("ops-disabled");
+    let admin_id = app.seed_admin(&email, "Ops").await;
+    let token = app.admin_jwt("ops-disabled-subject", &email);
 
     let before = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
@@ -271,10 +257,10 @@ async fn a_disabled_admin_is_refused_without_waiting_for_expiry() {
 
 /// First sign-in claims a waiting row, and records the binding so later
 /// requests resolve on `(iss, sub)` without consulting email again.
-#[tokio::test]
-async fn the_first_sign_in_claims_the_admin_row() {
-    let app = TestApp::spawn().await;
-    let admin_id = app.seed_admin("ops@example.test", "Ops").await;
+async fn step_the_first_sign_in_claims_the_admin_row(app: &TestApp) {
+    step("the_first_sign_in_claims_the_admin_row");
+    let email = unique_email("ops-claim");
+    let admin_id = app.seed_admin(&email, "Ops").await;
 
     let before: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM admin_identities WHERE admin_id = $1")
@@ -284,7 +270,7 @@ async fn the_first_sign_in_claims_the_admin_row() {
             .expect("count identities");
     assert_eq!(before, 0, "the row starts unclaimed");
 
-    let token = app.admin_jwt("ops-subject", "ops@example.test");
+    let token = app.admin_jwt("ops-claim-subject", &email);
     let response = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
         .bearer_auth(&token)
@@ -299,18 +285,21 @@ async fn the_first_sign_in_claims_the_admin_row() {
             .fetch_one(&app.pool)
             .await
             .expect("identity row");
-    assert_eq!(subject, "ops-subject", "the sign-in bound this subject");
+    assert_eq!(
+        subject, "ops-claim-subject",
+        "the sign-in bound this subject"
+    );
 }
 
 /// Auto-linking is bounded to the *first* identity. A second subject arriving
 /// with the same verified address is refused, so a compromised or additional
 /// issuer can't attach itself to an established operator.
-#[tokio::test]
-async fn a_second_subject_cannot_auto_link_by_email_match() {
-    let app = TestApp::spawn().await;
-    let admin_id = app.seed_admin("ops@example.test", "Ops").await;
+async fn step_a_second_subject_cannot_auto_link_by_email_match(app: &TestApp) {
+    step("a_second_subject_cannot_auto_link_by_email_match");
+    let email = unique_email("ops-autolink");
+    let admin_id = app.seed_admin(&email, "Ops").await;
 
-    let first = app.admin_jwt("ops-subject", "ops@example.test");
+    let first = app.admin_jwt("ops-autolink-subject", &email);
     let ok = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
         .bearer_auth(&first)
@@ -320,7 +309,7 @@ async fn a_second_subject_cannot_auto_link_by_email_match() {
     assert_eq!(ok.status(), 200, "precondition: the row is claimed");
 
     // Same address, different subject — an impostor at the same issuer.
-    let second = app.admin_jwt("impostor-subject", "ops@example.test");
+    let second = app.admin_jwt("impostor-subject", &email);
     let response = reqwest::Client::new()
         .get(app.url(RESOURCES_PATH))
         .bearer_auth(&second)
@@ -339,17 +328,19 @@ async fn a_second_subject_cannot_auto_link_by_email_match() {
 }
 
 #[tokio::test]
-async fn metadata_rejects_a_garbage_bearer_token() {
+async fn control_plane_gate_behaviors() {
     let app = TestApp::spawn().await;
 
-    for token in ["sna_not_a_real_key", "not-a-jwt", "a.b.c"] {
-        let response = reqwest::Client::new()
-            .get(app.url(RESOURCES_PATH))
-            .bearer_auth(token)
-            .send()
-            .await
-            .expect("request completes");
-
-        assert_eq!(response.status(), 401, "{token} should be refused");
-    }
+    step_metadata_rejects_anonymous_with_401(&app).await;
+    step_metadata_rejects_anonymous_post_with_401(&app).await;
+    step_a_user_whose_role_column_says_admin_is_still_refused(&app).await;
+    step_metadata_rejects_a_plain_user_cookie(&app).await;
+    step_metadata_rejects_a_garbage_bearer_token(&app).await;
+    step_an_admin_token_can_list_resources(&app).await;
+    step_an_admin_token_can_create_a_resource(&app).await;
+    step_a_token_from_another_issuer_is_refused(&app).await;
+    step_a_valid_token_for_an_unknown_address_creates_nothing(&app).await;
+    step_a_disabled_admin_is_refused_without_waiting_for_expiry(&app).await;
+    step_the_first_sign_in_claims_the_admin_row(&app).await;
+    step_a_second_subject_cannot_auto_link_by_email_match(&app).await;
 }

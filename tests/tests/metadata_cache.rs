@@ -2,10 +2,13 @@
 //! is invalidated by registry CRUD, so mutations are visible on the very next
 //! `/v1/{resource}` request rather than only after the TTL expires.
 //!
-//! All four checks share one app/container: `resource_disable_...` disables
+//! All five checks share one app/container: `resource_disable_...` disables
 //! `properties` outright, and `resource_context` checks `enabled` before any
 //! permission lookup, so once that step runs the resource 404s for every
-//! role for the rest of the container's life. It therefore MUST run last.
+//! role for the rest of the container's life. It therefore MUST run before
+//! any other step that still needs `properties` — the final
+//! `deleting_the_permission_...` step registers its own resource instead, so
+//! it is unaffected and can safely run last.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +20,8 @@
     clippy::str_to_string
 )]
 
-use integration_tests::{TestApp, step, unique_email};
+use db::Manager;
+use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -312,6 +316,119 @@ async fn step_resource_disable_takes_effect_immediately_not_after_ttl(
     );
 }
 
+/// Proves the same invalidation mechanism as the steps above from the other
+/// direction: deleting a permission through the admin API clears a warm
+/// cache entry immediately, so a request that was previously allowed 403s on
+/// the very next try.
+///
+/// Registers its own `widgets_cache_delete` resource — by this point in the
+/// chain `properties` has been disabled for good by the previous step, and
+/// the cache is already warm from earlier steps, so the permission delete
+/// (unlike the cold-cache seeding elsewhere in this suite) MUST go through
+/// the admin metadata API, the only path that calls `invalidate_all()`.
+async fn step_deleting_the_permission_makes_the_identical_request_403(
+    app: &TestApp,
+    admin: &reqwest::Client,
+) {
+    step("deleting_the_permission_makes_the_identical_request_403");
+
+    let create_resource = admin
+        .post(app.url("/v1/metadata/resources"))
+        .json(&json!({
+            "name": "widgets_cache_delete",
+            "enabled": true,
+            "allow_anonymous_access": false,
+        }))
+        .send()
+        .await
+        .expect("create resource");
+    assert_eq!(create_resource.status(), 201);
+    let resource_body: Value = create_resource.json().await.expect("resource json");
+    let resource_id: Uuid = resource_body["data"]["id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .expect("resource id");
+
+    // The admin API only writes registry metadata; the physical table still
+    // needs direct provisioning (there's no HTTP endpoint for that).
+    let manager = Manager::new(app.pool.clone());
+    manager
+        .ensure_table("widgets_cache_delete")
+        .await
+        .expect("ensure_table provisions the physical table");
+    manager
+        .ensure_data_gin_index("widgets_cache_delete")
+        .await
+        .expect("ensure_data_gin_index");
+
+    let create_field = admin
+        .post(app.url("/v1/metadata/fields"))
+        .json(&json!({
+            "resource_id": resource_id,
+            "name": "title",
+            "type": "string",
+        }))
+        .send()
+        .await
+        .expect("create field");
+    assert_eq!(create_field.status(), 201);
+
+    let grant = admin
+        .post(app.url("/v1/metadata/permissions"))
+        .json(&json!({
+            "resource_id": resource_id,
+            "role": "member",
+            "action": "read",
+            "fields": ["title"],
+        }))
+        .send()
+        .await
+        .expect("grant permission");
+    assert_eq!(grant.status(), 201);
+    let permission_body: Value = grant.json().await.expect("grant json");
+    let permission_id = permission_body["data"]["id"]
+        .as_str()
+        .expect("permission id")
+        .to_owned();
+
+    let (member, _member_id) = app
+        .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
+        .await;
+
+    // Warms the resource cache with the permission in place.
+    let warm = member
+        .get(app.url("/v1/widgets_cache_delete"))
+        .send()
+        .await
+        .expect("warm get");
+    assert_eq!(warm.status(), 200, "read starts allowed");
+
+    // Through the admin HTTP endpoint, not a direct DB write — this is the
+    // path that calls `invalidate_all()` and actually clears the warm cache
+    // entry from the request above.
+    let delete = admin
+        .delete(app.url(&format!("/v1/metadata/permissions/{permission_id}")))
+        .send()
+        .await
+        .expect("delete permission");
+    assert_eq!(delete.status(), 204);
+
+    // A stale cache entry would still return 200 here.
+    let after = member
+        .get(app.url("/v1/widgets_cache_delete"))
+        .send()
+        .await
+        .expect("after get");
+    let error_body = assert_json_api_error(after, 403).await;
+    let detail = error_body["errors"][0]["detail"]
+        .as_str()
+        .expect("error detail is a string");
+    assert!(
+        detail.contains("member") && detail.contains("read"),
+        "error detail should name the role and action: {detail:?}"
+    );
+}
+
 #[tokio::test]
 async fn metadata_cache_invalidation() {
     let app = TestApp::spawn_with_homes_registry().await;
@@ -321,6 +438,7 @@ async fn metadata_cache_invalidation() {
     step_cache_hit_returns_consistent_data_across_repeated_requests(&app).await;
     step_permission_grant_takes_effect_immediately_not_after_ttl(&app, &admin, resource_id).await;
     step_new_field_is_writable_immediately_not_after_ttl(&app, &admin, resource_id).await;
-    // MUST BE LAST — see doc comment above.
+    // MUST run before the final step below — see doc comment above.
     step_resource_disable_takes_effect_immediately_not_after_ttl(&app, &admin, resource_id).await;
+    step_deleting_the_permission_makes_the_identical_request_403(&app, &admin).await;
 }

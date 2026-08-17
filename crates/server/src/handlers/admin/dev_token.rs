@@ -101,3 +101,56 @@ pub(crate) async fn handler(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+    use serde_json::Value;
+
+    use super::*;
+
+    fn request(body: &'static str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    async fn body_json(body: Body) -> Value {
+        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// Unwrap the rejection out of a `FromRequest` result. `Valid<T>` doesn't
+    /// derive `Debug`, so `Result::unwrap_err` isn't available directly.
+    fn expect_rejection<T>(result: Result<T, Response>) -> Response {
+        match result {
+            Ok(_) => panic!("expected the request to be rejected"),
+            Err(response) => response,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_body_is_a_bad_request() {
+        let req = request("{not json");
+        let err = expect_rejection(Valid::<DevTokenRequest>::from_request(req, &()).await);
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+        let body = body_json(err.into_body()).await;
+        assert_eq!(body["errors"][0]["code"], "invalid_json");
+    }
+
+    #[tokio::test]
+    async fn a_well_formed_body_parses() {
+        let req = request(r#"{"email":"ops@example.test","password":"secret"}"#);
+        let Valid(value) = Valid::<DevTokenRequest>::from_request(req, &())
+            .await
+            .unwrap();
+        assert_eq!(value.email, "ops@example.test");
+        assert_eq!(value.password, "secret");
+    }
+}

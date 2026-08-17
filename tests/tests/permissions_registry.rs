@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use db::{Database, PermissionsFilter, Pool, ResourceRow};
-use integration_tests::raw_postgres;
+use integration_tests::{raw_postgres, step};
 use serde_json::json;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;
@@ -96,10 +96,21 @@ fn ids(rows: &[db::PermissionRow]) -> Vec<Uuid> {
     rows.iter().map(|r| r.id).collect()
 }
 
-#[tokio::test]
-async fn create_then_get_round_trips_fields_filters_and_checks() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+/// Restricts `rows` to just the ids in `expected`, preserving `rows`'
+/// order. Lets a list assertion pin relative ordering among ids this step
+/// seeded without being thrown off by permissions other chained steps left
+/// behind in the shared database.
+fn subset_ids(rows: &[db::PermissionRow], expected: &[Uuid]) -> Vec<Uuid> {
+    rows.iter()
+        .map(|r| r.id)
+        .filter(|id| expected.contains(id))
+        .collect()
+}
+
+async fn step_create_then_get_round_trips_fields_filters_and_checks(harness: &DbHarness) {
+    step("create_then_get_round_trips_fields_filters_and_checks");
+
+    let resource = seed_resource(harness, "posts_roundtrip").await;
     let permissions = harness.permissions();
 
     let filters = vec![json!({ "field": "owner_id", "operator": "eq", "claim": "id" })];
@@ -135,18 +146,22 @@ async fn create_then_get_round_trips_fields_filters_and_checks() {
 /// `db::PermissionsFilter`'s four hand-written SQL branches — each with a
 /// different `ORDER BY` — returns a genuinely different subset. The
 /// `(resource_id, role)` and `(resource_id, None)` branches never order by
-/// `resource_id`, so their expected order is asserted exactly; the other two
-/// branches sort primarily by `resource_id`, which Postgres assigns via
-/// `gen_random_uuid()`, so the expected order there is computed from the
-/// real ids (`Uuid`'s byte-wise `Ord` matches Postgres' uuid btree order)
-/// rather than assumed.
-#[tokio::test]
-async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets() {
-    let harness = fresh_db().await;
+/// `resource_id`, so they're scoped to this step's own resource ids and
+/// asserted exactly; the other two branches (`(None, Some(role))` and
+/// `(None, None)`) aren't scoped to a resource at all, so — now that this
+/// runs chained alongside other steps in the same database — their results
+/// are narrowed to just the ids this step seeded (`subset_ids`) before the
+/// ordering is checked, so permissions left behind by earlier steps don't
+/// break the assertion.
+async fn step_list_covers_all_four_permissionsfilter_branches_with_distinct_subsets(
+    harness: &DbHarness,
+) {
+    step("list_covers_all_four_permissionsfilter_branches_with_distinct_subsets");
+
     let permissions = harness.permissions();
 
-    let r1 = seed_resource(&harness, "posts").await;
-    let r2 = seed_resource(&harness, "comments").await;
+    let r1 = seed_resource(harness, "posts_list_r1").await;
+    let r2 = seed_resource(harness, "comments_list_r2").await;
 
     let r1_admin_create = permissions
         .create(create_permission_input(r1.id, "admin", "create"))
@@ -169,7 +184,8 @@ async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets()
         .await
         .expect("create r2/editor/create");
 
-    // (Some(resource_id), Some(role)): ORDER BY p.action.
+    // (Some(resource_id), Some(role)): ORDER BY p.action. Scoped to r1, so
+    // immune to other steps' permissions regardless of their role/action.
     let by_resource_and_role = permissions
         .list(PermissionsFilter {
             resource_id: Some(r1.id),
@@ -183,7 +199,7 @@ async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets()
         "ordered by action: create before read"
     );
 
-    // (Some(resource_id), None): ORDER BY p.role, p.action.
+    // (Some(resource_id), None): ORDER BY p.role, p.action. Also scoped to r1.
     let by_resource_only = permissions
         .list(PermissionsFilter {
             resource_id: Some(r1.id),
@@ -197,7 +213,8 @@ async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets()
         "ordered by role then action: admin/* before editor/*"
     );
 
-    // (None, Some(role)): ORDER BY p.resource_id, p.action.
+    // (None, Some(role)): ORDER BY p.resource_id, p.action. Unscoped, so
+    // narrow to this step's own ids before comparing.
     let by_role_only = permissions
         .list(PermissionsFilter {
             resource_id: None,
@@ -215,13 +232,14 @@ async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets()
             .cmp(&b.resource_id)
             .then(a.action.cmp(&b.action))
     });
+    let expected_by_role_ids: Vec<Uuid> = expected_by_role.iter().map(|r| r.id).collect();
     assert_eq!(
-        ids(&by_role_only),
-        expected_by_role.iter().map(|r| r.id).collect::<Vec<_>>(),
+        subset_ids(&by_role_only, &expected_by_role_ids),
+        expected_by_role_ids,
         "ordered by resource_id then action"
     );
 
-    // (None, None): ORDER BY p.resource_id, p.role, p.action.
+    // (None, None): ORDER BY p.resource_id, p.role, p.action. Also unscoped.
     let all = permissions
         .list(PermissionsFilter::default())
         .await
@@ -239,9 +257,10 @@ async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets()
             .then(a.role.cmp(&b.role))
             .then(a.action.cmp(&b.action))
     });
+    let expected_all_ids: Vec<Uuid> = expected_all.iter().map(|r| r.id).collect();
     assert_eq!(
-        ids(&all),
-        expected_all.iter().map(|r| r.id).collect::<Vec<_>>(),
+        subset_ids(&all, &expected_all_ids),
+        expected_all_ids,
         "ordered by resource_id, then role, then action"
     );
 
@@ -250,14 +269,14 @@ async fn list_covers_all_four_permissionsfilter_branches_with_distinct_subsets()
     // place.
     assert_eq!(by_resource_and_role.len(), 2);
     assert_eq!(by_resource_only.len(), 3);
-    assert_eq!(by_role_only.len(), 3);
-    assert_eq!(all.len(), 5);
+    assert_eq!(expected_by_role_ids.len(), 3);
+    assert_eq!(expected_all_ids.len(), 5);
 }
 
-#[tokio::test]
-async fn duplicate_resource_role_action_is_a_unique_violation() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_duplicate_resource_role_action_is_a_unique_violation(harness: &DbHarness) {
+    step("duplicate_resource_role_action_is_a_unique_violation");
+
+    let resource = seed_resource(harness, "posts_dup").await;
     let permissions = harness.permissions();
 
     permissions
@@ -290,10 +309,10 @@ async fn duplicate_resource_role_action_is_a_unique_violation() {
     }
 }
 
-#[tokio::test]
-async fn patch_clear_on_filters_reaches_null_in_the_database() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_patch_clear_on_filters_reaches_null_in_the_database(harness: &DbHarness) {
+    step("patch_clear_on_filters_reaches_null_in_the_database");
+
+    let resource = seed_resource(harness, "posts_patch_clear").await;
     let permissions = harness.permissions();
 
     let created = permissions
@@ -329,10 +348,10 @@ async fn patch_clear_on_filters_reaches_null_in_the_database() {
     );
 }
 
-#[tokio::test]
-async fn patch_set_on_checks_writes_the_value() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_patch_set_on_checks_writes_the_value(harness: &DbHarness) {
+    step("patch_set_on_checks_writes_the_value");
+
+    let resource = seed_resource(harness, "posts_patch_set").await;
     let permissions = harness.permissions();
 
     let created = permissions
@@ -357,10 +376,10 @@ async fn patch_set_on_checks_writes_the_value() {
     assert_eq!(updated.checks, Some(json!(checks)));
 }
 
-#[tokio::test]
-async fn patch_unchanged_on_filters_leaves_it_intact_while_updating_role() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_patch_unchanged_on_filters_leaves_it_intact_while_updating_role(harness: &DbHarness) {
+    step("patch_unchanged_on_filters_leaves_it_intact_while_updating_role");
+
+    let resource = seed_resource(harness, "posts_patch_unchanged").await;
     let permissions = harness.permissions();
 
     let filters = vec![json!({ "field": "owner_id", "operator": "eq", "claim": "id" })];
@@ -400,10 +419,10 @@ async fn patch_unchanged_on_filters_leaves_it_intact_while_updating_role() {
     );
 }
 
-#[tokio::test]
-async fn delete_returns_true_then_false_for_the_same_id() {
-    let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
+async fn step_delete_returns_true_then_false_for_the_same_id(harness: &DbHarness) {
+    step("delete_returns_true_then_false_for_the_same_id");
+
+    let resource = seed_resource(harness, "posts_delete_twice").await;
     let permissions = harness.permissions();
 
     let created = permissions
@@ -427,9 +446,9 @@ async fn delete_returns_true_then_false_for_the_same_id() {
     );
 }
 
-#[tokio::test]
-async fn delete_of_a_never_created_id_returns_false() {
-    let harness = fresh_db().await;
+async fn step_delete_of_a_never_created_id_returns_false(harness: &DbHarness) {
+    step("delete_of_a_never_created_id_returns_false");
+
     let permissions = harness.permissions();
 
     let deleted = permissions
@@ -439,44 +458,16 @@ async fn delete_of_a_never_created_id_returns_false() {
     assert!(!deleted);
 }
 
-/// `registry::Permissions::create` validates `action` against
-/// `HTTP_ACTIONS` (create/read/update/delete), deliberately excluding
-/// `types::Action::Import`, which only `charter import` can produce —
-/// `registry::Permissions::validate_shape` (used by `crates/config`) skips
-/// this check for exactly that reason.
 #[tokio::test]
-async fn create_rejects_the_import_action_with_a_validation_error() {
+async fn permissions_repository_contract() {
     let harness = fresh_db().await;
-    let resource = seed_resource(&harness, "posts").await;
-    let permissions = harness.permissions();
 
-    let err = permissions
-        .create(CreatePermissionInput {
-            resource_id: resource.id,
-            role: "importer".to_owned(),
-            action: "import".to_owned(),
-            fields: vec!["title".to_owned()],
-            filters: None,
-            checks: None,
-        })
-        .await
-        .expect_err("import is not in HTTP_ACTIONS");
-
-    match err {
-        registry::RegistryError::Validation(errors) => {
-            assert!(
-                errors
-                    .errors
-                    .iter()
-                    .any(|e| e.field == "action" && e.code == "invalid_value"),
-                "{:?}",
-                errors.errors
-            );
-        }
-        other @ (registry::RegistryError::NotFound
-        | registry::RegistryError::Database(_)
-        | registry::RegistryError::Json(_)) => {
-            panic!("expected a validation error, got: {other:?}")
-        }
-    }
+    step_create_then_get_round_trips_fields_filters_and_checks(&harness).await;
+    step_list_covers_all_four_permissionsfilter_branches_with_distinct_subsets(&harness).await;
+    step_duplicate_resource_role_action_is_a_unique_violation(&harness).await;
+    step_patch_clear_on_filters_reaches_null_in_the_database(&harness).await;
+    step_patch_set_on_checks_writes_the_value(&harness).await;
+    step_patch_unchanged_on_filters_leaves_it_intact_while_updating_role(&harness).await;
+    step_delete_returns_true_then_false_for_the_same_id(&harness).await;
+    step_delete_of_a_never_created_id_returns_false(&harness).await;
 }

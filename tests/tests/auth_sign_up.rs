@@ -1,5 +1,11 @@
 //! Integration test: POST /api/auth/sign-up/email — full outside-in flow
 //! (HTTP request -> handler -> Postgres write -> cookie response).
+//!
+//! Steps chain against one shared `TestApp` so a single Postgres testcontainer
+//! covers the whole lifecycle. Extractor-level rejections (missing fields,
+//! empty body) are pure logic and unit-tested next to the handler in
+//! `crates/server/src/handlers/auth/sign_up.rs`; route-level 404/405 are
+//! covered by no-DB router unit tests elsewhere.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,7 +17,7 @@
     clippy::str_to_string
 )]
 
-use integration_tests::{TestApp, assert_json_api_error};
+use integration_tests::{TestApp, assert_json_api_error, step};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -29,9 +35,8 @@ fn assert_jsonapi_content_type(response: &reqwest::Response) {
     );
 }
 
-#[tokio::test]
-async fn sign_up_email_creates_user_and_sets_session_cookie() {
-    let app = TestApp::spawn().await;
+async fn step_creates_user_and_sets_session_cookie(app: &TestApp) {
+    step("creates_user_and_sets_session_cookie");
     let email = format!("alice-{}@example.test", Uuid::new_v4());
 
     let response = app
@@ -80,35 +85,33 @@ async fn sign_up_email_creates_user_and_sets_session_cookie() {
     assert!(!row.1, "email should not be verified on signup");
 }
 
-/// Table-driven, sharing one `TestApp`. Only password cases live here since
-/// they depend on the handler's `PasswordPolicy` config; email/name
-/// validation is pure logic, unit-tested in
-/// `crates/server/src/handlers/auth/inputs.rs`.
-#[tokio::test]
-async fn sign_up_email_rejects_weak_password_per_policy() {
-    struct Case {
-        name: &'static str,
-        body: Value,
-        code: &'static str,
-        pointer: &'static str,
-    }
+struct WeakPasswordCase {
+    name: &'static str,
+    body: Value,
+    code: &'static str,
+    pointer: &'static str,
+}
+
+/// Table-driven. Only password cases live here since they depend on the
+/// handler's `PasswordPolicy` config; email/name validation is pure logic,
+/// unit-tested in `crates/server/src/handlers/auth/inputs.rs`.
+async fn step_rejects_weak_password_per_policy(app: &TestApp) {
+    step("rejects_weak_password_per_policy");
 
     let cases = [
-        Case {
+        WeakPasswordCase {
             name: "password shorter than 8 chars",
             body: json!({ "name": "Alice", "email": "alice@example.test", "password": "short" }),
             code: "min_length",
             pointer: "/data/attributes/password",
         },
-        Case {
+        WeakPasswordCase {
             name: "password is empty string",
             body: json!({ "name": "Alice", "email": "alice@example.test", "password": "" }),
             code: "min_length",
             pointer: "/data/attributes/password",
         },
     ];
-
-    let app = TestApp::spawn().await;
 
     for case in cases {
         let response = app
@@ -149,58 +152,11 @@ async fn sign_up_email_rejects_weak_password_per_policy() {
     }
 }
 
-#[tokio::test]
-async fn sign_up_email_rejects_missing_fields() {
-    let app = TestApp::spawn().await;
+async fn step_rejects_duplicate_email_without_leaking(app: &TestApp) {
+    step("rejects_duplicate_email_without_leaking");
 
-    // Body is valid JSON but missing the required `password` field, so the
-    // `JsonBody` extractor rejects it before the handler runs.
-    let response = app
-        .client
-        .post(app.url("/api/auth/sign-up/email"))
-        .json(&json!({ "name": "Alice", "email": "alice@example.test" }))
-        .send()
-        .await
-        .expect("request completes");
-
-    // JSON:API 400 envelope, not axum's default text/plain 422.
-    let status = response.status();
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(status, 400, "expected 400 Bad Request");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
-    assert!(
-        body["errors"][0]["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("password"),
-        "detail should mention the missing field, got {body}"
-    );
-}
-
-#[tokio::test]
-async fn sign_up_email_rejects_empty_body() {
-    let app = TestApp::spawn().await;
-
-    let response = app
-        .client
-        .post(app.url("/api/auth/sign-up/email"))
-        .header("content-type", "application/json")
-        .body("")
-        .send()
-        .await
-        .expect("request completes");
-
-    let status = response.status();
-    let body = assert_json_api_error(response, 400).await;
-    assert_eq!(status, 400);
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
-}
-
-#[tokio::test]
-async fn sign_up_email_rejects_duplicate_email_without_leaking() {
     // A duplicate signup must look identical to any other rejected email
     // input, so an unauthenticated caller can't enumerate accounts.
-    let app = TestApp::spawn().await;
     let email = format!("dup-{}@example.test", Uuid::new_v4());
     let body = json!({
         "name": "Alice Example",
@@ -246,46 +202,8 @@ async fn sign_up_email_rejects_duplicate_email_without_leaking() {
     );
 }
 
-#[tokio::test]
-async fn unknown_route_returns_jsonapi_404() {
-    let app = TestApp::spawn().await;
-
-    let response = app
-        .client
-        .get(app.url("/api/auth/this-route-does-not-exist"))
-        .send()
-        .await
-        .expect("request completes");
-
-    let status = response.status();
-    let body = assert_json_api_error(response, 404).await;
-    assert_eq!(status, 404);
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
-}
-
-#[tokio::test]
-async fn wrong_method_returns_jsonapi_405() {
-    let app = TestApp::spawn().await;
-
-    let response = app
-        .client
-        .get(app.url("/api/auth/sign-up/email")) // sign-up is POST-only
-        .send()
-        .await
-        .expect("request completes");
-
-    let status = response.status();
-    let body = assert_json_api_error(response, 405).await;
-    assert_eq!(status, 405);
-    assert_eq!(
-        body["errors"][0]["code"].as_str(),
-        Some("METHOD_NOT_ALLOWED")
-    );
-}
-
-#[tokio::test]
-async fn sign_up_email_creates_credential_session_and_initial_key() {
-    let app = TestApp::spawn().await;
+async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
+    step("creates_credential_session_and_initial_key");
     let email = format!("footprint-{}@example.test", Uuid::new_v4());
 
     let response = app
@@ -335,4 +253,14 @@ async fn sign_up_email_creates_credential_session_and_initial_key() {
         .await
         .expect("count api keys");
     assert_eq!(keys, 1, "signup mints one initial api-key");
+}
+
+#[tokio::test]
+async fn sign_up_email_lifecycle() {
+    let app = TestApp::spawn().await;
+
+    step_creates_user_and_sets_session_cookie(&app).await;
+    step_rejects_weak_password_per_policy(&app).await;
+    step_rejects_duplicate_email_without_leaking(&app).await;
+    step_creates_credential_session_and_initial_key(&app).await;
 }

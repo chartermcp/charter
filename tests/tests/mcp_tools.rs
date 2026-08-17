@@ -12,6 +12,10 @@
 //! Two client builders are kept side by side deliberately: [`mcp_client`] negotiates
 //! the 2026-07-28 `server/discover` lifecycle, and [`legacy_mcp_client`] speaks the
 //! older `initialize` handshake. Charter promises to serve both, so both get exercised.
+//!
+//! `mcp_tool_surface` chains the default-options scenarios onto one `TestApp` /
+//! Postgres testcontainer. `strict_mode_rejects_a_legacy_client` needs a differently
+//! configured router (`mcp_strict: true`), so it keeps its own container.
 
 #![allow(
     clippy::unwrap_used,
@@ -27,7 +31,7 @@ use std::sync::Arc;
 
 use db::auth::{ApiKeyOwner, ApiKeys, CreateApiKey, CreateUser, Users};
 use db::{CreateField, CreateResource, Fields, Manager, Resources};
-use integration_tests::{SpawnOptions, TestApp, unique_email};
+use integration_tests::{SpawnOptions, TestApp, step, unique_email};
 use rmcp::model::{
     CallToolRequestParams, ClientInfo, JsonObject, ProtocolVersion, RequestMetaObject,
 };
@@ -174,146 +178,26 @@ async fn seed_user_with_role(app: &TestApp, role: &str) -> String {
     plaintext
 }
 
-#[tokio::test]
-async fn create_resource_persists_a_resources_row() {
-    let app = TestApp::spawn().await;
-    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
-    let client = mcp_client(&app.base_url, &admin_jwt).await;
+async fn step_mcp_endpoint_rejects_an_unauthenticated_request(app: &TestApp) {
+    step("mcp_endpoint_rejects_an_unauthenticated_request");
 
-    let name = format!("widgets_{}", Uuid::new_v4().simple());
-    let structured = call_tool(
-        &client,
-        "create_resource",
-        json!({ "name": name, "description": "Widget catalog" }),
-    )
-    .await;
-    assert_eq!(structured["name"].as_str(), Some(name.as_str()));
-    assert_eq!(structured["enabled"].as_bool(), Some(true));
-
-    // The tool's own response is not the source of truth — check the row landed.
-    let found = Resources::new(app.db())
-        .find(&name)
-        .await
-        .expect("find resource")
-        .expect("resource row exists after create_resource");
-    assert_eq!(found.resource.name, name);
-    assert_eq!(
-        found.resource.description.as_deref(),
-        Some("Widget catalog")
-    );
-
-    drop(client.cancel().await);
-}
-
-#[tokio::test]
-async fn grant_permission_lets_a_previously_denied_caller_succeed() {
-    let app = TestApp::spawn().await;
-    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
-    let client = mcp_client(&app.base_url, &admin_jwt).await;
-
-    let resource_name = format!("gadgets_{}", Uuid::new_v4().simple());
-    seed_resource(&app, &resource_name).await;
-    let token = seed_user_with_role(&app, "member").await;
-
-    let http = reqwest::Client::new();
-    let before = http
-        .get(app.url(&format!("/v1/{resource_name}")))
-        .header("Authorization", format!("Bearer {token}"))
+    let response = reqwest::Client::new()
+        .post(app.url("/mcp"))
         .send()
         .await
-        .expect("before request");
-    assert_eq!(
-        before.status(),
-        403,
-        "no permission granted yet, so the member role should be denied"
-    );
+        .expect("request completes");
 
-    call_tool(
-        &client,
-        "grant_permission",
-        json!({
-            "resource": resource_name,
-            "role": "member",
-            "action": "read",
-            "fields": ["name"],
-        }),
-    )
-    .await;
-
-    let after = http
-        .get(app.url(&format!("/v1/{resource_name}")))
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .expect("after request");
-    assert_eq!(
-        after.status(),
-        200,
-        "the same caller should now succeed after grant_permission"
-    );
-
-    drop(client.cancel().await);
-}
-
-#[tokio::test]
-async fn list_records_and_get_record_return_a_seeded_row() {
-    let app = TestApp::spawn().await;
-    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
-    let client = mcp_client(&app.base_url, &admin_jwt).await;
-
-    let resource_name = format!("contacts_{}", Uuid::new_v4().simple());
-    seed_resource(&app, &resource_name).await;
-    let seeded = app
-        .db()
-        .insert(&resource_name, &json!({ "name": "Ada Lovelace" }))
-        .await
-        .expect("seed a row directly through the db port");
-
-    let listed = call_tool(&client, "list_records", json!({ "table": resource_name })).await;
-    assert_eq!(listed["table"].as_str(), Some(resource_name.as_str()));
-    assert_eq!(listed["returned"].as_u64(), Some(1));
-    let records = listed["records"].as_array().expect("records array");
-    assert_eq!(records.len(), 1);
-    assert_eq!(
-        records[0]["id"].as_str(),
-        Some(seeded.id.to_string().as_str())
-    );
-    assert_eq!(records[0]["data"]["name"].as_str(), Some("Ada Lovelace"));
-
-    let got = call_tool(
-        &client,
-        "get_record",
-        json!({ "table": resource_name, "id": seeded.id }),
-    )
-    .await;
-    assert_eq!(got["found"].as_bool(), Some(true));
-    assert_eq!(
-        got["record"]["id"].as_str(),
-        Some(seeded.id.to_string().as_str())
-    );
-    assert_eq!(got["record"]["data"]["name"].as_str(), Some("Ada Lovelace"));
-
-    let missing = call_tool(
-        &client,
-        "get_record",
-        json!({ "table": resource_name, "id": Uuid::new_v4() }),
-    )
-    .await;
-    assert_eq!(missing["found"].as_bool(), Some(false));
-    assert!(missing["record"].is_null());
-
-    drop(client.cancel().await);
+    assert_eq!(response.status(), 401);
 }
 
 /// This is the test the whole migration hinges on: it fails if the client ever
 /// silently regresses to the legacy `initialize` handshake, since only a real
 /// `server/discover` round trip populates `DiscoverResult::supported_versions` and
 /// the `_meta`-carried server identity this test reads.
-#[tokio::test]
-async fn discover_advertises_2026_07_28_and_the_charter_identity() {
-    let app = TestApp::spawn().await;
-    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
-    let client = mcp_client(&app.base_url, &admin_jwt).await;
+async fn step_discover_advertises_2026_07_28_and_the_charter_identity(
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("discover_advertises_2026_07_28_and_the_charter_identity");
 
     // The session itself negotiated this version during `serve_with_lifecycle` —
     // checking it directly proves the *live connection* is 2026-07-28, not just that
@@ -338,28 +222,12 @@ async fn discover_advertises_2026_07_28_and_the_charter_identity() {
         .server_info()
         .expect("discover result carries the server's identity in _meta");
     assert_eq!(identity.name, "charter");
-
-    drop(client.cancel().await);
 }
 
-#[tokio::test]
-async fn mcp_endpoint_rejects_an_unauthenticated_request() {
-    let app = TestApp::spawn().await;
+async fn step_a_legacy_client_still_works_by_default(app: &TestApp, admin_jwt: &str) {
+    step("a_legacy_client_still_works_by_default");
 
-    let response = reqwest::Client::new()
-        .post(app.url("/mcp"))
-        .send()
-        .await
-        .expect("request completes");
-
-    assert_eq!(response.status(), 401);
-}
-
-#[tokio::test]
-async fn a_legacy_client_still_works_by_default() {
-    let app = TestApp::spawn().await;
-    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
-    let client = legacy_mcp_client(&app.base_url, &admin_jwt).await;
+    let client = legacy_mcp_client(&app.base_url, admin_jwt).await;
 
     let name = format!("legacy_widgets_{}", Uuid::new_v4().simple());
     let structured = call_tool(
@@ -369,6 +237,149 @@ async fn a_legacy_client_still_works_by_default() {
     )
     .await;
     assert_eq!(structured["name"].as_str(), Some(name.as_str()));
+
+    drop(client.cancel().await);
+}
+
+async fn step_create_resource_persists_a_resources_row(
+    app: &TestApp,
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("create_resource_persists_a_resources_row");
+
+    let name = format!("widgets_{}", Uuid::new_v4().simple());
+    let structured = call_tool(
+        client,
+        "create_resource",
+        json!({ "name": name, "description": "Widget catalog" }),
+    )
+    .await;
+    assert_eq!(structured["name"].as_str(), Some(name.as_str()));
+    assert_eq!(structured["enabled"].as_bool(), Some(true));
+
+    // The tool's own response is not the source of truth — check the row landed.
+    let found = Resources::new(app.db())
+        .find(&name)
+        .await
+        .expect("find resource")
+        .expect("resource row exists after create_resource");
+    assert_eq!(found.resource.name, name);
+    assert_eq!(
+        found.resource.description.as_deref(),
+        Some("Widget catalog")
+    );
+}
+
+async fn step_grant_permission_lets_a_previously_denied_caller_succeed(
+    app: &TestApp,
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("grant_permission_lets_a_previously_denied_caller_succeed");
+
+    let resource_name = format!("gadgets_{}", Uuid::new_v4().simple());
+    seed_resource(app, &resource_name).await;
+    let token = seed_user_with_role(app, "member").await;
+
+    let http = reqwest::Client::new();
+    let before = http
+        .get(app.url(&format!("/v1/{resource_name}")))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("before request");
+    assert_eq!(
+        before.status(),
+        403,
+        "no permission granted yet, so the member role should be denied"
+    );
+
+    call_tool(
+        client,
+        "grant_permission",
+        json!({
+            "resource": resource_name,
+            "role": "member",
+            "action": "read",
+            "fields": ["name"],
+        }),
+    )
+    .await;
+
+    let after = http
+        .get(app.url(&format!("/v1/{resource_name}")))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("after request");
+    assert_eq!(
+        after.status(),
+        200,
+        "the same caller should now succeed after grant_permission"
+    );
+}
+
+async fn step_list_records_and_get_record_return_a_seeded_row(
+    app: &TestApp,
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("list_records_and_get_record_return_a_seeded_row");
+
+    let resource_name = format!("contacts_{}", Uuid::new_v4().simple());
+    seed_resource(app, &resource_name).await;
+    let seeded = app
+        .db()
+        .insert(&resource_name, &json!({ "name": "Ada Lovelace" }))
+        .await
+        .expect("seed a row directly through the db port");
+
+    let listed = call_tool(client, "list_records", json!({ "table": resource_name })).await;
+    assert_eq!(listed["table"].as_str(), Some(resource_name.as_str()));
+    assert_eq!(listed["returned"].as_u64(), Some(1));
+    let records = listed["records"].as_array().expect("records array");
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0]["id"].as_str(),
+        Some(seeded.id.to_string().as_str())
+    );
+    assert_eq!(records[0]["data"]["name"].as_str(), Some("Ada Lovelace"));
+
+    let got = call_tool(
+        client,
+        "get_record",
+        json!({ "table": resource_name, "id": seeded.id }),
+    )
+    .await;
+    assert_eq!(got["found"].as_bool(), Some(true));
+    assert_eq!(
+        got["record"]["id"].as_str(),
+        Some(seeded.id.to_string().as_str())
+    );
+    assert_eq!(got["record"]["data"]["name"].as_str(), Some("Ada Lovelace"));
+
+    let missing = call_tool(
+        client,
+        "get_record",
+        json!({ "table": resource_name, "id": Uuid::new_v4() }),
+    )
+    .await;
+    assert_eq!(missing["found"].as_bool(), Some(false));
+    assert!(missing["record"].is_null());
+}
+
+#[tokio::test]
+async fn mcp_tool_surface() {
+    let app = TestApp::spawn().await;
+
+    step_mcp_endpoint_rejects_an_unauthenticated_request(&app).await;
+
+    let admin_jwt = app.admin_token(&unique_email("mcp-admin")).await;
+    let client = mcp_client(&app.base_url, &admin_jwt).await;
+
+    step_discover_advertises_2026_07_28_and_the_charter_identity(&client).await;
+    step_a_legacy_client_still_works_by_default(&app, &admin_jwt).await;
+    step_create_resource_persists_a_resources_row(&app, &client).await;
+    step_grant_permission_lets_a_previously_denied_caller_succeed(&app, &client).await;
+    step_list_records_and_get_record_return_a_seeded_row(&app, &client).await;
 
     drop(client.cancel().await);
 }

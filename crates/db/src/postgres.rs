@@ -51,7 +51,15 @@ where
 
     let out = scope
         .run(async {
-            let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
+            // Not persistent: every call re-derives each `$n`'s Postgres type from
+            // this call's own `Value` variant (e.g. `Value::Null` binds as text,
+            // an object/array binds as jsonb). sqlx's prepared-statement cache
+            // keys purely on SQL text per connection, so caching here would let
+            // one call's inferred types leak into a later call with the same SQL
+            // text but a different param shape — corrupting jsonb params bound
+            // after an earlier NULL for the same slot poisoned the connection's
+            // cached statement.
+            let mut q = sqlx::query(AssertSqlSafe(sql.to_owned())).persistent(false);
             for param in params {
                 q = match param {
                     Value::Null => q.bind(Option::<String>::None),
