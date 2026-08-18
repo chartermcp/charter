@@ -2,25 +2,28 @@
 //! `Set-Cookie` session cookie; a single 401 `INVALID_CREDENTIALS` covers
 //! unknown email or bad password (no enumeration).
 
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
 use db::auth::CreateSession;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use validation::{Document, resource};
 
 use crate::handlers::auth::inputs::{JsonBody, SignInRequest};
-use crate::handlers::auth::session_duration;
+use crate::handlers::auth::{client_ip, session_duration};
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;
-use crate::services::auth::{password, tokens};
+use crate::services::auth::{password, throttle, tokens};
 use crate::state::AppState;
 
 pub(crate) async fn handler(
     State(state): State<AppState>,
     jar: SignedCookieJar,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     JsonBody(body): JsonBody<SignInRequest>,
 ) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
@@ -33,24 +36,43 @@ pub(crate) async fn handler(
         }
 
         let email = body.email.trim().to_lowercase();
+        let scope = format!("sign-in:{email}");
+        let throttles = auth.token_throttles();
+        let window_cutoff = throttle::window_cutoff(Utc::now());
+        let ip = client_ip(&headers, Some(peer.ip()), &config.trusted_proxies);
+
+        // Pre-check throttle so an attacker can't burn argon2 cycles trying.
+        throttle::check_and_throttle_both(&throttles, &scope, &ip, window_cutoff).await?;
+
         let Some(user) = auth.users().find_by_email(&email).await? else {
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
 
         if config.require_email_verification && !user.email_verified {
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
             return Err(AuthError::InvalidCredentials);
         }
 
         let Some(credential) = auth.accounts().find_credential(user.id).await? else {
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
         let Some(stored_hash) = credential.password.as_deref() else {
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
 
         if !password::verify(&body.password, stored_hash)? {
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
             return Err(AuthError::InvalidCredentials);
         }
+
+        // Success: clear both counters (best-effort) before minting a session.
+        throttle::clear_both(&throttles, &scope, &ip).await;
 
         let token = tokens::random_session_token();
         let ttl = if matches!(body.remember_me, Some(false)) {

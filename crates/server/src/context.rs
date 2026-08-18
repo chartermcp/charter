@@ -53,7 +53,7 @@ pub(crate) struct ResourceContext {
     /// `resource.fields` ∩ `permission.fields`.
     pub(crate) allowed_fields: Vec<FieldRow>,
     pub(crate) filters: Option<Value>,
-    /// Row-level check array; carried for parity, not yet consumed.
-    #[expect(dead_code)]
+    /// Server-injected write values (e.g. stamping `author_id` to the
+    /// caller), enforced by [`crate::services::resource::checks`].
     pub(crate) checks: Option<Value>,
 }

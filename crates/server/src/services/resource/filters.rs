@@ -1,10 +1,11 @@
-//! Row-level permission-filter evaluation, plus the `(role, action)` →
+//! Row-level permission-filter/check evaluation, plus the `(role, action)` →
 //! `PermissionRow` lookup and the field-projection helper shared by the read
-//! path, the write-path row-ownership check, and the `?include=` sideloader.
+//! path, the write-path row-ownership check, the mass-assignment guard in
+//! [`super::checks`], and the `?include=` sideloader.
 
 use std::collections::HashSet;
 
-use db::{FieldRow, PermissionRow, Record};
+use db::{DbFilter, DbFilterOp, DbFilterValue, FieldKind, FieldRow, PermissionRow, Record};
 use serde_json::Value;
 
 use crate::context::Action;
@@ -37,43 +38,144 @@ pub(crate) fn project_fields(fields: &[FieldRow], permission_fields: &Value) -> 
         .collect()
 }
 
-/// Check a record against a permission's filters. No filters means it matches.
+/// One `filters`/`checks` array parsed into "no restriction", "nothing
+/// qualifies" (the set was malformed or used an unsupported operator, so it
+/// fails closed rather than silently allowing everything), or a concrete set
+/// of clauses every one of which must hold.
+enum Restriction {
+    AllowAll,
+    DenyAll,
+    Clauses(Vec<Clause>),
+}
+
+struct Clause {
+    field: String,
+    op: ClauseOp,
+    /// `None` for `is_null`/`is_not_null`, which need no comparison value.
+    expected: Option<Expected>,
+}
+
+#[derive(Clone, Copy)]
+enum ClauseOp {
+    Eq,
+    Neq,
+    IsNull,
+    IsNotNull,
+}
+
+enum Expected {
+    /// Resolved against the acting principal at evaluation time.
+    Claim(String),
+    Literal(Value),
+}
+
+/// Parse a permission's `filters`/`checks` JSON array into a [`Restriction`].
 ///
-/// Only `operator: eq` and `claim: id` are supported, which covers scoping rows
-/// to their owner. Anything else matches nothing rather than everything.
+/// `None`, a non-array, or an empty array means "no restriction." Any element
+/// that isn't an object, is missing `field`, uses an unsupported operator, or
+/// (for `eq`/`neq`) supplies neither `claim` nor `value`, fails the *whole*
+/// set closed — a permission filter the server can't fully understand must
+/// never be treated as looser than intended.
+fn parse_restriction(value: Option<&Value>) -> Restriction {
+    let Some(array) = value.and_then(Value::as_array) else {
+        return Restriction::AllowAll;
+    };
+    if array.is_empty() {
+        return Restriction::AllowAll;
+    }
+
+    let mut clauses = Vec::with_capacity(array.len());
+    for entry in array {
+        let Some(obj) = entry.as_object() else {
+            tracing::warn!(?entry, "permission filter is not an object — rejecting");
+            return Restriction::DenyAll;
+        };
+        let Some(field) = obj.get("field").and_then(Value::as_str) else {
+            tracing::warn!(?entry, "permission filter is missing `field` — rejecting");
+            return Restriction::DenyAll;
+        };
+        let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
+        let op = match operator {
+            "eq" => ClauseOp::Eq,
+            "neq" => ClauseOp::Neq,
+            "is_null" => ClauseOp::IsNull,
+            "is_not_null" => ClauseOp::IsNotNull,
+            other => {
+                tracing::warn!(
+                    op = other,
+                    "unsupported permission filter operator — rejecting"
+                );
+                return Restriction::DenyAll;
+            }
+        };
+        let expected = match op {
+            ClauseOp::IsNull | ClauseOp::IsNotNull => None,
+            ClauseOp::Eq | ClauseOp::Neq => {
+                if let Some(claim) = obj.get("claim").and_then(Value::as_str) {
+                    Some(Expected::Claim(claim.to_owned()))
+                } else if let Some(literal) = obj.get("value") {
+                    Some(Expected::Literal(literal.clone()))
+                } else {
+                    tracing::warn!(
+                        field,
+                        "permission filter needs `claim` or `value` — rejecting"
+                    );
+                    return Restriction::DenyAll;
+                }
+            }
+        };
+        clauses.push(Clause {
+            field: field.to_owned(),
+            op,
+            expected,
+        });
+    }
+    Restriction::Clauses(clauses)
+}
+
+/// Check a record against a permission's `filters`. No filters means it
+/// matches; a malformed or unsupported filter set matches nothing.
 pub(super) fn row_matches_filters(
     record: &Record,
     filters: Option<&Value>,
     principal: Option<&Principal>,
 ) -> bool {
-    let Some(filter_array) = filters.and_then(Value::as_array) else {
-        return true;
-    };
-    if filter_array.is_empty() {
-        return true;
+    match parse_restriction(filters) {
+        Restriction::AllowAll => true,
+        Restriction::DenyAll => false,
+        Restriction::Clauses(clauses) => clauses
+            .iter()
+            .all(|clause| clause_matches(clause, record, principal)),
     }
-    for filter in filter_array {
-        let Some(obj) = filter.as_object() else {
-            tracing::warn!(?filter, "permission filter is not an object — rejecting");
-            return false;
-        };
-        let field = obj.get("field").and_then(Value::as_str).unwrap_or("");
-        let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
-        let claim = obj.get("claim").and_then(Value::as_str);
-        let expected = claim.and_then(|c| resolve_claim(c, principal));
-        let actual = record.data.get(field);
-        if !filter_op_matches(operator, actual, expected.as_ref()) {
-            return false;
-        }
-    }
-    true
 }
 
-/// Look up what a `claim:` in a permission filter refers to, as a UUID string.
+fn clause_matches(clause: &Clause, record: &Record, principal: Option<&Principal>) -> bool {
+    let actual = record.data.get(clause.field.as_str());
+    match clause.op {
+        ClauseOp::IsNull => actual.is_none_or(Value::is_null),
+        ClauseOp::IsNotNull => actual.is_some_and(|v| !v.is_null()),
+        // An unresolved claim (e.g. `id` for a service account) can't satisfy
+        // either `eq` or `neq` — both fail closed rather than one of them
+        // silently flipping to "matches everything."
+        ClauseOp::Eq => resolve_expected(clause, principal).is_some_and(|e| actual == Some(&e)),
+        ClauseOp::Neq => resolve_expected(clause, principal).is_some_and(|e| actual != Some(&e)),
+    }
+}
+
+fn resolve_expected(clause: &Clause, principal: Option<&Principal>) -> Option<Value> {
+    match clause.expected.as_ref() {
+        Some(Expected::Claim(claim)) => resolve_claim(claim, principal),
+        Some(Expected::Literal(value)) => Some(value.clone()),
+        None => None,
+    }
+}
+
+/// Look up what a `claim:` in a permission filter/check refers to, as a UUID
+/// string.
 ///
 /// `id` means the acting person, so a service account gets `None` and matches
 /// nothing. Scope rows to a service account with `service_account_id` instead.
-fn resolve_claim(claim: &str, principal: Option<&Principal>) -> Option<Value> {
+pub(super) fn resolve_claim(claim: &str, principal: Option<&Principal>) -> Option<Value> {
     let principal = principal?;
     match claim {
         "id" => principal
@@ -81,7 +183,7 @@ fn resolve_claim(claim: &str, principal: Option<&Principal>) -> Option<Value> {
             .map(|id| Value::String(id.to_string()))
             .or_else(|| {
                 tracing::debug!(
-                    "permission filter claims `id` but the caller is not a user — failing closed",
+                    "permission claims `id` but the caller is not a user — failing closed",
                 );
                 None
             }),
@@ -95,19 +197,68 @@ fn resolve_claim(claim: &str, principal: Option<&Principal>) -> Option<Value> {
     }
 }
 
-fn filter_op_matches(op: &str, actual: Option<&Value>, expected: Option<&Value>) -> bool {
-    match op {
-        "eq" => match (actual, expected) {
-            (Some(a), Some(e)) => a == e,
-            _ => false,
-        },
-        other => {
-            tracing::warn!(
-                op = other,
-                "unsupported row-filter operator — failing closed"
-            );
-            false
+/// Outcome of translating a permission's `filters` into SQL-ready [`DbFilter`]s.
+pub(super) enum DbFilterOutcome {
+    /// No filters — list/count run unrestricted.
+    AllowAll,
+    /// The filter set was malformed, used an unsupported operator, or relies
+    /// on a claim the caller can't satisfy — the query must match zero rows.
+    MatchNone,
+    Filters(Vec<DbFilter>),
+}
+
+/// Translate a permission's `filters` into `DbFilter`s for `index`/`count`, so
+/// row-level scoping is enforced in SQL rather than only after fetching rows.
+pub(super) fn filters_to_db(
+    filters: Option<&Value>,
+    principal: Option<&Principal>,
+) -> DbFilterOutcome {
+    match parse_restriction(filters) {
+        Restriction::AllowAll => DbFilterOutcome::AllowAll,
+        Restriction::DenyAll => DbFilterOutcome::MatchNone,
+        Restriction::Clauses(clauses) => {
+            let mut out = Vec::with_capacity(clauses.len());
+            for clause in &clauses {
+                match clause_to_db_filter(clause, principal) {
+                    Some(filter) => out.push(filter),
+                    None => return DbFilterOutcome::MatchNone,
+                }
+            }
+            DbFilterOutcome::Filters(out)
         }
+    }
+}
+
+fn clause_to_db_filter(clause: &Clause, principal: Option<&Principal>) -> Option<DbFilter> {
+    let (op, value) = match clause.op {
+        ClauseOp::IsNull => (DbFilterOp::IsNull, DbFilterValue::None),
+        ClauseOp::IsNotNull => (DbFilterOp::IsNotNull, DbFilterValue::None),
+        ClauseOp::Eq => (DbFilterOp::Eq, expected_db_value(clause, principal)?),
+        ClauseOp::Neq => (DbFilterOp::Neq, expected_db_value(clause, principal)?),
+    };
+    Some(DbFilter {
+        field: clause.field.clone(),
+        // Permission-scoped fields are compared as JSONB text — the same
+        // `(data->>'field')` accessor the row-level Rust comparison mirrors.
+        kind: FieldKind::Text,
+        op,
+        value,
+    })
+}
+
+fn expected_db_value(clause: &Clause, principal: Option<&Principal>) -> Option<DbFilterValue> {
+    let expected = resolve_expected(clause, principal)?;
+    Some(DbFilterValue::Text(value_to_text(&expected)))
+}
+
+/// Stringify a JSON value the way the row-level `==` comparison implicitly
+/// does, so the SQL text filter agrees with the in-memory one.
+fn value_to_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null | Value::Array(_) | Value::Object(_) => value.to_string(),
     }
 }
 
@@ -115,11 +266,13 @@ fn filter_op_matches(op: &str, actual: Option<&Value>, expected: Option<&Value>)
 mod tests {
     use chrono::Utc;
     use db::auth::{ServiceAccountRow, UserRow};
-    use db::{FieldRow, PermissionRow, Record};
+    use db::{DbFilterOp, DbFilterValue, FieldRow, PermissionRow, Record};
     use serde_json::{Value, json};
     use uuid::Uuid;
 
-    use super::{filter_op_matches, pick_permission, project_fields, row_matches_filters};
+    use super::{
+        DbFilterOutcome, filters_to_db, pick_permission, project_fields, row_matches_filters,
+    };
     use crate::context::Action;
     use crate::handlers::auth::principal::{KeyOwner, Principal};
 
@@ -332,16 +485,187 @@ mod tests {
     }
 
     #[test]
-    fn filter_op_matches_eq_requires_both_sides_present_and_equal() {
-        let a = json!("x");
-        assert!(filter_op_matches("eq", Some(&a), Some(&a)));
-        assert!(!filter_op_matches("eq", Some(&a), Some(&json!("y"))));
-        assert!(!filter_op_matches("eq", None, Some(&a)));
+    fn row_matches_filters_accepts_a_literal_value_match() {
+        let rec = record(json!({ "status": "published" }));
+        let filters = json!([{ "field": "status", "operator": "eq", "value": "published" }]);
+        assert!(row_matches_filters(&rec, Some(&filters), None));
     }
 
     #[test]
-    fn filter_op_matches_fails_closed_on_an_unknown_operator() {
-        let a = json!("x");
-        assert!(!filter_op_matches("contains", Some(&a), Some(&a)));
+    fn row_matches_filters_rejects_a_literal_value_mismatch() {
+        let rec = record(json!({ "status": "draft" }));
+        let filters = json!([{ "field": "status", "operator": "eq", "value": "published" }]);
+        assert!(!row_matches_filters(&rec, Some(&filters), None));
+    }
+
+    #[test]
+    fn row_matches_filters_neq_rejects_an_equal_value() {
+        let rec = record(json!({ "status": "draft" }));
+        let filters = json!([{ "field": "status", "operator": "neq", "value": "draft" }]);
+        assert!(!row_matches_filters(&rec, Some(&filters), None));
+    }
+
+    #[test]
+    fn row_matches_filters_neq_accepts_a_different_value() {
+        let rec = record(json!({ "status": "published" }));
+        let filters = json!([{ "field": "status", "operator": "neq", "value": "draft" }]);
+        assert!(row_matches_filters(&rec, Some(&filters), None));
+    }
+
+    #[test]
+    fn row_matches_filters_neq_fails_closed_for_an_unresolvable_claim() {
+        // A service account can't satisfy `neq claim:id` either — the clause
+        // must not flip to "matches everything" just because it's negated.
+        let account_id = Uuid::new_v4();
+        let rec = record(json!({ "owner_id": Uuid::new_v4().to_string() }));
+        let filters = json!([{ "field": "owner_id", "operator": "neq", "claim": "id" }]);
+        let principal = service_account_principal(account_id);
+        assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
+    }
+
+    #[test]
+    fn row_matches_filters_is_null_matches_an_absent_or_null_field() {
+        let absent = record(json!({}));
+        let null = record(json!({ "deleted_at": null }));
+        let present = record(json!({ "deleted_at": "2024-01-01" }));
+        let filters = json!([{ "field": "deleted_at", "operator": "is_null" }]);
+        assert!(row_matches_filters(&absent, Some(&filters), None));
+        assert!(row_matches_filters(&null, Some(&filters), None));
+        assert!(!row_matches_filters(&present, Some(&filters), None));
+    }
+
+    #[test]
+    fn row_matches_filters_is_not_null_matches_a_present_non_null_field() {
+        let present = record(json!({ "deleted_at": "2024-01-01" }));
+        let absent = record(json!({}));
+        let filters = json!([{ "field": "deleted_at", "operator": "is_not_null" }]);
+        assert!(row_matches_filters(&present, Some(&filters), None));
+        assert!(!row_matches_filters(&absent, Some(&filters), None));
+    }
+
+    #[test]
+    fn row_matches_filters_fails_closed_when_eq_has_neither_claim_nor_value() {
+        let rec = record(json!({ "owner_id": "abc" }));
+        let filters = json!([{ "field": "owner_id", "operator": "eq" }]);
+        assert!(!row_matches_filters(&rec, Some(&filters), None));
+    }
+
+    #[test]
+    fn filters_to_db_allows_all_when_absent() {
+        assert!(matches!(
+            filters_to_db(None, None),
+            DbFilterOutcome::AllowAll
+        ));
+    }
+
+    #[test]
+    fn filters_to_db_allows_all_when_empty() {
+        let filters = json!([]);
+        assert!(matches!(
+            filters_to_db(Some(&filters), None),
+            DbFilterOutcome::AllowAll
+        ));
+    }
+
+    #[test]
+    fn filters_to_db_builds_an_eq_filter_from_a_resolved_claim() {
+        let user_id = Uuid::new_v4();
+        let filters = json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }]);
+        let principal = principal_with_id(user_id);
+        match filters_to_db(Some(&filters), Some(&principal)) {
+            DbFilterOutcome::Filters(fs) => {
+                assert_eq!(fs.len(), 1);
+                assert_eq!(fs[0].field, "owner_id");
+                assert_eq!(fs[0].op, DbFilterOp::Eq);
+                assert!(
+                    matches!(&fs[0].value, DbFilterValue::Text(s) if s == &user_id.to_string())
+                );
+            }
+            DbFilterOutcome::AllowAll | DbFilterOutcome::MatchNone => {
+                panic!("expected a concrete filter set")
+            }
+        }
+    }
+
+    #[test]
+    fn filters_to_db_builds_a_neq_filter_from_a_literal_value() {
+        let filters = json!([{ "field": "status", "operator": "neq", "value": "draft" }]);
+        match filters_to_db(Some(&filters), None) {
+            DbFilterOutcome::Filters(fs) => {
+                assert_eq!(fs.len(), 1);
+                assert_eq!(fs[0].op, DbFilterOp::Neq);
+                assert!(matches!(&fs[0].value, DbFilterValue::Text(s) if s == "draft"));
+            }
+            DbFilterOutcome::AllowAll | DbFilterOutcome::MatchNone => {
+                panic!("expected a concrete filter set")
+            }
+        }
+    }
+
+    #[test]
+    fn filters_to_db_builds_is_null_and_is_not_null_with_no_value() {
+        let filters = json!([{ "field": "deleted_at", "operator": "is_null" }]);
+        match filters_to_db(Some(&filters), None) {
+            DbFilterOutcome::Filters(fs) => {
+                assert_eq!(fs.len(), 1);
+                assert_eq!(fs[0].op, DbFilterOp::IsNull);
+                assert!(matches!(fs[0].value, DbFilterValue::None));
+            }
+            DbFilterOutcome::AllowAll | DbFilterOutcome::MatchNone => {
+                panic!("expected a concrete filter set")
+            }
+        }
+    }
+
+    #[test]
+    fn filters_to_db_matches_none_on_an_unresolvable_claim() {
+        let account_id = Uuid::new_v4();
+        let filters = json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }]);
+        let principal = service_account_principal(account_id);
+        assert!(matches!(
+            filters_to_db(Some(&filters), Some(&principal)),
+            DbFilterOutcome::MatchNone
+        ));
+    }
+
+    #[test]
+    fn filters_to_db_matches_none_on_a_malformed_entry() {
+        let filters = json!(["not-an-object"]);
+        assert!(matches!(
+            filters_to_db(Some(&filters), None),
+            DbFilterOutcome::MatchNone
+        ));
+    }
+
+    #[test]
+    fn filters_to_db_matches_none_on_an_unsupported_operator() {
+        let filters = json!([{ "field": "owner_id", "operator": "gt", "value": "x" }]);
+        assert!(matches!(
+            filters_to_db(Some(&filters), None),
+            DbFilterOutcome::MatchNone
+        ));
+    }
+
+    #[test]
+    fn filters_to_db_stringifies_number_and_bool_literals_as_text() {
+        let filters = json!([{ "field": "views", "operator": "eq", "value": 5 }]);
+        match filters_to_db(Some(&filters), None) {
+            DbFilterOutcome::Filters(fs) => {
+                assert!(matches!(&fs[0].value, DbFilterValue::Text(s) if s == "5"));
+            }
+            DbFilterOutcome::AllowAll | DbFilterOutcome::MatchNone => {
+                panic!("expected a concrete filter set")
+            }
+        }
+
+        let filters = json!([{ "field": "active", "operator": "eq", "value": true }]);
+        match filters_to_db(Some(&filters), None) {
+            DbFilterOutcome::Filters(fs) => {
+                assert!(matches!(&fs[0].value, DbFilterValue::Text(s) if s == "true"));
+            }
+            DbFilterOutcome::AllowAll | DbFilterOutcome::MatchNone => {
+                panic!("expected a concrete filter set")
+            }
+        }
     }
 }

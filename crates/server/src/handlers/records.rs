@@ -33,6 +33,7 @@ use crate::state::AppState;
 pub(crate) async fn index(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
+    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
     let opts = match list_query::parse(&raw, &ctx) {
@@ -46,7 +47,10 @@ pub(crate) async fn index(
     let scope = state
         .telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
-    match scope.run(state.records().index(&ctx, &opts)).await {
+    match scope
+        .run(state.records().index(&ctx, principal.as_ref(), &opts))
+        .await
+    {
         Ok(ListResult {
             data,
             included,
@@ -68,6 +72,7 @@ pub(crate) async fn index(
 pub(crate) async fn show(
     State(state): State<AppState>,
     Extension(ctx): Extension<ResourceContext>,
+    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
     Path((_, id)): Path<(String, Uuid)>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
@@ -83,7 +88,10 @@ pub(crate) async fn show(
         .telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
-    match scope.run(state.records().show(&ctx, &opts, id)).await {
+    match scope
+        .run(state.records().show(&ctx, principal.as_ref(), &opts, id))
+        .await
+    {
         Ok(ShowResult { data, included }) => {
             scope.record_found(true);
             finalize(data, included, None).into_response()
@@ -358,11 +366,13 @@ pub(crate) async fn import(
             // no human, rather than to a stand-in one.
             let created_by = principal.as_ref().and_then(Principal::user_id);
             match scope
-                .run(
-                    state
-                        .records()
-                        .import_dispatch(&ctx, &parsed, created_by, &resource_name),
-                )
+                .run(state.records().import_dispatch(
+                    &ctx,
+                    principal.as_ref(),
+                    &parsed,
+                    created_by,
+                    &resource_name,
+                ))
                 .await
             {
                 Ok(dispatch) => import_accepted_response(&dispatch),

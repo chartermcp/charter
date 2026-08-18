@@ -16,6 +16,7 @@
 )]
 
 use integration_tests::{TestApp, step, unique_email};
+use serde_json::Value;
 use uuid::Uuid;
 
 /// The `homes` fixture grants the `agent` role read access, so a service
@@ -57,7 +58,7 @@ async fn step_whoami_resolves_a_service_account(app: &TestApp) {
         .await
         .expect("request completes");
     assert_eq!(response.status(), 200);
-    let body: serde_json::Value = response.json().await.expect("json body");
+    let body: Value = response.json().await.expect("json body");
     assert_eq!(body["data"]["type"], "serviceAccount");
 }
 
@@ -179,6 +180,37 @@ async fn step_a_service_account_fails_closed_against_an_owner_scoped_permission(
         .register_owner_scoped_resource("notes_scoped_a", "agent", "id", account_id)
         .await;
 
+    // `index`/`show` must apply the same row-filter as the write path: the
+    // row exists, but claim `id` can't resolve for a service account, so it
+    // must be invisible to both, not just unreachable via delete.
+    let list_response = app
+        .client
+        .get(app.url("/v1/notes_scoped_a"))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(list_response.status(), 200, "list itself is permitted");
+    let list_body: Value = list_response.json().await.expect("list body is JSON");
+    assert_eq!(
+        list_body["data"].as_array().map(Vec::len),
+        Some(0),
+        "an unresolvable claim must filter the row out of the list, not just error: {list_body}"
+    );
+
+    let show_response = app
+        .client
+        .get(app.url(&format!("/v1/notes_scoped_a/{row_id}")))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(
+        show_response.status(),
+        404,
+        "same fail-closed rule as delete: exists but isn't yours reads as not found"
+    );
+
     let response = app
         .client
         .delete(app.url(&format!("/v1/notes_scoped_a/{row_id}")))
@@ -214,6 +246,39 @@ async fn step_a_service_account_matches_a_permission_scoped_to_its_own_claim(app
     let row_id = app
         .register_owner_scoped_resource("notes_scoped_b", "agent", "service_account_id", account_id)
         .await;
+
+    let list_response = app
+        .client
+        .get(app.url("/v1/notes_scoped_b"))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(list_response.status(), 200);
+    let list_body: Value = list_response.json().await.expect("list body is JSON");
+    let row_id_str = row_id.to_string();
+    let listed = list_body["data"]
+        .as_array()
+        .expect("data is an array")
+        .iter()
+        .any(|r| r["id"].as_str() == Some(row_id_str.as_str()));
+    assert!(
+        listed,
+        "claim `service_account_id` should resolve and the row should be listed: {list_body}"
+    );
+
+    let show_response = app
+        .client
+        .get(app.url(&format!("/v1/notes_scoped_b/{row_id}")))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(
+        show_response.status(),
+        200,
+        "claim `service_account_id` should resolve and match the row on show, too"
+    );
 
     let response = app
         .client

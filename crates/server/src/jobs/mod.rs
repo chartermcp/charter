@@ -4,6 +4,7 @@
 //! single place that says which ones a worker process actually runs.
 
 pub mod import_batch;
+pub mod ssrf;
 pub mod webhook_delivery;
 
 pub use import_batch::ImportBatchJob;

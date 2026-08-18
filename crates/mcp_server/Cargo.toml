@@ -40,6 +40,12 @@ uuid = { version = "1", features = ["serde"] }
 # the `RegistryError::Validation(errors)` variant, so this stays out of
 # `[dependencies]`.
 validation = { path = "../validation" }
+# Only to implement `db::Database` for an in-memory fake in
+# `require_enabled_resource`'s tests — the same mechanism `db::Postgres` uses
+# for the real port, so the fake's method signatures match without hand-writing
+# the desugared `async_trait` shape.
+async-trait = "0.1"
+tokio = { version = "1.52.3", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

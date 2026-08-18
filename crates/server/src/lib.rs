@@ -295,10 +295,16 @@ impl Server {
         listener: tokio::net::TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await
-            .ok();
+        // `with_connect_info` surfaces the real TCP peer address to handlers
+        // via `ConnectInfo`, so throttling can key on it instead of a
+        // client-supplied (and therefore spoofable) header.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown)
+        .await
+        .ok();
     }
 }
 

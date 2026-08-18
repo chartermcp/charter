@@ -111,6 +111,7 @@ mod tests {
             trusted_origins: Vec::new(),
             password_policy: credentials::PasswordPolicy::default(),
             providers: OAuthProviders::default(),
+            trusted_proxies: Vec::new(),
         }
     }
 

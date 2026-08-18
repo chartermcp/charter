@@ -39,6 +39,18 @@ pub fn verify(password: &str, phc: &str) -> Result<bool> {
         .is_ok())
 }
 
+/// Run a throwaway verification so a request for a nonexistent account costs
+/// the same as one for a real account, removing the timing signal that would
+/// otherwise reveal which emails exist.
+pub fn verify_dummy(password: &str) {
+    use std::sync::LazyLock;
+    static DUMMY: LazyLock<Option<String>> =
+        LazyLock::new(|| hash("charter-timing-equalizer").ok());
+    if let Some(phc) = DUMMY.as_ref() {
+        let _ = verify(password, phc);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +70,18 @@ mod tests {
             a, b,
             "two hashes of the same password should differ (random salts)"
         );
+    }
+
+    #[test]
+    fn verify_dummy_never_panics() {
+        verify_dummy("");
+        verify_dummy("anything at all");
+    }
+
+    #[test]
+    fn verify_still_round_trips_after_dummy_use() {
+        verify_dummy("noise");
+        let h = hash("correct horse battery staple").unwrap();
+        assert!(verify("correct horse battery staple", &h).unwrap());
     }
 }

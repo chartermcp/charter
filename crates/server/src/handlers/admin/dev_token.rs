@@ -4,12 +4,13 @@
 //! Only registered when a dev issuer exists, which only `charter dev` can
 //! produce. It isn't disabled in production; it simply isn't there.
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use std::time::Duration;
 use validation::{Document, Valid, Validate, ValidationErrors, resource};
 
@@ -38,6 +39,7 @@ impl Validate for DevTokenRequest {
 pub(crate) async fn handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Valid(body): Valid<DevTokenRequest>,
 ) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
@@ -50,35 +52,38 @@ pub(crate) async fn handler(
             return Err(AuthError::Forbidden);
         };
 
-        let ip = client_ip(&headers);
+        let trusted_proxies = &state.auth().config().trusted_proxies;
+        let ip = client_ip(&headers, Some(peer.ip()), trusted_proxies);
         let email = body.email.trim().to_lowercase();
         let scope = format!("admin-dev-token:{email}");
         let throttles = state.auth().token_throttles();
         let window_cutoff = throttle::window_cutoff(Utc::now());
 
         // Before hashing, so a locked-out attacker can't keep us busy.
-        throttle::check_and_throttle(&throttles, &scope, &ip, window_cutoff).await?;
+        throttle::check_and_throttle_both(&throttles, &scope, &ip, window_cutoff).await?;
 
         let admin = admin_auth.admins().find_by_email(&email).await?;
 
         // No such admin, no password set, wrong password, and disabled all
         // fail identically.
         let Some(admin) = admin.filter(|a| !a.disabled) else {
-            throttles.record_failure(&scope, &ip, window_cutoff).await?;
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
 
         let Some(stored) = admin.password_hash.as_deref() else {
-            throttles.record_failure(&scope, &ip, window_cutoff).await?;
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
 
         if !password::verify(&body.password, stored)? {
-            throttles.record_failure(&scope, &ip, window_cutoff).await?;
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
             return Err(AuthError::InvalidCredentials);
         }
 
-        drop(throttles.clear(&scope, &ip).await);
+        throttle::clear_both(&throttles, &scope, &ip).await;
 
         // `sub` is the admin's own id, so first use links back to this row.
         let token = issuer

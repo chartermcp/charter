@@ -193,6 +193,62 @@ async fn step_rejects_unknown_email_without_enumeration(app: &TestApp) {
     assert_eq!(users, 0, "no user row should exist for the unknown email");
 }
 
+async fn step_throttles_after_repeated_failures(app: &TestApp) {
+    step("throttles_after_repeated_failures");
+
+    let email = format!("throttle-{}@example.test", Uuid::new_v4());
+    app.signup(&app.client, "Alice Example", &email, PASSWORD)
+        .await;
+
+    let anon = TestApp::cookie_client();
+    let wrong = json!({ "email": email, "password": "wrong" });
+
+    // 5 failures consume the window (the harness trusts the loopback peer,
+    // so `X-Forwarded-For` still simulates a distinct source IP here).
+    for attempt in 1..=5 {
+        let response = anon
+            .post(app.url("/api/auth/sign-in/email"))
+            .header("x-forwarded-for", "203.0.113.9")
+            .json(&wrong)
+            .send()
+            .await
+            .expect("request completes");
+        assert_eq!(
+            response.status(),
+            401,
+            "attempt {attempt}: should be 401 INVALID_CREDENTIALS"
+        );
+    }
+
+    // 6th attempt is rate-limited even with the correct password: the
+    // throttle is a pre-check, before any password verification runs.
+    let response = anon
+        .post(app.url("/api/auth/sign-in/email"))
+        .header("x-forwarded-for", "203.0.113.9")
+        .json(&json!({ "email": email, "password": PASSWORD }))
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(response.status(), 429, "expected 429 Too Many Requests");
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("RATE_LIMITED"));
+
+    // A second source IP does NOT get a fresh budget: the per-email global
+    // bucket already used its 5 attempts, so this is still throttled.
+    let other_ip = anon
+        .post(app.url("/api/auth/sign-in/email"))
+        .header("x-forwarded-for", "198.51.100.77")
+        .json(&wrong)
+        .send()
+        .await
+        .expect("request completes");
+    assert_eq!(
+        other_ip.status(),
+        429,
+        "the global per-email bucket caps attempts across rotated IPs"
+    );
+}
+
 async fn step_echoes_callback_url(app: &TestApp) {
     step("echoes_callback_url");
 
@@ -223,4 +279,7 @@ async fn sign_in_email_lifecycle() {
     step_rejects_wrong_password(&app).await;
     step_rejects_unknown_email_without_enumeration(&app).await;
     step_echoes_callback_url(&app).await;
+    // Throttle-accruing step runs last: it exhausts the bucket for its own
+    // unique email, so ordering it after the other steps avoids poisoning them.
+    step_throttles_after_repeated_failures(&app).await;
 }

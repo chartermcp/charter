@@ -54,7 +54,14 @@ async fn serve(app: axum::Router) -> String {
         .expect("bind ephemeral port");
     let address = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("axum::serve");
+        // `with_connect_info` mirrors `charter serve`'s wiring: the sign-in
+        // handler throttles on the real peer address via `ConnectInfo`.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .expect("axum::serve");
     });
     format!("http://{address}")
 }

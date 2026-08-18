@@ -670,6 +670,7 @@ mod tests {
             trusted_origins: trusted.into_iter().map(String::from).collect(),
             password_policy: credentials::PasswordPolicy::default(),
             providers: OAuthProviders::default(),
+            trusted_proxies: Vec::new(),
         }
     }
 

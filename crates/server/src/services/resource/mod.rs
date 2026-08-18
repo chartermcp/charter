@@ -23,6 +23,7 @@ use crate::http::list_query::ListOptions;
 use crate::jobs::ImportBatchJob;
 use crate::services::webhook::WebhookService;
 
+mod checks;
 mod csv_staging;
 mod filters;
 mod sideload;
@@ -129,16 +130,35 @@ impl ResourceService {
     }
 
     /// List records as a JSON:API collection, projecting attributes to the
-    /// role-allowed fields (narrowed by `?fields=` when present).
+    /// role-allowed fields (narrowed by `?fields=` when present) and scoping
+    /// rows to the permission's `filters` (e.g. "only rows you own").
     pub(crate) async fn index(
         &self,
         ctx: &ResourceContext,
+        principal: Option<&Principal>,
         opts: &ListOptions,
     ) -> Result<ListResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
         let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
 
-        let db_opts = opts.to_db();
+        let mut db_opts = opts.to_db();
+        match filters::filters_to_db(ctx.filters.as_ref(), principal) {
+            filters::DbFilterOutcome::AllowAll => {}
+            // The filter set can never be satisfied (e.g. an unresolvable
+            // claim) — short-circuit rather than issue a query that would
+            // return the same empty result anyway.
+            filters::DbFilterOutcome::MatchNone => {
+                return Ok(ListResult {
+                    data: vec![],
+                    included: vec![],
+                    limit: opts.limit,
+                    offset: opts.offset,
+                    total: 0,
+                });
+            }
+            filters::DbFilterOutcome::Filters(row_filters) => db_opts.filters.extend(row_filters),
+        }
+
         // Independent reads — run concurrently instead of two round-trips.
         let list = async {
             self.db.list(resource_name, &db_opts).await.map_err(|err| {
@@ -161,7 +181,7 @@ impl ResourceService {
         };
         let (rows, total) = tokio::try_join!(list, count)?;
 
-        let sideload = self.resolve_includes(ctx, opts, &rows).await?;
+        let sideload = self.resolve_includes(ctx, principal, opts, &rows).await?;
         let data: Vec<Value> = rows
             .into_iter()
             .map(|r| build_object(resource_name, r, &attribute_fields, &sideload.by_parent))
@@ -177,10 +197,13 @@ impl ResourceService {
     }
 
     /// Fetch a single record as a JSON:API resource object, projected to the
-    /// caller-allowed fields, with any requested `?include=` sideloads.
+    /// caller-allowed fields, with any requested `?include=` sideloads. A row
+    /// the permission's `filters` reject is reported as `NotFound`, same as a
+    /// missing id, so existence isn't leaked.
     pub(crate) async fn show(
         &self,
         ctx: &ResourceContext,
+        principal: Option<&Principal>,
         opts: &ListOptions,
         id: Uuid,
     ) -> Result<ShowResult, ServiceError> {
@@ -195,9 +218,18 @@ impl ResourceService {
                 });
             }
         };
+        if !filters::row_matches_filters(&row, ctx.filters.as_ref(), principal) {
+            tracing::debug!(
+                resource = %resource_name,
+                %id,
+                role = %ctx.role,
+                "row-filter rejected read",
+            );
+            return Err(ServiceError::NotFound);
+        }
 
         let sideload = self
-            .resolve_includes(ctx, opts, std::slice::from_ref(&row))
+            .resolve_includes(ctx, principal, opts, std::slice::from_ref(&row))
             .await?;
         let data = build_object(resource_name, row, &ctx.allowed_fields, &sideload.by_parent);
         Ok(ShowResult {
@@ -209,6 +241,7 @@ impl ResourceService {
     async fn resolve_includes(
         &self,
         ctx: &ResourceContext,
+        principal: Option<&Principal>,
         opts: &ListOptions,
         rows: &[Record],
     ) -> Result<sideload::Sideload, ServiceError> {
@@ -220,7 +253,7 @@ impl ResourceService {
         }
         // Call the resolver even when `rows` is empty so include-permission
         // validation still runs, yielding 400 rather than a silent 200 [].
-        match sideload::resolve(self, ctx, rows, &opts.include, &ctx.role).await {
+        match sideload::resolve(self, ctx, principal, rows, &opts.include, &ctx.role).await {
             Ok(s) => Ok(s),
             Err(sideload::SideloadError::BadRequest(errors)) => {
                 Err(ServiceError::BadParams(errors))
@@ -251,9 +284,11 @@ impl ResourceService {
 
         check_type(type_name.as_deref(), resource_name)?;
 
-        let projected =
+        let mut projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
+        checks::apply_checks(&mut projected, ctx.checks.as_ref(), principal)
+            .map_err(ServiceError::Validation)?;
 
         match self
             .db
@@ -306,9 +341,11 @@ impl ResourceService {
         // Check row-ownership before spending validation cycles on the body.
         let existing = self.load_writable_row(ctx, principal, id).await?;
 
-        let projected =
+        let mut projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
+        checks::apply_checks(&mut projected, ctx.checks.as_ref(), principal)
+            .map_err(ServiceError::Validation)?;
 
         match self
             .db
@@ -371,6 +408,11 @@ impl ResourceService {
             Map::new()
         };
         merged.extend(projected);
+        // Re-stamp ownership on every patch, not just on create: a partial
+        // update must not be a way to drift a checked field off its
+        // server-injected value.
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
+            .map_err(ServiceError::Validation)?;
         match self
             .db
             .update(resource_name, existing.id, &Value::Object(merged))
@@ -528,6 +570,7 @@ impl ResourceService {
     pub(crate) async fn import_dispatch(
         &self,
         ctx: &ResourceContext,
+        principal: Option<&Principal>,
         parsed: &ParsedCsv,
         created_by: Option<Uuid>,
         resource_name: &str,
@@ -547,13 +590,21 @@ impl ResourceService {
             });
         }
 
-        let validated = match validate_rows(parsed, &ctx.allowed_fields) {
+        let mut validated = match validate_rows(parsed, &ctx.allowed_fields) {
             Ok(v) => v,
             Err(errs) => return Err(ServiceError::RowValidation(errs)),
         };
 
         if validated.is_empty() {
             return Err(ServiceError::EmptyCsv);
+        }
+
+        // Same server-injected fields a single-row create/update would apply —
+        // otherwise `checks` (e.g. `author_id: claim:id`) would be enforced on
+        // every write path except the bulk one.
+        for row in &mut validated {
+            checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), principal)
+                .map_err(ServiceError::Validation)?;
         }
 
         let Ok(total_rows) = i32::try_from(validated.len()) else {

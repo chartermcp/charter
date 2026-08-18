@@ -1,6 +1,7 @@
 //! The MCP tool surface over the [`db::Database`] port and the [`registry`]
-//! validate-then-persist layer: `get_record`/`list_records` wrap the port,
-//! the schema-mutation tools wrap `registry::{Resources, Fields, Permissions}`.
+//! validate-then-persist layer: `get_record`/`list_records` wrap the port
+//! (gated on the addressed resource existing and being enabled), the
+//! schema-mutation tools wrap `registry::{Resources, Fields, Permissions}`.
 //!
 //! Filter, sort, and paging semantics must stay in sync with the HTTP query
 //! grammar in `crates/server/src/http/list_query.rs`.
@@ -156,6 +157,8 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<GetRecordParams>,
     ) -> Result<Json<GetRecordResult>, ErrorData> {
+        require_enabled_resource(&self.db, &params.table).await?;
+
         let record = self
             .db
             .get(&params.table, params.id)
@@ -188,6 +191,8 @@ impl DatabaseService {
             limit,
             offset,
         } = params;
+
+        require_enabled_resource(&self.db, &table).await?;
 
         let query = build_query(filters, sort, limit, offset)
             .map_err(|detail| ErrorData::invalid_params(detail, None))?;
@@ -489,6 +494,30 @@ fn group_of(name: &str) -> ToolGroup {
     }
 }
 
+/// Reject `get_record`/`list_records` against a resource that doesn't exist or
+/// is disabled.
+///
+/// The HTTP data plane 404s a disabled resource (`resource_context` in the
+/// `server` crate), so this raw-table read path must refuse it too, instead of
+/// bypassing the registry's authorization model entirely. Missing and disabled
+/// get the same message, matching the HTTP behaviour of not letting a caller
+/// tell the two apart.
+async fn require_enabled_resource(db: &Arc<dyn Database>, table: &str) -> Result<(), ErrorData> {
+    let found = db::Resources::new(Arc::clone(db))
+        .find(table)
+        .await
+        .map_err(|err| registry_error(RegistryError::from(err)))?;
+
+    if found.is_some_and(|found| found.resource.enabled) {
+        Ok(())
+    } else {
+        Err(ErrorData::invalid_params(
+            format!("no such resource: {table:?}"),
+            None,
+        ))
+    }
+}
+
 /// Resolve a resource name-or-UUID into its id via [`db::Resources::find`],
 /// which accepts either form.
 async fn resolve_resource_id(db: &Arc<dyn Database>, id_or_name: &str) -> Result<Uuid, ErrorData> {
@@ -504,10 +533,277 @@ async fn resolve_resource_id(db: &Arc<dyn Database>, id_or_name: &str) -> Result
 
 #[cfg(test)]
 mod tests {
-    use rmcp::model::ProtocolVersion;
-    use serde_json::Value;
+    use std::sync::Arc;
 
-    use super::{DatabaseService, ToolGroup, group_of, protocol_versions, tools};
+    use chrono::Utc;
+    use db::{
+        Database, DatabaseError, DatabaseResult, DbListQuery, Record, ResourceRow, Transaction,
+    };
+    use rmcp::handler::server::wrapper::Parameters;
+    use rmcp::model::{ErrorCode, ProtocolVersion};
+    use serde_json::Value;
+    use uuid::Uuid;
+
+    use super::{
+        DatabaseService, GetRecordParams, ListRecordsParams, ToolGroup, group_of,
+        protocol_versions, require_enabled_resource, tools,
+    };
+
+    /// An in-memory [`Database`] standing in for Postgres, just enough to
+    /// drive `db::Resources::find`'s fixed queries and the direct
+    /// `get`/`list` calls `get_record`/`list_records` make.
+    #[derive(Clone, Default)]
+    struct FakeDb {
+        resources: Vec<ResourceRow>,
+        records: Vec<Record>,
+    }
+
+    impl FakeDb {
+        fn with_resource(resource: ResourceRow) -> Self {
+            Self {
+                resources: vec![resource],
+                records: Vec::new(),
+            }
+        }
+
+        fn with_resource_and_record(resource: ResourceRow, record: Record) -> Self {
+            Self {
+                resources: vec![resource],
+                records: vec![record],
+            }
+        }
+    }
+
+    fn resource_row(name: &str, enabled: bool) -> ResourceRow {
+        let now = Utc::now();
+        ResourceRow {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            description: None,
+            enabled,
+            read_only: false,
+            allow_anonymous_access: false,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn record(data: Value) -> Record {
+        let now = Utc::now();
+        Record {
+            id: Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            data,
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Database for FakeDb {
+        async fn ping(&self) -> DatabaseResult<()> {
+            Ok(())
+        }
+
+        async fn insert(&self, _table: &str, _data: &Value) -> DatabaseResult<Record> {
+            Err(DatabaseError::Internal(
+                "FakeDb: insert not supported".to_owned(),
+            ))
+        }
+
+        async fn get(&self, _table: &str, id: Uuid) -> DatabaseResult<Option<Record>> {
+            Ok(self.records.iter().find(|r| r.id == id).cloned())
+        }
+
+        async fn list(&self, _table: &str, _query: &DbListQuery) -> DatabaseResult<Vec<Record>> {
+            Ok(self.records.clone())
+        }
+
+        async fn list_by_ids(&self, _table: &str, ids: &[Uuid]) -> DatabaseResult<Vec<Record>> {
+            Ok(self
+                .records
+                .iter()
+                .filter(|r| ids.contains(&r.id))
+                .cloned()
+                .collect())
+        }
+
+        async fn count(&self, _table: &str, _filter: Option<&DbListQuery>) -> DatabaseResult<i64> {
+            Ok(i64::try_from(self.records.len()).unwrap_or(0))
+        }
+
+        async fn update(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _data: &Value,
+        ) -> DatabaseResult<Option<Record>> {
+            Err(DatabaseError::Internal(
+                "FakeDb: update not supported".to_owned(),
+            ))
+        }
+
+        async fn delete(&self, _table: &str, _id: Uuid) -> DatabaseResult<bool> {
+            Err(DatabaseError::Internal(
+                "FakeDb: delete not supported".to_owned(),
+            ))
+        }
+
+        // Mirrors the fixed SQL `db::Resources::find` issues, just enough to
+        // resolve a resource by name or id plus its (always empty here)
+        // fields and permissions.
+        async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
+            if sql.contains("FROM fields f") || sql.contains("FROM permissions p") {
+                return Ok(Vec::new());
+            }
+            if sql.contains("FROM resources r WHERE r.name") {
+                let name = params.first().and_then(Value::as_str).unwrap_or_default();
+                return Ok(self
+                    .resources
+                    .iter()
+                    .find(|r| r.name == name)
+                    .map(|r| vec![serde_json::to_value(r).expect("ResourceRow serializes")])
+                    .unwrap_or_default());
+            }
+            if sql.contains("FROM resources r WHERE r.id") {
+                let id = params
+                    .first()
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                return Ok(id
+                    .and_then(|id| self.resources.iter().find(|r| r.id == id))
+                    .map(|r| vec![serde_json::to_value(r).expect("ResourceRow serializes")])
+                    .unwrap_or_default());
+            }
+            Err(DatabaseError::Internal(format!(
+                "FakeDb: unhandled query {sql:?}"
+            )))
+        }
+
+        async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>> {
+            Err(DatabaseError::Internal(
+                "FakeDb: transactions not supported".to_owned(),
+            ))
+        }
+    }
+
+    fn service_over(db: FakeDb) -> DatabaseService {
+        DatabaseService::new(Arc::new(db))
+    }
+
+    #[tokio::test]
+    async fn require_enabled_resource_passes_for_an_enabled_resource() {
+        let db: Arc<dyn Database> = Arc::new(FakeDb::with_resource(resource_row("widgets", true)));
+        assert!(require_enabled_resource(&db, "widgets").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn require_enabled_resource_rejects_a_disabled_resource() {
+        let db: Arc<dyn Database> = Arc::new(FakeDb::with_resource(resource_row("widgets", false)));
+        let err = require_enabled_resource(&db, "widgets")
+            .await
+            .expect_err("disabled resource must be rejected");
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn require_enabled_resource_rejects_a_nonexistent_resource() {
+        let db: Arc<dyn Database> = Arc::new(FakeDb::default());
+        let err = require_enabled_resource(&db, "ghosts")
+            .await
+            .expect_err("nonexistent resource must be rejected");
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn get_record_rejects_a_disabled_resource() {
+        let service = service_over(FakeDb::with_resource(resource_row("widgets", false)));
+        let result = service
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: Uuid::new_v4(),
+            }))
+            .await;
+        assert!(result.is_err(), "disabled resource must not be readable");
+    }
+
+    #[tokio::test]
+    async fn get_record_rejects_a_nonexistent_resource() {
+        let service = service_over(FakeDb::default());
+        let result = service
+            .get_record(Parameters(GetRecordParams {
+                table: "ghosts".to_owned(),
+                id: Uuid::new_v4(),
+            }))
+            .await;
+        assert!(result.is_err(), "nonexistent resource must not be readable");
+    }
+
+    #[tokio::test]
+    async fn get_record_reads_through_for_an_enabled_resource() {
+        let target = record(Value::Null);
+        let service = service_over(FakeDb::with_resource_and_record(
+            resource_row("widgets", true),
+            target.clone(),
+        ));
+        let result = service
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: target.id,
+            }))
+            .await
+            .expect("enabled resource is readable");
+        assert!(result.0.found);
+    }
+
+    #[tokio::test]
+    async fn list_records_rejects_a_disabled_resource() {
+        let service = service_over(FakeDb::with_resource(resource_row("widgets", false)));
+        let result = service
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await;
+        assert!(result.is_err(), "disabled resource must not be listable");
+    }
+
+    #[tokio::test]
+    async fn list_records_rejects_a_nonexistent_resource() {
+        let service = service_over(FakeDb::default());
+        let result = service
+            .list_records(Parameters(ListRecordsParams {
+                table: "ghosts".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await;
+        assert!(result.is_err(), "nonexistent resource must not be listable");
+    }
+
+    #[tokio::test]
+    async fn list_records_reads_through_for_an_enabled_resource() {
+        let service = service_over(FakeDb::with_resource_and_record(
+            resource_row("widgets", true),
+            record(Value::Null),
+        ));
+        let result = service
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await
+            .expect("enabled resource is listable");
+        assert_eq!(result.0.returned, 1);
+    }
 
     /// Every tool the router registers, alphabetized.
     const ALL_TOOL_NAMES: [&str; 11] = [

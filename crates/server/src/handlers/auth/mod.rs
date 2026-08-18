@@ -59,17 +59,32 @@ pub(crate) fn roles_of(user: &UserRow) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// Best-effort client IP from headers: `x-forwarded-for` (first hop), falling
-/// back to `x-real-ip`, then `"unknown"`. Spoofable without a trusted proxy
-/// stripping XFF upstream.
-pub(crate) fn client_ip(headers: &HeaderMap) -> String {
+/// Client IP used for throttling. When `peer` is a known, trusted proxy,
+/// honors `x-forwarded-for` (first hop) / `x-real-ip` from the request;
+/// otherwise those headers are attacker-controlled and are ignored in favor
+/// of the actual TCP peer address.
+pub(crate) fn client_ip(
+    headers: &HeaderMap,
+    peer: Option<std::net::IpAddr>,
+    trusted_proxies: &[std::net::IpAddr],
+) -> String {
+    let is_trusted_peer = peer.is_some_and(|ip| trusted_proxies.contains(&ip));
+    if is_trusted_peer && let Some(ip) = forwarded_header_ip(headers) {
+        return ip;
+    }
+    peer.map_or_else(|| "unknown".to_owned(), |p| p.to_string())
+}
+
+/// `x-forwarded-for` (first hop), falling back to `x-real-ip`. Only consulted
+/// once the peer is a trusted proxy.
+fn forwarded_header_ip(headers: &HeaderMap) -> Option<String> {
     if let Some(value) = headers.get("x-forwarded-for")
         && let Ok(s) = value.to_str()
         && let Some(first) = s.split(',').next()
     {
         let trimmed = first.trim();
         if !trimmed.is_empty() {
-            return trimmed.to_owned();
+            return Some(trimmed.to_owned());
         }
     }
     if let Some(value) = headers.get("x-real-ip")
@@ -77,8 +92,52 @@ pub(crate) fn client_ip(headers: &HeaderMap) -> String {
     {
         let trimmed = s.trim();
         if !trimmed.is_empty() {
-            return trimmed.to_owned();
+            return Some(trimmed.to_owned());
         }
     }
-    "unknown".to_owned()
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use axum::http::HeaderMap;
+
+    use super::client_ip;
+
+    fn headers_with_xff(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn untrusted_peer_ignores_spoofed_xff_and_uses_the_peer_ip() {
+        let headers = headers_with_xff("6.6.6.6");
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+
+        let ip = client_ip(&headers, Some(peer), &[]);
+
+        assert_eq!(ip, "127.0.0.1");
+    }
+
+    #[test]
+    fn trusted_peer_honors_xff() {
+        let headers = headers_with_xff("9.9.9.9, 127.0.0.1");
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+
+        let ip = client_ip(&headers, Some(peer), &[peer]);
+
+        assert_eq!(ip, "9.9.9.9");
+    }
+
+    #[test]
+    fn no_peer_and_no_trusted_headers_falls_back_to_unknown() {
+        let headers = HeaderMap::new();
+
+        let ip = client_ip(&headers, None, &[]);
+
+        assert_eq!(ip, "unknown");
+    }
 }

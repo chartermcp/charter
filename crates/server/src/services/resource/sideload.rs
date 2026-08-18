@@ -1,9 +1,9 @@
 //! BFS include resolver for JSON:API `?include=`. Walks the parsed
 //! [`IncludeTree`] one level at a time, batching DB fetches by target type.
 //! Applies the same read-permission + row-filter checks as the parent
-//! endpoint; v1 filter coercion only supports `eq`/`neq` on a literal
-//! `value` (`claim`-based filters are skipped with a warn-log). A shared
-//! `HashSet<(type, id)>` prevents re-emission and cycles.
+//! endpoint, including `claim`-based filters resolved against the caller's
+//! [`Principal`]. A shared `HashSet<(type, id)>` prevents re-emission and
+//! cycles.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -13,8 +13,9 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use validation::ParamError;
 
-use super::{ResourceService, pick_permission, project_fields, to_resource_object};
+use super::{ResourceService, filters, pick_permission, project_fields, to_resource_object};
 use crate::context::{Action, ResourceContext};
+use crate::handlers::auth::principal::Principal;
 use crate::http::include_query::IncludeTree;
 
 /// Output of [`resolve`]: `by_parent` carries one linkage entry per parent
@@ -36,6 +37,7 @@ pub(super) enum SideloadError {
 pub(super) async fn resolve(
     service: &ResourceService,
     parent_ctx: &ResourceContext,
+    principal: Option<&Principal>,
     parent_records: &[Record],
     include: &IncludeTree,
     role: &str,
@@ -57,6 +59,8 @@ pub(super) async fn resolve(
         cache: &mut cache,
         seen: &mut seen,
         sideload: &mut sideload,
+        role,
+        principal,
     };
 
     let mut current = vec![Frame {
@@ -73,7 +77,7 @@ pub(super) async fn resolve(
         for frame in &current {
             for (relation_name, subtree) in frame.subtree.iter() {
                 let outcome =
-                    process_relation(service, role, frame, relation_name, subtree, &mut walk).await;
+                    process_relation(service, frame, relation_name, subtree, &mut walk).await;
                 match outcome {
                     Ok(Some(next_frame)) => next.push(next_frame),
                     Ok(None) => {}
@@ -110,18 +114,21 @@ enum StepError {
     Fatal(String),
 }
 
-/// The BFS walk state threaded through every `process_relation` step: a
-/// resource-metadata cache, a dedup/cycle-guard set, and the accumulating
-/// result. Bundled together since they're always read and mutated as a unit.
+/// The state threaded through every `process_relation` step: a resource-
+/// metadata cache, a dedup/cycle-guard set, and the accumulating result
+/// (mutated each step), plus the caller's role and principal (fixed for the
+/// whole walk). Bundled together so the step function stays under the
+/// clippy arg-count limit.
 struct WalkState<'a> {
     cache: &'a mut HashMap<String, ResourceWithRelations>,
     seen: &'a mut HashSet<(String, Uuid)>,
     sideload: &'a mut Sideload,
+    role: &'a str,
+    principal: Option<&'a Principal>,
 }
 
 async fn process_relation<'a>(
     service: &ResourceService,
-    role: &str,
     frame: &Frame<'a>,
     relation_name: &str,
     subtree: &IncludeTree,
@@ -177,6 +184,7 @@ async fn process_relation<'a>(
     }
     let target = &walk.cache[target_type];
 
+    let role = walk.role;
     let perm = pick_permission(&target.permissions, role, Action::Read).ok_or_else(|| {
         StepError::Bad(bad(format!(
             "role {role:?} may not read {target_type:?} \
@@ -184,11 +192,6 @@ async fn process_relation<'a>(
         )))
     })?;
     let allowed = project_fields(&target.fields, &perm.fields);
-    let perm_filters: Vec<JsonFilter> = perm
-        .filters
-        .as_ref()
-        .map(coerce_permission_filters)
-        .unwrap_or_default();
 
     let mut back_pointers: Vec<(Uuid, Option<Uuid>)> = Vec::with_capacity(frame.records.len());
     let mut id_set: HashSet<Uuid> = HashSet::new();
@@ -209,7 +212,7 @@ async fn process_relation<'a>(
         .map_err(|e| StepError::Fatal(format!("list_by_ids {target_type:?}: {e}")))?;
     let rows_by_id: HashMap<Uuid, Record> = loaded
         .into_iter()
-        .filter(|r| perm_filters.iter().all(|f| filter_matches(f, &r.data)))
+        .filter(|r| filters::row_matches_filters(r, perm.filters.as_ref(), walk.principal))
         .map(|r| (r.id, r))
         .collect();
 
@@ -278,74 +281,6 @@ fn extract_fk(raw: Option<&Value>, parent_id: Uuid, field: &str) -> Option<Uuid>
     None
 }
 
-/// One element of `permission.filters` coerced into a Rust check.
-#[derive(Debug)]
-struct JsonFilter {
-    field: String,
-    op: FilterOp,
-    value: Value,
-}
-
-#[derive(Debug)]
-enum FilterOp {
-    Eq,
-    Neq,
-}
-
-fn coerce_permission_filters(value: &Value) -> Vec<JsonFilter> {
-    let Some(arr) = value.as_array() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in arr {
-        let Some(obj) = entry.as_object() else {
-            continue;
-        };
-        let Some(field) = obj.get("field").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(operator) = obj.get("operator").and_then(Value::as_str) else {
-            continue;
-        };
-        let op = match operator {
-            "eq" => FilterOp::Eq,
-            "neq" => FilterOp::Neq,
-            other => {
-                tracing::warn!(
-                    operator = %other,
-                    field = %field,
-                    "permission filter operator not supported in includes (v1); skipping clause",
-                );
-                continue;
-            }
-        };
-        let Some(value) = obj.get("value").cloned() else {
-            // `claim`-based filters need the caller's claims, not wired in v1.
-            if obj.contains_key("claim") {
-                tracing::warn!(
-                    field = %field,
-                    "claim-based permission filters not yet supported in includes (v1); skipping clause",
-                );
-            }
-            continue;
-        };
-        out.push(JsonFilter {
-            field: field.to_owned(),
-            op,
-            value,
-        });
-    }
-    out
-}
-
-fn filter_matches(filter: &JsonFilter, data: &Value) -> bool {
-    let actual = data.as_object().and_then(|m| m.get(&filter.field));
-    match filter.op {
-        FilterOp::Eq => actual == Some(&filter.value),
-        FilterOp::Neq => actual != Some(&filter.value),
-    }
-}
-
 fn bad(detail: String) -> ParamError {
     ParamError {
         parameter: "include".to_owned(),
@@ -359,10 +294,11 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::{FilterOp, JsonFilter, coerce_permission_filters, extract_fk, filter_matches};
+    use super::extract_fk;
 
-    // `process_relation`/`resolve` need a real `Database`, so these tests
-    // cover only the pure pieces: FK extraction, filter coercion, matching.
+    // `process_relation`/`resolve` need a real `Database`; row-filter
+    // matching itself is covered by `super::filters`'s own tests. This
+    // module's pure piece is FK extraction.
 
     #[test]
     fn extract_fk_reads_a_valid_uuid_string() {
@@ -392,63 +328,5 @@ mod tests {
     fn extract_fk_treats_an_unsupported_shape_as_no_relation() {
         let raw = json!(42);
         assert_eq!(extract_fk(Some(&raw), Uuid::nil(), "author"), None);
-    }
-
-    #[test]
-    fn coerce_permission_filters_ignores_a_non_array_value() {
-        assert!(coerce_permission_filters(&json!(null)).is_empty());
-    }
-
-    #[test]
-    fn coerce_permission_filters_parses_eq_and_neq_clauses_with_a_value() {
-        let raw = json!([
-            { "field": "status", "operator": "eq", "value": "published" },
-            { "field": "status", "operator": "neq", "value": "draft" },
-        ]);
-        let filters = coerce_permission_filters(&raw);
-        assert_eq!(filters.len(), 2);
-        assert_eq!(filters[0].field, "status");
-        assert!(matches!(filters[0].op, FilterOp::Eq));
-        assert!(matches!(filters[1].op, FilterOp::Neq));
-    }
-
-    #[test]
-    fn coerce_permission_filters_skips_an_unsupported_operator() {
-        let raw = json!([{ "field": "status", "operator": "gt", "value": "draft" }]);
-        assert!(coerce_permission_filters(&raw).is_empty());
-    }
-
-    #[test]
-    fn coerce_permission_filters_skips_a_claim_based_clause_without_a_value() {
-        let raw = json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }]);
-        assert!(coerce_permission_filters(&raw).is_empty());
-    }
-
-    #[test]
-    fn coerce_permission_filters_skips_an_entry_missing_field_or_operator() {
-        let raw = json!([{ "operator": "eq", "value": "x" }, { "field": "x" }]);
-        assert!(coerce_permission_filters(&raw).is_empty());
-    }
-
-    #[test]
-    fn filter_matches_eq_compares_the_named_field() {
-        let filter = JsonFilter {
-            field: "status".to_owned(),
-            op: FilterOp::Eq,
-            value: json!("published"),
-        };
-        assert!(filter_matches(&filter, &json!({ "status": "published" })));
-        assert!(!filter_matches(&filter, &json!({ "status": "draft" })));
-    }
-
-    #[test]
-    fn filter_matches_neq_rejects_an_equal_value() {
-        let filter = JsonFilter {
-            field: "status".to_owned(),
-            op: FilterOp::Neq,
-            value: json!("draft"),
-        };
-        assert!(!filter_matches(&filter, &json!({ "status": "draft" })));
-        assert!(filter_matches(&filter, &json!({ "status": "published" })));
     }
 }

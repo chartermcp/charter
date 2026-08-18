@@ -27,6 +27,9 @@ use uuid::Uuid;
 static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        // A redirect could take a benign-looking URL into the internal
+        // network after the SSRF guard already approved it; never follow one.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 });
@@ -72,6 +75,18 @@ impl queue::Job for WebhookDeliveryJob {
 
         if !webhook.enabled {
             tracing::debug!(webhook_id = %self.webhook_id, "webhook disabled, skipping delivery");
+            return Ok(());
+        }
+
+        // A blocked or unresolvable target won't become deliverable on retry,
+        // so drop it like a disabled webhook rather than burning the retry budget.
+        if let Err(err) = crate::jobs::ssrf::assert_public_url(&webhook.url).await {
+            tracing::warn!(
+                webhook_id = %self.webhook_id,
+                url = %webhook.url,
+                error = %err,
+                "refusing webhook delivery to a non-public address"
+            );
             return Ok(());
         }
 

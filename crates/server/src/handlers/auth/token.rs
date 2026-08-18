@@ -4,12 +4,13 @@
 //! Failures are counted per `(scope, ip)`. After 5 in 15 minutes it returns 429
 //! without hashing anything, so guessing can't also tie up the server.
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::Utc;
 use db::auth::{ApiKeyOwner, CreateApiKey};
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use validation::{Document, Valid, resource};
 
 use crate::handlers::auth::inputs::TokenRequest;
@@ -21,12 +22,13 @@ use crate::state::AppState;
 pub(crate) async fn handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Valid(body): Valid<TokenRequest>,
 ) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "token", "auth", async {
-        let ip = client_ip(&headers);
         let auth = state.auth();
+        let ip = client_ip(&headers, Some(peer.ip()), &auth.config().trusted_proxies);
 
         if body.email.is_empty() || body.password.is_empty() {
             return Err(AuthError::BadRequest(
@@ -40,27 +42,29 @@ pub(crate) async fn handler(
         let window_cutoff = throttle::window_cutoff(Utc::now());
 
         // Pre-check throttle so an attacker can't burn argon2 cycles trying.
-        throttle::check_and_throttle(&throttles, &scope, &ip, window_cutoff).await?;
+        throttle::check_and_throttle_both(&throttles, &scope, &ip, window_cutoff).await?;
 
         let Some(user) = auth.users().find_by_email(&email).await? else {
-            throttles.record_failure(&scope, &ip, window_cutoff).await?;
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
 
         let credential = auth.accounts().find_credential(user.id).await?;
         let stored = credential.as_ref().and_then(|c| c.password.as_deref());
         let Some(stored) = stored else {
-            throttles.record_failure(&scope, &ip, window_cutoff).await?;
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
             return Err(AuthError::InvalidCredentials);
         };
 
         if !password::verify(&body.password, stored)? {
-            throttles.record_failure(&scope, &ip, window_cutoff).await?;
+            throttle::record_failure_both(&throttles, &scope, &ip, window_cutoff).await?;
             return Err(AuthError::InvalidCredentials);
         }
 
-        // Success: clear the counter (best-effort) and mint a fresh api-key.
-        drop(throttles.clear(&scope, &ip).await);
+        // Success: clear both counters (best-effort) and mint a fresh api-key.
+        throttle::clear_both(&throttles, &scope, &ip).await;
 
         let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
 

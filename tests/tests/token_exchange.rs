@@ -2,10 +2,11 @@
 //! exchange with brute-force throttling. JSON:API success/error shapes.
 //!
 //! Scenarios chain `step_*` calls against one shared `TestApp`. The throttle
-//! bucket is scoped per-`(scope, ip)` where `scope = "token:{email}"`, so
-//! every step signs up its own address; the two throttle-accruing steps run
-//! last and delta-assert only their own `(scope, ip)` row, never a
-//! table-wide count.
+//! bucket is scoped per-`(scope, ip)` where `scope = "token:{email}"`, plus a
+//! global `(scope, "*")` bucket capping attempts across all IPs, so every
+//! step signs up its own address; the two throttle-accruing steps run last
+//! and delta-assert only their own `(scope, ip)` row, never a table-wide
+//! count.
 
 #![allow(
     clippy::unwrap_used,
@@ -137,6 +138,9 @@ async fn step_throttles_after_repeated_failures(app: &TestApp) {
         "Retry-After should be within the throttle window, got {secs}"
     );
 
+    // A second source IP does NOT get a fresh budget: the per-email global
+    // bucket (across all IPs) already used its 5 attempts, so a rotated IP
+    // is still throttled — this is what stops brute-forcing via IP rotation.
     let other_ip = anon
         .post(app.url("/api/auth/token"))
         .header("x-forwarded-for", "198.51.100.42")
@@ -144,7 +148,11 @@ async fn step_throttles_after_repeated_failures(app: &TestApp) {
         .send()
         .await
         .expect("request completes");
-    assert_eq!(other_ip.status(), 401, "different IP starts a fresh bucket");
+    assert_eq!(
+        other_ip.status(),
+        429,
+        "the global per-email bucket caps attempts across rotated IPs"
+    );
 }
 
 async fn step_records_and_clears_throttle_rows(app: &TestApp) {

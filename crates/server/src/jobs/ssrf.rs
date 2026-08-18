@@ -1,0 +1,249 @@
+//! Runtime SSRF guard for webhook delivery.
+//!
+//! [`validation::rules::http_url`] only checks the scheme; it cannot know
+//! where a hostname resolves. This module does the part that requires a
+//! live DNS lookup (or an IP literal to classify directly) and rejects
+//! anything that resolves inside the trusted network.
+
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// True if `ip` is not publicly routable and must never be dialed by the
+/// webhook worker: loopback, private/CGNAT, link-local (including the
+/// `169.254.169.254` cloud metadata address), unspecified, broadcast,
+/// documentation, or the IPv6 equivalents.
+pub(crate) fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_blocked_ipv4(v4),
+        IpAddr::V6(v6) => is_blocked_ipv6(v6),
+    }
+}
+
+const fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
+    if v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+    {
+        return true;
+    }
+    // 100.64.0.0/10, the shared/CGNAT range: not covered by `is_private()`.
+    let octets = v4.octets();
+    octets[0] == 100 && (octets[1] & 0xC0) == 0x40
+}
+
+fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
+    if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+        return true;
+    }
+    // An IPv4-mapped/compatible address is only as safe as the v4 address it carries.
+    if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+        return is_blocked_ipv4(v4);
+    }
+    let seg0 = v6.segments()[0];
+    let unique_local = seg0 & 0xfe00 == 0xfc00; // fc00::/7
+    let link_local = seg0 & 0xffc0 == 0xfe80; // fe80::/10
+    unique_local || link_local
+}
+
+/// Why a webhook URL was refused. Messages stay limited to the host/IP
+/// already present in the URL — nothing about the guard's internals leaks.
+#[derive(Debug)]
+pub(crate) enum SsrfError {
+    UnsupportedScheme,
+    MissingHost,
+    Unresolvable,
+    BlockedAddress(IpAddr),
+}
+
+impl fmt::Display for SsrfError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedScheme => write!(f, "url scheme must be http or https"),
+            Self::MissingHost => write!(f, "url has no host"),
+            Self::Unresolvable => write!(f, "host could not be resolved"),
+            Self::BlockedAddress(ip) => {
+                write!(f, "resolved address {ip} is not publicly routable")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SsrfError {}
+
+/// Resolve `raw` and reject it unless every resolved address is publicly
+/// routable. Called immediately before dispatch, not just at config time,
+/// since DNS answers can change between when a webhook was saved and now.
+///
+/// Residual gap: this checks every A/AAAA record returned right now, but
+/// doesn't pin the outgoing connection to the address it vetted — a
+/// DNS-rebinding attacker could still switch the record between this check
+/// and the socket connect. Acceptable for this pass; pinning is a follow-up.
+pub(crate) async fn assert_public_url(raw: &str) -> Result<(), SsrfError> {
+    let url = url::Url::parse(raw).map_err(|_| SsrfError::MissingHost)?;
+
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(SsrfError::UnsupportedScheme);
+    }
+
+    let port = url
+        .port_or_known_default()
+        .ok_or(SsrfError::UnsupportedScheme)?;
+
+    // Use the typed host, not `host_str()`: the latter keeps the brackets on
+    // an IPv6 literal (`[::1]`), which then fails to parse as an `IpAddr` and
+    // would slip past the literal check into a DNS lookup.
+    let domain = match url.host() {
+        None | Some(url::Host::Domain("")) => return Err(SsrfError::MissingHost),
+        Some(url::Host::Ipv4(v4)) => return check_ip(IpAddr::V4(v4)),
+        Some(url::Host::Ipv6(v6)) => return check_ip(IpAddr::V6(v6)),
+        Some(url::Host::Domain(d)) => d.to_owned(),
+    };
+
+    let mut resolved = tokio::net::lookup_host((domain.as_str(), port))
+        .await
+        .map_err(|_| SsrfError::Unresolvable)?
+        .peekable();
+    if resolved.peek().is_none() {
+        return Err(SsrfError::Unresolvable);
+    }
+    for addr in resolved {
+        let ip = addr.ip();
+        if is_blocked_ip(ip) {
+            return Err(SsrfError::BlockedAddress(ip));
+        }
+    }
+    Ok(())
+}
+
+/// Classify a single resolved/literal address for [`assert_public_url`].
+fn check_ip(ip: IpAddr) -> Result<(), SsrfError> {
+    if is_blocked_ip(ip) {
+        Err(SsrfError::BlockedAddress(ip))
+    } else {
+        Ok(())
+    }
+}
+
+/// Synchronous, no-DNS check used at create/update time for fast feedback:
+/// true only if the host is an IP literal that [`is_blocked_ip`], or is
+/// `localhost`/`*.localhost`. Deliberately narrow — a hostname that merely
+/// *might* resolve internally is left to [`assert_public_url`] at delivery
+/// time, so a legitimate external host that's momentarily unresolvable
+/// isn't rejected here.
+pub(crate) fn is_obviously_internal_host(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Ipv4(v4)) => is_blocked_ip(IpAddr::V4(v4)),
+        Some(url::Host::Ipv6(v6)) => is_blocked_ip(IpAddr::V6(v6)),
+        Some(url::Host::Domain(d)) => {
+            let lower = d.to_ascii_lowercase();
+            lower == "localhost" || lower.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SsrfError, assert_public_url, is_blocked_ip, is_obviously_internal_host};
+
+    fn ip(s: &str) -> std::net::IpAddr {
+        s.parse().expect("valid ip literal")
+    }
+
+    #[test]
+    fn blocks_loopback_private_link_local_and_special_ranges() {
+        for blocked in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.169.254",
+            "100.100.0.1",
+            "0.0.0.0",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(
+                is_blocked_ip(ip(blocked)),
+                "expected {blocked} to be blocked"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_public_addresses() {
+        for public in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
+            assert!(
+                !is_blocked_ip(ip(public)),
+                "expected {public} to be allowed"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn assert_public_url_rejects_blocked_ip_literals() {
+        for url in [
+            "http://127.0.0.1/",
+            "http://10.0.0.1/",
+            "http://192.168.1.1/",
+            "https://172.16.0.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.100.0.1/",
+            "http://0.0.0.0/",
+            "http://[::1]/",
+            "http://[fc00::1]/",
+            "http://[fe80::1]/",
+            "http://[::ffff:127.0.0.1]/",
+        ] {
+            let err = assert_public_url(url).await.expect_err("must be blocked");
+            assert!(matches!(err, SsrfError::BlockedAddress(_)), "{url}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn assert_public_url_allows_public_ip_literals() {
+        for url in [
+            "http://8.8.8.8/",
+            "https://1.1.1.1/",
+            "http://[2606:4700:4700::1111]/",
+        ] {
+            assert_public_url(url).await.expect("must be allowed");
+        }
+    }
+
+    #[tokio::test]
+    async fn assert_public_url_rejects_non_http_schemes() {
+        for url in ["ftp://example.com/", "file:///etc/passwd"] {
+            let err = assert_public_url(url).await.expect_err("must be rejected");
+            assert!(matches!(err, SsrfError::UnsupportedScheme), "{url}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn assert_public_url_rejects_missing_host() {
+        let err = assert_public_url("http://")
+            .await
+            .expect_err("must be rejected");
+        assert!(matches!(err, SsrfError::MissingHost), "{err}");
+    }
+
+    #[test]
+    fn is_obviously_internal_host_catches_localhost_and_ip_literals() {
+        assert!(is_obviously_internal_host("http://localhost:8080"));
+        assert!(is_obviously_internal_host("http://foo.localhost/"));
+        assert!(is_obviously_internal_host("http://127.0.0.1/"));
+    }
+
+    #[test]
+    fn is_obviously_internal_host_allows_public_hostnames() {
+        assert!(!is_obviously_internal_host("https://example.com/"));
+    }
+}

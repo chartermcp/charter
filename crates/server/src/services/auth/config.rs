@@ -33,6 +33,9 @@ pub struct AuthConfig {
     pub password_policy: credentials::PasswordPolicy,
     /// Per-provider OAuth client config (Google, GitHub, ...).
     pub providers: OAuthProviders,
+    /// Peer IPs whose `X-Forwarded-For`/`X-Real-Ip` headers are honored;
+    /// empty means trust none.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 /// Whether `APP_ENV` names a production environment.
@@ -100,6 +103,27 @@ impl AuthConfig {
             })
             .unwrap_or_default();
 
+        let trusted_proxies: Vec<std::net::IpAddr> = std::env::var("CHARTER_TRUSTED_PROXIES")
+            .ok()
+            .map(|csv| {
+                csv.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| match s.parse() {
+                        Ok(ip) => Some(ip),
+                        Err(err) => {
+                            tracing::warn!(
+                                value = s,
+                                error = %err,
+                                "ignoring unparseable CHARTER_TRUSTED_PROXIES entry"
+                            );
+                            None
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         Self {
             cookie_signing_key,
             session_ttl: Duration::from_secs(session_ttl_secs),
@@ -111,6 +135,7 @@ impl AuthConfig {
             trusted_origins,
             password_policy: credentials::PasswordPolicy::from_env(),
             providers: OAuthProviders::from_env(),
+            trusted_proxies,
         }
     }
 
@@ -192,6 +217,7 @@ mod tests {
             trusted_origins: trusted.into_iter().map(String::from).collect(),
             password_policy: credentials::PasswordPolicy::default(),
             providers: OAuthProviders::default(),
+            trusted_proxies: Vec::new(),
         }
     }
 

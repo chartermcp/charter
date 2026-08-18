@@ -228,6 +228,12 @@ impl TestApp {
             trusted_origins: vec![],
             providers: OAuthProviders::default(),
             password_policy: credentials::PasswordPolicy::default(),
+            // Every request the test suite sends arrives from the loopback
+            // address the listener bound above, so trust it the way a real
+            // deployment would trust its reverse proxy — otherwise every
+            // throttle test that fakes distinct IPs via `X-Forwarded-For`
+            // would collapse onto a single peer address.
+            trusted_proxies: vec![address.ip()],
         };
         mutate(&mut config);
 
@@ -272,7 +278,15 @@ impl TestApp {
         }
 
         let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("axum::serve");
+            // `with_connect_info` mirrors `charter serve`'s wiring: handlers
+            // that throttle on the real peer address (sign-in, token,
+            // dev-token) need `ConnectInfo` in the request extensions.
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .expect("axum::serve");
         });
 
         let client = reqwest::Client::builder()
@@ -563,9 +577,9 @@ impl TestApp {
             .await
             .expect("create owner_id field");
 
-        // `read` and `delete` both carry the filter. Only the write paths actually
-        // enforce it today (`Records::load_writable_row`); `index`/`show` ignore
-        // `ctx.filters` entirely, so assert ownership scoping through `delete`.
+        // `read` and `delete` both carry the filter, so callers can assert
+        // ownership scoping through whichever of index/show/delete suits the
+        // scenario — all three enforce `ctx.filters` the same way.
         let permissions = db::Permissions::new(Arc::clone(&db));
         for action in ["read", "delete"] {
             permissions

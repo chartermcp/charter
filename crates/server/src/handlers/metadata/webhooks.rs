@@ -22,6 +22,23 @@ use crate::state::AppState;
 /// JSON:API `type` for webhook objects.
 pub(crate) const TYPE_NAME: &str = "webhooks";
 
+/// Reject a webhook URL that's obviously internal/loopback before it's ever
+/// stored — `http_url` validation only checks the scheme, so this is the
+/// create/update-time half of the SSRF guard (the other half runs at
+/// delivery time in [`crate::jobs::ssrf::assert_public_url`]).
+fn reject_internal_url(url: &str) -> Result<(), MetadataError> {
+    if crate::jobs::ssrf::is_obviously_internal_host(url) {
+        return Err(MetadataError::Validation(validation::ValidationErrors {
+            errors: vec![validation::FieldError {
+                field: "url".to_owned(),
+                code: "invalid_url",
+                message: "webhook url must not target an internal or loopback address".to_owned(),
+            }],
+        }));
+    }
+    Ok(())
+}
+
 impl AsResource for WebhookRow {
     fn as_resource(&self) -> Resource {
         Resource {
@@ -87,6 +104,8 @@ pub(crate) async fn create(
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "webhooks", async {
+        reject_internal_url(&body.url)?;
+
         let headers = match body.headers {
             Some(h) => Some(serde_json::to_value(h)?),
             None => None,
@@ -122,6 +141,10 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "webhooks", async {
+        if let Some(url) = body.url.as_deref() {
+            reject_internal_url(url)?;
+        }
+
         let headers = match body.headers {
             Patch::Set(h) => Patch::Set(serde_json::to_value(h)?),
             Patch::Clear => Patch::Clear,
