@@ -38,7 +38,11 @@ use std::future::Future;
 use std::net::SocketAddr;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderValue, Method, header};
 use axum::middleware::from_fn_with_state;
+use tower_http::cors::CorsLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 /// The `/v1/metadata` registry routes, already behind `require_admin`.
 ///
@@ -50,26 +54,47 @@ pub fn registry_router(state: AppState) -> Router {
     ))
 }
 
+/// The env-driven settings of the `/mcp` mount.
+///
+/// A struct rather than parameters so integration tests can override them
+/// without mutating process env, which would race other parallel tests.
+#[derive(Debug, Clone, Default)]
+pub struct McpSettings {
+    /// Narrow to protocol `2026-07-28` only, rejecting older clients.
+    pub strict: bool,
+    /// Data-plane role `get_record`/`list_records` act as when resolving
+    /// permissions. `None` makes them refuse rather than read unscoped.
+    pub role: Option<String>,
+}
+
+impl McpSettings {
+    /// Read `CHARTER_MCP_STRICT` and `CHARTER_MCP_ROLE`.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            strict: mcp_server::strict_from_env(),
+            role: mcp_server::role_from_env(),
+        }
+    }
+}
+
 /// The `/mcp` tool surface, wired to clear the resource cache when a tool
 /// changes the registry. Gated by `require_admin`: several tools mutate the
 /// schema, so this is not open to unauthenticated callers.
 ///
-/// Separate from `router` so `--no-mcp` can drop just this subtree. Strict
-/// mode (narrowing to protocol `2026-07-28` only) is read from
-/// `CHARTER_MCP_STRICT`; see [`mcp_router_with_strict`] to set it explicitly.
+/// Separate from `router` so `--no-mcp` can drop just this subtree. See
+/// [`mcp_router_with`] to set [`McpSettings`] explicitly.
 pub fn mcp_router(state: &AppState) -> Router {
-    mcp_router_with_strict(state, mcp_server::strict_from_env())
+    mcp_router_with(state, McpSettings::from_env())
 }
 
-/// [`mcp_router`], but with strict mode forced rather than read from the
-/// environment.
-///
-/// Exists so integration tests can exercise `CHARTER_MCP_STRICT`'s effect
-/// without mutating process env, which would race other parallel tests.
-pub fn mcp_router_with_strict(state: &AppState, strict: bool) -> Router {
+/// [`mcp_router`], but with [`McpSettings`] supplied rather than read from
+/// the environment.
+pub fn mcp_router_with(state: &AppState, settings: McpSettings) -> Router {
     let cache = state.resource_cache();
     mcp_server::DatabaseService::new(state.db())
-        .strict(strict)
+        .strict(settings.strict)
+        .mcp_role(settings.role)
         .on_schema_change(move || cache.invalidate_all())
         .to_http()
         .layer(from_fn_with_state(
@@ -131,6 +156,71 @@ impl Default for ServerOptions {
 /// In-flight job cap for the embedded worker when nothing says otherwise.
 /// Matches `queue::Worker`'s own default.
 pub const DEFAULT_WORKER_CONCURRENCY: usize = 4;
+
+/// Request body cap applied to every route that doesn't ask for a larger one.
+///
+/// Matches axum's own implicit default; named so relying on the 2MB limit is
+/// a decision this crate makes rather than an accident of the framework.
+pub const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Cross-cutting layers every entry point needs on top of the route-specific
+/// gates.
+///
+/// Adds an explicit body-size cap, baseline security response headers, and
+/// CORS. Public so the integration-test harness can wrap its router the same
+/// way [`Server::run`] does. `trusted_origins` comes from
+/// [`AuthConfig::trusted_origins`] (`CHARTER_TRUSTED_ORIGINS`): with none
+/// configured, no CORS headers are emitted at all, so browsers fall back to
+/// same-origin only. Charter is exposed directly with no proxy in front of
+/// it, so none of this is optional.
+pub fn harden(app: Router, trusted_origins: &[String]) -> Router {
+    app.layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        // The `/docs` route renders HTML; without this a hostile page could
+        // iframe it and phish over a trusted-looking origin.
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("strict-origin-when-cross-origin"),
+        ))
+        .layer(cors_layer(trusted_origins))
+}
+
+/// Same-origin only unless an origin is explicitly trusted; never a
+/// wildcard, since data-plane auth rides on cookies and a wildcard origin
+/// can't be combined with credentialed requests anyway.
+fn cors_layer(trusted_origins: &[String]) -> CorsLayer {
+    let origins: Vec<HeaderValue> = trusted_origins
+        .iter()
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .collect();
+
+    if origins.is_empty() {
+        return CorsLayer::new();
+    }
+
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_credentials(true)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+}
 
 /// A configured HTTP server, ready to run via [`Server::run`].
 pub struct Server {
@@ -236,6 +326,10 @@ impl Server {
             if self.options.mcp_enabled && !mcp_server::disabled_from_env() {
                 app = app.merge(mcp_router(&state));
             }
+
+            // Outermost, after every merge, so it applies to every route:
+            // body-size cap, security headers, and CORS.
+            let app = harden(app, &state.auth().config().trusted_origins);
 
             // Outermost, after every merge, so it sees every route and opens
             // exactly one span per request.

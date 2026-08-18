@@ -5,7 +5,7 @@
 
 use db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
-    escape_like_pattern,
+    escape_like_pattern, validate_like_pattern,
 };
 use serde_json::Value;
 
@@ -148,7 +148,11 @@ fn build_filter_value(
         FilterOp::In | FilterOp::Nin => list_value(value, field),
         // `like`/`ilike` are pass-through: the caller owns the pattern syntax and
         // the burden of escaping. The wrapped forms below do it for them.
-        FilterOp::Like | FilterOp::Ilike => text_value(value, field).map(DbFilterValue::Text),
+        FilterOp::Like | FilterOp::Ilike => {
+            let raw = text_value(value, field)?;
+            validate_like_pattern(&raw)?;
+            Ok(DbFilterValue::Text(raw))
+        }
         FilterOp::Contains => text_value(value, field)
             .map(|raw| DbFilterValue::Text(format!("%{}%", escape_like_pattern(&raw)))),
         FilterOp::StartsWith => text_value(value, field)
@@ -382,6 +386,34 @@ mod tests {
                 .into_db()
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn like_pattern_over_max_length_is_rejected() {
+        let raw_pattern = "a".repeat(db::MAX_LIKE_PATTERN_LEN + 1);
+        assert!(
+            filter("title", FilterOp::Like, Some(json!(raw_pattern)))
+                .into_db()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn ilike_wildcard_dense_pattern_is_rejected() {
+        let raw_pattern = "%".repeat(db::MAX_LIKE_WILDCARDS + 1);
+        assert!(
+            filter("title", FilterOp::Ilike, Some(json!(raw_pattern)))
+                .into_db()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn reasonable_like_pattern_is_accepted() {
+        let f = filter("title", FilterOp::Like, Some(json!("%foo%")))
+            .into_db()
+            .unwrap();
+        assert!(matches!(f.value, DbFilterValue::Text(p) if p == "%foo%"));
     }
 
     #[test]

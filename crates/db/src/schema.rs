@@ -11,7 +11,13 @@ use crate::queue::schema as queue_schema;
 /// Bump it whenever a table's columns change. The DDL is all `IF NOT EXISTS`,
 /// so a changed table would otherwise be skipped silently on a database that
 /// already has it; this turns that into a startup error instead.
-pub const SCHEMA_VERSION: i32 = 3;
+///
+/// v4: `accounts` gained `UNIQUE(provider_id, account_id)`
+/// (`uq_accounts_provider_account`), replacing the old non-unique
+/// `idx_accounts_provider`. A deployment carrying duplicate
+/// `(provider_id, account_id)` rows from before this version must dedupe
+/// them by hand first — the unique index can't build over duplicates.
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// How an existing database compares to [`SCHEMA_VERSION`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

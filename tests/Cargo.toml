@@ -24,7 +24,7 @@ server = { path = "../crates/server" }
 types = { path = "../crates/types" }
 
 axum = "0.8.9"
-cookie = { version = "0.18", features = ["signed"] }
+cookie = { version = "0.18", features = ["signed", "private"] }
 tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",

@@ -12,9 +12,10 @@ Examples:
   charter serve --no-worker
 
 Environment:
-  DATABASE_URL              Postgres connection URL (required)
-  DATABASE_MAX_CONNECTIONS  Pool size [default: 10]
-  CHARTER_HTTP_WORKERS      HTTP worker threads [default: available cores]";
+  DATABASE_URL                  Postgres connection URL (required)
+  DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
+  CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
+  CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]";
 
 /// Run the production API server
 ///
@@ -111,10 +112,18 @@ impl ServeArgs {
                 .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
         let workers =
             crate::settings::env_number("CHARTER_HTTP_WORKERS", |key| std::env::var(key))?;
+        let statement_timeout_ms: Option<u64> =
+            crate::settings::env_number("CHARTER_STATEMENT_TIMEOUT_MS", |key| std::env::var(key))?;
+
+        let mut db_options =
+            db::ConnectOptions::new(database_url).with_max_connections(max_connections);
+        if let Some(timeout_ms) = statement_timeout_ms {
+            db_options = db_options.with_statement_timeout_ms(timeout_ms);
+        }
 
         Server::new(
             SocketAddr::new(self.host, self.port),
-            db::ConnectOptions::new(database_url).with_max_connections(max_connections),
+            db_options,
             workers,
             env!("CARGO_PKG_VERSION"),
             ServerOptions {

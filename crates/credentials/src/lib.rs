@@ -25,7 +25,7 @@ use validation::rules::min_length;
 use validation::{ValidationErrors, Validator};
 
 /// Default minimum password length when `PASSWORD_MIN_LENGTH` is unset.
-pub const DEFAULT_MIN_LENGTH: usize = 8;
+pub const DEFAULT_MIN_LENGTH: usize = 12;
 
 /// Password requirements plus the password-signup toggle, sourced from the
 /// environment. Cheap to clone; held inside the auth config.
@@ -65,7 +65,7 @@ impl Default for PasswordPolicy {
 
 impl PasswordPolicy {
     /// Load the policy from environment variables: `PASSWORD_MIN_LENGTH`
-    /// (default `8`), `PASSWORD_REQUIRE_UPPERCASE`/`_LOWERCASE`/`_NUMBER`/
+    /// (default `12`), `PASSWORD_REQUIRE_UPPERCASE`/`_LOWERCASE`/`_NUMBER`/
     /// `_SPECIAL` (`"true"` to require, default off), and
     /// `ENABLE_PASSWORD_SIGNUP` (`"false"` to reject new sign-ups).
     pub fn from_env() -> Self {
@@ -135,10 +135,17 @@ mod tests {
         let p = PasswordPolicy::default();
         assert_eq!(p.min_length, DEFAULT_MIN_LENGTH);
         assert!(p.signup_enabled);
-        assert!(p.validate("password", "password").is_ok());
+        assert!(p.validate("twelve-chars", "password").is_ok());
         let err = p.validate("short12", "password").unwrap_err();
         assert_eq!(err.errors.len(), 1);
         assert_eq!(err.errors[0].code, "min_length");
+    }
+
+    #[test]
+    fn default_rejects_eleven_chars_and_accepts_twelve() {
+        let p = PasswordPolicy::default();
+        assert!(p.validate("eleven-chr!", "password").is_err());
+        assert!(p.validate("twelve-chrs!", "password").is_ok());
     }
 
     #[test]

@@ -139,6 +139,10 @@ pub struct SpawnOptions {
     /// `CHARTER_MCP_STRICT` (which would race other parallel tests). Defaults `false`,
     /// same as the env var being unset. Ignored when `mcp_enabled` is `false`.
     pub mcp_strict: bool,
+    /// Data-plane role the `/mcp` read tools act as, bypassing
+    /// `CHARTER_MCP_ROLE`. Defaults `None`, same as the env var being unset,
+    /// which makes `get_record`/`list_records` refuse.
+    pub mcp_role: Option<String>,
 }
 
 impl Default for SpawnOptions {
@@ -148,6 +152,7 @@ impl Default for SpawnOptions {
             docs_enabled: true,
             mcp_enabled: true,
             mcp_strict: false,
+            mcp_role: None,
         }
     }
 }
@@ -269,13 +274,21 @@ impl TestApp {
         if options.docs_enabled {
             app = app.merge(docs::router(state.db(), "Charter Test".to_owned(), "test"));
         }
-        // Pre-gated (`require_admin`), like `registry_router`. Routed through
-        // `mcp_router_with_strict` rather than `mcp_router` so `mcp_strict` overrides
-        // `CHARTER_MCP_STRICT` instead of leaving the mount at the mercy of whatever a
-        // developer's shell happens to export.
+        // Pre-gated (`require_admin`), like `registry_router`. Settings are passed
+        // explicitly rather than read from `CHARTER_MCP_*` so the mount isn't at the
+        // mercy of whatever a developer's shell happens to export.
         if options.mcp_enabled {
-            app = app.merge(server::mcp_router_with_strict(&state, options.mcp_strict));
+            app = app.merge(server::mcp_router_with(
+                &state,
+                server::McpSettings {
+                    strict: options.mcp_strict,
+                    role: options.mcp_role.clone(),
+                },
+            ));
         }
+        // Mirrors `charter serve`'s outermost body-limit/security-header/CORS
+        // layers, so a test asserting on them exercises the real wiring.
+        let app = server::harden(app, &config.trusted_origins);
 
         let server = tokio::spawn(async move {
             // `with_connect_info` mirrors `charter serve`'s wiring: handlers
@@ -624,6 +637,27 @@ impl TestApp {
             .value()
             .to_owned();
         format!("{SESSION_COOKIE_NAME}={value}")
+    }
+
+    /// Decrypt a `PrivateCookieJar` cookie using the app's own signing key,
+    /// so tests can assert on what's actually inside without the server
+    /// exposing its internal cookie types. `raw_set_cookie` is a full
+    /// `Set-Cookie` header value (e.g. `charter_oauth_state=...; Path=/; ...`).
+    pub fn decrypt_private_cookie(&self, raw_set_cookie: &str) -> String {
+        let key = Key::from(self.config.cookie_signing_key.as_slice());
+        // The base64 an encrypted value carries includes `/` and `+`, which
+        // axum-extra percent-encodes on the wire — `parse_encoded` undoes
+        // that, unlike plain `parse`.
+        let cookie =
+            Cookie::parse_encoded(raw_set_cookie.to_owned()).expect("parse Set-Cookie header");
+        let name = cookie.name().to_owned();
+        let mut jar = CookieJar::new();
+        jar.add_original(cookie);
+        jar.private_mut(&key)
+            .get(&name)
+            .expect("cookie decrypts with the app's key")
+            .value()
+            .to_owned()
     }
 }
 

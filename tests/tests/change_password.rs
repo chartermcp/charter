@@ -206,6 +206,52 @@ async fn step_rejects_wrong_current_password(app: &TestApp) {
     );
 }
 
+async fn step_throttles_after_repeated_wrong_current_password(app: &TestApp) {
+    step("throttles_after_repeated_wrong_current_password");
+    let client = TestApp::cookie_client();
+    let email = unique_email("cpthrottle");
+    let user_id = app.signup(&client, "Alice Example", &email, OLD_PW).await;
+    let old_hash = credential_hash(app, user_id).await;
+
+    let wrong = json!({ "currentPassword": "not-the-password", "newPassword": NEW_PW });
+
+    // 5 failures consume the window (the harness trusts the loopback peer,
+    // so `X-Forwarded-For` still simulates a distinct source IP here).
+    for attempt in 1..=5 {
+        let response = client
+            .post(app.url("/api/auth/change-password"))
+            .header("x-forwarded-for", "203.0.113.44")
+            .json(&wrong)
+            .send()
+            .await
+            .expect("change-password completes");
+        assert_eq!(
+            response.status(),
+            401,
+            "attempt {attempt}: should be 401 INVALID_CREDENTIALS"
+        );
+    }
+
+    // 6th attempt is rate-limited even with the *correct* current password:
+    // the throttle is a pre-check, before argon2 verification ever runs.
+    let response = client
+        .post(app.url("/api/auth/change-password"))
+        .header("x-forwarded-for", "203.0.113.44")
+        .json(&json!({ "currentPassword": OLD_PW, "newPassword": NEW_PW }))
+        .send()
+        .await
+        .expect("change-password completes");
+    assert_eq!(response.status(), 429, "expected 429 Too Many Requests");
+    let body: Value = response.json().await.expect("json body");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("RATE_LIMITED"));
+
+    assert_eq!(
+        credential_hash(app, user_id).await,
+        old_hash,
+        "hash must be unchanged while throttled"
+    );
+}
+
 async fn step_rejects_weak_new_password(app: &TestApp) {
     step("rejects_weak_new_password");
     let client = TestApp::cookie_client();
@@ -290,4 +336,7 @@ async fn change_password() {
     step_rejects_weak_new_password(&app).await;
     step_requires_authentication(&app).await;
     step_rejects_expired_session(&app).await;
+    // Throttle-accruing step runs last: it exhausts the bucket for its own
+    // unique user, so ordering it after the other steps avoids poisoning them.
+    step_throttles_after_repeated_wrong_current_password(&app).await;
 }

@@ -23,7 +23,7 @@ Examples:
   charter resources list --json
   charter resources view posts
   charter resources disable posts
-  charter resources delete posts --yes --purge";
+  charter resources delete posts --yes";
 
 /// Manage registry resources and their backing data tables
 ///
@@ -100,10 +100,10 @@ enum ResourcesCommand {
         name: String,
     },
 
-    /// Delete a resource; its fields and permissions cascade with it
+    /// Delete a resource; its fields, permissions, and data table go with it
     ///
-    /// Refused without --yes. --purge also drops the data table and every
-    /// row in it.
+    /// Refused without --yes. Irreversible: the physical data table and every
+    /// row in it are dropped, so a later resource reusing the name starts empty.
     Delete {
         /// Resource id or name
         name: String,
@@ -112,8 +112,8 @@ enum ResourcesCommand {
         #[arg(long)]
         yes: bool,
 
-        /// Also drop the physical data table and every row in it
-        #[arg(long)]
+        /// Accepted for compatibility; deleting always drops the data table now
+        #[arg(long, hide = true)]
         purge: bool,
     },
 }
@@ -186,8 +186,8 @@ impl ResourcesArgs {
                     handle_set_enabled(&registry, &finder, self.json, name, false).await
                 }
 
-                ResourcesCommand::Delete { name, purge, .. } => {
-                    handle_delete(&registry, &finder, &manager, self.json, name, *purge).await
+                ResourcesCommand::Delete { name, .. } => {
+                    handle_delete(&registry, &finder, self.json, name).await
                 }
             }
         })
@@ -342,10 +342,8 @@ async fn handle_set_enabled(
 async fn handle_delete(
     registry: &registry::Resources,
     finder: &db::Resources,
-    manager: &db::Manager,
     json: bool,
     name: &str,
-    purge: bool,
 ) -> std::io::Result<()> {
     let row = require_resource(finder, name).await?;
     let deleted = registry
@@ -358,32 +356,12 @@ async fn handle_delete(
         )));
     }
 
-    if purge {
-        manager.drop_table(&row.name).await.map_err(|e| {
-            std::io::Error::other(format!(
-                "deleted resource `{}` but failed to drop its data table: {e}. Its metadata is \
-                 gone but the table may still exist with all of its rows; drop it by hand.",
-                row.name
-            ))
-        })?;
-    }
-
-    note(
-        json,
-        format_args!(
-            "Deleted `{name}`{}.",
-            if purge {
-                " and purged its data table"
-            } else {
-                ""
-            }
-        ),
-    )?;
+    note(json, format_args!("Deleted `{name}` and its data table."))?;
     if json {
         crate::json::print(&json::ResourceDeleted {
             id: row.id,
             name: &row.name,
-            purged: purge,
+            purged: true,
         })?;
     }
     Ok(())

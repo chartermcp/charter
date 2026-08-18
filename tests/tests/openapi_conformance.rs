@@ -360,6 +360,56 @@ async fn step_metadata_security_scheme_is_enforced(app: &TestApp, roles: &Roles,
     assert_eq!(admin.status(), 200, "admin metadata read is 200");
 }
 
+async fn step_registry_flag_requires_admin(app: &TestApp, roles: &Roles) {
+    step("registry_flag_requires_admin");
+
+    let path = app.url("/openapi.json?registry=true");
+
+    // The base spec is intentionally public, but `?registry=true` documents
+    // the admin-only `/v1/metadata/*` path shapes, so it needs the same
+    // credential the routes themselves require.
+    let anon = roles
+        .public
+        .get(&path)
+        .send()
+        .await
+        .expect("anon registry-flag request");
+    assert_eq!(
+        anon.status(),
+        401,
+        "?registry=true without a credential must be 401"
+    );
+
+    let non_admin = roles
+        .user
+        .get(&path)
+        .send()
+        .await
+        .expect("non-admin registry-flag request");
+    assert_eq!(
+        non_admin.status(),
+        401,
+        "?registry=true with a data-plane (non-admin) credential must be 401"
+    );
+
+    let admin = roles
+        .admin
+        .get(&path)
+        .send()
+        .await
+        .expect("admin registry-flag request");
+    assert_eq!(
+        admin.status(),
+        200,
+        "?registry=true with an admin credential must be 200"
+    );
+    let body: Value = admin.json().await.expect("admin registry-flag body");
+    assert!(
+        body["paths"]["/v1/metadata/resources"].is_object(),
+        "admin-gated spec should document /v1/metadata/resources: {body}"
+    );
+}
+
 fn step_description_does_not_claim_item_verbs_unimplemented(spec: &Value) {
     step("description_does_not_claim_item_verbs_unimplemented");
 
@@ -396,16 +446,6 @@ async fn openapi_spec_matches_live_handlers() {
         .await;
     let admin = app.admin_client().await;
 
-    // Unauthenticated; `?registry=true` opts the metadata paths in.
-    let spec: Value = reqwest::Client::new()
-        .get(app.url("/openapi.json?registry=true"))
-        .send()
-        .await
-        .expect("openapi.json?registry=true request")
-        .json()
-        .await
-        .expect("openapi.json body");
-
     let roles = Roles {
         public: reqwest::Client::new(),
         user,
@@ -413,6 +453,20 @@ async fn openapi_spec_matches_live_handlers() {
         agent_id,
         admin,
     };
+
+    step_registry_flag_requires_admin(&app, &roles).await;
+
+    // `?registry=true` requires an admin credential (see the step above), so
+    // fetch the registry-inclusive spec through the admin client.
+    let spec: Value = roles
+        .admin
+        .get(app.url("/openapi.json?registry=true"))
+        .send()
+        .await
+        .expect("openapi.json?registry=true request")
+        .json()
+        .await
+        .expect("openapi.json body");
 
     step_item_path_documents_every_routed_verb(&app, &roles, &spec).await;
     step_collection_path_documents_routed_verbs(&app, &roles, &spec).await;

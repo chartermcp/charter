@@ -10,7 +10,9 @@ use crate::services::auth::oauth::{OAuthProviders, Provider};
 
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
-    /// HMAC key used to sign session cookies; padded/truncated to 64 bytes.
+    /// HMAC key used to sign session cookies. `from_env` rejects anything
+    /// shorter than [`MIN_COOKIE_SIGNING_KEY_BYTES`]; it is never padded or
+    /// truncated.
     pub cookie_signing_key: Vec<u8>,
     /// Lifetime of a fresh session row.
     pub session_ttl: Duration,
@@ -47,34 +49,66 @@ pub fn is_production() -> bool {
     )
 }
 
+/// Bytes `Key::from` (used to build the signed-cookie key) requires; a
+/// shorter key panics there instead of failing config validation up front.
+const MIN_COOKIE_SIGNING_KEY_BYTES: usize = 64;
+
+/// Dev-only deterministic signing key, kept at least
+/// [`MIN_COOKIE_SIGNING_KEY_BYTES`] long.
+const DEV_COOKIE_SIGNING_KEY: &[u8] =
+    b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa";
+
+/// Failures loading [`AuthConfig`] from the environment.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum AuthConfigError {
+    /// Production must set its own key: a per-process random fallback would
+    /// invalidate every session on restart, and a shared dev key would let
+    /// anyone forge session cookies.
+    #[error(
+        "COOKIE_SIGNING_KEY must be set when APP_ENV is production/prod; generate one with, \
+         e.g., `openssl rand -base64 64` and set it before starting the server"
+    )]
+    MissingInProduction,
+
+    /// `axum_extra`'s `Key::from` panics on a short key; catching it here
+    /// turns that panic into a startup error with an actionable message.
+    #[error(
+        "COOKIE_SIGNING_KEY is {len} bytes but must be at least \
+         {MIN_COOKIE_SIGNING_KEY_BYTES}; generate one with, e.g., `openssl rand -base64 64`"
+    )]
+    CookieSigningKeyTooShort { len: usize },
+}
+
+/// Resolve the signing key from the raw `COOKIE_SIGNING_KEY` value (`None`
+/// covers both an unset and an empty-string var). Pure so it's unit-testable
+/// without mutating process env, which the test suite can't safely do (tests
+/// run in parallel and would race each other).
+fn resolve_cookie_signing_key(
+    raw: Option<String>,
+    production: bool,
+) -> Result<Vec<u8>, AuthConfigError> {
+    let bytes = raw.map(String::into_bytes).filter(|b| !b.is_empty());
+    match bytes {
+        Some(bytes) if bytes.len() < MIN_COOKIE_SIGNING_KEY_BYTES => {
+            Err(AuthConfigError::CookieSigningKeyTooShort { len: bytes.len() })
+        }
+        Some(bytes) => Ok(bytes),
+        None if production => Err(AuthConfigError::MissingInProduction),
+        None => Ok(DEV_COOKIE_SIGNING_KEY.to_vec()),
+    }
+}
+
 impl AuthConfig {
     /// Load from environment variables, falling back to dev-safe defaults.
-    pub fn from_env() -> Self {
+    ///
+    /// # Errors
+    /// Fails closed rather than starting with a weak or missing signing key:
+    /// see [`AuthConfigError`].
+    pub(crate) fn from_env() -> Result<Self, AuthConfigError> {
         let cookie_secure = is_production();
 
-        let cookie_signing_key = std::env::var("COOKIE_SIGNING_KEY")
-            .ok()
-            .and_then(|s| {
-                let bytes = s.into_bytes();
-                if bytes.is_empty() { None } else { Some(bytes) }
-            })
-            .unwrap_or_else(|| {
-                use rand::Rng;
-                if cookie_secure {
-                    tracing::error!(
-                        "COOKIE_SIGNING_KEY is unset in a production environment; \
-                         falling back to a randomly generated per-process key. \
-                         Session cookies will be invalidated on every restart."
-                    );
-                    let mut rng_bytes = [0u8; 64];
-                    rand::rng().fill_bytes(&mut rng_bytes);
-                    rng_bytes.to_vec()
-                } else {
-                    // Dev-only deterministic key, >= 64 bytes for SignedCookieJar.
-                    b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa"
-                        .to_vec()
-                }
-            });
+        let cookie_signing_key =
+            resolve_cookie_signing_key(std::env::var("COOKIE_SIGNING_KEY").ok(), cookie_secure)?;
 
         let session_ttl_secs: u64 = std::env::var("SESSION_TTL_SECONDS")
             .ok()
@@ -124,7 +158,7 @@ impl AuthConfig {
             })
             .unwrap_or_default();
 
-        Self {
+        Ok(Self {
             cookie_signing_key,
             session_ttl: Duration::from_secs(session_ttl_secs),
             cookie_secure,
@@ -136,7 +170,7 @@ impl AuthConfig {
             password_policy: credentials::PasswordPolicy::from_env(),
             providers: OAuthProviders::from_env(),
             trusted_proxies,
-        }
+        })
     }
 
     /// Build the `SignedCookieJar` signing key from the raw bytes.
@@ -203,6 +237,47 @@ mod tests {
         );
         assert_eq!(origin_of("not-a-url").as_deref(), None);
         assert_eq!(origin_of("https://").as_deref(), None);
+    }
+
+    #[test]
+    fn dev_falls_back_to_the_deterministic_key_when_unset() {
+        let key = resolve_cookie_signing_key(None, false).expect("dev key resolves");
+        assert_eq!(key, DEV_COOKIE_SIGNING_KEY);
+    }
+
+    #[test]
+    fn production_refuses_to_start_when_unset() {
+        let err = resolve_cookie_signing_key(None, true).unwrap_err();
+        assert!(matches!(err, AuthConfigError::MissingInProduction));
+    }
+
+    #[test]
+    fn production_refuses_to_start_when_the_var_is_empty() {
+        let err = resolve_cookie_signing_key(Some(String::new()), true).unwrap_err();
+        assert!(matches!(err, AuthConfigError::MissingInProduction));
+    }
+
+    #[test]
+    fn rejects_a_key_shorter_than_the_minimum_in_either_environment() {
+        let short = "a".repeat(MIN_COOKIE_SIGNING_KEY_BYTES - 1);
+        for production in [false, true] {
+            let err = resolve_cookie_signing_key(Some(short.clone()), production).unwrap_err();
+            assert!(matches!(
+                err,
+                AuthConfigError::CookieSigningKeyTooShort { len } if len == short.len()
+            ));
+        }
+    }
+
+    #[test]
+    fn accepts_an_explicit_key_at_or_above_the_minimum() {
+        let exact = "k".repeat(MIN_COOKIE_SIGNING_KEY_BYTES);
+        let key = resolve_cookie_signing_key(Some(exact.clone()), true).expect("key accepted");
+        assert_eq!(key, exact.into_bytes());
+
+        let longer = "k".repeat(MIN_COOKIE_SIGNING_KEY_BYTES + 16);
+        let key = resolve_cookie_signing_key(Some(longer.clone()), true).expect("key accepted");
+        assert_eq!(key, longer.into_bytes());
     }
 
     fn test_config(base: &str, trusted: Vec<&str>) -> AuthConfig {

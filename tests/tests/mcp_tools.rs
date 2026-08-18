@@ -16,6 +16,14 @@
 //! `mcp_tool_surface` chains the default-options scenarios onto one `TestApp` /
 //! Postgres testcontainer. `strict_mode_rejects_a_legacy_client` needs a differently
 //! configured router (`mcp_strict: true`), so it keeps its own container.
+//!
+//! `get_record`/`list_records` act as the role set by `CHARTER_MCP_ROLE`
+//! (`mcp_server::DatabaseService::mcp_role`), which nothing in this harness's
+//! router wiring configures, so both refuse over this real HTTP-mounted
+//! surface by default — see `step_list_records_and_get_record_refuse_without_a_configured_role`.
+//! The permission/field-projection/row-filter enforcement that role gating
+//! unlocks is covered where it can be driven without a live role: the
+//! `#[cfg(test)]` module in `crates/mcp_server/src/service/mod.rs`.
 
 #![allow(
     clippy::unwrap_used,
@@ -111,6 +119,26 @@ async fn call_tool(
     result
         .structured_content
         .unwrap_or_else(|| panic!("{tool} result carries no structured_content: {debug}"))
+}
+
+/// Call `tool` expecting it to be refused, e.g. `get_record`/`list_records`
+/// without a configured `CHARTER_MCP_ROLE`. `ErrorData` returned from a tool
+/// method (as opposed to `Ok(CallToolResult { is_error: Some(true), .. })`)
+/// surfaces to the client as a JSON-RPC error, so this asserts `Err` rather
+/// than inspecting a successful call's `is_error` flag — same as
+/// `strict_mode_rejects_a_legacy_client`'s `create_resource` assertion below.
+async fn call_tool_expect_error(
+    client: &RunningService<RoleClient, ClientInfo>,
+    tool: &'static str,
+    arguments: Value,
+) {
+    let result = client
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(args(arguments)))
+        .await;
+    assert!(
+        result.is_err(),
+        "{tool} should have been refused, got: {result:?}"
+    );
 }
 
 /// Seed a resource with a `name` field and no permissions, plus its physical data
@@ -318,11 +346,19 @@ async fn step_grant_permission_lets_a_previously_denied_caller_succeed(
     );
 }
 
-async fn step_list_records_and_get_record_return_a_seeded_row(
+/// Regression guard for audit finding H4: `get_record`/`list_records` used to
+/// read straight through the `db::Database` port with no permission lookup,
+/// field projection, or row filter at all — any admin-gated MCP caller could
+/// read every field of every row of any enabled resource. Now they act as the
+/// role set by `CHARTER_MCP_ROLE`, and this harness's router wiring
+/// (`TestApp` → `server::mcp_router_with`) doesn't configure one, so
+/// both tools must refuse — even though the resource exists, is enabled, and
+/// has a real seeded row sitting right there.
+async fn step_list_records_and_get_record_refuse_without_a_configured_role(
     app: &TestApp,
     client: &RunningService<RoleClient, ClientInfo>,
 ) {
-    step("list_records_and_get_record_return_a_seeded_row");
+    step("list_records_and_get_record_refuse_without_a_configured_role");
 
     let resource_name = format!("contacts_{}", Uuid::new_v4().simple());
     seed_resource(app, &resource_name).await;
@@ -332,38 +368,137 @@ async fn step_list_records_and_get_record_return_a_seeded_row(
         .await
         .expect("seed a row directly through the db port");
 
-    let listed = call_tool(client, "list_records", json!({ "table": resource_name })).await;
-    assert_eq!(listed["table"].as_str(), Some(resource_name.as_str()));
-    assert_eq!(listed["returned"].as_u64(), Some(1));
-    let records = listed["records"].as_array().expect("records array");
-    assert_eq!(records.len(), 1);
-    assert_eq!(
-        records[0]["id"].as_str(),
-        Some(seeded.id.to_string().as_str())
-    );
-    assert_eq!(records[0]["data"]["name"].as_str(), Some("Ada Lovelace"));
-
-    let got = call_tool(
+    call_tool_expect_error(client, "list_records", json!({ "table": resource_name })).await;
+    call_tool_expect_error(
         client,
         "get_record",
         json!({ "table": resource_name, "id": seeded.id }),
     )
     .await;
-    assert_eq!(got["found"].as_bool(), Some(true));
-    assert_eq!(
-        got["record"]["id"].as_str(),
-        Some(seeded.id.to_string().as_str())
-    );
-    assert_eq!(got["record"]["data"]["name"].as_str(), Some("Ada Lovelace"));
+}
 
-    let missing = call_tool(
-        client,
+/// The other half of H4: with a role configured, the read tools must apply
+/// that role's permission the way `/v1/{resource}` does — project to its
+/// `fields` and honour its row `filters` — rather than returning whole rows.
+///
+/// A separate app because the acting role is fixed at mount time.
+#[tokio::test]
+async fn mcp_read_tools_enforce_the_configured_role_permission() {
+    let app = TestApp::spawn_opts(SpawnOptions {
+        mcp_role: Some("user".to_owned()),
+        ..SpawnOptions::default()
+    })
+    .await;
+
+    let admin_jwt = app.admin_token(&unique_email("mcp-role-admin")).await;
+    let client = mcp_client(&app.base_url, &admin_jwt).await;
+
+    // A resource the `user` role has no read permission on at all.
+    let ungranted = format!("ungranted_{}", Uuid::new_v4().simple());
+    let seeded = {
+        seed_resource(&app, &ungranted).await;
+        app.db()
+            .insert(&ungranted, &json!({ "name": "Ada Lovelace" }))
+            .await
+            .expect("seed a row")
+    };
+    step("read_tools_refuse_a_resource_the_role_cannot_read");
+    call_tool_expect_error(&client, "list_records", json!({ "table": ungranted })).await;
+    call_tool_expect_error(
+        &client,
         "get_record",
-        json!({ "table": resource_name, "id": Uuid::new_v4() }),
+        json!({ "table": ungranted, "id": seeded.id }),
     )
     .await;
-    assert_eq!(missing["found"].as_bool(), Some(false));
-    assert!(missing["record"].is_null());
+
+    // A resource whose `user` read permission is filtered to rows owned by the
+    // acting user. MCP has no principal, so `claim: id` can't resolve and the
+    // filter must exclude everything rather than degrading to unfiltered.
+    step("read_tools_fail_closed_on_a_claim_based_row_filter");
+    let owned = format!("owned_{}", Uuid::new_v4().simple());
+    let owner_id = Uuid::new_v4();
+    let owned_row = app
+        .register_owner_scoped_resource(&owned, "user", "id", owner_id)
+        .await;
+
+    let listed = call_tool(&client, "list_records", json!({ "table": owned })).await;
+    assert_eq!(
+        listed["returned"].as_u64(),
+        Some(0),
+        "a claim the caller can't satisfy must match no rows, got {listed}"
+    );
+    let fetched = call_tool(
+        &client,
+        "get_record",
+        json!({ "table": owned, "id": owned_row }),
+    )
+    .await;
+    assert_eq!(
+        fetched["found"].as_bool(),
+        Some(false),
+        "a filtered-out row must read as absent, not 403, got {fetched}"
+    );
+
+    // The positive path: a readable resource comes back, projected down to the
+    // permission's `fields` — a field the role wasn't granted must not appear.
+    step("read_tools_project_a_readable_row_to_the_permitted_fields");
+    let projected = format!("projected_{}", Uuid::new_v4().simple());
+    let resource_id = seed_resource(&app, &projected).await;
+    let db = app.db();
+    Fields::new(Arc::clone(&db))
+        .create(CreateField {
+            resource_id,
+            name: "secret".to_owned(),
+            field_type: "string".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("create secret field");
+    db::Permissions::new(Arc::clone(&db))
+        .create(db::CreatePermission {
+            resource_id,
+            role: "user".to_owned(),
+            action: "read".to_owned(),
+            fields: json!(["name"]),
+            filters: None,
+            checks: None,
+        })
+        .await
+        .expect("grant user read on name only");
+    let row = db
+        .insert(
+            &projected,
+            &json!({ "name": "Ada Lovelace", "secret": "classified" }),
+        )
+        .await
+        .expect("seed a row");
+
+    let listed = call_tool(&client, "list_records", json!({ "table": projected })).await;
+    assert_eq!(
+        listed["returned"].as_u64(),
+        Some(1),
+        "an unfiltered readable resource must return its row, got {listed}"
+    );
+    let data = &listed["records"][0]["data"];
+    assert_eq!(data["name"].as_str(), Some("Ada Lovelace"), "got {listed}");
+    assert!(
+        data.get("secret").is_none(),
+        "a field outside the permission must be projected away, got {listed}"
+    );
+
+    let fetched = call_tool(
+        &client,
+        "get_record",
+        json!({ "table": projected, "id": row.id }),
+    )
+    .await;
+    assert_eq!(fetched["found"].as_bool(), Some(true), "got {fetched}");
+    assert!(
+        fetched["record"]["data"].get("secret").is_none(),
+        "get_record must project the same way list_records does, got {fetched}"
+    );
+
+    drop(client.cancel().await);
 }
 
 #[tokio::test]
@@ -379,7 +514,7 @@ async fn mcp_tool_surface() {
     step_a_legacy_client_still_works_by_default(&app, &admin_jwt).await;
     step_create_resource_persists_a_resources_row(&app, &client).await;
     step_grant_permission_lets_a_previously_denied_caller_succeed(&app, &client).await;
-    step_list_records_and_get_record_return_a_seeded_row(&app, &client).await;
+    step_list_records_and_get_record_refuse_without_a_configured_role(&app, &client).await;
 
     drop(client.cancel().await);
 }

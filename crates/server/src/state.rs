@@ -54,16 +54,28 @@ impl AppState {
     /// Construct from a raw `db::Pool`, deriving `db`/`ledger`/`queue` from it
     /// and auth config from the environment. Use [`AppState::with_telemetry`]
     /// for real telemetry.
-    pub fn new(pool: Pool) -> Self {
-        Self::from_pool(pool, AuthConfig::from_env())
+    ///
+    /// # Errors
+    /// Propagates `AuthConfig::from_env`'s failure to load the auth config
+    /// (e.g. a production deployment with no `COOKIE_SIGNING_KEY`, or one
+    /// shorter than 64 bytes).
+    pub fn new(pool: Pool) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self::from_pool(pool, AuthConfig::from_env()?))
     }
 
     /// Construct with an explicit cookie signing key, for tests that mint
     /// session cookies signed with a key they control.
-    pub fn with_cookie_key(pool: Pool, cookie_signing_key: &[u8]) -> Self {
-        let mut config = AuthConfig::from_env();
+    ///
+    /// # Errors
+    /// See [`AppState::new`]; the explicit key only overrides the field
+    /// after `from_env` has already succeeded.
+    pub fn with_cookie_key(
+        pool: Pool,
+        cookie_signing_key: &[u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let mut config = AuthConfig::from_env()?;
         config.cookie_signing_key = cookie_signing_key.to_vec();
-        Self::from_pool(pool, config)
+        Ok(Self::from_pool(pool, config))
     }
 
     /// Construct with a fully-specified [`AuthConfig`], for OAuth integration
@@ -100,7 +112,12 @@ impl AppState {
 
     /// Construct from a [`Backends`] bundle; auth config comes from the
     /// environment.
-    pub fn from_backends(backends: Backends) -> Self {
+    ///
+    /// # Errors
+    /// See [`AppState::new`].
+    pub fn from_backends(
+        backends: Backends,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let Backends {
             db,
             pool,
@@ -108,10 +125,10 @@ impl AppState {
             queue,
             telemetry,
         } = backends;
-        let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env());
+        let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env()?);
         let admin_auth =
             AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
-        Self {
+        Ok(Self {
             db,
             pool,
             ledger,
@@ -120,7 +137,7 @@ impl AppState {
             admin_auth,
             resources: ResourceCache::new(),
             telemetry,
-        }
+        })
     }
 
     /// Shared by every bare-pool constructor; builds with a no-op telemetry
@@ -149,16 +166,24 @@ impl AppState {
     }
 
     /// Construct from a connection URL, e.g. `DATABASE_URL`.
+    ///
+    /// # Errors
+    /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
     pub async fn from_url(url: &str) -> db::DatabaseResult<Self> {
         let pg = db::Postgres::from_url(url).await?;
-        Ok(Self::from_pool(pg.pool().clone(), AuthConfig::from_env()))
+        let config = auth_config_from_env()?;
+        Ok(Self::from_pool(pg.pool().clone(), config))
     }
 
     /// Construct from explicit [`db::ConnectOptions`], for callers that need
     /// to size the pool.
+    ///
+    /// # Errors
+    /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
     pub async fn connect(options: &db::ConnectOptions) -> db::DatabaseResult<Self> {
         let pg = db::Postgres::connect(options).await?;
-        Ok(Self::from_pool(pg.pool().clone(), AuthConfig::from_env()))
+        let config = auth_config_from_env()?;
+        Ok(Self::from_pool(pg.pool().clone(), config))
     }
 
     /// Replace control-plane auth wholesale.
@@ -244,6 +269,14 @@ impl AppState {
             self.webhooks(),
         )
     }
+}
+
+/// Load [`AuthConfig`] from the environment, translating a validation
+/// failure into a [`db::DatabaseError`] so `from_url`/`connect` keep their
+/// existing `db::DatabaseResult` return type instead of gaining a second
+/// public error type.
+fn auth_config_from_env() -> db::DatabaseResult<AuthConfig> {
+    AuthConfig::from_env().map_err(|err| db::DatabaseError::Internal(err.to_string()))
 }
 
 // Lets `SignedCookieJar` resolve its signing `Key` under `AppState`.

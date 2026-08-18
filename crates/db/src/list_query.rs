@@ -172,6 +172,42 @@ pub(crate) fn is_safe_field_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Longest raw `like`/`ilike` pattern accepted from a caller. `like`/`ilike`
+/// pass the pattern straight to Postgres (see [`validate_like_pattern`]), so
+/// this bounds the SQL engine's per-row matching cost.
+pub const MAX_LIKE_PATTERN_LEN: usize = 200;
+
+/// Most `%`/`_` wildcard characters allowed in a single `like`/`ilike`
+/// pattern. A dense run of wildcards is the shape of a pattern-matching
+/// denial-of-service rather than a real search term.
+pub const MAX_LIKE_WILDCARDS: usize = 10;
+
+/// Reject `like`/`ilike` patterns that are pathologically long or wildcard-dense.
+///
+/// Callers still own the raw SQL pattern syntax for backward compatibility
+/// (unlike `contains`/`starts_with`/`ends_with`, which escape wildcards via
+/// [`escape_like_pattern`]), so this is the only guard against a runaway pattern.
+///
+/// # Errors
+///
+/// Returns `Err` with a human-readable reason when either cap is exceeded.
+pub fn validate_like_pattern(raw: &str) -> Result<(), String> {
+    let len = raw.chars().count();
+    if len > MAX_LIKE_PATTERN_LEN {
+        return Err(format!(
+            "like/ilike pattern must be at most {MAX_LIKE_PATTERN_LEN} characters (got {len})"
+        ));
+    }
+    let wildcards = raw.chars().filter(|c| matches!(c, '%' | '_')).count();
+    if wildcards > MAX_LIKE_WILDCARDS {
+        return Err(format!(
+            "like/ilike pattern must contain at most {MAX_LIKE_WILDCARDS} wildcard \
+            characters (%, _) (got {wildcards})"
+        ));
+    }
+    Ok(())
+}
+
 /// Escape LIKE/ILIKE wildcards (`%`, `_`, `\`) so a caller-supplied value is
 /// treated as a literal substring by Postgres.
 ///
@@ -211,6 +247,32 @@ mod tests {
         assert_eq!(escape_like_pattern(r"back\slash"), r"back\\slash");
         assert_eq!(escape_like_pattern("plain"), "plain");
         assert_eq!(escape_like_pattern(""), "");
+    }
+
+    #[test]
+    fn accepts_a_reasonable_like_pattern() {
+        assert!(validate_like_pattern("%foo%").is_ok());
+        assert!(validate_like_pattern("").is_ok());
+    }
+
+    #[test]
+    fn rejects_like_pattern_over_max_length() {
+        let raw = "a".repeat(MAX_LIKE_PATTERN_LEN + 1);
+        let err = validate_like_pattern(&raw).expect_err("over-length pattern must be rejected");
+        assert!(err.contains("characters"), "{err}");
+    }
+
+    #[test]
+    fn rejects_wildcard_dense_like_pattern() {
+        let raw = "%".repeat(MAX_LIKE_WILDCARDS + 1);
+        let err = validate_like_pattern(&raw).expect_err("wildcard-dense pattern must be rejected");
+        assert!(err.contains("wildcard"), "{err}");
+    }
+
+    #[test]
+    fn accepts_like_pattern_at_exactly_the_wildcard_cap() {
+        let raw = "%".repeat(MAX_LIKE_WILDCARDS);
+        assert!(validate_like_pattern(&raw).is_ok());
     }
 
     /// Wire name for each variant, independently re-typed (not delegating to

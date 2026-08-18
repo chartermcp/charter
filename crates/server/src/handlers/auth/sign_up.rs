@@ -59,7 +59,7 @@ pub(crate) async fn handler(
             Ok(user) => user,
             // The unique-index race past the pre-check collapses into the same generic error.
             Err(db::Error::UniqueViolation { constraint, .. })
-                if constraint.as_deref() == Some("idx_user_email") =>
+                if constraint.as_deref() == Some("idx_users_email") =>
             {
                 return Err(email_rejected());
             }

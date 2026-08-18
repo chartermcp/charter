@@ -174,7 +174,14 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token ON sessions (token)",
         "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)",
         "CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts (user_id)",
-        "CREATE INDEX IF NOT EXISTS idx_accounts_provider ON accounts (provider_id, account_id)",
+        // Was a plain index: two concurrent OAuth callbacks for the same
+        // external identity could both pass a check-then-insert and create
+        // duplicate rows. Renamed rather than reusing the old name — `CREATE
+        // UNIQUE INDEX IF NOT EXISTS idx_accounts_provider` would silently
+        // no-op against a database that already has the non-unique index
+        // under that name.
+        "DROP INDEX IF EXISTS idx_accounts_provider",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_provider_account ON accounts (provider_id, account_id)",
         // Case-insensitive, so `Jane@Corp.com` finds the row created as
         // `jane@corp.com` instead of quietly making a second admin.
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email ON admins (lower(email))",

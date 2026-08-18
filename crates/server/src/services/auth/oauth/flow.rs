@@ -419,22 +419,21 @@ async fn upsert_user_and_account(
         return Ok(existing.user_id);
     }
 
-    // No account yet. Link to an existing local user by email only if the
-    // provider verified it — otherwise an attacker could register a Google
-    // account with someone else's email and sign in as them via GitHub.
+    // No account yet — but that check and the insert below are separate
+    // round-trips, so a concurrent callback for the same identity can win
+    // the race in between. Advisory only: `accounts.create` resolves the
+    // real race in Postgres via `uq_accounts_provider_account`, and this
+    // function returns whichever `user_id` it reports back, so both racing
+    // callers end up agreeing on the same account.
+    //
+    // Link to an existing local user by email only if the provider verified
+    // it — otherwise an attacker could register a Google account with
+    // someone else's email and sign in as them via GitHub.
     let users = state.users();
     let user_id = if let Some(existing) = users.find_by_email(&profile.email).await? {
-        if !profile.email_verified {
-            tracing::warn!(
-                email = profile.email,
-                provider = provider.as_str(),
-                "refused to link unverified oauth email to existing local user"
-            );
-            return Err(AuthError::InvalidCredentials);
-        }
-        existing.id
+        link_to_local_user(existing.id, profile, provider)?
     } else {
-        let new = users
+        match users
             .create(CreateUser {
                 name: profile
                     .name
@@ -445,11 +444,30 @@ async fn upsert_user_and_account(
                 image: profile.image.clone(),
                 role: Some(state.config().default_role.clone()),
             })
-            .await?;
-        new.id
+            .await
+        {
+            Ok(new) => new.id,
+            // A concurrent callback for the same address created the user
+            // between the lookup above and here. Adopt that row rather than
+            // failing the login, but through the same verified-email gate the
+            // non-racing path uses.
+            Err(db::Error::UniqueViolation { constraint, .. })
+                if constraint.as_deref() == Some("idx_users_email") =>
+            {
+                let existing = users
+                    .find_by_email(&profile.email)
+                    .await?
+                    .ok_or(AuthError::InvalidCredentials)?;
+                link_to_local_user(existing.id, profile, provider)?
+            }
+            Err(err) => return Err(AuthError::from(err)),
+        }
     };
 
-    accounts
+    // `create` returns the winning row even on a lost race, which may belong
+    // to a `user_id` other than the one resolved above — use it, not the
+    // local variable, so both racing callers log in as the same user.
+    let account = accounts
         .create(CreateAccount {
             user_id,
             account_id: profile.account_id.clone(),
@@ -468,7 +486,27 @@ async fn upsert_user_and_account(
         })
         .await?;
 
-    Ok(user_id)
+    Ok(account.user_id)
+}
+
+/// Reuse of an existing local account by matching email, allowed only when the
+/// provider vouches the address is verified — otherwise registering a provider
+/// account with someone else's email would be enough to sign in as them.
+fn link_to_local_user(
+    user_id: Uuid,
+    profile: &OAuthProfile,
+    provider: Provider,
+) -> Result<Uuid, AuthError> {
+    if profile.email_verified {
+        Ok(user_id)
+    } else {
+        tracing::warn!(
+            email = profile.email,
+            provider = provider.as_str(),
+            "refused to link unverified oauth email to existing local user"
+        );
+        Err(AuthError::InvalidCredentials)
+    }
 }
 
 #[cfg(test)]

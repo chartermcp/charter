@@ -120,6 +120,11 @@ impl Validator {
         validation.set_issuer(&[&self.config.issuer]);
         validation.set_audience(&[&self.config.audience]);
         validation.leeway = self.config.leeway.as_secs();
+        // `jsonwebtoken` defaults this to false, so a future-dated `nbf` would
+        // otherwise pass unchecked. `leeway` above applies to it the same way
+        // it applies to `exp`. Left out of `set_required_spec_claims`: `nbf`
+        // is optional per spec, and issuers that omit it shouldn't fail here.
+        validation.validate_nbf = true;
         // These are only checked when listed as required; without this a token
         // missing them entirely would pass.
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
@@ -267,8 +272,38 @@ fn unix_now() -> i64 {
 mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use jsonwebtoken::{EncodingKey, Header};
+    use p256::SecretKey;
+    use p256::pkcs8::EncodePrivateKey;
 
     use super::*;
+
+    /// Sign `claims` with a fresh ES256 key and return the token plus the JWK
+    /// set a `Validator` needs to check it.
+    ///
+    /// Duplicates a slice of `dev_issuer`'s key setup because
+    /// `DevIssuer::mint` has no way to set `nbf`, which is exactly what the
+    /// `nbf` test below needs control over.
+    fn sign_es256(kid: &str, claims: &serde_json::Value) -> (String, JwkSet) {
+        let secret = SecretKey::random(&mut rand_core::OsRng);
+        let pkcs8 = secret.to_pkcs8_der().expect("pkcs8 encode");
+        let encoding = EncodingKey::from_ec_der(pkcs8.as_bytes());
+
+        let mut jwk_json: serde_json::Value =
+            serde_json::from_str(&secret.public_key().to_jwk_string()).expect("jwk json");
+        if let Some(obj) = jwk_json.as_object_mut() {
+            obj.insert("kid".to_owned(), kid.into());
+            obj.insert("alg".to_owned(), "ES256".into());
+            obj.insert("use".to_owned(), "sig".into());
+        }
+        let jwk: Jwk = serde_json::from_value(jwk_json).expect("jwk");
+
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some(kid.to_owned());
+        let token = jsonwebtoken::encode(&header, claims, &encoding).expect("sign");
+
+        (token, JwkSet { keys: vec![jwk] })
+    }
 
     fn validator() -> Validator {
         Validator::with_static_keys(
@@ -416,5 +451,51 @@ mod tests {
         .expect("claims");
 
         assert!(v.check_lifetime(&claims).is_ok());
+    }
+
+    /// A token that isn't valid yet must not be accepted just because its
+    /// signature and every other claim check out.
+    #[tokio::test]
+    async fn rejects_token_with_future_nbf() {
+        let issuer = "https://idp.test/realms/charter";
+        let claims = serde_json::json!({
+            "iss": issuer,
+            "sub": "abc",
+            "aud": "charter",
+            "exp": unix_now() + 600,
+            "nbf": unix_now() + 300,
+        });
+        let (token, jwks) = sign_es256("k1", &claims);
+
+        let mut config = OidcConfig::new(issuer, "charter");
+        config.leeway = Duration::ZERO;
+        let v = Validator::with_static_keys(config, jwks);
+
+        let err = v
+            .verify(&token)
+            .await
+            .expect_err("a not-yet-valid token must be rejected");
+        assert!(matches!(err, OidcError::Invalid(_)), "{err:?}");
+    }
+
+    /// `leeway` covers `nbf` the same way it covers `exp`, so a token that
+    /// only just became valid is still accepted.
+    #[tokio::test]
+    async fn accepts_token_with_nbf_within_leeway() {
+        let issuer = "https://idp.test/realms/charter";
+        let claims = serde_json::json!({
+            "iss": issuer,
+            "sub": "abc",
+            "aud": "charter",
+            "exp": unix_now() + 600,
+            "nbf": unix_now() + 30,
+        });
+        let (token, jwks) = sign_es256("k1", &claims);
+
+        let mut config = OidcConfig::new(issuer, "charter");
+        config.leeway = Duration::from_secs(60);
+        let v = Validator::with_static_keys(config, jwks);
+
+        assert!(v.verify(&token).await.is_ok());
     }
 }

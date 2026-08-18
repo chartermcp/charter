@@ -124,6 +124,31 @@ impl Principal {
     }
 }
 
+impl registry::authz::Claims for Principal {
+    /// `id` is the acting user (`None` for a service account); `service_account_id`
+    /// is the acting machine identity; anything else is unknown and fails closed.
+    fn resolve(&self, claim: &str) -> Option<serde_json::Value> {
+        match claim {
+            "id" => self
+                .user_id()
+                .map(|id| serde_json::Value::String(id.to_string()))
+                .or_else(|| {
+                    tracing::debug!(
+                        "permission claims `id` but the caller is not a user — failing closed",
+                    );
+                    None
+                }),
+            "service_account_id" => self
+                .service_account_id()
+                .map(|id| serde_json::Value::String(id.to_string())),
+            other => {
+                tracing::warn!(claim = other, "unknown permission claim — failing closed");
+                None
+            }
+        }
+    }
+}
+
 impl FromRequestParts<AppState> for Principal {
     type Rejection = AuthError;
 

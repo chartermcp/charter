@@ -17,7 +17,7 @@
 
 use sqlx::PgPool;
 use sqlx::error::ErrorKind;
-use sqlx::postgres::{PgDatabaseError, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgDatabaseError, PgPoolOptions};
 
 pub use sqlx::PgPool as Pool;
 
@@ -97,14 +97,19 @@ pub struct ConnectOptions {
     pub url: String,
     /// Maximum pooled connections.
     pub max_connections: u32,
+    /// Postgres `statement_timeout` in milliseconds, applied to every
+    /// connection in the pool. `None` leaves the server's own default in
+    /// effect (usually no timeout).
+    pub statement_timeout_ms: Option<u64>,
 }
 
 impl ConnectOptions {
-    /// Options for `url` with [`DEFAULT_MAX_CONNECTIONS`].
+    /// Options for `url` with [`DEFAULT_MAX_CONNECTIONS`] and no statement timeout.
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             url: url.into(),
             max_connections: DEFAULT_MAX_CONNECTIONS,
+            statement_timeout_ms: None,
         }
     }
 
@@ -112,6 +117,15 @@ impl ConnectOptions {
     #[must_use]
     pub const fn with_max_connections(mut self, max_connections: u32) -> Self {
         self.max_connections = max_connections;
+        self
+    }
+
+    /// Cap how long a single statement may run before Postgres cancels it —
+    /// a backstop against runaway queries (e.g. deep-offset pagination)
+    /// holding a connection indefinitely.
+    #[must_use]
+    pub const fn with_statement_timeout_ms(mut self, statement_timeout_ms: u64) -> Self {
+        self.statement_timeout_ms = Some(statement_timeout_ms);
         self
     }
 }
@@ -131,9 +145,14 @@ impl From<String> for ConnectOptions {
 /// Open a pool from explicit [`ConnectOptions`]. The returned pool is cheap
 /// to clone and shared by `Manager` and `Client`.
 pub async fn connect(options: &ConnectOptions) -> Result<PgPool> {
+    let mut connect_options: PgConnectOptions = options.url.parse()?;
+    if let Some(timeout_ms) = options.statement_timeout_ms {
+        connect_options = connect_options.options([("statement_timeout", timeout_ms)]);
+    }
+
     PgPoolOptions::new()
         .max_connections(options.max_connections)
-        .connect(&options.url)
+        .connect_with(connect_options)
         .await
         .map_err(Into::into)
 }
@@ -149,12 +168,20 @@ mod tests {
         let opts = ConnectOptions::new(URL);
         assert_eq!(opts.url, URL);
         assert_eq!(opts.max_connections, DEFAULT_MAX_CONNECTIONS);
+        assert_eq!(opts.statement_timeout_ms, None);
     }
 
     #[test]
     fn with_max_connections_overrides_the_default() {
         let opts = ConnectOptions::new(URL).with_max_connections(32);
         assert_eq!(opts.max_connections, 32);
+        assert_eq!(opts.url, URL);
+    }
+
+    #[test]
+    fn with_statement_timeout_ms_sets_the_field() {
+        let opts = ConnectOptions::new(URL).with_statement_timeout_ms(5_000);
+        assert_eq!(opts.statement_timeout_ms, Some(5_000));
         assert_eq!(opts.url, URL);
     }
 

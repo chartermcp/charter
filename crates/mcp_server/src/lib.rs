@@ -49,6 +49,21 @@ pub fn strict_from_env() -> bool {
     std::env::var("CHARTER_MCP_STRICT").is_ok_and(|v| truthy(&v))
 }
 
+/// Role `get_record`/`list_records` act as when checking permissions, from the
+/// environment variable.
+///
+/// Unlike [`strict_from_env`]/[`disabled_from_env`], there is no default: MCP
+/// tool calls carry no per-request principal, so guessing a role would risk
+/// picking one with more access than intended. `None` (unset, or set to only
+/// whitespace) means those two tools must refuse rather than read unscoped.
+#[must_use]
+pub fn role_from_env() -> Option<String> {
+    std::env::var("CHARTER_MCP_ROLE")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::truthy;

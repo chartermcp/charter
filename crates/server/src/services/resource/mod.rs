@@ -35,6 +35,16 @@ pub(crate) use filters::{pick_permission, project_fields};
 /// One job ↔ this many CSV rows.
 const ROWS_PER_JOB: usize = 10;
 
+/// Largest CSV import accepted in one request. 50k rows already means 5k
+/// dispatched jobs at `ROWS_PER_JOB`; past that a caller should split the
+/// file. Also stops `i32::try_from(validated.len())` below from being the
+/// only backstop, since that only trips at ~2.1B rows.
+const MAX_IMPORT_ROWS: usize = 50_000;
+
+const fn exceeds_max_import_rows(count: usize) -> bool {
+    count > MAX_IMPORT_ROWS
+}
+
 /// Generic service backing `/v1/{resource}` CRUD + `/import`.
 #[derive(Clone)]
 pub(crate) struct ResourceService {
@@ -598,6 +608,9 @@ impl ResourceService {
         if validated.is_empty() {
             return Err(ServiceError::EmptyCsv);
         }
+        if exceeds_max_import_rows(validated.len()) {
+            return Err(ServiceError::TooManyRows);
+        }
 
         // Same server-injected fields a single-row create/update would apply —
         // otherwise `checks` (e.g. `author_id: claim:id`) would be enforced on
@@ -751,5 +764,20 @@ fn check_type(type_name: Option<&str>, resource_name: &str) -> Result<(), Servic
         Some(_) => Err(ServiceError::TypeMismatch {
             resource: resource_name.to_owned(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_IMPORT_ROWS, exceeds_max_import_rows};
+
+    #[test]
+    fn accepts_row_count_at_the_max() {
+        assert!(!exceeds_max_import_rows(MAX_IMPORT_ROWS));
+    }
+
+    #[test]
+    fn rejects_row_count_above_the_max() {
+        assert!(exceeds_max_import_rows(MAX_IMPORT_ROWS + 1));
     }
 }

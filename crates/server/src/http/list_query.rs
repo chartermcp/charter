@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, FieldRow,
-    escape_like_pattern,
+    escape_like_pattern, validate_like_pattern,
 };
 use serde_json::Value;
 use validation::ParamError;
@@ -22,6 +22,10 @@ use crate::http::include_query::{self, IncludeTree};
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
+/// Deep offsets are almost always a caller bug (or abuse) rather than real
+/// paging, and each one costs Postgres a full scan-and-discard of the rows
+/// ahead of it; reject rather than silently clamp so the caller notices.
+const MAX_OFFSET: i64 = 100_000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ListOptions {
@@ -173,7 +177,12 @@ fn parse_limit(state: &mut ParseState, key: &str, value: &str) {
 
 fn parse_offset(state: &mut ParseState, key: &str, value: &str) {
     match value.parse::<i64>() {
-        Ok(n) if n >= 0 => state.offset = n,
+        Ok(n) if (0..=MAX_OFFSET).contains(&n) => state.offset = n,
+        Ok(n) if n > MAX_OFFSET => state.push_err(
+            key,
+            "OFFSET_OUT_OF_RANGE",
+            format!("_offset must be at most {MAX_OFFSET} (got {value})"),
+        ),
         _ => state.push_err(
             key,
             "INVALID_VALUE",
@@ -364,7 +373,10 @@ fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFi
         // `like`/`ilike` are pass-through for backward compatibility — the
         // caller owns the SQL pattern syntax (and the burden of escaping).
         // New code should prefer `contains`/`starts_with`/`ends_with`.
-        DbFilterOp::Like | DbFilterOp::ILike => Ok(DbFilterValue::Text(raw.to_owned())),
+        DbFilterOp::Like | DbFilterOp::ILike => {
+            validate_like_pattern(raw)?;
+            Ok(DbFilterValue::Text(raw.to_owned()))
+        }
         DbFilterOp::Contains => Ok(DbFilterValue::Text(format!(
             "%{}%",
             escape_like_pattern(raw)
@@ -436,7 +448,7 @@ mod tests {
 
     use db::{DbFilterOp, ResourceRow};
 
-    use super::{FieldRow, HashMap, MAX_LIMIT, ResourceContext, parse};
+    use super::{FieldRow, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, parse};
     use crate::context::Action;
 
     /// Bare `FieldRow` fixture; tests override `sortable`/`searchable`/
@@ -601,5 +613,68 @@ mod tests {
 
         let opts = parse(&raw, &context).expect("above-max limit must clamp, not error");
         assert_eq!(opts.limit, MAX_LIMIT);
+    }
+
+    #[test]
+    fn offset_at_max_is_accepted() {
+        let context = ctx(vec![]);
+        let raw = raw_params(&[("_offset", &MAX_OFFSET.to_string())]);
+
+        let opts = parse(&raw, &context).expect("offset at the max must be accepted");
+        assert_eq!(opts.offset, MAX_OFFSET);
+    }
+
+    #[test]
+    fn rejects_offset_above_max() {
+        let context = ctx(vec![]);
+        let above = (MAX_OFFSET + 1).to_string();
+        let raw = raw_params(&[("_offset", &above)]);
+
+        let errs = parse(&raw, &context).expect_err("offset above the max must be rejected");
+        assert_eq!(errs[0].code, "OFFSET_OUT_OF_RANGE");
+        assert_eq!(errs[0].parameter, "_offset");
+    }
+
+    #[test]
+    fn rejects_negative_offset() {
+        let context = ctx(vec![]);
+        let raw = raw_params(&[("_offset", "-1")]);
+
+        let errs = parse(&raw, &context).expect_err("negative offset must be rejected");
+        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].parameter, "_offset");
+    }
+
+    #[test]
+    fn filter_like_pattern_over_max_length_is_rejected() {
+        let context = ctx(vec![field("title", "string", true, true)]);
+        let raw_pattern = "a".repeat(201);
+        let raw = raw_params(&[("title__like", &raw_pattern)]);
+
+        let errs = parse(&raw, &context).expect_err("overlong like pattern must be rejected");
+        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].parameter, "title__like");
+    }
+
+    #[test]
+    fn filter_ilike_wildcard_dense_pattern_is_rejected() {
+        let context = ctx(vec![field("title", "string", true, true)]);
+        let raw_pattern = "%".repeat(11);
+        let raw = raw_params(&[("title__ilike", &raw_pattern)]);
+
+        let errs =
+            parse(&raw, &context).expect_err("wildcard-dense ilike pattern must be rejected");
+        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].parameter, "title__ilike");
+    }
+
+    #[test]
+    fn filter_like_reasonable_pattern_is_accepted() {
+        let context = ctx(vec![field("title", "string", true, true)]);
+        let raw = raw_params(&[("title__like", "%foo%")]);
+
+        let opts = parse(&raw, &context).expect("reasonable like pattern must be accepted");
+        assert_eq!(opts.filters.len(), 1);
+        assert_eq!(opts.filters[0].op, DbFilterOp::Like);
     }
 }

@@ -23,6 +23,16 @@ pub(crate) enum Coerced {
 
 const STRING_MAX: usize = 255;
 const TEXT_MAX: usize = 65_536;
+/// Cell-length precheck before parsing, so a hostile cell can't force a large
+/// parse before we've even looked at it. Matches `TEXT_MAX`: a JSON document
+/// pasted into a cell shouldn't be allowed to outgrow the largest text field.
+const JSON_MAX: usize = 65_536;
+/// Nesting depth cap on the parsed value. Generous for real config/metadata
+/// documents, but bounds the walk below and rejects pathological "array of
+/// array of array..." payloads; also comfortably under `serde_json`'s own
+/// default parser recursion limit (128), so extreme nesting is already
+/// refused by the parser itself before this check would ever see it.
+const JSON_MAX_DEPTH: usize = 32;
 
 /// Try to interpret `cell` for a field of type `field_type`. `enum_values` is
 /// the field's `enum_values` JSONB (`Some(arr)` only for `field_type == "enum"`).
@@ -101,13 +111,26 @@ pub(crate) fn coerce(cell: &str, field_type: &str, enum_values: Option<&Value>) 
             }
         }
         // `json` accepts a JSON document literal in the cell.
-        "json" => serde_json::from_str::<Value>(cell).map_or(
-            Coerced::Invalid {
-                code: "invalid_type",
-                expected: "JSON document",
-            },
-            Coerced::Value,
-        ),
+        "json" => {
+            if cell.chars().count() > JSON_MAX {
+                Coerced::Invalid {
+                    code: "max_length",
+                    expected: "JSON document up to 65536 chars",
+                }
+            } else {
+                match serde_json::from_str::<Value>(cell) {
+                    Ok(value) if exceeds_max_depth(&value) => Coerced::Invalid {
+                        code: "max_depth",
+                        expected: "JSON document nested no deeper than 32 levels",
+                    },
+                    Ok(value) => Coerced::Value(value),
+                    Err(_) => Coerced::Invalid {
+                        code: "invalid_type",
+                        expected: "JSON document",
+                    },
+                }
+            }
+        }
         // Unknown / unsupported types pass through as raw strings. The live
         // POST handler does the same; resource authors who declare an
         // unsupported type get a permissive default rather than a crash.
@@ -115,9 +138,28 @@ pub(crate) fn coerce(cell: &str, field_type: &str, enum_values: Option<&Value>) 
     }
 }
 
+/// True if any value in `value`'s tree sits deeper than `JSON_MAX_DEPTH`.
+/// Walks with an explicit stack rather than recursing: nesting depth here is
+/// attacker-controlled (an imported CSV cell), and a recursive walker would
+/// turn that into a stack-overflow risk instead of a clean rejection.
+fn exceeds_max_depth(value: &Value) -> bool {
+    let mut stack = vec![(value, 1usize)];
+    while let Some((current, depth)) = stack.pop() {
+        if depth > JSON_MAX_DEPTH {
+            return true;
+        }
+        match current {
+            Value::Array(items) => stack.extend(items.iter().map(|item| (item, depth + 1))),
+            Value::Object(map) => stack.extend(map.values().map(|item| (item, depth + 1))),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Coerced, coerce};
+    use super::{Coerced, JSON_MAX, JSON_MAX_DEPTH, coerce};
     use serde_json::{Value, json};
 
     fn is_value(c: &Coerced, expected: &Value) -> bool {
@@ -187,5 +229,30 @@ mod tests {
             &json!({"k": 1})
         ));
         assert!(is_invalid(&coerce("not json", "json", None)));
+    }
+
+    #[test]
+    fn rejects_oversized_json_cell() {
+        // Valid JSON, but the cell itself is over the length cap.
+        let huge = format!(r#"["{}"]"#, "a".repeat(JSON_MAX));
+        assert!(is_invalid(&coerce(&huge, "json", None)));
+    }
+
+    #[test]
+    fn rejects_deeply_nested_json_cell() {
+        let mut nested = "0".to_owned();
+        for _ in 0..=JSON_MAX_DEPTH {
+            nested = format!("[{nested}]");
+        }
+        assert!(is_invalid(&coerce(&nested, "json", None)));
+    }
+
+    #[test]
+    fn accepts_json_within_the_depth_cap() {
+        let mut nested = "0".to_owned();
+        for _ in 0..JSON_MAX_DEPTH - 1 {
+            nested = format!("[{nested}]");
+        }
+        assert!(!is_invalid(&coerce(&nested, "json", None)));
     }
 }

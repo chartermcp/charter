@@ -9,6 +9,7 @@
 //! [`require_admin`]: crate::middleware::require_admin::require_admin
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
@@ -20,12 +21,20 @@ use crate::middleware::require_admin::require_admin;
 use crate::middleware::resource_context::resource_context;
 use crate::state::AppState;
 
+/// CSV import bodies hold an entire resource's rows in one request, so they
+/// legitimately run larger than a JSON write; capped well below "unbounded"
+/// but generous enough for a large bulk import.
+const IMPORT_BODY_LIMIT: usize = 25 * 1024 * 1024;
+
 /// Assemble the core application router (see module docs for the gating rules).
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route("/v1/{resource}", get(records::index))
         .route("/v1/{resource}", post(records::store))
-        .route("/v1/{resource}/import", post(records::import))
+        .route(
+            "/v1/{resource}/import",
+            post(records::import).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
+        )
         .route("/v1/{resource}/{id}", get(records::show))
         .route("/v1/{resource}/{id}", put(records::replace))
         .route("/v1/{resource}/{id}", patch(records::update))
@@ -171,5 +180,43 @@ mod tests {
             body["errors"][0]["code"].as_str(),
             Some("METHOD_NOT_ALLOWED")
         );
+    }
+
+    /// `handlers::metadata::router` ships intentionally ungated — its module
+    /// docs say the parent owns the guard, and `registry_router` is that
+    /// guard. Enumerate every route it mounts (rather than spot-checking one)
+    /// so a route added there without going through `registry_router` fails
+    /// this test instead of shipping unauthenticated.
+    #[tokio::test]
+    async fn registry_router_requires_admin_on_every_route() {
+        let id = "00000000-0000-0000-0000-000000000000";
+        let mut routes: Vec<(&str, String)> = Vec::new();
+        for resource in ["resources", "permissions", "fields", "webhooks"] {
+            routes.push(("GET", format!("/v1/metadata/{resource}")));
+            routes.push(("POST", format!("/v1/metadata/{resource}")));
+            routes.push(("GET", format!("/v1/metadata/{resource}/{id}")));
+            routes.push(("PATCH", format!("/v1/metadata/{resource}/{id}")));
+            routes.push(("DELETE", format!("/v1/metadata/{resource}/{id}")));
+        }
+
+        let app = crate::registry_router(test_state());
+        for (method, path) in routes {
+            let request = Request::builder()
+                .method(method)
+                .uri(&path)
+                .body(Body::empty())
+                .expect("build request");
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("request completes");
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} should require admin, got {}",
+                response.status()
+            );
+        }
     }
 }

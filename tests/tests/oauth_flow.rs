@@ -786,3 +786,143 @@ async fn cookies_are_secure_and_httponly_when_configured() {
         "session cookie SameSite missing: {session_raw}"
     );
 }
+
+#[tokio::test]
+async fn concurrent_identical_callbacks_create_exactly_one_account() {
+    // M7: `upsert_user_and_account` does a check-then-insert against
+    // `accounts` (find_by_provider, then create). Firing two callbacks for
+    // the same external identity at once used to let both pass the check
+    // before either had committed, producing two rows for one identity.
+    // `accounts.create` now upserts on `uq_accounts_provider_account`, so
+    // this must always resolve to exactly one row.
+    //
+    // The local user is pre-provisioned via password sign-up so both racing
+    // callbacks resolve the *same* `users.find_by_email` hit deterministically
+    // and only the `accounts` insert races — isolating the M7 race from the
+    // separate (pre-existing, out of scope here) race on `users.create` that
+    // two brand-new-email callbacks would also hit.
+    let (app, mock) = spawn_with_google().await;
+    let client = TestApp::cookie_client();
+    let email = unique_email("oauth-race");
+    let sub = "google-uid-race";
+
+    client
+        .post(app.url("/api/auth/sign-up/email"))
+        .json(&json!({
+            "name": "Race",
+            "email": email,
+            "password": "correct-horse-battery-staple",
+        }))
+        .send()
+        .await
+        .unwrap();
+    let existing_id: Uuid = sqlx::query_scalar(r"SELECT id FROM users WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    stub_happy_provider(&mock, sub, &email, true).await;
+
+    let auth = client
+        .get(app.url("/api/auth/oauth/google/authorize"))
+        .send()
+        .await
+        .unwrap();
+    let state = state_from(auth.headers().get("location").unwrap().to_str().unwrap());
+
+    let callback_url = app.url(&format!(
+        "/api/auth/oauth/google/callback?code=test-code&state={state}"
+    ));
+
+    // The state cookie is a stateless signed cookie (not consumed
+    // server-side), so replaying it concurrently is a faithful race: both
+    // requests reach `upsert_user_and_account` for the same identity before
+    // either has necessarily committed its insert.
+    let (first, second) = tokio::join!(
+        client.get(&callback_url).send(),
+        client.get(&callback_url).send()
+    );
+
+    assert_eq!(first.unwrap().status(), 302, "first callback must succeed");
+    assert_eq!(
+        second.unwrap().status(),
+        302,
+        "second callback must also succeed, not error out on the race"
+    );
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM accounts WHERE provider_id = 'google' AND account_id = $1",
+    )
+    .bind(sub)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        count, 1,
+        "concurrent identical callbacks must resolve to exactly one account row"
+    );
+
+    let linked_user: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM accounts WHERE provider_id = 'google' AND account_id = $1",
+    )
+    .bind(sub)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        linked_user, existing_id,
+        "the surviving account row must still point at the pre-existing user"
+    );
+}
+
+#[tokio::test]
+async fn oauth_state_cookie_is_encrypted_not_just_signed() {
+    // M5: the state cookie carries the PKCE verifier. A merely-signed cookie is tamper-proof
+    // but still readable by anyone holding it — signing authenticates, it doesn't hide. The
+    // cookie must be encrypted (`PrivateCookieJar`) so the verifier isn't sitting in plaintext
+    // in a value a browser extension, proxy log, or XSS payload could read off the wire.
+    let (app, mock) = spawn_with_google().await;
+    mock.reset().await;
+
+    let response = app
+        .client
+        .get(app.url("/api/auth/oauth/google/authorize"))
+        .send()
+        .await
+        .unwrap();
+
+    let raw = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap_or_default().to_string())
+        .find(|s| s.starts_with("charter_oauth_state="))
+        .expect("state cookie present");
+
+    // Decrypting with the app's own key proves the verifier really is in there...
+    let decrypted = app.decrypt_private_cookie(&raw);
+    assert!(
+        decrypted.contains("pkce_verifier"),
+        "decrypted cookie should carry the pkce_verifier field, got {decrypted}"
+    );
+    assert!(
+        decrypted.contains("google"),
+        "decrypted cookie should carry the provider, got {decrypted}"
+    );
+
+    // ...but the raw wire value never does, unlike a plain signed cookie whose payload is
+    // just base64 next to its signature.
+    assert!(
+        !raw.contains("pkce_verifier"),
+        "state cookie wire value must not leak field names in plaintext, got {raw}"
+    );
+    assert!(
+        !raw.contains("google"),
+        "state cookie wire value must not leak the provider in plaintext, got {raw}"
+    );
+    assert!(
+        !raw.contains("redirect_to"),
+        "state cookie wire value must not leak field names in plaintext, got {raw}"
+    );
+}

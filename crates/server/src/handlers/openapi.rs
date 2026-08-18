@@ -10,13 +10,15 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{FromRequestParts, Query, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use db::{Fields, FieldsFilter, Permissions, PermissionsFilter, Resources};
 use serde_json::Value;
 
+use crate::handlers::admin::principal::AdminPrincipal;
 use crate::state::AppState;
 
 /// Query-param flag toggled by `?registry=true`; any other value is off.
@@ -44,8 +46,9 @@ pub fn disabled_from_env() -> bool {
 async fn json(
     State(state): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
+    mut parts: Parts,
 ) -> Response {
-    match build(&state, &params).await {
+    match build(&state, &params, &mut parts).await {
         Ok(spec) => json_response(&spec),
         Err(resp) => resp,
     }
@@ -54,17 +57,32 @@ async fn json(
 async fn yaml(
     State(state): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
+    mut parts: Parts,
 ) -> Response {
-    match build(&state, &params).await {
+    match build(&state, &params, &mut parts).await {
         Ok(spec) => yaml_response(&spec),
         Err(resp) => resp,
     }
 }
 
-async fn build(state: &AppState, params: &HashMap<String, String>) -> Result<Value, Response> {
+async fn build(
+    state: &AppState,
+    params: &HashMap<String, String>,
+    parts: &mut Parts,
+) -> Result<Value, Response> {
     let include_registry = params
         .get(REGISTRY_FLAG)
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"));
+
+    // The base spec stays public (probes, client generators), but
+    // `?registry=true` documents the admin-only `/v1/metadata/*` path
+    // shapes, so that variant needs the same credential the routes
+    // themselves require.
+    if include_registry {
+        if let Err(rejection) = AdminPrincipal::from_request_parts(parts, state).await {
+            return Err(rejection.into_response());
+        }
+    }
 
     let db = state.db();
     let resources = Resources::new(Arc::clone(&db))

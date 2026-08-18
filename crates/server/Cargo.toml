@@ -13,6 +13,7 @@ axum = "0.8.9"
 axum-extra = { version = "0.12.6", default-features = false, features = [
     "cookie",
     "cookie-signed",
+    "cookie-private",
 ] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
@@ -51,6 +52,7 @@ url = "2"
 urlencoding = "2"
 validation = { path = "../validation" }
 tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.6.11", default-features = false, features = ["cors", "set-header"] }
 tracing = "0.1"
 uuid = { version = "1" }
 

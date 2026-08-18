@@ -255,6 +255,47 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
     assert_eq!(keys, 1, "signup mints one initial api-key");
 }
 
+/// The pre-check and the insert are separate round-trips, so two simultaneous
+/// signups for one address can both get past the pre-check. The loser must hit
+/// the unique index and collapse into the same 422 as any other rejected email
+/// — not surface a 500.
+async fn step_concurrent_duplicate_signups_both_end_in_a_422(app: &TestApp) {
+    step("concurrent_duplicate_signups_both_end_in_a_422");
+
+    let email = format!("race-{}@example.test", Uuid::new_v4());
+    let body = json!({
+        "name": "Alice Example",
+        "email": email,
+        "password": "correct-horse-battery-staple",
+    });
+
+    let send = || {
+        TestApp::cookie_client()
+            .post(app.url("/api/auth/sign-up/email"))
+            .json(&body)
+            .send()
+    };
+    let (first, second) = tokio::join!(send(), send());
+
+    let mut statuses = [
+        first.expect("first request completes").status().as_u16(),
+        second.expect("second request completes").status().as_u16(),
+    ];
+    statuses.sort_unstable();
+    assert_eq!(
+        statuses,
+        [200, 422],
+        "one signup wins and the loser is rejected, never a 500"
+    );
+
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&app.pool)
+        .await
+        .expect("count users");
+    assert_eq!(users, 1, "the unique index leaves exactly one user");
+}
+
 #[tokio::test]
 async fn sign_up_email_lifecycle() {
     let app = TestApp::spawn().await;
@@ -263,4 +304,5 @@ async fn sign_up_email_lifecycle() {
     step_rejects_weak_password_per_policy(&app).await;
     step_rejects_duplicate_email_without_leaking(&app).await;
     step_creates_credential_session_and_initial_key(&app).await;
+    step_concurrent_duplicate_signups_both_end_in_a_422(&app).await;
 }

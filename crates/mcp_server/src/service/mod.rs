@@ -1,16 +1,22 @@
 //! The MCP tool surface over the [`db::Database`] port and the [`registry`]
 //! validate-then-persist layer: `get_record`/`list_records` wrap the port
-//! (gated on the addressed resource existing and being enabled), the
-//! schema-mutation tools wrap `registry::{Resources, Fields, Permissions}`.
+//! (gated on the addressed resource existing and being enabled, and on the
+//! configured [`DatabaseService::mcp_role`]'s read permission — see
+//! [`registry::authz`]), the schema-mutation tools wrap
+//! `registry::{Resources, Fields, Permissions}`.
 //!
 //! Filter, sort, and paging semantics must stay in sync with the HTTP query
-//! grammar in `crates/server/src/http/list_query.rs`.
+//! grammar in `crates/server/src/http/list_query.rs`. Authorization semantics
+//! (permission lookup, field projection, row filters) must stay in sync with
+//! the HTTP data plane in `crates/server/src/services/resource/mod.rs`, both
+//! built on the shared [`registry::authz`].
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::Router;
-use db::Database;
+use db::{Database, FieldRow, Record};
+use registry::authz::{self, Action};
 use registry::{Fields, Permissions, RegistryError, Resources};
 use rmcp::{
     ErrorData, Json, ServerHandler,
@@ -24,6 +30,7 @@ use rmcp::{
         },
     },
 };
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 mod dto;
@@ -50,6 +57,7 @@ pub struct DatabaseService {
     db: Arc<dyn Database>,
     on_schema_change: Option<SchemaHook>,
     strict: bool,
+    mcp_role: Option<String>,
 }
 
 #[tool_router]
@@ -57,12 +65,15 @@ impl DatabaseService {
     /// Build a service over `db`, serving every protocol revision the SDK knows.
     ///
     /// Callers that honour `CHARTER_MCP_STRICT` pass [`crate::strict_from_env`]
-    /// to [`Self::strict`].
+    /// to [`Self::strict`]; callers that honour `CHARTER_MCP_ROLE` pass
+    /// [`crate::role_from_env`] to [`Self::mcp_role`]. Until `mcp_role` is set,
+    /// `get_record`/`list_records` refuse every call.
     pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
             db,
             on_schema_change: None,
             strict: false,
+            mcp_role: None,
         }
     }
 
@@ -85,6 +96,33 @@ impl DatabaseService {
     pub const fn strict(mut self, strict: bool) -> Self {
         self.strict = strict;
         self
+    }
+
+    /// Set the role `get_record`/`list_records` act as when checking
+    /// permissions. `None` (the default) means those two tools refuse every
+    /// call — MCP tool params carry no principal, so there is no default role
+    /// to fall back to.
+    ///
+    /// Taken as an argument rather than read from the environment here so an
+    /// integration test can set it without mutating process env, which would
+    /// race other parallel tests.
+    #[must_use]
+    pub fn mcp_role(mut self, role: Option<String>) -> Self {
+        self.mcp_role = role;
+        self
+    }
+
+    /// The configured role, or the refusal `get_record`/`list_records` return
+    /// when none is set.
+    fn require_role(&self) -> Result<&str, ErrorData> {
+        self.mcp_role.as_deref().ok_or_else(|| {
+            ErrorData::invalid_params(
+                "get_record/list_records need an acting role to check permissions against, and \
+                 none is configured — set CHARTER_MCP_ROLE; MCP tool calls carry no per-request \
+                 identity, so there is no default role to fall back to",
+                None,
+            )
+        })
     }
 
     fn schema_changed(&self) {
@@ -115,6 +153,7 @@ impl DatabaseService {
         let db = Arc::clone(&self.db);
         let on_schema_change = self.on_schema_change.clone();
         let strict = self.strict;
+        let mcp_role = self.mcp_role.clone();
 
         // Default config only accepts `Host: localhost | 127.0.0.1 | ::1` (rmcp's
         // DNS-rebinding guard) — widen with `.with_allowed_hosts([..])` if this
@@ -137,6 +176,7 @@ impl DatabaseService {
                     db: Arc::clone(&db),
                     on_schema_change: on_schema_change.clone(),
                     strict,
+                    mcp_role: mcp_role.clone(),
                 })
             },
             Arc::new(LocalSessionManager::default()),
@@ -148,6 +188,10 @@ impl DatabaseService {
 
     /// Fetch a single record from a resource by its UUID.
     ///
+    /// Reads use the role set by `CHARTER_MCP_ROLE`: refuses if that role has no
+    /// `read` permission on the resource, or if the permission's row filters
+    /// reference a `claim` (MCP calls have no per-request identity, so a
+    /// claim-based filter like "rows you own" always excludes the row).
     /// Soft-deleted records are treated as missing (`found: false`, not an error).
     #[tool(
         name = "get_record",
@@ -157,7 +201,14 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<GetRecordParams>,
     ) -> Result<Json<GetRecordResult>, ErrorData> {
-        require_enabled_resource(&self.db, &params.table).await?;
+        let resource = require_enabled_resource(&self.db, &params.table).await?;
+        let role = self.require_role()?;
+        let permission = authz::pick_permission(&resource.permissions, role, Action::Read)
+            .ok_or_else(|| forbidden(role, &params.table))?;
+        let visible = authz::project_fields(&resource.fields, &permission.fields);
+        if visible.is_empty() {
+            return Err(forbidden(role, &params.table));
+        }
 
         let record = self
             .db
@@ -165,15 +216,26 @@ impl DatabaseService {
             .await
             .map_err(|err| db_error(&params.table, &err))?;
 
+        // MCP carries no per-request identity, so a claim-based row filter
+        // (e.g. "rows you own") can never resolve — `None` claims fails it
+        // closed rather than leaking a row it can't actually scope.
+        let record =
+            record.filter(|r| authz::row_matches_filters(r, permission.filters.as_ref(), None));
+
         Ok(Json(GetRecordResult {
             table: params.table,
             found: record.is_some(),
-            record: record.map(RecordOut::from),
+            record: record.map(|r| RecordOut::from(project_record_data(r, &visible))),
         }))
     }
 
     /// List records from a resource, with optional filtering, sorting, and paging.
     ///
+    /// Reads use the role set by `CHARTER_MCP_ROLE`: refuses if that role has no
+    /// `read` permission on the resource, and returns an empty page if the
+    /// permission's row filters reference a `claim` (MCP calls have no
+    /// per-request identity, so a claim-based filter like "rows you own" always
+    /// excludes every row it would otherwise match).
     /// Soft-deleted records are never returned; results come back newest-first
     /// unless `sort` says otherwise.
     #[tool(
@@ -192,10 +254,36 @@ impl DatabaseService {
             offset,
         } = params;
 
-        require_enabled_resource(&self.db, &table).await?;
+        let resource = require_enabled_resource(&self.db, &table).await?;
+        let role = self.require_role()?;
+        let permission = authz::pick_permission(&resource.permissions, role, Action::Read)
+            .ok_or_else(|| forbidden(role, &table))?;
+        let visible = authz::project_fields(&resource.fields, &permission.fields);
+        if visible.is_empty() {
+            return Err(forbidden(role, &table));
+        }
 
-        let query = build_query(filters, sort, limit, offset)
+        let mut query = build_query(filters, sort, limit, offset)
             .map_err(|detail| ErrorData::invalid_params(detail, None))?;
+
+        // MCP carries no per-request identity, so a claim-based row filter
+        // (e.g. "rows you own") can never resolve — `MatchNone` short-circuits
+        // to an empty page rather than issuing a query that would return the
+        // same empty result anyway.
+        match authz::filters_to_db(permission.filters.as_ref(), None) {
+            authz::DbFilterOutcome::AllowAll => {}
+            authz::DbFilterOutcome::MatchNone => {
+                return Ok(Json(ListRecordsResult {
+                    table,
+                    returned: 0,
+                    limit: query.limit,
+                    offset: query.offset,
+                    has_more: false,
+                    records: Vec::new(),
+                }));
+            }
+            authz::DbFilterOutcome::Filters(row_filters) => query.filters.extend(row_filters),
+        }
 
         let records = self
             .db
@@ -212,7 +300,10 @@ impl DatabaseService {
             // No total is reported, so a full page is the cheapest honest signal
             // that another page may exist.
             has_more: i64::try_from(returned).is_ok_and(|n| n >= query.limit),
-            records: records.into_iter().map(RecordOut::from).collect(),
+            records: records
+                .into_iter()
+                .map(|r| RecordOut::from(project_record_data(r, &visible)))
+                .collect(),
         }))
     }
 
@@ -495,27 +586,59 @@ fn group_of(name: &str) -> ToolGroup {
 }
 
 /// Reject `get_record`/`list_records` against a resource that doesn't exist or
-/// is disabled.
+/// is disabled; on success, return its fields and permissions so the caller
+/// doesn't need a second lookup to authorize the read.
 ///
 /// The HTTP data plane 404s a disabled resource (`resource_context` in the
 /// `server` crate), so this raw-table read path must refuse it too, instead of
 /// bypassing the registry's authorization model entirely. Missing and disabled
 /// get the same message, matching the HTTP behaviour of not letting a caller
 /// tell the two apart.
-async fn require_enabled_resource(db: &Arc<dyn Database>, table: &str) -> Result<(), ErrorData> {
+///
+/// The HTTP data plane caches this lookup (`middleware::resource_cache`); this
+/// runs it fresh per MCP call instead. That's an accepted cost, not a gap —
+/// resource metadata rarely changes mid-session, and every tool call is
+/// already a full request round trip.
+async fn require_enabled_resource(
+    db: &Arc<dyn Database>,
+    table: &str,
+) -> Result<db::ResourceWithRelations, ErrorData> {
     let found = db::Resources::new(Arc::clone(db))
         .find(table)
         .await
         .map_err(|err| registry_error(RegistryError::from(err)))?;
 
-    if found.is_some_and(|found| found.resource.enabled) {
-        Ok(())
-    } else {
-        Err(ErrorData::invalid_params(
+    match found {
+        Some(found) if found.resource.enabled => Ok(found),
+        Some(_) | None => Err(ErrorData::invalid_params(
             format!("no such resource: {table:?}"),
             None,
-        ))
+        )),
     }
+}
+
+/// The refusal `get_record`/`list_records` return when `role` has no read
+/// permission on `table`, or that permission projects no visible fields.
+fn forbidden(role: &str, table: &str) -> ErrorData {
+    ErrorData::invalid_params(format!("role {role:?} may not read {table:?}"), None)
+}
+
+/// Strip `record.data` down to `visible`'s field names, mirroring the field
+/// projection the HTTP data plane applies via `to_resource_object`.
+fn project_record_data(mut record: Record, visible: &[FieldRow]) -> Record {
+    let source = if let Value::Object(map) = record.data {
+        map
+    } else {
+        Map::new()
+    };
+    let mut projected = Map::new();
+    for field in visible {
+        if let Some(v) = source.get(&field.name) {
+            projected.insert(field.name.clone(), v.clone());
+        }
+    }
+    record.data = Value::Object(projected);
+    record
 }
 
 /// Resolve a resource name-or-UUID into its id via [`db::Resources::find`],
@@ -537,11 +660,12 @@ mod tests {
 
     use chrono::Utc;
     use db::{
-        Database, DatabaseError, DatabaseResult, DbListQuery, Record, ResourceRow, Transaction,
+        Database, DatabaseError, DatabaseResult, DbListQuery, FieldRow, PermissionRow, Record,
+        ResourceRow, Transaction,
     };
     use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::{ErrorCode, ProtocolVersion};
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use uuid::Uuid;
 
     use super::{
@@ -555,6 +679,8 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeDb {
         resources: Vec<ResourceRow>,
+        fields: Vec<FieldRow>,
+        permissions: Vec<PermissionRow>,
         records: Vec<Record>,
     }
 
@@ -562,7 +688,7 @@ mod tests {
         fn with_resource(resource: ResourceRow) -> Self {
             Self {
                 resources: vec![resource],
-                records: Vec::new(),
+                ..Self::default()
             }
         }
 
@@ -570,7 +696,20 @@ mod tests {
             Self {
                 resources: vec![resource],
                 records: vec![record],
+                ..Self::default()
             }
+        }
+
+        #[must_use]
+        fn fields(mut self, fields: Vec<FieldRow>) -> Self {
+            self.fields = fields;
+            self
+        }
+
+        #[must_use]
+        fn permissions(mut self, permissions: Vec<PermissionRow>) -> Self {
+            self.permissions = permissions;
+            self
         }
     }
 
@@ -596,6 +735,52 @@ mod tests {
             updated_at: now,
             deleted_at: None,
             data,
+        }
+    }
+
+    fn field_row(resource_id: Uuid, name: &str) -> FieldRow {
+        let now = Utc::now();
+        FieldRow {
+            id: Uuid::new_v4(),
+            resource_id,
+            name: name.to_owned(),
+            field_type: "string".to_owned(),
+            required: false,
+            sortable: false,
+            searchable: false,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// A `read` permission for `role`, granting `fields` and optionally
+    /// scoped by `filters`.
+    fn read_permission(
+        resource_id: Uuid,
+        role: &str,
+        fields: Value,
+        filters: Option<Value>,
+    ) -> PermissionRow {
+        let now = Utc::now();
+        PermissionRow {
+            id: Uuid::new_v4(),
+            resource_id,
+            role: role.to_owned(),
+            action: "read".to_owned(),
+            fields,
+            filters,
+            checks: None,
+            created_at: now,
+            updated_at: now,
         }
     }
 
@@ -650,11 +835,31 @@ mod tests {
         }
 
         // Mirrors the fixed SQL `db::Resources::find` issues, just enough to
-        // resolve a resource by name or id plus its (always empty here)
-        // fields and permissions.
+        // resolve a resource by name or id plus its fields and permissions.
         async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
-            if sql.contains("FROM fields f") || sql.contains("FROM permissions p") {
-                return Ok(Vec::new());
+            if sql.contains("FROM fields f") {
+                let resource_id = params
+                    .first()
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                return Ok(self
+                    .fields
+                    .iter()
+                    .filter(|f| Some(f.resource_id) == resource_id)
+                    .map(|f| serde_json::to_value(f).expect("FieldRow serializes"))
+                    .collect());
+            }
+            if sql.contains("FROM permissions p") {
+                let resource_id = params
+                    .first()
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                return Ok(self
+                    .permissions
+                    .iter()
+                    .filter(|p| Some(p.resource_id) == resource_id)
+                    .map(|p| serde_json::to_value(p).expect("PermissionRow serializes"))
+                    .collect());
             }
             if sql.contains("FROM resources r WHERE r.name") {
                 let name = params.first().and_then(Value::as_str).unwrap_or_default();
@@ -689,6 +894,12 @@ mod tests {
 
     fn service_over(db: FakeDb) -> DatabaseService {
         DatabaseService::new(Arc::new(db))
+    }
+
+    /// [`service_over`] plus a configured `mcp_role`, for the read-tool tests
+    /// that exercise permission/field/row-filter enforcement.
+    fn service_over_with_role(db: FakeDb, role: &str) -> DatabaseService {
+        service_over(db).mcp_role(Some(role.to_owned()))
     }
 
     #[tokio::test]
@@ -740,20 +951,153 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_record_reads_through_for_an_enabled_resource() {
-        let target = record(Value::Null);
-        let service = service_over(FakeDb::with_resource_and_record(
-            resource_row("widgets", true),
-            target.clone(),
-        ));
-        let result = service
+    async fn get_record_reads_through_for_an_enabled_resource_with_a_granted_role() {
+        let resource = resource_row("widgets", true);
+        let target = record(json!({ "name": "Widget" }));
+        let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
+            .fields(vec![field_row(resource.id, "name")])
+            .permissions(vec![read_permission(
+                resource.id,
+                "user",
+                json!(["name"]),
+                None,
+            )]);
+        let result = service_over_with_role(db, "user")
             .get_record(Parameters(GetRecordParams {
                 table: "widgets".to_owned(),
                 id: target.id,
             }))
             .await
-            .expect("enabled resource is readable");
+            .expect("granted role can read");
         assert!(result.0.found);
+    }
+
+    #[tokio::test]
+    async fn get_record_refuses_when_no_role_is_configured() {
+        let resource = resource_row("widgets", true);
+        let target = record(json!({ "name": "Widget" }));
+        let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
+            .fields(vec![field_row(resource.id, "name")])
+            .permissions(vec![read_permission(
+                resource.id,
+                "user",
+                json!(["name"]),
+                None,
+            )]);
+        // `service_over`, not `service_over_with_role` — `CHARTER_MCP_ROLE`
+        // unset (no `.mcp_role(..)` call) must refuse, not fall through to an
+        // unfiltered read.
+        let result = service_over(db)
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: target.id,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("no configured role must be refused")
+        };
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn get_record_refuses_when_the_role_has_no_read_permission() {
+        let resource = resource_row("widgets", true);
+        let target = record(json!({ "name": "Widget" }));
+        // No permissions granted at all for "user" — this is the exact bypass
+        // audit finding H4 flagged: an MCP caller must not read through when
+        // the role has no matching permission.
+        let db = FakeDb::with_resource_and_record(resource, target.clone());
+        let result = service_over_with_role(db, "user")
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: target.id,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("a role with no read permission must be refused")
+        };
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn get_record_refuses_when_the_permission_grants_no_fields() {
+        let resource = resource_row("widgets", true);
+        let target = record(json!({ "name": "Widget" }));
+        let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
+            .fields(vec![field_row(resource.id, "name")])
+            .permissions(vec![read_permission(resource.id, "user", json!([]), None)]);
+        let result = service_over_with_role(db, "user")
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: target.id,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("an empty field grant must be refused, not returned empty")
+        };
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn get_record_projects_only_the_permitted_fields() {
+        let resource = resource_row("widgets", true);
+        let target = record(json!({ "name": "Widget", "secret": "shh" }));
+        let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
+            .fields(vec![
+                field_row(resource.id, "name"),
+                field_row(resource.id, "secret"),
+            ])
+            .permissions(vec![read_permission(
+                resource.id,
+                "user",
+                json!(["name"]),
+                None,
+            )]);
+        let result = service_over_with_role(db, "user")
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: target.id,
+            }))
+            .await
+            .expect("granted role can read");
+        let data = &result.0.record.expect("record found").data;
+        assert_eq!(data.get("name").and_then(Value::as_str), Some("Widget"));
+        assert!(
+            data.get("secret").is_none(),
+            "field not in the permission's `fields` must not be returned: {data:?}"
+        );
+    }
+
+    /// The regression guard for the previous behavior this task fixes: a
+    /// permission's row `filters` referencing a `claim` can never resolve over
+    /// MCP (no per-request identity), so the row is reported not-found rather
+    /// than leaked — same 404-not-403 discipline as the HTTP data plane.
+    #[tokio::test]
+    async fn get_record_fails_closed_on_a_claim_based_row_filter() {
+        let resource = resource_row("widgets", true);
+        let target = record(json!({ "name": "Widget", "owner_id": Uuid::new_v4().to_string() }));
+        let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
+            .fields(vec![
+                field_row(resource.id, "name"),
+                field_row(resource.id, "owner_id"),
+            ])
+            .permissions(vec![read_permission(
+                resource.id,
+                "user",
+                json!(["name", "owner_id"]),
+                Some(json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }])),
+            )]);
+        let result = service_over_with_role(db, "user")
+            .get_record(Parameters(GetRecordParams {
+                table: "widgets".to_owned(),
+                id: target.id,
+            }))
+            .await
+            .expect("resource/role/permission are all valid — only the row is excluded");
+        assert!(
+            !result.0.found,
+            "a claim-based row filter must exclude the row over MCP"
+        );
     }
 
     #[tokio::test]
@@ -787,12 +1131,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_records_reads_through_for_an_enabled_resource() {
-        let service = service_over(FakeDb::with_resource_and_record(
-            resource_row("widgets", true),
-            record(Value::Null),
-        ));
-        let result = service
+    async fn list_records_reads_through_for_an_enabled_resource_with_a_granted_role() {
+        let resource = resource_row("widgets", true);
+        let db =
+            FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget" })))
+                .fields(vec![field_row(resource.id, "name")])
+                .permissions(vec![read_permission(
+                    resource.id,
+                    "user",
+                    json!(["name"]),
+                    None,
+                )]);
+        let result = service_over_with_role(db, "user")
             .list_records(Parameters(ListRecordsParams {
                 table: "widgets".to_owned(),
                 filters: Vec::new(),
@@ -801,8 +1151,125 @@ mod tests {
                 offset: None,
             }))
             .await
-            .expect("enabled resource is listable");
+            .expect("granted role can list");
         assert_eq!(result.0.returned, 1);
+    }
+
+    #[tokio::test]
+    async fn list_records_refuses_when_no_role_is_configured() {
+        let resource = resource_row("widgets", true);
+        let db =
+            FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget" })))
+                .fields(vec![field_row(resource.id, "name")])
+                .permissions(vec![read_permission(
+                    resource.id,
+                    "user",
+                    json!(["name"]),
+                    None,
+                )]);
+        let result = service_over(db)
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("no configured role must be refused")
+        };
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn list_records_refuses_when_the_role_has_no_read_permission() {
+        let resource = resource_row("widgets", true);
+        let db = FakeDb::with_resource_and_record(resource, record(json!({ "name": "Widget" })));
+        let result = service_over_with_role(db, "user")
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("a role with no read permission must be refused")
+        };
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn list_records_projects_only_the_permitted_fields() {
+        let resource = resource_row("widgets", true);
+        let db = FakeDb::with_resource_and_record(
+            resource.clone(),
+            record(json!({ "name": "Widget", "secret": "shh" })),
+        )
+        .fields(vec![
+            field_row(resource.id, "name"),
+            field_row(resource.id, "secret"),
+        ])
+        .permissions(vec![read_permission(
+            resource.id,
+            "user",
+            json!(["name"]),
+            None,
+        )]);
+        let result = service_over_with_role(db, "user")
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await
+            .expect("granted role can list");
+        let data = &result.0.records[0].data;
+        assert_eq!(data.get("name").and_then(Value::as_str), Some("Widget"));
+        assert!(
+            data.get("secret").is_none(),
+            "field not in the permission's `fields` must not be returned: {data:?}"
+        );
+    }
+
+    /// The `list_records` counterpart of
+    /// `get_record_fails_closed_on_a_claim_based_row_filter`: a claim-based
+    /// filter must exclude the matching row from the page rather than list it.
+    #[tokio::test]
+    async fn list_records_fails_closed_on_a_claim_based_row_filter() {
+        let resource = resource_row("widgets", true);
+        let db = FakeDb::with_resource_and_record(
+            resource.clone(),
+            record(json!({ "name": "Widget", "owner_id": Uuid::new_v4().to_string() })),
+        )
+        .fields(vec![
+            field_row(resource.id, "name"),
+            field_row(resource.id, "owner_id"),
+        ])
+        .permissions(vec![read_permission(
+            resource.id,
+            "user",
+            json!(["name", "owner_id"]),
+            Some(json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }])),
+        )]);
+        let result = service_over_with_role(db, "user")
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: Vec::new(),
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await
+            .expect("resource/role/permission are all valid — only the row is excluded");
+        assert_eq!(
+            result.0.returned, 0,
+            "a claim-based row filter must exclude every row over MCP"
+        );
     }
 
     /// Every tool the router registers, alphabetized.

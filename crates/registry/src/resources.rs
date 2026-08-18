@@ -96,6 +96,8 @@ impl Resources {
     }
 
     /// Plain passthrough — nothing to validate about deleting by id.
+    /// Irreversible: `db::Resources::delete` also drops the resource's
+    /// physical data table, so its rows are gone too, not just the metadata.
     pub async fn delete(&self, id: Uuid) -> Result<bool, RegistryError> {
         Ok(self.repo.delete(id).await?)
     }

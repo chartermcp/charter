@@ -4,7 +4,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum_extra::extract::cookie::SignedCookieJar;
+use axum_extra::extract::cookie::{PrivateCookieJar, SignedCookieJar};
 
 use crate::handlers::auth::inputs::AuthorizeQuery;
 use crate::services::auth::cookies;
@@ -16,7 +16,7 @@ use crate::state::AppState;
 /// `GET /api/auth/oauth/{provider}/authorize?callbackURL=...`
 pub(crate) async fn authorize(
     State(state): State<AppState>,
-    jar: SignedCookieJar,
+    state_jar: PrivateCookieJar,
     Path(provider_param): Path<String>,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, AuthError> {
@@ -26,12 +26,13 @@ pub(crate) async fn authorize(
             .auth()
             .oauth_authorize(&provider_param, query.callback_url.as_deref())?;
 
-        let jar = oauth_state::set_state(jar, &outcome.state_cookie, outcome.cookie_secure);
+        let state_jar =
+            oauth_state::set_state(state_jar, &outcome.state_cookie, outcome.cookie_secure);
 
         Ok((
             StatusCode::FOUND,
             [(header::LOCATION, outcome.location)],
-            jar,
+            state_jar,
         )
             .into_response())
     })
@@ -42,13 +43,14 @@ pub(crate) async fn authorize(
 pub(crate) async fn callback(
     State(state): State<AppState>,
     jar: SignedCookieJar,
+    state_jar: PrivateCookieJar,
     Path(provider_param): Path<String>,
     Query(query): Query<CallbackParams>,
 ) -> Result<Response, AuthError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "callback", "auth.oauth", async {
         let secure = state.auth().config().cookie_secure;
-        let saved = oauth_state::read_state(&jar);
+        let saved = oauth_state::read_state(&state_jar);
 
         match state
             .auth()
@@ -61,13 +63,19 @@ pub(crate) async fn callback(
                 expires_at,
             } => {
                 let jar = cookies::set_session(jar, session_token, expires_at, secure);
-                let jar = oauth_state::clear_state(jar, secure);
-                Ok((StatusCode::FOUND, [(header::LOCATION, location)], jar).into_response())
+                let state_jar = oauth_state::clear_state(state_jar, secure);
+                Ok((
+                    StatusCode::FOUND,
+                    [(header::LOCATION, location)],
+                    jar,
+                    state_jar,
+                )
+                    .into_response())
             }
             CallbackOutcome::Reject => {
                 // Clear the state cookie so it can't be replayed against a future callback.
-                let jar = oauth_state::clear_state(jar, secure);
-                Ok((StatusCode::BAD_REQUEST, jar).into_response())
+                let state_jar = oauth_state::clear_state(state_jar, secure);
+                Ok((StatusCode::BAD_REQUEST, state_jar).into_response())
             }
         }
     })

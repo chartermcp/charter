@@ -111,20 +111,34 @@ impl Accounts {
         Ok(rows.into_iter().next())
     }
 
+    /// Insert a new (provider, accountId) row. If a concurrent call already
+    /// won the race for the same identity, resolves against
+    /// `uq_accounts_provider_account` instead of erroring: the cached OAuth
+    /// tokens are refreshed to this call's (equally current) values, but
+    /// `user_id` and `password` are left alone so a race can never reassign
+    /// an existing credential to a different owner.
     pub async fn create(&self, input: CreateAccount) -> Result<AccountRow> {
         let rows = self
             .db
             .query_as::<AccountRow>(
-                "WITH inserted AS (
+                "WITH upserted AS (
                      INSERT INTO accounts
                          (account_id, provider_id, user_id, password,
                           access_token, refresh_token, id_token,
                           access_token_expires_at, refresh_token_expires_at, scope)
                      VALUES ($1, $2, $3::uuid, $4, $5, $6, $7,
                              $8::timestamptz, $9::timestamptz, $10)
+                     ON CONFLICT (provider_id, account_id) DO UPDATE SET
+                         access_token             = EXCLUDED.access_token,
+                         refresh_token            = EXCLUDED.refresh_token,
+                         id_token                 = EXCLUDED.id_token,
+                         access_token_expires_at  = EXCLUDED.access_token_expires_at,
+                         refresh_token_expires_at = EXCLUDED.refresh_token_expires_at,
+                         scope                    = EXCLUDED.scope,
+                         updated_at               = now()
                      RETURNING *
                  )
-                 SELECT to_jsonb(inserted) FROM inserted",
+                 SELECT to_jsonb(upserted) FROM upserted",
                 &[
                     json!(input.account_id),
                     json!(input.provider_id),
@@ -141,7 +155,10 @@ impl Accounts {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
+            DatabaseError::Internal(
+                "INSERT ... ON CONFLICT ... RETURNING produced no row".to_owned(),
+            )
+            .into()
         })
     }
 

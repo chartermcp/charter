@@ -18,6 +18,10 @@ pub struct Claims {
     /// When the token was issued, if the issuer says. Bounds its lifetime.
     #[serde(default)]
     pub iat: Option<i64>,
+    /// Not valid before this time, if the issuer says. `Validator::verify`
+    /// checks it; without a field here `jsonwebtoken` has nothing to read.
+    #[serde(default)]
+    pub nbf: Option<i64>,
     /// Email, when the provider is set up to include it. See `README.md`.
     #[serde(default)]
     pub email: Option<String>,

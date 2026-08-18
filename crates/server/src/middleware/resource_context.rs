@@ -13,7 +13,7 @@ use db::Resources;
 use otel::AuthMethod;
 use validation::ErrorDocument;
 
-use crate::context::{Action, ResourceContext};
+use crate::context::{Action, ResourceContext, action_from_method};
 use crate::handlers::auth::principal::Principal;
 use crate::middleware::resource_cache::LookupError;
 use crate::services::resource::{pick_permission, project_fields};
@@ -39,7 +39,7 @@ pub(crate) async fn resource_context(
         .get::<MatchedPath>()
         .map(|m| m.as_str().to_owned());
 
-    let Some(mut action) = Action::from_method(req.method()) else {
+    let Some(mut action) = action_from_method(req.method()) else {
         return ErrorDocument::single(
             StatusCode::METHOD_NOT_ALLOWED,
             "METHOD_NOT_ALLOWED",

@@ -6,7 +6,9 @@ use serde_json::json;
 use types::Patch;
 use uuid::Uuid;
 
-use crate::{Database, DatabaseError, DatabaseExt, FieldRow, PermissionRow, Result};
+use crate::{
+    Database, DatabaseError, DatabaseExt, FieldRow, PermissionRow, Result, safe_table_name,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResourceRow {
@@ -194,7 +196,21 @@ impl Resources {
         Ok(rows.into_iter().next())
     }
 
+    /// Delete the registry row, then drop the resource's physical `_<name>`
+    /// data table. Irreversible: once the table is dropped, every row in it
+    /// is gone, and a later resource created under the same name gets a
+    /// genuinely fresh table instead of resurrecting these rows under its
+    /// own (possibly different) permission model.
+    ///
+    /// The registry row goes first: if the table drop then fails, the worst
+    /// case is an orphaned table with no resource pointing at it, never a
+    /// live-looking resource whose data secretly belongs to someone else's
+    /// permission model.
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
+        let Some(resource) = self.get(id).await? else {
+            return Ok(false);
+        };
+
         let deleted = self
             .db
             .execute(
@@ -202,6 +218,16 @@ impl Resources {
                 &[json!(id)],
             )
             .await?;
-        Ok(!deleted.is_empty())
+        if deleted.is_empty() {
+            // Raced with another delete of the same id; nothing left to drop.
+            return Ok(false);
+        }
+
+        let safe = safe_table_name(&resource.name);
+        self.db
+            .execute(&format!(r#"DROP TABLE IF EXISTS "{safe}""#), &[])
+            .await?;
+
+        Ok(true)
     }
 }

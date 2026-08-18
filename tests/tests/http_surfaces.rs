@@ -5,6 +5,9 @@
 //! paths). Spec and page content themselves are out of scope — covered at
 //! the unit level in `crates/openapi/src/spec.rs` and not at all yet for
 //! `crates/docs`.
+//!
+//! Also covers the `server::harden` layers (security headers, CORS) applied
+//! outermost around every route.
 
 #![allow(
     clippy::unwrap_used,
@@ -92,6 +95,62 @@ async fn step_openapi_yaml_endpoint_returns_yaml_with_matching_paths(app: &TestA
     );
 }
 
+async fn step_security_headers_are_present(app: &TestApp) {
+    step("security_headers_are_present");
+
+    let response = reqwest::Client::new()
+        .get(app.url("/openapi.json"))
+        .send()
+        .await
+        .expect("openapi.json request");
+
+    let headers = response.headers();
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        headers.get("x-frame-options").and_then(|v| v.to_str().ok()),
+        Some("DENY")
+    );
+    let csp = headers
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        csp.contains("frame-ancestors 'none'"),
+        "expected frame-ancestors 'none' in the CSP, got {csp:?}"
+    );
+    assert!(
+        headers.get("referrer-policy").is_some(),
+        "expected a referrer-policy header"
+    );
+}
+
+async fn step_cors_headers_absent_without_a_trusted_origin(app: &TestApp) {
+    step("cors_headers_absent_without_a_trusted_origin");
+
+    // No `trusted_origins` configured for this app, so even a well-formed
+    // cross-origin `Origin` header should get no CORS headers back — the
+    // browser then enforces same-origin on its own.
+    let response = reqwest::Client::new()
+        .get(app.url("/openapi.json"))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .expect("cross-origin request");
+
+    assert!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none(),
+        "an untrusted origin should get no CORS headers"
+    );
+}
+
 async fn step_docs_landing_page_returns_404_when_disabled(app: &TestApp) {
     step("docs_landing_page_returns_404_when_disabled");
 
@@ -129,6 +188,54 @@ async fn docs_and_openapi_enabled() {
 
     step_docs_landing_page_returns_200_html_when_enabled(&app).await;
     step_openapi_yaml_endpoint_returns_yaml_with_matching_paths(&app).await;
+    step_security_headers_are_present(&app).await;
+    step_cors_headers_absent_without_a_trusted_origin(&app).await;
+}
+
+#[tokio::test]
+async fn cors_reflects_only_a_trusted_origin() {
+    let trusted = "https://app.example.com";
+    let app = TestApp::spawn_with(|config| {
+        config.trusted_origins = vec![trusted.to_owned()];
+    })
+    .await;
+
+    let allowed = reqwest::Client::new()
+        .get(app.url("/openapi.json"))
+        .header("Origin", trusted)
+        .send()
+        .await
+        .expect("trusted-origin request");
+    assert_eq!(
+        allowed
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some(trusted),
+        "a trusted origin should be echoed back"
+    );
+    assert_eq!(
+        allowed
+            .headers()
+            .get("access-control-allow-credentials")
+            .and_then(|v| v.to_str().ok()),
+        Some("true"),
+        "sessions ride on cookies, so credentialed CORS must be allowed"
+    );
+
+    let denied = reqwest::Client::new()
+        .get(app.url("/openapi.json"))
+        .header("Origin", "https://not-trusted.example")
+        .send()
+        .await
+        .expect("untrusted-origin request");
+    assert!(
+        denied
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none(),
+        "an origin outside the trusted list should get no CORS headers"
+    );
 }
 
 #[tokio::test]

@@ -6,41 +6,25 @@ use axum::http::Method;
 use db::{FieldRow, ResourceRow};
 use serde_json::Value;
 
-/// Action derived from the request's HTTP verb. String form matches the
-/// values stored in `permissions.action`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Action {
-    Read,
-    Create,
-    Update,
-    Delete,
-    /// Only selected by the `/import` sub-route; distinct from `Create` so a
-    /// role can write rows one at a time without uploading a CSV.
-    Import,
-}
+/// `(role, action)` → `PermissionRow` matching, shared with the MCP tool
+/// surface via `registry::authz` so the two front doors can't drift on what
+/// a role is allowed to do. Re-exported here so the rest of `server` names it
+/// as `context::Action`, same as before the move.
+pub(crate) use registry::authz::Action;
 
-impl Action {
-    /// `None` for verbs with no CRUD mapping (HEAD, OPTIONS, …) — the
-    /// middleware turns that into a 405.
-    pub(crate) const fn from_method(method: &Method) -> Option<Self> {
-        Some(match *method {
-            Method::GET => Self::Read,
-            Method::POST => Self::Create,
-            Method::PUT | Method::PATCH => Self::Update,
-            Method::DELETE => Self::Delete,
-            _ => return None,
-        })
-    }
-
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Create => "create",
-            Self::Update => "update",
-            Self::Delete => "delete",
-            Self::Import => "import",
-        }
-    }
+/// Map an HTTP verb to the [`Action`] it authorizes, or `None` for verbs with
+/// no CRUD mapping (HEAD, OPTIONS, …) — the middleware turns that into a 405.
+///
+/// Kept here rather than on `Action` itself: `Action` lives in `registry`,
+/// which must not depend on `axum::http::Method`.
+pub(crate) const fn action_from_method(method: &Method) -> Option<Action> {
+    Some(match *method {
+        Method::GET => Action::Read,
+        Method::POST => Action::Create,
+        Method::PUT | Method::PATCH => Action::Update,
+        Method::DELETE => Action::Delete,
+        _ => return None,
+    })
 }
 
 /// Resolved, role-scoped view of the resource targeted by the current

@@ -1,10 +1,12 @@
 //! Pins the DB-layer sequence `charter resources create`/`delete` calls into:
-//! `registry::Resources::create`/`delete` (metadata) paired with
-//! `db::Manager::ensure_table`/`ensure_data_gin_index`/`drop_table` (the
-//! physical `_<name>` jsonb table). This is not an end-to-end CLI test — the
+//! `registry::Resources::create` (metadata) paired with
+//! `db::Manager::ensure_table`/`ensure_data_gin_index` (the physical
+//! `_<name>` jsonb table), and `registry::Resources::delete`, which as of
+//! the M8 security fix drops that physical table itself — deleting a
+//! resource is irreversible. This is not an end-to-end CLI test — the
 //! `tests` crate does not depend on `cli`, and everything under
 //! `crates/cli` is `pub(crate)` — it only covers the sequence the CLI's
-//! `create`/`delete --purge` handlers call into, mirroring what
+//! `create`/`delete` handlers call into, mirroring what
 //! `crates/config/src/sync.rs` already does for `charter import`.
 
 #![allow(
@@ -147,8 +149,8 @@ async fn step_provisioning_is_idempotent(harness: &DbHarness) {
     );
 }
 
-async fn step_metadata_delete_leaves_the_data_table_behind(harness: &DbHarness) {
-    step("metadata_delete_leaves_the_data_table_behind");
+async fn step_metadata_delete_drops_the_data_table(harness: &DbHarness) {
+    step("metadata_delete_drops_the_data_table");
 
     let registry = harness.registry();
     let manager = harness.manager();
@@ -172,19 +174,21 @@ async fn step_metadata_delete_leaves_the_data_table_behind(harness: &DbHarness) 
         "delete should report the row was found and removed"
     );
 
-    // This is the default (non-`--purge`) CLI behavior: deleting metadata
-    // must not destroy the records underneath it.
+    // M8 security fix: delete now drops the physical table too, so a later
+    // resource created under the same name can't resurrect these rows under
+    // its own permission model via `ensure_table`'s `CREATE TABLE IF NOT
+    // EXISTS`.
     assert!(
-        manager
+        !manager
             .table_exists(&row.name)
             .await
             .expect("table_exists check succeeds"),
-        "data table must survive a metadata-only delete"
+        "data table must not survive a delete"
     );
 }
 
-async fn step_purge_drops_the_data_table(harness: &DbHarness) {
-    step("purge_drops_the_data_table");
+async fn step_purge_after_delete_is_a_harmless_noop(harness: &DbHarness) {
+    step("purge_after_delete_is_a_harmless_noop");
 
     let registry = harness.registry();
     let manager = harness.manager();
@@ -203,17 +207,77 @@ async fn step_purge_drops_the_data_table(harness: &DbHarness) {
         .delete(row.id)
         .await
         .expect("delete resource metadata");
+
+    // The CLI's `--purge` flag still calls `drop_table` explicitly after
+    // `registry::Resources::delete`; since delete already dropped the table,
+    // this must stay a harmless no-op rather than start erroring.
     manager
         .drop_table(&row.name)
         .await
-        .expect("drop_table purges the physical table");
+        .expect("drop_table stays idempotent when delete already dropped the table");
 
     assert!(
         !manager
             .table_exists(&row.name)
             .await
             .expect("table_exists check succeeds"),
-        "data table must be gone after --purge"
+        "data table must be gone"
+    );
+}
+
+async fn step_delete_then_recreate_does_not_resurrect_old_rows(harness: &DbHarness) {
+    step("delete_then_recreate_does_not_resurrect_old_rows");
+
+    let registry = harness.registry();
+    let manager = harness.manager();
+
+    let row = registry
+        .create(create_input("leads"))
+        .await
+        .expect("create resource metadata");
+    let table = manager
+        .ensure_table(&row.name)
+        .await
+        .expect("ensure_table provisions the physical table");
+
+    sqlx::query(AssertSqlSafe(format!(
+        r#"INSERT INTO "{table}" (data) VALUES ('{{"secret": "old-permission-model"}}'::jsonb)"#
+    )))
+    .execute(&harness.pool)
+    .await
+    .expect("seed a row into the physical table");
+
+    registry
+        .delete(row.id)
+        .await
+        .expect("delete resource metadata");
+
+    // Recreate a resource under the same name: `ensure_table`'s `CREATE
+    // TABLE IF NOT EXISTS` must provision a genuinely fresh table, not reuse
+    // the dropped one's leftover rows under the new resource's permission
+    // model.
+    let recreated = registry
+        .create(create_input("leads"))
+        .await
+        .expect("recreate resource metadata under the same name");
+    let recreated_table = manager
+        .ensure_table(&recreated.name)
+        .await
+        .expect("ensure_table for the recreated resource");
+    assert_eq!(
+        recreated_table, table,
+        "same name maps to the same physical table name"
+    );
+
+    let rows: Vec<(uuid::Uuid,)> = sqlx::query_as(AssertSqlSafe(format!(
+        r#"SELECT id FROM "{recreated_table}""#
+    )))
+    .fetch_all(&harness.pool)
+    .await
+    .expect("select against the recreated table succeeds");
+    assert!(
+        rows.is_empty(),
+        "recreated resource's row list must be empty, got {rows:?}"
     );
 }
 
@@ -346,8 +410,9 @@ async fn resource_table_provisioning_lifecycle() {
 
     step_create_then_provision_makes_the_data_table_queryable(&harness).await;
     step_provisioning_is_idempotent(&harness).await;
-    step_metadata_delete_leaves_the_data_table_behind(&harness).await;
-    step_purge_drops_the_data_table(&harness).await;
+    step_metadata_delete_drops_the_data_table(&harness).await;
+    step_purge_after_delete_is_a_harmless_noop(&harness).await;
+    step_delete_then_recreate_does_not_resurrect_old_rows(&harness).await;
     step_drop_table_is_idempotent(&harness).await;
     step_indexing_a_returned_table_name_targets_a_missing_table(&harness).await;
     step_provisioning_creates_the_gin_index_on_the_real_table(&harness).await;
