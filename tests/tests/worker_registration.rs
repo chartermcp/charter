@@ -62,6 +62,17 @@ async fn wait_until_drained(pool: &Pool, timeout: Duration) {
 /// `csv_imports` row — its handler no-ops, but that still proves the job was claimed and run.
 #[tokio::test]
 async fn the_shared_allow_list_runs_every_first_party_job() {
+    // The sink below is a loopback address, which the delivery job's SSRF guard
+    // refuses unless an operator opts in. Registration, not the guard, is what
+    // this test is about.
+    //
+    // SAFETY: nextest runs each test in its own process, and this happens
+    // before the worker (the only reader) is spawned.
+    #[allow(unsafe_code)]
+    unsafe {
+        std::env::set_var("CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS", "true");
+    }
+
     let db = fresh_db().await;
     let sink = MockServer::start().await;
 

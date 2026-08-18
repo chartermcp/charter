@@ -82,6 +82,25 @@ impl std::error::Error for SsrfError {}
 /// DNS-rebinding attacker could still switch the record between this check
 /// and the socket connect. Acceptable for this pass; pinning is a follow-up.
 pub(crate) async fn assert_public_url(raw: &str) -> Result<(), SsrfError> {
+    assert_url_allowed(raw, allow_internal_targets()).await
+}
+
+/// Whether the operator opted into webhook targets inside their own network
+/// (`CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS`). Off by default: this guard is
+/// what stops a stored URL reaching the cloud metadata endpoint or a service
+/// that only trusts traffic originating from this app.
+pub(crate) fn allow_internal_targets() -> bool {
+    std::env::var("CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS").is_ok_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        )
+    })
+}
+
+/// [`assert_public_url`] with the opt-in passed explicitly, so the strict
+/// policy stays under test regardless of the ambient environment.
+async fn assert_url_allowed(raw: &str, allow_internal: bool) -> Result<(), SsrfError> {
     let url = url::Url::parse(raw).map_err(|_| SsrfError::MissingHost)?;
 
     if !matches!(url.scheme(), "http" | "https") {
@@ -97,8 +116,8 @@ pub(crate) async fn assert_public_url(raw: &str) -> Result<(), SsrfError> {
     // would slip past the literal check into a DNS lookup.
     let domain = match url.host() {
         None | Some(url::Host::Domain("")) => return Err(SsrfError::MissingHost),
-        Some(url::Host::Ipv4(v4)) => return check_ip(IpAddr::V4(v4)),
-        Some(url::Host::Ipv6(v6)) => return check_ip(IpAddr::V6(v6)),
+        Some(url::Host::Ipv4(v4)) => return check_ip(IpAddr::V4(v4), allow_internal),
+        Some(url::Host::Ipv6(v6)) => return check_ip(IpAddr::V6(v6), allow_internal),
         Some(url::Host::Domain(d)) => d.to_owned(),
     };
 
@@ -110,21 +129,17 @@ pub(crate) async fn assert_public_url(raw: &str) -> Result<(), SsrfError> {
         return Err(SsrfError::Unresolvable);
     }
     for addr in resolved {
-        let ip = addr.ip();
-        if is_blocked_ip(ip) {
-            return Err(SsrfError::BlockedAddress(ip));
-        }
+        check_ip(addr.ip(), allow_internal)?;
     }
     Ok(())
 }
 
 /// Classify a single resolved/literal address for [`assert_public_url`].
-fn check_ip(ip: IpAddr) -> Result<(), SsrfError> {
-    if is_blocked_ip(ip) {
-        Err(SsrfError::BlockedAddress(ip))
-    } else {
-        Ok(())
+fn check_ip(ip: IpAddr, allow_internal: bool) -> Result<(), SsrfError> {
+    if !allow_internal && is_blocked_ip(ip) {
+        return Err(SsrfError::BlockedAddress(ip));
     }
+    Ok(())
 }
 
 /// Synchronous, no-DNS check used at create/update time for fast feedback:
@@ -134,6 +149,11 @@ fn check_ip(ip: IpAddr) -> Result<(), SsrfError> {
 /// time, so a legitimate external host that's momentarily unresolvable
 /// isn't rejected here.
 pub(crate) fn is_obviously_internal_host(raw: &str) -> bool {
+    !allow_internal_targets() && is_internal_host(raw)
+}
+
+/// The environment-independent half of [`is_obviously_internal_host`].
+fn is_internal_host(raw: &str) -> bool {
     let Ok(url) = url::Url::parse(raw) else {
         return false;
     };
@@ -150,7 +170,17 @@ pub(crate) fn is_obviously_internal_host(raw: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{SsrfError, assert_public_url, is_blocked_ip, is_obviously_internal_host};
+    use super::{SsrfError, assert_url_allowed, is_blocked_ip, is_internal_host};
+
+    /// The strict policy — what runs unless an operator opts in. Passing the
+    /// flag explicitly keeps these assertions independent of process env.
+    async fn assert_public_url(url: &str) -> Result<(), SsrfError> {
+        assert_url_allowed(url, false).await
+    }
+
+    fn is_obviously_internal_host(url: &str) -> bool {
+        is_internal_host(url)
+    }
 
     fn ip(s: &str) -> std::net::IpAddr {
         s.parse().expect("valid ip literal")
@@ -245,5 +275,32 @@ mod tests {
     #[test]
     fn is_obviously_internal_host_allows_public_hostnames() {
         assert!(!is_obviously_internal_host("https://example.com/"));
+    }
+
+    /// The operator opt-in is the only thing that lets a webhook reach the
+    /// private network; without it these are the addresses that matter most.
+    #[tokio::test]
+    async fn the_opt_in_allows_internal_targets_the_strict_policy_blocks() {
+        for url in [
+            "http://127.0.0.1/",
+            "http://169.254.169.254/",
+            "http://[::1]/",
+        ] {
+            assert_url_allowed(url, false)
+                .await
+                .expect_err("strict policy must block");
+            assert_url_allowed(url, true)
+                .await
+                .expect("the opt-in must allow");
+        }
+    }
+
+    /// The opt-in relaxes which addresses are reachable, never which schemes.
+    #[tokio::test]
+    async fn the_opt_in_does_not_permit_non_http_schemes() {
+        let err = assert_url_allowed("file:///etc/passwd", true)
+            .await
+            .expect_err("scheme check is not part of the opt-in");
+        assert!(matches!(err, SsrfError::UnsupportedScheme), "{err}");
     }
 }
