@@ -74,8 +74,12 @@ impl InitArgs {
             Some(path) if project_dir != cwd => format!("  cd {}\n", path.display()),
             _ => String::new(),
         };
+        // `charter mcp` and `charter dev` both apply the schema on startup,
+        // so `charter migrate` isn't a step a new project has to take.
         output::status(format_args!(
-            "\nNext steps:\n{cd}  docker compose up -d\n  charter migrate\n  charter serve"
+            "\nNext steps:\n{cd}  docker compose up -d\n  \
+             claude mcp add charter -- charter mcp   # then ask it to build your API\n  \
+             charter dev"
         ))?;
         Ok(())
     }

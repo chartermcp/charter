@@ -61,7 +61,7 @@ pub use kernel::{
     ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, Result, STANDARD_COLUMNS, connect,
 };
 pub use ledger::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger};
-pub use manager::Manager;
+pub use manager::{Manager, needs_data_key_index};
 pub use permissions::{
     CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };

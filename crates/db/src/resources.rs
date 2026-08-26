@@ -160,9 +160,30 @@ impl Resources {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        let row = rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned())
+        })?;
+
+        self.ensure_data_table(&row.name).await?;
+        Ok(row)
+    }
+
+    /// Create the resource's physical data table and its GIN index, if they
+    /// aren't there already.
+    ///
+    /// Runs after the registry row is committed, the mirror of `delete`'s
+    /// ordering: a table with no resource pointing at it is harmless and
+    /// recoverable, whereas a resource whose table is missing fails every
+    /// read with a 500. The table is created even when the resource is
+    /// disabled, so enabling it later needs no further DDL.
+    async fn ensure_data_table(&self, name: &str) -> Result<()> {
+        let safe = safe_table_name(name);
+        self.db
+            .execute(&crate::manager::create_table_sql(&safe), &[])
+            .await?;
+        let (_, index_sql) = crate::manager::data_gin_index_sql(&safe);
+        self.db.execute(&index_sql, &[]).await?;
+        Ok(())
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateResource) -> Result<Option<ResourceRow>> {
@@ -193,7 +214,14 @@ impl Resources {
             )
             .await?;
 
-        Ok(rows.into_iter().next())
+        let row = rows.into_iter().next();
+        // A resource can reach the registry disabled (the config importer
+        // skips DDL for those), so enabling it is the other moment its table
+        // becomes necessary.
+        if let (Some(row), Some(true)) = (row.as_ref(), input.enabled) {
+            self.ensure_data_table(&row.name).await?;
+        }
+        Ok(row)
     }
 
     /// Delete the registry row, then drop the resource's physical `_<name>`

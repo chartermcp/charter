@@ -404,10 +404,127 @@ async fn step_provisioning_uses_safe_table_name_not_a_naive_prefix(harness: &DbH
     );
 }
 
+async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
+    step("create_alone_provisions_the_data_table");
+
+    let registry = harness.registry();
+    let manager = harness.manager();
+
+    // No `ensure_table` call: `registry::Resources::create` must leave a
+    // usable table behind on its own. Front doors that aren't the CLI or the
+    // config importer — MCP `create_resource`, `POST /v1/metadata/resources`
+    // — have no `Manager`, and used to leave a resource whose every read
+    // failed with a 500.
+    let row = registry
+        .create(create_input("invoices"))
+        .await
+        .expect("create resource metadata");
+
+    assert!(
+        manager
+            .table_exists(&row.name)
+            .await
+            .expect("table_exists check succeeds"),
+        "create alone must provision the physical table"
+    );
+
+    let count: i64 = sqlx::query_scalar(AssertSqlSafe(
+        r#"SELECT count(*) FROM "_invoices""#.to_owned(),
+    ))
+    .fetch_one(&harness.pool)
+    .await
+    .expect("select against the table create provisioned succeeds");
+    assert_eq!(count, 0);
+
+    let tablenames: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
+        "SELECT tablename FROM pg_indexes WHERE indexname = '_idx__invoices_data_gin'".to_owned(),
+    ))
+    .fetch_all(&harness.pool)
+    .await
+    .expect("pg_indexes query succeeds");
+    assert_eq!(
+        tablenames,
+        vec!["_invoices".to_owned()],
+        "create must provision the GIN index too"
+    );
+}
+
+async fn step_create_provisions_a_disabled_resource_too(harness: &DbHarness) {
+    step("create_provisions_a_disabled_resource_too");
+
+    let registry = harness.registry();
+    let manager = harness.manager();
+
+    let row = registry
+        .create(CreateResourceInput {
+            enabled: Some(false),
+            ..create_input("drafts")
+        })
+        .await
+        .expect("create disabled resource metadata");
+    assert!(!row.enabled);
+
+    // Provisioning up front is what makes enabling it later a metadata-only
+    // change, with no second DDL step for a caller to forget.
+    assert!(
+        manager
+            .table_exists(&row.name)
+            .await
+            .expect("table_exists check succeeds"),
+        "a disabled resource still gets its table"
+    );
+}
+
+async fn step_enabling_an_unprovisioned_resource_creates_its_table(harness: &DbHarness) {
+    step("enabling_an_unprovisioned_resource_creates_its_table");
+
+    let registry = harness.registry();
+    let manager = harness.manager();
+
+    // The config importer skips DDL for disabled resources, so a resource
+    // can reach the registry without a table. Enabling it is the other
+    // moment the table becomes necessary.
+    let row = registry
+        .create(CreateResourceInput {
+            enabled: Some(false),
+            ..create_input("archived")
+        })
+        .await
+        .expect("create disabled resource metadata");
+    manager
+        .drop_table(&row.name)
+        .await
+        .expect("drop the table to mimic an importer-created disabled resource");
+
+    let updated = registry
+        .update(
+            row.id,
+            types::UpdateResourceInput {
+                enabled: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("enable the resource")
+        .expect("row exists");
+    assert!(updated.enabled);
+
+    assert!(
+        manager
+            .table_exists(&row.name)
+            .await
+            .expect("table_exists check succeeds"),
+        "enabling a resource must provision its table"
+    );
+}
+
 #[tokio::test]
 async fn resource_table_provisioning_lifecycle() {
     let harness = fresh_db().await;
 
+    step_create_alone_provisions_the_data_table(&harness).await;
+    step_create_provisions_a_disabled_resource_too(&harness).await;
+    step_enabling_an_unprovisioned_resource_creates_its_table(&harness).await;
     step_create_then_provision_makes_the_data_table_queryable(&harness).await;
     step_provisioning_is_idempotent(&harness).await;
     step_metadata_delete_drops_the_data_table(&harness).await;

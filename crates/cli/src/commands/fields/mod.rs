@@ -866,8 +866,8 @@ fn patch_value(value: Option<Value>, clear: bool) -> Patch<Value> {
 /// Whether a field needs a physical per-field jsonb index. Mirrors
 /// `config::sync::needs_jsonb_key_index`'s rule, which provisions the same
 /// index during `charter import`.
-fn needs_index(sortable: bool, unique: bool, field_type: &str) -> bool {
-    unique || sortable || field_type == "relation"
+const fn needs_index(sortable: bool, unique: bool, field_type: &str) -> bool {
+    db::needs_data_key_index(sortable, unique, field_type)
 }
 
 /// The label/value pairs describing a field, shared by every subcommand that

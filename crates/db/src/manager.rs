@@ -14,6 +14,56 @@ fn escape_sql_literal(s: &str) -> Result<String> {
     Ok(s.replace('\'', "''"))
 }
 
+/// SQL creating a resource's data table in the standard shape. Shared with
+/// `Resources::create` so the two paths can't drift on what a data table is.
+/// `safe` must already have been through `safe_table_name`.
+pub(crate) fn create_table_sql(safe: &str) -> String {
+    format!(
+        r#"CREATE TABLE IF NOT EXISTS "{safe}" (
+            id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            created_at  timestamptz NOT NULL DEFAULT now(),
+            updated_at  timestamptz NOT NULL DEFAULT now(),
+            deleted_at  timestamptz,
+            data        jsonb NOT NULL DEFAULT '{{}}'::jsonb
+        )"#
+    )
+}
+
+/// Index name and the SQL creating it, for the GIN index over `data`.
+/// `safe` must already have been through `safe_table_name`.
+pub(crate) fn data_gin_index_sql(safe: &str) -> (String, String) {
+    let index_name = safe_table_name(&format!("idx_{safe}_data_gin"));
+    let sql = format!(r#"CREATE INDEX IF NOT EXISTS "{index_name}" ON "{safe}" USING GIN (data)"#);
+    (index_name, sql)
+}
+
+/// Whether a field needs a btree index over its jsonb key. The single
+/// definition of the rule: the CLI, the config importer, and `Fields`
+/// provisioning all defer to this so they can't drift.
+#[must_use]
+pub const fn needs_data_key_index(sortable: bool, unique: bool, field_type: &str) -> bool {
+    unique || sortable || matches!(field_type.as_bytes(), b"relation")
+}
+
+/// Index name and the SQL creating it, for the btree index over a single
+/// top-level jsonb key. `table` and `key` are the raw resource/field names.
+pub(crate) fn data_key_index_sql(table: &str, key: &str, unique: bool) -> Result<(String, String)> {
+    let safe_table = safe_table_name(table);
+    let escaped_key = escape_sql_literal(key)?;
+    let index_name = Manager::data_key_index_name(table, key);
+    let unique_kw = if unique { "UNIQUE " } else { "" };
+    let sql = format!(
+        r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}'))"#
+    );
+    Ok((index_name, sql))
+}
+
+/// SQL dropping the index [`data_key_index_sql`] would create.
+pub(crate) fn drop_data_key_index_sql(table: &str, key: &str) -> String {
+    let index_name = Manager::data_key_index_name(table, key);
+    format!(r#"DROP INDEX IF EXISTS "{index_name}""#)
+}
+
 /// DDL/admin surface: creating tables, dropping tables, ensuring indexes, and
 /// inspecting whether a table matches the standard shape. Schema-changing
 /// operations only — for row CRUD use `Client`.
@@ -35,16 +85,9 @@ impl Manager {
     /// the (possibly truncated) name used.
     pub async fn ensure_table(&self, name: &str) -> Result<String> {
         let safe = safe_table_name(name);
-        let sql = format!(
-            r#"CREATE TABLE IF NOT EXISTS "{safe}" (
-                id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-                created_at  timestamptz NOT NULL DEFAULT now(),
-                updated_at  timestamptz NOT NULL DEFAULT now(),
-                deleted_at  timestamptz,
-                data        jsonb NOT NULL DEFAULT '{{}}'::jsonb
-            )"#
-        );
-        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(create_table_sql(&safe)))
+            .execute(&self.pool)
+            .await?;
         Ok(safe)
     }
 
@@ -129,10 +172,7 @@ impl Manager {
     /// containment queries (`data @> '...'`) used by `Client::find`.
     pub async fn ensure_data_gin_index(&self, table: &str) -> Result<String> {
         let safe_table = safe_table_name(table);
-        let index_name = safe_table_name(&format!("idx_{safe_table}_data_gin"));
-        let sql = format!(
-            r#"CREATE INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" USING GIN (data)"#
-        );
+        let (index_name, sql) = data_gin_index_sql(&safe_table);
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
@@ -145,13 +185,7 @@ impl Manager {
         key: &str,
         unique: bool,
     ) -> Result<String> {
-        let safe_table = safe_table_name(table);
-        let escaped_key = escape_sql_literal(key)?;
-        let index_name = Self::data_key_index_name(table, key);
-        let unique_kw = if unique { "UNIQUE " } else { "" };
-        let sql = format!(
-            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}'))"#
-        );
+        let (index_name, sql) = data_key_index_sql(table, key, unique)?;
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
@@ -162,9 +196,9 @@ impl Manager {
     /// method already returned — `safe_table_name` is not idempotent and
     /// would prefix a second underscore, targeting the wrong identifier.
     pub async fn drop_data_key_index(&self, table: &str, key: &str) -> Result<()> {
-        let index_name = Self::data_key_index_name(table, key);
-        let sql = format!(r#"DROP INDEX IF EXISTS "{index_name}""#);
-        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
+        sqlx::query(AssertSqlSafe(drop_data_key_index_sql(table, key)))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

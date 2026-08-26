@@ -7,7 +7,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::telemetry::{exactly_one, one_if_some, traced};
-use crate::types::{Config, Field, FieldType, Permission, Resource, Webhook};
+use crate::types::{Config, Field, Permission, Resource, Webhook};
 use crate::{Error, Result};
 
 const RESOURCE_ID_SQL: &str = "SELECT id FROM resources WHERE name = $1";
@@ -272,7 +272,7 @@ async fn record_changes(pool: &PgPool, changes: Vec<Change>, telemetry: &otel::H
 }
 
 const fn needs_jsonb_key_index(f: &Field) -> bool {
-    f.unique || f.sortable || matches!(f.ty, FieldType::Relation)
+    db::needs_data_key_index(f.sortable, f.unique, f.ty.as_str())
 }
 
 async fn upsert_resource(

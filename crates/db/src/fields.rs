@@ -37,6 +37,12 @@ pub struct FieldRow {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Just the `name` column, for resolving a field's data table.
+#[derive(Debug, Deserialize)]
+struct ResourceNameRow {
+    name: String,
+}
+
 /// Cardinality declared by a `relation`-typed field. `Unknown` carries the raw
 /// value through for diagnostics; the v1 resolver only accepts `ManyToOne`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,12 +215,35 @@ impl Fields {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
+        let row = rows.into_iter().next().ok_or_else(|| {
+            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned())
+        })?;
+
+        if crate::needs_data_key_index(row.sortable, row.is_unique, &row.field_type) {
+            let table = self.resource_name(row.resource_id).await?;
+            let (_, sql) = crate::manager::data_key_index_sql(&table, &row.name, row.is_unique)?;
+            self.db.execute(&sql, &[]).await?;
+        }
+        Ok(row)
+    }
+
+    /// The resource's name, needed to target its data table. Errors if the
+    /// row vanished between the field insert and this lookup.
+    async fn resource_name(&self, resource_id: Uuid) -> Result<String> {
+        let rows = self
+            .db
+            .query_as::<ResourceNameRow>(
+                "SELECT to_jsonb(r) FROM resources r WHERE r.id = $1::uuid",
+                &[json!(resource_id)],
+            )
+            .await?;
+        rows.into_iter().next().map(|r| r.name).ok_or_else(|| {
+            DatabaseError::Internal(format!("resource {resource_id} not found")).into()
         })
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateField) -> Result<Option<FieldRow>> {
+        let before = self.get(id).await?;
         let (display_name_set, display_name_value) = input.display_name.into_sql();
         let (description_set, description_value) = input.description.into_sql();
         let (content_type_set, content_type_value) = input.content_type.into_sql();
@@ -268,7 +297,43 @@ impl Fields {
             )
             .await?;
 
-        Ok(rows.into_iter().next())
+        let row = rows.into_iter().next();
+        if let (Some(before), Some(after)) = (before.as_ref(), row.as_ref()) {
+            self.sync_data_key_index(before, after).await?;
+        }
+        Ok(row)
+    }
+
+    /// Bring the field's jsonb key index in line with its new definition.
+    ///
+    /// Always drops before recreating when the index is still wanted: the
+    /// index name doesn't encode uniqueness, so `CREATE UNIQUE INDEX IF NOT
+    /// EXISTS` would silently no-op against an existing non-unique index of
+    /// the same name, and turning `unique` on would appear to work while
+    /// enforcing nothing.
+    async fn sync_data_key_index(&self, before: &FieldRow, after: &FieldRow) -> Result<()> {
+        let wanted_before =
+            crate::needs_data_key_index(before.sortable, before.is_unique, &before.field_type);
+        let wanted_after =
+            crate::needs_data_key_index(after.sortable, after.is_unique, &after.field_type);
+
+        if (wanted_before, before.is_unique) == (wanted_after, after.is_unique) {
+            return Ok(());
+        }
+
+        let table = self.resource_name(after.resource_id).await?;
+        self.db
+            .execute(
+                &crate::manager::drop_data_key_index_sql(&table, &before.name),
+                &[],
+            )
+            .await?;
+        if wanted_after {
+            let (_, sql) =
+                crate::manager::data_key_index_sql(&table, &after.name, after.is_unique)?;
+            self.db.execute(&sql, &[]).await?;
+        }
+        Ok(())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<bool> {

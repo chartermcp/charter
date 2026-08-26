@@ -113,6 +113,7 @@ impl McpArgs {
             // can coexist with this module's stdio session.
             let session = DatabaseService::new(db)
                 .strict(mcp_server::strict_from_env())
+                .mcp_role(mcp_server::role_from_env())
                 .as_stdio()
                 .await;
 

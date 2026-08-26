@@ -38,7 +38,7 @@
 use std::sync::Arc;
 
 use db::auth::{ApiKeyOwner, ApiKeys, CreateApiKey, CreateUser, Users};
-use db::{CreateField, CreateResource, Fields, Manager, Resources};
+use db::{CreateField, CreateResource, Fields, Resources};
 use integration_tests::{SpawnOptions, TestApp, step, unique_email};
 use rmcp::model::{
     CallToolRequestParams, ClientInfo, JsonObject, ProtocolVersion, RequestMetaObject,
@@ -141,9 +141,10 @@ async fn call_tool_expect_error(
     );
 }
 
-/// Seed a resource with a `name` field and no permissions, plus its physical data
-/// table — the same shape `create_resource`/`create_field` build, minus the round
-/// trip, so tests that aren't specifically about those two tools can seed faster.
+/// Seed a resource with a `name` field and no permissions — the same shape
+/// `create_resource`/`create_field` build, minus the round trip, so tests that
+/// aren't specifically about those two tools can seed faster. `create` provisions
+/// the physical data table itself, so there is no separate `ensure_table` here.
 async fn seed_resource(app: &TestApp, name: &str) -> Uuid {
     let db = app.db();
     let resource = Resources::new(Arc::clone(&db))
@@ -155,11 +156,6 @@ async fn seed_resource(app: &TestApp, name: &str) -> Uuid {
         })
         .await
         .expect("create resource");
-
-    Manager::new(app.pool.clone())
-        .ensure_table(name)
-        .await
-        .expect("create data table");
 
     Fields::new(Arc::clone(&db))
         .create(CreateField {
@@ -346,6 +342,76 @@ async fn step_grant_permission_lets_a_previously_denied_caller_succeed(
     );
 }
 
+/// The quickstart path: an API built only from MCP tool calls must actually
+/// serve traffic. `create_resource` used to write the `resources` row and
+/// nothing else, leaving no physical data table, so the first read of a
+/// freshly agent-built resource came back 500 ("failed to list records") —
+/// every field and permission correct, and still broken. Provisioning now
+/// happens inside `db::Resources::create`, so no front door can skip it.
+async fn step_a_resource_built_only_over_mcp_serves_traffic(
+    app: &TestApp,
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("a_resource_built_only_over_mcp_serves_traffic");
+
+    let resource_name = format!("tasks_{}", Uuid::new_v4().simple());
+
+    // Nothing outside MCP touches the database in this step — no
+    // `seed_resource`, no `Manager`, no CLI, no config import.
+    call_tool(
+        client,
+        "create_resource",
+        json!({
+            "name": resource_name,
+            "description": "Built entirely over MCP",
+            "allow_anonymous_access": true,
+        }),
+    )
+    .await;
+    call_tool(
+        client,
+        "create_field",
+        json!({
+            "resource": resource_name,
+            "name": "title",
+            "type": "string",
+            "required": true,
+        }),
+    )
+    .await;
+    call_tool(
+        client,
+        "grant_permission",
+        json!({
+            "resource": resource_name,
+            "role": "anonymous",
+            "action": "read",
+            "fields": ["title"],
+        }),
+    )
+    .await;
+
+    // Unauthenticated, the way the quickstart's closing `curl` is.
+    let response = reqwest::Client::new()
+        .get(app.url(&format!("/v1/{resource_name}")))
+        .send()
+        .await
+        .expect("anonymous read request completes");
+    let status = response.status();
+    let body = response.text().await.expect("response body");
+    assert_eq!(
+        status, 200,
+        "an MCP-built resource must be readable, got {status}: {body}"
+    );
+
+    let doc: Value = serde_json::from_str(&body).expect("response is JSON");
+    assert_eq!(
+        doc.get("data").and_then(Value::as_array).map(Vec::len),
+        Some(0),
+        "a brand new resource lists no records: {doc}"
+    );
+}
+
 /// Regression guard for audit finding H4: `get_record`/`list_records` used to
 /// read straight through the `db::Database` port with no permission lookup,
 /// field projection, or row filter at all — any admin-gated MCP caller could
@@ -514,6 +580,7 @@ async fn mcp_tool_surface() {
     step_a_legacy_client_still_works_by_default(&app, &admin_jwt).await;
     step_create_resource_persists_a_resources_row(&app, &client).await;
     step_grant_permission_lets_a_previously_denied_caller_succeed(&app, &client).await;
+    step_a_resource_built_only_over_mcp_serves_traffic(&app, &client).await;
     step_list_records_and_get_record_refuse_without_a_configured_role(&app, &client).await;
 
     drop(client.cancel().await);
