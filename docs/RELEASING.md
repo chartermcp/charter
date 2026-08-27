@@ -79,7 +79,7 @@ not find a binary for the arch it is building.
 
 ## Toolchain pinning
 
-Rust 1.97.1 is pinned by hand in four places, with no single source of truth:
+Rust 1.98.0 is pinned by hand in four places, with no single source of truth:
 `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.forgejo/workflows/ci.yml`, and
 `.forgejo/workflows/release.yml`. Bump them together. The `Dockerfile` compiles nothing, so it
 has no toolchain to pin.

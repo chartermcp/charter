@@ -65,6 +65,9 @@ async fn yaml(
     }
 }
 
+// The error is an already-rendered `Response`, which the caller hands straight
+// back to axum. Boxing it would only be unboxed one line later.
+#[allow(clippy::result_large_err)]
 async fn build(
     state: &AppState,
     params: &HashMap<String, String>,

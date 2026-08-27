@@ -74,6 +74,8 @@ impl Job for BatchedJob {
     // No retries, so batch counters update immediately without waiting on backoff.
     const MAX_ATTEMPTS: i32 = 1;
 
+    // `Job::handle` is async; this fixture just reports success or failure.
+    #[allow(clippy::unused_async_trait_impl)]
     async fn handle(self, _ctx: JobContext) -> Result<(), JobError> {
         if self.fail {
             Err(JobError::msg(format!(

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    AdminArgs, DevArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs, InitArgs, McpArgs,
-    MigrateArgs, PermissionsArgs, ResourcesArgs, ServeArgs, ServiceAccountArgs, WorkArgs,
+    AdminArgs, DevArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs, McpArgs, MigrateArgs,
+    PermissionsArgs, ResourcesArgs, ServeArgs, ServiceAccountArgs, SetupArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -57,7 +57,7 @@ pub(crate) enum Command {
     Migrate(MigrateArgs),
     Health(HealthArgs),
     Import(ImportArgs),
-    Init(InitArgs),
+    Setup(SetupArgs),
     Export(ExportArgs),
     Mcp(McpArgs),
     ServiceAccount(ServiceAccountArgs),

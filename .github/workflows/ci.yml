@@ -1,39 +1,3 @@
-# CI gate for charter: `just lint` (fmt check + clippy) then `just test`
-# (nextest), on every PR and on pushes to main, plus a DCO sign-off check that
-# runs on pull requests only.
-#
-# Both live in a single job on purpose. `cargo clippy` wraps only workspace
-# members (RUSTC_WORKSPACE_WRAPPER), so every dependency it builds is the same
-# artifact nextest needs — splitting them across jobs compiles the dependency
-# graph twice and holds two full copies of the cache.
-#
-# The Codeberg mirror runs the same two recipes from
-# .forgejo/workflows/ci.yml, which differs only in runner and caching. Keep the
-# two in step when changing either.
-#
-# SUPPLY-CHAIN HARDENING NOTES (read before modifying):
-#   - Trigger is `pull_request`, NEVER `pull_request_target`. pull_request runs
-#     with a token scoped to the PR's merge commit and exposes no repo/org
-#     secrets to fork-originated runs. pull_request_target runs in the base
-#     repo's privileged context (write-capable token + secrets) while still
-#     being attacker-triggerable from a fork — combined with a checkout of the
-#     PR head, that is the exact pattern behind recent Actions compromises.
-#   - Every third-party action is pinned to a full 40-char commit SHA, with the
-#     tag in a trailing comment. Tags are mutable refs: whoever controls an
-#     action's publishing credentials can move `v2` to malicious code without
-#     the name changing. Re-resolve with `gh api repos/OWNER/REPO/commits/TAG
-#     --jq .sha` when bumping; never copy a SHA from a blog post or from memory.
-#   - No step in *this* workflow references `secrets.*`, and none should:
-#     verify that before adding coverage upload or PR commenting. Publishing
-#     lives in release.yml, which is tag-triggered and so not reachable from a
-#     fork; even there the only credentials are the job-scoped GITHUB_TOKEN and
-#     short-lived OIDC tokens, with cosign signing keyless so no private key
-#     exists to leak.
-#   - No step interpolates `${{ github.event.pull_request.* }}` or
-#     `${{ github.head_ref }}` into a `run:` block — those are attacker-
-#     controlled free text and a direct shell-injection vector. Pass such data
-#     via `env:` if it is ever needed.
-
 name: CI
 
 on:
@@ -126,10 +90,10 @@ jobs:
       # Keep both lines below on the same version — `rustup default` on a
       # toolchain that wasn't installed above silently fetches it *without*
       # rustfmt/clippy, which breaks `just lint` in a confusing way.
-      - name: Install Rust 1.97.1 (rustfmt, clippy)
+      - name: Install Rust 1.98.0 (rustfmt, clippy)
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
-          rustup default 1.97.1
+          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.98.0
 
       # Cache restores are safe on PR runs: GitHub scopes cache writes to the
       # writing branch, with read-only fallback to the base branch, so a PR

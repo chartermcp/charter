@@ -59,6 +59,11 @@ where
 /// Shared parse pipeline for [`Valid<T>`] and [`Parsed<T>`]: checks
 /// `Content-Type`, rejects an empty body with `400 invalid_json`, then
 /// deserializes via `serde_path_to_error`. No validation logic.
+// The error is a fully-built `Response`, which is what both callers must hand
+// back to axum as their `Rejection`. Boxing it here would only be unboxed a
+// line later, so the size is the price of the trait's shape, not a fixable
+// mistake.
+#[allow(clippy::result_large_err)]
 async fn parse_json_body<S, T>(req: Request<axum::body::Body>, state: &S) -> Result<T, Response>
 where
     S: Send + Sync,

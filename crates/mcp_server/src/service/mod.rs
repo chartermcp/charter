@@ -490,6 +490,10 @@ impl DatabaseService {
     }
 }
 
+// `tool_handler` generates the rest of this impl, and one of the methods it
+// writes has no await in it. Nothing here can change that short of an rmcp
+// release.
+#[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(
     name = "charter",
     instructions = "Manage a Charter-backed API's schema and data. Use get_record/list_records \

@@ -22,6 +22,9 @@ where
 {
     type Rejection = Response;
 
+    // `FromRequestParts` declares this method async; parsing a URI query
+    // needs nothing awaited.
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         AxumQuery::<T>::try_from_uri(&parts.uri)
             .map(|AxumQuery(value)| Self(value))

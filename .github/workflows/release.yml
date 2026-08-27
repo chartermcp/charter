@@ -45,7 +45,7 @@ env:
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
   # Keep in step with ci.yml and both .forgejo workflows.
-  RUST_VERSION: 1.97.1
+  RUST_VERSION: 1.98.0
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:

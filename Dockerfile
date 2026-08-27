@@ -1,15 +1,3 @@
-# syntax=docker/dockerfile:1
-
-# Nothing compiles here. The binary is cross-compiled to a static musl target
-# first — by the release workflow, or locally with `just dist` — and this file
-# only lays it into a minimal base. That is what makes a multi-arch manifest
-# cheap: no QEMU, no per-arch Rust build inside the image.
-#
-# Build it with dist/charter-amd64 and dist/charter-arm64 in place:
-#   docker buildx build --platform linux/amd64,linux/arm64 .
-
-# `static` rather than `cc`: the musl binaries link nothing at runtime, so
-# there is no libc to provide. Runs as non-root.
 FROM gcr.io/distroless/static-debian12:nonroot
 
 # Set by buildx per platform ("amd64" / "arm64"), which is why the artifacts are

@@ -119,10 +119,10 @@ jobs:
       # GitHub workflows. `rustup default` on a toolchain that wasn't
       # installed above silently fetches it *without* rustfmt/clippy, which
       # breaks `just lint` in a confusing way.
-      - name: Install Rust 1.97.1 (rustfmt, clippy)
+      - name: Install Rust 1.98.0 (rustfmt, clippy)
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
-          rustup default 1.97.1
+          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.98.0
 
       # No-ops once the runner is warm; this is what makes a fresh host work
       # without a separate provisioning script.
