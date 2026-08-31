@@ -5,19 +5,22 @@
 //!
 //! CLI-only. No HTTP route grants operator access.
 
+use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
 use db::auth::{AdminIdentities, Admins, CreateAdmin};
+use prompt::Ask;
 use server::password;
 
-use crate::output;
+use crate::{interactive, output};
 
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
 Examples:
+  charter admin create
   charter admin create --email jane@example.com --name 'Jane Doe'
-  charter admin list
+  charter admin ls
   charter admin disable --email jane@example.com
   charter admin link-identity --email jane@example.com \\
       --issuer https://keycloak.example.com/realms/charter --subject 7f3c...";
@@ -37,16 +40,25 @@ pub(crate) struct AdminArgs {
 #[derive(clap::Subcommand, Debug)]
 enum AdminCommand {
     /// Create an admin, to be claimed by its first verified sign-in
+    ///
+    /// Omit `--email` or `--name` on a terminal and this asks for them; when
+    /// stdin isn't a terminal, a missing one is an error instead.
     Create {
+        /// Omit it to be prompted
         #[arg(long)]
-        email: String,
+        email: Option<String>,
+        /// Omit it to be prompted
         #[arg(long)]
-        name: String,
+        name: Option<String>,
         /// Set a password for `charter dev` login (dev only; refused in production)
+        ///
+        /// Never prompted for: these prompts echo what you type, so a password
+        /// would land in the terminal and in shell history-adjacent scrollback.
         #[arg(long)]
         password: Option<String>,
     },
     /// List admins and their linked identities
+    #[command(name = "ls", alias = "list")]
     List,
     /// Revoke an admin's access, reversibly
     Disable {
@@ -102,6 +114,15 @@ impl AdminArgs {
             ));
         }
 
+        // Also checked before any DB work: a usage error shouldn't have to wait
+        // on a database connection. Only reachable when nothing can be asked —
+        // under `--json`, or off a terminal.
+        if !interactive::available(false)
+            && let Some(arg) = self.command.missing_arg()
+        {
+            return Err(interactive::missing(arg, false));
+        }
+
         let database_url = crate::settings::database_url()?;
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -130,10 +151,23 @@ impl AdminArgs {
                         })
                         .transpose()?;
 
+                    let given = Partial {
+                        email: email.clone(),
+                        name: name.clone(),
+                    };
+                    let (email, name) = match given.complete() {
+                        Ok(both) => both,
+                        Err(given) if interactive::available(false) => {
+                            let (mut reader, mut writer) = interactive::streams();
+                            given.prompt(&mut reader, &mut writer)?
+                        }
+                        Err(given) => return Err(interactive::missing(given.missing_arg(), false)),
+                    };
+
                     let row = admins
                         .create(CreateAdmin {
-                            name: name.clone(),
-                            email: email.clone(),
+                            name,
+                            email,
                             password_hash,
                         })
                         .await
@@ -248,4 +282,178 @@ async fn require_admin(admins: &Admins, email: &str) -> std::io::Result<db::auth
         .await
         .map_err(std::io::Error::other)?
         .ok_or_else(|| std::io::Error::other(format!("no admin with email `{email}`")))
+}
+
+impl AdminCommand {
+    /// The first `create` argument that wasn't given, for the pre-flight guard.
+    fn missing_arg(&self) -> Option<&'static str> {
+        let Self::Create { email, name, .. } = self else {
+            return None;
+        };
+        Partial {
+            email: email.clone(),
+            name: name.clone(),
+        }
+        .complete()
+        .err()
+        .map(|given| given.missing_arg())
+    }
+}
+
+/// The `admin create` values the wizard can supply, as parsed.
+#[derive(Debug, Default)]
+struct Partial {
+    email: Option<String>,
+    name: Option<String>,
+}
+
+impl Partial {
+    /// `Ok((email, name))` when the command line gave both; `Err(self)` hands
+    /// the partial back to prompt on.
+    fn complete(self) -> Result<(String, String), Self> {
+        let (Some(email), Some(name)) = (self.email.as_deref(), self.name.as_deref()) else {
+            return Err(self);
+        };
+        Ok((email.to_owned(), name.to_owned()))
+    }
+
+    const fn missing_arg(&self) -> &'static str {
+        if self.email.is_none() {
+            "--email"
+        } else {
+            "--name"
+        }
+    }
+
+    /// `--password` is deliberately absent here; see its help text.
+    fn prompt(
+        self,
+        reader: &mut dyn BufRead,
+        writer: &mut dyn Write,
+    ) -> std::io::Result<(String, String)> {
+        let email = match self.email {
+            Some(given) => given,
+            None => interactive::ask(
+                Ask::text("Email").validate(|value: &String| {
+                    validation::rules::email(value).map_err(|(_, why)| why)
+                }),
+                reader,
+                writer,
+            )?,
+        };
+        let name = match self.name {
+            Some(given) => given,
+            None => interactive::ask(Ask::text("Full name"), reader, writer)?,
+        };
+        Ok((email, name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    fn input(text: &str) -> Cursor<Vec<u8>> {
+        Cursor::new(text.as_bytes().to_vec())
+    }
+
+    /// Standalone parser to exercise the derive without the whole `charter`
+    /// command tree in the way.
+    #[derive(clap::Parser, Debug)]
+    struct OnlyAdmin {
+        #[command(flatten)]
+        args: AdminArgs,
+    }
+
+    fn parse(argv: &[&str]) -> AdminArgs {
+        <OnlyAdmin as clap::Parser>::try_parse_from(argv)
+            .expect("parse")
+            .args
+    }
+
+    #[test]
+    fn the_derive_is_well_formed() {
+        <AdminArgs as clap::Args>::augment_args(clap::Command::new("admin")).debug_assert();
+    }
+
+    #[test]
+    fn ls_is_the_canonical_name_for_list() {
+        assert!(matches!(
+            parse(&["admin", "ls"]).command,
+            AdminCommand::List
+        ));
+    }
+
+    #[test]
+    fn list_still_works_as_an_alias_for_ls() {
+        assert!(matches!(
+            parse(&["admin", "list"]).command,
+            AdminCommand::List
+        ));
+    }
+
+    #[test]
+    fn missing_arg_names_the_first_absent_one() {
+        assert_eq!(Partial::default().missing_arg(), "--email");
+        assert_eq!(
+            Partial {
+                email: Some("jane@example.com".to_owned()),
+                ..Partial::default()
+            }
+            .missing_arg(),
+            "--name"
+        );
+    }
+
+    #[test]
+    fn a_complete_command_line_needs_no_prompting() {
+        let given = Partial {
+            email: Some("jane@example.com".to_owned()),
+            name: Some("Jane Doe".to_owned()),
+        };
+
+        let (email, name) = given.complete().expect("nothing left to ask");
+
+        assert_eq!(email, "jane@example.com");
+        assert_eq!(name, "Jane Doe");
+    }
+
+    #[test]
+    fn the_wizard_asks_for_the_email_and_name() {
+        let mut out = Vec::new();
+
+        let (email, name) = Partial::default()
+            .prompt(&mut input("jane@example.com\nJane Doe\n"), &mut out)
+            .unwrap();
+
+        assert_eq!(email, "jane@example.com");
+        assert_eq!(name, "Jane Doe");
+    }
+
+    #[test]
+    fn the_wizard_reprompts_an_address_that_is_not_an_email() {
+        let mut out = Vec::new();
+
+        let (email, _) = Partial::default()
+            .prompt(&mut input("jane\njane@example.com\nJane Doe\n"), &mut out)
+            .unwrap();
+
+        assert_eq!(email, "jane@example.com");
+        assert!(!String::from_utf8(out).unwrap().is_empty());
+    }
+
+    /// A password must never be asked for: these prompts echo.
+    #[test]
+    fn the_wizard_never_asks_for_a_password() {
+        let mut out = Vec::new();
+
+        Partial::default()
+            .prompt(&mut input("jane@example.com\nJane Doe\n"), &mut out)
+            .unwrap();
+
+        let printed = String::from_utf8(out).unwrap().to_lowercase();
+        assert!(!printed.contains("password"), "{printed}");
+    }
 }

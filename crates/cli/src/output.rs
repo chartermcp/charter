@@ -8,7 +8,7 @@
 //! writes stdout/stderr directly instead.
 
 use std::fmt;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, IsTerminal, Write};
 
 /// Write one line, in a single write so nothing interleaves.
 ///
@@ -58,18 +58,6 @@ pub(crate) fn banner_if_tty(text: &str) -> io::Result<()> {
     } else {
         Ok(())
     }
-}
-
-/// Ask a question and read the answer, leaving the cursor on the prompt line.
-/// The answer comes back untrimmed, newline included.
-pub(crate) fn prompt(message: &str) -> io::Result<String> {
-    let mut stdout = io::stdout();
-    stdout.write_all(message.as_bytes())?;
-    stdout.flush()?;
-
-    let mut line = String::new();
-    io::stdin().lock().read_line(&mut line)?;
-    Ok(line)
 }
 
 /// Report a startup failure to stderr, for errors raised before the CLI is

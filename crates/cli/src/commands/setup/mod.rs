@@ -3,12 +3,14 @@
 mod clients;
 mod templates;
 
-use std::io::{self, IsTerminal, Result};
+use std::io::{self, BufRead, IsTerminal, Result, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-use crate::output;
+use prompt::{Ask, Confirm};
+
+use crate::{interactive, output};
 
 /// Usage examples appended to the end of `setup --help`.
 const EXAMPLES: &str = "\
@@ -107,11 +109,10 @@ impl SetupArgs {
     }
 }
 
-/// A piped or non-interactive stdin can't answer prompts: `output::prompt`'s
-/// `read_line` returns `Ok(0)` rather than an error when it's closed or
-/// exhausted, and every prompt here treats that empty answer as "take the
-/// default" — so without this guard a CI run would silently self-answer every
-/// question with no diagnostic. Checked once up front instead of per-prompt.
+/// A piped or non-interactive stdin can't answer prompts: every prompt here
+/// falls through to its default on a closed stream, so without this guard a CI
+/// run would silently self-answer every question with no diagnostic. Checked
+/// once up front instead of per-prompt.
 fn effective_yes(yes: bool) -> Result<bool> {
     if yes {
         return Ok(true);
@@ -164,15 +165,23 @@ fn resolve_name(yes: bool, default: Option<&str>) -> Result<String> {
 }
 
 fn prompt_name(default: Option<&str>) -> Result<String> {
-    let message = default.map_or_else(
-        || "API name: ".to_owned(),
-        |default| format!("API name [{default}]: "),
-    );
-    let answer = output::prompt(&message)?;
-    let name = match (answer.trim(), default) {
-        ("", Some(default)) => default.to_owned(),
-        (answer, _) => answer.to_owned(),
+    let (mut reader, mut writer) = interactive::streams();
+    prompt_name_on(default, &mut reader, &mut writer)
+}
+
+fn prompt_name_on(
+    default: Option<&str>,
+    reader: &mut dyn BufRead,
+    writer: &mut dyn Write,
+) -> Result<String> {
+    let ask = Ask::text("API name")
+        .validate(|value: &String| validate_name(value).map_err(|e| e.to_string()));
+    // A default bypasses the validator, so re-check whatever comes back.
+    let ask = match default {
+        Some(default) => ask.default(default.to_owned()),
+        None => ask,
     };
+    let name = interactive::ask(ask, reader, writer)?;
     validate_name(&name)?;
     Ok(name)
 }
@@ -244,19 +253,12 @@ fn confirm(yes: bool, question: &str, default: bool) -> Result<bool> {
     if yes {
         return Ok(default);
     }
-    let hint = if default { "[Y/n]" } else { "[y/N]" };
-    let answer = output::prompt(&format!("{question} {hint}: "))?;
-    Ok(parse_confirm_answer(&answer, default))
-}
-
-/// An unrecognised answer takes the default rather than re-prompting, so a
-/// script can't be trapped in a retry loop.
-fn parse_confirm_answer(answer: &str, default: bool) -> bool {
-    match answer.trim().to_lowercase().as_str() {
-        "y" | "yes" => true,
-        "n" | "no" => false,
-        _ => default,
-    }
+    let (mut reader, mut writer) = interactive::streams();
+    interactive::confirm(
+        Confirm::new(question).default(default),
+        &mut reader,
+        &mut writer,
+    )
 }
 
 fn maybe_git_init(dir: &Path, yes: bool) -> Result<()> {
@@ -448,30 +450,41 @@ mod tests {
         assert_eq!(contents, "{}");
     }
 
-    #[test]
-    fn parse_confirm_answer_empty_takes_the_default() {
-        assert!(parse_confirm_answer("", true));
-        assert!(!parse_confirm_answer("", false));
+    fn input(text: &str) -> io::Cursor<Vec<u8>> {
+        io::Cursor::new(text.as_bytes().to_vec())
     }
 
     #[test]
-    fn parse_confirm_answer_yes_variants_are_true_regardless_of_default() {
-        assert!(parse_confirm_answer("y", false));
-        assert!(parse_confirm_answer("YES", false));
-        assert!(parse_confirm_answer("y", true));
+    fn an_empty_answer_takes_the_offered_name() {
+        let mut out = Vec::new();
+
+        let name = prompt_name_on(Some("my-api"), &mut input("\n"), &mut out).unwrap();
+
+        assert_eq!(name, "my-api");
+        assert_eq!(String::from_utf8(out).unwrap(), "API name [my-api]: ");
     }
 
     #[test]
-    fn parse_confirm_answer_no_variants_are_false_regardless_of_default() {
-        assert!(!parse_confirm_answer("n", true));
-        assert!(!parse_confirm_answer("No", true));
-        assert!(!parse_confirm_answer("n", false));
+    fn a_typed_answer_wins_over_the_offered_name() {
+        let mut out = Vec::new();
+
+        let name =
+            prompt_name_on(Some("my-api"), &mut input("Dublin Rentals\n"), &mut out).unwrap();
+
+        assert_eq!(name, "Dublin Rentals");
     }
 
     #[test]
-    fn parse_confirm_answer_unrecognised_takes_the_default() {
-        assert!(parse_confirm_answer("maybe", true));
-        assert!(!parse_confirm_answer("maybe", false));
+    fn a_name_with_a_double_quote_is_reprompted_rather_than_written_to_env() {
+        let mut out = Vec::new();
+
+        let name = prompt_name_on(None, &mut input("my \"api\"\nmy api\n"), &mut out).unwrap();
+
+        assert_eq!(name, "my api");
+        assert!(
+            String::from_utf8(out).unwrap().contains("double quote"),
+            "the rejection should say why"
+        );
     }
 
     #[test]

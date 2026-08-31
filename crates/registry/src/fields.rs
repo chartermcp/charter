@@ -12,7 +12,9 @@ use validation::rules::{identifier, max_length, one_of, required_str};
 use validation::{ValidationErrors, Validator};
 
 use crate::RegistryError;
-use crate::rules::{LONG_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX, check_field_shape};
+use crate::rules::{
+    LONG_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX, check_field_shape, is_standard_column,
+};
 
 /// Validate-then-persist wrapper over [`db::Fields`].
 #[derive(Clone)]
@@ -188,6 +190,17 @@ fn push_shape_errors(v: &mut Validator, input: &CreateFieldInput) {
     v.check("name", &input.name.as_str(), |s| required_str(s))
         .check("name", &input.name.as_str(), |s| max_length(s, NAME_MAX))
         .check("name", &input.name.as_str(), |s| identifier(s));
+    if is_standard_column(&input.name) {
+        v.push(
+            "name",
+            "reserved",
+            format!(
+                "`{}` is one of the row's own columns, so a field of that name would be \
+                 stored but never read back",
+                input.name
+            ),
+        );
+    }
 
     check_field_shape(
         v,
@@ -305,6 +318,37 @@ mod tests {
             "{:?}",
             err.errors
         );
+    }
+
+    #[test]
+    fn rejects_a_field_named_after_one_of_the_rows_own_columns() {
+        for reserved in ["id", "created_at", "updated_at", "deleted_at", "data"] {
+            let input = CreateFieldInput {
+                name: reserved.to_owned(),
+                ..valid()
+            };
+
+            let err = Fields::validate_shape(&input)
+                .expect_err("a field named after a column is never read back");
+
+            assert!(
+                err.errors
+                    .iter()
+                    .any(|e| e.field == "name" && e.code == "reserved"),
+                "{reserved}: {:?}",
+                err.errors
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_a_field_name_that_merely_contains_a_column_name() {
+        let input = CreateFieldInput {
+            name: "created_at_source".to_owned(),
+            ..valid()
+        };
+
+        assert!(Fields::validate_shape(&input).is_ok());
     }
 
     #[test]

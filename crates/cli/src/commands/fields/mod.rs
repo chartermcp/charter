@@ -9,14 +9,16 @@ mod errors;
 mod json;
 
 use std::collections::HashMap;
+use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
+use prompt::{Confirm, Select};
 use serde_json::Value;
 use types::Patch;
 use uuid::Uuid;
 
-use crate::output;
+use crate::{interactive, output};
 
 /// Progress prose repeated by every mutation: a running server caches a
 /// resource's lookup — including its fields — for 60s.
@@ -26,8 +28,9 @@ const CACHE_NOTE: &str = "A running server caches resource lookups — a resourc
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
 Examples:
-  charter fields list posts
-  charter fields list --json
+  charter fields create
+  charter fields ls posts
+  charter fields ls --json
   charter fields view posts title
   charter fields create posts slug --type string --required --unique
   charter fields update posts slug --sortable
@@ -54,6 +57,7 @@ pub(crate) struct FieldsArgs {
 #[derive(clap::Subcommand, Debug)]
 enum FieldsCommand {
     /// List fields, optionally scoped to one resource
+    #[command(name = "ls", alias = "list")]
     List {
         /// Resource id or name; omit to list every field across every resource
         resource: Option<String>,
@@ -74,17 +78,26 @@ enum FieldsCommand {
     /// Nothing backfills the new key into existing rows: a row written
     /// before this field existed simply has no `data` entry for it until
     /// something writes one.
+    /// Omit the resource, name, or type on a terminal and this asks for
+    /// every value it wasn't given. Under `--json`, or when stdin isn't a
+    /// terminal, a missing one is an error instead.
     Create {
-        /// Resource id or name
-        resource: String,
+        /// Resource id or name; omit it to be prompted
+        resource: Option<String>,
 
         /// Name: a letter or underscore, then letters, digits, or underscores
-        name: String,
+        ///
+        /// Cannot be one of the row's own columns (`id`, `created_at`,
+        /// `updated_at`, `deleted_at`, `data`) — such a field is stored but
+        /// never read back. Omit it to be prompted.
+        name: Option<String>,
 
         /// Field type, e.g. string, number, boolean, datetime, timestamp,
         /// json, uuid, text, enum, relation
+        ///
+        /// Omit it to pick from a list.
         #[arg(long)]
-        r#type: String,
+        r#type: Option<String>,
 
         /// Reject writes that omit this field (the default is optional)
         #[arg(long, conflicts_with = "optional")]
@@ -289,6 +302,15 @@ impl FieldsArgs {
             ));
         }
 
+        // Also checked before any DB work: a usage error shouldn't have to wait
+        // on a database connection. Only reachable when nothing can be asked —
+        // under `--json`, or off a terminal.
+        if !interactive::available(self.json)
+            && let Some(arg) = self.command.missing_arg()
+        {
+            return Err(interactive::missing(arg, self.json));
+        }
+
         let database_url = crate::settings::database_url()?;
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -337,23 +359,36 @@ impl FieldsArgs {
                     generated_from,
                     relations,
                 } => {
-                    // Resolved first so `resource_id` is real and a bad
-                    // resource fails with a clear message, not a raw FK
-                    // violation from the insert.
-                    let resource_row = require_resource(&finder, resource).await?;
-                    let input = types::CreateFieldInput {
-                        resource_id: resource_row.id,
+                    let given = Partial {
+                        resource: resource.clone(),
                         name: name.clone(),
                         field_type: r#type.clone(),
                         required: optional_bool(*required, *optional),
                         sortable: optional_bool(*sortable, *not_sortable),
                         searchable: optional_bool(*searchable, *not_searchable),
                         unique: optional_bool(*unique, *not_unique),
+                        enum_values: (!enum_values.is_empty()).then(|| enum_values.clone()),
+                    };
+                    let answers =
+                        resolve_answers(given, &finder, self.json, relations.is_some()).await?;
+
+                    // Resolved first so `resource_id` is real and a bad
+                    // resource fails with a clear message, not a raw FK
+                    // violation from the insert.
+                    let resource_row = require_resource(&finder, &answers.resource).await?;
+                    let input = types::CreateFieldInput {
+                        resource_id: resource_row.id,
+                        name: answers.name,
+                        field_type: answers.field_type,
+                        required: answers.required,
+                        sortable: answers.sortable,
+                        searchable: answers.searchable,
+                        unique: answers.unique,
                         display_name: display_name.clone(),
                         description: description.clone(),
                         content_type: content_type.clone(),
                         default_value: default_value.clone(),
-                        enum_values: (!enum_values.is_empty()).then(|| enum_values.clone()),
+                        enum_values: answers.enum_values,
                         validations: array_items(validations.as_ref()),
                         generated_from: generated_from.clone(),
                         relations: relations.clone(),
@@ -422,6 +457,234 @@ impl FieldsArgs {
             }
         })
     }
+}
+
+impl FieldsCommand {
+    /// The first `create` argument that wasn't given, for the pre-flight guard.
+    fn missing_arg(&self) -> Option<&'static str> {
+        let Self::Create {
+            resource,
+            name,
+            r#type,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Partial {
+            resource: resource.clone(),
+            name: name.clone(),
+            field_type: r#type.clone(),
+            ..Partial::default()
+        }
+        .complete()
+        .err()
+        .map(|given| given.missing_arg())
+    }
+}
+
+/// The `fields create` values the wizard can supply, as parsed. Whatever is
+/// still `None` is what gets asked about.
+#[derive(Debug, Default)]
+struct Partial {
+    resource: Option<String>,
+    name: Option<String>,
+    field_type: Option<String>,
+    required: Option<bool>,
+    sortable: Option<bool>,
+    searchable: Option<bool>,
+    unique: Option<bool>,
+    enum_values: Option<Vec<String>>,
+}
+
+/// Every value `handle_create` needs, however it was obtained.
+#[derive(Debug, PartialEq, Eq)]
+struct Answers {
+    resource: String,
+    name: String,
+    field_type: String,
+    required: Option<bool>,
+    sortable: Option<bool>,
+    searchable: Option<bool>,
+    unique: Option<bool>,
+    enum_values: Option<Vec<String>>,
+}
+
+impl Partial {
+    /// `Ok` when the command line named a resource, a name and a type, so
+    /// nothing needs asking; `Err(self)` hands the partial back to prompt on.
+    fn complete(self) -> Result<Answers, Self> {
+        let (Some(resource), Some(name), Some(field_type)) = (
+            self.resource.as_deref(),
+            self.name.as_deref(),
+            self.field_type.as_deref(),
+        ) else {
+            return Err(self);
+        };
+        Ok(Answers {
+            resource: resource.to_owned(),
+            name: name.to_owned(),
+            field_type: field_type.to_owned(),
+            required: self.required,
+            sortable: self.sortable,
+            searchable: self.searchable,
+            unique: self.unique,
+            enum_values: self.enum_values,
+        })
+    }
+
+    /// The first absent required argument, named the way its help text does.
+    const fn missing_arg(&self) -> &'static str {
+        if self.resource.is_none() {
+            "RESOURCE"
+        } else if self.name.is_none() {
+            "NAME"
+        } else {
+            "--type"
+        }
+    }
+
+    /// Ask for everything the command line didn't supply.
+    ///
+    /// `choices` are the existing resource names, offered as a list; an empty
+    /// slice falls back to typing one, so a registry with no resources yet
+    /// still gives a usable error rather than an empty menu.
+    fn prompt(
+        self,
+        choices: &[String],
+        relations_given: bool,
+        menus: interactive::Menus,
+        reader: &mut dyn BufRead,
+        writer: &mut dyn Write,
+    ) -> std::io::Result<Answers> {
+        let resource = match self.resource {
+            Some(given) => given,
+            None if choices.is_empty() => {
+                interactive::ask(interactive::identifier("Resource"), reader, writer)?
+            }
+            None => interactive::select(
+                Select::new("Resource", choices.to_vec()).default(0),
+                menus,
+                reader,
+                writer,
+            )?,
+        };
+
+        let name = match self.name {
+            Some(given) => given,
+            None => interactive::ask(interactive::field_name("Field name"), reader, writer)?,
+        };
+
+        let field_type = match self.field_type {
+            Some(given) => given,
+            None => interactive::select(
+                Select::new("Field type", types::FieldType::ALL.iter().copied()).default(0),
+                menus,
+                reader,
+                writer,
+            )?
+            .to_owned(),
+        };
+
+        // The registry rejects a `relation` field without a `relations`
+        // object, and that object is JSON — more than a line prompt can ask
+        // for. Say so now rather than after every remaining question.
+        if field_type == "relation" && !relations_given {
+            return Err(std::io::Error::other(
+                "a `relation` field needs `--relations`, a JSON object with `resource`,                  `field` and `type`. Re-run with it, e.g. --relations                  '{\"resource\":\"authors\",\"field\":\"id\",\"type\":\"many_to_one\"}'",
+            ));
+        }
+
+        let enum_values = match self.enum_values {
+            Some(given) => Some(given),
+            None if field_type == "enum" => Some(prompt_enum_values(reader, writer)?),
+            None => None,
+        };
+
+        let required = ask_shape(self.required, "Reject writes that omit it?", reader, writer)?;
+        let sortable = ask_shape(self.sortable, "Sortable?", reader, writer)?;
+        let searchable = ask_shape(self.searchable, "Usable in text search?", reader, writer)?;
+        let unique = ask_shape(self.unique, "Enforce distinct values?", reader, writer)?;
+
+        Ok(Answers {
+            resource,
+            name,
+            field_type,
+            required,
+            sortable,
+            searchable,
+            unique,
+            enum_values,
+        })
+    }
+}
+
+/// The `create` values, taken from the command line or asked for.
+async fn resolve_answers(
+    given: Partial,
+    finder: &db::Resources,
+    json: bool,
+    relations_given: bool,
+) -> std::io::Result<Answers> {
+    match given.complete() {
+        Ok(answers) => Ok(answers),
+        Err(given) if interactive::available(json) => {
+            let choices = resource_names(finder).await?;
+            let (mut reader, mut writer) = interactive::streams();
+            given.prompt(
+                &choices,
+                relations_given,
+                interactive::Menus::detect(),
+                &mut reader,
+                &mut writer,
+            )
+        }
+        Err(given) => Err(interactive::missing(given.missing_arg(), json)),
+    }
+}
+
+/// A shape flag: already given means already answered, so don't ask again.
+fn ask_shape(
+    given: Option<bool>,
+    question: &str,
+    reader: &mut dyn BufRead,
+    writer: &mut dyn Write,
+) -> std::io::Result<Option<bool>> {
+    given.map_or_else(
+        || interactive::confirm(Confirm::new(question).default(false), reader, writer).map(Some),
+        |given| Ok(Some(given)),
+    )
+}
+
+/// An `enum` field with no values is rejected by the registry, so keep asking
+/// until there is at least one.
+fn prompt_enum_values(
+    reader: &mut dyn BufRead,
+    writer: &mut dyn Write,
+) -> std::io::Result<Vec<String>> {
+    let answer = interactive::ask(
+        prompt::Ask::text("Allowed values, comma-separated").validate(|value: &String| {
+            if interactive::split_list(value).is_empty() {
+                Err("an enum field needs at least one value".to_owned())
+            } else {
+                Ok(())
+            }
+        }),
+        reader,
+        writer,
+    )?;
+    Ok(interactive::split_list(&answer))
+}
+
+/// Existing resource names, for the wizard's resource menu. A lookup failure
+/// is not fatal: fall back to typing a name and let `require_resource` report
+/// the real problem.
+async fn resource_names(finder: &db::Resources) -> std::io::Result<Vec<String>> {
+    Ok(finder
+        .list()
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.name).collect())
+        .unwrap_or_default())
 }
 
 async fn handle_list(
@@ -938,9 +1201,23 @@ const fn flag_label(set: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use clap::Parser;
 
     use super::*;
+
+    fn input(text: &str) -> Cursor<Vec<u8>> {
+        Cursor::new(text.as_bytes().to_vec())
+    }
+
+    fn only(resource: &str) -> Vec<String> {
+        vec![resource.to_owned()]
+    }
+
+    /// Tests drive a `Cursor`, so menus must stay numbered: `cargo test`
+    /// inherits the terminal's stdin, and the key picker would block on it.
+    const NUMBERED: interactive::Menus = interactive::Menus::Numbered;
 
     /// Standalone parser to exercise flag defaults without the whole
     /// `charter` command tree in the way.
@@ -1119,17 +1396,251 @@ mod tests {
     }
 
     #[test]
-    fn create_requires_resource_name_and_type() {
-        let err = OnlyFields::try_parse_from(["fields", "create"])
-            .expect_err("resource, name, and --type are required");
-        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    fn create_parses_bare_so_every_value_can_be_prompted_for() {
+        let args = parse(&["fields", "create"]);
+
+        assert!(matches!(
+            args.command,
+            FieldsCommand::Create {
+                resource: None,
+                name: None,
+                r#type: None,
+                ..
+            }
+        ));
     }
 
     #[test]
-    fn create_requires_type_even_with_positionals_present() {
-        let err = OnlyFields::try_parse_from(["fields", "create", "posts", "slug"])
-            .expect_err("--type is required");
-        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    fn create_parses_with_positionals_but_no_type() {
+        let args = parse(&["fields", "create", "posts", "slug"]);
+
+        assert!(matches!(
+            args.command,
+            FieldsCommand::Create { r#type: None, .. }
+        ));
+    }
+
+    #[test]
+    fn the_preflight_guard_names_the_first_missing_create_arg() {
+        let args = parse(&["fields", "create", "posts", "slug"]);
+
+        assert_eq!(args.command.missing_arg(), Some("--type"));
+    }
+
+    #[test]
+    fn the_preflight_guard_passes_a_complete_create() {
+        let args = parse(&["fields", "create", "posts", "slug", "--type", "string"]);
+
+        assert_eq!(args.command.missing_arg(), None);
+    }
+
+    #[test]
+    fn the_preflight_guard_ignores_other_subcommands() {
+        assert_eq!(parse(&["fields", "list"]).command.missing_arg(), None);
+    }
+
+    #[test]
+    fn a_complete_command_line_needs_no_prompting() {
+        let given = Partial {
+            resource: Some("posts".to_owned()),
+            name: Some("slug".to_owned()),
+            field_type: Some("string".to_owned()),
+            required: Some(true),
+            ..Partial::default()
+        };
+
+        let answers = given.complete().expect("nothing left to ask");
+
+        assert_eq!(answers.name, "slug");
+        assert_eq!(answers.required, Some(true));
+    }
+
+    #[test]
+    fn missing_arg_names_the_first_absent_one() {
+        assert_eq!(Partial::default().missing_arg(), "RESOURCE");
+        assert_eq!(
+            Partial {
+                resource: Some("posts".to_owned()),
+                ..Partial::default()
+            }
+            .missing_arg(),
+            "NAME"
+        );
+        assert_eq!(
+            Partial {
+                resource: Some("posts".to_owned()),
+                name: Some("slug".to_owned()),
+                ..Partial::default()
+            }
+            .missing_arg(),
+            "--type"
+        );
+    }
+
+    #[test]
+    fn the_wizard_picks_the_resource_and_type_from_their_lists() {
+        let mut out = Vec::new();
+
+        // resource 1, name, type 1 (string), then four shape defaults.
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                false,
+                NUMBERED,
+                &mut input("1\nslug\n1\n\n\n\n\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.resource, "posts");
+        assert_eq!(answers.name, "slug");
+        assert_eq!(answers.field_type, "string");
+        assert_eq!(answers.required, Some(false));
+        assert_eq!(answers.enum_values, None);
+        let printed = String::from_utf8(out).unwrap();
+        assert!(printed.contains("1 - posts"), "{printed}");
+        assert!(printed.contains("1 - string"), "{printed}");
+    }
+
+    #[test]
+    fn the_wizard_types_the_resource_when_there_are_none_to_pick_from() {
+        let mut out = Vec::new();
+
+        let answers = Partial::default()
+            .prompt(
+                &[],
+                false,
+                NUMBERED,
+                &mut input("posts\nslug\n1\n\n\n\n\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.resource, "posts");
+        assert!(String::from_utf8(out).unwrap().starts_with("Resource: "));
+    }
+
+    #[test]
+    fn the_wizard_asks_an_enum_field_for_its_values() {
+        let mut out = Vec::new();
+
+        // Type 9 is `enum`.
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                false,
+                NUMBERED,
+                &mut input("1\nstatus\n9\ndraft, live\n\n\n\n\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.field_type, "enum");
+        assert_eq!(
+            answers.enum_values,
+            Some(vec!["draft".to_owned(), "live".to_owned()])
+        );
+    }
+
+    #[test]
+    fn the_wizard_keeps_asking_an_enum_field_until_it_has_a_value() {
+        let mut out = Vec::new();
+
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                false,
+                NUMBERED,
+                &mut input("1\nstatus\n9\n,\ndraft\n\n\n\n\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.enum_values, Some(vec!["draft".to_owned()]));
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("needs at least one value")
+        );
+    }
+
+    #[test]
+    fn the_wizard_refuses_a_relation_field_without_the_relations_flag() {
+        let mut out = Vec::new();
+
+        // Type 10 is `relation`.
+        let err = Partial::default()
+            .prompt(
+                &only("posts"),
+                false,
+                NUMBERED,
+                &mut input("1\nauthor\n10\n"),
+                &mut out,
+            )
+            .expect_err("relations is JSON, not a line prompt");
+
+        assert!(err.to_string().contains("--relations"), "{err}");
+    }
+
+    #[test]
+    fn the_wizard_skips_a_relation_check_when_relations_was_given() {
+        let mut out = Vec::new();
+
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                true,
+                NUMBERED,
+                &mut input("1\nauthor\n10\n\n\n\n\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.field_type, "relation");
+    }
+
+    #[test]
+    fn the_wizard_does_not_reask_a_shape_flag_that_was_given() {
+        let mut out = Vec::new();
+
+        let answers = Partial {
+            resource: Some("posts".to_owned()),
+            name: Some("slug".to_owned()),
+            field_type: Some("string".to_owned()),
+            required: Some(true),
+            unique: Some(true),
+            ..Partial::default()
+        }
+        .prompt(
+            &only("posts"),
+            false,
+            NUMBERED,
+            &mut input("\n\n"),
+            &mut out,
+        )
+        .unwrap();
+
+        assert_eq!(answers.required, Some(true));
+        assert_eq!(answers.unique, Some(true));
+        let printed = String::from_utf8(out).unwrap();
+        assert!(!printed.contains("Reject writes"), "{printed}");
+        assert!(printed.contains("Sortable?"), "{printed}");
+    }
+
+    #[test]
+    fn ls_is_the_canonical_name_for_list() {
+        assert!(matches!(
+            parse(&["fields", "ls", "posts"]).command,
+            FieldsCommand::List { resource } if resource.as_deref() == Some("posts")
+        ));
+    }
+
+    #[test]
+    fn list_still_works_as_an_alias_for_ls() {
+        assert!(matches!(
+            parse(&["fields", "list"]).command,
+            FieldsCommand::List { resource: None }
+        ));
     }
 
     #[test]

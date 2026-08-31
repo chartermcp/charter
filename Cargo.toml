@@ -20,6 +20,7 @@ members = [
     "crates/cli",
     "crates/registry",
     "crates/oidc",
+    "crates/prompt",
 ]
 default-members = [
     ".",
@@ -42,6 +43,7 @@ default-members = [
     "crates/cli",
     "crates/registry",
     "crates/oidc",
+    "crates/prompt",
 ]
 resolver = "3"
 

@@ -3,7 +3,7 @@
 //! `output.rs`'s module doc calls stdout "the result — the part a script
 //! would pipe", so every renderer here checks [`IsTerminal`] itself and
 //! falls back to today's plain tab-separated lines when stdout is
-//! redirected — `charter resources list | awk -F'\t'` keeps working
+//! redirected — `charter resources ls | awk -F'\t'` keeps working
 //! byte-for-byte.
 
 use std::io::{self, IsTerminal};

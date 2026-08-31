@@ -53,6 +53,26 @@ pub fn identifier(value: &str) -> Result<(), (&'static str, String)> {
     Ok(())
 }
 
+/// Reject any uppercase letter.
+///
+/// A resource's physical table name is derived by lowercasing its name, so
+/// `Posts` and `posts` would share one table — two resources reading and
+/// writing each other's rows, and either one's deletion dropping both.
+pub fn lowercase(value: &str) -> Result<(), (&'static str, String)> {
+    value
+        .chars()
+        .find(char::is_ascii_uppercase)
+        .map_or(Ok(()), |upper| {
+            Err((
+                "not_lowercase",
+                format!(
+                    "must be lowercase; `{upper}` is not. The data table's name is lowercased, so \
+                 two names differing only in case would share one table"
+                ),
+            ))
+        })
+}
+
 /// Require an `http://` or `https://` URL. The intent is "looks like an HTTP
 /// URL we'd POST a webhook to" — not full RFC 3986 parsing. Pair this with a
 /// runtime SSRF guard before actually dispatching.
@@ -182,6 +202,26 @@ pub fn one_of(value: &str, allowed: &[&str]) -> Result<(), (&'static str, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lowercase_accepts_names_with_no_uppercase() {
+        assert!(lowercase("posts").is_ok());
+        assert!(lowercase("user_events_2").is_ok());
+        assert!(lowercase("_internal").is_ok());
+    }
+
+    #[test]
+    fn lowercase_rejects_any_uppercase_and_names_the_character() {
+        let (code, message) = lowercase("Posts").expect_err("uppercase P");
+
+        assert_eq!(code, "not_lowercase");
+        assert!(message.contains('P'), "{message}");
+    }
+
+    #[test]
+    fn lowercase_rejects_uppercase_anywhere_not_just_the_first_character() {
+        assert!(lowercase("userEvents").is_err());
+    }
 
     #[test]
     fn identifier_accepts_valid() {

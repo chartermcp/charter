@@ -8,19 +8,22 @@
 mod errors;
 mod json;
 
+use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
+use prompt::Confirm;
 use types::Patch;
 
-use crate::output;
+use crate::{interactive, output};
 
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
 Examples:
+  charter resources create
   charter resources create posts --description 'Blog posts'
-  charter resources list
-  charter resources list --json
+  charter resources ls
+  charter resources ls --json
   charter resources view posts
   charter resources disable posts
   charter resources delete posts --yes";
@@ -44,6 +47,7 @@ pub(crate) struct ResourcesArgs {
 #[derive(clap::Subcommand, Debug)]
 enum ResourcesCommand {
     /// List every resource
+    #[command(name = "ls", alias = "list")]
     List,
 
     /// Show one resource with its fields and permissions
@@ -54,9 +58,18 @@ enum ResourcesCommand {
     },
 
     /// Create a resource and its backing data table
+    ///
+    /// Omit the name on a terminal and this asks for every value it wasn't
+    /// given. Under `--json`, or when stdin isn't a terminal, a missing name
+    /// is an error instead — a script must never be answered by a prompt.
     Create {
-        /// Name: a letter or underscore, then letters, digits, or underscores
-        name: String,
+        /// Name: a lowercase letter or underscore, then lowercase letters,
+        /// digits, or underscores
+        ///
+        /// Uppercase is refused because the data table's name is lowercased,
+        /// so `Posts` and `posts` would share one table. Omit it to be
+        /// prompted.
+        name: Option<String>,
 
         /// Optional human description
         #[arg(long)]
@@ -131,6 +144,15 @@ impl ResourcesArgs {
             ));
         }
 
+        // Also checked before any DB work: a usage error shouldn't have to wait
+        // on a database connection. Only reachable when nothing can be asked —
+        // under `--json`, or off a terminal.
+        if let ResourcesCommand::Create { name: None, .. } = &self.command
+            && !interactive::available(self.json)
+        {
+            return Err(interactive::missing("NAME", self.json));
+        }
+
         let database_url = crate::settings::database_url()?;
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -161,19 +183,19 @@ impl ResourcesArgs {
                     read_only,
                     allow_anonymous,
                 } => {
-                    let enabled = if *disabled {
-                        Some(false)
-                    } else if *enabled {
-                        Some(true)
-                    } else {
-                        None
+                    let flags = CreateFlags {
+                        description: description.as_deref(),
+                        enabled: tri_state(*enabled, *disabled),
+                        read_only: *read_only,
+                        allow_anonymous: *allow_anonymous,
                     };
-                    let input = types::CreateResourceInput {
-                        name: name.clone(),
-                        description: description.clone(),
-                        enabled,
-                        read_only: (*read_only).then_some(true),
-                        allow_anonymous_access: (*allow_anonymous).then_some(true),
+                    let input = match name {
+                        Some(name) => flags.into_input(name.clone()),
+                        None if interactive::available(self.json) => {
+                            let (mut reader, mut writer) = interactive::streams();
+                            prompt_create(&flags, &mut reader, &mut writer)?
+                        }
+                        None => return Err(interactive::missing("NAME", self.json)),
                     };
                     handle_create(&registry, &manager, self.json, input).await
                 }
@@ -259,6 +281,87 @@ async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> std::io:
         "permissions",
     )?;
     Ok(())
+}
+
+/// The `create` flags other than the name, as parsed. Shared by the
+/// fully-specified path and the wizard, which uses them as its defaults.
+struct CreateFlags<'a> {
+    description: Option<&'a str>,
+    enabled: Option<bool>,
+    read_only: bool,
+    allow_anonymous: bool,
+}
+
+impl CreateFlags<'_> {
+    fn into_input(self, name: String) -> types::CreateResourceInput {
+        types::CreateResourceInput {
+            name,
+            description: self.description.map(str::to_owned),
+            enabled: self.enabled,
+            read_only: self.read_only.then_some(true),
+            allow_anonymous_access: self.allow_anonymous.then_some(true),
+        }
+    }
+}
+
+/// `--enabled`/`--disabled` collapse to "leave it to the registry default"
+/// when neither is given. Clap already rejects both together.
+const fn tri_state(enabled: bool, disabled: bool) -> Option<bool> {
+    if disabled {
+        Some(false)
+    } else if enabled {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Ask for everything the command line didn't supply.
+///
+/// A value already given is used as-is rather than asked about again, so
+/// `charter resources create --read-only` only asks for the rest.
+fn prompt_create(
+    flags: &CreateFlags<'_>,
+    reader: &mut dyn BufRead,
+    writer: &mut dyn Write,
+) -> std::io::Result<types::CreateResourceInput> {
+    let name = interactive::ask(interactive::resource_name("Resource name"), reader, writer)?;
+
+    let description = match flags.description {
+        Some(given) => Some(given.to_owned()),
+        None => interactive::optional_text("Description", reader, writer)?,
+    };
+
+    let enabled = match flags.enabled {
+        Some(given) => given,
+        None => interactive::confirm(
+            Confirm::new("Available for reads and writes?").default(true),
+            reader,
+            writer,
+        )?,
+    };
+
+    let read_only = flags.read_only
+        || interactive::confirm(
+            Confirm::new("Reject writes (read-only)?").default(false),
+            reader,
+            writer,
+        )?;
+
+    let allow_anonymous = flags.allow_anonymous
+        || interactive::confirm(
+            Confirm::new("Let requests with no credentials read it?").default(false),
+            reader,
+            writer,
+        )?;
+
+    Ok(types::CreateResourceInput {
+        name,
+        description,
+        enabled: Some(enabled),
+        read_only: read_only.then_some(true),
+        allow_anonymous_access: allow_anonymous.then_some(true),
+    })
 }
 
 async fn handle_create(
@@ -438,9 +541,25 @@ const fn audience_label(allow_anonymous_access: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use clap::Parser;
 
     use super::*;
+
+    fn input(text: &str) -> Cursor<Vec<u8>> {
+        Cursor::new(text.as_bytes().to_vec())
+    }
+
+    /// Nothing given on the command line, so every question gets asked.
+    fn no_flags() -> CreateFlags<'static> {
+        CreateFlags {
+            description: None,
+            enabled: None,
+            read_only: false,
+            allow_anonymous: false,
+        }
+    }
 
     /// Standalone parser to exercise flag defaults without the whole
     /// `charter` command tree in the way.
@@ -483,16 +602,112 @@ mod tests {
     }
 
     #[test]
+    fn ls_is_the_canonical_name_for_list() {
+        assert!(matches!(
+            parse(&["resources", "ls"]).command,
+            ResourcesCommand::List
+        ));
+    }
+
+    #[test]
+    fn list_still_works_as_an_alias_for_ls() {
+        assert!(matches!(
+            parse(&["resources", "list"]).command,
+            ResourcesCommand::List
+        ));
+    }
+
+    #[test]
     fn show_alias_resolves_to_view() {
         let args = parse(&["resources", "show", "posts"]);
         assert!(matches!(args.command, ResourcesCommand::View { name } if name == "posts"));
     }
 
     #[test]
-    fn create_requires_its_positional_name() {
-        let err =
-            OnlyResources::try_parse_from(["resources", "create"]).expect_err("name is required");
-        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    fn create_parses_without_a_name_so_it_can_be_prompted_for() {
+        let args = parse(&["resources", "create"]);
+
+        assert!(matches!(
+            args.command,
+            ResourcesCommand::Create { name: None, .. }
+        ));
+    }
+
+    #[test]
+    fn the_wizard_asks_for_every_value_in_order() {
+        let mut out = Vec::new();
+
+        let input = prompt_create(
+            &no_flags(),
+            &mut input("posts\nBlog posts\ny\nn\nn\n"),
+            &mut out,
+        )
+        .unwrap();
+
+        assert_eq!(input.name, "posts");
+        assert_eq!(input.description.as_deref(), Some("Blog posts"));
+        assert_eq!(input.enabled, Some(true));
+        assert_eq!(input.read_only, None);
+        assert_eq!(input.allow_anonymous_access, None);
+    }
+
+    #[test]
+    fn the_wizard_takes_every_default_on_bare_newlines() {
+        let mut out = Vec::new();
+
+        let input = prompt_create(&no_flags(), &mut input("posts\n\n\n\n\n"), &mut out).unwrap();
+
+        assert_eq!(input.description, None);
+        assert_eq!(input.enabled, Some(true));
+        assert_eq!(input.read_only, None);
+        assert_eq!(input.allow_anonymous_access, None);
+    }
+
+    #[test]
+    fn the_wizard_does_not_ask_about_a_flag_that_was_given() {
+        let flags = CreateFlags {
+            description: Some("Blog posts"),
+            enabled: Some(false),
+            read_only: true,
+            allow_anonymous: true,
+        };
+        let mut out = Vec::new();
+
+        let created = prompt_create(&flags, &mut input("posts\n"), &mut out).unwrap();
+
+        assert_eq!(created.description.as_deref(), Some("Blog posts"));
+        assert_eq!(created.enabled, Some(false));
+        assert_eq!(created.read_only, Some(true));
+        assert_eq!(created.allow_anonymous_access, Some(true));
+        // The name was the only question, so nothing else reached the writer.
+        assert_eq!(String::from_utf8(out).unwrap(), "Resource name: ");
+    }
+
+    #[test]
+    fn the_wizard_reprompts_a_name_postgres_could_not_use() {
+        let mut out = Vec::new();
+
+        let created = prompt_create(
+            &no_flags(),
+            &mut input("blog-posts\nposts\n\n\n\n\n"),
+            &mut out,
+        )
+        .unwrap();
+
+        assert_eq!(created.name, "posts");
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("invalid character"),
+            "the rejection should say why"
+        );
+    }
+
+    #[test]
+    fn tri_state_prefers_disabled_and_defaults_to_unset() {
+        assert_eq!(tri_state(false, true), Some(false));
+        assert_eq!(tri_state(true, false), Some(true));
+        assert_eq!(tri_state(false, false), None);
     }
 
     #[test]

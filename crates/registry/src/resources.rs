@@ -7,7 +7,7 @@ use db::{
 };
 use types::{CreateResourceInput, UpdateResourceInput};
 use uuid::Uuid;
-use validation::rules::{identifier, max_length, required_str};
+use validation::rules::{identifier, lowercase, max_length, required_str};
 use validation::{ValidationErrors, Validator};
 
 use crate::RegistryError;
@@ -109,7 +109,8 @@ impl Resources {
         let mut v = Validator::new();
         v.check("name", &input.name.as_str(), |s| required_str(s))
             .check("name", &input.name.as_str(), |s| max_length(s, NAME_MAX))
-            .check("name", &input.name.as_str(), |s| identifier(s));
+            .check("name", &input.name.as_str(), |s| identifier(s))
+            .check("name", &input.name.as_str(), |s| lowercase(s));
         if let Some(d) = &input.description {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
@@ -165,6 +166,23 @@ mod tests {
             err.errors
                 .iter()
                 .any(|e| e.field == "name" && e.code == "max_length"),
+            "{:?}",
+            err.errors
+        );
+    }
+
+    /// Two names differing only in case would map to one physical table.
+    #[test]
+    fn rejects_an_uppercase_name() {
+        let input = CreateResourceInput {
+            name: "Posts".to_owned(),
+            ..valid()
+        };
+        let err = Resources::validate_shape(&input).expect_err("uppercase shares a table");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "name" && e.code == "not_lowercase"),
             "{:?}",
             err.errors
         );

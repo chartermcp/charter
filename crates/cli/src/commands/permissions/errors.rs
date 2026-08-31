@@ -8,7 +8,7 @@ use registry::RegistryError;
 ///
 /// `resource` names the resource a permission belongs to, when the caller
 /// has one in hand (e.g. `charter permissions create` under a resource);
-/// `charter permissions list` is unscoped across all resources and has
+/// `charter permissions ls` is unscoped across all resources and has
 /// none.
 pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) -> std::io::Error {
     let unique = |constraint: &str, value: Option<&str>| {

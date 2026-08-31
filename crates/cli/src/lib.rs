@@ -22,6 +22,7 @@ mod args;
 mod commands;
 mod ctx;
 mod flags;
+mod interactive;
 mod json;
 mod logging;
 mod output;

@@ -22,6 +22,17 @@ pub const LONG_TEXT_MAX: usize = 4096;
 /// closed enum enforced by serde during parsing.
 pub const HTTP_ACTIONS: &[&str] = &["create", "read", "update", "delete"];
 
+/// True when `name` is one of the row's own columns.
+///
+/// A field with one of these names is stored but never readable back: the API
+/// response copies a record's fields into `attributes`, then writes the row's
+/// own `created_at`/`updated_at` over them.
+pub fn is_standard_column(name: &str) -> bool {
+    db::STANDARD_COLUMNS
+        .iter()
+        .any(|(column, _)| *column == name)
+}
+
 /// Validate the `enum_values`/`relations` shape for a field against its
 /// *effective* type (post-write type/values, not just the request body —
 /// callers resolve this for creates vs. partial updates).

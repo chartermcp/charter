@@ -9,14 +9,16 @@ mod errors;
 mod json;
 
 use std::collections::HashMap;
+use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
+use prompt::{Ask, Confirm, Select};
 use serde_json::Value;
 use types::Patch;
 use uuid::Uuid;
 
-use crate::output;
+use crate::{interactive, output};
 
 /// Progress prose repeated by every mutation: a running server caches a
 /// resource's lookup — including its permissions — for 60s.
@@ -26,9 +28,10 @@ const CACHE_NOTE: &str = "A running server caches resource lookups — a resourc
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
 Examples:
-  charter permissions list posts
-  charter permissions list --role editor
+  charter permissions ls posts
+  charter permissions ls --role editor
   charter permissions view posts editor read
+  charter permissions create
   charter permissions create posts editor read --fields title,body
   charter permissions update posts editor read --fields title,body,slug
   charter permissions delete posts editor read --yes";
@@ -54,6 +57,7 @@ pub(crate) struct PermissionsArgs {
 #[derive(clap::Subcommand, Debug)]
 enum PermissionsCommand {
     /// List permissions, optionally scoped to one resource
+    #[command(name = "ls", alias = "list")]
     List {
         /// Resource id or name; omit to list every permission across every
         /// resource
@@ -85,16 +89,23 @@ enum PermissionsCommand {
     /// permission. This passes `action` straight through unvalidated so an
     /// out-of-vocabulary value gets the same multi-line validation error
     /// the HTTP API would.
+    ///
+    /// Omit any of the four values on a terminal and this asks for them.
+    /// Under `--json`, or when stdin isn't a terminal, a missing one is an
+    /// error instead — including `--fields`, whose absence must never be
+    /// mistaken for "grant everything".
     #[command(alias = "grant")]
     Create {
-        /// Resource id or name
-        resource: String,
+        /// Resource id or name; omit it to pick from a list
+        resource: Option<String>,
 
-        /// Role to grant
-        role: String,
+        /// Role to grant; omit it to be prompted
+        role: Option<String>,
 
         /// Action to grant: create, read, update, or delete
-        action: String,
+        ///
+        /// Omit it to pick from a list.
+        action: Option<String>,
 
         /// Fields visible to this role for this action; comma-separated or
         /// repeated
@@ -104,8 +115,10 @@ enum PermissionsCommand {
         /// or empty `fields` as "no fields visible", and the same list
         /// gates writes through `ResourceContext.allowed_fields`. Omitting
         /// this would create a permission that looks successful but
-        /// silently grants nothing.
-        #[arg(long, value_delimiter = ',', required = true)]
+        /// silently grants nothing. Omitting it is refused rather than
+        /// assumed; on a terminal you are asked, and an empty answer has to
+        /// be confirmed.
+        #[arg(long, value_delimiter = ',')]
         fields: Vec<String>,
 
         /// Row-level filter predicates, as a JSON array
@@ -194,6 +207,28 @@ impl PermissionsArgs {
             ));
         }
 
+        // Also checked before any DB work: a usage error shouldn't have to wait
+        // on a database connection. Only reachable when nothing can be asked —
+        // under `--json`, or off a terminal.
+        if let PermissionsCommand::Create {
+            resource,
+            role,
+            action,
+            fields,
+            ..
+        } = &self.command
+            && !interactive::available(self.json)
+            && let Err(given) = (Partial {
+                resource: resource.clone(),
+                role: role.clone(),
+                action: action.clone(),
+                fields: fields.clone(),
+            })
+            .complete()
+        {
+            return Err(interactive::missing(given.missing_arg(), self.json));
+        }
+
         let database_url = crate::settings::database_url()?;
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -236,14 +271,37 @@ impl PermissionsArgs {
                     filters,
                     checks,
                 } => {
-                    // Resolved first so a bad resource fails with a clear
-                    // message, not a raw FK violation from the insert.
-                    let resource_row = require_resource(&finder, resource).await?;
-                    let input = types::CreatePermissionInput {
-                        resource_id: resource_row.id,
+                    let given = Partial {
+                        resource: resource.clone(),
                         role: role.clone(),
                         action: action.clone(),
                         fields: fields.clone(),
+                    };
+                    let answers = match given.complete() {
+                        Ok(answers) => answers,
+                        Err(given) if interactive::available(self.json) => {
+                            let choices = resource_names(&finder).await?;
+                            let (mut reader, mut writer) = interactive::streams();
+                            given.prompt(
+                                &choices,
+                                interactive::Menus::detect(),
+                                &mut reader,
+                                &mut writer,
+                            )?
+                        }
+                        Err(given) => {
+                            return Err(interactive::missing(given.missing_arg(), self.json));
+                        }
+                    };
+
+                    // Resolved first so a bad resource fails with a clear
+                    // message, not a raw FK violation from the insert.
+                    let resource_row = require_resource(&finder, &answers.resource).await?;
+                    let input = types::CreatePermissionInput {
+                        resource_id: resource_row.id,
+                        role: answers.role,
+                        action: answers.action,
+                        fields: answers.fields,
                         filters: array_items(filters.as_ref()),
                         checks: array_items(checks.as_ref()),
                     };
@@ -288,6 +346,160 @@ impl PermissionsArgs {
             }
         })
     }
+}
+
+/// The `permissions create` values the wizard can supply, as parsed. An empty
+/// `fields` means the flag was absent, which is never treated as "all fields".
+#[derive(Debug, Default)]
+struct Partial {
+    resource: Option<String>,
+    role: Option<String>,
+    action: Option<String>,
+    fields: Vec<String>,
+}
+
+/// Every value `handle_create` needs, however it was obtained.
+#[derive(Debug, PartialEq, Eq)]
+struct Answers {
+    resource: String,
+    role: String,
+    action: String,
+    fields: Vec<String>,
+}
+
+/// Matches the prompt crate's own retry budget.
+const MAX_ATTEMPTS: usize = 3;
+
+impl Partial {
+    /// `Ok` when the command line gave all four values, so nothing needs
+    /// asking; `Err(self)` hands the partial back to prompt on.
+    fn complete(self) -> Result<Answers, Self> {
+        let (Some(resource), Some(role), Some(action)) = (
+            self.resource.as_deref(),
+            self.role.as_deref(),
+            self.action.as_deref(),
+        ) else {
+            return Err(self);
+        };
+        if self.fields.is_empty() {
+            return Err(self);
+        }
+        Ok(Answers {
+            resource: resource.to_owned(),
+            role: role.to_owned(),
+            action: action.to_owned(),
+            fields: self.fields,
+        })
+    }
+
+    /// The first absent required argument, named the way its help text does.
+    const fn missing_arg(&self) -> &'static str {
+        if self.resource.is_none() {
+            "RESOURCE"
+        } else if self.role.is_none() {
+            "ROLE"
+        } else if self.action.is_none() {
+            "ACTION"
+        } else {
+            "--fields"
+        }
+    }
+
+    /// Ask for everything the command line didn't supply.
+    ///
+    /// `choices` are the existing resource names; an empty slice falls back to
+    /// typing one.
+    fn prompt(
+        self,
+        choices: &[String],
+        menus: interactive::Menus,
+        reader: &mut dyn BufRead,
+        writer: &mut dyn Write,
+    ) -> std::io::Result<Answers> {
+        let resource = match self.resource {
+            Some(given) => given,
+            None if choices.is_empty() => {
+                interactive::ask(interactive::identifier("Resource"), reader, writer)?
+            }
+            None => interactive::select(
+                Select::new("Resource", choices.to_vec()).default(0),
+                menus,
+                reader,
+                writer,
+            )?,
+        };
+
+        let role = match self.role {
+            Some(given) => given,
+            None => interactive::ask(interactive::identifier("Role"), reader, writer)?,
+        };
+
+        let action = match self.action {
+            Some(given) => given,
+            None => interactive::select(
+                // Defaulting to `read`, the grant least likely to surprise.
+                Select::new("Action", registry::rules::HTTP_ACTIONS.iter().copied()).default(1),
+                menus,
+                reader,
+                writer,
+            )?
+            .to_owned(),
+        };
+
+        let fields = if self.fields.is_empty() {
+            prompt_fields(reader, writer)?
+        } else {
+            self.fields
+        };
+
+        Ok(Answers {
+            resource,
+            role,
+            action,
+            fields,
+        })
+    }
+}
+
+/// Ask which fields the grant covers.
+///
+/// An empty answer grants *nothing* rather than everything, which looks like a
+/// successful command that silently does nothing — so it has to be confirmed
+/// rather than just accepted.
+fn prompt_fields(reader: &mut dyn BufRead, writer: &mut dyn Write) -> std::io::Result<Vec<String>> {
+    for _ in 0..MAX_ATTEMPTS {
+        let answer = interactive::ask(
+            Ask::text("Fields visible to this role, comma-separated")
+                .default_labeled(String::new(), "none"),
+            reader,
+            writer,
+        )?;
+        let fields = interactive::split_list(&answer);
+        if !fields.is_empty() {
+            return Ok(fields);
+        }
+        if interactive::confirm(
+            Confirm::new("That grants no fields at all. Create it anyway?").default(false),
+            reader,
+            writer,
+        )? {
+            return Ok(Vec::new());
+        }
+    }
+    Err(std::io::Error::other(
+        "no fields given; a permission's field list is what the role can actually see",
+    ))
+}
+
+/// Existing resource names, for the wizard's resource menu. A lookup failure
+/// is not fatal: fall back to typing a name and let `require_resource` report
+/// the real problem.
+async fn resource_names(finder: &db::Resources) -> std::io::Result<Vec<String>> {
+    Ok(finder
+        .list()
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.name).collect())
+        .unwrap_or_default())
 }
 
 async fn handle_list(
@@ -636,7 +848,21 @@ fn identity(row: &db::PermissionRow, resource_name: &str) -> Vec<(&'static str, 
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use clap::Parser;
+
+    fn input(text: &str) -> Cursor<Vec<u8>> {
+        Cursor::new(text.as_bytes().to_vec())
+    }
+
+    fn only(resource: &str) -> Vec<String> {
+        vec![resource.to_owned()]
+    }
+
+    /// Tests drive a `Cursor`, so menus must stay numbered: `cargo test`
+    /// inherits the terminal's stdin, and the key picker would block on it.
+    const NUMBERED: interactive::Menus = interactive::Menus::Numbered;
 
     use super::*;
 
@@ -679,6 +905,22 @@ mod tests {
     }
 
     #[test]
+    fn ls_is_the_canonical_name_for_list() {
+        assert!(matches!(
+            parse(&["permissions", "ls", "posts"]).command,
+            PermissionsCommand::List { resource, .. } if resource.as_deref() == Some("posts")
+        ));
+    }
+
+    #[test]
+    fn list_still_works_as_an_alias_for_ls() {
+        assert!(matches!(
+            parse(&["permissions", "list"]).command,
+            PermissionsCommand::List { resource: None, .. }
+        ));
+    }
+
+    #[test]
     fn grant_alias_resolves_to_create() {
         let args = parse(&[
             "permissions",
@@ -692,7 +934,9 @@ mod tests {
         assert!(matches!(
             args.command,
             PermissionsCommand::Create { resource, role, action, .. }
-                if resource == "posts" && role == "editor" && action == "read"
+                if resource.as_deref() == Some("posts")
+                    && role.as_deref() == Some("editor")
+                    && action.as_deref() == Some("read")
         ));
     }
 
@@ -707,18 +951,192 @@ mod tests {
     }
 
     #[test]
-    fn create_without_fields_is_missing_required_argument() {
-        let err =
-            OnlyPermissions::try_parse_from(["permissions", "create", "posts", "editor", "read"])
-                .expect_err("--fields is required on create");
-        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    fn create_parses_bare_so_every_value_can_be_prompted_for() {
+        let args = parse(&["permissions", "create"]);
+
+        assert!(matches!(
+            args.command,
+            PermissionsCommand::Create {
+                resource: None,
+                role: None,
+                action: None,
+                ..
+            }
+        ));
+    }
+
+    /// The flag is no longer `required` in clap, so this is the check that
+    /// keeps an omitted `--fields` from silently granting nothing.
+    #[test]
+    fn an_omitted_fields_flag_is_still_refused_rather_than_assumed() {
+        let given = Partial {
+            resource: Some("posts".to_owned()),
+            role: Some("editor".to_owned()),
+            action: Some("read".to_owned()),
+            fields: Vec::new(),
+        };
+
+        let back = given.complete().expect_err("--fields is still required");
+
+        assert_eq!(back.missing_arg(), "--fields");
+    }
+
+    /// The refusal must land before any database work, so a script that forgot
+    /// `--fields` gets a usage error rather than a connection error.
+    #[test]
+    fn an_omitted_fields_flag_is_caught_before_the_database() {
+        let args = parse(&["permissions", "create", "posts", "editor", "read"]);
+
+        let PermissionsCommand::Create {
+            resource,
+            role,
+            action,
+            fields,
+            ..
+        } = args.command
+        else {
+            panic!("expected create");
+        };
+        let given = Partial {
+            resource,
+            role,
+            action,
+            fields,
+        };
+
+        assert_eq!(
+            given
+                .complete()
+                .expect_err("--fields missing")
+                .missing_arg(),
+            "--fields"
+        );
     }
 
     #[test]
-    fn create_requires_resource_role_and_action() {
-        let err = OnlyPermissions::try_parse_from(["permissions", "create"])
-            .expect_err("resource, role, and action are required");
-        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    fn a_complete_command_line_needs_no_prompting() {
+        let given = Partial {
+            resource: Some("posts".to_owned()),
+            role: Some("editor".to_owned()),
+            action: Some("read".to_owned()),
+            fields: vec!["title".to_owned()],
+        };
+
+        let answers = given.complete().expect("nothing left to ask");
+
+        assert_eq!(answers.fields, ["title"]);
+    }
+
+    #[test]
+    fn missing_arg_names_the_first_absent_one() {
+        assert_eq!(Partial::default().missing_arg(), "RESOURCE");
+        assert_eq!(
+            Partial {
+                resource: Some("posts".to_owned()),
+                ..Partial::default()
+            }
+            .missing_arg(),
+            "ROLE"
+        );
+        assert_eq!(
+            Partial {
+                resource: Some("posts".to_owned()),
+                role: Some("editor".to_owned()),
+                ..Partial::default()
+            }
+            .missing_arg(),
+            "ACTION"
+        );
+    }
+
+    #[test]
+    fn the_wizard_picks_the_resource_and_action_from_their_lists() {
+        let mut out = Vec::new();
+
+        // resource 1, role, action 3 (update), then the field list.
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                NUMBERED,
+                &mut input("1\neditor\n3\ntitle, body\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.resource, "posts");
+        assert_eq!(answers.role, "editor");
+        assert_eq!(answers.action, "update");
+        assert_eq!(answers.fields, ["title", "body"]);
+    }
+
+    #[test]
+    fn the_action_menu_defaults_to_read() {
+        let mut out = Vec::new();
+
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                NUMBERED,
+                &mut input("1\neditor\n\ntitle\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.action, "read");
+    }
+
+    #[test]
+    fn an_empty_field_answer_has_to_be_confirmed() {
+        let mut out = Vec::new();
+
+        // Blank list, decline the empty grant, then name a field.
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                NUMBERED,
+                &mut input("1\neditor\n\n\nn\ntitle\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert_eq!(answers.fields, ["title"]);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("grants no fields at all")
+        );
+    }
+
+    #[test]
+    fn a_confirmed_empty_field_list_is_accepted() {
+        let mut out = Vec::new();
+
+        let answers = Partial::default()
+            .prompt(
+                &only("posts"),
+                NUMBERED,
+                &mut input("1\neditor\n\n\ny\n"),
+                &mut out,
+            )
+            .unwrap();
+
+        assert!(answers.fields.is_empty());
+    }
+
+    #[test]
+    fn the_wizard_gives_up_rather_than_looping_on_a_blank_field_list() {
+        let mut out = Vec::new();
+
+        let err = Partial::default()
+            .prompt(
+                &only("posts"),
+                NUMBERED,
+                &mut input("1\neditor\n\n\nn\n\nn\n\nn\n"),
+                &mut out,
+            )
+            .expect_err("three blank answers is enough");
+
+        assert!(err.to_string().contains("no fields given"), "{err}");
     }
 
     #[test]

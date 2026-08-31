@@ -381,26 +381,50 @@ async fn step_provisioning_uses_safe_table_name_not_a_naive_prefix(harness: &DbH
     let registry = harness.registry();
     let manager = harness.manager();
 
-    // `Listings` passes `validation::rules::identifier` (uppercase ASCII
-    // letters are alphabetic/alphanumeric), but `db::safe_table_name`
-    // lowercases every character, so the physical table name diverges from
-    // a naive `format!("_{name}")`.
+    // A name at the length limit still passes validation, but `_` + 63 chars
+    // is over the Postgres identifier limit, so `db::safe_table_name`
+    // truncates and appends a hash — diverging from a naive
+    // `format!("_{name}")`.
+    let name = "a".repeat(63);
     let row = registry
-        .create(create_input("Listings"))
+        .create(create_input(&name))
         .await
         .expect("create resource metadata");
-    assert_eq!(row.name, "Listings", "metadata keeps the name as given");
 
     let table = manager.ensure_table(&row.name).await.expect("ensure_table");
 
     assert_eq!(table, db::safe_table_name(&row.name));
-    assert_eq!(table, "_listings");
     assert_ne!(table, format!("_{}", row.name));
+    assert_eq!(table.len(), 63, "truncated to the identifier limit");
     assert!(
         manager
             .table_exists(&row.name)
             .await
             .expect("table_exists check succeeds")
+    );
+}
+
+/// Uppercase used to be accepted here, and `safe_table_name` lowercases, so
+/// `Listings` and `listings` would have shared one physical table — each
+/// reading the other's rows, and either one's delete dropping both.
+async fn step_an_uppercase_name_is_refused_before_it_can_share_a_table(harness: &DbHarness) {
+    step("an_uppercase_name_is_refused_before_it_can_share_a_table");
+
+    let registry = harness.registry();
+
+    registry
+        .create(create_input("listings"))
+        .await
+        .expect("the lowercase name is fine");
+
+    let err = registry
+        .create(create_input("Listings"))
+        .await
+        .expect_err("`Listings` would map onto `_listings`");
+
+    assert!(
+        format!("{err:?}").contains("not_lowercase"),
+        "expected a name validation error, got {err:?}"
     );
 }
 
@@ -534,4 +558,5 @@ async fn resource_table_provisioning_lifecycle() {
     step_indexing_a_returned_table_name_targets_a_missing_table(&harness).await;
     step_provisioning_creates_the_gin_index_on_the_real_table(&harness).await;
     step_provisioning_uses_safe_table_name_not_a_naive_prefix(&harness).await;
+    step_an_uppercase_name_is_refused_before_it_can_share_a_table(&harness).await;
 }
