@@ -16,8 +16,8 @@ pub(super) struct ConfigImported<'a> {
     pub webhooks: usize,
 }
 
-/// `--json` shape for `import excel|csv --preview`: the config the run would
-/// apply, plus one report per resource.
+/// `--json` shape for `import excel|csv` without `--apply`: the config the run
+/// would apply, plus one report per resource.
 #[derive(Serialize)]
 pub(super) struct Preview<'a> {
     pub path: String,

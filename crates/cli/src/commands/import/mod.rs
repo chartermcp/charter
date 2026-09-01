@@ -2,8 +2,9 @@
 //! file into the registry.
 //!
 //! `config` applies a hand-written registry file. `excel` and `csv` infer
-//! resources and fields from a spreadsheet instead, and with `--data` also
-//! queue its rows for loading.
+//! resources and fields from a spreadsheet instead, reporting what they would
+//! create until `--apply` says to write it, and with `--data` also queueing
+//! the file's rows for loading.
 
 mod infer;
 mod json;
@@ -22,9 +23,10 @@ const EXAMPLES: &str = "\
 Examples:
   charter import config --path examples/config.yaml
   CHARTER_CONFIG_PATH=./charter.yaml charter import config
-  charter import excel --path ./sales.xlsx --preview
-  charter import excel --path ./sales.xlsx --sheet Orders --resource orders --data
-  charter import csv --path ./people.csv --data
+  charter import excel --path ./sales.xlsx
+  charter import excel --path ./sales.xlsx --data
+  charter import excel --path ./sales.xlsx --sheet Orders --resource orders --apply --data
+  charter import csv --path ./people.csv --apply --data
   charter work --queue imports";
 
 /// Import a configuration file or a spreadsheet into the database
@@ -33,9 +35,9 @@ Examples:
 /// spreadsheet instead, creating one resource per sheet (or per CSV file) with
 /// a field per column, and with --data loading the file's rows too.
 ///
-/// Every subcommand talks to the database named by DATABASE_URL, except
-/// --preview, which reads the file and reports what it would create without
-/// connecting to anything.
+/// `excel` and `csv` report what they would create and write nothing until you
+/// pass --apply, so a misread spreadsheet costs you nothing. That dry run needs
+/// no database; everything else talks to the one named by DATABASE_URL.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
 #[expect(clippy::doc_markdown)]
@@ -73,6 +75,9 @@ enum ImportCommand {
     ///
     /// Every sheet becomes a resource named after the sheet, and every column
     /// in its first row becomes a field, typed from the values below it.
+    ///
+    /// Reports what it would create and writes nothing unless --apply is
+    /// given.
     Excel {
         /// Path to the .xlsx, .xls, .xlsb, or .ods workbook
         #[arg(long, value_name = "PATH")]
@@ -86,18 +91,20 @@ enum ImportCommand {
         #[arg(long, value_name = "NAME", requires = "sheet")]
         resource: Option<String>,
 
-        /// Report what would be created without writing anything
+        /// Create the resources and fields, instead of only reporting them
         ///
-        /// Needs no database.
+        /// Without it nothing is written and no database is needed, so you
+        /// can check what a spreadsheet would produce before committing to
+        /// it.
         #[arg(long)]
-        preview: bool,
+        apply: bool,
 
-        /// Also load the sheet's rows into the tables
+        /// Bring the sheet's rows into scope as well as its columns
         ///
-        /// Rows are validated against the fields just created, staged, and
-        /// queued; they land once a worker runs (charter work). Permission
-        /// checks are not applied — a CLI import has no user to check
-        /// against.
+        /// On its own, reports how the rows measure up against the inferred
+        /// fields. With --apply, the rows are validated, staged, and queued;
+        /// they land once a worker runs (charter work). Permission checks are
+        /// not applied — a CLI import has no user to check against.
         #[arg(long)]
         data: bool,
     },
@@ -106,6 +113,9 @@ enum ImportCommand {
     ///
     /// Every column becomes a string field: a CSV carries no type
     /// information.
+    ///
+    /// Reports what it would create and writes nothing unless --apply is
+    /// given.
     Csv {
         /// Path to the CSV file
         #[arg(long, value_name = "PATH")]
@@ -115,18 +125,19 @@ enum ImportCommand {
         #[arg(long, value_name = "NAME")]
         resource: Option<String>,
 
-        /// Report what would be created without writing anything
+        /// Create the resource and its fields, instead of only reporting them
         ///
-        /// Needs no database.
+        /// Without it nothing is written and no database is needed, so you
+        /// can check what a file would produce before committing to it.
         #[arg(long)]
-        preview: bool,
+        apply: bool,
 
-        /// Also load the file's rows into the table
+        /// Bring the file's rows into scope as well as its columns
         ///
-        /// Rows are validated against the fields just created, staged, and
-        /// queued; they land once a worker runs (charter work). Permission
-        /// checks are not applied — a CLI import has no user to check
-        /// against.
+        /// On its own, reports how the rows measure up against the inferred
+        /// fields. With --apply, the rows are validated, staged, and queued;
+        /// they land once a worker runs (charter work). Permission checks are
+        /// not applied — a CLI import has no user to check against.
         #[arg(long)]
         data: bool,
     },
@@ -141,21 +152,21 @@ impl ImportArgs {
                 path,
                 sheet,
                 resource,
-                preview,
+                apply,
                 data,
             } => {
                 let inferred = infer::from_excel(path, sheet.as_deref(), resource.as_deref())?;
-                self.handle_spreadsheet(ctx, path, &inferred, *preview, *data)
+                self.handle_spreadsheet(ctx, path, &inferred, *apply, *data)
             }
 
             ImportCommand::Csv {
                 path,
                 resource,
-                preview,
+                apply,
                 data,
             } => {
                 let inferred = infer::from_csv(path, resource.as_deref())?;
-                self.handle_spreadsheet(ctx, path, &inferred, *preview, *data)
+                self.handle_spreadsheet(ctx, path, &inferred, *apply, *data)
             }
         }
     }
@@ -217,13 +228,13 @@ impl ImportArgs {
         ctx: &crate::Ctx,
         path: &Path,
         inferred: &[Inferred],
-        preview: bool,
+        apply: bool,
         data: bool,
     ) -> io::Result<()> {
-        // Checked before the connection, mirroring `resources`' guards: a
-        // preview reads the file and nothing else, so it works with no
+        // Checked before the connection, mirroring `resources`' guards: the
+        // default dry run reads the file and nothing else, so it works with no
         // database configured at all.
-        if preview {
+        if !apply {
             return self.render_preview(path, inferred, data);
         }
 
@@ -384,7 +395,7 @@ impl ImportArgs {
         }
 
         output::status(format_args!(
-            "Preview only: nothing was written. Re-run without --preview to apply it."
+            "Nothing was written. Re-run with --apply to create this."
         ))
     }
 }
@@ -455,13 +466,15 @@ mod tests {
         assert!(!parse(&["import", "csv", "--path", "a.csv"]).json);
     }
 
+    /// Writing is opt-in: a bare `import excel` must never touch the
+    /// database, so a misread spreadsheet costs nothing.
     #[test]
-    fn preview_and_data_default_to_off() {
+    fn apply_and_data_default_to_off() {
         let args = parse(&["import", "excel", "--path", "book.xlsx"]);
         let ImportCommand::Excel {
             sheet,
             resource,
-            preview,
+            apply,
             data,
             ..
         } = args.command
@@ -470,7 +483,14 @@ mod tests {
         };
         assert_eq!(sheet, None);
         assert_eq!(resource, None);
-        assert!(!preview);
+        assert!(!apply);
+        assert!(!data);
+
+        let args = parse(&["import", "csv", "--path", "people.csv"]);
+        let ImportCommand::Csv { apply, data, .. } = args.command else {
+            panic!("parsed the csv subcommand");
+        };
+        assert!(!apply);
         assert!(!data);
     }
 
@@ -503,11 +523,13 @@ mod tests {
             "Orders",
             "--resource",
             "orders",
+            "--apply",
             "--data",
         ]);
         let ImportCommand::Excel {
             sheet,
             resource,
+            apply,
             data,
             ..
         } = args.command
@@ -516,6 +538,7 @@ mod tests {
         };
         assert_eq!(sheet.as_deref(), Some("Orders"));
         assert_eq!(resource.as_deref(), Some("orders"));
+        assert!(apply);
         assert!(data);
     }
 
