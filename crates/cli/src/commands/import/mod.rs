@@ -1,0 +1,527 @@
+//! `charter import` — put a configuration file, an Excel workbook, or a CSV
+//! file into the registry.
+//!
+//! `config` applies a hand-written registry file. `excel` and `csv` infer
+//! resources and fields from a spreadsheet instead, and with `--data` also
+//! queue its rows for loading.
+
+mod infer;
+mod json;
+mod load;
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use csv_import::PreviewReport;
+use infer::Inferred;
+
+use crate::{output, table};
+
+/// Example invocations appended to the end of the long help output.
+const EXAMPLES: &str = "\
+Examples:
+  charter import config --path examples/config.yaml
+  CHARTER_CONFIG_PATH=./charter.yaml charter import config
+  charter import excel --path ./sales.xlsx --preview
+  charter import excel --path ./sales.xlsx --sheet Orders --resource orders --data
+  charter import csv --path ./people.csv --data
+  charter work --queue imports";
+
+/// Import a configuration file or a spreadsheet into the database
+///
+/// `config` upserts a YAML or TOML registry file. `excel` and `csv` read a
+/// spreadsheet instead, creating one resource per sheet (or per CSV file) with
+/// a field per column, and with --data loading the file's rows too.
+///
+/// Every subcommand talks to the database named by DATABASE_URL, except
+/// --preview, which reads the file and reports what it would create without
+/// connecting to anything.
+// clap renders these doc comments verbatim as help text, so rustdoc's backtick
+// convention would put literal backticks in front of the user.
+#[expect(clippy::doc_markdown)]
+#[derive(clap::Args, Debug)]
+#[command(after_long_help = EXAMPLES)]
+pub(crate) struct ImportArgs {
+    /// Print machine-readable JSON on stdout instead of columns
+    #[arg(long, global = true)]
+    json: bool,
+
+    #[command(subcommand)]
+    command: ImportCommand,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum ImportCommand {
+    /// Import a YAML or TOML configuration file
+    ///
+    /// Reads a file describing resources, fields, permissions, and webhooks,
+    /// applies the database schema if it isn't already there, then upserts
+    /// those definitions.
+    ///
+    /// Re-running with an edited file applies the changes, so this is the way
+    /// to evolve an API definition.
+    Config {
+        /// Path to the YAML or TOML configuration file
+        // `path` has no default, but clap treats an env value as satisfying a
+        // required arg — with CHARTER_CONFIG_PATH set, `charter import config`
+        // runs with no arguments at all.
+        #[arg(long, value_name = "PATH", env = "CHARTER_CONFIG_PATH")]
+        path: PathBuf,
+    },
+
+    /// Create resources and fields from a spreadsheet's sheets
+    ///
+    /// Every sheet becomes a resource named after the sheet, and every column
+    /// in its first row becomes a field, typed from the values below it.
+    Excel {
+        /// Path to the .xlsx, .xls, .xlsb, or .ods workbook
+        #[arg(long, value_name = "PATH")]
+        path: PathBuf,
+
+        /// Only this sheet [default: every sheet]
+        #[arg(long, value_name = "NAME")]
+        sheet: Option<String>,
+
+        /// Resource name to use instead of the slugified sheet name
+        #[arg(long, value_name = "NAME", requires = "sheet")]
+        resource: Option<String>,
+
+        /// Report what would be created without writing anything
+        ///
+        /// Needs no database.
+        #[arg(long)]
+        preview: bool,
+
+        /// Also load the sheet's rows into the tables
+        ///
+        /// Rows are validated against the fields just created, staged, and
+        /// queued; they land once a worker runs (charter work). Permission
+        /// checks are not applied — a CLI import has no user to check
+        /// against.
+        #[arg(long)]
+        data: bool,
+    },
+
+    /// Create a resource and fields from a CSV file's header row
+    ///
+    /// Every column becomes a string field: a CSV carries no type
+    /// information.
+    Csv {
+        /// Path to the CSV file
+        #[arg(long, value_name = "PATH")]
+        path: PathBuf,
+
+        /// Resource name to use instead of the slugified file name
+        #[arg(long, value_name = "NAME")]
+        resource: Option<String>,
+
+        /// Report what would be created without writing anything
+        ///
+        /// Needs no database.
+        #[arg(long)]
+        preview: bool,
+
+        /// Also load the file's rows into the table
+        ///
+        /// Rows are validated against the fields just created, staged, and
+        /// queued; they land once a worker runs (charter work). Permission
+        /// checks are not applied — a CLI import has no user to check
+        /// against.
+        #[arg(long)]
+        data: bool,
+    },
+}
+
+impl ImportArgs {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> io::Result<()> {
+        match &self.command {
+            ImportCommand::Config { path } => self.handle_config(ctx, path),
+
+            ImportCommand::Excel {
+                path,
+                sheet,
+                resource,
+                preview,
+                data,
+            } => {
+                let inferred = infer::from_excel(path, sheet.as_deref(), resource.as_deref())?;
+                self.handle_spreadsheet(ctx, path, &inferred, *preview, *data)
+            }
+
+            ImportCommand::Csv {
+                path,
+                resource,
+                preview,
+                data,
+            } => {
+                let inferred = infer::from_csv(path, resource.as_deref())?;
+                self.handle_spreadsheet(ctx, path, &inferred, *preview, *data)
+            }
+        }
+    }
+
+    fn handle_config(&self, ctx: &crate::Ctx, path: &Path) -> io::Result<()> {
+        let database_url = crate::settings::database_url()?;
+
+        let Some(path_str) = path.to_str() else {
+            return Err(io::Error::other(format!(
+                "path is not valid UTF-8: {}",
+                path.display()
+            )));
+        };
+
+        let cfg = config::from_path(path_str).map_err(io::Error::other)?;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+
+        rt.block_on(async {
+            let options = db::ConnectOptions::new(database_url);
+            let pool = db::connect(&options).await.map_err(io::Error::other)?;
+
+            db::ensure_schema(&pool, &[ledger::STATEMENTS])
+                .await
+                .map_err(io::Error::other)?;
+
+            // Status, not result: confirms a precondition, not the thing
+            // `import` was invoked to produce.
+            output::status(format_args!("Database schema initialized"))?;
+            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            store.import(&cfg).await.map_err(io::Error::other)?;
+
+            if self.json {
+                return crate::json::print(&json::ConfigImported {
+                    path: path_str,
+                    resources: cfg.resources.len(),
+                    fields: cfg.fields.len(),
+                    permissions: cfg.permissions.len(),
+                    webhooks: cfg.webhooks.len(),
+                });
+            }
+
+            // Result, not status: the report of what actually changed.
+            output::result(format_args!(
+                "Imported the following:\n\t{} resource(s)\n\t{} field(s)\n\t{} permission(s)\n\t{} webhook(s)\nFrom {}",
+                cfg.resources.len(),
+                cfg.fields.len(),
+                cfg.permissions.len(),
+                cfg.webhooks.len(),
+                path.display(),
+            ))
+        })
+    }
+
+    fn handle_spreadsheet(
+        &self,
+        ctx: &crate::Ctx,
+        path: &Path,
+        inferred: &[Inferred],
+        preview: bool,
+        data: bool,
+    ) -> io::Result<()> {
+        // Checked before the connection, mirroring `resources`' guards: a
+        // preview reads the file and nothing else, so it works with no
+        // database configured at all.
+        if preview {
+            return self.render_preview(path, inferred, data);
+        }
+
+        let database_url = crate::settings::database_url()?;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+
+        rt.block_on(async {
+            let options = db::ConnectOptions::new(database_url);
+            let pool = db::connect(&options).await.map_err(io::Error::other)?;
+
+            db::ensure_schema(&pool, &[ledger::STATEMENTS])
+                .await
+                .map_err(io::Error::other)?;
+            output::status(format_args!("Database schema initialized"))?;
+
+            let cfg = infer::to_config(inferred);
+            config::Store::new(pool.clone())
+                .with_telemetry(ctx.telemetry())
+                .import(&cfg)
+                .await
+                .map_err(io::Error::other)?;
+
+            // After the import above, so the data tables the rows go into
+            // exist.
+            let mut staged = Vec::new();
+            if data {
+                for item in inferred {
+                    let parsed = item.rows()?;
+                    let one = load::stage(&pool, &ctx.telemetry(), item.name(), &parsed).await?;
+                    staged.push((item.name(), one));
+                }
+            }
+
+            self.report_applied(path, inferred, &cfg, &staged)
+        })
+    }
+
+    fn report_applied(
+        &self,
+        path: &Path,
+        inferred: &[Inferred],
+        cfg: &config::Config,
+        staged: &[(&str, load::Staged)],
+    ) -> io::Result<()> {
+        if self.json {
+            return crate::json::print(&json::Applied {
+                path: path.display().to_string(),
+                resources: inferred.iter().map(Inferred::name).collect(),
+                fields: cfg.fields.len(),
+                imports: staged
+                    .iter()
+                    .map(|(resource, s)| json::Staged {
+                        resource,
+                        import_id: s.import_id,
+                        batch_id: s.batch_id,
+                        total_rows: s.total_rows,
+                        batch_count: s.batch_count,
+                    })
+                    .collect(),
+            });
+        }
+
+        let names: Vec<&str> = inferred.iter().map(Inferred::name).collect();
+        output::result(format_args!(
+            "Imported the following:\n\t{} resource(s): {}\n\t{} field(s)\nFrom {}",
+            names.len(),
+            names.join(", "),
+            cfg.fields.len(),
+            path.display(),
+        ))?;
+
+        for (resource, one) in staged {
+            table::key_values(&[
+                ("RESOURCE", (*resource).to_owned()),
+                ("IMPORT ID", one.import_id.to_string()),
+                ("BATCH ID", one.batch_id.to_string()),
+                ("TOTAL ROWS", one.total_rows.to_string()),
+                ("BATCHES", one.batch_count.to_string()),
+            ])?;
+        }
+
+        if !staged.is_empty() {
+            output::warn(format_args!(
+                "Rows are queued, not inserted: run `charter work` to drain the imports queue.",
+            ))?;
+        }
+
+        Ok(())
+    }
+
+    fn render_preview(&self, path: &Path, inferred: &[Inferred], data: bool) -> io::Result<()> {
+        let reports: Vec<Option<PreviewReport>> = inferred
+            .iter()
+            .map(|item| {
+                if !data {
+                    return Ok(None);
+                }
+                let parsed = item.rows()?;
+                let specs: Vec<_> = item
+                    .fields
+                    .iter()
+                    .map(|f| infer::field_spec(&f.field))
+                    .collect();
+                Ok(Some(csv_import::preview_with(&parsed, &specs)))
+            })
+            .collect::<io::Result<_>>()?;
+
+        if self.json {
+            let cfg = infer::to_config(inferred);
+            return crate::json::print(&json::Preview {
+                path: path.display().to_string(),
+                config: &cfg,
+                resources: inferred
+                    .iter()
+                    .zip(&reports)
+                    .map(|(item, report)| json::ResourcePreview {
+                        resource: item.name(),
+                        source: item.origin.label(),
+                        fields: json::fields_of(item),
+                        data: report.as_ref().map(json::data_of),
+                    })
+                    .collect(),
+            });
+        }
+
+        for (item, report) in inferred.iter().zip(&reports) {
+            table::key_values(&[
+                ("RESOURCE", item.name().to_owned()),
+                ("SOURCE", item.origin.label()),
+                ("FIELDS", item.fields.len().to_string()),
+            ])?;
+
+            let rows: Vec<Vec<String>> = item
+                .fields
+                .iter()
+                .map(|f| {
+                    vec![
+                        f.field.name.clone(),
+                        f.field.ty.as_str().to_owned(),
+                        f.source_column.clone(),
+                    ]
+                })
+                .collect();
+            table::section(
+                "Fields",
+                &["NAME", "TYPE", "SOURCE COLUMN"],
+                &rows,
+                "field",
+                "fields",
+            )?;
+
+            if let Some(report) = report.as_ref() {
+                render_data_preview(report)?;
+            }
+        }
+
+        output::status(format_args!(
+            "Preview only: nothing was written. Re-run without --preview to apply it."
+        ))
+    }
+}
+
+fn render_data_preview(report: &PreviewReport) -> io::Result<()> {
+    table::key_values(&[
+        ("TOTAL ROWS", report.total_rows.to_string()),
+        ("UNKNOWN HEADERS", or_none(&report.unknown_headers)),
+        ("MISSING REQUIRED", or_none(&report.missing_required)),
+    ])?;
+
+    let rows: Vec<Vec<String>> = report
+        .type_mismatches
+        .iter()
+        .map(|m| {
+            vec![
+                m.header.clone(),
+                m.expected.clone(),
+                m.sample_row.to_string(),
+                m.sample_value.clone(),
+            ]
+        })
+        .collect();
+    table::section(
+        "Type mismatches",
+        &["COLUMN", "EXPECTED", "ROW", "VALUE"],
+        &rows,
+        "mismatch",
+        "mismatches",
+    )
+}
+
+fn or_none(values: &[String]) -> String {
+    if values.is_empty() {
+        "(none)".to_owned()
+    } else {
+        values.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    /// Standalone parser to exercise flag defaults without the whole
+    /// `charter` command tree in the way.
+    #[derive(clap::Parser, Debug)]
+    struct OnlyImport {
+        #[command(flatten)]
+        args: ImportArgs,
+    }
+
+    fn parse(argv: &[&str]) -> ImportArgs {
+        OnlyImport::try_parse_from(argv).expect("parse").args
+    }
+
+    #[test]
+    fn the_derive_is_well_formed() {
+        <ImportArgs as clap::Args>::augment_args(clap::Command::new("import")).debug_assert();
+    }
+
+    #[test]
+    fn json_parses_on_either_side_of_the_subcommand() {
+        assert!(parse(&["import", "--json", "csv", "--path", "a.csv"]).json);
+        assert!(parse(&["import", "csv", "--json", "--path", "a.csv"]).json);
+        assert!(!parse(&["import", "csv", "--path", "a.csv"]).json);
+    }
+
+    #[test]
+    fn preview_and_data_default_to_off() {
+        let args = parse(&["import", "excel", "--path", "book.xlsx"]);
+        let ImportCommand::Excel {
+            sheet,
+            resource,
+            preview,
+            data,
+            ..
+        } = args.command
+        else {
+            panic!("parsed the excel subcommand");
+        };
+        assert_eq!(sheet, None);
+        assert_eq!(resource, None);
+        assert!(!preview);
+        assert!(!data);
+    }
+
+    #[test]
+    fn renaming_a_resource_requires_naming_the_sheet() {
+        let err = OnlyImport::try_parse_from([
+            "import",
+            "excel",
+            "--path",
+            "book.xlsx",
+            "--resource",
+            "orders",
+        ])
+        .expect_err("--resource alone is ambiguous across sheets");
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument,
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn resource_is_accepted_alongside_a_sheet() {
+        let args = parse(&[
+            "import",
+            "excel",
+            "--path",
+            "book.xlsx",
+            "--sheet",
+            "Orders",
+            "--resource",
+            "orders",
+            "--data",
+        ]);
+        let ImportCommand::Excel {
+            sheet,
+            resource,
+            data,
+            ..
+        } = args.command
+        else {
+            panic!("parsed the excel subcommand");
+        };
+        assert_eq!(sheet.as_deref(), Some("Orders"));
+        assert_eq!(resource.as_deref(), Some("orders"));
+        assert!(data);
+    }
+
+    #[test]
+    fn or_none_labels_an_empty_list() {
+        assert_eq!(or_none(&[]), "(none)");
+        assert_eq!(or_none(&["a".to_owned(), "b".to_owned()]), "a, b");
+    }
+}

@@ -85,7 +85,7 @@ enum PermissionsCommand {
     ///
     /// `import` is not grantable here: the registry validates `action`
     /// against the same create/read/update/delete allow-list the HTTP API
-    /// uses — only `charter import` produces an `import`-actioned
+    /// uses — only `charter import config` produces an `import`-actioned
     /// permission. This passes `action` straight through unvalidated so an
     /// out-of-vocabulary value gets the same multi-line validation error
     /// the HTTP API would.

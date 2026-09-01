@@ -1,7 +1,48 @@
 use db::FieldRow;
+use serde_json::Value;
 
 use crate::coerce::{Coerced, coerce};
 use crate::parse::ParsedCsv;
+
+/// The field attributes the importer reads, borrowed from whatever the caller
+/// has.
+///
+/// Lets a caller preview or validate against fields that aren't in the
+/// database yet — a `FieldRow` would need an id and timestamps it can't
+/// invent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools)] // mirrors FieldRow columns 1:1
+pub struct FieldSpec<'a> {
+    pub name: &'a str,
+    pub field_type: &'a str,
+    pub required: bool,
+    pub sortable: bool,
+    pub searchable: bool,
+    pub unique: bool,
+    pub display_name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub content_type: Option<&'a str>,
+    pub default_value: Option<&'a Value>,
+    pub enum_values: Option<&'a Value>,
+}
+
+impl<'a> From<&'a FieldRow> for FieldSpec<'a> {
+    fn from(field: &'a FieldRow) -> Self {
+        Self {
+            name: field.name.as_str(),
+            field_type: field.field_type.as_str(),
+            required: field.required,
+            sortable: field.sortable,
+            searchable: field.searchable,
+            unique: field.is_unique,
+            display_name: field.display_name.as_deref(),
+            description: field.description.as_deref(),
+            content_type: field.content_type.as_deref(),
+            default_value: field.default_value.as_ref(),
+            enum_values: field.enum_values.as_ref(),
+        }
+    }
+}
 
 /// Lightweight projection of a `FieldRow` for `PreviewReport`. Holds the
 /// pieces the client needs to render a mapping UI and decide how to prepare
@@ -21,17 +62,17 @@ pub struct FieldRef {
 }
 
 impl FieldRef {
-    fn from_row(field: &FieldRow) -> Self {
+    fn from_spec(field: &FieldSpec<'_>) -> Self {
         Self {
-            name: field.name.clone(),
-            field_type: field.field_type.clone(),
+            name: field.name.to_owned(),
+            field_type: field.field_type.to_owned(),
             required: field.required,
             sortable: field.sortable,
             searchable: field.searchable,
-            unique: field.is_unique,
-            display_name: field.display_name.clone(),
-            description: field.description.clone(),
-            content_type: field.content_type.clone(),
+            unique: field.unique,
+            display_name: field.display_name.map(str::to_owned),
+            description: field.description.map(str::to_owned),
+            content_type: field.content_type.map(str::to_owned),
         }
     }
 }
@@ -67,13 +108,22 @@ pub struct PreviewReport {
 /// fields the caller's role can write.
 #[must_use]
 pub fn preview(parsed: &ParsedCsv, writable_fields: &[FieldRow]) -> PreviewReport {
+    let specs: Vec<FieldSpec<'_>> = writable_fields.iter().map(FieldSpec::from).collect();
+    preview_with(parsed, &specs)
+}
+
+/// [`preview`] against borrowed field attributes, for a caller whose fields
+/// aren't `FieldRow`s — a CLI previewing a spreadsheet before creating them,
+/// say.
+#[must_use]
+pub fn preview_with(parsed: &ParsedCsv, writable_fields: &[FieldSpec<'_>]) -> PreviewReport {
     let mut mapping = Vec::with_capacity(parsed.headers.len());
 
     for header in &parsed.headers {
         let field = writable_fields
             .iter()
-            .find(|f| f.name == *header)
-            .map(FieldRef::from_row);
+            .find(|f| f.name == header.as_str())
+            .map(FieldRef::from_spec);
         mapping.push(ColumnMapping {
             header: header.clone(),
             field,
@@ -88,8 +138,8 @@ pub fn preview(parsed: &ParsedCsv, writable_fields: &[FieldRow]) -> PreviewRepor
 
     let missing_required: Vec<String> = writable_fields
         .iter()
-        .filter(|f| f.required && !parsed.headers.iter().any(|h| h == &f.name))
-        .map(|f| f.name.clone())
+        .filter(|f| f.required && !parsed.headers.iter().any(|h| h == f.name))
+        .map(|f| f.name.to_owned())
         .collect();
 
     let mut type_mismatches = Vec::new();
@@ -97,14 +147,17 @@ pub fn preview(parsed: &ParsedCsv, writable_fields: &[FieldRow]) -> PreviewRepor
         let Some(field_ref) = mapping_entry.field.as_ref() else {
             continue;
         };
-        let Some(field) = writable_fields.iter().find(|f| f.name == field_ref.name) else {
+        let Some(field) = writable_fields
+            .iter()
+            .find(|f| f.name == field_ref.name.as_str())
+        else {
             continue;
         };
         for (row_idx, row) in parsed.rows.iter().enumerate() {
             let Some(cell) = row.get(col_idx) else {
                 continue;
             };
-            let outcome = coerce(cell, &field.field_type, field.enum_values.as_ref());
+            let outcome = coerce(cell, field.field_type, field.enum_values);
             if let Coerced::Invalid { expected, .. } = outcome {
                 type_mismatches.push(TypeMismatch {
                     header: mapping_entry.header.clone(),
@@ -133,7 +186,7 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::{ParsedCsv, preview};
+    use super::{FieldSpec, ParsedCsv, preview, preview_with};
 
     /// Minimal `FieldRow` builder; callers override individual columns with
     /// struct-update syntax (`FieldRow { required: true, ..field(...) }`).
@@ -308,6 +361,70 @@ mod tests {
         assert_eq!(mismatch.sample_row, 0);
         assert_eq!(mismatch.sample_value, "three");
         assert_eq!(mismatch.expected, "number");
+    }
+
+    /// The borrowed form is what a caller uses before the fields exist in the
+    /// database, so it has to report exactly what the `FieldRow` form does.
+    #[test]
+    fn preview_with_matches_preview_over_equivalent_rows() {
+        let parsed = homes_csv_with_diagnostics();
+        let equivalent_rows = vec![
+            FieldRow {
+                required: true,
+                sortable: true,
+                searchable: true,
+                ..field("title", "string")
+            },
+            FieldRow {
+                required: true,
+                display_name: Some("Bedrooms".to_owned()),
+                enum_values: Some(json!(["1", "2", "3"])),
+                ..field("bedrooms", "enum")
+            },
+        ];
+        let specs = vec![
+            FieldSpec {
+                name: "title",
+                field_type: "string",
+                required: true,
+                sortable: true,
+                searchable: true,
+                unique: false,
+                display_name: None,
+                description: None,
+                content_type: None,
+                default_value: None,
+                enum_values: None,
+            },
+            FieldSpec {
+                name: "bedrooms",
+                field_type: "enum",
+                required: true,
+                sortable: false,
+                searchable: false,
+                unique: false,
+                display_name: Some("Bedrooms"),
+                description: None,
+                content_type: None,
+                default_value: None,
+                enum_values: equivalent_rows[1].enum_values.as_ref(),
+            },
+        ];
+
+        assert_eq!(
+            preview_with(&parsed, &specs),
+            preview(&parsed, &equivalent_rows)
+        );
+        // Not vacuous: this pair exercises the enum mismatch and the
+        // unmapped-header paths.
+        let report = preview_with(&parsed, &specs);
+        assert!(
+            report
+                .type_mismatches
+                .iter()
+                .any(|m| m.header == "bedrooms")
+        );
+        assert!(report.unknown_headers.iter().any(|h| h == "price"));
     }
 
     #[test]

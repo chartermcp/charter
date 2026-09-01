@@ -1125,7 +1125,7 @@ fn patch_value(value: Option<Value>, clear: bool) -> Patch<Value> {
 
 /// Whether a field needs a physical per-field jsonb index. Mirrors
 /// `config::sync::needs_jsonb_key_index`'s rule, which provisions the same
-/// index during `charter import`.
+/// index during `charter import config`.
 const fn needs_index(sortable: bool, unique: bool, field_type: &str) -> bool {
     db::needs_data_key_index(sortable, unique, field_type)
 }

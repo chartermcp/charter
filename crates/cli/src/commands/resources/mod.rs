@@ -488,9 +488,9 @@ async fn require_resource(finder: &db::Resources, name: &str) -> std::io::Result
 fn create_provisioning_error(name: &str, step: &str, err: &db::Error) -> std::io::Error {
     std::io::Error::other(format!(
         "created resource `{name}` but failed to create its {step}: {err}. The resource is \
-         registered but not writable yet. Re-run `charter import` with a config that includes \
-         it (both its upsert and its table step are idempotent), or `charter resources delete \
-         {name} --yes` and try again."
+         registered but not writable yet. Re-run `charter import config` with a config that \
+         includes it (both its upsert and its table step are idempotent), or `charter \
+         resources delete {name} --yes` and try again."
     ))
 }
 

@@ -1,0 +1,188 @@
+//! `--data`: validate a source file's rows against the fields that now exist,
+//! stage them in `metadata_csv_imports` / `metadata_csv_import_rows`, and
+//! dispatch one job per chunk — the same path the HTTP import endpoint takes.
+
+use std::fmt::Write as _;
+use std::io;
+use std::sync::Arc;
+
+use csv_import::ParsedCsv;
+use db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Database, Resources};
+use queue::QueueExt;
+use serde_json::{Value, json};
+use server::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
+use uuid::Uuid;
+
+/// Soft cap on the per-row validation errors reported, so a garbage file
+/// doesn't scroll a terminal for a minute. Matches the HTTP endpoint's cap.
+const ROW_ERROR_LIMIT: usize = 100;
+
+/// What one resource's staged rows became.
+pub(super) struct Staged {
+    pub import_id: Uuid,
+    pub batch_id: Uuid,
+    pub total_rows: i32,
+    pub batch_count: usize,
+}
+
+/// Stage `parsed`'s rows against the fields `resource_name` now has, then
+/// queue the jobs that insert them.
+///
+/// All or nothing: a row that fails validation fails the whole call, before
+/// anything is written.
+pub(super) async fn stage(
+    pool: &db::Pool,
+    telemetry: &otel::Handle,
+    resource_name: &str,
+    parsed: &ParsedCsv,
+) -> io::Result<Staged> {
+    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+
+    let resource = Resources::new(Arc::clone(&db))
+        .find(resource_name)
+        .await
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other(format!("resource `{resource_name}` not found")))?;
+
+    let validated = csv_import::validate_rows(parsed, &resource.fields)
+        .map_err(|errs| io::Error::other(row_errors(resource_name, &errs)))?;
+
+    if validated.is_empty() {
+        return Err(io::Error::other(format!(
+            "`{resource_name}` has no data rows to import"
+        )));
+    }
+    if validated.len() > MAX_IMPORT_ROWS {
+        return Err(io::Error::other(format!(
+            "`{resource_name}` has {} rows, more than the {MAX_IMPORT_ROWS} an import accepts; \
+             split the file",
+            validated.len()
+        )));
+    }
+    let total_rows = i32::try_from(validated.len()).map_err(io::Error::other)?;
+
+    let row_inputs: Vec<CreateCsvImportRow> = validated
+        .into_iter()
+        .map(|r| CreateCsvImportRow {
+            row_index: i32::try_from(r.row_index).unwrap_or(i32::MAX),
+            payload: Value::Object(r.attributes),
+        })
+        .collect();
+
+    let mut tx = db.begin().await.map_err(io::Error::other)?;
+    let import_id = CsvImports::new(Arc::clone(&db))
+        .create_in(
+            &mut *tx,
+            &CreateCsvImport {
+                resource_id: resource.resource.id,
+                // A CLI import is attributed to no human, the same way a
+                // service-account import is.
+                created_by: None,
+                total_rows,
+            },
+        )
+        .await
+        .map_err(io::Error::other)?;
+    let row_ids = CsvImportRows::new(Arc::clone(&db))
+        .create_many_in(&mut *tx, import_id, &row_inputs)
+        .await
+        .map_err(io::Error::other)?;
+    tx.commit().await.map_err(io::Error::other)?;
+
+    let trace = telemetry.trace_context();
+    let jobs: Vec<ImportBatchJob> = row_ids
+        .chunks(ROWS_PER_JOB)
+        .map(|chunk| ImportBatchJob {
+            import_id,
+            row_ids: chunk.to_vec(),
+            trace: trace.clone(),
+        })
+        .collect();
+    let batch_count = jobs.len();
+
+    let dispatched = queue::PostgresQueue::new(pool.clone())
+        .dispatch_batch(
+            &format!("import:{resource_name}"),
+            jobs,
+            json!({ "import_id": import_id, "resource": resource_name }),
+        )
+        .await
+        .map_err(io::Error::other)?;
+
+    // A separate transaction from the staging one, so a dispatch failure
+    // can't leave the import half-written.
+    let mut tx = db.begin().await.map_err(io::Error::other)?;
+    CsvImports::new(Arc::clone(&db))
+        .set_batch_id_in(&mut *tx, import_id, dispatched.batch_id)
+        .await
+        .map_err(io::Error::other)?;
+    tx.commit().await.map_err(io::Error::other)?;
+
+    Ok(Staged {
+        import_id,
+        batch_id: dispatched.batch_id,
+        total_rows,
+        batch_count,
+    })
+}
+
+/// Render row failures as `row {n}, field {f}: {message}`, truncated at
+/// [`ROW_ERROR_LIMIT`].
+fn row_errors(resource_name: &str, errs: &csv_import::RowErrors) -> String {
+    let mut out = format!(
+        "`{resource_name}` has {} row error(s); nothing was imported",
+        errs.errors.len()
+    );
+    for err in errs.errors.iter().take(ROW_ERROR_LIMIT) {
+        let _ = write!(
+            out,
+            "\n\trow {}, field {}: {}",
+            err.row_index, err.field, err.message
+        );
+    }
+    if errs.errors.len() > ROW_ERROR_LIMIT {
+        let _ = write!(
+            out,
+            "\n\t… and {} more",
+            errs.errors.len() - ROW_ERROR_LIMIT
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use csv_import::{RowError, RowErrors};
+
+    use super::{ROW_ERROR_LIMIT, row_errors};
+
+    fn errors(count: usize) -> RowErrors {
+        let mut errs = RowErrors::new();
+        for row_index in 0..count {
+            errs.push(RowError {
+                row_index,
+                field: "score".to_owned(),
+                code: "invalid_number",
+                message: "`score` must be a number".to_owned(),
+            });
+        }
+        errs
+    }
+
+    #[test]
+    fn row_errors_name_the_row_and_field() {
+        let rendered = row_errors("users", &errors(1));
+        assert!(rendered.contains("nothing was imported"), "{rendered}");
+        assert!(
+            rendered.contains("row 0, field score: `score` must be a number"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn row_errors_are_truncated_at_the_limit() {
+        let rendered = row_errors("users", &errors(ROW_ERROR_LIMIT + 5));
+        assert_eq!(rendered.lines().count(), ROW_ERROR_LIMIT + 2);
+        assert!(rendered.ends_with("… and 5 more"), "{rendered}");
+    }
+}

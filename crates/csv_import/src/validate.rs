@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use crate::coerce::{Coerced, coerce};
 use crate::error::{RowError, RowErrors};
 use crate::parse::ParsedCsv;
+use crate::preview::FieldSpec;
 
 /// One validated row, ordered as the CSV presented it. `row_index` is
 /// zero-based (excludes the header) so the API handler can stamp it on
@@ -35,14 +36,22 @@ pub fn validate_rows(
     parsed: &ParsedCsv,
     writable_fields: &[FieldRow],
 ) -> Result<Vec<ValidatedRow>, RowErrors> {
-    let by_name: HashMap<&str, &FieldRow> = writable_fields
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect();
+    let specs: Vec<FieldSpec<'_>> = writable_fields.iter().map(FieldSpec::from).collect();
+    validate_rows_with(parsed, &specs)
+}
+
+/// [`validate_rows`] against borrowed field attributes, for a caller whose
+/// fields aren't `FieldRow`s.
+pub fn validate_rows_with(
+    parsed: &ParsedCsv,
+    writable_fields: &[FieldSpec<'_>],
+) -> Result<Vec<ValidatedRow>, RowErrors> {
+    let by_name: HashMap<&str, &FieldSpec<'_>> =
+        writable_fields.iter().map(|f| (f.name, f)).collect();
 
     // Map each CSV column index to the field it targets (or None for
     // unknown headers).
-    let column_field: Vec<Option<&FieldRow>> = parsed
+    let column_field: Vec<Option<&FieldSpec<'_>>> = parsed
         .headers
         .iter()
         .map(|h| by_name.get(h.as_str()).copied())
@@ -58,15 +67,15 @@ pub fn validate_rows(
             let Some(field) = column_field.get(col_idx).copied().flatten() else {
                 continue; // unknown header — drop silently
             };
-            match coerce(cell, &field.field_type, field.enum_values.as_ref()) {
+            match coerce(cell, field.field_type, field.enum_values) {
                 Coerced::Value(v) => {
-                    attributes.insert(field.name.clone(), v);
+                    attributes.insert(field.name.to_owned(), v);
                 }
                 Coerced::Empty => {
                     if field.required && !has_usable_default(field) {
                         errors.push(RowError {
                             row_index,
-                            field: field.name.clone(),
+                            field: field.name.to_owned(),
                             code: "required",
                             message: format!("`{}` must not be empty", field.name),
                         });
@@ -75,7 +84,7 @@ pub fn validate_rows(
                 Coerced::Invalid { code, expected } => {
                     errors.push(RowError {
                         row_index,
-                        field: field.name.clone(),
+                        field: field.name.to_owned(),
                         code,
                         message: format!("`{}` must be {expected}", field.name),
                     });
@@ -89,10 +98,10 @@ pub fn validate_rows(
             if !field.required || has_usable_default(field) {
                 continue;
             }
-            if !attributes.contains_key(field.name.as_str()) {
+            if !attributes.contains_key(field.name) {
                 errors.push(RowError {
                     row_index,
-                    field: field.name.clone(),
+                    field: field.name.to_owned(),
                     code: "required",
                     message: format!("`{}` must not be empty", field.name),
                 });
@@ -113,7 +122,7 @@ pub fn validate_rows(
 }
 
 /// A field has a usable default when `default_value` is `Some(non-null)`.
-const fn has_usable_default(field: &FieldRow) -> bool {
+const fn has_usable_default(field: &FieldSpec<'_>) -> bool {
     !matches!(field.default_value, None | Some(Value::Null))
 }
 

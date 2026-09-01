@@ -360,7 +360,7 @@ impl TestApp {
     }
 
     /// Parse a registry YAML file and apply it using the same `config::from_path` +
-    /// `config::Store::import` pair the production `charter import` CLI uses.
+    /// `config::Store::import` pair the production `charter import config` CLI uses.
     pub async fn import_registry(&self, yaml_path: &Path) {
         let cfg = config::from_path(yaml_path).expect("parse registry yaml");
         config::Store::new(self.pool.clone())

@@ -7,7 +7,7 @@ pub mod import_batch;
 pub mod ssrf;
 pub mod webhook_delivery;
 
-pub use import_batch::ImportBatchJob;
+pub use import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 pub use webhook_delivery::WebhookDeliveryJob;
 
 /// Every queue a job is dispatched onto, plus `"default"`.

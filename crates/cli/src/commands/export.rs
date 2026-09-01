@@ -30,7 +30,7 @@ impl ExportFormat {
 ///
 /// Reconstructs the resources, fields, permissions, and webhooks currently in
 /// the database named by DATABASE_URL as a TOML configuration file — the
-/// inverse of `charter import`. Pass --format yaml for YAML instead.
+/// inverse of `charter import config`. Pass --format yaml for YAML instead.
 ///
 /// An existing file is never overwritten: the command fails instead, so a
 /// stale export cannot silently replace a file you meant to keep.

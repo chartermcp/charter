@@ -20,7 +20,7 @@ use validation::{ParamError, ValidationErrors};
 use crate::context::ResourceContext;
 use crate::handlers::auth::principal::Principal;
 use crate::http::list_query::ListOptions;
-use crate::jobs::ImportBatchJob;
+use crate::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 use crate::services::webhook::WebhookService;
 
 mod checks;
@@ -31,15 +31,6 @@ mod validate;
 
 pub(crate) use csv_staging::row_error_limit;
 pub(crate) use filters::{pick_permission, project_fields};
-
-/// One job ↔ this many CSV rows.
-const ROWS_PER_JOB: usize = 10;
-
-/// Largest CSV import accepted in one request. 50k rows already means 5k
-/// dispatched jobs at `ROWS_PER_JOB`; past that a caller should split the
-/// file. Also stops `i32::try_from(validated.len())` below from being the
-/// only backstop, since that only trips at ~2.1B rows.
-const MAX_IMPORT_ROWS: usize = 50_000;
 
 const fn exceeds_max_import_rows(count: usize) -> bool {
     count > MAX_IMPORT_ROWS

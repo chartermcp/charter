@@ -7,7 +7,7 @@
 //! `tests` crate does not depend on `cli`, and everything under
 //! `crates/cli` is `pub(crate)` — it only covers the sequence the CLI's
 //! `create`/`delete` handlers call into, mirroring what
-//! `crates/config/src/sync.rs` already does for `charter import`.
+//! `crates/config/src/sync.rs` already does for `charter import config`.
 
 #![allow(
     clippy::unwrap_used,
@@ -119,7 +119,7 @@ async fn step_provisioning_is_idempotent(harness: &DbHarness) {
         .expect("create resource metadata");
 
     // The CLI's documented recovery path for a partial `create` failure is
-    // "re-run `charter import`", which re-runs exactly these two calls
+    // "re-run `charter import config`", which re-runs exactly these two calls
     // against an already-provisioned table.
     let first_table = manager
         .ensure_table(&row.name)

@@ -3,7 +3,7 @@
 //! `update`/`delete` (metadata) paired with
 //! `db::Manager::ensure_data_key_index`/`drop_data_key_index` (the physical
 //! per-field jsonb btree index `crates/config/src/sync.rs`'s
-//! `needs_jsonb_key_index` already provisions during `charter import`). This
+//! `needs_jsonb_key_index` already provisions during `charter import config`). This
 //! is not an end-to-end CLI test — the `tests` crate does not depend on
 //! `cli`, and everything under `crates/cli` is `pub(crate)` — it only covers
 //! the sequence the CLI's handlers call into.
@@ -177,7 +177,7 @@ async fn step_plain_field_provisions_nothing(harness: &DbHarness) {
     let fields = harness.fields();
 
     // Not unique, not sortable, not a relation: `needs_jsonb_key_index`
-    // would say no, so `charter import`/`fields create` never calls
+    // would say no, so `charter import config`/`fields create` never calls
     // `ensure_data_key_index` for this field. Nothing to assert against
     // `manager` — just that no such index shows up in the catalog.
     fields

@@ -19,6 +19,16 @@ use db::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// One job ↔ this many CSV rows.
+pub const ROWS_PER_JOB: usize = 10;
+
+/// Largest CSV import accepted in one dispatch.
+///
+/// 50k rows already means 5k dispatched jobs at [`ROWS_PER_JOB`]; past that a
+/// caller should split the file. Also stops `i32::try_from(rows.len())` from
+/// being the only backstop, since that only trips at ~2.1B rows.
+pub const MAX_IMPORT_ROWS: usize = 50_000;
+
 /// Payload for `csv.import.batch` jobs. Carries only row ids — the actual
 /// payloads live on `csv_import_rows.payload`, keeping `queue_jobs.payload` small.
 #[derive(Debug, Clone, Serialize, Deserialize)]

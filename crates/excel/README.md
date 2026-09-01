@@ -5,7 +5,8 @@ each sheet every column's name (from the first row) and inferred type. Backed
 by [`calamine`](https://crates.io/crates/calamine), so xlsx, xls, xlsb, and
 ods are all auto-detected from the file's bytes.
 
-This crate does not return cell values; it returns a schema.
+`parse` returns a schema. `read_sheet` returns one sheet's cell values as
+strings, for callers that want the data too.
 
 ## Quick start
 
@@ -42,9 +43,10 @@ Example output for the fixture in `tests/fixtures/sample.xlsx`:
 ## Model
 
 ```rust
-pub struct Workbook { pub sheets: Vec<Sheet> }
-pub struct Sheet    { pub name: String, pub columns: Vec<Column> }
-pub struct Column   { pub name: String, pub ty: ColumnType }
+pub struct Workbook  { pub sheets: Vec<Sheet> }
+pub struct Sheet     { pub name: String, pub columns: Vec<Column> }
+pub struct Column    { pub name: String, pub ty: ColumnType }
+pub struct SheetData { pub name: String, pub headers: Vec<String>, pub rows: Vec<Vec<String>> }
 
 pub enum ColumnType {
     String,
@@ -59,6 +61,20 @@ pub enum ColumnType {
 
 `parse(path) -> Result<Workbook>` opens the workbook, iterates sheets in
 declaration order, and treats row 0 of each sheet as the header.
+
+## Cell values
+
+`read_sheet(path, sheet) -> Result<SheetData>` reads one sheet's header row
+and every data row below it as strings, naming headers exactly as `parse`
+names columns. Rows shorter than the header are padded with empty strings and
+longer ones truncated, so every row is the header's width. An empty cell reads
+as `""`; a date/time cell reads as the date it stands for rather than the
+serial number Excel stores. An unknown sheet name is `Error::MissingSheet`.
+
+```rust
+let data = excel::read_sheet("data/report.xlsx", "Users")?;
+assert_eq!(data.headers, ["id", "email", "name", "score", "active", "signup"]);
+```
 
 ## Column names
 
@@ -104,8 +120,9 @@ A column that is empty below the header is reported as `Empty`.
 
 ## Errors
 
-`excel::Error` is a thin wrapper around `calamine::Error` (file IO, malformed
-workbook, missing sheet). Convert with `?` and let it propagate.
+`excel::Error` wraps `calamine::Error` (file IO, malformed workbook), plus
+`MissingSheet` for a sheet name the workbook doesn't have. Convert with `?`
+and let it propagate.
 
 ## Test fixture
 

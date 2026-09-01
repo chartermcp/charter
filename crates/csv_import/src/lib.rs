@@ -24,8 +24,10 @@ mod validate;
 
 pub use error::{ImportError, RowError, RowErrors};
 pub use parse::{ParsedCsv, parse_csv};
-pub use preview::{ColumnMapping, FieldRef, PreviewReport, TypeMismatch, preview};
-pub use validate::{ValidatedRow, validate_rows};
+pub use preview::{
+    ColumnMapping, FieldRef, FieldSpec, PreviewReport, TypeMismatch, preview, preview_with,
+};
+pub use validate::{ValidatedRow, validate_rows, validate_rows_with};
 
 /// Resource field types this importer understands. Mirrors the strings stored
 /// in `metadata_fields.field_type` (see `crates/metadata/src/inputs.rs`).

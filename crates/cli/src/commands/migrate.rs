@@ -17,7 +17,7 @@ Examples:
 /// schema from scratch instead.
 ///
 /// This applies the schema only. Resource, field, permission, and webhook
-/// definitions are loaded separately with `charter import`.
+/// definitions are loaded separately with `charter import config`.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
 #[expect(clippy::doc_markdown)]

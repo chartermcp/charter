@@ -13,6 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 config = { path = "../crates/config" }
 credentials = { path = "../crates/credentials" }
+csv_import = { path = "../crates/csv_import" }
 db = { path = "../crates/db" }
 docs = { path = "../crates/docs" }
 ledger = { path = "../crates/ledger" }

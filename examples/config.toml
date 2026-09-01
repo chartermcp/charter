@@ -2,7 +2,7 @@
 # Charter Registry — Complete Reference TOML
 # ============================================================================
 # TOML port of `config.yaml` in this directory. The two files describe the
-# identical registry; pick whichever format you prefer. `charter import` selects
+# identical registry; pick whichever format you prefer. `charter import config` selects
 # the parser from the file extension (`.toml` -> TOML, anything else -> YAML).
 #
 # Format matches the /v1/_registry/export and /v1/_registry/import endpoints.

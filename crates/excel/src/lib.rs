@@ -1,6 +1,7 @@
 //! Read an Excel file and describe its sheets as `(sheet name, columns)` where
 //! each column has a name (from the first row) and an inferred type derived
-//! from the values below the header.
+//! from the values below the header. [`read_sheet`] returns one sheet's cell
+//! values as strings, for callers that also want the data.
 
 #![cfg_attr(
     test,
@@ -17,13 +18,15 @@
 
 use std::path::Path;
 
-use calamine::{Data, Range, Reader, open_workbook_auto};
+use calamine::{Data, DataType, Range, Reader, open_workbook_auto};
 
 /// Failure opening the workbook file or reading one of its sheets.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     Calamine(#[from] calamine::Error),
+    #[error("workbook has no sheet named `{0}`")]
+    MissingSheet(String),
 }
 
 /// Shorthand for a result carrying an [`Error`].
@@ -63,6 +66,17 @@ pub enum ColumnType {
     Empty,
 }
 
+/// One sheet's header row and every data row below it, as strings.
+///
+/// Headers are named the same way [`parse`] names columns, so a schema built
+/// from [`Sheet`] and the data read here agree on column names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetData {
+    pub name: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
 /// Open the workbook at `path` (xlsx/xls/xlsb/ods auto-detected) and return
 /// every sheet with its inferred column schema.
 pub fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
@@ -74,6 +88,68 @@ pub fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
         sheets.push(sheet_from_range(name, &range));
     }
     Ok(Workbook { sheets })
+}
+
+/// Read `sheet`'s header row and every data row below it as strings.
+///
+/// Short rows are padded with empty strings to the header width and long rows
+/// are truncated to it. Errors with [`Error::MissingSheet`] when the workbook
+/// has no such sheet.
+pub fn read_sheet<P: AsRef<Path>>(path: P, sheet: &str) -> Result<SheetData> {
+    let mut wb = open_workbook_auto(path.as_ref())?;
+    if !wb.sheet_names().iter().any(|n| n == sheet) {
+        return Err(Error::MissingSheet(sheet.to_owned()));
+    }
+    let range = wb.worksheet_range(sheet)?;
+    Ok(sheet_data_from_range(sheet.to_owned(), &range))
+}
+
+fn sheet_data_from_range(name: String, range: &Range<Data>) -> SheetData {
+    let mut rows = range.rows();
+    let Some(header) = rows.next() else {
+        return SheetData {
+            name,
+            headers: Vec::new(),
+            rows: Vec::new(),
+        };
+    };
+    let headers: Vec<String> = header
+        .iter()
+        .enumerate()
+        .map(|(i, cell)| header_name(cell, i))
+        .collect();
+    let width = headers.len();
+    let rows = rows
+        .map(|row| {
+            let mut cells: Vec<String> = row.iter().take(width).map(cell_value).collect();
+            cells.resize(width, String::new());
+            cells
+        })
+        .collect();
+    SheetData {
+        name,
+        headers,
+        rows,
+    }
+}
+
+fn cell_value(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        // An Excel date/time cell displays as its serial number (45306), so
+        // render the date it stands for instead.
+        Data::DateTime(dt) if !dt.is_duration() => cell
+            .as_datetime()
+            .map_or_else(|| cell.to_string(), |dt| dt.to_string()),
+        Data::String(_)
+        | Data::Int(_)
+        | Data::Float(_)
+        | Data::Bool(_)
+        | Data::DateTime(_)
+        | Data::DateTimeIso(_)
+        | Data::DurationIso(_)
+        | Data::Error(_) => cell.to_string(),
+    }
 }
 
 fn sheet_from_range(name: String, range: &Range<Data>) -> Sheet {
@@ -279,6 +355,39 @@ mod tests {
         let sheet = sheet_from_range("S".into(), &range);
         assert_eq!(sheet.columns[0].ty, ColumnType::Integer);
         assert_eq!(sheet.columns[1].ty, ColumnType::Empty);
+    }
+
+    #[test]
+    fn sheet_data_reads_every_row_at_the_header_width() {
+        let cells = vec![
+            Data::String("a".into()),
+            Data::String("b".into()),
+            Data::Int(1),
+            Data::Empty,
+            Data::Int(2),
+            Data::String("x".into()),
+        ];
+        let range = Range::from_sparse(
+            cells
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let row = u32::try_from(i / 2).expect("test fixture has < u32::MAX rows");
+                    let col = u32::try_from(i % 2).expect("test fixture has < u32::MAX cols");
+                    calamine::Cell::new((row, col), v)
+                })
+                .collect(),
+        );
+        let data = sheet_data_from_range("S".into(), &range);
+        assert_eq!(data.headers, vec!["a", "b"]);
+        assert_eq!(data.rows, vec![vec!["1", ""], vec!["2", "x"]]);
+    }
+
+    #[test]
+    fn cell_value_renders_empty_as_the_empty_string() {
+        assert_eq!(cell_value(&Data::Empty), "");
+        assert_eq!(cell_value(&Data::Bool(true)), "true");
+        assert_eq!(cell_value(&Data::Float(9.5)), "9.5");
     }
 
     #[test]
