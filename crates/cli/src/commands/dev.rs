@@ -20,17 +20,14 @@ Examples:
 
 /// Refusal message when `APP_ENV` names a production environment.
 const PRODUCTION_REFUSAL: &str = "\
-`charter dev` enables an email/password login for the control plane \
-and is not safe to run in production. APP_ENV says this is production; \
-use `charter serve` with OIDC_ISSUER_URL configured instead.";
+`charter dev` enables an email/password login for the control plane and is \
+not safe to run in production; APP_ENV says this is production";
 
 /// Refusal message when the target database already has control-plane
 /// admins, the signal a fresh dev database doesn't have.
 const EXISTING_ADMINS_REFUSAL: &str = "\
-refusing to start: this database already has control-plane admins, which \
-usually means it's a real deployment rather than a fresh dev database. \
-`charter dev` mounts a password-based control-plane login. Pass \
---dangerously-allow-existing-admins to start anyway.";
+this database already has control-plane admins, which usually means it's a \
+real deployment rather than a fresh dev database";
 
 /// Run the API server in development mode
 ///
@@ -89,20 +86,23 @@ pub(crate) struct DevArgs {
 }
 
 impl DevArgs {
-    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Catches running the wrong subcommand on a real host. `serve.rs`
         // simply has no code that can build a `DevIssuer`.
         if server::is_production() {
-            return Err(std::io::Error::other(PRODUCTION_REFUSAL));
+            return Err(crate::CliError::new(
+                crate::Code::RuntimeProductionRefused,
+                PRODUCTION_REFUSAL,
+            )
+            .with_step("Use `charter serve` with OIDC_ISSUER_URL configured instead."));
         }
 
         let database_url = crate::settings::database_url()?;
 
         // Kept in memory only, so a restart invalidates every token it issued.
-        let dev_issuer = Arc::new(
-            DevIssuer::generate(ADMIN_AUDIENCE)
-                .map_err(|err| std::io::Error::other(err.to_string()))?,
-        );
+        let dev_issuer = Arc::new(DevIssuer::generate(ADMIN_AUDIENCE).map_err(|err| {
+            crate::CliError::new(crate::Code::AuthKeyGenerationFailed, err.to_string())
+        })?);
 
         // Before the banner, so the password prints with the startup output.
         let seeded = bootstrap_dev_admin(&database_url, self.dangerously_allow_existing_admins)?;
@@ -154,7 +154,9 @@ impl DevArgs {
                 dev_issuer: Some(dev_issuer),
             },
         )
-        .run()
+        .run()?;
+
+        Ok(())
     }
 }
 
@@ -181,34 +183,41 @@ const fn admins_refusal(
 fn bootstrap_dev_admin(
     database_url: &str,
     allow_existing_admins: bool,
-) -> std::io::Result<Option<String>> {
+) -> crate::Result<Option<String>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
 
     rt.block_on(async {
         let options = db::ConnectOptions::new(database_url.to_owned());
-        let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+        let pool = db::connect(&options)
+            .await
+            .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
         // The server does this too, but seeding needs the tables now.
         db::ensure_schema(&pool, &[ledger::STATEMENTS])
             .await
-            .map_err(std::io::Error::other)?;
+            .map_err(crate::CliError::from)?;
 
         let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool));
         let admins = Admins::new(db);
 
-        let has_existing_admins = admins.any_exist().await.map_err(std::io::Error::other)?;
+        let has_existing_admins = admins.any_exist().await.map_err(crate::CliError::from)?;
         if let Some(reason) = admins_refusal(has_existing_admins, allow_existing_admins) {
-            return Err(std::io::Error::other(reason));
+            return Err(
+                crate::CliError::new(crate::Code::RuntimeProductionRefused, reason)
+                    .with_detail("`charter dev` mounts a password-based control-plane login.")
+                    .with_step("Use `charter serve` against a real deployment.")
+                    .with_step("Or pass --dangerously-allow-existing-admins to start anyway."),
+            );
         }
         if has_existing_admins {
             return Ok(None);
         }
 
         let password = tokens::random_api_key("");
-        let password_hash =
-            password::hash(&password).map_err(|err| std::io::Error::other(err.to_string()))?;
+        let password_hash = password::hash(&password)
+            .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))?;
 
         admins
             .create(CreateAdmin {
@@ -217,7 +226,7 @@ fn bootstrap_dev_admin(
                 password_hash: Some(password_hash),
             })
             .await
-            .map_err(std::io::Error::other)?;
+            .map_err(crate::CliError::from)?;
 
         Ok(Some(password))
     })

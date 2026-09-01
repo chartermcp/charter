@@ -60,7 +60,7 @@ pub(crate) struct WorkArgs {
 }
 
 impl WorkArgs {
-    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         // Multi-thread, unlike the one-shot `migrate`/`import`: this process
@@ -71,11 +71,13 @@ impl WorkArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             db::ensure_schema(&pool, &[ledger::STATEMENTS])
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(crate::CliError::from)?;
 
             // The shared allow-list unless `--queue` narrowed it.
             let queues = if self.queues.is_empty() {
@@ -106,7 +108,10 @@ impl WorkArgs {
                     drop(tokio::signal::ctrl_c().await);
                 })
                 .await
-                .map_err(std::io::Error::other)
+                .map_err(|e| {
+                    crate::CliError::new(crate::Code::DbQueryFailed, "the queue worker failed")
+                        .with_detail(e.to_string())
+                })
         })
     }
 }

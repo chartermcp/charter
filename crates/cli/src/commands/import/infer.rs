@@ -48,7 +48,7 @@ impl Inferred {
     /// Re-read the source file's rows, headed by the field names the columns
     /// map to rather than the file's own headers, so the importer maps every
     /// column to the field inference created for it.
-    pub(super) fn rows(&self) -> io::Result<ParsedCsv> {
+    pub(super) fn rows(&self) -> crate::Result<ParsedCsv> {
         let headers: Vec<String> = self
             .fields
             .iter()
@@ -58,7 +58,7 @@ impl Inferred {
         let rows = match &self.origin {
             Origin::Excel { path, sheet } => {
                 excel::read_sheet(path, sheet)
-                    .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?
+                    .map_err(|e| parse_failed(path, &e))?
                     .rows
             }
             Origin::Csv { path } => read_csv(path)?.rows,
@@ -68,13 +68,23 @@ impl Inferred {
     }
 }
 
+/// A CSV or spreadsheet that could not be parsed, named so the operator knows
+/// which file to look at.
+fn parse_failed(path: &Path, err: &impl std::fmt::Display) -> crate::CliError {
+    crate::CliError::new(
+        crate::Code::ImportParseFailed,
+        format!("could not read {}", path.display()),
+    )
+    .with_detail(err.to_string())
+}
+
 /// Read a CSV file, naming the path in any failure — `File::open`'s own error
 /// says only "No such file or directory".
-fn read_csv(path: &Path) -> io::Result<ParsedCsv> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-    csv_import::parse_csv(io::BufReader::new(file))
-        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+fn read_csv(path: &Path) -> crate::Result<ParsedCsv> {
+    let file = std::fs::File::open(path).map_err(|e| {
+        crate::CliError::from(io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    })?;
+    csv_import::parse_csv(io::BufReader::new(file)).map_err(|e| parse_failed(path, &e))
 }
 
 /// Borrow an inferred field as the shape the importer validates against.
@@ -118,18 +128,30 @@ pub(super) fn from_excel(
     path: &Path,
     sheet: Option<&str>,
     resource: Option<&str>,
-) -> io::Result<Vec<Inferred>> {
-    let workbook =
-        excel::parse(path).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+) -> crate::Result<Vec<Inferred>> {
+    let workbook = excel::parse(path).map_err(|e| parse_failed(path, &e))?;
 
     let sheets = match sheet {
         Some(wanted) => {
+            // Collected before `into_iter` consumes the workbook, so the
+            // failure can list what the file actually contains.
+            let available = workbook
+                .sheets
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             let found = workbook
                 .sheets
                 .into_iter()
                 .find(|s| s.name == wanted)
                 .ok_or_else(|| {
-                    io::Error::other(format!("{} has no sheet named `{wanted}`", path.display()))
+                    crate::CliError::new(
+                        crate::Code::ImportSheetNotFound,
+                        format!("{} has no sheet named `{wanted}`", path.display()),
+                    )
+                    .with_detail(format!("sheets in this workbook: {available}"))
+                    .with_step("Pass --sheet with one of the names above.")
                 })?;
             vec![found]
         }
@@ -155,7 +177,7 @@ pub(super) fn from_excel(
 
 /// Infer one resource from a CSV file's header row. Every column is a string:
 /// a CSV carries no type information.
-pub(super) fn from_csv(path: &Path, resource: Option<&str>) -> io::Result<Vec<Inferred>> {
+pub(super) fn from_csv(path: &Path, resource: Option<&str>) -> crate::Result<Vec<Inferred>> {
     let parsed = read_csv(path)?;
 
     let origin = Origin::Csv {
@@ -167,10 +189,14 @@ pub(super) fn from_csv(path: &Path, resource: Option<&str>) -> io::Result<Vec<In
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(|| {
-                io::Error::other(format!(
-                    "{} has no file name to take a resource name from; pass --resource",
-                    path.display()
-                ))
+                crate::CliError::new(
+                    crate::Code::ImportUnusableColumn,
+                    format!(
+                        "{} has no file name to take a resource name from",
+                        path.display()
+                    ),
+                )
+                .with_step("Pass --resource to name the resource explicitly.")
             })?
             .to_owned(),
     };
@@ -187,33 +213,43 @@ fn build(
     name: String,
     columns: impl Iterator<Item = (String, config::FieldType)>,
     origin: Origin,
-) -> io::Result<Inferred> {
+) -> crate::Result<Inferred> {
     let mut fields: Vec<InferredField> = Vec::new();
     for (header, ty) in columns {
         let field_name = slugify(&header).ok_or_else(|| {
-            io::Error::other(format!(
-                "{}: column `{header}` has no letters or digits to name a field after",
-                origin.label()
-            ))
+            crate::CliError::new(
+                crate::Code::ImportUnusableColumn,
+                format!(
+                    "{}: column `{header}` has no letters or digits to name a field after",
+                    origin.label()
+                ),
+            )
+            .with_step("Rename the column in the file to something with letters or digits.")
         })?;
         if registry::rules::is_standard_column(&field_name) {
-            return Err(io::Error::other(format!(
-                "{}: column `{header}` maps to the field `{field_name}`, which is one of a \
-                 record's own columns and would never be readable back; rename the column in \
-                 the file",
-                origin.label()
-            )));
+            return Err(crate::CliError::new(
+                crate::Code::ImportUnusableColumn,
+                format!(
+                    "{}: column `{header}` maps to the field `{field_name}`, which is one of a \
+                     record's own columns and would never be readable back",
+                    origin.label()
+                ),
+            )
+            .with_step("Rename the column in the file."));
         }
         if fields.iter().any(|f| f.field.name == field_name) {
-            return Err(io::Error::other(format!(
-                "{}: columns `{}` and `{header}` both map to the field `{field_name}`; \
-                 rename one in the file",
-                origin.label(),
-                fields
-                    .iter()
-                    .find(|f| f.field.name == field_name)
-                    .map_or("", |f| f.source_column.as_str()),
-            )));
+            return Err(crate::CliError::new(
+                crate::Code::ImportUnusableColumn,
+                format!(
+                    "{}: columns `{}` and `{header}` both map to the field `{field_name}`",
+                    origin.label(),
+                    fields
+                        .iter()
+                        .find(|f| f.field.name == field_name)
+                        .map_or("", |f| f.source_column.as_str()),
+                ),
+            )
+            .with_step("Rename one of them in the file."));
         }
         fields.push(InferredField {
             field: field(&name, field_name, ty, &header),
@@ -222,10 +258,11 @@ fn build(
     }
 
     if fields.is_empty() {
-        return Err(io::Error::other(format!(
-            "{} has no columns to build a resource from",
-            origin.label()
-        )));
+        return Err(crate::CliError::new(
+            crate::Code::ImportUnusableColumn,
+            format!("{} has no columns to build a resource from", origin.label()),
+        )
+        .with_step("Give the file a header row naming each column."));
     }
 
     Ok(Inferred {
@@ -275,12 +312,16 @@ const fn field_type(ty: excel::ColumnType) -> config::FieldType {
     }
 }
 
-fn resource_name(raw: &str, origin: &Origin) -> io::Result<String> {
+fn resource_name(raw: &str, origin: &Origin) -> crate::Result<String> {
     slugify(raw).ok_or_else(|| {
-        io::Error::other(format!(
-            "{}: `{raw}` has no letters or digits to name a resource after; pass --resource",
-            origin.label()
-        ))
+        crate::CliError::new(
+            crate::Code::ImportUnusableColumn,
+            format!(
+                "{}: `{raw}` has no letters or digits to name a resource after",
+                origin.label()
+            ),
+        )
+        .with_step("Pass --resource to name the resource explicitly.")
     })
 }
 
@@ -394,7 +435,9 @@ mod tests {
     fn rejects_a_column_named_after_a_record_column() {
         let columns = [("ID".to_owned(), config::FieldType::Number)];
         let err = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap_err();
-        assert!(err.to_string().contains("rename the column"), "{err}");
+
+        assert_eq!(err.code(), crate::Code::ImportUnusableColumn);
+        assert!(err.next_steps()[0].contains("Rename the column"), "{err}");
     }
 
     #[test]

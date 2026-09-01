@@ -143,7 +143,7 @@ fn is_build_artifact(path: &Path) -> bool {
 /// Detect installed agent CLIs and print, to stderr, the command that
 /// registers `charter mcp` with each — or a generic config snippet when none
 /// are found.
-pub(super) fn report_registration_commands(project_dir: &Path) -> std::io::Result<()> {
+pub(super) fn report_registration_commands(project_dir: &Path) -> crate::Result<()> {
     // `project_dir` may have been given as a relative PATH argument, so the
     // printed command needs an absolute `.env` to work from any directory.
     let env_path = std::fs::canonicalize(project_dir)
@@ -219,7 +219,6 @@ fn indent(block: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::io;
 
     use super::*;
 
@@ -315,7 +314,7 @@ mod tests {
     #[test]
     fn charter_invocation_falls_back_when_current_exe_fails() {
         let (invocation, warning) =
-            charter_invocation(|_| false, || Err(io::Error::other("no current exe")));
+            charter_invocation(|_| false, || Err(std::io::Error::other("no current exe")));
 
         assert_eq!(invocation, "charter");
         assert!(warning.is_some_and(|w| w.contains("PATH")));

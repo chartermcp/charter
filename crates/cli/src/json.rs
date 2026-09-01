@@ -4,8 +4,7 @@
 use serde::Serialize;
 
 /// Serialize `value` as pretty JSON on stdout.
-pub(crate) fn print(value: &impl Serialize) -> std::io::Result<()> {
-    serde_json::to_string_pretty(value)
-        .map_err(std::io::Error::other)
-        .and_then(|t| crate::output::result(format_args!("{t}")))
+pub(crate) fn print(value: &impl Serialize) -> crate::Result<()> {
+    let text = serde_json::to_string_pretty(value)?;
+    crate::output::result(format_args!("{text}"))
 }

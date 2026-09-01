@@ -103,7 +103,7 @@ enum KeyCommand {
 }
 
 impl ServiceAccountArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> crate::Result<()> {
         // Checked before any DB work: a usage error shouldn't have to wait on a
         // database connection. Only reachable when nothing can be asked, i.e.
         // off a terminal.
@@ -121,7 +121,9 @@ impl ServiceAccountArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
             let accounts = ServiceAccounts::new(Arc::clone(&db));
             let keys = ApiKeys::new(db);
@@ -148,7 +150,7 @@ impl ServiceAccountArgs {
                     let row = accounts
                         .create(input)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!(
                         "Created service account `{}` with role `{}`",
                         row.name, row.role
@@ -157,7 +159,7 @@ impl ServiceAccountArgs {
                 }
 
                 ServiceAccountCommand::List => {
-                    let rows = accounts.list().await.map_err(std::io::Error::other)?;
+                    let rows = accounts.list().await.map_err(crate::CliError::from)?;
                     if rows.is_empty() {
                         output::status(format_args!("No service accounts."))?;
                         return Ok(());
@@ -176,7 +178,7 @@ impl ServiceAccountArgs {
                     accounts
                         .set_disabled(row.id, true)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!(
                         "Disabled `{name}`. Its keys stop authenticating within 60s \
                          (the auth cache TTL)."
@@ -188,7 +190,7 @@ impl ServiceAccountArgs {
                     accounts
                         .set_disabled(row.id, false)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!("Enabled `{name}`."))?;
                 }
 
@@ -197,7 +199,7 @@ impl ServiceAccountArgs {
                     accounts
                         .delete(row.id)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!("Deleted `{name}` and all of its keys."))?;
                 }
 
@@ -273,7 +275,7 @@ impl Partial {
         self,
         reader: &mut dyn BufRead,
         writer: &mut dyn Write,
-    ) -> std::io::Result<CreateServiceAccount> {
+    ) -> crate::Result<CreateServiceAccount> {
         let name = match self.name {
             Some(given) => given,
             None => interactive::ask(
@@ -304,7 +306,7 @@ impl Partial {
 async fn resolve_account_name(
     accounts: &ServiceAccounts,
     given: Option<&str>,
-) -> std::io::Result<String> {
+) -> crate::Result<String> {
     if let Some(given) = given {
         return Ok(given.to_owned());
     }
@@ -338,7 +340,7 @@ async fn handle_key(
     accounts: &ServiceAccounts,
     keys: &ApiKeys,
     command: &KeyCommand,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     match command {
         KeyCommand::Create { name, label } => {
             let name = resolve_account_name(accounts, name.as_deref()).await?;
@@ -353,7 +355,7 @@ async fn handle_key(
                 expires_at: None,
             })
             .await
-            .map_err(std::io::Error::other)?;
+            .map_err(crate::CliError::from)?;
 
             // Status to stderr, key to stdout, so `... | pbcopy` gets only the
             // key. This is the only time the plaintext exists anywhere.
@@ -368,7 +370,7 @@ async fn handle_key(
             let rows = keys
                 .list_for_service_account(account.id)
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(crate::CliError::from)?;
             if rows.is_empty() {
                 output::status(format_args!("No keys for `{name}`."))?;
                 return Ok(());
@@ -386,13 +388,16 @@ async fn handle_key(
         }
 
         KeyCommand::Revoke { id } => {
-            let deleted = keys.delete(*id).await.map_err(std::io::Error::other)?;
+            let deleted = keys.delete(*id).await.map_err(crate::CliError::from)?;
             if deleted {
                 output::status(format_args!(
                     "Revoked key {id}. It stops authenticating within 60s (the auth cache TTL)."
                 ))?;
             } else {
-                return Err(std::io::Error::other(format!("no key with id {id}")));
+                return Err(crate::CliError::not_found(
+                    format!("no key with id {id}"),
+                    "charter service-account key ls",
+                ));
             }
         }
     }
@@ -404,12 +409,17 @@ async fn handle_key(
 async fn require_account(
     accounts: &ServiceAccounts,
     name: &str,
-) -> std::io::Result<db::auth::ServiceAccountRow> {
+) -> crate::Result<db::auth::ServiceAccountRow> {
     accounts
         .find_by_name(name)
         .await
-        .map_err(std::io::Error::other)?
-        .ok_or_else(|| std::io::Error::other(format!("no service account named `{name}`")))
+        .map_err(crate::CliError::from)?
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no service account named `{name}`"),
+                "charter service-account ls",
+            )
+        })
 }
 
 #[cfg(test)]

@@ -14,6 +14,9 @@ pub(crate) struct Ctx {
     // nothing currently reads it back.
     #[expect(dead_code)]
     pub verbosity: u8,
+    /// Whether `--json` was passed. Read by every subcommand that can emit a
+    /// machine-readable result.
+    pub json: bool,
     // Not `pub`: `telemetry()` is the one place that does the `Arc::clone`,
     // centralizing what would otherwise be a `clippy::clone_on_ref_ptr` at
     // every call site.
@@ -21,9 +24,10 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
-    pub(crate) const fn new(verbosity: u8, telemetry: otel::Handle) -> Self {
+    pub(crate) const fn new(verbosity: u8, json: bool, telemetry: otel::Handle) -> Self {
         Self {
             verbosity,
+            json,
             telemetry,
         }
     }

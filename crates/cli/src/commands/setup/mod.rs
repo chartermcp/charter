@@ -3,7 +3,9 @@
 mod clients;
 mod templates;
 
-use std::io::{self, BufRead, IsTerminal, Result, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
+
+use crate::Result;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -137,18 +139,20 @@ fn default_name(dir: &Path) -> Option<String> {
 
 fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
+        return Err(crate::CliError::new(
+            crate::Code::ArgsMissingRequired,
             "API name cannot be empty",
-        ));
+        )
+        .with_step("Pass a name with `--name`, or accept the directory-name default."));
     }
     // The name goes into .env as a quoted value; a quote of its own would end
     // the value early and change what the rest of the line means.
     if name.contains('"') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
+        return Err(crate::CliError::new(
+            crate::Code::ConfigInvalidFile,
             "API name cannot contain a double quote",
-        ));
+        )
+        .with_step("The name is written into .env as a quoted value; choose one without `\"`."));
     }
     Ok(())
 }
@@ -216,7 +220,7 @@ fn ignore_env_file(dir: &Path) -> Result<()> {
             write_file(dir, GITIGNORE_FILE, &contents, false)?;
             return Ok(());
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
 
     if existing.lines().any(|line| line.trim() == ENV_FILE) {
@@ -497,14 +501,14 @@ mod tests {
     fn validate_name_rejects_an_empty_name() {
         let err = validate_name("").unwrap_err();
 
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(err.code(), crate::Code::ArgsMissingRequired);
     }
 
     #[test]
     fn validate_name_rejects_a_name_containing_a_double_quote() {
         let err = validate_name("my \"api\"").unwrap_err();
 
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(err.code(), crate::Code::ConfigInvalidFile);
     }
 
     #[test]

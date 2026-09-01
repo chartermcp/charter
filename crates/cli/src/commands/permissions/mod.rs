@@ -46,10 +46,6 @@ Examples:
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct PermissionsArgs {
-    /// Print machine-readable JSON on stdout instead of columns
-    #[arg(long, global = true)]
-    json: bool,
-
     #[command(subcommand)]
     command: PermissionsCommand,
 }
@@ -195,16 +191,17 @@ enum PermissionsCommand {
 }
 
 impl PermissionsArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Checked before any DB work, mirroring `fields/mod.rs`'s `--yes`
         // guard: never prompts, so this is safe for scripts and agents.
         if let PermissionsCommand::Delete { yes, .. } = &self.command
             && !*yes
         {
-            return Err(std::io::Error::other(
-                "`permissions delete` permanently revokes the permission. Re-run with `--yes` \
-                 to confirm.",
-            ));
+            return Err(crate::CliError::new(
+                crate::Code::ArgsConfirmationRequired,
+                "`permissions delete` permanently revokes the permission",
+            )
+            .with_step("Re-run with `--yes` to confirm."));
         }
 
         // Also checked before any DB work: a usage error shouldn't have to wait
@@ -217,7 +214,7 @@ impl PermissionsArgs {
             fields,
             ..
         } = &self.command
-            && !interactive::available(self.json)
+            && !interactive::available(ctx.json)
             && let Err(given) = (Partial {
                 resource: resource.clone(),
                 role: role.clone(),
@@ -226,7 +223,7 @@ impl PermissionsArgs {
             })
             .complete()
         {
-            return Err(interactive::missing(given.missing_arg(), self.json));
+            return Err(interactive::missing(given.missing_arg(), ctx.json));
         }
 
         let database_url = crate::settings::database_url()?;
@@ -237,7 +234,9 @@ impl PermissionsArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
             let registry = registry::Permissions::new(Arc::clone(&db));
             // `db::Resources` has `find()`, which accepts a UUID or a name
@@ -250,7 +249,7 @@ impl PermissionsArgs {
                     handle_list(
                         &registry,
                         &finder,
-                        self.json,
+                        ctx.json,
                         resource.as_deref(),
                         role.as_deref(),
                     )
@@ -261,7 +260,7 @@ impl PermissionsArgs {
                     resource,
                     role,
                     action,
-                } => handle_view(&finder, self.json, resource, role, action).await,
+                } => handle_view(&finder, ctx.json, resource, role, action).await,
 
                 PermissionsCommand::Create {
                     resource,
@@ -279,7 +278,7 @@ impl PermissionsArgs {
                     };
                     let answers = match given.complete() {
                         Ok(answers) => answers,
-                        Err(given) if interactive::available(self.json) => {
+                        Err(given) if interactive::available(ctx.json) => {
                             let choices = resource_names(&finder).await?;
                             let (mut reader, mut writer) = interactive::streams();
                             given.prompt(
@@ -290,7 +289,7 @@ impl PermissionsArgs {
                             )?
                         }
                         Err(given) => {
-                            return Err(interactive::missing(given.missing_arg(), self.json));
+                            return Err(interactive::missing(given.missing_arg(), ctx.json));
                         }
                     };
 
@@ -305,7 +304,7 @@ impl PermissionsArgs {
                         filters: array_items(filters.as_ref()),
                         checks: array_items(checks.as_ref()),
                     };
-                    handle_create(&registry, self.json, resource_row, input).await
+                    handle_create(&registry, ctx.json, resource_row, input).await
                 }
 
                 PermissionsCommand::Update {
@@ -330,7 +329,7 @@ impl PermissionsArgs {
                         filters: patch_array(filters.as_ref(), *clear_filters),
                         checks: patch_array(checks.as_ref(), *clear_checks),
                     };
-                    handle_update(&registry, self.json, resource_row, target, input).await
+                    handle_update(&registry, ctx.json, resource_row, target, input).await
                 }
 
                 PermissionsCommand::Delete {
@@ -341,7 +340,7 @@ impl PermissionsArgs {
                 } => {
                     let (resource_row, target) =
                         require_permission(&finder, resource, role, action).await?;
-                    handle_delete(&registry, self.json, resource_row, target).await
+                    handle_delete(&registry, ctx.json, resource_row, target).await
                 }
             }
         })
@@ -415,7 +414,7 @@ impl Partial {
         menus: interactive::Menus,
         reader: &mut dyn BufRead,
         writer: &mut dyn Write,
-    ) -> std::io::Result<Answers> {
+    ) -> crate::Result<Answers> {
         let resource = match self.resource {
             Some(given) => given,
             None if choices.is_empty() => {
@@ -466,7 +465,7 @@ impl Partial {
 /// An empty answer grants *nothing* rather than everything, which looks like a
 /// successful command that silently does nothing — so it has to be confirmed
 /// rather than just accepted.
-fn prompt_fields(reader: &mut dyn BufRead, writer: &mut dyn Write) -> std::io::Result<Vec<String>> {
+fn prompt_fields(reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<Vec<String>> {
     for _ in 0..MAX_ATTEMPTS {
         let answer = interactive::ask(
             Ask::text("Fields visible to this role, comma-separated")
@@ -486,15 +485,17 @@ fn prompt_fields(reader: &mut dyn BufRead, writer: &mut dyn Write) -> std::io::R
             return Ok(Vec::new());
         }
     }
-    Err(std::io::Error::other(
+    Err(crate::CliError::new(
+        crate::Code::ArgsMissingRequired,
         "no fields given; a permission's field list is what the role can actually see",
-    ))
+    )
+    .with_step("Pass --fields with at least one field name."))
 }
 
 /// Existing resource names, for the wizard's resource menu. A lookup failure
 /// is not fatal: fall back to typing a name and let `require_resource` report
 /// the real problem.
-async fn resource_names(finder: &db::Resources) -> std::io::Result<Vec<String>> {
+async fn resource_names(finder: &db::Resources) -> crate::Result<Vec<String>> {
     Ok(finder
         .list()
         .await
@@ -508,7 +509,7 @@ async fn handle_list(
     json: bool,
     resource: Option<&str>,
     role: Option<&str>,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let resource_id = match resource {
         Some(name) => Some(require_resource(finder, name).await?.id),
         None => None,
@@ -540,7 +541,7 @@ async fn handle_list(
 
     // Unscoped: one extra lookup to label each row with its resource name
     // rather than a raw `resource_id` uuid.
-    let resources = finder.list().await.map_err(std::io::Error::other)?;
+    let resources = finder.list().await.map_err(crate::CliError::from)?;
     let name_by_id: HashMap<Uuid, String> = resources.into_iter().map(|r| (r.id, r.name)).collect();
     let table_rows: Vec<Vec<String>> = rows
         .iter()
@@ -585,7 +586,7 @@ async fn handle_view(
     resource: &str,
     role: &str,
     action: &str,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let (resource_row, target) = require_permission(finder, resource, role, action).await?;
 
     if json {
@@ -599,7 +600,7 @@ async fn handle_create(
     json: bool,
     resource: db::ResourceRow,
     input: types::CreatePermissionInput,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let row = registry
         .create(input)
         .await
@@ -625,17 +626,21 @@ async fn handle_update(
     resource_row: db::ResourceRow,
     target: db::PermissionRow,
     input: types::UpdatePermissionInput,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let updated = registry
         .update(target.id, input)
         .await
         .map_err(|e| errors::render_registry_error(e, Some(&resource_row.name)))?
         .ok_or_else(|| {
-            std::io::Error::other(format!(
-                "permission for role `{}` to `{}` on resource `{}` was deleted by something \
-                 else while this command ran",
-                target.role, target.action, resource_row.name
-            ))
+            crate::CliError::new(
+                crate::Code::RegistryConcurrentModification,
+                format!(
+                    "permission for role `{}` to `{}` on resource `{}` was deleted by something \
+                     else while this command ran",
+                    target.role, target.action, resource_row.name
+                ),
+            )
+            .with_step("Re-run the command to see the current state.")
         })?;
 
     note(
@@ -658,17 +663,21 @@ async fn handle_delete(
     json: bool,
     resource_row: db::ResourceRow,
     target: db::PermissionRow,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let deleted = registry
         .delete(target.id)
         .await
         .map_err(|e| errors::render_registry_error(e, Some(&resource_row.name)))?;
     if !deleted {
-        return Err(std::io::Error::other(format!(
-            "permission for role `{}` to `{}` on resource `{}` was deleted by something else \
-             while this command ran",
-            target.role, target.action, resource_row.name
-        )));
+        return Err(crate::CliError::new(
+            crate::Code::RegistryConcurrentModification,
+            format!(
+                "permission for role `{}` to `{}` on resource `{}` was deleted by something \
+                 else while this command ran",
+                target.role, target.action, resource_row.name
+            ),
+        )
+        .with_step("Re-run the command to see the current state."));
     }
 
     // One query against `permissions` alone — cheaper than re-`find`ing,
@@ -714,13 +723,18 @@ async fn handle_delete(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors
 /// `fields/mod.rs`'s `require_resource`.
-async fn require_resource(finder: &db::Resources, name: &str) -> std::io::Result<db::ResourceRow> {
+async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
     finder
         .find(name)
         .await
-        .map_err(std::io::Error::other)?
+        .map_err(crate::CliError::from)?
         .map(|found| found.resource)
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{name}`")))
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{name}`"),
+                "charter resources ls",
+            )
+        })
 }
 
 /// Resolve `resource` and then the permission granted to `role` for
@@ -732,28 +746,34 @@ async fn require_permission(
     resource: &str,
     role: &str,
     action: &str,
-) -> std::io::Result<(db::ResourceRow, db::PermissionRow)> {
+) -> crate::Result<(db::ResourceRow, db::PermissionRow)> {
     let found = finder
         .find(resource)
         .await
-        .map_err(std::io::Error::other)?
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{resource}`")))?;
+        .map_err(crate::CliError::from)?
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{resource}`"),
+                "charter resources ls",
+            )
+        })?;
 
     let matched = found
         .permissions
         .into_iter()
         .find(|p| p.role == role && p.action == action)
         .ok_or_else(|| {
-            std::io::Error::other(format!(
-                "resource `{resource}` has no permission for role `{role}` to `{action}`"
-            ))
+            crate::CliError::not_found(
+                format!("resource `{resource}` has no permission for role `{role}` to `{action}`"),
+                &format!("charter permissions ls {resource}"),
+            )
         })?;
 
     Ok((found.resource, matched))
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.
-fn note(json: bool, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+fn note(json: bool, args: std::fmt::Arguments<'_>) -> crate::Result<()> {
     if json {
         return Ok(());
     }
@@ -882,16 +902,6 @@ mod tests {
     fn the_derive_is_well_formed() {
         <PermissionsArgs as clap::Args>::augment_args(clap::Command::new("permissions"))
             .debug_assert();
-    }
-
-    #[test]
-    fn json_flag_parses_before_the_subcommand() {
-        assert!(parse(&["permissions", "--json", "list"]).json);
-    }
-
-    #[test]
-    fn json_flag_parses_after_the_subcommand() {
-        assert!(parse(&["permissions", "list", "--json"]).json);
     }
 
     #[test]

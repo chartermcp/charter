@@ -99,29 +99,38 @@ enum AdminCommand {
 }
 
 impl AdminArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
-        // Checked before touching the database so the refusal is immediate and
-        // unambiguous. Defense in depth only: the dev issuer that consumes this
-        // hash cannot be constructed under `charter serve` at all.
+    /// Everything checked before a database connection is opened, so a usage
+    /// error or a refusal costs nothing.
+    fn preflight(&self) -> crate::Result<()> {
+        // Defense in depth only: the dev issuer that consumes this hash cannot
+        // be constructed under `charter serve` at all.
         if let AdminCommand::Create {
             password: Some(_), ..
         } = &self.command
             && server::is_production()
         {
-            return Err(std::io::Error::other(
-                "`--password` sets a credential for the `charter dev` login, which is \
-                 never enabled in production. Refusing because APP_ENV is production.",
-            ));
+            return Err(crate::CliError::new(
+                crate::Code::RuntimeProductionRefused,
+                "`--password` sets a credential for the `charter dev` login, which is never \
+                 enabled in production",
+            )
+            .with_detail("Refusing because APP_ENV says this is production.")
+            .with_step("Drop `--password` and bind an OIDC identity instead."));
         }
 
-        // Also checked before any DB work: a usage error shouldn't have to wait
-        // on a database connection. Only reachable when nothing can be asked —
-        // under `--json`, or off a terminal.
+        // Only reachable when nothing can be asked — under `--json`, or off a
+        // terminal.
         if !interactive::available(false)
             && let Some(arg) = self.command.missing_arg()
         {
             return Err(interactive::missing(arg, false));
         }
+
+        Ok(())
+    }
+
+    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> crate::Result<()> {
+        self.preflight()?;
 
         let database_url = crate::settings::database_url()?;
 
@@ -131,7 +140,9 @@ impl AdminArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
             let admins = Admins::new(Arc::clone(&db));
             let identities = AdminIdentities::new(db);
@@ -147,7 +158,9 @@ impl AdminArgs {
                     let password_hash = password
                         .as_deref()
                         .map(|p| {
-                            password::hash(p).map_err(|err| std::io::Error::other(err.to_string()))
+                            password::hash(p).map_err(|err| {
+                                crate::CliError::new(crate::Code::AuthHashFailed, err.to_string())
+                            })
                         })
                         .transpose()?;
 
@@ -171,7 +184,7 @@ impl AdminArgs {
                             password_hash,
                         })
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
 
                     output::status(format_args!(
                         "Created admin `{}`. Their first sign-in with a verified \
@@ -182,7 +195,7 @@ impl AdminArgs {
                 }
 
                 AdminCommand::List => {
-                    let rows = admins.list().await.map_err(std::io::Error::other)?;
+                    let rows = admins.list().await.map_err(crate::CliError::from)?;
                     if rows.is_empty() {
                         output::status(format_args!(
                             "No admins. Create one with `charter admin create`."
@@ -193,7 +206,7 @@ impl AdminArgs {
                         let linked = identities
                             .list_for_admin(row.id)
                             .await
-                            .map_err(std::io::Error::other)?;
+                            .map_err(crate::CliError::from)?;
                         let state = if row.disabled { "disabled" } else { "enabled" };
                         let bindings = if linked.is_empty() {
                             "unclaimed".to_owned()
@@ -216,7 +229,7 @@ impl AdminArgs {
                     admins
                         .set_disabled(row.id, true)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!("Disabled `{email}`."))?;
                 }
 
@@ -225,7 +238,7 @@ impl AdminArgs {
                     admins
                         .set_disabled(row.id, false)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!("Enabled `{email}`."))?;
                 }
 
@@ -243,7 +256,7 @@ impl AdminArgs {
                             email: row.email.clone(),
                         })
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     output::status(format_args!("Linked {issuer}#{subject} to `{email}`."))?;
                 }
 
@@ -251,18 +264,19 @@ impl AdminArgs {
                     let removed = identities
                         .unlink(issuer, subject)
                         .await
-                        .map_err(std::io::Error::other)?;
+                        .map_err(crate::CliError::from)?;
                     if !removed {
-                        return Err(std::io::Error::other(format!(
-                            "no identity bound for {issuer}#{subject}"
-                        )));
+                        return Err(crate::CliError::not_found(
+                            format!("no identity bound for {issuer}#{subject}"),
+                            "charter admin ls",
+                        ));
                     }
                     output::status(format_args!("Unlinked {issuer}#{subject}."))?;
                 }
 
                 AdminCommand::Delete { email } => {
                     let row = require_admin(&admins, email).await?;
-                    admins.delete(row.id).await.map_err(std::io::Error::other)?;
+                    admins.delete(row.id).await.map_err(crate::CliError::from)?;
                     output::status(format_args!(
                         "Deleted `{email}` and all of its identity bindings."
                     ))?;
@@ -276,12 +290,14 @@ impl AdminArgs {
 
 /// Look up by email, turning "no such admin" into a clear error rather than a
 /// silent no-op.
-async fn require_admin(admins: &Admins, email: &str) -> std::io::Result<db::auth::AdminRow> {
+async fn require_admin(admins: &Admins, email: &str) -> crate::Result<db::auth::AdminRow> {
     admins
         .find_by_email(email)
         .await
-        .map_err(std::io::Error::other)?
-        .ok_or_else(|| std::io::Error::other(format!("no admin with email `{email}`")))
+        .map_err(crate::CliError::from)?
+        .ok_or_else(|| {
+            crate::CliError::not_found(format!("no admin with email `{email}`"), "charter admin ls")
+        })
 }
 
 impl AdminCommand {
@@ -330,7 +346,7 @@ impl Partial {
         self,
         reader: &mut dyn BufRead,
         writer: &mut dyn Write,
-    ) -> std::io::Result<(String, String)> {
+    ) -> crate::Result<(String, String)> {
         let email = match self.email {
             Some(given) => given,
             None => interactive::ask(

@@ -46,10 +46,6 @@ Examples:
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct FieldsArgs {
-    /// Print machine-readable JSON on stdout instead of columns
-    #[arg(long, global = true)]
-    json: bool,
-
     #[command(subcommand)]
     command: FieldsCommand,
 }
@@ -290,25 +286,26 @@ enum FieldsCommand {
 }
 
 impl FieldsArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Checked before any DB work, mirroring `resources/mod.rs`'s `--yes`
         // guard: never prompts, so this is safe for scripts and agents.
         if let FieldsCommand::Delete { yes, .. } = &self.command
             && !*yes
         {
-            return Err(std::io::Error::other(
-                "`fields delete` permanently removes the field's metadata. Re-run with `--yes` \
-                 to confirm.",
-            ));
+            return Err(crate::CliError::new(
+                crate::Code::ArgsConfirmationRequired,
+                "`fields delete` permanently removes the field's metadata",
+            )
+            .with_step("Re-run with `--yes` to confirm."));
         }
 
         // Also checked before any DB work: a usage error shouldn't have to wait
         // on a database connection. Only reachable when nothing can be asked —
         // under `--json`, or off a terminal.
-        if !interactive::available(self.json)
+        if !interactive::available(ctx.json)
             && let Some(arg) = self.command.missing_arg()
         {
-            return Err(interactive::missing(arg, self.json));
+            return Err(interactive::missing(arg, ctx.json));
         }
 
         let database_url = crate::settings::database_url()?;
@@ -319,7 +316,9 @@ impl FieldsArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             // `PgPool` is cheap to clone; `Postgres::new` consumes its copy.
             let manager = db::Manager::new(pool.clone());
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
@@ -331,11 +330,11 @@ impl FieldsArgs {
 
             match &self.command {
                 FieldsCommand::List { resource } => {
-                    handle_list(&registry, &finder, self.json, resource.as_deref()).await
+                    handle_list(&registry, &finder, ctx.json, resource.as_deref()).await
                 }
 
                 FieldsCommand::View { resource, field } => {
-                    handle_view(&finder, self.json, resource, field).await
+                    handle_view(&finder, ctx.json, resource, field).await
                 }
 
                 FieldsCommand::Create {
@@ -370,7 +369,7 @@ impl FieldsArgs {
                         enum_values: (!enum_values.is_empty()).then(|| enum_values.clone()),
                     };
                     let answers =
-                        resolve_answers(given, &finder, self.json, relations.is_some()).await?;
+                        resolve_answers(given, &finder, ctx.json, relations.is_some()).await?;
 
                     // Resolved first so `resource_id` is real and a bad
                     // resource fails with a clear message, not a raw FK
@@ -393,7 +392,7 @@ impl FieldsArgs {
                         generated_from: generated_from.clone(),
                         relations: relations.clone(),
                     };
-                    handle_create(&registry, &manager, self.json, resource_row, input).await
+                    handle_create(&registry, &manager, ctx.json, resource_row, input).await
                 }
 
                 FieldsCommand::Update {
@@ -441,7 +440,7 @@ impl FieldsArgs {
                         generated_from: patch_value(generated_from.clone(), *clear_generated_from),
                         relations: patch_value(relations.clone(), *clear_relations),
                     };
-                    handle_update(&registry, &manager, self.json, resource_row, target, input).await
+                    handle_update(&registry, &manager, ctx.json, resource_row, target, input).await
                 }
 
                 FieldsCommand::Delete {
@@ -451,8 +450,7 @@ impl FieldsArgs {
                     ..
                 } => {
                     let (resource_row, target) = require_field(&finder, resource, field).await?;
-                    handle_delete(&registry, &manager, self.json, resource_row, target, *purge)
-                        .await
+                    handle_delete(&registry, &manager, ctx.json, resource_row, target, *purge).await
                 }
             }
         })
@@ -556,7 +554,7 @@ impl Partial {
         menus: interactive::Menus,
         reader: &mut dyn BufRead,
         writer: &mut dyn Write,
-    ) -> std::io::Result<Answers> {
+    ) -> crate::Result<Answers> {
         let resource = match self.resource {
             Some(given) => given,
             None if choices.is_empty() => {
@@ -590,8 +588,14 @@ impl Partial {
         // object, and that object is JSON — more than a line prompt can ask
         // for. Say so now rather than after every remaining question.
         if field_type == "relation" && !relations_given {
-            return Err(std::io::Error::other(
-                "a `relation` field needs `--relations`, a JSON object with `resource`,                  `field` and `type`. Re-run with it, e.g. --relations                  '{\"resource\":\"authors\",\"field\":\"id\",\"type\":\"many_to_one\"}'",
+            return Err(crate::CliError::new(
+                crate::Code::ArgsMissingRequired,
+                "a `relation` field needs `--relations`, a JSON object with `resource`, `field` \
+                 and `type`",
+            )
+            .with_step(
+                "Re-run with it, e.g. --relations \
+                 '{\"resource\":\"authors\",\"field\":\"id\",\"type\":\"many_to_one\"}'",
             ));
         }
 
@@ -625,7 +629,7 @@ async fn resolve_answers(
     finder: &db::Resources,
     json: bool,
     relations_given: bool,
-) -> std::io::Result<Answers> {
+) -> crate::Result<Answers> {
     match given.complete() {
         Ok(answers) => Ok(answers),
         Err(given) if interactive::available(json) => {
@@ -649,7 +653,7 @@ fn ask_shape(
     question: &str,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> std::io::Result<Option<bool>> {
+) -> crate::Result<Option<bool>> {
     given.map_or_else(
         || interactive::confirm(Confirm::new(question).default(false), reader, writer).map(Some),
         |given| Ok(Some(given)),
@@ -661,7 +665,7 @@ fn ask_shape(
 fn prompt_enum_values(
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> std::io::Result<Vec<String>> {
+) -> crate::Result<Vec<String>> {
     let answer = interactive::ask(
         prompt::Ask::text("Allowed values, comma-separated").validate(|value: &String| {
             if interactive::split_list(value).is_empty() {
@@ -679,7 +683,7 @@ fn prompt_enum_values(
 /// Existing resource names, for the wizard's resource menu. A lookup failure
 /// is not fatal: fall back to typing a name and let `require_resource` report
 /// the real problem.
-async fn resource_names(finder: &db::Resources) -> std::io::Result<Vec<String>> {
+async fn resource_names(finder: &db::Resources) -> crate::Result<Vec<String>> {
     Ok(finder
         .list()
         .await
@@ -692,7 +696,7 @@ async fn handle_list(
     finder: &db::Resources,
     json: bool,
     resource: Option<&str>,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let resource_id = match resource {
         Some(name) => Some(require_resource(finder, name).await?.id),
         None => None,
@@ -728,7 +732,7 @@ async fn handle_list(
 
     // Unscoped: one extra lookup to label each row with its resource name
     // rather than a raw `resource_id` uuid.
-    let resources = finder.list().await.map_err(std::io::Error::other)?;
+    let resources = finder.list().await.map_err(crate::CliError::from)?;
     let name_by_id: HashMap<Uuid, String> = resources.into_iter().map(|r| (r.id, r.name)).collect();
     let table_rows: Vec<Vec<String>> = rows
         .iter()
@@ -781,7 +785,7 @@ async fn handle_view(
     json: bool,
     resource: &str,
     field: &str,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let (resource_row, target) = require_field(finder, resource, field).await?;
 
     if json {
@@ -796,7 +800,7 @@ async fn handle_create(
     json: bool,
     resource: db::ResourceRow,
     input: types::CreateFieldInput,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let row = registry
         .create(input)
         .await
@@ -840,17 +844,21 @@ async fn handle_update(
     resource_row: db::ResourceRow,
     target: db::FieldRow,
     input: types::UpdateFieldInput,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let updated = registry
         .update(target.id, input)
         .await
         .map_err(|e| errors::render_registry_error(e, Some(&resource_row.name)))?
         .ok_or_else(|| {
-            std::io::Error::other(format!(
-                "field `{}` on resource `{}` was deleted by something else while this command \
-                 ran",
-                target.name, resource_row.name
-            ))
+            crate::CliError::new(
+                crate::Code::RegistryConcurrentModification,
+                format!(
+                    "field `{}` on resource `{}` was deleted by something else while this \
+                     command ran",
+                    target.name, resource_row.name
+                ),
+            )
+            .with_step("Re-run the command to see the current state.")
         })?;
 
     let before = (
@@ -919,16 +927,20 @@ async fn handle_delete(
     resource_row: db::ResourceRow,
     target: db::FieldRow,
     purge: bool,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let deleted = registry
         .delete(target.id)
         .await
         .map_err(|e| errors::render_registry_error(e, Some(&resource_row.name)))?;
     if !deleted {
-        return Err(std::io::Error::other(format!(
-            "field `{}` on resource `{}` was deleted by something else while this command ran",
-            target.name, resource_row.name
-        )));
+        return Err(crate::CliError::new(
+            crate::Code::RegistryConcurrentModification,
+            format!(
+                "field `{}` on resource `{}` was deleted by something else while this command ran",
+                target.name, resource_row.name
+            ),
+        )
+        .with_step("Re-run the command to see the current state."));
     }
 
     if purge {
@@ -936,11 +948,17 @@ async fn handle_delete(
             .drop_data_key_index(&resource_row.name, &target.name)
             .await
             .map_err(|e| {
-                std::io::Error::other(format!(
-                    "deleted field `{}` on resource `{}` but failed to drop its data index: {e}. \
-                     Its metadata is gone but the index may still exist; drop it by hand.",
-                    target.name, resource_row.name
+                crate::CliError::new(
+                    crate::Code::RegistryProvisioningIncomplete,
+                    format!(
+                        "deleted field `{}` on resource `{}` but failed to drop its data index",
+                        target.name, resource_row.name
+                    ),
+                )
+                .with_detail(format!(
+                    "{e}\nIts metadata is gone but the index may still exist."
                 ))
+                .with_step("Drop the leftover index by hand.")
             })?;
     }
 
@@ -972,13 +990,18 @@ async fn handle_delete(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors
 /// `resources/mod.rs`'s `require_resource`.
-async fn require_resource(finder: &db::Resources, name: &str) -> std::io::Result<db::ResourceRow> {
+async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
     finder
         .find(name)
         .await
-        .map_err(std::io::Error::other)?
+        .map_err(crate::CliError::from)?
         .map(|found| found.resource)
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{name}`")))
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{name}`"),
+                "charter resources ls",
+            )
+        })
 }
 
 /// Resolve `resource` and then `field` (a UUID or a field name) within it, in
@@ -988,12 +1011,17 @@ async fn require_field(
     finder: &db::Resources,
     resource: &str,
     field: &str,
-) -> std::io::Result<(db::ResourceRow, db::FieldRow)> {
+) -> crate::Result<(db::ResourceRow, db::FieldRow)> {
     let found = finder
         .find(resource)
         .await
-        .map_err(std::io::Error::other)?
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{resource}`")))?;
+        .map_err(crate::CliError::from)?
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{resource}`"),
+                "charter resources ls",
+            )
+        })?;
 
     let matched = if let Ok(id) = Uuid::parse_str(field) {
         found.fields.into_iter().find(|f| f.id == id)
@@ -1001,9 +1029,10 @@ async fn require_field(
         found.fields.into_iter().find(|f| f.name == field)
     }
     .ok_or_else(|| {
-        std::io::Error::other(format!(
-            "resource `{resource}` has no field named `{field}`"
-        ))
+        crate::CliError::not_found(
+            format!("resource `{resource}` has no field named `{field}`"),
+            &format!("charter fields ls {resource}"),
+        )
     })?;
 
     Ok((found.resource, matched))
@@ -1014,25 +1043,39 @@ async fn require_field(
 /// committed. Not transactional, on purpose, mirroring `config::sync`: the
 /// field is registered but its unique/sortable/relation constraint isn't
 /// enforced at the database level yet.
-fn create_provisioning_error(resource: &str, field: &str, err: &db::Error) -> std::io::Error {
-    std::io::Error::other(format!(
-        "created field `{field}` on resource `{resource}` but failed to provision its data \
-         index: {err}. The field is registered but its unique/sortable/relation constraint \
-         isn't enforced at the database level yet. Re-run the same `charter fields update \
-         {resource} {field}` (idempotent), or `charter fields delete {resource} {field} --yes` \
-         and try again."
+fn create_provisioning_error(resource: &str, field: &str, err: &db::Error) -> crate::CliError {
+    crate::CliError::new(
+        crate::Code::RegistryProvisioningIncomplete,
+        format!("created field `{field}` on resource `{resource}` but failed to provision its data index"),
+    )
+    .with_detail(format!(
+        "{err}\nThe field is registered but its unique/sortable/relation constraint isn't \
+         enforced at the database level yet."
+    ))
+    .with_step(format!(
+        "Re-run the same `charter fields update {resource} {field}` — it is idempotent."
+    ))
+    .with_step(format!(
+        "Or run `charter fields delete {resource} {field} --yes` and try again."
     ))
 }
 
 /// Same shape as [`create_provisioning_error`] for the index-reconciliation
 /// step of `update`: the metadata patch already committed by the time this
 /// can fail.
-fn update_provisioning_error(resource: &str, field: &str, err: &db::Error) -> std::io::Error {
-    std::io::Error::other(format!(
-        "updated field `{field}` on resource `{resource}` but failed to reconcile its data \
-         index: {err}. The field's metadata reflects the update but its physical index may not. \
-         Re-run the same `charter fields update {resource} {field}` (idempotent), or `charter \
-         fields delete {resource} {field} --yes` and try again."
+fn update_provisioning_error(resource: &str, field: &str, err: &db::Error) -> crate::CliError {
+    crate::CliError::new(
+        crate::Code::RegistryProvisioningIncomplete,
+        format!("updated field `{field}` on resource `{resource}` but failed to reconcile its data index"),
+    )
+    .with_detail(format!(
+        "{err}\nThe field's metadata reflects the update but its physical index may not."
+    ))
+    .with_step(format!(
+        "Re-run the same `charter fields update {resource} {field}` — it is idempotent."
+    ))
+    .with_step(format!(
+        "Or run `charter fields delete {resource} {field} --yes` and try again."
     ))
 }
 
@@ -1075,7 +1118,7 @@ fn index_note(index: Option<&str>) -> String {
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.
-fn note(json: bool, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+fn note(json: bool, args: std::fmt::Arguments<'_>) -> crate::Result<()> {
     if json {
         return Ok(());
     }
@@ -1231,16 +1274,6 @@ mod tests {
     #[test]
     fn the_derive_is_well_formed() {
         <FieldsArgs as clap::Args>::augment_args(clap::Command::new("fields")).debug_assert();
-    }
-
-    #[test]
-    fn json_flag_parses_before_the_subcommand() {
-        assert!(parse(&["fields", "--json", "list"]).json);
-    }
-
-    #[test]
-    fn json_flag_parses_after_the_subcommand() {
-        assert!(parse(&["fields", "list", "--json"]).json);
     }
 
     #[test]

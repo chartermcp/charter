@@ -9,11 +9,10 @@
 fn required(
     key: &str,
     lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
-) -> std::io::Result<String> {
+) -> crate::Result<String> {
     lookup(key).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("{key} not set — put it in .env or the environment"),
+        crate::CliError::new(crate::Code::ConfigMissingEnv, format!("{key} is not set")).with_step(
+            format!("Add `{key}=...` to .env, or export it in your shell."),
         )
     })
 }
@@ -23,7 +22,7 @@ fn required(
 /// # Errors
 ///
 /// Returns an error when `DATABASE_URL` is unset.
-pub(crate) fn database_url() -> std::io::Result<String> {
+pub(crate) fn database_url() -> crate::Result<String> {
     required("DATABASE_URL", |key| std::env::var(key))
 }
 
@@ -41,17 +40,80 @@ pub(crate) fn database_url() -> std::io::Result<String> {
 pub(crate) fn env_number<T: std::str::FromStr>(
     key: &str,
     lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
-) -> std::io::Result<Option<T>> {
+) -> crate::Result<Option<T>> {
     let Ok(raw) = lookup(key) else {
         return Ok(None);
     };
 
     raw.trim().parse().map(Some).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
+        crate::CliError::new(
+            crate::Code::ConfigInvalidEnv,
             format!("{key}: expected a number, got `{raw}`"),
         )
+        .with_step(format!(
+            "Set {key} to a whole number, or unset it to use the default."
+        ))
     })
+}
+
+const DEFAULT_PG_PORT: u16 = 5432;
+
+/// A `host/database` label for a connection URL.
+///
+/// Hand-parsed rather than using `PgConnectOptions`, so the label reflects
+/// the URL given rather than filled-in defaults; userinfo is dropped so a
+/// password in `DATABASE_URL` never reaches the terminal.
+pub(crate) fn connection_label(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
+    let (authority, database) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port) = split_host_port(authority.rsplit_once('@').map_or(authority, |(_, h)| h));
+
+    let host = if host.is_empty() { "localhost" } else { host };
+    let database = if database.is_empty() {
+        "postgres"
+    } else {
+        database
+    };
+
+    match port {
+        Some(port) if port != DEFAULT_PG_PORT => format!("{host}:{port}/{database}"),
+        _ => format!("{host}/{database}"),
+    }
+}
+
+/// Split `host[:port]`, keeping the bracketed IPv6 form intact.
+fn split_host_port(value: &str) -> (&str, Option<u16>) {
+    // In `[::1]:5432` only the colon after the closing bracket is a separator.
+    let separator = if value.starts_with('[') {
+        value.find("]:").map(|i| i + 1)
+    } else {
+        value.rfind(':')
+    };
+
+    let Some(separator) = separator else {
+        return (value, None);
+    };
+
+    // `find`/`rfind` return char boundaries, so this can't split mid-character.
+    let (host, port) = value.split_at(separator);
+    port.strip_prefix(':')
+        .and_then(|port| port.parse().ok())
+        .map_or((value, None), |port| (host, Some(port)))
+}
+
+/// The failure every database-backed command shares, named so the operator
+/// knows which server was tried without `DATABASE_URL`'s password leaking
+/// into the terminal.
+pub(crate) fn connect_failed(url: &str, err: impl std::fmt::Display) -> crate::CliError {
+    crate::CliError::new(
+        crate::Code::DbConnectFailed,
+        format!("could not reach the database at {}", connection_label(url)),
+    )
+    .with_detail(err.to_string())
+    .with_step("Check the database is running and accepting connections.")
+    .with_step("Check DATABASE_URL names the right host, port and database.")
+    .with_step("Run `charter health` to test the connection on its own.")
 }
 
 #[cfg(test)]
@@ -71,12 +133,12 @@ mod tests {
     fn a_missing_variable_is_reported_with_its_name() {
         let err = required("CHARTER_TEST_SETTINGS_ABSENT", absent).unwrap_err();
 
-        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(err.code(), crate::Code::ConfigMissingEnv);
         assert!(
             err.to_string().contains("CHARTER_TEST_SETTINGS_ABSENT"),
             "{err}"
         );
-        assert!(err.to_string().contains(".env"), "{err}");
+        assert!(err.next_steps()[0].contains(".env"), "{err}");
     }
 
     #[test]
@@ -102,7 +164,7 @@ mod tests {
         let err =
             env_number::<u32>("CHARTER_TEST_SERVE_BAD", |_| Ok("twelve".to_owned())).unwrap_err();
 
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(err.code(), crate::Code::ConfigInvalidEnv);
         assert!(err.to_string().contains("expected a number"), "{err}");
     }
 
@@ -112,5 +174,47 @@ mod tests {
             env_number::<u32>("CHARTER_TEST_SERVE_PADDED", |_| Ok(" 32 ".to_owned())).unwrap();
 
         assert_eq!(value, Some(32));
+    }
+
+    #[test]
+    fn connection_label_drops_credentials() {
+        assert_eq!(
+            connection_label("postgres://admin:s3cret@db.internal:5432/charter"),
+            "db.internal/charter"
+        );
+        assert_eq!(
+            connection_label("postgres://admin:s3cret@db.internal/charter?sslmode=require"),
+            "db.internal/charter"
+        );
+    }
+
+    #[test]
+    fn connection_label_shows_only_a_non_default_port() {
+        assert_eq!(
+            connection_label("postgres://localhost:5432/charter"),
+            "localhost/charter"
+        );
+        assert_eq!(
+            connection_label("postgres://localhost:5433/charter"),
+            "localhost:5433/charter"
+        );
+        assert_eq!(
+            connection_label("postgres://user@[::1]:5433/charter"),
+            "[::1]:5433/charter"
+        );
+        assert_eq!(
+            connection_label("postgres://[::1]/charter"),
+            "[::1]/charter"
+        );
+    }
+
+    #[test]
+    fn connection_label_fills_in_the_implicit_parts() {
+        assert_eq!(connection_label("postgres:///charter"), "localhost/charter");
+        assert_eq!(
+            connection_label("postgres://localhost"),
+            "localhost/postgres"
+        );
+        assert_eq!(connection_label("nonsense"), "nonsense/postgres");
     }
 }

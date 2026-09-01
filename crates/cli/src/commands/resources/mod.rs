@@ -36,10 +36,6 @@ Examples:
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ResourcesArgs {
-    /// Print machine-readable JSON on stdout instead of columns
-    #[arg(long, global = true)]
-    json: bool,
-
     #[command(subcommand)]
     command: ResourcesCommand,
 }
@@ -132,25 +128,27 @@ enum ResourcesCommand {
 }
 
 impl ResourcesArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Checked before any DB work, mirroring `migrate.rs`'s `--reset`
         // guard: never prompts, so this is safe for scripts and agents.
         if let ResourcesCommand::Delete { yes, .. } = &self.command
             && !*yes
         {
-            return Err(std::io::Error::other(
+            return Err(crate::CliError::new(
+                crate::Code::ArgsConfirmationRequired,
                 "`resources delete` permanently removes the resource's metadata; its fields \
-                 and permissions cascade with it. Re-run with `--yes` to confirm.",
-            ));
+                 and permissions cascade with it",
+            )
+            .with_step("Re-run with `--yes` to confirm."));
         }
 
         // Also checked before any DB work: a usage error shouldn't have to wait
         // on a database connection. Only reachable when nothing can be asked —
         // under `--json`, or off a terminal.
         if let ResourcesCommand::Create { name: None, .. } = &self.command
-            && !interactive::available(self.json)
+            && !interactive::available(ctx.json)
         {
-            return Err(interactive::missing("NAME", self.json));
+            return Err(interactive::missing("NAME", ctx.json));
         }
 
         let database_url = crate::settings::database_url()?;
@@ -161,7 +159,9 @@ impl ResourcesArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             // `PgPool` is cheap to clone; `Postgres::new` consumes its copy.
             let manager = db::Manager::new(pool.clone());
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
@@ -171,9 +171,9 @@ impl ResourcesArgs {
             let finder = db::Resources::new(db);
 
             match &self.command {
-                ResourcesCommand::List => handle_list(&registry, self.json).await,
+                ResourcesCommand::List => handle_list(&registry, ctx.json).await,
 
-                ResourcesCommand::View { name } => handle_view(&finder, self.json, name).await,
+                ResourcesCommand::View { name } => handle_view(&finder, ctx.json, name).await,
 
                 ResourcesCommand::Create {
                     name,
@@ -191,32 +191,32 @@ impl ResourcesArgs {
                     };
                     let input = match name {
                         Some(name) => flags.into_input(name.clone()),
-                        None if interactive::available(self.json) => {
+                        None if interactive::available(ctx.json) => {
                             let (mut reader, mut writer) = interactive::streams();
                             prompt_create(&flags, &mut reader, &mut writer)?
                         }
-                        None => return Err(interactive::missing("NAME", self.json)),
+                        None => return Err(interactive::missing("NAME", ctx.json)),
                     };
-                    handle_create(&registry, &manager, self.json, input).await
+                    handle_create(&registry, &manager, ctx.json, input).await
                 }
 
                 ResourcesCommand::Enable { name } => {
-                    handle_set_enabled(&registry, &finder, self.json, name, true).await
+                    handle_set_enabled(&registry, &finder, ctx.json, name, true).await
                 }
 
                 ResourcesCommand::Disable { name } => {
-                    handle_set_enabled(&registry, &finder, self.json, name, false).await
+                    handle_set_enabled(&registry, &finder, ctx.json, name, false).await
                 }
 
                 ResourcesCommand::Delete { name, .. } => {
-                    handle_delete(&registry, &finder, self.json, name).await
+                    handle_delete(&registry, &finder, ctx.json, name).await
                 }
             }
         })
     }
 }
 
-async fn handle_list(registry: &registry::Resources, json: bool) -> std::io::Result<()> {
+async fn handle_list(registry: &registry::Resources, json: bool) -> crate::Result<()> {
     let rows = registry
         .list()
         .await
@@ -244,12 +244,17 @@ async fn handle_list(registry: &registry::Resources, json: bool) -> std::io::Res
     crate::table::render(&["ID", "NAME", "STATE", "ACCESS", "AUDIENCE"], &table_rows)
 }
 
-async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> std::io::Result<()> {
+async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> crate::Result<()> {
     let found = finder
         .find(name)
         .await
-        .map_err(std::io::Error::other)?
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{name}`")))?;
+        .map_err(crate::CliError::from)?
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{name}`"),
+                "charter resources ls",
+            )
+        })?;
 
     if json {
         return crate::json::print(&json::ResourceView {
@@ -324,7 +329,7 @@ fn prompt_create(
     flags: &CreateFlags<'_>,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> std::io::Result<types::CreateResourceInput> {
+) -> crate::Result<types::CreateResourceInput> {
     let name = interactive::ask(interactive::resource_name("Resource name"), reader, writer)?;
 
     let description = match flags.description {
@@ -369,7 +374,7 @@ async fn handle_create(
     manager: &db::Manager,
     json: bool,
     input: types::CreateResourceInput,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let row = registry
         .create(input)
         .await
@@ -408,7 +413,7 @@ async fn handle_set_enabled(
     json: bool,
     name: &str,
     enabled: bool,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let row = require_resource(finder, name).await?;
     let updated = registry
         .update(
@@ -422,7 +427,12 @@ async fn handle_set_enabled(
         )
         .await
         .map_err(errors::render_registry_error)?
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{name}`")))?;
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{name}`"),
+                "charter resources ls",
+            )
+        })?;
 
     let verb = if enabled { "Enabled" } else { "Disabled" };
     note(
@@ -445,16 +455,18 @@ async fn handle_delete(
     finder: &db::Resources,
     json: bool,
     name: &str,
-) -> std::io::Result<()> {
+) -> crate::Result<()> {
     let row = require_resource(finder, name).await?;
     let deleted = registry
         .delete(row.id)
         .await
         .map_err(errors::render_registry_error)?;
     if !deleted {
-        return Err(std::io::Error::other(format!(
-            "resource `{name}` was deleted by something else while this command ran"
-        )));
+        return Err(crate::CliError::new(
+            crate::Code::RegistryConcurrentModification,
+            format!("resource `{name}` was deleted by something else while this command ran"),
+        )
+        .with_step("Re-run the command to see the current state."));
     }
 
     note(json, format_args!("Deleted `{name}` and its data table."))?;
@@ -471,13 +483,18 @@ async fn handle_delete(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors
 /// `service_account.rs`'s `require_account`.
-async fn require_resource(finder: &db::Resources, name: &str) -> std::io::Result<db::ResourceRow> {
+async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
     finder
         .find(name)
         .await
-        .map_err(std::io::Error::other)?
+        .map_err(crate::CliError::from)?
         .map(|found| found.resource)
-        .ok_or_else(|| std::io::Error::other(format!("no resource named `{name}`")))
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("no resource named `{name}`"),
+                "charter resources ls",
+            )
+        })
 }
 
 /// Build the "created but not provisioned" error for a `create` step
@@ -485,17 +502,25 @@ async fn require_resource(finder: &db::Resources, name: &str) -> std::io::Result
 /// row already committed. Not transactional, on purpose, mirroring
 /// `config::sync`: a retry of the same command hits the name's unique
 /// constraint, so the message names the two ways out instead.
-fn create_provisioning_error(name: &str, step: &str, err: &db::Error) -> std::io::Error {
-    std::io::Error::other(format!(
-        "created resource `{name}` but failed to create its {step}: {err}. The resource is \
-         registered but not writable yet. Re-run `charter import config` with a config that \
-         includes it (both its upsert and its table step are idempotent), or `charter \
-         resources delete {name} --yes` and try again."
+fn create_provisioning_error(name: &str, step: &str, err: &db::Error) -> crate::CliError {
+    crate::CliError::new(
+        crate::Code::RegistryProvisioningIncomplete,
+        format!("created resource `{name}` but failed to create its {step}"),
+    )
+    .with_detail(format!(
+        "{err}\nThe resource is registered but not writable yet."
+    ))
+    .with_step(
+        "Re-run `charter import config` with a config that includes it — both its upsert \
+         and its table step are idempotent.",
+    )
+    .with_step(format!(
+        "Or run `charter resources delete {name} --yes` and try again."
     ))
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.
-fn note(json: bool, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+fn note(json: bool, args: std::fmt::Arguments<'_>) -> crate::Result<()> {
     if json {
         return Ok(());
     }
@@ -574,16 +599,6 @@ mod tests {
     #[test]
     fn the_derive_is_well_formed() {
         <ResourcesArgs as clap::Args>::augment_args(clap::Command::new("resources")).debug_assert();
-    }
-
-    #[test]
-    fn json_flag_parses_before_the_subcommand() {
-        assert!(parse(&["resources", "--json", "list"]).json);
-    }
-
-    #[test]
-    fn json_flag_parses_after_the_subcommand() {
-        assert!(parse(&["resources", "list", "--json"]).json);
     }
 
     #[test]

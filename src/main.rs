@@ -7,22 +7,22 @@ mod env;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    // Load the env file before parsing so its values feed clap's `env = ...`
-    // fallbacks too. With no `--env-file`, this picks up `./.env` if present.
+    // Both resolved before the parse: the env file feeds clap's `env = ...`
+    // fallbacks, and `--json` decides how a failure from either side of the
+    // parse is rendered. `cli::run` owns the parsed `Cli` and has dropped it
+    // by the time an error reaches here.
+    let json = cli::wants_json();
+
     if let Err(e) = env::init(cli::peek_env_file().as_deref()) {
-        cli::report_error(e);
-        return ExitCode::FAILURE;
+        cli::report_error(&e, json);
+        return e.exit_code();
     }
 
     match cli::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            // `report_error` uses `Display`, not `Debug`: commands wrap
-            // their real error in `io::Error::other`, whose `Debug` would
-            // bury the message (e.g. config::Error::Validation) inside the
-            // `Custom { .. }` wrapper.
-            cli::report_error(e);
-            ExitCode::FAILURE
+            cli::report_error(&e, json);
+            e.exit_code()
         }
     }
 }

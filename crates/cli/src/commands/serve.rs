@@ -103,7 +103,7 @@ pub(crate) struct ServeArgs {
 }
 
 impl ServeArgs {
-    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Environment-only: a URL with credentials never lands in shell
         // history or `ps`, and the sizing knobs follow it into one place.
         let database_url = crate::settings::database_url()?;
@@ -141,7 +141,9 @@ impl ServeArgs {
                 dev_issuer: None,
             },
         )
-        .run()
+        .run()?;
+
+        Ok(())
     }
 }
 

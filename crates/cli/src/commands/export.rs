@@ -60,19 +60,18 @@ pub(crate) struct ExportArgs {
 }
 
 impl ExportArgs {
-    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         // Checked up front so the common mistake costs nothing before the
         // database is touched; `create_new` below re-checks atomically.
         if self.path.exists() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!(
-                    "{} already exists; pass a different --path or remove it first",
-                    self.path.display()
-                ),
-            ));
+            return Err(crate::CliError::new(
+                crate::Code::FileExists,
+                format!("{} already exists", self.path.display()),
+            )
+            .with_step("Pass a different --path.")
+            .with_step("Or remove the existing file first."));
         }
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -81,20 +80,30 @@ impl ExportArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
             let cfg = match store.export().await {
                 Ok(cfg) => cfg,
                 Err(e) => {
-                    return Err(std::io::Error::other(e));
+                    return Err(crate::CliError::new(
+                        crate::Code::DbQueryFailed,
+                        "could not read the current configuration",
+                    )
+                    .with_detail(e.to_string()));
                 }
             };
 
             let contents = match self.format.serialize(&cfg) {
                 Ok(contents) => contents,
                 Err(e) => {
-                    return Err(std::io::Error::other(e));
+                    return Err(crate::CliError::new(
+                        crate::Code::RuntimeSerializationFailed,
+                        "could not serialize the configuration",
+                    )
+                    .with_detail(e.to_string()));
                 }
             };
 

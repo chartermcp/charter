@@ -8,13 +8,13 @@ const DEFAULT_ENV_FILE: &str = ".env";
 /// `--env-file` must exist (typo is an error); the implicit `./.env` is
 /// best-effort (absent is fine, malformed still fails). No walk up to parent
 /// directories.
-pub(crate) fn init(explicit: Option<&Path>) -> Result<(), String> {
+pub(crate) fn init(explicit: Option<&Path>) -> Result<(), cli::CliError> {
     init_from(Path::new("."), explicit)
 }
 
 /// `init` with the implicit-`.env` search directory made explicit, so tests
 /// don't have to move the process working directory.
-fn init_from(dir: &Path, explicit: Option<&Path>) -> Result<(), String> {
+fn init_from(dir: &Path, explicit: Option<&Path>) -> Result<(), cli::CliError> {
     if let Some(path) = explicit {
         return load(path);
     }
@@ -32,9 +32,16 @@ fn init_from(dir: &Path, explicit: Option<&Path>) -> Result<(), String> {
 /// untouched (shell wins over file). A line with an empty value (`KEY=`) is
 /// skipped rather than setting an empty string, so "empty" and "unset" are
 /// the same thing.
-pub(crate) fn load(path: &Path) -> Result<(), String> {
-    let contents =
-        fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+pub(crate) fn load(path: &Path) -> Result<(), cli::CliError> {
+    let contents = fs::read_to_string(path).map_err(|e| {
+        cli::CliError::new(
+            cli::Code::ConfigEnvFileUnreadable,
+            format!("could not read the env file {}", path.display()),
+        )
+        .with_detail(e.to_string())
+        .with_step("Check the path — `--env-file` must name a file that exists.")
+        .with_step("Drop `--env-file` to fall back to `./.env`, which is optional.")
+    })?;
     for (i, raw) in contents.lines().enumerate() {
         let line = strip_comment(raw).trim();
         if line.is_empty() {
@@ -42,12 +49,12 @@ pub(crate) fn load(path: &Path) -> Result<(), String> {
         }
         let rest = line.strip_prefix("export ").unwrap_or(line);
         let Some((key, value)) = rest.split_once('=') else {
-            return Err(format!("{}:{}: expected KEY=VALUE", path.display(), i + 1));
+            return Err(malformed(path, i + 1, "expected KEY=VALUE"));
         };
         let key = key.trim();
         let value = unquote(value.trim());
         if key.is_empty() {
-            return Err(format!("{}:{}: empty key", path.display(), i + 1));
+            return Err(malformed(path, i + 1, "empty key"));
         }
         // Empty means unset, not "set to the empty string": `.env.example`
         // ships bare `KEY=` placeholders, and setting them would turn a
@@ -66,6 +73,15 @@ pub(crate) fn load(path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// One badly formed env-file line, located so the operator can go fix it.
+fn malformed(path: &Path, line: usize, problem: &str) -> cli::CliError {
+    cli::CliError::new(
+        cli::Code::ConfigEnvFileMalformed,
+        format!("{}:{line}: {problem}", path.display()),
+    )
+    .with_step("Each line must be `KEY=VALUE`; blank lines and `#` comments are ignored.")
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -148,7 +164,11 @@ mod tests {
 
         let err = init(Some(&missing)).unwrap_err();
 
-        assert!(err.starts_with("failed to read "), "{err}");
+        assert_eq!(err.code(), cli::Code::ConfigEnvFileUnreadable);
+        assert!(
+            err.summary().starts_with("could not read the env file "),
+            "{err}"
+        );
     }
 
     #[test]
@@ -165,7 +185,7 @@ mod tests {
     fn missing_default_file_is_not_an_error() {
         let scratch = Scratch::new();
 
-        assert_eq!(init_from(&scratch.0, None), Ok(()));
+        assert!(init_from(&scratch.0, None).is_ok());
     }
 
     #[test]
@@ -194,7 +214,8 @@ mod tests {
 
         let err = init_from(&scratch.0, None).unwrap_err();
 
-        assert!(err.ends_with(":1: expected KEY=VALUE"), "{err}");
+        assert_eq!(err.code(), cli::Code::ConfigEnvFileMalformed);
+        assert!(err.summary().ends_with(":1: expected KEY=VALUE"), "{err}");
     }
 
     #[test]

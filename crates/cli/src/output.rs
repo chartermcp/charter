@@ -27,32 +27,33 @@ fn write_line(mut writer: impl Write, args: fmt::Arguments<'_>) -> io::Result<()
 }
 
 /// A command's actual output, on stdout. Call with `format_args!(...)`.
-pub(crate) fn result(args: fmt::Arguments<'_>) -> io::Result<()> {
-    write_line(io::stdout(), args)
+pub(crate) fn result(args: fmt::Arguments<'_>) -> crate::Result<()> {
+    Ok(write_line(io::stdout(), args)?)
 }
 
 /// Progress text, on stderr, so it never lands in a pipeline.
-pub(crate) fn status(args: fmt::Arguments<'_>) -> io::Result<()> {
-    write_line(io::stderr(), args)
+pub(crate) fn status(args: fmt::Arguments<'_>) -> crate::Result<()> {
+    Ok(write_line(io::stderr(), args)?)
 }
 
 /// A warning, on stderr. Same stream as [`status`]; separate for clarity at
 /// the call site.
-pub(crate) fn warn(args: fmt::Arguments<'_>) -> io::Result<()> {
-    write_line(io::stderr(), args)
+pub(crate) fn warn(args: fmt::Arguments<'_>) -> crate::Result<()> {
+    Ok(write_line(io::stderr(), args)?)
 }
 
 /// Write a banner to stderr, whether or not anyone is watching. Use this for
 /// one that still matters when the output is redirected to a file.
-pub(crate) fn banner(text: &str) -> io::Result<()> {
+pub(crate) fn banner(text: &str) -> crate::Result<()> {
     let mut stderr = io::stderr();
     stderr.write_all(text.as_bytes())?;
-    stderr.flush()
+    stderr.flush()?;
+    Ok(())
 }
 
 /// Write a banner only when stderr is a terminal. For decoration, which is
 /// just noise in a log.
-pub(crate) fn banner_if_tty(text: &str) -> io::Result<()> {
+pub(crate) fn banner_if_tty(text: &str) -> crate::Result<()> {
     if io::stderr().is_terminal() {
         banner(text)
     } else {
@@ -60,10 +61,21 @@ pub(crate) fn banner_if_tty(text: &str) -> io::Result<()> {
     }
 }
 
-/// Report a startup failure to stderr, for errors raised before the CLI is
-/// running properly. Can't itself fail — the process is exiting either way.
-pub fn report_error(message: impl fmt::Display) {
-    drop(write_line(io::stderr(), format_args!("error: {message}")));
+/// Print a failure to stderr, as an indented block or as one JSON object.
+///
+/// Errors go to stderr even under `--json` so a redirected stdout keeps only
+/// results in it: `charter resources ls --json > out.json` leaves `out.json`
+/// empty on failure rather than writing an error object where a script
+/// expects a list. Callers branch on the exit code instead.
+///
+/// Can't itself fail — the process is exiting either way.
+pub fn report_error(error: &crate::CliError, json: bool) {
+    let rendered = if json {
+        error.render_json()
+    } else {
+        error.render_human()
+    };
+    drop(write_line(io::stderr(), format_args!("{rendered}")));
 }
 
 #[cfg(test)]

@@ -3,7 +3,6 @@
 //! dispatch one job per chunk — the same path the HTTP import endpoint takes.
 
 use std::fmt::Write as _;
-use std::io;
 use std::sync::Arc;
 
 use csv_import::ParsedCsv;
@@ -35,31 +34,49 @@ pub(super) async fn stage(
     telemetry: &otel::Handle,
     resource_name: &str,
     parsed: &ParsedCsv,
-) -> io::Result<Staged> {
+) -> crate::Result<Staged> {
     let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
 
     let resource = Resources::new(Arc::clone(&db))
         .find(resource_name)
         .await
-        .map_err(io::Error::other)?
-        .ok_or_else(|| io::Error::other(format!("resource `{resource_name}` not found")))?;
+        .map_err(crate::CliError::from)?
+        .ok_or_else(|| {
+            crate::CliError::not_found(
+                format!("resource `{resource_name}` not found"),
+                "charter resources ls",
+            )
+        })?;
 
-    let validated = csv_import::validate_rows(parsed, &resource.fields)
-        .map_err(|errs| io::Error::other(row_errors(resource_name, &errs)))?;
+    let validated = csv_import::validate_rows(parsed, &resource.fields).map_err(|errs| {
+        crate::CliError::new(
+            crate::Code::ImportRowInvalid,
+            format!("`{resource_name}` has rows that do not match its fields"),
+        )
+        .with_detail(row_errors(resource_name, &errs))
+        .with_step("Fix the rows named above, or adjust the resource's fields to match.")
+    })?;
 
     if validated.is_empty() {
-        return Err(io::Error::other(format!(
-            "`{resource_name}` has no data rows to import"
-        )));
+        return Err(crate::CliError::new(
+            crate::Code::ImportRowInvalid,
+            format!("`{resource_name}` has no data rows to import"),
+        )
+        .with_step("Check the file has rows below its header."));
     }
     if validated.len() > MAX_IMPORT_ROWS {
-        return Err(io::Error::other(format!(
-            "`{resource_name}` has {} rows, more than the {MAX_IMPORT_ROWS} an import accepts; \
-             split the file",
-            validated.len()
+        return Err(crate::CliError::new(
+            crate::Code::ImportRowLimit,
+            format!(
+                "`{resource_name}` has {} rows, more than the {MAX_IMPORT_ROWS} an import accepts",
+                validated.len()
+            ),
+        )
+        .with_step(format!(
+            "Split the file into batches of at most {MAX_IMPORT_ROWS} rows."
         )));
     }
-    let total_rows = i32::try_from(validated.len()).map_err(io::Error::other)?;
+    let total_rows = i32::try_from(validated.len()).map_err(crate::CliError::internal)?;
 
     let row_inputs: Vec<CreateCsvImportRow> = validated
         .into_iter()
@@ -69,7 +86,7 @@ pub(super) async fn stage(
         })
         .collect();
 
-    let mut tx = db.begin().await.map_err(io::Error::other)?;
+    let mut tx = db.begin().await.map_err(crate::CliError::from)?;
     let import_id = CsvImports::new(Arc::clone(&db))
         .create_in(
             &mut *tx,
@@ -82,12 +99,12 @@ pub(super) async fn stage(
             },
         )
         .await
-        .map_err(io::Error::other)?;
+        .map_err(crate::CliError::from)?;
     let row_ids = CsvImportRows::new(Arc::clone(&db))
         .create_many_in(&mut *tx, import_id, &row_inputs)
         .await
-        .map_err(io::Error::other)?;
-    tx.commit().await.map_err(io::Error::other)?;
+        .map_err(crate::CliError::from)?;
+    tx.commit().await.map_err(crate::CliError::from)?;
 
     let trace = telemetry.trace_context();
     let jobs: Vec<ImportBatchJob> = row_ids
@@ -107,16 +124,22 @@ pub(super) async fn stage(
             json!({ "import_id": import_id, "resource": resource_name }),
         )
         .await
-        .map_err(io::Error::other)?;
+        .map_err(|e| {
+            crate::CliError::new(
+                crate::Code::DbQueryFailed,
+                "could not queue the import jobs",
+            )
+            .with_detail(e.to_string())
+        })?;
 
     // A separate transaction from the staging one, so a dispatch failure
     // can't leave the import half-written.
-    let mut tx = db.begin().await.map_err(io::Error::other)?;
+    let mut tx = db.begin().await.map_err(crate::CliError::from)?;
     CsvImports::new(Arc::clone(&db))
         .set_batch_id_in(&mut *tx, import_id, dispatched.batch_id)
         .await
-        .map_err(io::Error::other)?;
-    tx.commit().await.map_err(io::Error::other)?;
+        .map_err(crate::CliError::from)?;
+    tx.commit().await.map_err(crate::CliError::from)?;
 
     Ok(Staged {
         import_id,

@@ -10,7 +10,7 @@ use registry::RegistryError;
 /// has one in hand (e.g. `charter permissions create` under a resource);
 /// `charter permissions ls` is unscoped across all resources and has
 /// none.
-pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) -> std::io::Error {
+pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) -> crate::CliError {
     let unique = |constraint: &str, value: Option<&str>| {
         permission_unique_message(constraint, value, resource)
     };
@@ -78,13 +78,13 @@ mod tests {
             }],
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Validation(errors), Some("posts")).to_string();
+        let rendered = render_registry_error(RegistryError::Validation(errors), Some("posts"));
 
-        assert_eq!(
-            rendered,
-            "invalid permission\n  role: must not be empty (required)"
-        );
+        assert_eq!(rendered.code(), crate::Code::RegistryInvalid);
+        assert_eq!(rendered.summary(), "invalid permission");
+        assert_eq!(rendered.fields()[0].field, "role");
+        assert_eq!(rendered.fields()[0].code, "required");
+        assert_eq!(rendered.fields()[0].message, "must not be empty");
     }
 
     #[test]

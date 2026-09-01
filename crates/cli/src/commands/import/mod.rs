@@ -12,7 +12,6 @@ mod infer;
 mod json;
 mod load;
 
-use std::io;
 use std::path::{Path, PathBuf};
 
 use csv_import::PreviewReport;
@@ -52,10 +51,6 @@ const DRY_RUN_FOOTER: &str = "Nothing was written. Re-run with --apply to import
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ImportArgs {
-    /// Print machine-readable JSON on stdout instead of columns
-    #[arg(long, global = true)]
-    json: bool,
-
     #[command(subcommand)]
     command: ImportCommand,
 }
@@ -162,9 +157,9 @@ enum ImportCommand {
 }
 
 impl ImportArgs {
-    pub(crate) fn run(&self, ctx: &crate::Ctx) -> io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         match &self.command {
-            ImportCommand::Config { path, apply } => self.handle_config(ctx, path, *apply),
+            ImportCommand::Config { path, apply } => Self::handle_config(ctx, path, *apply),
 
             ImportCommand::Excel {
                 path,
@@ -174,7 +169,7 @@ impl ImportArgs {
                 data,
             } => {
                 let inferred = infer::from_excel(path, sheet.as_deref(), resource.as_deref())?;
-                self.handle_spreadsheet(ctx, path, &inferred, *apply, *data)
+                Self::handle_spreadsheet(ctx, path, &inferred, *apply, *data)
             }
 
             ImportCommand::Csv {
@@ -184,27 +179,33 @@ impl ImportArgs {
                 data,
             } => {
                 let inferred = infer::from_csv(path, resource.as_deref())?;
-                self.handle_spreadsheet(ctx, path, &inferred, *apply, *data)
+                Self::handle_spreadsheet(ctx, path, &inferred, *apply, *data)
             }
         }
     }
 
-    fn handle_config(&self, ctx: &crate::Ctx, path: &Path, apply: bool) -> io::Result<()> {
+    fn handle_config(ctx: &crate::Ctx, path: &Path, apply: bool) -> crate::Result<()> {
         let Some(path_str) = path.to_str() else {
-            return Err(io::Error::other(format!(
-                "path is not valid UTF-8: {}",
-                path.display()
-            )));
+            return Err(crate::CliError::new(
+                crate::Code::FileInvalidPath,
+                format!("path is not valid UTF-8: {}", path.display()),
+            ));
         };
 
-        let cfg = config::from_path(path_str).map_err(io::Error::other)?;
+        let cfg = config::from_path(path_str).map_err(|e| {
+            crate::CliError::new(
+                crate::Code::ConfigInvalidFile,
+                format!("could not load the config at {path_str}"),
+            )
+            .with_detail(e.to_string())
+        })?;
         check_resource_references(&cfg)?;
 
         // Checked before the connection, as in `handle_spreadsheet`: the
         // default dry run reads the file and nothing else, so it works with no
         // database configured at all.
         if !apply {
-            return self.render_config_preview(path_str, &cfg);
+            return Self::render_config_preview(ctx, path_str, &cfg);
         }
 
         let database_url = crate::settings::database_url()?;
@@ -215,19 +216,27 @@ impl ImportArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             db::ensure_schema(&pool, &[ledger::STATEMENTS])
                 .await
-                .map_err(io::Error::other)?;
+                .map_err(crate::CliError::from)?;
 
             // Status, not result: confirms a precondition, not the thing
             // `import` was invoked to produce.
             output::status(format_args!("Database schema initialized"))?;
             let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
-            store.import(&cfg).await.map_err(io::Error::other)?;
+            store.import(&cfg).await.map_err(|e| {
+                crate::CliError::new(
+                    crate::Code::ConfigInvalidFile,
+                    "could not apply the configuration",
+                )
+                .with_detail(e.to_string())
+            })?;
 
-            if self.json {
+            if ctx.json {
                 return crate::json::print(&json::ConfigImported {
                     path: path_str,
                     resources: cfg.resources.len(),
@@ -249,8 +258,12 @@ impl ImportArgs {
         })
     }
 
-    fn render_config_preview(&self, path: &str, cfg: &config::Config) -> io::Result<()> {
-        if self.json {
+    fn render_config_preview(
+        ctx: &crate::Ctx,
+        path: &str,
+        cfg: &config::Config,
+    ) -> crate::Result<()> {
+        if ctx.json {
             return crate::json::print(&json::ConfigPreview {
                 path,
                 resources: cfg.resources.len(),
@@ -314,18 +327,17 @@ impl ImportArgs {
     }
 
     fn handle_spreadsheet(
-        &self,
         ctx: &crate::Ctx,
         path: &Path,
         inferred: &[Inferred],
         apply: bool,
         data: bool,
-    ) -> io::Result<()> {
+    ) -> crate::Result<()> {
         // Checked before the connection, mirroring `resources`' guards: the
         // default dry run reads the file and nothing else, so it works with no
         // database configured at all.
         if !apply {
-            return self.render_preview(path, inferred, data);
+            return Self::render_preview(ctx, path, inferred, data);
         }
 
         let database_url = crate::settings::database_url()?;
@@ -336,11 +348,13 @@ impl ImportArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             db::ensure_schema(&pool, &[ledger::STATEMENTS])
                 .await
-                .map_err(io::Error::other)?;
+                .map_err(crate::CliError::from)?;
             output::status(format_args!("Database schema initialized"))?;
 
             let cfg = infer::to_config(inferred);
@@ -348,7 +362,13 @@ impl ImportArgs {
                 .with_telemetry(ctx.telemetry())
                 .import(&cfg)
                 .await
-                .map_err(io::Error::other)?;
+                .map_err(|e| {
+                    crate::CliError::new(
+                        crate::Code::ConfigInvalidFile,
+                        "could not apply the inferred configuration",
+                    )
+                    .with_detail(e.to_string())
+                })?;
 
             // After the import above, so the data tables the rows go into
             // exist.
@@ -361,18 +381,18 @@ impl ImportArgs {
                 }
             }
 
-            self.report_applied(path, inferred, &cfg, &staged)
+            Self::report_applied(ctx, path, inferred, &cfg, &staged)
         })
     }
 
     fn report_applied(
-        &self,
+        ctx: &crate::Ctx,
         path: &Path,
         inferred: &[Inferred],
         cfg: &config::Config,
         staged: &[(&str, load::Staged)],
-    ) -> io::Result<()> {
-        if self.json {
+    ) -> crate::Result<()> {
+        if ctx.json {
             return crate::json::print(&json::Applied {
                 path: path.display().to_string(),
                 resources: inferred.iter().map(Inferred::name).collect(),
@@ -418,7 +438,12 @@ impl ImportArgs {
         Ok(())
     }
 
-    fn render_preview(&self, path: &Path, inferred: &[Inferred], data: bool) -> io::Result<()> {
+    fn render_preview(
+        ctx: &crate::Ctx,
+        path: &Path,
+        inferred: &[Inferred],
+        data: bool,
+    ) -> crate::Result<()> {
         let reports: Vec<Option<PreviewReport>> = inferred
             .iter()
             .map(|item| {
@@ -433,9 +458,9 @@ impl ImportArgs {
                     .collect();
                 Ok(Some(csv_import::preview_with(&parsed, &specs)))
             })
-            .collect::<io::Result<_>>()?;
+            .collect::<crate::Result<_>>()?;
 
-        if self.json {
+        if ctx.json {
             let cfg = infer::to_config(inferred);
             return crate::json::print(&json::Preview {
                 path: path.display().to_string(),
@@ -493,7 +518,7 @@ impl ImportArgs {
 /// `resources` list only, never against what the database already has, so an
 /// undeclared name fails the whole import. Caught here to name every offender
 /// at once, and to catch them with no database at all.
-fn check_resource_references(cfg: &config::Config) -> io::Result<()> {
+fn check_resource_references(cfg: &config::Config) -> crate::Result<()> {
     let declared: std::collections::HashSet<&str> =
         cfg.resources.iter().map(|r| r.name.as_str()).collect();
 
@@ -520,17 +545,19 @@ fn check_resource_references(cfg: &config::Config) -> io::Result<()> {
     if orphans.is_empty() {
         return Ok(());
     }
-    Err(io::Error::other(format!(
-        "the file does not declare every resource it references:\n\t{}",
-        orphans.join("\n\t"),
-    )))
+    Err(crate::CliError::new(
+        crate::Code::ImportUndeclaredResource,
+        "the file does not declare every resource it references",
+    )
+    .with_detail(orphans.join("\n"))
+    .with_step("Add a `[[resources]]` entry for each name above, or drop the reference."))
 }
 
 fn state(enabled: bool) -> String {
     if enabled { "enabled" } else { "disabled" }.to_owned()
 }
 
-fn render_data_preview(report: &PreviewReport) -> io::Result<()> {
+fn render_data_preview(report: &PreviewReport) -> crate::Result<()> {
     table::key_values(&[
         ("TOTAL ROWS", report.total_rows.to_string()),
         ("UNKNOWN HEADERS", or_none(&report.unknown_headers)),
@@ -587,13 +614,6 @@ mod tests {
     #[test]
     fn the_derive_is_well_formed() {
         <ImportArgs as clap::Args>::augment_args(clap::Command::new("import")).debug_assert();
-    }
-
-    #[test]
-    fn json_parses_on_either_side_of_the_subcommand() {
-        assert!(parse(&["import", "--json", "csv", "--path", "a.csv"]).json);
-        assert!(parse(&["import", "csv", "--json", "--path", "a.csv"]).json);
-        assert!(!parse(&["import", "csv", "--path", "a.csv"]).json);
     }
 
     /// Writing is opt-in: a bare `import excel` must never touch the
@@ -653,14 +673,16 @@ mod tests {
         )
         .unwrap();
         let err = check_resource_references(&cfg).expect_err("authors and tags are undeclared");
-        let message = err.to_string();
+
+        assert_eq!(err.code(), crate::Code::ImportUndeclaredResource);
+        let detail = err.detail().expect("the orphans are listed as detail");
         assert!(
-            message.contains("field `bio` needs resource `authors`"),
-            "{message}"
+            detail.contains("field `bio` needs resource `authors`"),
+            "{detail}"
         );
         assert!(
-            message.contains("permission `read` for role `public` needs resource `tags`"),
-            "{message}"
+            detail.contains("permission `read` for role `public` needs resource `tags`"),
+            "{detail}"
         );
     }
 

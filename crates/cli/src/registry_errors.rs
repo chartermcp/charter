@@ -1,14 +1,14 @@
-//! Renders a [`registry::RegistryError`] as a CLI-facing [`std::io::Error`],
-//! shared by every command group that talks to a `registry::*` type
-//! directly (`charter resources`, and soon `charter fields`).
+//! Renders a [`registry::RegistryError`] as a [`crate::CliError`], shared by
+//! every command group that talks to a `registry::*` type directly.
 //!
-//! Flattening `RegistryError` through `std::io::Error::other` would collapse
-//! validation failures and constraint violations into a useless one-liner;
-//! this module unpacks each variant so the operator sees which field or
-//! constraint actually failed.
+//! Each variant is unpacked rather than flattened to a string, so a validation
+//! failure keeps one entry per field and a constraint violation keeps its own
+//! error code — both of which the `--json` output then carries verbatim.
 
 use registry::RegistryError;
 use validation::ValidationErrors;
+
+use crate::error::{CliError, Code};
 
 /// A unique-constraint message callback: `(constraint, extracted value)` in,
 /// a message out, or `None` to decline and fall back to the generic
@@ -27,46 +27,41 @@ pub(crate) fn render_registry_error(
     err: RegistryError,
     noun: &str,
     unique: Option<UniqueMessage<'_>>,
-) -> std::io::Error {
+) -> CliError {
     // No `_` fallback: a new `RegistryError` variant must fail to compile
     // here rather than silently falling through to a generic message.
     match err {
-        RegistryError::NotFound => std::io::Error::other(format!("{noun} not found")),
-        RegistryError::Validation(errors) => {
-            std::io::Error::other(render_validation_errors(&errors, noun))
+        RegistryError::NotFound => {
+            CliError::new(Code::RegistryNotFound, format!("{noun} not found"))
+                .with_step(format!("Run `charter {noun}s ls` to see what exists."))
         }
-        RegistryError::Database(db_err) => std::io::Error::other(render_db_error(db_err, unique)),
-        RegistryError::Json(json_err) => std::io::Error::other(format!("invalid JSON: {json_err}")),
+        RegistryError::Validation(errors) => render_validation_errors(errors, noun),
+        RegistryError::Database(db_err) => render_db_error(db_err, unique),
+        RegistryError::Json(json_err) => CliError::new(
+            Code::RuntimeSerializationFailed,
+            format!("invalid JSON: {json_err}"),
+        ),
     }
 }
 
-/// `main.rs` already prefixes stderr with `error: `
-/// (`crates/cli/src/output.rs:77-79`), so this starts with the message body
-/// rather than another `error:` — otherwise the printed line would read
-/// `error: error: invalid resource`.
-fn render_validation_errors(errors: &ValidationErrors, noun: &str) -> String {
-    let lines = errors.errors.iter().map(|field_error| {
-        format!(
-            "  {}: {} ({})",
-            field_error.field, field_error.message, field_error.code
-        )
-    });
-    std::iter::once(format!("invalid {noun}"))
-        .chain(lines)
-        .collect::<Vec<_>>()
-        .join("\n")
+/// One [`CliError`] carrying every field that failed, so the human block and
+/// the `--json` `fields` array come from the same data.
+fn render_validation_errors(errors: ValidationErrors, noun: &str) -> CliError {
+    CliError::new(Code::RegistryInvalid, format!("invalid {noun}")).with_fields(errors.errors)
 }
 
-/// Render a [`db::Error`] as plain-language text, with no leading `error:`.
-fn render_db_error(err: db::Error, unique: Option<UniqueMessage<'_>>) -> String {
+/// Render a [`db::Error`] as a CLI-facing error, keeping the same code the
+/// server would report for the same constraint.
+fn render_db_error(err: db::Error, unique: Option<UniqueMessage<'_>>) -> CliError {
     // No `_` fallback, same reasoning as `render_registry_error`.
     match err {
-        db::Error::UniqueViolation { constraint, detail } => {
-            unique_violation_message(constraint.as_deref(), detail.as_deref(), unique)
-        }
+        db::Error::UniqueViolation { constraint, detail } => CliError::new(
+            Code::DbConflict,
+            unique_violation_message(constraint.as_deref(), detail.as_deref(), unique),
+        ),
         db::Error::ForeignKeyViolation { constraint, detail } => {
             let value = detail.as_deref().and_then(extract_key_value);
-            constraint.as_deref().map_or_else(
+            let message = constraint.as_deref().map_or_else(
                 || "references a row that does not exist".to_owned(),
                 |constraint| {
                     value.map_or_else(
@@ -76,22 +71,35 @@ fn render_db_error(err: db::Error, unique: Option<UniqueMessage<'_>>) -> String 
                         ),
                     )
                 },
-            )
+            );
+            CliError::new(Code::DbForeignKeyViolation, message)
+                .with_step("Create the referenced record first, then re-run.")
         }
-        db::Error::NotNullViolation { column } => column.map_or_else(
-            || "a required field cannot be empty".to_owned(),
-            |column| format!("`{column}` is required and cannot be empty"),
+        db::Error::NotNullViolation { column } => CliError::new(
+            Code::DbMissingField,
+            column.map_or_else(
+                || "a required field cannot be empty".to_owned(),
+                |column| format!("`{column}` is required and cannot be empty"),
+            ),
         ),
-        db::Error::CheckViolation { constraint } => constraint.map_or_else(
-            || "violates a check constraint".to_owned(),
-            |constraint| format!("violates check constraint `{constraint}`"),
+        db::Error::CheckViolation { constraint } => CliError::new(
+            Code::DbCheckViolation,
+            constraint.map_or_else(
+                || "violates a check constraint".to_owned(),
+                |constraint| format!("violates check constraint `{constraint}`"),
+            ),
         ),
-        db::Error::InvalidJsonKey(key) => format!("invalid jsonb key or path: {key}"),
-        db::Error::ReservedTableName(name) => {
-            format!("`{name}` is reserved for Charter's own tables")
-        }
-        db::Error::Sqlx(err) => err.to_string(),
-        db::Error::Internal(message) => message,
+        db::Error::InvalidJsonKey(key) => CliError::new(
+            Code::DbInvalidJsonKey,
+            format!("invalid jsonb key or path: {key}"),
+        ),
+        db::Error::ReservedTableName(name) => CliError::new(
+            Code::DbReservedPrefix,
+            format!("`{name}` is reserved for Charter's own tables"),
+        )
+        .with_step("Choose a name that does not start with Charter's reserved prefix."),
+        db::Error::Sqlx(err) => CliError::new(Code::DbQueryFailed, err.to_string()),
+        db::Error::Internal(message) => CliError::new(Code::DbQueryFailed, message),
     }
 }
 
@@ -141,6 +149,22 @@ pub(crate) fn extract_key_value(detail: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// Every `db::Error` becomes a `CliError` with its own code; the generic
+/// constraint messages apply when no command-specific `unique` callback does.
+impl From<db::Error> for CliError {
+    fn from(err: db::Error) -> Self {
+        render_db_error(err, None)
+    }
+}
+
+/// The `Database` port's error, routed through `db`'s own lossless conversion
+/// so both spellings of a constraint violation get the same code.
+impl From<db::DatabaseError> for CliError {
+    fn from(err: db::DatabaseError) -> Self {
+        Self::from(db::Error::from(err))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use validation::FieldError;
@@ -156,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn render_validation_errors_renders_one_line_per_field_error() {
+    fn validation_errors_are_kept_per_field_rather_than_flattened() {
         let errors = ValidationErrors {
             errors: vec![
                 field_error(
@@ -172,22 +196,27 @@ mod tests {
             ],
         };
 
-        let rendered = render_validation_errors(&errors, "resource");
+        let rendered = render_validation_errors(errors, "resource");
 
-        assert_eq!(
-            rendered,
-            "invalid resource\n  name: contains invalid character `d` (invalid_identifier)\n  description: must be at most 4096 characters (max_length)"
-        );
+        assert_eq!(rendered.code(), Code::RegistryInvalid);
+        assert_eq!(rendered.summary(), "invalid resource");
+        let fields = rendered.fields();
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].field, "name");
+        assert_eq!(fields[0].code, "invalid_identifier");
+        assert_eq!(fields[0].message, "contains invalid character `d`");
+        assert_eq!(fields[1].field, "description");
+        assert_eq!(fields[1].code, "max_length");
     }
 
     #[test]
-    fn render_validation_errors_with_no_field_errors_still_labels_the_failure() {
+    fn a_validation_failure_with_no_field_errors_still_labels_the_failure() {
         let errors = ValidationErrors { errors: vec![] };
 
-        assert_eq!(
-            render_validation_errors(&errors, "resource"),
-            "invalid resource"
-        );
+        let rendered = render_validation_errors(errors, "resource");
+
+        assert_eq!(rendered.summary(), "invalid resource");
+        assert!(rendered.fields().is_empty());
     }
 
     #[test]
@@ -236,8 +265,11 @@ mod tests {
             ),
         };
 
+        let rendered = render_db_error(err, None);
+
+        assert_eq!(rendered.code(), Code::DbForeignKeyViolation);
         assert_eq!(
-            render_db_error(err, None),
+            rendered.summary(),
             "references `8c3e2f1a-0000-0000-0000-000000000000` which does not exist (constraint `metadata_fields_resource_id_fkey`)"
         );
     }
@@ -248,10 +280,10 @@ mod tests {
             column: Some("name".to_owned()),
         };
 
-        assert_eq!(
-            render_db_error(err, None),
-            "`name` is required and cannot be empty"
-        );
+        let rendered = render_db_error(err, None);
+
+        assert_eq!(rendered.code(), Code::DbMissingField);
+        assert_eq!(rendered.summary(), "`name` is required and cannot be empty");
     }
 
     #[test]
@@ -260,8 +292,11 @@ mod tests {
             constraint: Some("metadata_resources_name_check".to_owned()),
         };
 
+        let rendered = render_db_error(err, None);
+
+        assert_eq!(rendered.code(), Code::DbCheckViolation);
         assert_eq!(
-            render_db_error(err, None),
+            rendered.summary(),
             "violates check constraint `metadata_resources_name_check`"
         );
     }
@@ -270,20 +305,30 @@ mod tests {
     fn render_db_error_invalid_json_key() {
         let err = db::Error::InvalidJsonKey("bad.key".to_owned());
 
-        assert_eq!(
-            render_db_error(err, None),
-            "invalid jsonb key or path: bad.key"
-        );
+        let rendered = render_db_error(err, None);
+
+        assert_eq!(rendered.code(), Code::DbInvalidJsonKey);
+        assert_eq!(rendered.summary(), "invalid jsonb key or path: bad.key");
     }
 
     #[test]
     fn render_db_error_internal_relays_the_message_verbatim() {
         let err = db::Error::Internal("something went wrong internally".to_owned());
 
-        assert_eq!(
-            render_db_error(err, None),
-            "something went wrong internally"
-        );
+        let rendered = render_db_error(err, None);
+
+        assert_eq!(rendered.code(), Code::DbQueryFailed);
+        assert_eq!(rendered.summary(), "something went wrong internally");
+    }
+
+    #[test]
+    fn render_db_error_reserved_table_name_names_the_way_out() {
+        let err = db::Error::ReservedTableName("charter_x".to_owned());
+
+        let rendered = render_db_error(err, None);
+
+        assert_eq!(rendered.code(), Code::DbReservedPrefix);
+        assert_eq!(rendered.next_steps().len(), 1);
     }
 
     #[tokio::test]
@@ -298,14 +343,22 @@ mod tests {
         };
         let expected = sqlx_err.to_string();
 
-        assert_eq!(render_db_error(db::Error::Sqlx(sqlx_err), None), expected);
+        let rendered = render_db_error(db::Error::Sqlx(sqlx_err), None);
+
+        assert_eq!(rendered.code(), Code::DbQueryFailed);
+        assert_eq!(rendered.summary(), expected);
     }
 
     #[test]
     fn render_registry_error_not_found() {
-        let rendered = render_registry_error(RegistryError::NotFound, "resource", None).to_string();
+        let rendered = render_registry_error(RegistryError::NotFound, "resource", None);
 
-        assert_eq!(rendered, "resource not found");
+        assert_eq!(rendered.code(), Code::RegistryNotFound);
+        assert_eq!(rendered.summary(), "resource not found");
+        assert_eq!(
+            rendered.next_steps(),
+            ["Run `charter resources ls` to see what exists."]
+        );
     }
 
     #[test]
@@ -314,13 +367,11 @@ mod tests {
             errors: vec![field_error("name", "required", "must not be empty")],
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Validation(errors), "resource", None).to_string();
+        let rendered = render_registry_error(RegistryError::Validation(errors), "resource", None);
 
-        assert_eq!(
-            rendered,
-            "invalid resource\n  name: must not be empty (required)"
-        );
+        assert_eq!(rendered.code(), Code::RegistryInvalid);
+        assert_eq!(rendered.summary(), "invalid resource");
+        assert_eq!(rendered.fields()[0].field, "name");
     }
 
     #[test]
@@ -329,16 +380,16 @@ mod tests {
             .expect_err("malformed input must fail to parse");
         let expected = format!("invalid JSON: {json_err}");
 
-        let rendered =
-            render_registry_error(RegistryError::Json(json_err), "resource", None).to_string();
+        let rendered = render_registry_error(RegistryError::Json(json_err), "resource", None);
 
-        assert_eq!(rendered, expected);
+        assert_eq!(rendered.code(), Code::RuntimeSerializationFailed);
+        assert_eq!(rendered.summary(), expected);
     }
 
     #[test]
     fn render_registry_error_not_found_uses_the_given_noun() {
-        let rendered = render_registry_error(RegistryError::NotFound, "field", None).to_string();
+        let rendered = render_registry_error(RegistryError::NotFound, "field", None);
 
-        assert_eq!(rendered, "field not found");
+        assert_eq!(rendered.summary(), "field not found");
     }
 }

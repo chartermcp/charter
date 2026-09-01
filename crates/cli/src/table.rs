@@ -14,7 +14,7 @@ use crate::output;
 
 /// Render as a bordered table on a terminal, or headerless tab-separated
 /// columns when stdout is redirected.
-pub(crate) fn render(headers: &[&str], rows: &[Vec<String>]) -> io::Result<()> {
+pub(crate) fn render(headers: &[&str], rows: &[Vec<String>]) -> crate::Result<()> {
     if io::stdout().is_terminal() {
         return output::result(format_args!("{}", pretty(headers, rows)));
     }
@@ -27,7 +27,7 @@ pub(crate) fn render(headers: &[&str], rows: &[Vec<String>]) -> io::Result<()> {
 /// Print an identity block: a two-column table on a terminal, or
 /// self-labelling `label:\tvalue` lines when redirected so each still
 /// stands alone for `grep`.
-pub(crate) fn key_values(pairs: &[(&str, String)]) -> io::Result<()> {
+pub(crate) fn key_values(pairs: &[(&str, String)]) -> crate::Result<()> {
     if io::stdout().is_terminal() {
         return output::result(format_args!("{}", pretty_pairs(pairs, width_override())));
     }
@@ -47,7 +47,7 @@ pub(crate) fn section(
     rows: &[Vec<String>],
     noun: &str,
     plural: &str,
-) -> io::Result<()> {
+) -> crate::Result<()> {
     if io::stdout().is_terminal() {
         output::result(format_args!("\n{title}"))?;
         return if rows.is_empty() {
@@ -69,7 +69,7 @@ pub(crate) fn section(
 /// A created record: the full row as a table on a terminal, or just its id
 /// when redirected, so `charter resources create x | pbcopy` still captures
 /// the identifier.
-pub(crate) fn record_or_id(pairs: &[(&str, String)], id: &str) -> io::Result<()> {
+pub(crate) fn record_or_id(pairs: &[(&str, String)], id: &str) -> crate::Result<()> {
     if io::stdout().is_terminal() {
         return output::result(format_args!("{}", pretty_pairs(pairs, width_override())));
     }
@@ -78,7 +78,7 @@ pub(crate) fn record_or_id(pairs: &[(&str, String)], id: &str) -> io::Result<()>
 
 /// A mutated record, shown only on a terminal: piped callers of `enable`
 /// and `disable` get no stdout today and nothing here should change that.
-pub(crate) fn record_if_tty(pairs: &[(&str, String)]) -> io::Result<()> {
+pub(crate) fn record_if_tty(pairs: &[(&str, String)]) -> crate::Result<()> {
     if io::stdout().is_terminal() {
         return output::result(format_args!("{}", pretty_pairs(pairs, width_override())));
     }

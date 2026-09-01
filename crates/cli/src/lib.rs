@@ -21,6 +21,7 @@
 mod args;
 mod commands;
 mod ctx;
+mod error;
 mod flags;
 mod interactive;
 mod json;
@@ -31,8 +32,12 @@ mod settings;
 mod table;
 mod telemetry;
 
-pub use args::peek_env_file;
+pub use args::{peek_env_file, wants_json};
+pub use error::{CliError, Code};
 pub use output::report_error;
+
+/// Every command's result. The error carries a code, a cause, and next steps.
+pub type Result<T> = std::result::Result<T, CliError>;
 
 use args::{Cli, Command};
 use clap::Parser;
@@ -42,14 +47,14 @@ use ctx::Ctx;
 ///
 /// The caller must have loaded the env file already — see [`peek_env_file`].
 /// A parse failure never returns: clap prints its own diagnostic and exits.
-pub fn run() -> std::io::Result<()> {
+pub fn run() -> Result<()> {
     let cli = Cli::parse();
     let verbosity = cli.global.verbose;
     // Must happen before `Ctx` exists (its handle is one of `Ctx`'s fields)
     // and before the dispatch below: any subcommand may log or emit a span
     // before a sink exists otherwise.
     let telemetry = telemetry::install(verbosity);
-    let ctx = Ctx::new(verbosity, telemetry);
+    let ctx = Ctx::new(verbosity, cli.global.json, telemetry);
 
     let result = match &cli.command {
         Command::Serve(args) => args.run(&ctx),

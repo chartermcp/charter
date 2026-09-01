@@ -40,6 +40,14 @@ pub(crate) struct GlobalArgs {
     )]
     pub verbose: u8,
 
+    /// Print machine-readable JSON instead of columns
+    // Global so a failure can be reported as JSON from any subcommand, even
+    // the ones whose success output is a running server rather than a
+    // document. Never read directly at the top level — `wants_json()`
+    // resolves it for the error printer, which runs outside the parse.
+    #[arg(long, global = true)]
+    pub json: bool,
+
     /// Load env vars from this file [default: ./.env when present]
     // Never read directly — `peek_env_file()` resolves this value before
     // `Cli::parse()` runs, so the file can feed clap's other `env = ...`
@@ -68,6 +76,24 @@ pub(crate) enum Command {
     // `Command` itself to that size.
     Fields(Box<FieldsArgs>),
     Permissions(PermissionsArgs),
+}
+
+/// Whether `--json` was passed, resolved without a clap parse.
+///
+/// The error printer lives in the binary, which reports failures from before
+/// the parse (the env file) and from after `Cli` has been dropped, so it can't
+/// read [`GlobalArgs::json`]. Same situation as [`peek_env_file`].
+pub fn wants_json() -> bool {
+    wants_json_in(std::env::args_os().skip(1))
+}
+
+/// `wants_json` with argv passed in, so tests can drive it without mutating
+/// process globals.
+fn wants_json_in<I: Iterator<Item = OsString>>(args: I) -> bool {
+    // Exact match only: `--json-lines` or a value like `--format=json` is a
+    // different flag and must not turn on JSON error output.
+    args.take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
 }
 
 /// Resolve the env file to load, before the full clap parse.
@@ -147,6 +173,54 @@ mod tests {
         let found = peek(&["mcp", "--env-file", "x.env"], None);
 
         assert_eq!(found, Some(PathBuf::from("x.env")));
+    }
+
+    fn wants_json(argv: &[&str]) -> bool {
+        wants_json_in(argv.iter().copied().map(OsString::from))
+    }
+
+    #[test]
+    fn the_json_flag_is_found_before_the_subcommand() {
+        assert!(wants_json(&["--json", "resources", "ls"]));
+    }
+
+    #[test]
+    fn the_json_flag_is_found_after_the_subcommand() {
+        assert!(wants_json(&["resources", "ls", "--json"]));
+    }
+
+    #[test]
+    fn no_json_flag_means_human_output() {
+        assert!(!wants_json(&["resources", "ls"]));
+    }
+
+    #[test]
+    fn a_flag_that_merely_starts_with_json_is_not_the_json_flag() {
+        assert!(!wants_json(&["export", "--json-lines"]));
+        assert!(!wants_json(&["export", "--format=json"]));
+    }
+
+    #[test]
+    fn json_after_the_end_of_options_marker_is_a_value_not_a_flag() {
+        assert!(!wants_json(&["resources", "view", "--", "--json"]));
+    }
+
+    /// Covers what the per-group `--json` flags used to assert individually,
+    /// now that one global flag replaces all four.
+    #[test]
+    fn the_global_json_flag_parses_on_either_side_of_the_subcommand() {
+        for argv in [
+            &["charter", "--json", "resources", "list"],
+            &["charter", "resources", "list", "--json"],
+        ] {
+            let cli = Cli::try_parse_from(argv).expect("argv must parse");
+
+            assert!(cli.global.json, "{argv:?}");
+        }
+
+        let cli = Cli::try_parse_from(["charter", "resources", "list"]).expect("argv must parse");
+
+        assert!(!cli.global.json);
     }
 
     /// Catches malformed `#[arg]` attributes at test time rather than on the

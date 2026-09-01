@@ -38,12 +38,13 @@ pub(crate) struct MigrateArgs {
 }
 
 impl MigrateArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> crate::Result<()> {
         if self.reset && !self.yes {
-            return Err(std::io::Error::other(
-                "`--reset` drops every Charter-managed table and all data in them. \
-                 Re-run with `--yes` to confirm.",
-            ));
+            return Err(crate::CliError::new(
+                crate::Code::ArgsConfirmationRequired,
+                "`--reset` drops every Charter-managed table and all data in them",
+            )
+            .with_step("Re-run with `--yes` to confirm."));
         }
 
         let database_url = crate::settings::database_url()?;
@@ -54,12 +55,14 @@ impl MigrateArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options).await.map_err(std::io::Error::other)?;
+            let pool = db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             if self.reset {
                 db::reset_schema(&pool, &[ledger::STATEMENTS], &[ledger::DROP_STATEMENTS])
                     .await
-                    .map_err(std::io::Error::other)?;
+                    .map_err(crate::CliError::from)?;
 
                 output::status(format_args!("Database schema reset"))?;
                 return Ok(());
@@ -67,7 +70,7 @@ impl MigrateArgs {
 
             db::ensure_schema(&pool, &[ledger::STATEMENTS])
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(crate::CliError::from)?;
 
             // Status, not result: migrate produces nothing pipeable, just a
             // confirmation that the schema is in place.

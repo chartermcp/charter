@@ -9,7 +9,7 @@ use registry::RegistryError;
 /// `resource` names the resource a field belongs to, when the caller has one
 /// in hand (e.g. `charter fields create` under a resource); `charter fields
 /// list` is unscoped across all resources and has none.
-pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) -> std::io::Error {
+pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) -> crate::CliError {
     let unique =
         |constraint: &str, value: Option<&str>| field_unique_message(constraint, value, resource);
     crate::registry_errors::render_registry_error(err, "field", Some(&unique))
@@ -68,13 +68,13 @@ mod tests {
             }],
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Validation(errors), Some("posts")).to_string();
+        let rendered = render_registry_error(RegistryError::Validation(errors), Some("posts"));
 
-        assert_eq!(
-            rendered,
-            "invalid field\n  name: must not be empty (required)"
-        );
+        assert_eq!(rendered.code(), crate::Code::RegistryInvalid);
+        assert_eq!(rendered.summary(), "invalid field");
+        assert_eq!(rendered.fields()[0].field, "name");
+        assert_eq!(rendered.fields()[0].code, "required");
+        assert_eq!(rendered.fields()[0].message, "must not be empty");
     }
 
     #[test]

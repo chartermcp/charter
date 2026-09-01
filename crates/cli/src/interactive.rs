@@ -23,13 +23,17 @@ pub(crate) fn available(json: bool) -> bool {
 }
 
 /// Refuse an argument we can't ask for, saying why it wasn't asked for.
-pub(crate) fn missing(what: &str, json: bool) -> io::Error {
+pub(crate) fn missing(what: &str, json: bool) -> crate::CliError {
     let remedy = if json {
         "`--json` never prompts, so pass it on the command line."
     } else {
         "Pass it on the command line, or re-run on a terminal to be prompted for it."
     };
-    io::Error::other(format!("missing required argument `{what}`. {remedy}"))
+    crate::CliError::new(
+        crate::Code::ArgsMissingRequired,
+        format!("missing required argument `{what}`"),
+    )
+    .with_step(remedy)
 }
 
 /// The streams a wizard prompts on. Stderr, not stdout, so a redirected result
@@ -110,7 +114,7 @@ pub(crate) fn ask(
     builder: Ask<String>,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> io::Result<String> {
+) -> crate::Result<String> {
     builder.interact_on(reader, writer).map_err(render)
 }
 
@@ -122,7 +126,7 @@ pub(crate) fn optional_text(
     message: &str,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> io::Result<Option<String>> {
+) -> crate::Result<Option<String>> {
     let answer = ask(
         Ask::text(message).default_labeled(String::new(), "none"),
         reader,
@@ -135,7 +139,7 @@ pub(crate) fn confirm(
     builder: Confirm,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> io::Result<bool> {
+) -> crate::Result<bool> {
     builder.interact_on(reader, writer).map_err(render)
 }
 
@@ -144,7 +148,7 @@ pub(crate) fn select<T: Display>(
     menus: Menus,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> io::Result<T> {
+) -> crate::Result<T> {
     builder
         .keys(menus.keys())
         .interact_on(reader, writer)
@@ -162,13 +166,17 @@ pub(crate) fn split_list(answer: &str) -> Vec<String> {
         .collect()
 }
 
-fn render(err: prompt::Error) -> io::Error {
+fn render(err: prompt::Error) -> crate::CliError {
     match err {
-        prompt::Error::Io(e) => e,
-        prompt::Error::Eof => io::Error::other("input ended before every question was answered"),
-        prompt::Error::Cancelled => io::Error::other("cancelled"),
+        prompt::Error::Io(e) => crate::CliError::from(e),
+        prompt::Error::Eof => crate::CliError::new(
+            crate::Code::PromptInputEnded,
+            "input ended before every question was answered",
+        )
+        .with_step("Pass every required argument on the command line instead."),
+        prompt::Error::Cancelled => crate::CliError::new(crate::Code::PromptCancelled, "cancelled"),
         other @ (prompt::Error::Rejected(_) | prompt::Error::Config(_)) => {
-            io::Error::other(other.to_string())
+            crate::CliError::new(crate::Code::PromptFailed, other.to_string())
         }
     }
 }
@@ -190,19 +198,20 @@ mod tests {
 
     #[test]
     fn missing_offers_the_terminal_when_json_is_not_the_reason() {
-        let message = missing("NAME", false).to_string();
+        let err = missing("NAME", false);
 
-        assert!(message.contains("`NAME`"), "{message}");
-        assert!(message.contains("terminal"), "{message}");
+        assert_eq!(err.code(), crate::Code::ArgsMissingRequired);
+        assert!(err.summary().contains("`NAME`"), "{err}");
+        assert!(err.next_steps()[0].contains("terminal"), "{err}");
     }
 
     /// Under `--json` the terminal is irrelevant — the flag itself is why.
     #[test]
     fn missing_blames_json_when_that_is_the_reason() {
-        let message = missing("NAME", true).to_string();
+        let err = missing("NAME", true);
 
-        assert!(message.contains("--json"), "{message}");
-        assert!(!message.contains("terminal"), "{message}");
+        assert!(err.next_steps()[0].contains("--json"), "{err}");
+        assert!(!err.next_steps()[0].contains("terminal"), "{err}");
     }
 
     #[test]

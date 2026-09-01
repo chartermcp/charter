@@ -30,7 +30,7 @@ pub(crate) struct HealthArgs {
 }
 
 impl HealthArgs {
-    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, _ctx: &crate::Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
 
         if !self.connect {
@@ -48,11 +48,11 @@ impl HealthArgs {
             // answers before `charter migrate` has ever run.
             let database = db::Postgres::connect(&options)
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             db::Database::ping(&database)
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             output::status(format_args!(
                 "DATABASE_URL is set and the database answered"

@@ -14,7 +14,6 @@ const CLAUDE_DESKTOP_CONFIG: &str = r#"{
 }"#;
 
 /// Postgres' default, left implicit in the connection label.
-const DEFAULT_PG_PORT: u16 = 5432;
 /// Width of the status text before the connection target.
 const VALUE_COLUMN: usize = 28;
 /// Width of the group label in the tool listing.
@@ -55,7 +54,7 @@ pub(crate) struct McpArgs {
 }
 
 impl McpArgs {
-    pub(crate) fn run(&self, ctx: &crate::Ctx) -> std::io::Result<()> {
+    pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Captured before the runtime starts so the `async move` block below
         // owns a handle without borrowing `ctx`.
         let telemetry = ctx.telemetry();
@@ -74,7 +73,7 @@ impl McpArgs {
             let options = db::ConnectOptions::new(database_url);
             let pg = db::Postgres::connect(&options)
                 .await
-                .map_err(std::io::Error::other)?;
+                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             // Taken before `pg` moves into the trait object below.
             let pool = pg.pool().clone();
 
@@ -83,7 +82,7 @@ impl McpArgs {
             } else {
                 db::ensure_schema(&pool, &[ledger::STATEMENTS])
                     .await
-                    .map_err(std::io::Error::other)?;
+                    .map_err(crate::CliError::from)?;
             }
 
             let db: Arc<dyn Database> = Arc::new(pg);
@@ -92,7 +91,7 @@ impl McpArgs {
             // `✓ postgres connected` can't lie; goes to stderr (not stdout,
             // the JSON-RPC channel) and only when a human is attached.
             let banner = banner(
-                &connection_label(&options.url),
+                &crate::settings::connection_label(&options.url),
                 &mcp_server::tools(),
                 server::jobs::QUEUES,
             );
@@ -126,7 +125,7 @@ impl McpArgs {
                 Err(err) => tracing::error!(error = %err, "embedded queue worker panicked"),
             }
 
-            session
+            Ok(session?)
         })
     }
 }
@@ -227,50 +226,6 @@ fn indent(block: &str) -> String {
         .join("\n")
 }
 
-/// A `host/database` label for a connection URL.
-///
-/// Hand-parsed rather than using `PgConnectOptions`, so the label reflects
-/// the URL given rather than filled-in defaults; userinfo is dropped so a
-/// password in `DATABASE_URL` never reaches the terminal.
-fn connection_label(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
-    let (authority, database) = rest.split_once('/').unwrap_or((rest, ""));
-    let (host, port) = split_host_port(authority.rsplit_once('@').map_or(authority, |(_, h)| h));
-
-    let host = if host.is_empty() { "localhost" } else { host };
-    let database = if database.is_empty() {
-        "postgres"
-    } else {
-        database
-    };
-
-    match port {
-        Some(port) if port != DEFAULT_PG_PORT => format!("{host}:{port}/{database}"),
-        _ => format!("{host}/{database}"),
-    }
-}
-
-/// Split `host[:port]`, keeping the bracketed IPv6 form intact.
-fn split_host_port(value: &str) -> (&str, Option<u16>) {
-    // In `[::1]:5432` only the colon after the closing bracket is a separator.
-    let separator = if value.starts_with('[') {
-        value.find("]:").map(|i| i + 1)
-    } else {
-        value.rfind(':')
-    };
-
-    let Some(separator) = separator else {
-        return (value, None);
-    };
-
-    // `find`/`rfind` return char boundaries, so this can't split mid-character.
-    let (host, port) = value.split_at(separator);
-    port.strip_prefix(':')
-        .and_then(|port| port.parse().ok())
-        .map_or((value, None), |port| (host, Some(port)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,48 +319,6 @@ mod tests {
              \x20            create_role, grant_permission\n"
         );
         assert!(line.lines().all(|l| l.len() <= WRAP_WIDTH), "{line}");
-    }
-
-    #[test]
-    fn connection_label_drops_credentials() {
-        assert_eq!(
-            connection_label("postgres://admin:s3cret@db.internal:5432/charter"),
-            "db.internal/charter"
-        );
-        assert_eq!(
-            connection_label("postgres://admin:s3cret@db.internal/charter?sslmode=require"),
-            "db.internal/charter"
-        );
-    }
-
-    #[test]
-    fn connection_label_shows_only_a_non_default_port() {
-        assert_eq!(
-            connection_label("postgres://localhost:5432/charter"),
-            "localhost/charter"
-        );
-        assert_eq!(
-            connection_label("postgres://localhost:5433/charter"),
-            "localhost:5433/charter"
-        );
-        assert_eq!(
-            connection_label("postgres://user@[::1]:5433/charter"),
-            "[::1]:5433/charter"
-        );
-        assert_eq!(
-            connection_label("postgres://[::1]/charter"),
-            "[::1]/charter"
-        );
-    }
-
-    #[test]
-    fn connection_label_fills_in_the_implicit_parts() {
-        assert_eq!(connection_label("postgres:///charter"), "localhost/charter");
-        assert_eq!(
-            connection_label("postgres://localhost"),
-            "localhost/postgres"
-        );
-        assert_eq!(connection_label("nonsense"), "nonsense/postgres");
     }
 
     #[test]

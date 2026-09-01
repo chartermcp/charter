@@ -5,7 +5,7 @@
 use registry::RegistryError;
 
 /// Render a [`RegistryError`] as a CLI-facing error for `charter resources`.
-pub(super) fn render_registry_error(err: RegistryError) -> std::io::Error {
+pub(super) fn render_registry_error(err: RegistryError) -> crate::CliError {
     crate::registry_errors::render_registry_error(err, "resource", Some(&resource_unique_message))
 }
 
