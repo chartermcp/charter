@@ -11,7 +11,7 @@ use validation::rules::{identifier, lowercase, max_length, required_str};
 use validation::{ValidationErrors, Validator};
 
 use crate::RegistryError;
-use crate::rules::{LONG_TEXT_MAX, NAME_MAX};
+use crate::rules::{LONG_TEXT_MAX, NAME_MAX, not_reserved_table_prefix};
 
 /// Validate-then-persist wrapper over [`db::Resources`].
 #[derive(Clone)]
@@ -49,7 +49,7 @@ impl Resources {
         // `map_database_error` renders an identical 409 either way.
         if self.repo.exists_by_name(&input.name).await? {
             return Err(RegistryError::Database(db::Error::UniqueViolation {
-                constraint: Some("resources_name_key".to_owned()),
+                constraint: Some("metadata_resources_name_key".to_owned()),
                 detail: Some(format!("Key (name)=({}) already exists.", input.name)),
             }));
         }
@@ -110,7 +110,10 @@ impl Resources {
         v.check("name", &input.name.as_str(), |s| required_str(s))
             .check("name", &input.name.as_str(), |s| max_length(s, NAME_MAX))
             .check("name", &input.name.as_str(), |s| identifier(s))
-            .check("name", &input.name.as_str(), |s| lowercase(s));
+            .check("name", &input.name.as_str(), |s| lowercase(s))
+            .check("name", &input.name.as_str(), |s| {
+                not_reserved_table_prefix(s)
+            });
         if let Some(d) = &input.description {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
@@ -183,6 +186,23 @@ mod tests {
             err.errors
                 .iter()
                 .any(|e| e.field == "name" && e.code == "not_lowercase"),
+            "{:?}",
+            err.errors
+        );
+    }
+
+    /// A `metadata_`-prefixed name would mount onto one of Charter's own tables.
+    #[test]
+    fn rejects_a_metadata_prefixed_name() {
+        let input = CreateResourceInput {
+            name: "metadata_users".to_owned(),
+            ..valid()
+        };
+        let err = Resources::validate_shape(&input).expect_err("reserved prefix");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "name" && e.code == "reserved_prefix"),
             "{:?}",
             err.errors
         );

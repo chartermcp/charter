@@ -211,7 +211,7 @@ async fn step_retries_with_backoff_then_succeeds(db: &DbHarness) {
     assert_eq!(rows, 1, "exactly one successful row after retries");
 
     let (failed,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM queue_failed_jobs WHERE job_type = $1")
+        sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_failed_jobs WHERE job_type = $1")
             .bind(FlakyJob::JOB_TYPE)
             .fetch_one(&db.pool)
             .await

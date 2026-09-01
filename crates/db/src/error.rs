@@ -23,6 +23,10 @@ pub enum DatabaseError {
     /// Any raw driver failure with no structured classification.
     #[error("{0}")]
     Backend(#[source] sqlx::Error),
+    /// DDL was requested on a table in Charter's reserved `metadata_`
+    /// namespace. See [`kernel::Error::ReservedTableName`].
+    #[error("`{0}` is in Charter's reserved `metadata_` table namespace")]
+    ReservedTableName(String),
     /// An internal invariant was violated (e.g. an `INSERT ... RETURNING`
     /// produced no row). Not a driver error, so there's no `sqlx::Error` to
     /// attach as a source.
@@ -70,6 +74,7 @@ impl From<DatabaseError> for kernel::Error {
     fn from(err: DatabaseError) -> Self {
         match err {
             DatabaseError::InvalidJsonKey(key) => Self::InvalidJsonKey(key),
+            DatabaseError::ReservedTableName(name) => Self::ReservedTableName(name),
             DatabaseError::UniqueViolation { constraint, detail } => {
                 Self::UniqueViolation { constraint, detail }
             }
@@ -92,6 +97,7 @@ impl From<kernel::Error> for DatabaseError {
     fn from(err: kernel::Error) -> Self {
         match err {
             kernel::Error::InvalidJsonKey(key) => Self::InvalidJsonKey(key),
+            kernel::Error::ReservedTableName(name) => Self::ReservedTableName(name),
             kernel::Error::UniqueViolation { constraint, detail } => {
                 Self::UniqueViolation { constraint, detail }
             }
@@ -227,10 +233,13 @@ mod tests {
     #[test]
     fn unique_violation_display_includes_constraint_when_present() {
         let err = DatabaseError::UniqueViolation {
-            constraint: Some("users_email_key".to_string()),
+            constraint: Some("metadata_users_email_key".to_string()),
             detail: None,
         };
-        assert_eq!(err.to_string(), "unique violation on `users_email_key`");
+        assert_eq!(
+            err.to_string(),
+            "unique violation on `metadata_users_email_key`"
+        );
     }
 
     #[test]

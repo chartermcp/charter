@@ -55,7 +55,7 @@ impl Sessions {
         let rows = self
             .db
             .query_as::<SessionRow>(
-                "SELECT to_jsonb(s) FROM sessions s WHERE s.id = $1::uuid",
+                "SELECT to_jsonb(s) FROM metadata_sessions s WHERE s.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -66,7 +66,7 @@ impl Sessions {
         let rows = self
             .db
             .query_as::<SessionRow>(
-                "SELECT to_jsonb(s) FROM sessions s WHERE s.token = $1",
+                "SELECT to_jsonb(s) FROM metadata_sessions s WHERE s.token = $1",
                 &[json!(token)],
             )
             .await?;
@@ -77,7 +77,7 @@ impl Sessions {
         let rows = self
             .db
             .query_as::<SessionRow>(
-                "SELECT to_jsonb(s) FROM sessions s \
+                "SELECT to_jsonb(s) FROM metadata_sessions s \
                  WHERE s.user_id = $1::uuid ORDER BY s.created_at DESC",
                 &[json!(user_id)],
             )
@@ -90,7 +90,7 @@ impl Sessions {
             .db
             .query_as::<SessionRow>(
                 "WITH inserted AS (
-                     INSERT INTO sessions (token, expires_at, user_id, ip_address, user_agent)
+                     INSERT INTO metadata_sessions (token, expires_at, user_id, ip_address, user_agent)
                      VALUES ($1, $2::timestamptz, $3::uuid, $4, $5)
                      RETURNING *
                  )
@@ -115,7 +115,7 @@ impl Sessions {
             .db
             .query_as::<SessionRow>(
                 "WITH updated AS (
-                     UPDATE sessions SET expires_at = $2::timestamptz, updated_at = now()
+                     UPDATE metadata_sessions SET expires_at = $2::timestamptz, updated_at = now()
                      WHERE id = $1::uuid
                      RETURNING *
                  )
@@ -130,7 +130,7 @@ impl Sessions {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM sessions WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_sessions WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;
@@ -141,7 +141,7 @@ impl Sessions {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM sessions WHERE token = $1 RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_sessions WHERE token = $1 RETURNING to_jsonb(id)",
                 &[json!(token)],
             )
             .await?;
@@ -153,7 +153,7 @@ impl Sessions {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM sessions WHERE expires_at < now() RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_sessions WHERE expires_at < now() RETURNING to_jsonb(id)",
                 &[],
             )
             .await?;

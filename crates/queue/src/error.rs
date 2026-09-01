@@ -24,7 +24,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Returned by [`crate::Job::handle`]. Carries the failure message that lands
-/// in `queue_jobs.last_error` (or `queue_failed_jobs.last_error` after the
+/// in `metadata_queue_jobs.last_error` (or `metadata_queue_failed_jobs.last_error` after the
 /// final attempt).
 #[derive(Debug, Error)]
 pub enum JobError {

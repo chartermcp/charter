@@ -2,7 +2,7 @@
 
 Charter's **control-plane** token validation: OIDC discovery, JWKS caching, and JWT verification. This crate is a *resource server* — it validates access tokens and never obtains them. There is no code exchange, no redirect handling, and no client secret.
 
-Roles are **not** read from the token. The IdP says *who* a caller is; Charter's own `admins` table decides *whether* they may administer anything. If roles came from a group mapping, whoever could edit that mapping at the IdP could grant themselves control-plane access here.
+Roles are **not** read from the token. The IdP says *who* a caller is; Charter's own `metadata_admins` table decides *whether* they may administer anything. If roles came from a group mapping, whoever could edit that mapping at the IdP could grant themselves control-plane access here.
 
 > Data-plane authentication — end users signing in with email/password, social SSO, session cookies, and `sna_` API keys — is a different system entirely and does not use this crate. See `crates/server/src/services/auth/`.
 
@@ -11,7 +11,7 @@ Roles are **not** read from the token. The IdP says *who* a caller is; Charter's
 | | Data plane | Control plane |
 | --- | --- | --- |
 | Routes | `/v1/{resource}`, `/api/auth/*` | `/v1/metadata/*`, ledger, `/api/admin/*` |
-| Identity | `users`, `service_accounts` | `admins` |
+| Identity | `metadata_users`, `metadata_service_accounts` | `metadata_admins` |
 | Credential | session cookie **or** `sna_` API key | **bearer JWT only** |
 | Configured by | `.env` auth/password settings | the `OIDC_*` variables below |
 
@@ -124,7 +124,7 @@ Three things the bundled `deploy/keycloak/realm-charter-dev.json` gets right tha
      "email_verified": true, "name": "Dev Operator" }
    ```
 
-   These are needed only to *claim* an unclaimed `admins` row on first sign-in. Once `(iss, sub)` is bound, email is never consulted again — so a steady-state token doesn't need them, but a first sign-in without a **verified** email will be refused.
+   These are needed only to *claim* an unclaimed `metadata_admins` row on first sign-in. Once `(iss, sub)` is bound, email is never consulted again — so a steady-state token doesn't need them, but a first sign-in without a **verified** email will be refused.
 
 A **public** client is correct here. Charter only validates tokens; it never performs a code exchange, so it has no credential of its own at the IdP. The bundled realm also enables direct access grants purely so the `curl` above works.
 
@@ -217,6 +217,6 @@ Header-level rejections (`alg: none`, HMAC confusion, missing `kid`) are unit-te
 | Every control-plane request is 401, and startup logged "no OIDC issuer configured" | `OIDC_ISSUER_URL` unset. |
 | Startup logged "refusing to validate tokens without an audience check" | `OIDC_ISSUER_URL` set but neither `OIDC_AUDIENCE` nor `OIDC_CLIENT_ID` is. |
 | Valid-looking token, 401 | Decode it at [jwt.io](https://jwt.io). Check `sub` exists (the `basic` scope), `aud` matches, and `iss` matches **exactly** including scheme, port, and path. |
-| 401 on first sign-in only | No `admins` row (`charter admin create`), or the token has no verified email. Steady-state sign-ins key on `(iss, sub)` and never look at email. |
+| 401 on first sign-in only | No `metadata_admins` row (`charter admin create`), or the token has no verified email. Steady-state sign-ins key on `(iss, sub)` and never look at email. |
 | `IssuerMismatch` | The discovery document's own `issuer` differs from `OIDC_ISSUER_URL` — commonly `localhost` vs a container hostname. |
 | Keycloak container never reports healthy | Health lives on management port **9000**, not 8080, and needs `KC_HEALTH_ENABLED=true`. The image ships neither `curl` nor `wget`. |

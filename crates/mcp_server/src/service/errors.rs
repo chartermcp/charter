@@ -20,6 +20,10 @@ pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
             ),
             None,
         ),
+        DatabaseError::ReservedTableName(name) => ErrorData::invalid_params(
+            format!("{name:?} is reserved for Charter's own tables; pick another resource name"),
+            None,
+        ),
         DatabaseError::UniqueViolation { .. }
         | DatabaseError::ForeignKeyViolation { .. }
         | DatabaseError::NotNullViolation { .. }
@@ -105,7 +109,7 @@ mod tests {
     fn registry_constraint_violations_are_invalid_params() {
         for db_err in [
             db::Error::UniqueViolation {
-                constraint: Some("resources_name_key".to_owned()),
+                constraint: Some("metadata_resources_name_key".to_owned()),
                 detail: None,
             },
             db::Error::ForeignKeyViolation {

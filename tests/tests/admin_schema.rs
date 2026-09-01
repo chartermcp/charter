@@ -2,7 +2,7 @@
 //! email lookups, identity linking, and cascading deletes.
 //!
 //! Admins aren't reachable over HTTP yet; the control-plane gate still runs
-//! on `users.role`. Nothing here makes an HTTP request, so this suite skips
+//! on `metadata_users.role`. Nothing here makes an HTTP request, so this suite skips
 //! `TestApp::spawn()`'s axum server and `DevIssuer` and drives `db::auth`
 //! directly against a bare Postgres testcontainer — the same lighter
 //! `DbHarness` pattern as `permissions_registry.rs`. Scenarios chain `step_*`

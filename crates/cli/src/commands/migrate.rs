@@ -12,8 +12,8 @@ Examples:
 /// Creates the tables Charter needs in the database named by DATABASE_URL.
 /// Safe to re-run: objects that already exist are left alone.
 ///
-/// Charter has no incremental migrations. When a release changes the shape of
-/// an existing table, this command refuses to run and --reset rebuilds the
+/// Charter has no incremental migrations. Existing tables are left as they
+/// are, so when a release changes the shape of one, --reset rebuilds the
 /// schema from scratch instead.
 ///
 /// This applies the schema only. Resource, field, permission, and webhook
@@ -27,8 +27,8 @@ pub(crate) struct MigrateArgs {
     /// Drop every Charter-managed table, then recreate the schema
     ///
     /// DESTRUCTIVE: all data in Charter-managed tables is permanently lost.
-    /// This is how you move a database to a new schema version, since there
-    /// are no incremental migrations. Requires --yes.
+    /// This is how you move a database to a new schema, since there are no
+    /// incremental migrations. Requires --yes.
     #[arg(long)]
     reset: bool,
 
@@ -61,18 +61,9 @@ impl MigrateArgs {
                     .await
                     .map_err(std::io::Error::other)?;
 
-                output::status(format_args!(
-                    "Database schema reset to version {}",
-                    db::SCHEMA_VERSION
-                ))?;
+                output::status(format_args!("Database schema reset"))?;
                 return Ok(());
             }
-
-            // Reported before `ensure_schema` refuses, so the operator sees what
-            // state the database is actually in rather than only the remedy.
-            let state = db::schema_state(&pool)
-                .await
-                .map_err(std::io::Error::other)?;
 
             db::ensure_schema(&pool, &[ledger::STATEMENTS])
                 .await
@@ -80,21 +71,7 @@ impl MigrateArgs {
 
             // Status, not result: migrate produces nothing pipeable, just a
             // confirmation that the schema is in place.
-            match state {
-                db::SchemaState::Fresh => output::status(format_args!(
-                    "Database schema initialized at version {}",
-                    db::SCHEMA_VERSION
-                ))?,
-                db::SchemaState::Current => output::status(format_args!(
-                    "Database schema already at version {}",
-                    db::SCHEMA_VERSION
-                ))?,
-                // Unreachable: `ensure_schema` returns an error for both, so
-                // control never gets here. Matched explicitly rather than with a
-                // wildcard so a future `SchemaState` variant fails to compile.
-                db::SchemaState::Stale { .. } | db::SchemaState::Newer { .. } => {}
-            }
-
+            output::status(format_args!("Database schema applied"))?;
             Ok(())
         })
     }

@@ -296,7 +296,7 @@ async fn step_duplicate_resource_role_action_is_a_unique_violation(harness: &DbH
             // constraint name Postgres generates for the `permissions` table.
             assert_eq!(
                 constraint.as_deref(),
-                Some("permissions_resource_id_role_action_key"),
+                Some("metadata_permissions_resource_id_role_action_key"),
                 "Postgres' generated constraint name for the compound unique key"
             );
         }

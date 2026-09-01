@@ -97,7 +97,7 @@ impl ApiKeys {
         let rows = self
             .db
             .query_as::<ApiKeyRow>(
-                "SELECT to_jsonb(k) FROM api_keys k WHERE k.id = $1::uuid",
+                "SELECT to_jsonb(k) FROM metadata_api_keys k WHERE k.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -110,7 +110,7 @@ impl ApiKeys {
         let rows = self
             .db
             .query_as::<ApiKeyRow>(
-                "SELECT to_jsonb(k) FROM api_keys k WHERE k.token_hash = $1 AND k.enabled",
+                "SELECT to_jsonb(k) FROM metadata_api_keys k WHERE k.token_hash = $1 AND k.enabled",
                 &[json!(token_hash)],
             )
             .await?;
@@ -120,7 +120,7 @@ impl ApiKeys {
     pub async fn list_for_user(&self, user_id: Uuid) -> Result<Vec<ApiKeyRow>> {
         self.db
             .query_as::<ApiKeyRow>(
-                "SELECT to_jsonb(k) FROM api_keys k \
+                "SELECT to_jsonb(k) FROM metadata_api_keys k \
                  WHERE k.user_id = $1::uuid ORDER BY k.created_at DESC",
                 &[json!(user_id)],
             )
@@ -131,7 +131,7 @@ impl ApiKeys {
     pub async fn list_for_service_account(&self, account_id: Uuid) -> Result<Vec<ApiKeyRow>> {
         self.db
             .query_as::<ApiKeyRow>(
-                "SELECT to_jsonb(k) FROM api_keys k \
+                "SELECT to_jsonb(k) FROM metadata_api_keys k \
                  WHERE k.service_account_id = $1::uuid ORDER BY k.created_at DESC",
                 &[json!(account_id)],
             )
@@ -152,7 +152,7 @@ impl ApiKeys {
             .db
             .query_as::<ApiKeyRow>(
                 "WITH inserted AS (
-                     INSERT INTO api_keys
+                     INSERT INTO metadata_api_keys
                          (name, token_prefix, token_hash, user_id, service_account_id, expires_at)
                      VALUES ($1, $2, $3, $4::uuid, $5::uuid, $6::timestamptz)
                      RETURNING *
@@ -180,7 +180,7 @@ impl ApiKeys {
         let updated = self
             .db
             .execute(
-                "UPDATE api_keys
+                "UPDATE metadata_api_keys
                  SET last_request = now(), request_count = request_count + 1
                  WHERE id = $1::uuid
                  RETURNING to_jsonb(id)",
@@ -194,7 +194,7 @@ impl ApiKeys {
         let updated = self
             .db
             .execute(
-                "UPDATE api_keys SET enabled = false, updated_at = now() \
+                "UPDATE metadata_api_keys SET enabled = false, updated_at = now() \
                  WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
@@ -206,7 +206,7 @@ impl ApiKeys {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM api_keys WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_api_keys WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;
@@ -217,7 +217,7 @@ impl ApiKeys {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM api_keys \
+                "DELETE FROM metadata_api_keys \
                  WHERE expires_at IS NOT NULL AND expires_at < now() \
                  RETURNING to_jsonb(id)",
                 &[],

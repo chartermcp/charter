@@ -12,7 +12,7 @@ use crate::error::JobError;
 use crate::postgres::PostgresQueue;
 
 /// User-defined background work: a `Serialize + DeserializeOwned` struct stored
-/// in `queue_jobs.payload`.
+/// in `metadata_queue_jobs.payload`.
 ///
 /// A worker claims it, calls `handle`, and on `Err` either retries with
 /// [`Job::backoff`] delay or moves it to `queue_failed_jobs` once
@@ -26,7 +26,7 @@ use crate::postgres::PostgresQueue;
 /// `registry::make_runner`); implementors can still use `async fn` in the
 /// `impl` block.
 pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
-    /// String discriminator stored in `queue_jobs.job_type`. Must be stable
+    /// String discriminator stored in `metadata_queue_jobs.job_type`. Must be stable
     /// across deploys and unique per `Job` impl.
     const JOB_TYPE: &'static str;
 

@@ -28,7 +28,7 @@ fn permission_unique_message(
     value: Option<&str>,
     resource: Option<&str>,
 ) -> Option<String> {
-    if constraint != "permissions_resource_id_role_action_key" {
+    if constraint != "metadata_permissions_resource_id_role_action_key" {
         return None;
     }
     let role_action = value.and_then(|value| {
@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn unique_violation_names_role_action_and_resource_for_compound_key() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("permissions_resource_id_role_action_key".to_owned()),
+            constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
                 "Key (resource_id, role, action)=(8c3e2f1a-0000-0000-0000-000000000000, editor, read) already exists."
                     .to_owned(),
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn unique_violation_names_role_and_action_without_resource_when_resource_is_none() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("permissions_resource_id_role_action_key".to_owned()),
+            constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
                 "Key (resource_id, role, action)=(8c3e2f1a-0000-0000-0000-000000000000, editor, read) already exists."
                     .to_owned(),
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn unique_violation_with_malformed_detail_does_not_panic() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("permissions_resource_id_role_action_key".to_owned()),
+            constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some("not a postgres detail string".to_owned()),
         };
 
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn unique_violation_with_wrong_segment_count_is_treated_as_unparseable() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("permissions_resource_id_role_action_key".to_owned()),
+            constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
                 "Key (resource_id, role)=(8c3e2f1a-0000-0000-0000-000000000000, editor) already exists."
                     .to_owned(),

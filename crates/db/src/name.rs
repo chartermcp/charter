@@ -6,10 +6,14 @@ const HASH_HEX_LEN: usize = 8;
 /// Return a Postgres-safe identifier derived from `raw` for a user-defined
 /// resource table.
 ///
-/// Prefixed with `_` (so it never collides with system tables), characters
-/// outside `[a-z0-9_]` lowercased or replaced with `_`, and names over 63 bytes
-/// truncated with a deterministic `_<8 hex>` suffix derived from the original
-/// input.
+/// Characters outside `[a-z0-9_]` are lowercased or replaced with `_`, and
+/// names over 63 bytes are truncated with a deterministic `_<8 hex>` suffix
+/// derived from the original input. An empty name, or one starting with a
+/// digit, gains a leading `_` so the result is always a legal identifier.
+///
+/// This is a sanitizer, not a namespace guard: keeping resource tables clear of
+/// Charter's own is the job of the reserved `metadata_` prefix
+/// (`validation::rules::not_reserved_prefix`).
 pub fn safe_table_name(raw: &str) -> String {
     let normalized: String = raw
         .chars()
@@ -20,13 +24,11 @@ pub fn safe_table_name(raw: &str) -> String {
         })
         .collect();
 
-    let body = if normalized.is_empty() {
-        String::new()
-    } else {
-        normalized
+    let candidate = match normalized.chars().next() {
+        None => "_".to_owned(),
+        Some(c) if c.is_ascii_digit() => format!("_{normalized}"),
+        Some(_) => normalized,
     };
-
-    let candidate = format!("_{body}");
 
     if candidate.len() <= MAX_LEN {
         return candidate;
@@ -47,19 +49,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn always_prefixed_with_underscore() {
-        assert_eq!(safe_table_name("posts"), "_posts");
-        assert_eq!(safe_table_name("user_events"), "_user_events");
+    fn passes_valid_identifiers_through_unchanged() {
+        assert_eq!(safe_table_name("posts"), "posts");
+        assert_eq!(safe_table_name("user_events"), "user_events");
     }
 
     #[test]
     fn lowercases_and_replaces_invalid_chars() {
-        assert_eq!(safe_table_name("User-Events"), "_user_events");
-        assert_eq!(safe_table_name("Foo.Bar Baz"), "_foo_bar_baz");
+        assert_eq!(safe_table_name("User-Events"), "user_events");
+        assert_eq!(safe_table_name("Foo.Bar Baz"), "foo_bar_baz");
     }
 
     #[test]
-    fn leading_digit_is_safe_after_prefix() {
+    fn leading_digit_gets_an_underscore() {
         assert_eq!(safe_table_name("123abc"), "_123abc");
     }
 
@@ -68,7 +70,7 @@ mod tests {
         let long = "a".repeat(120);
         let out = safe_table_name(&long);
         assert_eq!(out.len(), MAX_LEN);
-        assert!(out.starts_with("_aaa"));
+        assert!(out.starts_with("aaa"));
         let (_, suffix) = out.split_at(MAX_LEN - HASH_HEX_LEN - 1);
         assert!(suffix.starts_with('_'));
         assert_eq!(suffix.len(), HASH_HEX_LEN + 1);
@@ -93,11 +95,19 @@ mod tests {
     }
 
     #[test]
-    fn is_not_idempotent_on_reapplication() {
-        // Re-sanitizing an already-sanitized name doubles the leading
-        // underscore — callers must always pass the original resource name,
-        // never a name `safe_table_name` already produced.
-        assert_eq!(safe_table_name("posts"), "_posts");
-        assert_eq!(safe_table_name(&safe_table_name("posts")), "__posts");
+    fn a_leading_underscore_is_preserved_not_doubled() {
+        assert_eq!(safe_table_name("_private"), "_private");
+        assert_ne!(safe_table_name("_private"), safe_table_name("private"));
+    }
+
+    #[test]
+    fn is_idempotent_on_reapplication() {
+        for name in ["posts", "_private", "123abc", "", "User-Events"] {
+            let once = safe_table_name(name);
+            assert_eq!(safe_table_name(&once), once, "not idempotent for {name:?}");
+        }
+        let long = "a".repeat(120);
+        let once = safe_table_name(&long);
+        assert_eq!(safe_table_name(&once), once);
     }
 }

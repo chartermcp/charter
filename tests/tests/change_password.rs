@@ -27,7 +27,7 @@ const NEW_PW: &str = "an-entirely-different-passphrase";
 /// The credential (`provider_id='credential'`) password hash for a user.
 async fn credential_hash(app: &TestApp, user_id: Uuid) -> String {
     sqlx::query_scalar(
-        "SELECT password FROM accounts WHERE user_id = $1 AND provider_id = 'credential'",
+        "SELECT password FROM metadata_accounts WHERE user_id = $1 AND provider_id = 'credential'",
     )
     .bind(user_id)
     .fetch_one(&app.pool)
@@ -36,7 +36,7 @@ async fn credential_hash(app: &TestApp, user_id: Uuid) -> String {
 }
 
 async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&app.pool)
         .await
@@ -137,11 +137,12 @@ async fn step_revokes_other_sessions(app: &TestApp) {
         1,
         "only the caller's session should remain"
     );
-    let db_token: String = sqlx::query_scalar("SELECT token FROM sessions WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&app.pool)
-        .await
-        .expect("the surviving session");
+    let db_token: String =
+        sqlx::query_scalar("SELECT token FROM metadata_sessions WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .expect("the surviving session");
     assert_eq!(
         db_token, surviving_token,
         "the surviving session is the caller's own"
@@ -303,11 +304,13 @@ async fn step_rejects_expired_session(app: &TestApp) {
     let user_id = app.signup(&client, "Alice Example", &email, OLD_PW).await;
     let old_hash = credential_hash(app, user_id).await;
 
-    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1")
-        .bind(user_id)
-        .execute(&app.pool)
-        .await
-        .expect("expire the session");
+    sqlx::query(
+        "UPDATE metadata_sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .execute(&app.pool)
+    .await
+    .expect("expire the session");
 
     let response = client
         .post(app.url("/api/auth/change-password"))

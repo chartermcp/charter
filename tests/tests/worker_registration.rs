@@ -138,12 +138,12 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
     // An unrecognised job type fails permanently rather than retrying, so an
     // empty dead-letter table is what proves registration (draining alone
     // would also be satisfied by two `UnknownJobType` failures).
-    let (failed,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_failed_jobs")
+    let (failed,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_failed_jobs")
         .fetch_one(&db.pool)
         .await
         .unwrap();
     let errors: Vec<(String, String)> =
-        sqlx::query_as("SELECT job_type, last_error FROM queue_failed_jobs")
+        sqlx::query_as("SELECT job_type, last_error FROM metadata_queue_failed_jobs")
             .fetch_all(&db.pool)
             .await
             .unwrap();

@@ -159,13 +159,13 @@ async fn step_unique_field_provisions_a_btree_index_on_the_real_table(harness: &
 
     // `safe_table_name` sanitizes the whole composed `idx_..._data_...`
     // string, not just the table portion, so the real name carries a
-    // leading underscore too: `_idx__posts_data_slug`.
-    assert_eq!(index_name, "_idx__posts_data_slug");
+    // `safe_table_name`, which leaves a valid identifier untouched.
+    assert_eq!(index_name, "idx_posts_data_slug");
 
     let tablenames = index_tablenames(&harness.pool, &index_name).await;
     assert_eq!(
         tablenames,
-        vec!["_posts".to_owned()],
+        vec!["posts".to_owned()],
         "the btree index must exist on the real `_posts` table"
     );
 }
@@ -185,7 +185,7 @@ async fn step_plain_field_provisions_nothing(harness: &DbHarness) {
         .await
         .expect("create field metadata");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__comments_data_body").await;
+    let tablenames = index_tablenames(&harness.pool, "idx_comments_data_body").await;
     assert!(
         tablenames.is_empty(),
         "a plain field must not get a physical index"
@@ -222,7 +222,7 @@ async fn step_metadata_delete_leaves_the_index_behind(harness: &DbHarness) {
     let tablenames = index_tablenames(&harness.pool, &index_name).await;
     assert_eq!(
         tablenames,
-        vec!["_articles".to_owned()],
+        vec!["articles".to_owned()],
         "the index must survive a metadata-only delete"
     );
 }
@@ -252,7 +252,7 @@ async fn step_purge_drops_the_index(harness: &DbHarness) {
         .await
         .expect("drop_data_key_index purges the physical index");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__notes_data_slug").await;
+    let tablenames = index_tablenames(&harness.pool, "idx_notes_data_slug").await;
     assert!(
         tablenames.is_empty(),
         "the index must be gone after --purge"
@@ -278,7 +278,7 @@ async fn step_drop_data_key_index_is_idempotent_and_safe_when_never_created(harn
         .await
         .expect("drop_data_key_index succeeds a second time");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__events_data_slug").await;
+    let tablenames = index_tablenames(&harness.pool, "idx_events_data_slug").await;
     assert!(tablenames.is_empty());
 }
 
@@ -315,7 +315,7 @@ async fn step_turning_unique_off_then_dropping_removes_the_index(harness: &DbHar
         .await
         .expect("drop_data_key_index");
 
-    let tablenames = index_tablenames(&harness.pool, "_idx__profiles_data_slug").await;
+    let tablenames = index_tablenames(&harness.pool, "idx_profiles_data_slug").await;
     assert!(
         tablenames.is_empty(),
         "the index must be gone once uniqueness is turned off and dropped"

@@ -5,7 +5,7 @@
 //! [`ResourceService::import_dispatch`](crate::services::resource)).
 //!
 //! Per-row insert failures do **not** fail the job — they're recorded on
-//! `csv_import_rows.status = 'failed'` and the job returns `Ok(())`. The job
+//! `metadata_csv_import_rows.status = 'failed'` and the job returns `Ok(())`. The job
 //! only returns `Err` when it can't reach the DB at all, so the queue retries
 //! the whole batch.
 
@@ -214,6 +214,7 @@ const fn classify_db_error(err: &DatabaseError) -> &'static str {
         DatabaseError::NotNullViolation { .. } => "not_null_violation",
         DatabaseError::CheckViolation { .. } => "check_violation",
         DatabaseError::InvalidJsonKey(_) => "invalid_json_key",
+        DatabaseError::ReservedTableName(_) => "reserved_table_name",
         DatabaseError::Backend(_) => "backend",
         DatabaseError::Internal(_) => "internal",
     }

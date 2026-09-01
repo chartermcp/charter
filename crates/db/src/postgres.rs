@@ -19,6 +19,7 @@ use crate::{
 const fn error_kind(err: &DatabaseError) -> &'static str {
     match err {
         DatabaseError::InvalidJsonKey(_) => "invalid_json_key",
+        DatabaseError::ReservedTableName(_) => "reserved_table_name",
         DatabaseError::UniqueViolation { .. } => "unique_violation",
         DatabaseError::ForeignKeyViolation { .. } => "foreign_key_violation",
         DatabaseError::NotNullViolation { .. } => "not_null_violation",

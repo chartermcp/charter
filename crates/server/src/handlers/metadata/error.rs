@@ -107,6 +107,7 @@ const fn database_error_code(err: &db::Error) -> &'static str {
         db::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
         db::Error::NotNullViolation { .. } => "missing_field",
         db::Error::CheckViolation { .. } => "check_violation",
+        db::Error::ReservedTableName(_) => "reserved_prefix",
         db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_) => {
             "internal_error"
         }
@@ -217,6 +218,12 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
                 format!("value violates check constraint `{constraint}`"),
             )
         }
+        db::Error::ReservedTableName(name) => simple(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            code,
+            "Validation Error",
+            format!("`{name}` is reserved for Charter's own tables"),
+        ),
         other @ (db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_)) => {
             if undefined_table_code(&other) {
                 tracing::error!(

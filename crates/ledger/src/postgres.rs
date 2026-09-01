@@ -111,7 +111,7 @@ impl Ledger for PostgresLedger {
         let context = merge_context(&self.enrich, record.context);
 
         let sql = format!(
-            "INSERT INTO ledger
+            "INSERT INTO metadata_ledger
                 (action, subject, object, scope, data, context, idempotency_key, at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, now()))
              ON CONFLICT (idempotency_key) DO NOTHING
@@ -145,7 +145,7 @@ impl Ledger for PostgresLedger {
 
         // `DO NOTHING` returns no row only when the idempotency key
         // collided; fetch the original so the append stays idempotent.
-        let sql = format!("SELECT {COLUMNS} FROM ledger WHERE idempotency_key = $1");
+        let sql = format!("SELECT {COLUMNS} FROM metadata_ledger WHERE idempotency_key = $1");
         let scope = self.span(DbOperation::Select, &sql);
         let started = Instant::now();
         let existing: Result<LedgerRecord> = scope
@@ -168,7 +168,7 @@ impl Ledger for PostgresLedger {
         offset: i64,
     ) -> Result<Vec<LedgerRecord>> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM ledger {FILTER_CLAUSE}
+            "SELECT {COLUMNS} FROM metadata_ledger {FILTER_CLAUSE}
              ORDER BY at DESC, id DESC
              LIMIT $4 OFFSET $5"
         );
@@ -194,7 +194,7 @@ impl Ledger for PostgresLedger {
     }
 
     async fn count(&self, filter: &LedgerFilter) -> Result<i64> {
-        let sql = format!("SELECT count(*) FROM ledger {FILTER_CLAUSE}");
+        let sql = format!("SELECT count(*) FROM metadata_ledger {FILTER_CLAUSE}");
         let scope = self.span(DbOperation::Count, &sql);
         let started = Instant::now();
         let out: Result<i64> = scope
@@ -213,7 +213,7 @@ impl Ledger for PostgresLedger {
     }
 
     async fn get(&self, id: Uuid) -> Result<Option<LedgerRecord>> {
-        let sql = format!("SELECT {COLUMNS} FROM ledger WHERE id = $1");
+        let sql = format!("SELECT {COLUMNS} FROM metadata_ledger WHERE id = $1");
         let scope = self.span(DbOperation::Select, &sql);
         let started = Instant::now();
         let out: Result<Option<LedgerRecord>> = scope

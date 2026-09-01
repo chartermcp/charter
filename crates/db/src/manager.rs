@@ -2,7 +2,20 @@ use std::fmt::Write as _;
 
 use sqlx::{AssertSqlSafe, PgPool};
 
-use crate::{Error, Result, STANDARD_COLUMNS, safe_table_name};
+use crate::{Error, RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, safe_table_name};
+
+/// Sanitize `name`, refusing anything that lands in Charter's own namespace.
+///
+/// `registry` rejects such names at validation, but `db` is reachable without
+/// it — and `CREATE TABLE IF NOT EXISTS "metadata_users"` would no-op against
+/// the auth table rather than fail, handing the caller its rows.
+pub(crate) fn safe_resource_table(name: &str) -> Result<String> {
+    let safe = safe_table_name(name);
+    if safe.starts_with(RESERVED_TABLE_PREFIX) {
+        return Err(Error::ReservedTableName(safe));
+    }
+    Ok(safe)
+}
 
 /// Escape a string for inclusion in a single-quoted Postgres literal.
 /// Doubles `'` and rejects embedded NUL bytes. Used only where parameter
@@ -83,8 +96,13 @@ impl Manager {
 
     /// Create the table with the standard shape if it doesn't exist; returns
     /// the (possibly truncated) name used.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReservedTableName`] if `name` sanitizes into Charter's own
+    /// `metadata_` namespace.
     pub async fn ensure_table(&self, name: &str) -> Result<String> {
-        let safe = safe_table_name(name);
+        let safe = safe_resource_table(name)?;
         sqlx::query(AssertSqlSafe(create_table_sql(&safe)))
             .execute(&self.pool)
             .await?;
@@ -92,8 +110,13 @@ impl Manager {
     }
 
     /// Drops the table, only if it exists.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReservedTableName`] if `name` sanitizes into Charter's own
+    /// `metadata_` namespace.
     pub async fn drop_table(&self, name: &str) -> Result<()> {
-        let safe = safe_table_name(name);
+        let safe = safe_resource_table(name)?;
         let sql = format!(r#"DROP TABLE IF EXISTS "{safe}""#);
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(())
@@ -192,9 +215,8 @@ impl Manager {
 
     /// Drops the index [`Self::ensure_data_key_index`] would create for
     /// `key`, if it exists. Safe to call whether or not the index was ever
-    /// created. `table` must be the *resource* name, not a name a `Manager`
-    /// method already returned — `safe_table_name` is not idempotent and
-    /// would prefix a second underscore, targeting the wrong identifier.
+    /// created. Pass the *resource* name; `safe_table_name` is idempotent, so
+    /// a name a `Manager` method already returned works too.
     pub async fn drop_data_key_index(&self, table: &str, key: &str) -> Result<()> {
         sqlx::query(AssertSqlSafe(drop_data_key_index_sql(table, key)))
             .execute(&self.pool)
@@ -204,8 +226,7 @@ impl Manager {
 
     /// The index name [`Self::ensure_data_key_index`] and
     /// [`Self::drop_data_key_index`] both target, so a caller can name an
-    /// existing index without issuing any DDL. Same `table` rule as those
-    /// two: pass the *resource* name.
+    /// existing index without issuing any DDL.
     #[must_use]
     pub fn data_key_index_name(table: &str, key: &str) -> String {
         let safe_table = safe_table_name(table);
@@ -261,8 +282,15 @@ mod tests {
     fn ensure_and_drop_compute_the_same_index_name() {
         assert_eq!(
             Manager::data_key_index_name("posts", "slug"),
-            "_idx__posts_data_slug"
+            "idx_posts_data_slug"
         );
+    }
+
+    #[test]
+    fn refuses_ddl_on_charters_own_namespace() {
+        let err = super::safe_resource_table("metadata_users").expect_err("reserved");
+        assert!(matches!(err, crate::Error::ReservedTableName(ref n) if n == "metadata_users"));
+        assert!(super::safe_resource_table("posts").is_ok());
     }
 
     #[test]

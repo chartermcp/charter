@@ -41,7 +41,7 @@ impl TokenThrottles {
         let rows = self
             .db
             .query_as::<TokenThrottleRow>(
-                "SELECT to_jsonb(t) FROM token_throttles t \
+                "SELECT to_jsonb(t) FROM metadata_token_throttles t \
                  WHERE t.scope = $1 AND t.ip = $2",
                 &[json!(scope), json!(ip)],
             )
@@ -62,18 +62,18 @@ impl TokenThrottles {
             .db
             .query_as::<TokenThrottleRow>(
                 "WITH upserted AS (
-                     INSERT INTO token_throttles (scope, ip, count, window_start)
+                     INSERT INTO metadata_token_throttles (scope, ip, count, window_start)
                      VALUES ($1, $2, 1, now())
                      ON CONFLICT (scope, ip) DO UPDATE SET
                        count        = CASE
-                                        WHEN token_throttles.window_start < $3::timestamptz
+                                        WHEN metadata_token_throttles.window_start < $3::timestamptz
                                           THEN 1
-                                        ELSE token_throttles.count + 1
+                                        ELSE metadata_token_throttles.count + 1
                                       END,
                        window_start = CASE
-                                        WHEN token_throttles.window_start < $3::timestamptz
+                                        WHEN metadata_token_throttles.window_start < $3::timestamptz
                                           THEN now()
-                                        ELSE token_throttles.window_start
+                                        ELSE metadata_token_throttles.window_start
                                       END,
                        updated_at   = now()
                      RETURNING *
@@ -93,7 +93,7 @@ impl TokenThrottles {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM token_throttles WHERE scope = $1 AND ip = $2 \
+                "DELETE FROM metadata_token_throttles WHERE scope = $1 AND ip = $2 \
                  RETURNING to_jsonb(id)",
                 &[json!(scope), json!(ip)],
             )
@@ -107,7 +107,7 @@ impl TokenThrottles {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM token_throttles WHERE window_start < $1::timestamptz \
+                "DELETE FROM metadata_token_throttles WHERE window_start < $1::timestamptz \
                  RETURNING to_jsonb(id)",
                 &[json!(cutoff)],
             )

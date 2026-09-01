@@ -41,6 +41,12 @@ pub enum Error {
     CheckViolation { constraint: Option<String> },
     #[error(transparent)]
     Sqlx(sqlx::Error),
+    /// A caller asked for DDL on a table inside Charter's own
+    /// [`RESERVED_TABLE_PREFIX`] namespace. Refused rather than run, since
+    /// `CREATE TABLE IF NOT EXISTS` would silently no-op against the system
+    /// table and hand the caller its rows.
+    #[error("`{0}` is in Charter's reserved `metadata_` table namespace")]
+    ReservedTableName(String),
     /// An internal invariant was violated, with no underlying driver error to
     /// attach as a source. The neutral catch-all for callers that have only a
     /// message, so they don't have to misfile it as a driver-level `Sqlx` variant.
@@ -84,6 +90,10 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
     ("deleted_at", "timestamp with time zone"),
     ("data", "jsonb"),
 ];
+
+/// The prefix on every table Charter creates for itself. Resource data tables
+/// are named verbatim, so this is what keeps the two namespaces apart.
+pub const RESERVED_TABLE_PREFIX: &str = "metadata_";
 
 /// Pool size used when [`ConnectOptions`] doesn't override it.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;

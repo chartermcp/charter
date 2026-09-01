@@ -27,7 +27,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS users (
+        r"CREATE TABLE IF NOT EXISTS metadata_users (
             id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name            text NOT NULL,
             email           text NOT NULL,
@@ -45,7 +45,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS sessions (
+        r"CREATE TABLE IF NOT EXISTS metadata_sessions (
             id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             expires_at       timestamptz NOT NULL,
             token            text NOT NULL,
@@ -53,7 +53,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
             updated_at       timestamptz NOT NULL DEFAULT now(),
             ip_address       text,
             user_agent       text,
-            user_id          uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            user_id          uuid NOT NULL REFERENCES metadata_users(id) ON DELETE CASCADE,
             impersonated_by  text
         )",
     )
@@ -61,11 +61,11 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS accounts (
+        r"CREATE TABLE IF NOT EXISTS metadata_accounts (
             id                          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             account_id                  text NOT NULL,
             provider_id                 text NOT NULL,
-            user_id                     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            user_id                     uuid NOT NULL REFERENCES metadata_users(id) ON DELETE CASCADE,
             access_token                text,
             refresh_token               text,
             id_token                    text,
@@ -83,7 +83,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     // Control-plane operators. Kept out of `users` so that nothing an end user
     // can do to their own record reaches this table.
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS admins (
+        r"CREATE TABLE IF NOT EXISTS metadata_admins (
             id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name           text NOT NULL,
             email          text NOT NULL,
@@ -100,9 +100,9 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     // Its own table so an admin can later have more than one, the same way
     // `accounts` works for users.
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS admin_identities (
+        r"CREATE TABLE IF NOT EXISTS metadata_admin_identities (
             id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            admin_id   uuid NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+            admin_id   uuid NOT NULL REFERENCES metadata_admins(id) ON DELETE CASCADE,
             issuer     text NOT NULL,
             subject    text NOT NULL,
             email      text NOT NULL,
@@ -117,13 +117,13 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     // doesn't die when whoever created it leaves. `role` has no default —
     // giving a machine access should be a deliberate choice.
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS service_accounts (
+        r"CREATE TABLE IF NOT EXISTS metadata_service_accounts (
             id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name         text NOT NULL,
             description  text,
             role         text NOT NULL,
             disabled     boolean NOT NULL DEFAULT false,
-            created_by   uuid REFERENCES admins(id) ON DELETE SET NULL,
+            created_by   uuid REFERENCES metadata_admins(id) ON DELETE SET NULL,
             created_at   timestamptz NOT NULL DEFAULT now(),
             updated_at   timestamptz NOT NULL DEFAULT now()
         )",
@@ -135,20 +135,20 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     // database, so a key is never ownerless or owned twice. Both keep a real
     // foreign key, so deleting an owner takes its keys with it.
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS api_keys (
+        r"CREATE TABLE IF NOT EXISTS metadata_api_keys (
             id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             name                text,
             token_prefix        text NOT NULL,
             token_hash          text NOT NULL,
-            user_id             uuid REFERENCES users(id) ON DELETE CASCADE,
-            service_account_id  uuid REFERENCES service_accounts(id) ON DELETE CASCADE,
+            user_id             uuid REFERENCES metadata_users(id) ON DELETE CASCADE,
+            service_account_id  uuid REFERENCES metadata_service_accounts(id) ON DELETE CASCADE,
             enabled             boolean NOT NULL DEFAULT true,
             expires_at          timestamptz,
             last_request        timestamptz,
             request_count       bigint NOT NULL DEFAULT 0,
             created_at          timestamptz NOT NULL DEFAULT now(),
             updated_at          timestamptz NOT NULL DEFAULT now(),
-            CONSTRAINT api_keys_exactly_one_owner
+            CONSTRAINT metadata_api_keys_exactly_one_owner
                 CHECK (num_nonnulls(user_id, service_account_id) = 1)
         )",
     )
@@ -156,7 +156,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     sqlx::query(
-        r"CREATE TABLE IF NOT EXISTS token_throttles (
+        r"CREATE TABLE IF NOT EXISTS metadata_token_throttles (
             id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             scope         text NOT NULL,
             ip            text NOT NULL,
@@ -170,10 +170,10 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
     .await?;
 
     for sql in [
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token ON sessions (token)",
-        "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)",
-        "CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts (user_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS metadata_idx_users_email ON metadata_users (email)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS metadata_idx_sessions_token ON metadata_sessions (token)",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_sessions_user_id ON metadata_sessions (user_id)",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_accounts_user_id ON metadata_accounts (user_id)",
         // Was a plain index: two concurrent OAuth callbacks for the same
         // external identity could both pass a check-then-insert and create
         // duplicate rows. Renamed rather than reusing the old name — `CREATE
@@ -181,17 +181,17 @@ pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<()> {
         // no-op against a database that already has the non-unique index
         // under that name.
         "DROP INDEX IF EXISTS idx_accounts_provider",
-        "CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_provider_account ON accounts (provider_id, account_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS metadata_uq_accounts_provider_account ON metadata_accounts (provider_id, account_id)",
         // Case-insensitive, so `Jane@Corp.com` finds the row created as
         // `jane@corp.com` instead of quietly making a second admin.
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email ON admins (lower(email))",
-        "CREATE INDEX IF NOT EXISTS idx_admin_identities_admin_id ON admin_identities (admin_id)",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_service_accounts_name ON service_accounts (name)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS metadata_idx_admins_email ON metadata_admins (lower(email))",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_admin_identities_admin_id ON metadata_admin_identities (admin_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS metadata_idx_service_accounts_name ON metadata_service_accounts (name)",
         // Unique: this is looked up on every authenticated request, and two
         // rows sharing a hash would make the answer arbitrary.
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_token_hash ON api_keys (token_hash)",
-        "CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys (user_id)",
-        "CREATE INDEX IF NOT EXISTS idx_api_keys_service_account_id ON api_keys (service_account_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS metadata_idx_api_keys_token_hash ON metadata_api_keys (token_hash)",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_api_keys_user_id ON metadata_api_keys (user_id)",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_api_keys_service_account_id ON metadata_api_keys (service_account_id)",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -210,14 +210,14 @@ pub(crate) async fn drop_schema(pool: &PgPool) -> Result<()> {
     }
 
     for sql in [
-        "DROP TABLE IF EXISTS token_throttles CASCADE",
-        "DROP TABLE IF EXISTS api_keys CASCADE",
-        "DROP TABLE IF EXISTS service_accounts CASCADE",
-        "DROP TABLE IF EXISTS admin_identities CASCADE",
-        "DROP TABLE IF EXISTS admins CASCADE",
-        "DROP TABLE IF EXISTS accounts CASCADE",
-        "DROP TABLE IF EXISTS sessions CASCADE",
-        "DROP TABLE IF EXISTS users CASCADE",
+        "DROP TABLE IF EXISTS metadata_token_throttles CASCADE",
+        "DROP TABLE IF EXISTS metadata_api_keys CASCADE",
+        "DROP TABLE IF EXISTS metadata_service_accounts CASCADE",
+        "DROP TABLE IF EXISTS metadata_admin_identities CASCADE",
+        "DROP TABLE IF EXISTS metadata_admins CASCADE",
+        "DROP TABLE IF EXISTS metadata_accounts CASCADE",
+        "DROP TABLE IF EXISTS metadata_sessions CASCADE",
+        "DROP TABLE IF EXISTS metadata_users CASCADE",
     ] {
         sqlx::query(sql).execute(pool).await?;
     }

@@ -33,6 +33,29 @@ pub fn is_standard_column(name: &str) -> bool {
         .any(|(column, _)| *column == name)
 }
 
+/// Reject a resource name inside Charter's own table namespace.
+///
+/// A resource's data table is its name verbatim, so `metadata_users` would
+/// mount straight onto the auth table: reads would return operator records,
+/// and deleting the resource would drop it. Compared case-insensitively so it
+/// still holds if the lowercase check is ever relaxed.
+pub fn not_reserved_table_prefix(name: &str) -> Result<(), (&'static str, String)> {
+    if name
+        .to_ascii_lowercase()
+        .starts_with(db::RESERVED_TABLE_PREFIX)
+    {
+        return Err((
+            "reserved_prefix",
+            format!(
+                "must not start with `{}`; that prefix is reserved for Charter's own tables, \
+                 and a resource using it would share their storage",
+                db::RESERVED_TABLE_PREFIX
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Validate the `enum_values`/`relations` shape for a field against its
 /// *effective* type (post-write type/values, not just the request body —
 /// callers resolve this for creates vs. partial updates).
@@ -110,6 +133,21 @@ mod tests {
             |e| e.errors.into_iter().map(|e| (e.field, e.code)).collect(),
             |()| Vec::new(),
         )
+    }
+
+    #[test]
+    fn not_reserved_table_prefix_rejects_charters_namespace() {
+        for name in ["metadata_users", "metadata_", "Metadata_users"] {
+            let (code, _) = super::not_reserved_table_prefix(name).expect_err(name);
+            assert_eq!(code, "reserved_prefix", "{name}");
+        }
+    }
+
+    #[test]
+    fn not_reserved_table_prefix_accepts_names_outside_it() {
+        for name in ["posts", "metadata", "_metadata_users"] {
+            assert!(super::not_reserved_table_prefix(name).is_ok(), "{name}");
+        }
     }
 
     #[test]

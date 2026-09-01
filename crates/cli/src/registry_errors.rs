@@ -87,6 +87,9 @@ fn render_db_error(err: db::Error, unique: Option<UniqueMessage<'_>>) -> String 
             |constraint| format!("violates check constraint `{constraint}`"),
         ),
         db::Error::InvalidJsonKey(key) => format!("invalid jsonb key or path: {key}"),
+        db::Error::ReservedTableName(name) => {
+            format!("`{name}` is reserved for Charter's own tables")
+        }
         db::Error::Sqlx(err) => err.to_string(),
         db::Error::Internal(message) => message,
     }
@@ -212,21 +215,21 @@ mod tests {
     #[test]
     fn unique_violation_message_is_generic_for_a_different_constraint() {
         let message = unique_violation_message(
-            Some("fields_resource_id_name_key"),
+            Some("metadata_fields_resource_id_name_key"),
             Some("Key (resource_id, name)=(8c3e2f1a, title) already exists."),
             None,
         );
 
         assert_eq!(
             message,
-            "a record with `8c3e2f1a, title` already exists (constraint `fields_resource_id_name_key`)"
+            "a record with `8c3e2f1a, title` already exists (constraint `metadata_fields_resource_id_name_key`)"
         );
     }
 
     #[test]
     fn render_db_error_foreign_key_violation() {
         let err = db::Error::ForeignKeyViolation {
-            constraint: Some("fields_resource_id_fkey".to_owned()),
+            constraint: Some("metadata_fields_resource_id_fkey".to_owned()),
             detail: Some(
                 "Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table \"resources\"."
                     .to_owned(),
@@ -235,7 +238,7 @@ mod tests {
 
         assert_eq!(
             render_db_error(err, None),
-            "references `8c3e2f1a-0000-0000-0000-000000000000` which does not exist (constraint `fields_resource_id_fkey`)"
+            "references `8c3e2f1a-0000-0000-0000-000000000000` which does not exist (constraint `metadata_fields_resource_id_fkey`)"
         );
     }
 
@@ -254,12 +257,12 @@ mod tests {
     #[test]
     fn render_db_error_check_violation() {
         let err = db::Error::CheckViolation {
-            constraint: Some("resources_name_check".to_owned()),
+            constraint: Some("metadata_resources_name_check".to_owned()),
         };
 
         assert_eq!(
             render_db_error(err, None),
-            "violates check constraint `resources_name_check`"
+            "violates check constraint `metadata_resources_name_check`"
         );
     }
 

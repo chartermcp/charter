@@ -58,7 +58,8 @@ pub use imports::{
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
 };
 pub use kernel::{
-    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, Result, STANDARD_COLUMNS, connect,
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RESERVED_TABLE_PREFIX, Result,
+    STANDARD_COLUMNS, connect,
 };
 pub use ledger::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger};
 pub use manager::{Manager, needs_data_key_index};
@@ -69,7 +70,5 @@ pub use queue::{BatchRow, Batches, ClaimedJob, CreateBatch, EnqueueJob, JobRow, 
 pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
 };
-pub use schema::{
-    SCHEMA_VERSION, SchemaState, drop_schema, ensure_schema, reset_schema, schema_state,
-};
+pub use schema::{drop_schema, ensure_schema, reset_schema};
 pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};

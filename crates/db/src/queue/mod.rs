@@ -108,7 +108,7 @@ impl Jobs {
             .collect();
 
         let rows: Vec<(Uuid,)> = sqlx::query_as(
-            r"INSERT INTO queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
+            r"INSERT INTO metadata_queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
               SELECT j->>'queue',
                      j->>'job_type',
                      j->'payload',
@@ -136,12 +136,12 @@ impl Jobs {
         queues: &[String],
     ) -> Result<Option<ClaimedJob>> {
         let row = sqlx::query_as::<_, ClaimedJob>(
-            r"UPDATE queue_jobs
+            r"UPDATE metadata_queue_jobs
               SET reserved_until = now() + ($1 * interval '1 second'),
                   reserved_by    = $2,
                   attempts       = attempts + 1
               WHERE id = (
-                  SELECT id FROM queue_jobs
+                  SELECT id FROM metadata_queue_jobs
                   WHERE queue = ANY($3)
                     AND available_at <= now()
                     AND (reserved_until IS NULL OR reserved_until < now())
@@ -160,7 +160,7 @@ impl Jobs {
     }
 
     pub async fn complete(&self, id: Uuid) -> Result<()> {
-        sqlx::query("DELETE FROM queue_jobs WHERE id = $1")
+        sqlx::query("DELETE FROM metadata_queue_jobs WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -174,7 +174,7 @@ impl Jobs {
 
         if let Some(secs) = retry_in_secs {
             sqlx::query(
-                r"UPDATE queue_jobs
+                r"UPDATE metadata_queue_jobs
                   SET reserved_until = NULL,
                       reserved_by    = NULL,
                       available_at   = now() + ($2 * interval '1 second'),
@@ -188,16 +188,16 @@ impl Jobs {
             .await?;
         } else {
             sqlx::query(
-                r"INSERT INTO queue_failed_jobs (id, queue, job_type, payload, attempts, last_error)
+                r"INSERT INTO metadata_queue_failed_jobs (id, queue, job_type, payload, attempts, last_error)
                   SELECT id, queue, job_type, payload, attempts, $2
-                  FROM queue_jobs WHERE id = $1",
+                  FROM metadata_queue_jobs WHERE id = $1",
             )
             .bind(id)
             .bind(error)
             .execute(&mut *tx)
             .await?;
 
-            sqlx::query("DELETE FROM queue_jobs WHERE id = $1")
+            sqlx::query("DELETE FROM metadata_queue_jobs WHERE id = $1")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -209,14 +209,14 @@ impl Jobs {
 
     /// Number of rows currently in `queue_jobs`. Not on the worker hot path.
     pub async fn pending_count(&self) -> Result<i64> {
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_jobs")
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_jobs")
             .fetch_one(&self.pool)
             .await?;
         Ok(n)
     }
 
     pub async fn failed_count(&self) -> Result<i64> {
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM queue_failed_jobs")
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_failed_jobs")
             .fetch_one(&self.pool)
             .await?;
         Ok(n)
@@ -225,7 +225,7 @@ impl Jobs {
 
 async fn enqueue_one(pool: &PgPool, input: &EnqueueJob) -> Result<Uuid> {
     let (id,): (Uuid,) = sqlx::query_as(
-        r"INSERT INTO queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
+        r"INSERT INTO metadata_queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
           VALUES ($1, $2, $3, $4, $5, $6)
           RETURNING id",
     )
@@ -242,7 +242,7 @@ async fn enqueue_one(pool: &PgPool, input: &EnqueueJob) -> Result<Uuid> {
 
 async fn enqueue_one_tx(tx: &mut Transaction<'_, Postgres>, input: &EnqueueJob) -> Result<Uuid> {
     let (id,): (Uuid,) = sqlx::query_as(
-        r"INSERT INTO queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
+        r"INSERT INTO metadata_queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
           VALUES ($1, $2, $3, $4, $5, $6)
           RETURNING id",
     )
@@ -304,7 +304,7 @@ impl Batches {
         input: &CreateBatch,
     ) -> Result<Uuid> {
         let (id,): (Uuid,) = sqlx::query_as(
-            r"INSERT INTO queue_job_batches (name, total_jobs, pending_jobs, options)
+            r"INSERT INTO metadata_queue_job_batches (name, total_jobs, pending_jobs, options)
               VALUES ($1, $2, $2, $3)
               RETURNING id",
         )
@@ -320,7 +320,7 @@ impl Batches {
         let row = sqlx::query_as::<_, BatchRow>(
             r"SELECT id, name, total_jobs, pending_jobs, failed_jobs, failed_job_ids,
                      options, cancelled_at, created_at, finished_at
-              FROM queue_job_batches
+              FROM metadata_queue_job_batches
               WHERE id = $1",
         )
         .bind(id)
@@ -332,7 +332,7 @@ impl Batches {
     /// Decrement `pending_jobs`; if it hits zero, stamp `finished_at`.
     pub async fn record_success(&self, batch_id: Uuid) -> Result<Option<BatchRow>> {
         let row = sqlx::query_as::<_, BatchRow>(
-            r"UPDATE queue_job_batches
+            r"UPDATE metadata_queue_job_batches
               SET pending_jobs = pending_jobs - 1,
                   finished_at  = CASE
                       WHEN pending_jobs - 1 = 0 THEN now()
@@ -353,7 +353,7 @@ impl Batches {
     /// when a job has exhausted retries and should count as a batch failure.
     pub async fn record_failure(&self, batch_id: Uuid, job_id: Uuid) -> Result<Option<BatchRow>> {
         let row = sqlx::query_as::<_, BatchRow>(
-            r"UPDATE queue_job_batches
+            r"UPDATE metadata_queue_job_batches
               SET pending_jobs   = pending_jobs - 1,
                   failed_jobs    = failed_jobs + 1,
                   failed_job_ids = failed_job_ids || to_jsonb($2::uuid),
@@ -376,7 +376,7 @@ impl Batches {
     /// drops any remaining jobs as no-ops.
     pub async fn cancel(&self, batch_id: Uuid) -> Result<bool> {
         let result = sqlx::query(
-            r"UPDATE queue_job_batches
+            r"UPDATE metadata_queue_job_batches
               SET cancelled_at = now()
               WHERE id = $1 AND cancelled_at IS NULL",
         )
@@ -390,7 +390,7 @@ impl Batches {
     /// the whole row.
     pub async fn is_cancelled(&self, batch_id: Uuid) -> Result<bool> {
         let row: Option<(Option<DateTime<Utc>>,)> =
-            sqlx::query_as("SELECT cancelled_at FROM queue_job_batches WHERE id = $1")
+            sqlx::query_as("SELECT cancelled_at FROM metadata_queue_job_batches WHERE id = $1")
                 .bind(batch_id)
                 .fetch_optional(&self.pool)
                 .await?;

@@ -67,7 +67,7 @@ impl AuthCache {
         self.inner.by_hash.insert(hashed_token, value).await;
     }
 
-    /// Evict by `api_keys.id` so a revoked key stops authenticating
+    /// Evict by `metadata_api_keys.id` so a revoked key stops authenticating
     /// immediately rather than up to 60s later.
     pub(crate) async fn invalidate_by_key_id(&self, key_id: Uuid) {
         if let Some(hash) = self.inner.by_key_id.get(&key_id).await {

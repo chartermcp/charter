@@ -62,7 +62,10 @@ impl Resources {
     pub async fn list(&self) -> Result<Vec<ResourceRow>> {
         let rows = self
             .db
-            .query_as::<ResourceRow>("SELECT to_jsonb(r) FROM resources r ORDER BY r.name", &[])
+            .query_as::<ResourceRow>(
+                "SELECT to_jsonb(r) FROM metadata_resources r ORDER BY r.name",
+                &[],
+            )
             .await?;
         Ok(rows)
     }
@@ -71,7 +74,7 @@ impl Resources {
         let rows = self
             .db
             .query_as::<bool>(
-                "SELECT to_jsonb(EXISTS (SELECT 1 FROM resources WHERE name = $1))",
+                "SELECT to_jsonb(EXISTS (SELECT 1 FROM metadata_resources WHERE name = $1))",
                 &[json!(name)],
             )
             .await?;
@@ -82,7 +85,7 @@ impl Resources {
         let rows = self
             .db
             .query_as::<ResourceRow>(
-                "SELECT to_jsonb(r) FROM resources r WHERE r.id = $1::uuid",
+                "SELECT to_jsonb(r) FROM metadata_resources r WHERE r.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -91,14 +94,14 @@ impl Resources {
 
     /// Look up a resource by UUID or by name, then load its fields and
     /// permissions. `id_or_name` is treated as a UUID when it parses as one,
-    /// otherwise matched against `resources.name`.
+    /// otherwise matched against `metadata_resources.name`.
     pub async fn find(&self, id_or_name: &str) -> Result<Option<ResourceWithRelations>> {
         let resource = if let Ok(id) = Uuid::parse_str(id_or_name) {
             self.get(id).await?
         } else {
             self.db
                 .query_as::<ResourceRow>(
-                    "SELECT to_jsonb(r) FROM resources r WHERE r.name = $1",
+                    "SELECT to_jsonb(r) FROM metadata_resources r WHERE r.name = $1",
                     &[json!(id_or_name)],
                 )
                 .await?
@@ -113,14 +116,14 @@ impl Resources {
         let fields = self
             .db
             .query_as::<FieldRow>(
-                "SELECT to_jsonb(f) FROM fields f WHERE f.resource_id = $1::uuid ORDER BY f.name",
+                "SELECT to_jsonb(f) FROM metadata_fields f WHERE f.resource_id = $1::uuid ORDER BY f.name",
                 &[json!(resource.id)],
             )
             .await?;
         let permissions = self
             .db
             .query_as::<PermissionRow>(
-                "SELECT to_jsonb(p) FROM permissions p \
+                "SELECT to_jsonb(p) FROM metadata_permissions p \
                  WHERE p.resource_id = $1::uuid ORDER BY p.role, p.action",
                 &[json!(resource.id)],
             )
@@ -144,7 +147,7 @@ impl Resources {
             .db
             .query_as::<ResourceRow>(
                 "WITH inserted AS (
-                     INSERT INTO resources
+                     INSERT INTO metadata_resources
                          (name, description, enabled, read_only, allow_anonymous_access)
                      VALUES ($1, $2, $3, $4, $5)
                      RETURNING *
@@ -177,7 +180,7 @@ impl Resources {
     /// read with a 500. The table is created even when the resource is
     /// disabled, so enabling it later needs no further DDL.
     async fn ensure_data_table(&self, name: &str) -> Result<()> {
-        let safe = safe_table_name(name);
+        let safe = crate::manager::safe_resource_table(name)?;
         self.db
             .execute(&crate::manager::create_table_sql(&safe), &[])
             .await?;
@@ -193,7 +196,7 @@ impl Resources {
             .db
             .query_as::<ResourceRow>(
                 "WITH updated AS (
-                     UPDATE resources SET
+                     UPDATE metadata_resources SET
                          description            = CASE WHEN $2 THEN $3 ELSE description END,
                          enabled                = COALESCE($4::boolean, enabled),
                          read_only              = COALESCE($5::boolean, read_only),
@@ -242,7 +245,7 @@ impl Resources {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM resources WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_resources WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

@@ -23,7 +23,7 @@ use crate::state::AppState;
 const CACHE_FALLBACK_TTL_SECS: i64 = 60;
 
 /// Whom an API key belongs to. Always exactly one of the two, enforced by the
-/// `api_keys_exactly_one_owner` constraint.
+/// `metadata_api_keys_exactly_one_owner` constraint.
 #[derive(Debug, Clone)]
 pub(crate) enum KeyOwner {
     User(UserRow),
@@ -44,7 +44,7 @@ pub(crate) enum Principal {
 }
 
 impl Principal {
-    /// The role matched against `permissions.role`. `None` means no role at
+    /// The role matched against `metadata_permissions.role`. `None` means no role at
     /// all, which gets no permissions rather than a default set.
     pub(crate) fn role(&self) -> Option<&str> {
         match self {

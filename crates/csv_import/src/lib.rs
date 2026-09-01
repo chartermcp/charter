@@ -28,7 +28,7 @@ pub use preview::{ColumnMapping, FieldRef, PreviewReport, TypeMismatch, preview}
 pub use validate::{ValidatedRow, validate_rows};
 
 /// Resource field types this importer understands. Mirrors the strings stored
-/// in `fields.field_type` (see `crates/metadata/src/inputs.rs`).
+/// in `metadata_fields.field_type` (see `crates/metadata/src/inputs.rs`).
 pub const SUPPORTED_FIELD_TYPES: &[&str] = &[
     "string",
     "text",

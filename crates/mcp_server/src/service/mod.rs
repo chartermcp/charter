@@ -841,7 +841,7 @@ mod tests {
         // Mirrors the fixed SQL `db::Resources::find` issues, just enough to
         // resolve a resource by name or id plus its fields and permissions.
         async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
-            if sql.contains("FROM fields f") {
+            if sql.contains("FROM metadata_fields f") {
                 let resource_id = params
                     .first()
                     .and_then(Value::as_str)
@@ -853,7 +853,7 @@ mod tests {
                     .map(|f| serde_json::to_value(f).expect("FieldRow serializes"))
                     .collect());
             }
-            if sql.contains("FROM permissions p") {
+            if sql.contains("FROM metadata_permissions p") {
                 let resource_id = params
                     .first()
                     .and_then(Value::as_str)
@@ -865,7 +865,7 @@ mod tests {
                     .map(|p| serde_json::to_value(p).expect("PermissionRow serializes"))
                     .collect());
             }
-            if sql.contains("FROM resources r WHERE r.name") {
+            if sql.contains("FROM metadata_resources r WHERE r.name") {
                 let name = params.first().and_then(Value::as_str).unwrap_or_default();
                 return Ok(self
                     .resources
@@ -874,7 +874,7 @@ mod tests {
                     .map(|r| vec![serde_json::to_value(r).expect("ResourceRow serializes")])
                     .unwrap_or_default());
             }
-            if sql.contains("FROM resources r WHERE r.id") {
+            if sql.contains("FROM metadata_resources r WHERE r.id") {
                 let id = params
                     .first()
                     .and_then(Value::as_str)

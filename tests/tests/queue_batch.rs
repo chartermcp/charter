@@ -203,7 +203,7 @@ async fn step_cancelled_batch_skips_remaining_jobs(db: &DbHarness) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let (pending,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM queue_jobs WHERE batch_id = $1")
+            sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_jobs WHERE batch_id = $1")
                 .bind(dispatched.batch_id)
                 .fetch_one(&db.pool)
                 .await

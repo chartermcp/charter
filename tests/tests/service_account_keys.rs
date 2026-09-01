@@ -112,21 +112,21 @@ async fn step_deleting_a_service_account_cascades_to_its_keys(app: &TestApp) {
     let _key = app.service_account_key(account_id).await;
 
     let before: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE service_account_id = $1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE service_account_id = $1")
             .bind(account_id)
             .fetch_one(&app.pool)
             .await
             .expect("count keys");
     assert_eq!(before, 1);
 
-    sqlx::query("DELETE FROM service_accounts WHERE id = $1")
+    sqlx::query("DELETE FROM metadata_service_accounts WHERE id = $1")
         .bind(account_id)
         .execute(&app.pool)
         .await
         .expect("delete account");
 
     let after: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE service_account_id = $1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE service_account_id = $1")
             .bind(account_id)
             .fetch_one(&app.pool)
             .await
@@ -143,15 +143,16 @@ async fn step_the_database_rejects_a_key_with_zero_or_two_owners(app: &TestApp) 
         .signup_with_role("Arc", &unique_email("arc"), "correct-horse-battery", None)
         .await;
 
-    let orphan = sqlx::query("INSERT INTO api_keys (token_prefix, token_hash) VALUES ($1, $2)")
-        .bind("sna_aa")
-        .bind(Uuid::new_v4().to_string())
-        .execute(&app.pool)
-        .await;
+    let orphan =
+        sqlx::query("INSERT INTO metadata_api_keys (token_prefix, token_hash) VALUES ($1, $2)")
+            .bind("sna_aa")
+            .bind(Uuid::new_v4().to_string())
+            .execute(&app.pool)
+            .await;
     assert!(orphan.is_err(), "a key with no owner must be rejected");
 
     let both = sqlx::query(
-        "INSERT INTO api_keys (token_prefix, token_hash, user_id, service_account_id) \
+        "INSERT INTO metadata_api_keys (token_prefix, token_hash, user_id, service_account_id) \
          VALUES ($1, $2, $3, $4)",
     )
     .bind("sna_bb")
@@ -226,7 +227,7 @@ async fn step_a_service_account_fails_closed_against_an_owner_scoped_permission(
         "claim `id` must not resolve for a service account, so the row is unreachable"
     );
 
-    let still_there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _notes_scoped_a WHERE id = $1")
+    let still_there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_scoped_a WHERE id = $1")
         .bind(row_id)
         .fetch_one(&app.pool)
         .await

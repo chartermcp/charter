@@ -76,7 +76,7 @@ async fn step_creates_user_and_sets_session_cookie(app: &TestApp) {
     assert!(body["meta"]["session"].is_object(), "meta carries session");
 
     let row: (String, bool) =
-        sqlx::query_as(r"SELECT email, email_verified FROM users WHERE email = $1")
+        sqlx::query_as(r"SELECT email, email_verified FROM metadata_users WHERE email = $1")
             .bind(&email)
             .fetch_one(&app.pool)
             .await
@@ -226,7 +226,7 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
         .to_owned();
 
     let hash: String = sqlx::query_scalar(
-        "SELECT password FROM accounts WHERE user_id = $1 AND provider_id = 'credential'",
+        "SELECT password FROM metadata_accounts WHERE user_id = $1 AND provider_id = 'credential'",
     )
     .bind(user_id)
     .fetch_one(&app.pool)
@@ -234,20 +234,22 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
     .expect("credential account row exists");
     assert!(!hash.is_empty(), "credential password hash is stored");
 
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&app.pool)
-        .await
-        .expect("count sessions");
+    let sessions: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .expect("count sessions");
     assert_eq!(sessions, 1, "exactly one session on signup");
-    let db_token: String = sqlx::query_scalar("SELECT token FROM sessions WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&app.pool)
-        .await
-        .expect("session row");
+    let db_token: String =
+        sqlx::query_scalar("SELECT token FROM metadata_sessions WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .expect("session row");
     assert_eq!(db_token, meta_token, "session token matches meta.token");
 
-    let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE user_id = $1")
+    let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&app.pool)
         .await
@@ -288,7 +290,7 @@ async fn step_concurrent_duplicate_signups_both_end_in_a_422(app: &TestApp) {
         "one signup wins and the loser is rejected, never a 500"
     );
 
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE email = $1")
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_users WHERE email = $1")
         .bind(&email)
         .fetch_one(&app.pool)
         .await

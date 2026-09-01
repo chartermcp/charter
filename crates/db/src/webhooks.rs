@@ -83,7 +83,10 @@ impl Webhooks {
     pub async fn list(&self) -> Result<Vec<WebhookRow>> {
         let rows = self
             .db
-            .query_as::<WebhookRow>("SELECT to_jsonb(w) FROM webhooks w ORDER BY w.name", &[])
+            .query_as::<WebhookRow>(
+                "SELECT to_jsonb(w) FROM metadata_webhooks w ORDER BY w.name",
+                &[],
+            )
             .await?;
         Ok(rows)
     }
@@ -92,7 +95,7 @@ impl Webhooks {
         let rows = self
             .db
             .query_as::<WebhookRow>(
-                "SELECT to_jsonb(w) FROM webhooks w WHERE w.id = $1::uuid",
+                "SELECT to_jsonb(w) FROM metadata_webhooks w WHERE w.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -104,7 +107,7 @@ impl Webhooks {
             .db
             .query_as::<WebhookRow>(
                 "WITH inserted AS (
-                     INSERT INTO webhooks
+                     INSERT INTO metadata_webhooks
                          (name, url, event_pattern, enabled, headers, retry_config, field_ids)
                      VALUES
                          ($1, $2, $3, COALESCE($4::boolean, true), $5::jsonb, $6::jsonb, $7::jsonb)
@@ -137,7 +140,7 @@ impl Webhooks {
             .db
             .query_as::<WebhookRow>(
                 "WITH updated AS (
-                     UPDATE webhooks SET
+                     UPDATE metadata_webhooks SET
                          url           = COALESCE($2, url),
                          event_pattern = COALESCE($3, event_pattern),
                          enabled       = COALESCE($4::boolean, enabled),
@@ -171,7 +174,7 @@ impl Webhooks {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM webhooks WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_webhooks WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

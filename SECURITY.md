@@ -354,7 +354,7 @@ time.
   raises online-guessing risk. **Fix:** stronger defaults (length ≥ 12 and/or a breach
   check) or prominent deployment guidance.
 
-- **M7 — Missing `UNIQUE(provider_id, account_id)`** on `accounts`
+- **M7 — Missing `UNIQUE(provider_id, account_id)`** on `metadata_accounts`
   (`crates/db/src/auth/schema.rs:177` is a plain index) with a check-then-insert in
   `oauth/flow.rs:391-420`. Concurrent callbacks for the same external identity can
   create duplicate account rows, after which logins resolve nondeterministically.
@@ -363,7 +363,7 @@ time.
 - **M8 — Resource delete never drops the data table**
   (`crates/registry/src/resources.rs:99-101`; `ensure_table` uses
   `CREATE TABLE IF NOT EXISTS`). Deleting resource `posts` and later creating a new
-  `posts` reuses the same `_posts` table, resurrecting the old rows under the new
+  `posts` reuses the same `posts` table, resurrecting the old rows under the new
   permission model. **Fix:** drop/rename the table on delete, or refuse to reuse a
   name whose table still has rows.
 
@@ -488,29 +488,34 @@ exposure); P3: L1–L7. All are now closed except L1.
 | L4 | Fixed | Production without `COOKIE_SIGNING_KEY` refuses to start; doc corrected |
 | L5 | Fixed | `nbf` added to `Claims` and validated |
 | L6 | Fixed | Test asserts every `registry_router` route 401s unauthenticated |
-| L7 | Partial | `DbFilterValue` mismatch errors; `safe_table_name` left as-is (below) |
+| L7 | Fixed | `DbFilterValue` mismatch errors; `safe_table_name` idempotent since the table-naming swap |
 
 ### L1 — deferred by decision
 
 Session tokens remain plaintext in `session.token`. Hashing them at rest invalidates
 every live session the moment it deploys, logging all users out. The residual risk is
-unchanged and accepted for now: anyone who can read the `sessions` table (a backup
+unchanged and accepted for now: anyone who can read the `metadata_sessions` table (a backup
 leak, or SQL injection introduced later) gets usable sessions. API keys are still
 hashed. Revisit alongside a release that can absorb a forced re-login.
 
-### L7 — `safe_table_name` intentionally left non-idempotent
+### L7 — `safe_table_name` is now idempotent
 
 The `DbFilterValue` half is fixed, and it was the half that mattered: a mismatched
 value used to bind `NULL`, and for `Nin` that compiled to `<> ALL(ARRAY[])` — always
 true — so a malformed "not in" filter silently returned **every** row. It now errors.
 
-`safe_table_name` still doubles the leading underscore on re-application. Making it
-idempotent looked safe for the `manager.rs` index-name compositions (they interpose a
-literal `idx_`, so output is byte-identical either way), but it would change the
-mapping for any resource whose own name starts with `_`: `_private` would collapse
-from `__private` onto `_private`, colliding with a resource named `private`. Nothing
-forbids such a name, and existing databases can't be audited from here. The existing
-`is_not_idempotent_on_reapplication` test stands as the documented contract.
+The `safe_table_name` half is now fixed too. The blocker was the unconditional `_`
+prefix: making the function idempotent would have collapsed `_private` from
+`__private` onto `_private`, colliding with a resource named `private`. The
+table-naming swap removed that prefix — resource tables are named verbatim and Charter's own tables
+carry `metadata_` instead — so `_private` and `private` are distinct without it and
+the collision cannot arise. `f(f(x)) == f(x)` now holds for every input, pinned by
+`is_idempotent_on_reapplication` and `a_leading_underscore_is_preserved_not_doubled`.
+
+The namespace guarantee the prefix used to provide moved to
+`registry::rules::not_reserved_table_prefix`, which refuses a resource named
+`metadata_*`, backed by a second refusal in `db` (`Error::ReservedTableName`) for
+callers that reach `Manager::ensure_table` without going through validation.
 
 ### H4 — how MCP reads are now authorized
 
@@ -530,7 +535,7 @@ matches nothing — that resource reads as empty over MCP rather than unfiltered
 ### Also fixed, found while remediating
 
 - `sign_up.rs` guarded the duplicate-email race on constraint `idx_user_email`, but
-  the index is `idx_users_email`. The guard had never fired, so two simultaneous
+  the index is `metadata_idx_users_email` (`idx_users_email` before the table-naming swap). The guard had never fired, so two simultaneous
   signups for one address returned a 500 instead of the uniform 422 that exists
   specifically to avoid an account-existence oracle.
 - The same race was unhandled in the OAuth callback path. It now adopts the winning
@@ -547,9 +552,9 @@ matches nothing — that resource reads as empty over MCP rather than unfiltered
   `openssl rand -base64 64`.
 - **`CHARTER_MCP_ROLE` must be set** for the MCP `get_record`/`list_records` tools to
   return anything.
-- **The `accounts` unique index requires a dedupe first.** `SCHEMA_VERSION` is 4;
-  a database holding duplicate `(provider_id, account_id)` rows cannot build the
-  index until those are resolved by hand.
+- **The `metadata_accounts` unique index requires a dedupe first.** A database
+  holding duplicate `(provider_id, account_id)` rows cannot build the index until
+  those are resolved by hand.
 - **Deleting a resource now drops its data table.** This is irreversible.
 - **`charter dev` binds `127.0.0.1`** and refuses to start against a database that
   already has admins unless `--dangerously-allow-existing-admins` is passed.

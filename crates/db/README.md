@@ -126,10 +126,17 @@ let pool: &sqlx::PgPool = c.pool();
 ## Table name truncation
 
 Postgres caps identifiers at 63 bytes. `safe_table_name` normalizes input to
-`[a-z0-9_]`, prefixes leading digits with `_`, and — for inputs over 63 bytes —
-truncates the prefix and appends `_<8 hex>` derived from `sha256` of the
-*original* name. Same input always yields the same output, so callers can
+`[a-z0-9_]`, prefixes a leading digit (or an empty name) with `_` so the result
+is a legal identifier, and — for inputs over 63 bytes — truncates and appends
+`_<8 hex>` derived from `sha256` of the *original* name. Same input always
+yields the same output, and re-applying it changes nothing, so callers can
 ignore the limit.
+
+A resource's table is its name verbatim. Keeping resource tables clear of
+Charter's own is the job of the reserved `metadata_` prefix, not this function:
+every table Charter creates for itself is `metadata_*`, and a resource may not
+be named that (`registry::rules::not_reserved_table_prefix`, with
+`Manager::ensure_table` refusing it as well).
 
 ```rust
 let t = db::safe_table_name("users");                    // -> "users"

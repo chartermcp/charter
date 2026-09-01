@@ -64,7 +64,7 @@ async fn mirror_user_to_registry(
         "image": null,
         "primary_role": primary_role,
     });
-    sqlx::query(r#"INSERT INTO "_users" (id, data) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data"#)
+    sqlx::query(r#"INSERT INTO "users" (id, data) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data"#)
         .bind(id)
         .bind(&data)
         .execute(&app.pool)
@@ -225,7 +225,7 @@ async fn grant_field_read(app: &TestApp, role: &str, resource: &str, new_field: 
 /// create handler's checks (e.g. `listed_by = null`, forbidden for agents).
 async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
     let row: (Uuid,) =
-        sqlx::query_as(r#"INSERT INTO "_properties" (data) VALUES ($1) RETURNING id"#)
+        sqlx::query_as(r#"INSERT INTO "properties" (data) VALUES ($1) RETURNING id"#)
             .bind(&data)
             .fetch_one(&app.pool)
             .await
@@ -236,7 +236,7 @@ async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
 /// Soft-delete a registry `users` row (the `_users` table, not auth's `users`).
 async fn soft_delete_registry_user(app: &TestApp, id: Uuid) {
     app.pool
-        .execute(sqlx::query(r#"UPDATE "_users" SET deleted_at = now() WHERE id = $1"#).bind(id))
+        .execute(sqlx::query(r#"UPDATE "users" SET deleted_at = now() WHERE id = $1"#).bind(id))
         .await
         .expect("soft-delete registry user");
 }
@@ -506,7 +506,7 @@ async fn step_include_self_referential_cycle_terminates(app: &TestApp, roles: &R
     add_relation_field(app, "users", "manager_id", "users", "id").await;
     grant_field_read(app, "user", "users", "manager_id").await;
     // Make the agent their own manager (creates a self-cycle).
-    sqlx::query(r#"UPDATE "_users" SET data = data || jsonb_build_object('manager_id', $1::text) WHERE id = $1"#)
+    sqlx::query(r#"UPDATE "users" SET data = data || jsonb_build_object('manager_id', $1::text) WHERE id = $1"#)
         .bind(roles.agent_id)
         .execute(&app.pool)
         .await

@@ -55,7 +55,7 @@ impl AdminIdentities {
         let rows = self
             .db
             .query_as::<AdminIdentityRow>(
-                "SELECT to_jsonb(i) FROM admin_identities i \
+                "SELECT to_jsonb(i) FROM metadata_admin_identities i \
                  WHERE i.issuer = $1 AND i.subject = $2",
                 &[json!(issuer), json!(subject)],
             )
@@ -66,7 +66,7 @@ impl AdminIdentities {
     pub async fn list_for_admin(&self, admin_id: Uuid) -> Result<Vec<AdminIdentityRow>> {
         self.db
             .query_as::<AdminIdentityRow>(
-                "SELECT to_jsonb(i) FROM admin_identities i \
+                "SELECT to_jsonb(i) FROM metadata_admin_identities i \
                  WHERE i.admin_id = $1::uuid ORDER BY i.linked_at",
                 &[json!(admin_id)],
             )
@@ -84,7 +84,7 @@ impl AdminIdentities {
             .db
             .query_as::<AdminIdentityRow>(
                 "WITH inserted AS (
-                     INSERT INTO admin_identities (admin_id, issuer, subject, email)
+                     INSERT INTO metadata_admin_identities (admin_id, issuer, subject, email)
                      VALUES ($1::uuid, $2, $3, $4)
                      RETURNING *
                  )
@@ -114,7 +114,7 @@ impl AdminIdentities {
         let rows = self
             .db
             .execute(
-                "SELECT to_jsonb(i.id) FROM admin_identities i WHERE i.admin_id = $1::uuid",
+                "SELECT to_jsonb(i.id) FROM metadata_admin_identities i WHERE i.admin_id = $1::uuid",
                 &[json!(admin_id)],
             )
             .await?;
@@ -125,7 +125,7 @@ impl AdminIdentities {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM admin_identities WHERE issuer = $1 AND subject = $2 \
+                "DELETE FROM metadata_admin_identities WHERE issuer = $1 AND subject = $2 \
                  RETURNING to_jsonb(id)",
                 &[json!(issuer), json!(subject)],
             )

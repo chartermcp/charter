@@ -11,8 +11,8 @@ use crate::{Database, DatabaseError, DatabaseExt, Result};
 ///
 /// Unlike a user it has no password, session, or email, and nothing about it is
 /// tied to a person — so offboarding a human never silently revokes an
-/// integration. `role` is matched against `permissions.role` exactly as
-/// `users.role` is, which is what lets the authorization engine stay unchanged.
+/// integration. `role` is matched against `metadata_permissions.role` exactly as
+/// `metadata_users.role` is, which is what lets the authorization engine stay unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceAccountRow {
     pub id: Uuid,
@@ -51,7 +51,7 @@ impl ServiceAccounts {
         let rows = self
             .db
             .query_as::<ServiceAccountRow>(
-                "SELECT to_jsonb(s) FROM service_accounts s WHERE s.id = $1::uuid",
+                "SELECT to_jsonb(s) FROM metadata_service_accounts s WHERE s.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -62,7 +62,7 @@ impl ServiceAccounts {
         let rows = self
             .db
             .query_as::<ServiceAccountRow>(
-                "SELECT to_jsonb(s) FROM service_accounts s WHERE s.name = $1",
+                "SELECT to_jsonb(s) FROM metadata_service_accounts s WHERE s.name = $1",
                 &[json!(name)],
             )
             .await?;
@@ -72,7 +72,7 @@ impl ServiceAccounts {
     pub async fn list(&self) -> Result<Vec<ServiceAccountRow>> {
         self.db
             .query_as::<ServiceAccountRow>(
-                "SELECT to_jsonb(s) FROM service_accounts s ORDER BY s.name",
+                "SELECT to_jsonb(s) FROM metadata_service_accounts s ORDER BY s.name",
                 &[],
             )
             .await
@@ -84,7 +84,7 @@ impl ServiceAccounts {
             .db
             .query_as::<ServiceAccountRow>(
                 "WITH inserted AS (
-                     INSERT INTO service_accounts (name, description, role)
+                     INSERT INTO metadata_service_accounts (name, description, role)
                      VALUES ($1, $2, $3)
                      RETURNING *
                  )
@@ -108,7 +108,7 @@ impl ServiceAccounts {
         let updated = self
             .db
             .execute(
-                "UPDATE service_accounts SET disabled = $2::boolean, updated_at = now() \
+                "UPDATE metadata_service_accounts SET disabled = $2::boolean, updated_at = now() \
                  WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id), json!(disabled)],
             )
@@ -121,7 +121,7 @@ impl ServiceAccounts {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM service_accounts WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_service_accounts WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

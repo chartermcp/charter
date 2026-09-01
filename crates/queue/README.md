@@ -1,7 +1,7 @@
 # queue
 
 Postgres-backed background jobs for charter. Laravel-style `dispatch(Job)` API;
-workers pull from `queue_jobs` using `SELECT … FOR UPDATE SKIP LOCKED` so
+workers pull from `metadata_queue_jobs` using `SELECT … FOR UPDATE SKIP LOCKED` so
 multiple processes can consume the same queue with no double-processing and
 no external broker.
 
@@ -13,9 +13,9 @@ no external broker.
 | Multi-worker concurrency            | `FOR UPDATE SKIP LOCKED` — native, no locks library     |
 | Crash recovery                      | `reserved_until` doubles as visibility timeout          |
 | Retries with backoff                | `available_at = now() + backoff` after each failure     |
-| Dead-letter inspection              | `queue_failed_jobs` table                               |
+| Dead-letter inspection              | `metadata_queue_failed_jobs` table                               |
 
-Tables (`queue_jobs`, `queue_failed_jobs`) live in the `db` crate and are
+Tables (`metadata_queue_jobs`, `metadata_queue_failed_jobs`) live in the `db` crate and are
 created by `db::ensure_schema`, which `charter serve`, `charter dev`,
 `charter work`, and `charter mcp` all run on startup — so a fresh install needs
 no extra setup.
@@ -96,7 +96,7 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 
 | Field           | Purpose                                              |
 |-----------------|------------------------------------------------------|
-| `job_id`        | `Uuid` — same id stored in `queue_jobs.id`           |
+| `job_id`        | `Uuid` — same id stored in `metadata_queue_jobs.id`           |
 | `queue`         | The queue this job was claimed from                  |
 | `attempt`       | 1-based attempt number (the one currently running)   |
 | `max_attempts`  | What `J::MAX_ATTEMPTS` was at dispatch time          |
@@ -126,7 +126,7 @@ q.dispatch_on("priority", MyJob { … }).await?;
 q.dispatch_after(MyJob { … }, Duration::from_secs(60)).await?;
 ```
 
-The returned `Uuid` is the `queue_jobs.id` — useful for tests and tracing.
+The returned `Uuid` is the `metadata_queue_jobs.id` — useful for tests and tracing.
 
 ## Workers
 
@@ -150,7 +150,7 @@ What `run` does:
 2. Claims one row with `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1)`.
 3. Spawns a Tokio task inside `tracing::info_span!("queue.job", …)`.
 4. On `Ok(())` → deletes the row. On `Err` → either reschedules with
-   `J::backoff` or moves the row to `queue_failed_jobs` once `MAX_ATTEMPTS`
+   `J::backoff` or moves the row to `metadata_queue_failed_jobs` once `MAX_ATTEMPTS`
    is exhausted.
 5. On shutdown: stops claiming, waits for in-flight tasks to drain.
 
@@ -170,8 +170,8 @@ async fn handle(self, _ctx: JobContext) -> Result<(), JobError> {
 }
 ```
 
-`JobError::Message` carries the string written to `queue_jobs.last_error`
-(and to `queue_failed_jobs.last_error` once attempts are exhausted).
+`JobError::Message` carries the string written to `metadata_queue_jobs.last_error`
+(and to `metadata_queue_failed_jobs.last_error` once attempts are exhausted).
 `JobError::Other` boxes any `std::error::Error` for convenience.
 
 `queue::Error` is what dispatch and worker entry points return — wraps
@@ -182,7 +182,7 @@ async fn handle(self, _ctx: JobContext) -> Result<(), JobError> {
 Created by `db::ensure_schema`:
 
 ```sql
-queue_jobs (
+metadata_queue_jobs (
     id              uuid PK,
     queue           text  NOT NULL DEFAULT 'default',
     job_type        text  NOT NULL,
@@ -196,8 +196,8 @@ queue_jobs (
     created_at      timestamptz NOT NULL DEFAULT now()
 )
 
-queue_failed_jobs (
-    id          uuid PK,           -- preserved from queue_jobs
+metadata_queue_failed_jobs (
+    id          uuid PK,           -- preserved from metadata_queue_jobs
     queue       text NOT NULL,
     job_type    text NOT NULL,
     payload     jsonb NOT NULL,
@@ -210,20 +210,20 @@ queue_failed_jobs (
 The hot-path index is partial — only unclaimed rows are indexed:
 
 ```sql
-CREATE INDEX idx_queue_jobs_claim
-    ON queue_jobs (queue, available_at)
+CREATE INDEX metadata_idx_queue_jobs_claim
+    ON metadata_queue_jobs (queue, available_at)
     WHERE reserved_until IS NULL;
 ```
 
 The claim query (`db::Jobs::claim`):
 
 ```sql
-UPDATE queue_jobs
+UPDATE metadata_queue_jobs
 SET reserved_until = now() + ($1 * interval '1 second'),
     reserved_by    = $2,
     attempts       = attempts + 1
 WHERE id = (
-    SELECT id FROM queue_jobs
+    SELECT id FROM metadata_queue_jobs
     WHERE queue = ANY($3)
       AND available_at <= now()
       AND (reserved_until IS NULL OR reserved_until < now())

@@ -88,7 +88,7 @@ async fn step_create_then_provision_makes_the_data_table_queryable(harness: &DbH
         .await
         .expect("ensure_data_gin_index succeeds on the freshly created table");
 
-    assert_eq!(table, "_posts");
+    assert_eq!(table, "posts");
     assert!(
         manager
             .table_exists(&row.name)
@@ -301,8 +301,12 @@ async fn step_drop_table_is_idempotent(harness: &DbHarness) {
     );
 }
 
-async fn step_indexing_a_returned_table_name_targets_a_missing_table(harness: &DbHarness) {
-    step("indexing_a_returned_table_name_targets_a_missing_table");
+/// `safe_table_name` is idempotent, so a name a `Manager` method returned is
+/// as good an argument as the resource name it came from. This used to be the
+/// opposite: the old unconditional `_` prefix turned `_events` into `__events`
+/// and quietly targeted a table that was never created.
+async fn step_a_returned_table_name_can_be_fed_back_in(harness: &DbHarness) {
+    step("a_returned_table_name_can_be_fed_back_in");
 
     let registry = harness.registry();
     let manager = harness.manager();
@@ -316,26 +320,30 @@ async fn step_indexing_a_returned_table_name_targets_a_missing_table(harness: &D
         .ensure_table(&row.name)
         .await
         .expect("ensure_table provisions the physical table");
-    assert_eq!(table, "_events");
-
-    // Passing the *returned* table name back in re-sanitizes it
-    // (`_events` -> `__events`), targeting a table that was never created.
-    // `CREATE INDEX ... ON "__events"` must fail rather than silently
-    // succeed against the wrong table.
-    let err = manager
-        .ensure_data_gin_index(&table)
-        .await
-        .expect_err("indexing the returned table name must fail: `__events` was never created");
-    let message = err.to_string();
-    assert!(
-        message.contains("__events"),
-        "expected the missing-relation error to name `__events`, got: {message}"
+    assert_eq!(table, "events");
+    assert_eq!(
+        manager.ensure_table(&table).await.expect("re-ensure_table"),
+        table
     );
 
-    manager
+    // Both spellings must reach the same relation, not two.
+    let from_name = manager
         .ensure_data_gin_index(&row.name)
         .await
-        .expect("indexing the resource name succeeds against the real _events table");
+        .expect("indexing by resource name succeeds");
+    let from_table = manager
+        .ensure_data_gin_index(&table)
+        .await
+        .expect("indexing by returned table name succeeds");
+    assert_eq!(from_name, from_table);
+
+    let tables: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
+        "SELECT tablename FROM pg_indexes WHERE indexname = 'idx_events_data_gin'".to_owned(),
+    ))
+    .fetch_all(&harness.pool)
+    .await
+    .expect("pg_indexes query succeeds");
+    assert_eq!(tables, vec!["events".to_owned()]);
 }
 
 async fn step_provisioning_creates_the_gin_index_on_the_real_table(harness: &DbHarness) {
@@ -360,9 +368,9 @@ async fn step_provisioning_creates_the_gin_index_on_the_real_table(harness: &DbH
 
     // Pin the positive case end to end via the actual catalog state, not
     // just "the call returned Ok". The index name itself goes through
-    // `safe_table_name` too (`idx__profiles_data_gin` -> `_idx__profiles_data_gin`).
+    // `safe_table_name` too, which leaves a valid identifier untouched.
     let tablenames: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
-        "SELECT tablename FROM pg_indexes WHERE indexname = '_idx__profiles_data_gin'".to_owned(),
+        "SELECT tablename FROM pg_indexes WHERE indexname = 'idx_profiles_data_gin'".to_owned(),
     ))
     .fetch_all(&harness.pool)
     .await
@@ -370,21 +378,21 @@ async fn step_provisioning_creates_the_gin_index_on_the_real_table(harness: &DbH
 
     assert_eq!(
         tablenames,
-        vec!["_profiles".to_owned()],
+        vec!["profiles".to_owned()],
         "the GIN index must exist on the real `_profiles` table"
     );
 }
 
-async fn step_provisioning_uses_safe_table_name_not_a_naive_prefix(harness: &DbHarness) {
-    step("provisioning_uses_safe_table_name_not_a_naive_prefix");
+/// A resource name can no longer overflow the identifier limit on its own —
+/// `NAME_MAX` and `safe_table_name`'s cap are both 63 — but a composed index
+/// name still can, so the truncate-and-hash path stays reachable through
+/// `ensure_data_key_index`.
+async fn step_a_composed_index_name_is_truncated_not_rejected(harness: &DbHarness) {
+    step("a_composed_index_name_is_truncated_not_rejected");
 
     let registry = harness.registry();
     let manager = harness.manager();
 
-    // A name at the length limit still passes validation, but `_` + 63 chars
-    // is over the Postgres identifier limit, so `db::safe_table_name`
-    // truncates and appends a hash — diverging from a naive
-    // `format!("_{name}")`.
     let name = "a".repeat(63);
     let row = registry
         .create(create_input(&name))
@@ -392,16 +400,24 @@ async fn step_provisioning_uses_safe_table_name_not_a_naive_prefix(harness: &DbH
         .expect("create resource metadata");
 
     let table = manager.ensure_table(&row.name).await.expect("ensure_table");
+    assert_eq!(table, row.name, "a 63-byte name needs no truncation");
 
-    assert_eq!(table, db::safe_table_name(&row.name));
-    assert_ne!(table, format!("_{}", row.name));
-    assert_eq!(table.len(), 63, "truncated to the identifier limit");
-    assert!(
-        manager
-            .table_exists(&row.name)
-            .await
-            .expect("table_exists check succeeds")
-    );
+    // `idx_{table}_data_{key}` is well past 63 bytes.
+    let index = manager
+        .ensure_data_key_index(&row.name, "slug", false)
+        .await
+        .expect("ensure_data_key_index");
+    assert_eq!(index, Manager::data_key_index_name(&row.name, "slug"));
+    assert_eq!(index.len(), 63, "truncated to the identifier limit");
+
+    let tables: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
+        "SELECT tablename FROM pg_indexes WHERE indexname = $1".to_owned(),
+    ))
+    .bind(&index)
+    .fetch_all(&harness.pool)
+    .await
+    .expect("pg_indexes query succeeds");
+    assert_eq!(tables, vec![table]);
 }
 
 /// Uppercase used to be accepted here, and `safe_table_name` lowercases, so
@@ -420,11 +436,41 @@ async fn step_an_uppercase_name_is_refused_before_it_can_share_a_table(harness: 
     let err = registry
         .create(create_input("Listings"))
         .await
-        .expect_err("`Listings` would map onto `_listings`");
+        .expect_err("`Listings` would map onto `listings`");
 
     assert!(
         format!("{err:?}").contains("not_lowercase"),
         "expected a name validation error, got {err:?}"
+    );
+}
+
+/// A resource's data table is its name verbatim, so `metadata_users` would
+/// mount onto the auth table — reads returning operator records, and the
+/// resource's deletion dropping it.
+async fn step_a_metadata_prefixed_name_is_refused(harness: &DbHarness) {
+    step("a_metadata_prefixed_name_is_refused");
+
+    let registry = harness.registry();
+
+    let err = registry
+        .create(create_input("metadata_users"))
+        .await
+        .expect_err("`metadata_users` would mount onto Charter's auth table");
+
+    assert!(
+        format!("{err:?}").contains("reserved_prefix"),
+        "expected a name validation error, got {err:?}"
+    );
+
+    // And the layer below validation refuses it too.
+    let err = harness
+        .manager()
+        .ensure_table("metadata_users")
+        .await
+        .expect_err("db refuses DDL in its own namespace");
+    assert!(
+        matches!(err, db::Error::ReservedTableName(_)),
+        "expected ReservedTableName, got {err:?}"
     );
 }
 
@@ -453,7 +499,7 @@ async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
     );
 
     let count: i64 = sqlx::query_scalar(AssertSqlSafe(
-        r#"SELECT count(*) FROM "_invoices""#.to_owned(),
+        r#"SELECT count(*) FROM "invoices""#.to_owned(),
     ))
     .fetch_one(&harness.pool)
     .await
@@ -461,14 +507,14 @@ async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
     assert_eq!(count, 0);
 
     let tablenames: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
-        "SELECT tablename FROM pg_indexes WHERE indexname = '_idx__invoices_data_gin'".to_owned(),
+        "SELECT tablename FROM pg_indexes WHERE indexname = 'idx_invoices_data_gin'".to_owned(),
     ))
     .fetch_all(&harness.pool)
     .await
     .expect("pg_indexes query succeeds");
     assert_eq!(
         tablenames,
-        vec!["_invoices".to_owned()],
+        vec!["invoices".to_owned()],
         "create must provision the GIN index too"
     );
 }
@@ -555,8 +601,9 @@ async fn resource_table_provisioning_lifecycle() {
     step_purge_after_delete_is_a_harmless_noop(&harness).await;
     step_delete_then_recreate_does_not_resurrect_old_rows(&harness).await;
     step_drop_table_is_idempotent(&harness).await;
-    step_indexing_a_returned_table_name_targets_a_missing_table(&harness).await;
+    step_a_returned_table_name_can_be_fed_back_in(&harness).await;
     step_provisioning_creates_the_gin_index_on_the_real_table(&harness).await;
-    step_provisioning_uses_safe_table_name_not_a_naive_prefix(&harness).await;
+    step_a_composed_index_name_is_truncated_not_rejected(&harness).await;
+    step_a_metadata_prefixed_name_is_refused(&harness).await;
     step_an_uppercase_name_is_refused_before_it_can_share_a_table(&harness).await;
 }

@@ -375,9 +375,7 @@ async fn handle_create(
         .await
         .map_err(errors::render_registry_error)?;
 
-    // Both take the *resource* name, not the table name `ensure_table`
-    // returns: they sanitize internally, and `safe_table_name` is not
-    // idempotent — it would prefix a second `_` and target a missing table.
+    // Both sanitize internally, so they take the *resource* name.
     let table = manager
         .ensure_table(&row.name)
         .await

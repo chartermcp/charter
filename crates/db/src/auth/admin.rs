@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, Result};
 
-/// A control-plane operator, kept separate from `users` so no edit an end
-/// user can make to their own record — including `users.role` — can grant
+/// A control-plane operator, kept separate from `metadata_users` so no edit an end
+/// user can make to their own record — including `metadata_users.role` — can grant
 /// operator access.
 ///
 /// A row must exist before its first sign-in; admins are never created by a
@@ -56,7 +56,7 @@ impl Admins {
         let rows = self
             .db
             .query_as::<AdminRow>(
-                "SELECT to_jsonb(a) FROM admins a WHERE a.id = $1::uuid",
+                "SELECT to_jsonb(a) FROM metadata_admins a WHERE a.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -72,7 +72,7 @@ impl Admins {
         let rows = self
             .db
             .query_as::<AdminRow>(
-                "SELECT to_jsonb(a) FROM admins a WHERE lower(a.email) = lower($1)",
+                "SELECT to_jsonb(a) FROM metadata_admins a WHERE lower(a.email) = lower($1)",
                 &[json!(email)],
             )
             .await?;
@@ -81,7 +81,10 @@ impl Admins {
 
     pub async fn list(&self) -> Result<Vec<AdminRow>> {
         self.db
-            .query_as::<AdminRow>("SELECT to_jsonb(a) FROM admins a ORDER BY a.email", &[])
+            .query_as::<AdminRow>(
+                "SELECT to_jsonb(a) FROM metadata_admins a ORDER BY a.email",
+                &[],
+            )
             .await
             .map_err(Into::into)
     }
@@ -93,7 +96,7 @@ impl Admins {
     pub async fn any_exist(&self) -> Result<bool> {
         let rows = self
             .db
-            .execute("SELECT to_jsonb(a.id) FROM admins a LIMIT 1", &[])
+            .execute("SELECT to_jsonb(a.id) FROM metadata_admins a LIMIT 1", &[])
             .await?;
         Ok(!rows.is_empty())
     }
@@ -103,7 +106,7 @@ impl Admins {
             .db
             .query_as::<AdminRow>(
                 "WITH inserted AS (
-                     INSERT INTO admins (name, email, password_hash)
+                     INSERT INTO metadata_admins (name, email, password_hash)
                      VALUES ($1, $2, $3)
                      RETURNING *
                  )
@@ -130,7 +133,7 @@ impl Admins {
         let updated = self
             .db
             .execute(
-                "UPDATE admins SET disabled = $2::boolean, updated_at = now() \
+                "UPDATE metadata_admins SET disabled = $2::boolean, updated_at = now() \
                  WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id), json!(disabled)],
             )
@@ -143,7 +146,7 @@ impl Admins {
         let updated = self
             .db
             .execute(
-                "UPDATE admins SET password_hash = $2, updated_at = now() \
+                "UPDATE metadata_admins SET password_hash = $2, updated_at = now() \
                  WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id), json!(password_hash)],
             )
@@ -156,7 +159,7 @@ impl Admins {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM admins WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_admins WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

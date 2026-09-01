@@ -95,11 +95,12 @@ async fn step_idempotency_key_dedupes(db: &DbHarness) {
         "repeat append returns the original row"
     );
 
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger WHERE idempotency_key = $1")
-        .bind("evt_123")
-        .fetch_one(&db.pool)
-        .await
-        .expect("count rows");
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM metadata_ledger WHERE idempotency_key = $1")
+            .bind("evt_123")
+            .fetch_one(&db.pool)
+            .await
+            .expect("count rows");
     assert_eq!(count, 1, "no duplicate row written");
 }
 

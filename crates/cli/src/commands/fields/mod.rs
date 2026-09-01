@@ -802,10 +802,7 @@ async fn handle_create(
         .await
         .map_err(|e| errors::render_registry_error(e, Some(&resource.name)))?;
 
-    // Both take the *resource* name, never a name a `Manager` method
-    // returned: `safe_table_name` is not idempotent, so re-sanitizing a
-    // returned name would target a table that doesn't exist. This exact bug
-    // broke `resources create` before it shipped.
+    // Both sanitize internally, so they take the *resource* name.
     let index = if needs_index(row.sortable, row.is_unique, &row.field_type) {
         Some(
             manager
@@ -1983,8 +1980,8 @@ mod tests {
         assert_eq!(IndexChange::Unchanged(None).note(), "");
         assert_eq!(IndexChange::Dropped.note(), " and dropped its data index");
         assert_eq!(
-            IndexChange::Provisioned("_idx__posts_data_slug".to_owned()).note(),
-            " and provisioned data index `_idx__posts_data_slug`"
+            IndexChange::Provisioned("idx_posts_data_slug".to_owned()).note(),
+            " and provisioned data index `idx_posts_data_slug`"
         );
     }
 
@@ -1995,13 +1992,13 @@ mod tests {
         // gone when it is still on the table.
         assert_eq!(IndexChange::Unchanged(None).name(), None);
         assert_eq!(
-            IndexChange::Unchanged(Some("_idx__posts_data_slug".to_owned())).name(),
-            Some("_idx__posts_data_slug")
+            IndexChange::Unchanged(Some("idx_posts_data_slug".to_owned())).name(),
+            Some("idx_posts_data_slug")
         );
         assert_eq!(IndexChange::Dropped.name(), None);
         assert_eq!(
-            IndexChange::Provisioned("_idx__posts_data_slug".to_owned()).name(),
-            Some("_idx__posts_data_slug")
+            IndexChange::Provisioned("idx_posts_data_slug".to_owned()).name(),
+            Some("idx_posts_data_slug")
         );
     }
 
@@ -2043,8 +2040,8 @@ mod tests {
     fn index_note_is_empty_when_create_provisioned_nothing() {
         assert_eq!(index_note(None), "");
         assert_eq!(
-            index_note(Some("_idx__posts_data_slug")),
-            " and provisioned data index `_idx__posts_data_slug`"
+            index_note(Some("idx_posts_data_slug")),
+            " and provisioned data index `idx_posts_data_slug`"
         );
     }
 }

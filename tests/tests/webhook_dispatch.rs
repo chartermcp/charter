@@ -85,7 +85,7 @@ async fn create_property(app: &TestApp, agent: &reqwest::Client) -> reqwest::Res
 /// step's assertions. `sqlx` here has no `json` feature, so `jsonb` is cast to text and reparsed.
 async fn delivery_jobs_for(app: &TestApp, webhook_id: &str) -> Vec<Value> {
     let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT payload::text FROM queue_jobs \
+        "SELECT payload::text FROM metadata_queue_jobs \
          WHERE job_type = 'webhooks.deliver' AND payload->>'webhook_id' = $1",
     )
     .bind(webhook_id)

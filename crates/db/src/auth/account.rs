@@ -77,7 +77,7 @@ impl Accounts {
         let rows = self
             .db
             .query_as::<AccountRow>(
-                "SELECT to_jsonb(a) FROM accounts a \
+                "SELECT to_jsonb(a) FROM metadata_accounts a \
                  WHERE a.provider_id = $1 AND a.account_id = $2",
                 &[json!(provider_id), json!(account_id)],
             )
@@ -90,7 +90,7 @@ impl Accounts {
         let rows = self
             .db
             .query_as::<AccountRow>(
-                "SELECT to_jsonb(a) FROM accounts a \
+                "SELECT to_jsonb(a) FROM metadata_accounts a \
                  WHERE a.user_id = $1::uuid ORDER BY a.created_at",
                 &[json!(user_id)],
             )
@@ -103,7 +103,7 @@ impl Accounts {
         let rows = self
             .db
             .query_as::<AccountRow>(
-                "SELECT to_jsonb(a) FROM accounts a \
+                "SELECT to_jsonb(a) FROM metadata_accounts a \
                  WHERE a.user_id = $1::uuid AND a.provider_id = 'credential'",
                 &[json!(user_id)],
             )
@@ -122,7 +122,7 @@ impl Accounts {
             .db
             .query_as::<AccountRow>(
                 "WITH upserted AS (
-                     INSERT INTO accounts
+                     INSERT INTO metadata_accounts
                          (account_id, provider_id, user_id, password,
                           access_token, refresh_token, id_token,
                           access_token_expires_at, refresh_token_expires_at, scope)
@@ -167,7 +167,7 @@ impl Accounts {
         let updated = self
             .db
             .execute(
-                "UPDATE accounts SET password = $2, updated_at = now()
+                "UPDATE metadata_accounts SET password = $2, updated_at = now()
                  WHERE user_id = $1::uuid AND provider_id = 'credential'
                  RETURNING to_jsonb(id)",
                 &[json!(user_id), json!(new_hash)],
@@ -190,7 +190,7 @@ impl Accounts {
         let updated = self
             .db
             .execute(
-                "UPDATE accounts SET
+                "UPDATE metadata_accounts SET
                      access_token             = $2,
                      refresh_token            = $3,
                      id_token                 = $4,
@@ -216,7 +216,7 @@ impl Accounts {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM accounts WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_accounts WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

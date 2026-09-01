@@ -68,7 +68,7 @@ impl Users {
         let rows = self
             .db
             .query_as::<UserRow>(
-                "SELECT to_jsonb(u) FROM users u WHERE u.id = $1::uuid",
+                "SELECT to_jsonb(u) FROM metadata_users u WHERE u.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -79,7 +79,7 @@ impl Users {
         let rows = self
             .db
             .query_as::<UserRow>(
-                "SELECT to_jsonb(u) FROM users u WHERE lower(u.email) = lower($1)",
+                "SELECT to_jsonb(u) FROM metadata_users u WHERE lower(u.email) = lower($1)",
                 &[json!(email)],
             )
             .await?;
@@ -90,7 +90,7 @@ impl Users {
         let rows = self
             .db
             .query_as::<UserRow>(
-                "SELECT to_jsonb(u) FROM users u ORDER BY u.created_at DESC LIMIT $1 OFFSET $2",
+                "SELECT to_jsonb(u) FROM metadata_users u ORDER BY u.created_at DESC LIMIT $1 OFFSET $2",
                 &[json!(limit), json!(offset)],
             )
             .await?;
@@ -102,7 +102,7 @@ impl Users {
             .db
             .query_as::<UserRow>(
                 "WITH inserted AS (
-                     INSERT INTO users (name, email, email_verified, image, role)
+                     INSERT INTO metadata_users (name, email, email_verified, image, role)
                      VALUES ($1, $2, COALESCE($3::boolean, false), $4, $5)
                      RETURNING *
                  )
@@ -133,7 +133,7 @@ impl Users {
             .db
             .query_as::<UserRow>(
                 "WITH updated AS (
-                     UPDATE users SET
+                     UPDATE metadata_users SET
                          name           = COALESCE($2, name),
                          email          = COALESCE($3, email),
                          email_verified = COALESCE($4::boolean, email_verified),
@@ -172,7 +172,7 @@ impl Users {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM users WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_users WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

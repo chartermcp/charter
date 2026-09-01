@@ -86,7 +86,7 @@ async fn step_metadata_rejects_anonymous_post_with_401(app: &TestApp) {
 
 /// **The regression test this restructure exists for.**
 ///
-/// Before the split, `users.role == "admin"` was the entire wall between an API
+/// Before the split, `metadata_users.role == "admin"` was the entire wall between an API
 /// consumer and `delete_resource`. Setting that column must now be inert.
 async fn step_a_user_whose_role_column_says_admin_is_still_refused(app: &TestApp) {
     step("a_user_whose_role_column_says_admin_is_still_refused");
@@ -197,7 +197,7 @@ async fn step_a_token_from_another_issuer_is_refused(app: &TestApp) {
 /// as being an operator here.
 async fn step_a_valid_token_for_an_unknown_address_creates_nothing(app: &TestApp) {
     step("a_valid_token_for_an_unknown_address_creates_nothing");
-    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admins")
         .fetch_one(&app.pool)
         .await
         .expect("count admins");
@@ -213,7 +213,7 @@ async fn step_a_valid_token_for_an_unknown_address_creates_nothing(app: &TestApp
         .expect("request completes");
     assert_unauthorized(response).await;
 
-    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admins")
         .fetch_one(&app.pool)
         .await
         .expect("count admins");
@@ -239,7 +239,7 @@ async fn step_a_disabled_admin_is_refused_without_waiting_for_expiry(app: &TestA
         .expect("request completes");
     assert_eq!(before.status(), 200, "precondition: the token works");
 
-    sqlx::query("UPDATE admins SET disabled = true WHERE id = $1")
+    sqlx::query("UPDATE metadata_admins SET disabled = true WHERE id = $1")
         .bind(admin_id)
         .execute(&app.pool)
         .await
@@ -263,7 +263,7 @@ async fn step_the_first_sign_in_claims_the_admin_row(app: &TestApp) {
     let admin_id = app.seed_admin(&email, "Ops").await;
 
     let before: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM admin_identities WHERE admin_id = $1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admin_identities WHERE admin_id = $1")
             .bind(admin_id)
             .fetch_one(&app.pool)
             .await
@@ -280,7 +280,7 @@ async fn step_the_first_sign_in_claims_the_admin_row(app: &TestApp) {
     assert_eq!(response.status(), 200);
 
     let subject: String =
-        sqlx::query_scalar("SELECT subject FROM admin_identities WHERE admin_id = $1")
+        sqlx::query_scalar("SELECT subject FROM metadata_admin_identities WHERE admin_id = $1")
             .bind(admin_id)
             .fetch_one(&app.pool)
             .await
@@ -319,7 +319,7 @@ async fn step_a_second_subject_cannot_auto_link_by_email_match(app: &TestApp) {
     assert_unauthorized(response).await;
 
     let identities: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM admin_identities WHERE admin_id = $1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admin_identities WHERE admin_id = $1")
             .bind(admin_id)
             .fetch_one(&app.pool)
             .await

@@ -135,7 +135,7 @@ impl CsvImports {
     ) -> Result<Uuid> {
         let ids: Vec<Uuid> = tx
             .query_as(
-                r"INSERT INTO csv_imports (resource_id, created_by, total_rows, status)
+                r"INSERT INTO metadata_csv_imports (resource_id, created_by, total_rows, status)
                   VALUES ($1::uuid, $2::uuid, $3::int, 'pending')
                   RETURNING to_jsonb(id)",
                 &[
@@ -158,7 +158,7 @@ impl CsvImports {
         batch_id: Uuid,
     ) -> Result<()> {
         tx.execute(
-            r"UPDATE csv_imports SET batch_id = $2::uuid WHERE id = $1::uuid",
+            r"UPDATE metadata_csv_imports SET batch_id = $2::uuid WHERE id = $1::uuid",
             &[json!(import_id), json!(batch_id)],
         )
         .await?;
@@ -169,7 +169,7 @@ impl CsvImports {
         let rows = self
             .db
             .query_as::<CsvImportRun>(
-                r"SELECT to_jsonb(i) FROM csv_imports i WHERE i.id = $1::uuid",
+                r"SELECT to_jsonb(i) FROM metadata_csv_imports i WHERE i.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -188,7 +188,7 @@ impl CsvImports {
         );
         self.db
             .execute(
-                r"UPDATE csv_imports
+                r"UPDATE metadata_csv_imports
                   SET status = $2,
                       finished_at = CASE WHEN $3 THEN now() ELSE finished_at END
                   WHERE id = $1::uuid",
@@ -231,7 +231,7 @@ impl CsvImportRows {
 
         let ids: Vec<Uuid> = tx
             .query_as(
-                r"INSERT INTO csv_import_rows (import_id, row_index, payload)
+                r"INSERT INTO metadata_csv_import_rows (import_id, row_index, payload)
                   SELECT $1::uuid, (e->>'idx')::int, e->'payload'
                   FROM jsonb_array_elements($2::jsonb) AS e
                   ORDER BY (e->>'idx')::int
@@ -244,7 +244,7 @@ impl CsvImportRows {
     }
 
     pub async fn list(&self, filter: CsvImportRowsFilter) -> Result<Vec<CsvImportRow>> {
-        let mut sql = String::from("SELECT to_jsonb(r) FROM csv_import_rows r WHERE 1=1");
+        let mut sql = String::from("SELECT to_jsonb(r) FROM metadata_csv_import_rows r WHERE 1=1");
         let mut params: Vec<Value> = Vec::new();
         if let Some(import_id) = filter.import_id {
             params.push(json!(import_id));
@@ -274,7 +274,7 @@ impl CsvImportRows {
     pub async fn record_outcome(&self, id: Uuid, update: &CsvImportRowUpdate) -> Result<()> {
         self.db
             .execute(
-                r"UPDATE csv_import_rows
+                r"UPDATE metadata_csv_import_rows
                   SET status = $2,
                       error = $3,
                       inserted_record_id = $4::uuid
@@ -301,7 +301,7 @@ impl CsvImportRows {
         update: &CsvImportRowUpdate,
     ) -> Result<()> {
         tx.execute(
-            r"UPDATE csv_import_rows
+            r"UPDATE metadata_csv_import_rows
               SET status = $2,
                   error = $3,
                   inserted_record_id = $4::uuid
@@ -318,7 +318,7 @@ impl CsvImportRows {
     }
 
     /// `(inserted, failed)` counts for a single import. Used to decide the
-    /// final `csv_imports.status` once the batch finishes.
+    /// final `metadata_csv_imports.status` once the batch finishes.
     pub async fn outcome_counts(&self, import_id: Uuid) -> Result<(i64, i64)> {
         // The port reads one jsonb column per row, so pack both counts into a
         // single jsonb array and deserialize it as a tuple.
@@ -329,7 +329,7 @@ impl CsvImportRows {
                         COUNT(*) FILTER (WHERE status = 'inserted')::bigint,
                         COUNT(*) FILTER (WHERE status = 'failed')::bigint
                     )
-                  FROM csv_import_rows
+                  FROM metadata_csv_import_rows
                   WHERE import_id = $1::uuid",
                 &[json!(import_id)],
             )

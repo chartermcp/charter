@@ -175,13 +175,14 @@ async fn step_records_and_clears_throttle_rows(app: &TestApp) {
             .expect("request completes");
         assert_eq!(response.status(), 401);
     }
-    let count: i32 =
-        sqlx::query_scalar("SELECT count FROM token_throttles WHERE scope = $1 AND ip = $2")
-            .bind(&scope)
-            .bind(ip)
-            .fetch_one(&app.pool)
-            .await
-            .expect("throttle row recorded");
+    let count: i32 = sqlx::query_scalar(
+        "SELECT count FROM metadata_token_throttles WHERE scope = $1 AND ip = $2",
+    )
+    .bind(&scope)
+    .bind(ip)
+    .fetch_one(&app.pool)
+    .await
+    .expect("throttle row recorded");
     assert_eq!(count, 3, "each failure increments the throttle counter");
 
     let ok = anon
@@ -192,13 +193,14 @@ async fn step_records_and_clears_throttle_rows(app: &TestApp) {
         .await
         .expect("request completes");
     assert_eq!(ok.status(), 200);
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM token_throttles WHERE scope = $1 AND ip = $2")
-            .bind(&scope)
-            .bind(ip)
-            .fetch_one(&app.pool)
-            .await
-            .expect("count throttle rows");
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM metadata_token_throttles WHERE scope = $1 AND ip = $2",
+    )
+    .bind(&scope)
+    .bind(ip)
+    .fetch_one(&app.pool)
+    .await
+    .expect("count throttle rows");
     assert_eq!(remaining, 0, "successful exchange clears the throttle row");
 }
 

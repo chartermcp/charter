@@ -72,7 +72,7 @@ impl Permissions {
             (Some(rid), Some(role)) => {
                 self.db
                     .query_as::<PermissionRow>(
-                        "SELECT to_jsonb(p) FROM permissions p \
+                        "SELECT to_jsonb(p) FROM metadata_permissions p \
                          WHERE p.resource_id = $1::uuid AND p.role = $2 ORDER BY p.action",
                         &[json!(rid), json!(role)],
                     )
@@ -81,7 +81,7 @@ impl Permissions {
             (Some(rid), None) => {
                 self.db
                     .query_as::<PermissionRow>(
-                        "SELECT to_jsonb(p) FROM permissions p \
+                        "SELECT to_jsonb(p) FROM metadata_permissions p \
                          WHERE p.resource_id = $1::uuid ORDER BY p.role, p.action",
                         &[json!(rid)],
                     )
@@ -90,7 +90,7 @@ impl Permissions {
             (None, Some(role)) => {
                 self.db
                     .query_as::<PermissionRow>(
-                        "SELECT to_jsonb(p) FROM permissions p \
+                        "SELECT to_jsonb(p) FROM metadata_permissions p \
                          WHERE p.role = $1 ORDER BY p.resource_id, p.action",
                         &[json!(role)],
                     )
@@ -99,7 +99,7 @@ impl Permissions {
             (None, None) => {
                 self.db
                     .query_as::<PermissionRow>(
-                        "SELECT to_jsonb(p) FROM permissions p \
+                        "SELECT to_jsonb(p) FROM metadata_permissions p \
                          ORDER BY p.resource_id, p.role, p.action",
                         &[],
                     )
@@ -113,7 +113,7 @@ impl Permissions {
         let rows = self
             .db
             .query_as::<PermissionRow>(
-                "SELECT to_jsonb(p) FROM permissions p WHERE p.id = $1::uuid",
+                "SELECT to_jsonb(p) FROM metadata_permissions p WHERE p.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -125,7 +125,7 @@ impl Permissions {
             .db
             .query_as::<PermissionRow>(
                 "WITH inserted AS (
-                     INSERT INTO permissions (resource_id, role, action, fields, filters, checks)
+                     INSERT INTO metadata_permissions (resource_id, role, action, fields, filters, checks)
                      VALUES ($1::uuid, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb)
                      RETURNING *
                  )
@@ -154,7 +154,7 @@ impl Permissions {
             .db
             .query_as::<PermissionRow>(
                 "WITH updated AS (
-                     UPDATE permissions SET
+                     UPDATE metadata_permissions SET
                          role       = COALESCE($2, role),
                          action     = COALESCE($3, action),
                          fields     = COALESCE($4::jsonb, fields),
@@ -185,7 +185,7 @@ impl Permissions {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM permissions WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_permissions WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

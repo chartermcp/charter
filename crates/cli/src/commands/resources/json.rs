@@ -104,7 +104,7 @@ mod tests {
         let resource = sample_resource();
         let created = ResourceCreated {
             resource: &resource,
-            table: "_posts",
+            table: "posts",
         };
 
         let value = serde_json::to_value(&created).unwrap();
@@ -115,7 +115,7 @@ mod tests {
             "expected a flat object, found a nested \"resource\" key: {value}"
         );
         assert_eq!(object["name"], json!("posts"));
-        assert_eq!(object["table"], json!("_posts"));
+        assert_eq!(object["table"], json!("posts"));
         assert_eq!(object["id"], json!(uuid::Uuid::nil()));
     }
 

@@ -14,18 +14,18 @@ use crate::types::{
 use crate::{Error, Result};
 
 const RESOURCES_SQL: &str = r"SELECT id, name, description, enabled, read_only, allow_anonymous_access
-           FROM resources ORDER BY name";
+           FROM metadata_resources ORDER BY name";
 
 const FIELDS_SQL: &str = r"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
               display_name, description, content_type, default_value, enum_values,
               validations, generated_from, relations
-       FROM fields ORDER BY resource_id, name";
+       FROM metadata_fields ORDER BY resource_id, name";
 
 const PERMISSIONS_SQL: &str = r"SELECT resource_id, role, action, fields, filters, checks
-       FROM permissions ORDER BY resource_id, role, action";
+       FROM metadata_permissions ORDER BY resource_id, role, action";
 
 const WEBHOOKS_SQL: &str = r"SELECT name, url, event_pattern, enabled, headers, retry_config, field_ids
-       FROM webhooks ORDER BY name";
+       FROM metadata_webhooks ORDER BY name";
 
 /// Read the registry tables and reconstruct a `Config`. See
 /// [`crate::Store::export`] for the public entry point.

@@ -266,14 +266,14 @@ async fn step_create_and_revoke_db_state(app: &TestApp) {
     step("create_and_revoke_db_state");
     let (email, _key, key_id) = signup_and_mint_key(app).await;
     let key_uuid = Uuid::parse_str(&key_id).unwrap();
-    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM metadata_users WHERE email = $1")
         .bind(&email)
         .fetch_one(&app.pool)
         .await
         .expect("user row");
 
     let row: (Option<Uuid>, Option<Uuid>, Option<String>, bool) = sqlx::query_as(
-        "SELECT user_id, service_account_id, name, enabled FROM api_keys WHERE id = $1",
+        "SELECT user_id, service_account_id, name, enabled FROM metadata_api_keys WHERE id = $1",
     )
     .bind(key_uuid)
     .fetch_one(&app.pool)
@@ -294,7 +294,7 @@ async fn step_create_and_revoke_db_state(app: &TestApp) {
         .await
         .expect("revoke completes");
     assert_eq!(revoke.status(), 200);
-    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE id = $1")
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE id = $1")
         .bind(key_uuid)
         .fetch_one(&app.pool)
         .await

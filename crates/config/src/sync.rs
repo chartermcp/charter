@@ -10,9 +10,9 @@ use crate::telemetry::{exactly_one, one_if_some, traced};
 use crate::types::{Config, Field, Permission, Resource, Webhook};
 use crate::{Error, Result};
 
-const RESOURCE_ID_SQL: &str = "SELECT id FROM resources WHERE name = $1";
+const RESOURCE_ID_SQL: &str = "SELECT id FROM metadata_resources WHERE name = $1";
 
-const UPSERT_RESOURCE_SQL: &str = r"INSERT INTO resources
+const UPSERT_RESOURCE_SQL: &str = r"INSERT INTO metadata_resources
          (name, description, enabled, read_only, allow_anonymous_access, updated_at)
        VALUES ($1, $2, $3, $4, $5, now())
        ON CONFLICT (name) DO UPDATE SET
@@ -21,15 +21,15 @@ const UPSERT_RESOURCE_SQL: &str = r"INSERT INTO resources
          read_only              = EXCLUDED.read_only,
          allow_anonymous_access = EXCLUDED.allow_anonymous_access,
          updated_at             = now()
-       WHERE resources.description            IS DISTINCT FROM EXCLUDED.description
-          OR resources.enabled                IS DISTINCT FROM EXCLUDED.enabled
-          OR resources.read_only              IS DISTINCT FROM EXCLUDED.read_only
-          OR resources.allow_anonymous_access IS DISTINCT FROM EXCLUDED.allow_anonymous_access
+       WHERE metadata_resources.description            IS DISTINCT FROM EXCLUDED.description
+          OR metadata_resources.enabled                IS DISTINCT FROM EXCLUDED.enabled
+          OR metadata_resources.read_only              IS DISTINCT FROM EXCLUDED.read_only
+          OR metadata_resources.allow_anonymous_access IS DISTINCT FROM EXCLUDED.allow_anonymous_access
        RETURNING id, (xmax::text::bigint = 0)";
 
-const FIELD_ID_SQL: &str = "SELECT id FROM fields WHERE resource_id = $1 AND name = $2";
+const FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE resource_id = $1 AND name = $2";
 
-const UPSERT_FIELD_SQL: &str = r"INSERT INTO fields
+const UPSERT_FIELD_SQL: &str = r"INSERT INTO metadata_fields
          (resource_id, name, field_type, required, sortable, searchable, is_unique,
           display_name, description, content_type, default_value, enum_values,
           validations, generated_from, relations, updated_at)
@@ -49,25 +49,25 @@ const UPSERT_FIELD_SQL: &str = r"INSERT INTO fields
          generated_from = EXCLUDED.generated_from,
          relations      = EXCLUDED.relations,
          updated_at     = now()
-       WHERE fields.field_type     IS DISTINCT FROM EXCLUDED.field_type
-          OR fields.required       IS DISTINCT FROM EXCLUDED.required
-          OR fields.sortable       IS DISTINCT FROM EXCLUDED.sortable
-          OR fields.searchable     IS DISTINCT FROM EXCLUDED.searchable
-          OR fields.is_unique      IS DISTINCT FROM EXCLUDED.is_unique
-          OR fields.display_name   IS DISTINCT FROM EXCLUDED.display_name
-          OR fields.description    IS DISTINCT FROM EXCLUDED.description
-          OR fields.content_type   IS DISTINCT FROM EXCLUDED.content_type
-          OR fields.default_value  IS DISTINCT FROM EXCLUDED.default_value
-          OR fields.enum_values    IS DISTINCT FROM EXCLUDED.enum_values
-          OR fields.validations    IS DISTINCT FROM EXCLUDED.validations
-          OR fields.generated_from IS DISTINCT FROM EXCLUDED.generated_from
-          OR fields.relations      IS DISTINCT FROM EXCLUDED.relations
+       WHERE metadata_fields.field_type     IS DISTINCT FROM EXCLUDED.field_type
+          OR metadata_fields.required       IS DISTINCT FROM EXCLUDED.required
+          OR metadata_fields.sortable       IS DISTINCT FROM EXCLUDED.sortable
+          OR metadata_fields.searchable     IS DISTINCT FROM EXCLUDED.searchable
+          OR metadata_fields.is_unique      IS DISTINCT FROM EXCLUDED.is_unique
+          OR metadata_fields.display_name   IS DISTINCT FROM EXCLUDED.display_name
+          OR metadata_fields.description    IS DISTINCT FROM EXCLUDED.description
+          OR metadata_fields.content_type   IS DISTINCT FROM EXCLUDED.content_type
+          OR metadata_fields.default_value  IS DISTINCT FROM EXCLUDED.default_value
+          OR metadata_fields.enum_values    IS DISTINCT FROM EXCLUDED.enum_values
+          OR metadata_fields.validations    IS DISTINCT FROM EXCLUDED.validations
+          OR metadata_fields.generated_from IS DISTINCT FROM EXCLUDED.generated_from
+          OR metadata_fields.relations      IS DISTINCT FROM EXCLUDED.relations
        RETURNING id, (xmax::text::bigint = 0)";
 
 const PERMISSION_ID_SQL: &str =
-    "SELECT id FROM permissions WHERE resource_id = $1 AND role = $2 AND action = $3";
+    "SELECT id FROM metadata_permissions WHERE resource_id = $1 AND role = $2 AND action = $3";
 
-const UPSERT_PERMISSION_SQL: &str = r"INSERT INTO permissions
+const UPSERT_PERMISSION_SQL: &str = r"INSERT INTO metadata_permissions
          (resource_id, role, action, fields, filters, checks, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT (resource_id, role, action) DO UPDATE SET
@@ -75,14 +75,14 @@ const UPSERT_PERMISSION_SQL: &str = r"INSERT INTO permissions
          filters    = EXCLUDED.filters,
          checks     = EXCLUDED.checks,
          updated_at = now()
-       WHERE permissions.fields  IS DISTINCT FROM EXCLUDED.fields
-          OR permissions.filters IS DISTINCT FROM EXCLUDED.filters
-          OR permissions.checks  IS DISTINCT FROM EXCLUDED.checks
+       WHERE metadata_permissions.fields  IS DISTINCT FROM EXCLUDED.fields
+          OR metadata_permissions.filters IS DISTINCT FROM EXCLUDED.filters
+          OR metadata_permissions.checks  IS DISTINCT FROM EXCLUDED.checks
        RETURNING id, (xmax::text::bigint = 0)";
 
-const WEBHOOK_ID_SQL: &str = "SELECT id FROM webhooks WHERE name = $1";
+const WEBHOOK_ID_SQL: &str = "SELECT id FROM metadata_webhooks WHERE name = $1";
 
-const UPSERT_WEBHOOK_SQL: &str = r"INSERT INTO webhooks
+const UPSERT_WEBHOOK_SQL: &str = r"INSERT INTO metadata_webhooks
          (name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, now())
        ON CONFLICT (name) DO UPDATE SET
@@ -93,17 +93,17 @@ const UPSERT_WEBHOOK_SQL: &str = r"INSERT INTO webhooks
          retry_config  = EXCLUDED.retry_config,
          field_ids     = EXCLUDED.field_ids,
          updated_at    = now()
-       WHERE webhooks.url           IS DISTINCT FROM EXCLUDED.url
-          OR webhooks.event_pattern IS DISTINCT FROM EXCLUDED.event_pattern
-          OR webhooks.enabled       IS DISTINCT FROM EXCLUDED.enabled
-          OR webhooks.headers       IS DISTINCT FROM EXCLUDED.headers
-          OR webhooks.retry_config  IS DISTINCT FROM EXCLUDED.retry_config
-          OR webhooks.field_ids     IS DISTINCT FROM EXCLUDED.field_ids
+       WHERE metadata_webhooks.url           IS DISTINCT FROM EXCLUDED.url
+          OR metadata_webhooks.event_pattern IS DISTINCT FROM EXCLUDED.event_pattern
+          OR metadata_webhooks.enabled       IS DISTINCT FROM EXCLUDED.enabled
+          OR metadata_webhooks.headers       IS DISTINCT FROM EXCLUDED.headers
+          OR metadata_webhooks.retry_config  IS DISTINCT FROM EXCLUDED.retry_config
+          OR metadata_webhooks.field_ids     IS DISTINCT FROM EXCLUDED.field_ids
        RETURNING id, (xmax::text::bigint = 0)";
 
-const DELETE_RESOURCE_SQL: &str = "DELETE FROM resources WHERE name = $1";
+const DELETE_RESOURCE_SQL: &str = "DELETE FROM metadata_resources WHERE name = $1";
 
-const DELETE_WEBHOOK_SQL: &str = "DELETE FROM webhooks WHERE name = $1";
+const DELETE_WEBHOOK_SQL: &str = "DELETE FROM metadata_webhooks WHERE name = $1";
 
 /// Apply `cfg` to the database. See [`crate::Store::import`] for the public
 /// entry point and the full contract.

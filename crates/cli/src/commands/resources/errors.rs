@@ -16,7 +16,7 @@ pub(super) fn render_registry_error(err: RegistryError) -> std::io::Error {
 /// and a real Postgres race read identically. Any other constraint declines,
 /// falling back to `registry_errors`'s generic message.
 fn resource_unique_message(constraint: &str, value: Option<&str>) -> Option<String> {
-    if constraint != "resources_name_key" {
+    if constraint != "metadata_resources_name_key" {
         return None;
     }
     Some(value.map_or_else(
@@ -35,7 +35,7 @@ mod tests {
     #[test]
     fn unique_violation_message_names_the_resource_for_resources_name_key() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("resources_name_key".to_owned()),
+            constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         };
 
@@ -47,7 +47,7 @@ mod tests {
     #[test]
     fn render_db_error_unique_violation() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("resources_name_key".to_owned()),
+            constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         };
 
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn render_registry_error_database() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("resources_name_key".to_owned()),
+            constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         };
 

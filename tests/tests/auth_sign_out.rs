@@ -22,7 +22,7 @@ use uuid::Uuid;
 const PASSWORD: &str = "correct-horse-battery-staple";
 
 async fn total_session_count(app: &TestApp) -> i64 {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions")
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions")
         .fetch_one(&app.pool)
         .await
         .expect("count sessions")
@@ -34,11 +34,12 @@ async fn step_deletes_session_row_and_clears_cookie(app: &TestApp) {
     let client = TestApp::cookie_client();
     let email = format!("out-{}@example.test", Uuid::new_v4());
     let user_id = app.signup(&client, "Alice Example", &email, PASSWORD).await;
-    let token: String = sqlx::query_scalar("SELECT token FROM sessions WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&app.pool)
-        .await
-        .expect("session row exists pre-signout");
+    let token: String =
+        sqlx::query_scalar("SELECT token FROM metadata_sessions WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .expect("session row exists pre-signout");
 
     let response = client
         .post(app.url("/api/auth/sign-out"))
@@ -56,11 +57,12 @@ async fn step_deletes_session_row_and_clears_cookie(app: &TestApp) {
     assert!(body["data"].is_null(), "sign-out returns data:null");
     assert_eq!(body["meta"]["success"], json!(true));
 
-    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE token = $1")
-        .bind(&token)
-        .fetch_one(&app.pool)
-        .await
-        .expect("count sessions");
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE token = $1")
+            .bind(&token)
+            .fetch_one(&app.pool)
+            .await
+            .expect("count sessions");
     assert_eq!(remaining, 0, "the signed-out session row must be deleted");
 }
 
@@ -107,17 +109,19 @@ async fn step_only_deletes_callers_session(app: &TestApp) {
         .expect("A sign-out completes");
     assert_eq!(response.status(), 200);
 
-    let a_sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
-        .bind(user_a)
-        .fetch_one(&app.pool)
-        .await
-        .expect("count A sessions");
+    let a_sessions: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
+            .bind(user_a)
+            .fetch_one(&app.pool)
+            .await
+            .expect("count A sessions");
     assert_eq!(a_sessions, 0, "A's session should be deleted");
-    let b_sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
-        .bind(user_b)
-        .fetch_one(&app.pool)
-        .await
-        .expect("count B sessions");
+    let b_sessions: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
+            .bind(user_b)
+            .fetch_one(&app.pool)
+            .await
+            .expect("count B sessions");
     assert_eq!(b_sessions, 1, "B's session must remain intact");
 }
 

@@ -303,10 +303,11 @@ async fn a_mutation_stamps_trace_context_on_the_dispatched_webhook_job() {
         .expect("POST /v1/widgets completes");
     assert_eq!(response.status(), 201);
 
-    let row = sqlx::query("SELECT payload FROM queue_jobs WHERE job_type = 'webhooks.deliver'")
-        .fetch_one(pool)
-        .await
-        .expect("webhook delivery job row");
+    let row =
+        sqlx::query("SELECT payload FROM metadata_queue_jobs WHERE job_type = 'webhooks.deliver'")
+            .fetch_one(pool)
+            .await
+            .expect("webhook delivery job row");
     let payload: Value = row.try_get("payload").expect("payload column");
     let trace = payload.get("trace").expect("payload carries a `trace` key");
 

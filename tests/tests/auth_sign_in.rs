@@ -25,7 +25,7 @@ use uuid::Uuid;
 const PASSWORD: &str = "correct-horse-battery-staple";
 
 async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(&app.pool)
         .await
@@ -67,12 +67,13 @@ async fn step_succeeds_and_creates_session_row(app: &TestApp) {
     let token = body["meta"]["token"].as_str().expect("meta.token");
 
     // DB side effect: new session row owned by the user, expiring in the future.
-    let row: (Uuid, bool) =
-        sqlx::query_as("SELECT user_id, expires_at > now() FROM sessions WHERE token = $1")
-            .bind(token)
-            .fetch_one(&app.pool)
-            .await
-            .expect("session row for the issued token");
+    let row: (Uuid, bool) = sqlx::query_as(
+        "SELECT user_id, expires_at > now() FROM metadata_sessions WHERE token = $1",
+    )
+    .bind(token)
+    .fetch_one(&app.pool)
+    .await
+    .expect("session row for the issued token");
     assert_eq!(row.0, user_id, "session belongs to the signed-in user");
     assert!(row.1, "session expires in the future");
     assert_eq!(
@@ -101,7 +102,7 @@ async fn step_remember_me_false_uses_long_ttl(app: &TestApp) {
     let default_body: Value = default_resp.json().await.expect("json");
     let default_token = default_body["meta"]["token"].as_str().expect("token");
     let default_short: bool = sqlx::query_scalar(
-        "SELECT expires_at < now() + interval '70 minutes' FROM sessions WHERE token = $1",
+        "SELECT expires_at < now() + interval '70 minutes' FROM metadata_sessions WHERE token = $1",
     )
     .bind(default_token)
     .fetch_one(&app.pool)
@@ -121,7 +122,7 @@ async fn step_remember_me_false_uses_long_ttl(app: &TestApp) {
     let in_window: bool = sqlx::query_scalar(
         "SELECT expires_at > now() + interval '23 hours'
             AND expires_at < now() + interval '25 hours'
-         FROM sessions WHERE token = $1",
+         FROM metadata_sessions WHERE token = $1",
     )
     .bind(remember_token)
     .fetch_one(&app.pool)
@@ -185,7 +186,7 @@ async fn step_rejects_unknown_email_without_enumeration(app: &TestApp) {
     );
 
     // DB: the account genuinely does not exist.
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE email = $1")
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_users WHERE email = $1")
         .bind(&email)
         .fetch_one(&app.pool)
         .await

@@ -152,7 +152,7 @@ impl Fields {
         let rows = if let Some(rid) = filter.resource_id {
             self.db
                 .query_as::<FieldRow>(
-                    "SELECT to_jsonb(f) FROM fields f \
+                    "SELECT to_jsonb(f) FROM metadata_fields f \
                      WHERE f.resource_id = $1::uuid ORDER BY f.name",
                     &[json!(rid)],
                 )
@@ -160,7 +160,7 @@ impl Fields {
         } else {
             self.db
                 .query_as::<FieldRow>(
-                    "SELECT to_jsonb(f) FROM fields f ORDER BY f.resource_id, f.name",
+                    "SELECT to_jsonb(f) FROM metadata_fields f ORDER BY f.resource_id, f.name",
                     &[],
                 )
                 .await?
@@ -172,7 +172,7 @@ impl Fields {
         let rows = self
             .db
             .query_as::<FieldRow>(
-                "SELECT to_jsonb(f) FROM fields f WHERE f.id = $1::uuid",
+                "SELECT to_jsonb(f) FROM metadata_fields f WHERE f.id = $1::uuid",
                 &[json!(id)],
             )
             .await?;
@@ -186,7 +186,7 @@ impl Fields {
             .db
             .query_as::<FieldRow>(
                 "WITH inserted AS (
-                     INSERT INTO fields
+                     INSERT INTO metadata_fields
                          (resource_id, name, field_type, required, sortable, searchable,
                           is_unique, display_name, description, content_type, default_value,
                           enum_values, validations, generated_from, relations)
@@ -233,7 +233,7 @@ impl Fields {
         let rows = self
             .db
             .query_as::<ResourceNameRow>(
-                "SELECT to_jsonb(r) FROM resources r WHERE r.id = $1::uuid",
+                "SELECT to_jsonb(r) FROM metadata_resources r WHERE r.id = $1::uuid",
                 &[json!(resource_id)],
             )
             .await?;
@@ -254,7 +254,7 @@ impl Fields {
             .db
             .query_as::<FieldRow>(
                 "WITH updated AS (
-                     UPDATE fields SET
+                     UPDATE metadata_fields SET
                          field_type     = COALESCE($2, field_type),
                          required       = COALESCE($3::boolean, required),
                          sortable       = COALESCE($4::boolean, sortable),
@@ -340,7 +340,7 @@ impl Fields {
         let deleted = self
             .db
             .execute(
-                "DELETE FROM fields WHERE id = $1::uuid RETURNING to_jsonb(id)",
+                "DELETE FROM metadata_fields WHERE id = $1::uuid RETURNING to_jsonb(id)",
                 &[json!(id)],
             )
             .await?;

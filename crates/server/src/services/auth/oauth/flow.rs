@@ -452,7 +452,7 @@ async fn upsert_user_and_account(
             // failing the login, but through the same verified-email gate the
             // non-racing path uses.
             Err(db::Error::UniqueViolation { constraint, .. })
-                if constraint.as_deref() == Some("idx_users_email") =>
+                if constraint.as_deref() == Some("metadata_idx_users_email") =>
             {
                 let existing = users
                     .find_by_email(&profile.email)

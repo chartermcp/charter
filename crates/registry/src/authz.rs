@@ -19,7 +19,7 @@ pub trait Claims {
     fn resolve(&self, claim: &str) -> Option<Value>;
 }
 
-/// Action matched against `permissions.action`. Built from an HTTP verb by
+/// Action matched against `metadata_permissions.action`. Built from an HTTP verb by
 /// `server`'s `context` module, or fixed to `Read` by the MCP tool surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {

@@ -13,12 +13,12 @@ Four registry tables:
 
 | Table            | Purpose                                       |
 |------------------|-----------------------------------------------|
-| `resources`   | Resource (data-table) definitions             |
-| `fields`      | Field definitions, FK → `resources(id)`    |
-| `permissions` | Per-(resource, role, action) rules            |
-| `webhooks`    | Outbound webhook subscriptions (independent)  |
+| `metadata_resources`   | Resource (data-table) definitions             |
+| `metadata_fields`      | Field definitions, FK → `metadata_resources(id)`    |
+| `metadata_permissions` | Per-(resource, role, action) rules            |
+| `metadata_webhooks`    | Outbound webhook subscriptions (independent)  |
 
-`fields.resource_id` and `permissions.resource_id` are foreign keys
+`metadata_fields.resource_id` and `metadata_permissions.resource_id` are foreign keys
 with `ON DELETE CASCADE`, so deleting a resource removes its fields and
 permissions in one shot.
 
@@ -152,8 +152,8 @@ telemetry silently went missing.
   a `resourceName` that wasn't declared in `resources[]`.
 - `UnknownFieldType` / `UnknownAction` — the database holds a string that
   doesn't match any known variant (schema drift or hand-edited row).
-- `DanglingForeignKey { table, resource_id }` — a `fields` or
-  `permissions` row points at a `resource_id` that no longer exists.
+- `DanglingForeignKey { table, resource_id }` — a `metadata_fields` or
+  `metadata_permissions` row points at a `resource_id` that no longer exists.
   Should be impossible while the FK constraint is intact; surfaces if a
   caller has disabled or dropped it.
 

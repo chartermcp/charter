@@ -26,7 +26,7 @@ fn field_unique_message(
     value: Option<&str>,
     resource: Option<&str>,
 ) -> Option<String> {
-    if constraint != "fields_resource_id_name_key" {
+    if constraint != "metadata_fields_resource_id_name_key" {
         return None;
     }
     let name = value
@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn unique_violation_names_field_and_resource_for_compound_key() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("fields_resource_id_name_key".to_owned()),
+            constraint: Some("metadata_fields_resource_id_name_key".to_owned()),
             detail: Some(
                 "Key (resource_id, name)=(8c3e2f1a-0000-0000-0000-000000000000, title) already exists."
                     .to_owned(),
@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn unique_violation_names_field_without_resource_when_resource_is_none() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("fields_resource_id_name_key".to_owned()),
+            constraint: Some("metadata_fields_resource_id_name_key".to_owned()),
             detail: Some(
                 "Key (resource_id, name)=(8c3e2f1a-0000-0000-0000-000000000000, title) already exists."
                     .to_owned(),
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn unique_violation_with_malformed_detail_does_not_panic() {
         let err = db::Error::UniqueViolation {
-            constraint: Some("fields_resource_id_name_key".to_owned()),
+            constraint: Some("metadata_fields_resource_id_name_key".to_owned()),
             detail: Some("not a postgres detail string".to_owned()),
         };
 

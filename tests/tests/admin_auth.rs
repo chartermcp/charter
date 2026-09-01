@@ -101,12 +101,13 @@ async fn step_the_minted_token_claims_its_own_admin_row(app: &TestApp) {
     assert_eq!(whoami["data"]["attributes"]["issuer"], "charter-dev");
 
     let admin_id = whoami["data"]["id"].as_str().expect("admin id");
-    let subject: String =
-        sqlx::query_scalar("SELECT subject FROM admin_identities WHERE admin_id = $1::uuid")
-            .bind(uuid::Uuid::parse_str(admin_id).expect("uuid"))
-            .fetch_one(&app.pool)
-            .await
-            .expect("identity row");
+    let subject: String = sqlx::query_scalar(
+        "SELECT subject FROM metadata_admin_identities WHERE admin_id = $1::uuid",
+    )
+    .bind(uuid::Uuid::parse_str(admin_id).expect("uuid"))
+    .fetch_one(&app.pool)
+    .await
+    .expect("identity row");
     assert_eq!(subject, admin_id, "sub is the admin's own id");
 }
 
@@ -143,7 +144,7 @@ async fn step_a_disabled_admin_cannot_mint_a_token(app: &TestApp) {
     let email = unique_email("ops");
     seed_admin_with_password(app, &email).await;
 
-    sqlx::query("UPDATE admins SET disabled = true WHERE lower(email) = lower($1)")
+    sqlx::query("UPDATE metadata_admins SET disabled = true WHERE lower(email) = lower($1)")
         .bind(&email)
         .execute(&app.pool)
         .await

@@ -630,7 +630,7 @@ mod tests {
     #[test]
     fn classifies_uppercase_select() {
         assert_eq!(
-            DbOperation::from_sql("SELECT * FROM users"),
+            DbOperation::from_sql("SELECT * FROM metadata_users"),
             DbOperation::Select
         );
     }
@@ -646,7 +646,7 @@ mod tests {
     #[test]
     fn skips_leading_whitespace() {
         assert_eq!(
-            DbOperation::from_sql("   \n\t UPDATE users SET name = $1"),
+            DbOperation::from_sql("   \n\t UPDATE metadata_users SET name = $1"),
             DbOperation::Update
         );
     }
@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn skips_leading_line_comment() {
         assert_eq!(
-            DbOperation::from_sql("-- pick a row\nSELECT * FROM users"),
+            DbOperation::from_sql("-- pick a row\nSELECT * FROM metadata_users"),
             DbOperation::Select
         );
     }
@@ -662,7 +662,7 @@ mod tests {
     #[test]
     fn skips_leading_block_comment() {
         assert_eq!(
-            DbOperation::from_sql("/* pick a row */ DELETE FROM users WHERE id = $1"),
+            DbOperation::from_sql("/* pick a row */ DELETE FROM metadata_users WHERE id = $1"),
             DbOperation::Delete
         );
     }
@@ -670,7 +670,7 @@ mod tests {
     #[test]
     fn select_count_classifies_as_select_not_count() {
         assert_eq!(
-            DbOperation::from_sql("SELECT count(*) FROM users"),
+            DbOperation::from_sql("SELECT count(*) FROM metadata_users"),
             DbOperation::Select
         );
     }
