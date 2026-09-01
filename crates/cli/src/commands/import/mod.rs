@@ -2,9 +2,11 @@
 //! file into the registry.
 //!
 //! `config` applies a hand-written registry file. `excel` and `csv` infer
-//! resources and fields from a spreadsheet instead, reporting what they would
-//! create until `--apply` says to write it, and with `--data` also queueing
-//! the file's rows for loading.
+//! resources and fields from a spreadsheet instead, and with `--data` also
+//! queue the file's rows for loading.
+//!
+//! All three report what they would import and write nothing until `--apply`
+//! says to.
 
 mod infer;
 mod json;
@@ -22,12 +24,17 @@ use crate::{output, table};
 const EXAMPLES: &str = "\
 Examples:
   charter import config --path examples/config.yaml
-  CHARTER_CONFIG_PATH=./charter.yaml charter import config
+  charter import config --path examples/config.yaml --apply
+  CHARTER_CONFIG_PATH=./charter.yaml charter import config --apply
   charter import excel --path ./sales.xlsx
   charter import excel --path ./sales.xlsx --data
   charter import excel --path ./sales.xlsx --sheet Orders --resource orders --apply --data
   charter import csv --path ./people.csv --apply --data
   charter work --queue imports";
+
+/// Closing line of every dry run, so the way forward reads the same whichever
+/// subcommand printed the report.
+const DRY_RUN_FOOTER: &str = "Nothing was written. Re-run with --apply to import this.";
 
 /// Import a configuration file or a spreadsheet into the database
 ///
@@ -35,9 +42,10 @@ Examples:
 /// spreadsheet instead, creating one resource per sheet (or per CSV file) with
 /// a field per column, and with --data loading the file's rows too.
 ///
-/// `excel` and `csv` report what they would create and write nothing until you
-/// pass --apply, so a misread spreadsheet costs you nothing. That dry run needs
-/// no database; everything else talks to the one named by DATABASE_URL.
+/// Every subcommand reports what it would import and writes nothing until you
+/// pass --apply, so a mistyped config or a misread spreadsheet costs you
+/// nothing. That dry run needs no database; --apply talks to the one named by
+/// DATABASE_URL.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
 #[expect(clippy::doc_markdown)]
@@ -62,6 +70,9 @@ enum ImportCommand {
     ///
     /// Re-running with an edited file applies the changes, so this is the way
     /// to evolve an API definition.
+    ///
+    /// Reports what the file describes and writes nothing unless --apply is
+    /// given.
     Config {
         /// Path to the YAML or TOML configuration file
         // `path` has no default, but clap treats an env value as satisfying a
@@ -69,6 +80,13 @@ enum ImportCommand {
         // runs with no arguments at all.
         #[arg(long, value_name = "PATH", env = "CHARTER_CONFIG_PATH")]
         path: PathBuf,
+
+        /// Upsert the definitions, instead of only reporting them
+        ///
+        /// Without it the file is parsed and checked but nothing is written,
+        /// and no database is needed.
+        #[arg(long)]
+        apply: bool,
     },
 
     /// Create resources and fields from a spreadsheet's sheets
@@ -146,7 +164,7 @@ enum ImportCommand {
 impl ImportArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> io::Result<()> {
         match &self.command {
-            ImportCommand::Config { path } => self.handle_config(ctx, path),
+            ImportCommand::Config { path, apply } => self.handle_config(ctx, path, *apply),
 
             ImportCommand::Excel {
                 path,
@@ -171,9 +189,7 @@ impl ImportArgs {
         }
     }
 
-    fn handle_config(&self, ctx: &crate::Ctx, path: &Path) -> io::Result<()> {
-        let database_url = crate::settings::database_url()?;
-
+    fn handle_config(&self, ctx: &crate::Ctx, path: &Path, apply: bool) -> io::Result<()> {
         let Some(path_str) = path.to_str() else {
             return Err(io::Error::other(format!(
                 "path is not valid UTF-8: {}",
@@ -182,6 +198,16 @@ impl ImportArgs {
         };
 
         let cfg = config::from_path(path_str).map_err(io::Error::other)?;
+        check_resource_references(&cfg)?;
+
+        // Checked before the connection, as in `handle_spreadsheet`: the
+        // default dry run reads the file and nothing else, so it works with no
+        // database configured at all.
+        if !apply {
+            return self.render_config_preview(path_str, &cfg);
+        }
+
+        let database_url = crate::settings::database_url()?;
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -221,6 +247,70 @@ impl ImportArgs {
                 path.display(),
             ))
         })
+    }
+
+    fn render_config_preview(&self, path: &str, cfg: &config::Config) -> io::Result<()> {
+        if self.json {
+            return crate::json::print(&json::ConfigPreview {
+                path,
+                resources: cfg.resources.len(),
+                fields: cfg.fields.len(),
+                permissions: cfg.permissions.len(),
+                webhooks: cfg.webhooks.len(),
+                config: cfg,
+            });
+        }
+
+        table::key_values(&[
+            ("SOURCE", path.to_owned()),
+            ("RESOURCES", cfg.resources.len().to_string()),
+            ("FIELDS", cfg.fields.len().to_string()),
+            ("PERMISSIONS", cfg.permissions.len().to_string()),
+            ("WEBHOOKS", cfg.webhooks.len().to_string()),
+        ])?;
+
+        let resources: Vec<Vec<String>> = cfg
+            .resources
+            .iter()
+            .map(|r| {
+                vec![
+                    r.name.clone(),
+                    cfg.fields
+                        .iter()
+                        .filter(|f| f.resource_name == r.name)
+                        .count()
+                        .to_string(),
+                    cfg.permissions
+                        .iter()
+                        .filter(|p| p.resource_name == r.name)
+                        .count()
+                        .to_string(),
+                    state(r.enabled),
+                ]
+            })
+            .collect();
+        table::section(
+            "Resources",
+            &["NAME", "FIELDS", "PERMISSIONS", "STATE"],
+            &resources,
+            "resource",
+            "resources",
+        )?;
+
+        let webhooks: Vec<Vec<String>> = cfg
+            .webhooks
+            .iter()
+            .map(|w| vec![w.name.clone(), w.event_pattern.clone(), state(w.enabled)])
+            .collect();
+        table::section(
+            "Webhooks",
+            &["NAME", "EVENT", "STATE"],
+            &webhooks,
+            "webhook",
+            "webhooks",
+        )?;
+
+        output::status(format_args!("{DRY_RUN_FOOTER}"))
     }
 
     fn handle_spreadsheet(
@@ -394,10 +484,50 @@ impl ImportArgs {
             }
         }
 
-        output::status(format_args!(
-            "Nothing was written. Re-run with --apply to create this."
-        ))
+        output::status(format_args!("{DRY_RUN_FOOTER}"))
     }
+}
+
+/// Every field and permission has to name a resource the same file declares:
+/// `config::Store::import` resolves those names against the file's own
+/// `resources` list only, never against what the database already has, so an
+/// undeclared name fails the whole import. Caught here to name every offender
+/// at once, and to catch them with no database at all.
+fn check_resource_references(cfg: &config::Config) -> io::Result<()> {
+    let declared: std::collections::HashSet<&str> =
+        cfg.resources.iter().map(|r| r.name.as_str()).collect();
+
+    let orphans: Vec<String> = cfg
+        .fields
+        .iter()
+        .filter(|f| !declared.contains(f.resource_name.as_str()))
+        .map(|f| format!("field `{}` needs resource `{}`", f.name, f.resource_name))
+        .chain(
+            cfg.permissions
+                .iter()
+                .filter(|p| !declared.contains(p.resource_name.as_str()))
+                .map(|p| {
+                    format!(
+                        "permission `{}` for role `{}` needs resource `{}`",
+                        p.action.as_str(),
+                        p.role,
+                        p.resource_name
+                    )
+                }),
+        )
+        .collect();
+
+    if orphans.is_empty() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "the file does not declare every resource it references:\n\t{}",
+        orphans.join("\n\t"),
+    )))
+}
+
+fn state(enabled: bool) -> String {
+    if enabled { "enabled" } else { "disabled" }.to_owned()
 }
 
 fn render_data_preview(report: &PreviewReport) -> io::Result<()> {
@@ -492,6 +622,46 @@ mod tests {
         };
         assert!(!apply);
         assert!(!data);
+
+        let args = parse(&["import", "config", "--path", "charter.yaml"]);
+        let ImportCommand::Config { apply, .. } = args.command else {
+            panic!("parsed the config subcommand");
+        };
+        assert!(!apply, "a config import writes only under --apply too");
+    }
+
+    #[test]
+    fn a_config_that_declares_every_resource_it_references_passes() {
+        let cfg = config::from_yaml(
+            "resources:\n  - name: posts\nfields:\n  - resourceName: posts\n    name: title\n    \
+             type: string\npermissions:\n  - resourceName: posts\n    role: public\n    action: \
+             read\n",
+        )
+        .unwrap();
+        check_resource_references(&cfg).expect("posts is declared");
+    }
+
+    /// `Store::import` resolves these against the file alone, so an
+    /// undeclared name is a guaranteed failure — worth catching before the
+    /// database is even reached.
+    #[test]
+    fn a_config_referencing_an_undeclared_resource_is_rejected() {
+        let cfg = config::from_yaml(
+            "resources:\n  - name: posts\nfields:\n  - resourceName: authors\n    name: bio\n    \
+             type: string\npermissions:\n  - resourceName: tags\n    role: public\n    action: \
+             read\n",
+        )
+        .unwrap();
+        let err = check_resource_references(&cfg).expect_err("authors and tags are undeclared");
+        let message = err.to_string();
+        assert!(
+            message.contains("field `bio` needs resource `authors`"),
+            "{message}"
+        );
+        assert!(
+            message.contains("permission `read` for role `public` needs resource `tags`"),
+            "{message}"
+        );
     }
 
     #[test]

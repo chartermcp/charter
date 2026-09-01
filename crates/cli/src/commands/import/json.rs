@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::infer::Inferred;
 
-/// `--json` shape for `import config`.
+/// `--json` shape for `import config --apply`.
 #[derive(Serialize)]
 pub(super) struct ConfigImported<'a> {
     pub path: &'a str,
@@ -14,6 +14,18 @@ pub(super) struct ConfigImported<'a> {
     pub fields: usize,
     pub permissions: usize,
     pub webhooks: usize,
+}
+
+/// `--json` shape for `import config` without `--apply`: the same counts the
+/// applied run reports, plus the parsed config they came from.
+#[derive(Serialize)]
+pub(super) struct ConfigPreview<'a> {
+    pub path: &'a str,
+    pub resources: usize,
+    pub fields: usize,
+    pub permissions: usize,
+    pub webhooks: usize,
+    pub config: &'a config::Config,
 }
 
 /// `--json` shape for `import excel|csv` without `--apply`: the config the run
