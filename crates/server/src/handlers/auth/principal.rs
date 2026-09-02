@@ -172,12 +172,34 @@ impl FromRequestParts<AppState> for Principal {
     }
 }
 
+/// Drop cached bearer entries so a key minted before the ban cannot ride out
+/// the 60s TTL, then refuse the request.
+async fn reject_if_banned(auth: &AuthState, user: &UserRow) -> Result<(), AuthError> {
+    if user.is_actively_banned() {
+        auth.cache.invalidate_by_user_id(user.id).await;
+        return Err(AuthError::Forbidden);
+    }
+    Ok(())
+}
+
 async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
     let hashed = tokens::hash_api_key(plaintext);
 
     if let Some(cached) = auth.cache.get(&hashed).await
         && cached.expires_at > Utc::now()
     {
+        if let KeyOwner::User(user) = &cached.owner {
+            // Re-read: the cached UserRow is a snapshot, so a ban set after
+            // insert would otherwise keep working until the 60s TTL.
+            let Some(user) = auth.users().get(user.id).await? else {
+                auth.cache.invalidate_by_key_id(cached.key_id).await;
+                return Err(AuthError::InvalidCredentials);
+            };
+            reject_if_banned(auth, &user).await?;
+            return Ok(Principal::ApiKey {
+                owner: KeyOwner::User(user),
+            });
+        }
         return Ok(Principal::ApiKey {
             owner: cached.owner,
         });
@@ -207,6 +229,7 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
             let Some(user) = auth.users().get(user_id).await? else {
                 return Err(AuthError::InvalidCredentials);
             };
+            reject_if_banned(auth, &user).await?;
             KeyOwner::User(user)
         }
         ApiKeyOwner::ServiceAccount(account_id) => {
@@ -257,6 +280,7 @@ async fn resolve_cookie(auth: &AuthState, token: &str) -> Result<Principal, Auth
     let Some(user) = auth.users().get(session.user_id).await? else {
         return Err(AuthError::Unauthenticated);
     };
+    reject_if_banned(auth, &user).await?;
 
     Ok(Principal::Session { user, session })
 }

@@ -71,6 +71,13 @@ pub(crate) async fn handler(
             return Err(AuthError::InvalidCredentials);
         }
 
+        // After a correct password so this 403 doesn't enumerate banned
+        // addresses the way a pre-hash check would.
+        if user.is_actively_banned() {
+            auth.cache.invalidate_by_user_id(user.id).await;
+            return Err(AuthError::Forbidden);
+        }
+
         // Success: clear both counters (best-effort) before minting a session.
         throttle::clear_both(&throttles, &scope, &ip).await;
 

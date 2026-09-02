@@ -31,6 +31,15 @@ pub struct UserRow {
     pub ban_expires: Option<DateTime<Utc>>,
 }
 
+impl UserRow {
+    /// Permanent bans (`ban_expires` is null) and unexpired timed bans both
+    /// lock the account. A past expiry is leftover state, not an active lock.
+    #[must_use]
+    pub fn is_actively_banned(&self) -> bool {
+        self.banned == Some(true) && self.ban_expires.is_none_or(|expires| expires > Utc::now())
+    }
+}
+
 /// Insert input for [`Users::create`].
 #[derive(Debug, Clone, Default)]
 pub struct CreateUser {
@@ -182,6 +191,7 @@ impl Users {
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
     use serde_json::json;
 
     use super::UserRow;
@@ -234,5 +244,37 @@ mod tests {
         assert_eq!(row.email, "ada@example.com");
         assert!(row.email_verified);
         assert_eq!(row.role.as_deref(), Some("admin"));
+    }
+
+    #[test]
+    fn permanent_ban_is_active() {
+        let mut row = fixture();
+        row.banned = Some(true);
+        row.ban_expires = None;
+        assert!(row.is_actively_banned());
+    }
+
+    #[test]
+    fn timed_ban_in_the_future_is_active() {
+        let mut row = fixture();
+        row.banned = Some(true);
+        row.ban_expires = Some(Utc::now() + chrono::Duration::hours(1));
+        assert!(row.is_actively_banned());
+    }
+
+    #[test]
+    fn timed_ban_in_the_past_is_not_active() {
+        let mut row = fixture();
+        row.banned = Some(true);
+        row.ban_expires = Some(Utc::now() - chrono::Duration::hours(1));
+        assert!(!row.is_actively_banned());
+    }
+
+    #[test]
+    fn unbanned_is_not_active_even_with_a_future_expiry() {
+        let mut row = fixture();
+        row.banned = Some(false);
+        row.ban_expires = Some(Utc::now() + chrono::Duration::hours(1));
+        assert!(!row.is_actively_banned());
     }
 }
