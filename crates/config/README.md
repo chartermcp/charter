@@ -2,7 +2,9 @@
 
 Charter registry config: parse the registry format (YAML or TOML) into Rust
 types, upsert it into the registry metadata tables, and reconstruct it back
-out. Export is YAML-only.
+out. The crate serializes both formats (`to_yaml` / `to_toml`); CLI export
+defaults to TOML (`charter export`, override with `--format yaml` or
+`CHARTER_EXPORT_FORMAT=yaml`).
 
 Schema/DDL lives in the [`db`] crate — call `db::ensure_schema(&pool)` to
 create the registry (and auth) tables idempotently before importing.
@@ -48,11 +50,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    the extension — `.toml` is TOML, anything else is YAML.
     //    `Store` is the database-facing entry point; chain `with_telemetry`
     //    to emit `db.*` spans and `charter.db.*` metrics.
+    //    Whole-registry I/O is CLI: `charter import config` / `charter export`.
     let cfg = config::from_path("registry.yaml")?;
     let store = config::Store::new(pool).with_telemetry(telemetry);
     store.import(&cfg).await?;
 
-    // 3. Round-trip back out (e.g. for `/v1/_registry/export`).
+    // 3. Round-trip back out. HTTP registry access is per-entity CRUD on
+    //    `/v1/metadata/{resources,fields,permissions,webhooks}` — not a bulk
+    //    import/export. CLI export defaults to TOML; `--format yaml` here.
     let yaml = store.export_yaml().await?;
     println!("{yaml}");
 
@@ -60,16 +65,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`import` is idempotent: re-running with the same YAML upserts existing rows
+`import` is idempotent: re-running with the same config upserts existing rows
 by name (resources, webhooks) or by `(resource_id, name)` /
 `(resource_id, role, action)` (fields, permissions). It does **not** prune
-rows that are absent from the YAML — use `delete_resource` /
+rows that are absent from the config — use `delete_resource` /
 `delete_webhook` to remove things explicitly.
 
 ## What happens on import
 
 1. The registry rows go into the registry tables inside a single transaction. Either
-   everything in the YAML lands or nothing does.
+   everything in the config lands or nothing does.
 2. After the transaction commits, for each *enabled* resource the matching
    data table is created via `db::Manager::ensure_table` (standard
    `id / created_at / updated_at / deleted_at / data` shape).
@@ -93,9 +98,11 @@ pub struct Config {
 }
 ```
 
-The format matches `/v1/_registry/export` and `/v1/_registry/import`:
-camelCase keys (`resourceName`, `readOnly`, `eventPattern`, …) and
-flat top-level arrays. Complete annotated examples of both spellings live in
+The format is the CLI bulk I/O shape (`charter import config` /
+`charter export`). HTTP registry access is per-entity CRUD on
+`/v1/metadata/{resources,fields,permissions,webhooks}`. Keys are camelCase
+(`resourceName`, `readOnly`, `eventPattern`, …) in flat top-level arrays.
+Complete annotated examples of both spellings live in
 `examples/config.yaml` and `examples/config.toml` — they describe the identical
 registry, and a unit test asserts they parse equal. Field types:
 
@@ -120,6 +127,7 @@ config::from_yaml(s)        -> Result<Config>
 config::from_toml(s)        -> Result<Config>
 config::from_path(path)     -> Result<Config>   // `.toml` -> TOML, else YAML
 config::to_yaml(&cfg)       -> Result<String>
+config::to_toml(&cfg)       -> Result<String>   // CLI `charter export` default
 
 // Schema (lives in the db crate)
 db::ensure_schema(&pool).await?
@@ -137,6 +145,7 @@ store.delete_webhook("posts-to-slack").await?
 // Export
 store.export().await? -> Config
 store.export_yaml().await? -> String
+// TOML: config::to_toml(&store.export().await?) — CLI default format
 ```
 
 There is deliberately no free-function shortcut past `Store`: an

@@ -1,9 +1,15 @@
 # ============================================================================
 # Charter Registry — Complete Reference YAML
 # ============================================================================
-# Format matches the /v1/_registry/export and /v1/_registry/import endpoints.
+# Whole-registry I/O is CLI, not HTTP:
+#   charter import config --path examples/config.yaml
+#   charter export --path ./charter.yaml --format yaml
+# CLI export defaults to TOML (`charter export --path ./charter.toml`);
+# pass `--format yaml` or CHARTER_EXPORT_FORMAT=yaml for this spelling.
 #
-# Three top-level sections:
+# HTTP is per-entity CRUD on /v1/metadata/{resources,fields,permissions,webhooks}.
+#
+# Four top-level sections:
 #   resources:    resource (table) definitions
 #   fields:       field definitions assigned to resources (flat form)
 #   permissions:  per-role, per-action field/filter/check rules (flat form)

@@ -5,7 +5,12 @@
 # identical registry; pick whichever format you prefer. `charter import config` selects
 # the parser from the file extension (`.toml` -> TOML, anything else -> YAML).
 #
-# Format matches the /v1/_registry/export and /v1/_registry/import endpoints.
+# Whole-registry I/O is CLI, not HTTP:
+#   charter import config --path examples/config.toml
+#   charter export --path ./charter.toml
+# CLI export defaults to TOML; pass `--format yaml` or CHARTER_EXPORT_FORMAT=yaml
+# for YAML. HTTP is per-entity CRUD on
+# /v1/metadata/{resources,fields,permissions,webhooks}.
 #
 # Four top-level sections, each an array of tables:
 #   [[resources]]    resource (table) definitions
