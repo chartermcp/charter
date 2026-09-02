@@ -2,9 +2,15 @@
 //! [`super::dto::SortParam`] list plus paging arguments into the port's
 //! [`db::DbListQuery`]. The MCP-surface analogue of the HTTP query grammar's
 //! `build_filter_value` in `crates/server/src/http/list_query.rs`.
+//!
+//! Field authorization (visible / `sortable` / `searchable`) is a separate
+//! pass — [`authorize_list_params`] — so `list_records` can run it after
+//! `project_fields` rather than trusting `is_safe_field_name` (injection only).
+
+use std::collections::HashMap;
 
 use db::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
+    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, FieldRow,
     escape_like_pattern, validate_like_pattern,
 };
 use serde_json::Value;
@@ -15,6 +21,11 @@ use super::dto::{FilterOp, FilterParam, SortDirection, SortParam, ValueKind};
 const DEFAULT_LIMIT: i64 = 100;
 /// Ceiling on `limit`. Larger requests clamp rather than fail.
 const MAX_LIMIT: i64 = 1000;
+/// Deep offsets are almost always a caller bug (or abuse) rather than real
+/// paging, and each one costs Postgres a full scan-and-discard of the rows
+/// ahead of it; reject rather than silently clamp so the caller notices.
+/// Keep in lockstep with HTTP `crates/server/src/http/list_query.rs`.
+const MAX_OFFSET: i64 = 100_000;
 
 impl From<ValueKind> for FieldKind {
     fn from(kind: ValueKind) -> Self {
@@ -103,6 +114,75 @@ impl FilterParam {
     }
 }
 
+/// Reject caller filters and sorts that name a field the role cannot see,
+/// or that ignore `sortable`/`searchable`, matching HTTP `list_query::parse`.
+///
+/// Must run after `authz::project_fields` so `visible` is already the
+/// permission's field set. Unknown names are `invalid_params` rather than a
+/// 0-row vs N-row oracle on hidden columns.
+pub(crate) fn authorize_list_params(
+    filters: &[FilterParam],
+    sort: Option<&SortParam>,
+    visible: &[FieldRow],
+    resource: &str,
+) -> Result<(), String> {
+    let allowed: HashMap<&str, &FieldRow> = visible
+        .iter()
+        .map(|field| (field.name.as_str(), field))
+        .collect();
+
+    for filter in filters {
+        match allowed.get(filter.field.as_str()) {
+            None => {
+                let name = filter.field.as_str();
+                return Err(format!(
+                    "field {name:?} is not a readable attribute of {resource:?}"
+                ));
+            }
+            Some(field) if is_text_search_op(filter.op) && !field.searchable => {
+                let name = filter.field.as_str();
+                return Err(format!(
+                    "field {name:?} does not support text-search operators \
+                    (like, ilike, contains, starts_with, ends_with) \
+                    (mark it `searchable: true` in the registry)"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+
+    if let Some(sort) = sort {
+        match allowed.get(sort.field.as_str()) {
+            None => {
+                let name = sort.field.as_str();
+                return Err(format!(
+                    "field {name:?} is not a readable attribute of {resource:?}"
+                ));
+            }
+            Some(field) if !field.sortable => {
+                let name = sort.field.as_str();
+                return Err(format!("field {name:?} is not sortable"));
+            }
+            Some(_) => {}
+        }
+    }
+
+    Ok(())
+}
+
+/// Operators that need `searchable: true` on the field — i.e. any
+/// pattern-match against the text representation. Same set as HTTP.
+const fn is_text_search_op(op: FilterOp) -> bool {
+    matches!(
+        op,
+        FilterOp::Like
+            | FilterOp::Ilike
+            | FilterOp::Contains
+            | FilterOp::StartsWith
+            | FilterOp::EndsWith
+    )
+}
+
 /// Assemble the port query, applying the documented defaults and bounds.
 pub(crate) fn build_query(
     filters: Vec<FilterParam>,
@@ -117,7 +197,10 @@ pub(crate) fn build_query(
         None => DEFAULT_LIMIT,
     };
     let offset = match offset {
-        Some(n) if n >= 0 => n,
+        Some(n) if (0..=MAX_OFFSET).contains(&n) => n,
+        Some(n) if n > MAX_OFFSET => {
+            return Err(format!("`offset` must be at most {MAX_OFFSET} (got {n})"));
+        }
         Some(n) => return Err(format!("`offset` must not be negative (got {n})")),
         None => 0,
     };
@@ -255,10 +338,13 @@ fn scalar_to_string(value: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use db::{DbFilterOp, DbFilterValue};
+    use db::{DbFilterOp, DbFilterValue, FieldRow};
     use serde_json::{Value, json};
 
-    use super::{FieldKind, FilterOp, FilterParam, ValueKind, build_query};
+    use super::{
+        FieldKind, FilterOp, FilterParam, MAX_OFFSET, SortDirection, SortParam, ValueKind,
+        authorize_list_params, build_query,
+    };
 
     /// `FilterOp` isn't a re-export of [`db::DbFilterOp`], so nothing forces
     /// its wire vocabulary to track the canonical one — this walks every
@@ -313,6 +399,38 @@ mod tests {
         }
     }
 
+    fn sort(field: &str) -> SortParam {
+        SortParam {
+            field: field.to_owned(),
+            direction: SortDirection::Asc,
+            kind: None,
+        }
+    }
+
+    fn visible_field(name: &str, sortable: bool, searchable: bool) -> FieldRow {
+        let now = chrono::Utc::now();
+        FieldRow {
+            id: uuid::Uuid::nil(),
+            resource_id: uuid::Uuid::nil(),
+            name: name.to_owned(),
+            field_type: "string".to_owned(),
+            required: false,
+            sortable,
+            searchable,
+            is_unique: false,
+            display_name: None,
+            description: None,
+            content_type: None,
+            default_value: None,
+            enum_values: None,
+            validations: None,
+            generated_from: None,
+            relations: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
     #[test]
     fn limit_defaults_and_clamps() {
         assert_eq!(build_query(vec![], None, None, None).unwrap().limit, 100);
@@ -322,6 +440,25 @@ mod tests {
         );
         assert!(build_query(vec![], None, Some(0), None).is_err());
         assert!(build_query(vec![], None, None, Some(-1)).is_err());
+    }
+
+    #[test]
+    fn offset_at_max_is_accepted() {
+        assert_eq!(
+            build_query(vec![], None, None, Some(MAX_OFFSET))
+                .unwrap()
+                .offset,
+            MAX_OFFSET
+        );
+    }
+
+    #[test]
+    fn offset_above_max_is_rejected() {
+        let err = build_query(vec![], None, None, Some(MAX_OFFSET + 1)).unwrap_err();
+        assert!(
+            err.contains("at most") && err.contains(&MAX_OFFSET.to_string()),
+            "expected an offset-cap error, got {err}"
+        );
     }
 
     #[test]
@@ -425,5 +562,76 @@ mod tests {
         .into_db()
         .unwrap();
         assert!(matches!(f.value, DbFilterValue::Number(n) if (n - 21.0).abs() < f64::EPSILON));
+    }
+
+    #[test]
+    fn authorize_rejects_a_filter_on_a_hidden_field() {
+        let visible = [visible_field("name", true, true)];
+        let err = authorize_list_params(
+            &[filter("secret", FilterOp::Eq, Some(json!("x")))],
+            None,
+            &visible,
+            "contacts",
+        )
+        .expect_err("hidden field must not be filterable");
+        assert!(
+            err.contains("secret") && err.contains("contacts"),
+            "error should name the field and resource: {err}"
+        );
+    }
+
+    #[test]
+    fn authorize_accepts_eq_on_a_visible_non_searchable_field() {
+        // HTTP only requires `searchable` for text-search operators.
+        let visible = [visible_field("status", true, false)];
+        authorize_list_params(
+            &[filter("status", FilterOp::Eq, Some(json!("active")))],
+            None,
+            &visible,
+            "contacts",
+        )
+        .expect("eq on a visible field must be allowed even when not searchable");
+    }
+
+    #[test]
+    fn authorize_rejects_text_search_on_a_non_searchable_field() {
+        let visible = [visible_field("status", true, false)];
+        let err = authorize_list_params(
+            &[filter("status", FilterOp::Contains, Some(json!("act")))],
+            None,
+            &visible,
+            "contacts",
+        )
+        .expect_err("contains needs searchable");
+        assert!(
+            err.contains("status") && err.contains("search"),
+            "error should mention searchable: {err}"
+        );
+    }
+
+    #[test]
+    fn authorize_rejects_sort_on_a_hidden_field() {
+        let visible = [visible_field("name", true, true)];
+        let err = authorize_list_params(&[], Some(&sort("secret")), &visible, "contacts")
+            .expect_err("hidden field must not be sortable");
+        assert!(err.contains("secret"), "error should name the field: {err}");
+    }
+
+    #[test]
+    fn authorize_rejects_sort_on_a_non_sortable_visible_field() {
+        let visible = [visible_field("name", false, true)];
+        let err = authorize_list_params(&[], Some(&sort("name")), &visible, "contacts")
+            .expect_err("non-sortable field must not be sortable");
+        assert!(
+            err.contains("name") && err.contains("sortable"),
+            "error should mention sortable: {err}"
+        );
+    }
+
+    #[test]
+    fn authorize_accepts_sort_on_a_sortable_visible_field() {
+        let visible = [visible_field("name", true, true)];
+        authorize_list_params(&[], Some(&sort("name")), &visible, "contacts")
+            .expect("sortable visible field must be allowed");
     }
 }

@@ -46,7 +46,7 @@ pub use dto::{
     UpdateResourceResult, ValueKind,
 };
 use errors::{db_error, registry_error};
-use query::build_query;
+use query::{authorize_list_params, build_query};
 
 /// Run after a tool changes resources, fields, or permissions.
 type SchemaHook = Arc<dyn Fn() + Send + Sync>;
@@ -236,6 +236,9 @@ impl DatabaseService {
     /// permission's row filters reference a `claim` (MCP calls have no
     /// per-request identity, so a claim-based filter like "rows you own" always
     /// excludes every row it would otherwise match).
+    /// Filters and sorts may only name fields in the role's permitted set;
+    /// `sortable`/`searchable` match the HTTP list grammar, and `offset` is
+    /// capped at 100000 the same way HTTP is.
     /// Soft-deleted records are never returned; results come back newest-first
     /// unless `sort` says otherwise.
     #[tool(
@@ -262,6 +265,12 @@ impl DatabaseService {
         if visible.is_empty() {
             return Err(forbidden(role, &table));
         }
+
+        // HTTP `list_query::parse` only accepts field names in the role's
+        // allowed set. Do the same here *after* projection so a filter on a
+        // hidden column is `invalid_params`, not a 0/N-row oracle.
+        authorize_list_params(&filters, sort.as_ref(), &visible, &table)
+            .map_err(|detail| ErrorData::invalid_params(detail, None))?;
 
         let mut query = build_query(filters, sort, limit, offset)
             .map_err(|detail| ErrorData::invalid_params(detail, None))?;
@@ -673,8 +682,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        DatabaseService, GetRecordParams, ListRecordsParams, ToolGroup, group_of,
-        protocol_versions, require_enabled_resource, tools,
+        DatabaseService, FilterOp, FilterParam, GetRecordParams, ListRecordsParams, ToolGroup,
+        group_of, protocol_versions, require_enabled_resource, tools,
     };
 
     /// An in-memory [`Database`] standing in for Postgres, just enough to
@@ -1237,6 +1246,50 @@ mod tests {
         assert!(
             data.get("secret").is_none(),
             "field not in the permission's `fields` must not be returned: {data:?}"
+        );
+    }
+
+    /// Filtering a field the role cannot see must be `invalid_params`, not a
+    /// successful empty (or non-empty) page that would oracle the hidden value.
+    #[tokio::test]
+    async fn list_records_rejects_a_filter_on_a_hidden_field() {
+        let resource = resource_row("widgets", true);
+        let db = FakeDb::with_resource_and_record(
+            resource.clone(),
+            record(json!({ "name": "Widget", "secret": "shh" })),
+        )
+        .fields(vec![
+            field_row(resource.id, "name"),
+            field_row(resource.id, "secret"),
+        ])
+        .permissions(vec![read_permission(
+            resource.id,
+            "user",
+            json!(["name"]),
+            None,
+        )]);
+        let result = service_over_with_role(db, "user")
+            .list_records(Parameters(ListRecordsParams {
+                table: "widgets".to_owned(),
+                filters: vec![FilterParam {
+                    field: "secret".to_owned(),
+                    op: FilterOp::Eq,
+                    value: Some(json!("shh")),
+                    kind: None,
+                }],
+                sort: None,
+                limit: None,
+                offset: None,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("filtering a hidden field must be invalid_params, not a 0/N-row oracle")
+        };
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        assert!(
+            err.message.contains("secret"),
+            "error should name the hidden field: {}",
+            err.message
         );
     }
 

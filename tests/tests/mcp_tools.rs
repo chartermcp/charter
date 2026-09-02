@@ -564,6 +564,36 @@ async fn mcp_read_tools_enforce_the_configured_role_permission() {
         "get_record must project the same way list_records does, got {fetched}"
     );
 
+    // A filter on a hidden field must be `invalid_params`, not a 0-row vs
+    // N-row oracle (`secret eq classified` vs `secret eq wrong`).
+    step("list_records_rejects_a_filter_on_a_hidden_field");
+    let listed_visible = call_tool(
+        &client,
+        "list_records",
+        json!({
+            "table": projected,
+            "filters": [{ "field": "name", "op": "eq", "value": "Ada Lovelace" }],
+        }),
+    )
+    .await;
+    assert_eq!(
+        listed_visible["returned"].as_u64(),
+        Some(1),
+        "a filter on a permitted field must still match, got {listed_visible}"
+    );
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("list_records").with_arguments(args(json!({
+                "table": projected,
+                "filters": [{ "field": "secret", "op": "eq", "value": "classified" }],
+            }))),
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "filtering a hidden field must be invalid_params, not a 0/N-row oracle, got: {result:?}"
+    );
+
     drop(client.cancel().await);
 }
 
