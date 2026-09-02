@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use db::Resources;
 use otel::AuthMethod;
 use validation::ErrorDocument;
@@ -16,6 +16,7 @@ use validation::ErrorDocument;
 use crate::context::{Action, ResourceContext, action_from_method};
 use crate::handlers::auth::principal::Principal;
 use crate::middleware::resource_cache::LookupError;
+use crate::services::auth::error::AuthError;
 use crate::services::resource::{pick_permission, project_fields};
 use crate::state::AppState;
 
@@ -112,19 +113,22 @@ pub(crate) async fn resource_context(
         .into_response_with(StatusCode::FORBIDDEN);
     }
 
-    // A missing/invalid Principal is treated as anonymous; logged here so an
-    // unknown bearer doesn't silently disappear into a generic 401.
+    // Missing credentials may become anonymous when the resource allows it.
+    // A present-but-invalid credential must 401 even then: anonymous read is
+    // often broader than a restricted authenticated role, so an expired or
+    // garbage token must not be rewritten as a different principal.
     let (mut parts, body) = req.into_parts();
     let principal = match Principal::from_request_parts(&mut parts, &state).await {
         Ok(p) => Some(p),
+        Err(AuthError::Unauthenticated) => None,
         Err(err) => {
             tracing::warn!(
                 resource = %resource_param,
                 action = action.as_str(),
                 auth.error = %err,
-                "principal resolution failed; falling back to anonymous",
+                "rejecting invalid or expired credentials",
             );
-            None
+            return err.into_response();
         }
     };
     req = Request::from_parts(parts, body);

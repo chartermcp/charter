@@ -5,6 +5,8 @@
 //! this one, so neither plane's credentials work on the other.
 
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
+use axum::http::header::COOKIE;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::{Key, SignedCookieJar};
 use chrono::Utc;
@@ -168,8 +170,31 @@ impl FromRequestParts<AppState> for Principal {
             return resolve_cookie(auth, &token).await;
         }
 
+        // SignedCookieJar hides cookies whose HMAC fails, which would look
+        // identical to sending nothing. A present session cookie that did not
+        // verify is a credential the caller meant to use — collapsing that to
+        // Unauthenticated lets a tampered cookie fall open to anonymous on
+        // resources that allow it.
+        if session_cookie_sent(&parts.headers) {
+            return Err(AuthError::InvalidCredentials);
+        }
+
         Err(AuthError::Unauthenticated)
     }
+}
+
+/// True when the raw `Cookie` header named our session cookie, including
+/// values `SignedCookieJar` discards after a failed HMAC.
+fn session_cookie_sent(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|header| {
+            header
+                .split(';')
+                .any(|part| part.trim().split('=').next() == Some(cookies::SESSION_COOKIE_NAME))
+        })
 }
 
 /// Drop cached bearer entries so a key minted before the ban cannot ride out
@@ -278,9 +303,47 @@ async fn resolve_cookie(auth: &AuthState, token: &str) -> Result<Principal, Auth
     }
 
     let Some(user) = auth.users().get(session.user_id).await? else {
-        return Err(AuthError::Unauthenticated);
+        // The cookie resolved a session whose owner is gone — present
+        // credentials that do not authenticate, not a missing credential.
+        return Err(AuthError::InvalidCredentials);
     };
     reject_if_banned(auth, &user).await?;
 
     Ok(Principal::Session { user, session })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use axum::http::HeaderMap;
+    use axum::http::header::COOKIE;
+
+    use super::session_cookie_sent;
+    use crate::services::auth::cookies::SESSION_COOKIE_NAME;
+
+    fn headers_with_cookie(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(COOKIE, value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn session_cookie_sent_detects_the_named_cookie() {
+        assert!(session_cookie_sent(&headers_with_cookie(&format!(
+            "{SESSION_COOKIE_NAME}=tampered"
+        ))));
+    }
+
+    #[test]
+    fn session_cookie_sent_ignores_unrelated_cookies() {
+        assert!(!session_cookie_sent(&headers_with_cookie("other=value")));
+        assert!(!session_cookie_sent(&HeaderMap::new()));
+    }
+
+    #[test]
+    fn session_cookie_sent_finds_the_name_among_several() {
+        assert!(session_cookie_sent(&headers_with_cookie(&format!(
+            "a=1; {SESSION_COOKIE_NAME}=x; b=2"
+        ))));
+    }
 }
