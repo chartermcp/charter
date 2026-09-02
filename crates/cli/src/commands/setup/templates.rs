@@ -43,7 +43,7 @@ const KEYCLOAK_SERVICE: &str = r#"
           "CMD",
           "bash",
           "-c",
-          "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q '\"status\": \"UP\"' <&3",
+          "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; grep -q '"status": "UP"' <&3",
         ]
       interval: 5s
       timeout: 5s
@@ -131,7 +131,7 @@ DATABASE_URL=postgres://{slug}:{slug}@localhost:5432/{slug}
 # Display name shown in the docs header.
 CHARTER_API_NAME="{name}"
 
-# serve and dev listen on port 3000, but this setting's own default is 8000, so it's pinned here to match.
+# Public base URL; serve and dev listen on 3000, which is also this setting's default.
 CHARTER_BASE_URL=http://localhost:3000
 
 # The lgtm service's OTLP port; once compose is up, dashboards live at http://localhost:4000.
@@ -265,6 +265,16 @@ mod tests {
             );
             assert!(env.contains("CHARTER_MCP_ROLE=user"), "{env}");
         }
+    }
+
+    #[test]
+    fn env_pins_base_url_to_port_3000() {
+        let env = render_env("Acme", "acme", false);
+        assert!(
+            env.contains("CHARTER_BASE_URL=http://localhost:3000"),
+            "{env}"
+        );
+        assert!(!env.contains("8000"), "{env}");
     }
 
     #[test]

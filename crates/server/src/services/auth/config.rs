@@ -58,6 +58,17 @@ const MIN_COOKIE_SIGNING_KEY_BYTES: usize = 64;
 const DEV_COOKIE_SIGNING_KEY: &[u8] =
     b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa";
 
+/// Public URL used when `CHARTER_BASE_URL` is unset. Matches `serve`/`dev`
+/// default bind port so OAuth `redirect_uri` hits this process.
+const DEFAULT_BASE_URL: &str = "http://localhost:3000";
+
+/// Resolve `CHARTER_BASE_URL`, falling back to [`DEFAULT_BASE_URL`] when the
+/// var is unset. Pure so it's unit-testable without mutating process env,
+/// which the test suite can't safely do (tests run in parallel).
+fn resolve_base_url(raw: Result<String, std::env::VarError>) -> String {
+    raw.unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned())
+}
+
 /// Failures loading [`AuthConfig`] from the environment.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AuthConfigError {
@@ -124,8 +135,7 @@ impl AuthConfig {
         let default_role =
             std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
 
-        let base_url =
-            std::env::var("CHARTER_BASE_URL").unwrap_or_else(|_| "http://localhost:8000".into());
+        let base_url = resolve_base_url(std::env::var("CHARTER_BASE_URL"));
 
         let trusted_origins: Vec<String> = std::env::var("CHARTER_TRUSTED_ORIGINS")
             .ok()
@@ -278,6 +288,14 @@ mod tests {
         let longer = "k".repeat(MIN_COOKIE_SIGNING_KEY_BYTES + 16);
         let key = resolve_cookie_signing_key(Some(longer.clone()), true).expect("key accepted");
         assert_eq!(key, longer.into_bytes());
+    }
+
+    #[test]
+    fn unset_base_url_falls_back_to_localhost_3000() {
+        assert_eq!(
+            resolve_base_url(Err(std::env::VarError::NotPresent)),
+            "http://localhost:3000"
+        );
     }
 
     fn test_config(base: &str, trusted: Vec<&str>) -> AuthConfig {
