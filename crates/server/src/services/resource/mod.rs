@@ -321,8 +321,10 @@ impl ResourceService {
         }
     }
 
-    /// Full replacement of a record's attributes, after checking the
-    /// permission row-filter; clobbers the row's `data` JSONB.
+    /// PUT replaces this role's writable attributes after checking the
+    /// permission row-filter. Keys outside `allowed_fields` stay on the
+    /// stored blob; writable keys omitted from the body are dropped
+    /// (replace semantics).
     pub(crate) async fn replace(
         &self,
         ctx: &ResourceContext,
@@ -342,15 +344,25 @@ impl ResourceService {
         // Check row-ownership before spending validation cycles on the body.
         let existing = self.load_writable_row(ctx, principal, id).await?;
 
-        let mut projected =
+        let projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
-        checks::apply_checks(&mut projected, ctx.checks.as_ref(), principal)
+
+        let mut merged = if let Value::Object(map) = existing.data.clone() {
+            map
+        } else {
+            Map::new()
+        };
+        for field in &ctx.allowed_fields {
+            merged.remove(&field.name);
+        }
+        merged.extend(projected);
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
             .map_err(ServiceError::Validation)?;
 
         match self
             .db
-            .update(resource_name, existing.id, &Value::Object(projected))
+            .update(resource_name, existing.id, &Value::Object(merged))
             .await
         {
             Ok(Some(record)) => {
