@@ -81,8 +81,8 @@ enum ResourcesCommand {
 
         /// Mark the resource as rejecting writes
         ///
-        /// Recorded but not enforced by the server today: nothing checks it
-        /// before a write.
+        /// The data plane returns 403 for create, update, delete, and import
+        /// even if a matching permission row exists.
         #[arg(long)]
         read_only: bool,
 

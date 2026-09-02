@@ -99,6 +99,19 @@ pub(crate) async fn resource_context(
         .into_response_with(StatusCode::NOT_FOUND);
     }
 
+    // `read_only` beats a matching permission row: create/update/delete/import
+    // 403 even when the role is otherwise allowed. Before principal lookup so
+    // a missing credential doesn't mask the lock as a generic 401.
+    if loaded.resource.read_only && action != Action::Read {
+        return ErrorDocument::single(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "Forbidden",
+            format!("resource `{resource_param}` is read-only"),
+        )
+        .into_response_with(StatusCode::FORBIDDEN);
+    }
+
     // A missing/invalid Principal is treated as anonymous; logged here so an
     // unknown bearer doesn't silently disappear into a generic 401.
     let (mut parts, body) = req.into_parts();
