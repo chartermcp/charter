@@ -66,8 +66,8 @@ async fn step_updates_hash_and_reuses_session(app: &TestApp) {
         Some(user_id.to_string().as_str())
     );
     assert!(
-        body["meta"]["token"].as_str().is_some(),
-        "meta carries token"
+        body["meta"]["token"].is_null(),
+        "session token must not be duplicated in JSON"
     );
 
     let new_hash = credential_hash(app, user_id).await;
@@ -127,24 +127,31 @@ async fn step_revokes_other_sessions(app: &TestApp) {
         .expect("change-password completes");
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.expect("json body");
-    let surviving_token = body["meta"]["token"]
-        .as_str()
-        .expect("meta.token")
-        .to_owned();
+    assert!(body["meta"]["token"].is_null());
 
     assert_eq!(
         session_count(app, user_id).await,
         1,
         "only the caller's session should remain"
     );
-    let db_token: String =
-        sqlx::query_scalar("SELECT token FROM metadata_sessions WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_one(&app.pool)
-            .await
-            .expect("the surviving session");
+
+    // The surviving session is the caller's: get-session still works for client1.
+    let surviving = client1
+        .get(app.url("/api/auth/get-session"))
+        .send()
+        .await
+        .expect("get-session completes");
+    assert_eq!(surviving.status(), 200);
+    let surviving_body: Value = surviving.json().await.expect("json body");
+    let surviving_id =
+        Uuid::parse_str(surviving_body["data"]["id"].as_str().expect("data.id")).unwrap();
+    let db_id: Uuid = sqlx::query_scalar("SELECT id FROM metadata_sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&app.pool)
+        .await
+        .expect("the surviving session");
     assert_eq!(
-        db_token, surviving_token,
+        db_id, surviving_id,
         "the surviving session is the caller's own"
     );
 }

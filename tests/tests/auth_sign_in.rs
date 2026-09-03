@@ -32,11 +32,36 @@ async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
         .expect("count sessions")
 }
 
+async fn latest_session_expires_soon(app: &TestApp, user_id: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT expires_at < now() + interval '70 minutes'
+         FROM metadata_sessions WHERE user_id = $1
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_one(&app.pool)
+    .await
+    .expect("latest session ttl check")
+}
+
+async fn latest_session_expires_in_about_a_day(app: &TestApp, user_id: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT expires_at > now() + interval '23 hours'
+            AND expires_at < now() + interval '25 hours'
+         FROM metadata_sessions WHERE user_id = $1
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_one(&app.pool)
+    .await
+    .expect("latest session ttl check")
+}
+
 async fn step_succeeds_and_creates_session_row(app: &TestApp) {
     step("succeeds_and_creates_session_row");
 
-    // Sign in on a SEPARATE fresh client, so the new session is the only one
-    // reachable via `meta.token` (the app's own client already has one from signup).
+    // Sign in on a SEPARATE fresh client so we can assert the Set-Cookie from
+    // this request without the signup client's existing jar in the way.
     let email = format!("signin-{}@example.test", Uuid::new_v4());
     let user_id = app
         .signup(&app.client, "Alice Example", &email, PASSWORD)
@@ -64,13 +89,21 @@ async fn step_succeeds_and_creates_session_row(app: &TestApp) {
     );
     assert_eq!(body["meta"]["redirect"], json!(false));
     assert!(body["meta"]["session"].is_object(), "meta carries session");
-    let token = body["meta"]["token"].as_str().expect("meta.token");
+    assert!(
+        body["meta"]["token"].is_null(),
+        "session token must not be duplicated in JSON"
+    );
+    assert!(
+        body["meta"]["session"]["token"].is_null(),
+        "session row must not include the credential"
+    );
 
     // DB side effect: new session row owned by the user, expiring in the future.
     let row: (Uuid, bool) = sqlx::query_as(
-        "SELECT user_id, expires_at > now() FROM metadata_sessions WHERE token = $1",
+        "SELECT user_id, expires_at > now() FROM metadata_sessions
+         WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
     )
-    .bind(token)
+    .bind(user_id)
     .fetch_one(&app.pool)
     .await
     .expect("session row for the issued token");
@@ -89,7 +122,8 @@ async fn step_remember_me_false_uses_long_ttl(app: &TestApp) {
     // The harness sets `session_ttl` to 1h; `rememberMe: false` overrides it to
     // a 24h transient session — expiry *further* out than a default sign-in's.
     let email = format!("ttl-{}@example.test", Uuid::new_v4());
-    app.signup(&app.client, "Alice Example", &email, PASSWORD)
+    let user_id = app
+        .signup(&app.client, "Alice Example", &email, PASSWORD)
         .await;
 
     let default_client = TestApp::cookie_client();
@@ -99,16 +133,13 @@ async fn step_remember_me_false_uses_long_ttl(app: &TestApp) {
         .send()
         .await
         .expect("default sign-in");
+    assert_eq!(default_resp.status(), 200);
     let default_body: Value = default_resp.json().await.expect("json");
-    let default_token = default_body["meta"]["token"].as_str().expect("token");
-    let default_short: bool = sqlx::query_scalar(
-        "SELECT expires_at < now() + interval '70 minutes' FROM metadata_sessions WHERE token = $1",
-    )
-    .bind(default_token)
-    .fetch_one(&app.pool)
-    .await
-    .expect("default ttl check");
-    assert!(default_short, "default session should expire within ~1h");
+    assert!(default_body["meta"]["token"].is_null());
+    assert!(
+        latest_session_expires_soon(app, user_id).await,
+        "default session should expire within ~1h"
+    );
 
     let remember_client = TestApp::cookie_client();
     let remember_resp = remember_client
@@ -117,18 +148,13 @@ async fn step_remember_me_false_uses_long_ttl(app: &TestApp) {
         .send()
         .await
         .expect("rememberMe sign-in");
+    assert_eq!(remember_resp.status(), 200);
     let remember_body: Value = remember_resp.json().await.expect("json");
-    let remember_token = remember_body["meta"]["token"].as_str().expect("token");
-    let in_window: bool = sqlx::query_scalar(
-        "SELECT expires_at > now() + interval '23 hours'
-            AND expires_at < now() + interval '25 hours'
-         FROM metadata_sessions WHERE token = $1",
-    )
-    .bind(remember_token)
-    .fetch_one(&app.pool)
-    .await
-    .expect("remember ttl check");
-    assert!(in_window, "rememberMe:false session should expire in ~24h");
+    assert!(remember_body["meta"]["token"].is_null());
+    assert!(
+        latest_session_expires_in_about_a_day(app, user_id).await,
+        "rememberMe:false session should expire in ~24h"
+    );
 }
 
 async fn step_rejects_wrong_password(app: &TestApp) {

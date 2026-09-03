@@ -15,6 +15,9 @@ pub struct SessionRow {
     pub id: Uuid,
     #[serde(rename = "expiresAt", alias = "expires_at")]
     pub expires_at: DateTime<Utc>,
+    /// Opaque session credential. Stored for lookup; skipped on serialize so a
+    /// response body that includes a session row cannot leak the cookie value.
+    #[serde(skip_serializing)]
     pub token: String,
     #[serde(rename = "createdAt", alias = "created_at")]
     pub created_at: DateTime<Utc>,
@@ -194,6 +197,21 @@ mod tests {
         assert!(obj.contains_key("impersonatedBy"));
         assert!(!obj.contains_key("expires_at"));
         assert!(!obj.contains_key("user_id"));
+    }
+
+    /// A session token is a credential; it must never ride out in a serialized row.
+    #[test]
+    fn the_session_token_is_never_serialized() {
+        let value = serde_json::to_value(fixture()).unwrap();
+        assert!(
+            value.get("token").is_none(),
+            "the token must not appear in a serialized session, got: {value}"
+        );
+        let raw = value.to_string();
+        assert!(
+            !raw.contains("tok_123"),
+            "the token value must not leak anywhere in the serialized session, got: {raw}"
+        );
     }
 
     #[test]

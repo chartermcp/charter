@@ -1,15 +1,15 @@
-//! `POST /api/auth/change-password`. Reuses the caller's existing session token
-//! (echoed back in `meta.token`). The password policy is validated *before*
-//! the auth check so a weak password surfaces as a 422 even when unauthenticated.
-//! The current-password check is throttled per session's user id, same as
-//! sign-in, so a stolen session cookie can't brute-force it.
+//! `POST /api/auth/change-password`. Reuses the caller's existing session
+//! cookie. The password policy is validated *before* the auth check so a weak
+//! password surfaces as a 422 even when unauthenticated. The current-password
+//! check is throttled per session's user id, same as sign-in, so a stolen
+//! session cookie can't brute-force it.
 
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::net::SocketAddr;
 use validation::{Document, Valid, resource};
 
@@ -98,8 +98,7 @@ pub(crate) async fn handler(
             .ok_or(AuthError::Unauthenticated)?;
 
         let user_id = user.id;
-        let doc: Document<Value> = Document::new(resource("user", user_id, &user))
-            .with_meta(json!({ "token": session.token }));
+        let doc: Document<Value> = Document::new(resource("user", user_id, &user));
         Ok(doc.into_response_with(StatusCode::OK))
     })
     .await

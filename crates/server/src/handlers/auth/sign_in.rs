@@ -100,12 +100,11 @@ pub(crate) async fn handler(
             })
             .await?;
 
-        let jar = cookies::set_session(jar, token.clone(), expires_at, config.cookie_secure);
+        let jar = cookies::set_session(jar, token, expires_at, config.cookie_secure);
 
         let user_id = user.id;
         let doc: Document<Value> =
             Document::new(resource("user", user_id, &user)).with_meta(json!({
-                "token": token,
                 "session": session,
                 "redirect": false,
                 "url": body.callback_url,

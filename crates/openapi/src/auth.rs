@@ -14,7 +14,6 @@ const TAG: &str = "auth";
 /// Stable sample values shared with `crates/docs/src/example.rs` for deterministic docs.
 const EXAMPLE_ID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const EXAMPLE_TIMESTAMP: &str = "2024-01-01T00:00:00Z";
-const EXAMPLE_SESSION_TOKEN: &str = "0wY0i8WqsLO0DOoG6dFEDXAGVrt0hsfg";
 const EXAMPLE_API_KEY: &str = "sna_x6Cj1tQYpZ3kF8mWvR2uH5sLnB0dGaEe";
 
 /// Append every `/api/auth/*` path. Always emitted, since the auth router is
@@ -74,11 +73,11 @@ fn sign_up_operation() -> Value {
         "summary": "Sign up with email and password",
         "description": "Register a new user. On success the response sets a signed \
             session cookie and returns the user as a JSON:API document; `meta` \
-            carries the session `token`, the `session` row, and `apiKey` — a \
-            bearer credential for API-first clients that is shown **once** and \
-            never again. `callbackURL` is echoed back as `meta.url` so clients \
-            can drive a post-signup redirect. Registrations can be disabled by \
-            the operator (403).",
+            carries the `session` row and `apiKey` — a bearer credential for \
+            API-first clients that is shown **once** and never again. The \
+            session token is cookie-only. `callbackURL` is echoed back as \
+            `meta.url` so clients can drive a post-signup redirect. \
+            Registrations can be disabled by the operator (403).",
         "tags": [TAG],
         "requestBody": json_request(
             json!({
@@ -109,7 +108,6 @@ fn sign_up_operation() -> Value {
                         "meta": {
                             "type": "object",
                             "properties": {
-                                "token": { "type": "string", "description": "Session token (also set as a cookie)" },
                                 "apiKey": { "type": "string", "description": "Plaintext API key; only the hash is stored" },
                                 "session": session_attributes_schema(),
                                 "url": { "type": ["string", "null"], "description": "Echo of the request `callbackURL`" }
@@ -120,7 +118,6 @@ fn sign_up_operation() -> Value {
                 json!({
                     "data": user_resource_example(),
                     "meta": {
-                        "token": EXAMPLE_SESSION_TOKEN,
                         "apiKey": EXAMPLE_API_KEY,
                         "session": session_attributes_example(),
                         "url": "/dashboard"
@@ -139,9 +136,10 @@ fn sign_in_operation() -> Value {
         "summary": "Sign in with email and password",
         "description": "Authenticate an existing user. On success the response \
             sets a signed session cookie and returns the user; `meta` carries \
-            the session `token` and `session` row. `rememberMe: false` shortens \
-            the session to 24 hours. Unknown email and wrong password return \
-            the same 401 (no account enumeration).",
+            the `session` row. The session token is cookie-only. \
+            `rememberMe: false` shortens the session to 24 hours. Unknown \
+            email and wrong password return the same 401 (no account \
+            enumeration).",
         "tags": [TAG],
         "requestBody": json_request(
             json!({
@@ -171,7 +169,6 @@ fn sign_in_operation() -> Value {
                         "meta": {
                             "type": "object",
                             "properties": {
-                                "token": { "type": "string" },
                                 "session": session_attributes_schema(),
                                 "redirect": { "type": "boolean" },
                                 "url": { "type": ["string", "null"] }
@@ -182,7 +179,6 @@ fn sign_in_operation() -> Value {
                 json!({
                     "data": user_resource_example(),
                     "meta": {
-                        "token": EXAMPLE_SESSION_TOKEN,
                         "session": session_attributes_example(),
                         "redirect": false,
                         "url": null
@@ -285,21 +281,16 @@ fn change_password_operation() -> Value {
         ),
         "responses": {
             "200": jsonapi_response(
-                "The user, with the (unchanged) session token in `meta`",
+                "The user after a successful password change",
                 json!({
                     "type": "object",
-                    "required": ["data", "meta"],
+                    "required": ["data"],
                     "properties": {
-                        "data": user_resource_schema(),
-                        "meta": {
-                            "type": "object",
-                            "properties": { "token": { "type": "string" } }
-                        }
+                        "data": user_resource_schema()
                     }
                 }),
                 json!({
-                    "data": user_resource_example(),
-                    "meta": { "token": EXAMPLE_SESSION_TOKEN }
+                    "data": user_resource_example()
                 }),
             ),
             "400": schemas::error_response("Malformed JSON body"),
@@ -664,13 +655,13 @@ fn user_resource_example() -> Value {
 }
 
 /// Attribute object for a session row (`db::auth::SessionRow` serialization).
+/// The session token is cookie-only and is never serialized on the row.
 fn session_attributes_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
             "id": { "type": "string", "format": "uuid" },
             "expiresAt": { "type": "string", "format": "date-time" },
-            "token": { "type": "string" },
             "createdAt": { "type": "string", "format": "date-time" },
             "updatedAt": { "type": "string", "format": "date-time" },
             "ipAddress": { "type": ["string", "null"] },
@@ -685,7 +676,6 @@ fn session_attributes_example() -> Value {
     json!({
         "id": EXAMPLE_ID,
         "expiresAt": "2024-01-08T00:00:00Z",
-        "token": EXAMPLE_SESSION_TOKEN,
         "createdAt": EXAMPLE_TIMESTAMP,
         "updatedAt": EXAMPLE_TIMESTAMP,
         "ipAddress": null,
@@ -810,7 +800,11 @@ mod tests {
 
         let signin = &spec["paths"]["/api/auth/sign-in/email"]["post"]["responses"]["200"];
         let example = &signin["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
-        assert!(example["meta"]["token"].is_string());
+        assert!(
+            example["meta"].get("token").is_none(),
+            "sign-in example must not embed the session token"
+        );
+        assert!(example["meta"]["session"].is_object());
         assert_eq!(example["data"]["type"].as_str(), Some("user"));
 
         let create = &spec["paths"]["/api/auth/api-key"]["post"]["responses"]["201"];

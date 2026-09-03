@@ -1174,7 +1174,12 @@ mod tests {
             .find(|r| r.label == "200 OK")
             .unwrap();
         assert_eq!(ok.media_type, JSONAPI);
-        assert!(ok.body.contains("\"token\""));
+        assert!(ok.body.contains("\"session\""));
+        assert!(
+            !ok.body.contains("\"token\""),
+            "the session token is cookie-only and must not appear in the example: {}",
+            ok.body
+        );
 
         let keys = auth_page(&spec, "api-keys").unwrap();
         let create = keys

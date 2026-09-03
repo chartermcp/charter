@@ -70,10 +70,14 @@ async fn step_creates_user_and_sets_session_cookie(app: &TestApp) {
         Some(email.as_str())
     );
     assert!(
-        body["meta"]["token"].as_str().is_some(),
-        "meta carries token"
+        body["meta"]["token"].is_null(),
+        "session token must not be duplicated in JSON"
     );
     assert!(body["meta"]["session"].is_object(), "meta carries session");
+    assert!(
+        body["meta"]["apiKey"].as_str().is_some(),
+        "meta carries one-time apiKey"
+    );
 
     let row: (String, bool) =
         sqlx::query_as(r"SELECT email, email_verified FROM metadata_users WHERE email = $1")
@@ -220,10 +224,10 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.expect("json body");
     let user_id = Uuid::parse_str(body["data"]["id"].as_str().expect("data.id")).unwrap();
-    let meta_token = body["meta"]["token"]
-        .as_str()
-        .expect("meta.token")
-        .to_owned();
+    assert!(
+        body["meta"]["token"].is_null(),
+        "session token must not be duplicated in JSON"
+    );
 
     let hash: String = sqlx::query_scalar(
         "SELECT password FROM metadata_accounts WHERE user_id = $1 AND provider_id = 'credential'",
@@ -241,13 +245,6 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
             .await
             .expect("count sessions");
     assert_eq!(sessions, 1, "exactly one session on signup");
-    let db_token: String =
-        sqlx::query_scalar("SELECT token FROM metadata_sessions WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_one(&app.pool)
-            .await
-            .expect("session row");
-    assert_eq!(db_token, meta_token, "session token matches meta.token");
 
     let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE user_id = $1")
         .bind(user_id)
