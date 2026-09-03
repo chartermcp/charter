@@ -3,10 +3,12 @@
 //! [`validation::rules::http_url`] only checks the scheme; it cannot know
 //! where a hostname resolves. This module does the part that requires a
 //! live DNS lookup (or an IP literal to classify directly) and rejects
-//! anything that resolves inside the trusted network.
+//! anything that resolves inside the trusted network. Callers must pin the
+//! outgoing connection to the returned [`SocketAddr`]s so DNS cannot
+//! rebind between this check and connect.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// True if `ip` is not publicly routable and must never be dialed by the
 /// webhook worker: loopback, private/CGNAT, link-local (including the
@@ -74,14 +76,11 @@ impl fmt::Display for SsrfError {
 impl std::error::Error for SsrfError {}
 
 /// Resolve `raw` and reject it unless every resolved address is publicly
-/// routable. Called immediately before dispatch, not just at config time,
-/// since DNS answers can change between when a webhook was saved and now.
-///
-/// Residual gap: this checks every A/AAAA record returned right now, but
-/// doesn't pin the outgoing connection to the address it vetted — a
-/// DNS-rebinding attacker could still switch the record between this check
-/// and the socket connect. Acceptable for this pass; pinning is a follow-up.
-pub(crate) async fn assert_public_url(raw: &str) -> Result<(), SsrfError> {
+/// routable. Returns those vetted [`SocketAddr`]s so the caller can pin
+/// the socket (`ClientBuilder::resolve`) instead of asking DNS again.
+/// Called immediately before dispatch, not just at config time, since DNS
+/// answers can change between when a webhook was saved and now.
+pub(crate) async fn assert_public_url(raw: &str) -> Result<Vec<SocketAddr>, SsrfError> {
     assert_url_allowed(raw, allow_internal_targets()).await
 }
 
@@ -100,7 +99,10 @@ pub(crate) fn allow_internal_targets() -> bool {
 
 /// [`assert_public_url`] with the opt-in passed explicitly, so the strict
 /// policy stays under test regardless of the ambient environment.
-async fn assert_url_allowed(raw: &str, allow_internal: bool) -> Result<(), SsrfError> {
+///
+/// Always returns the resolved addresses (literals included) so delivery
+/// can pin to them. The opt-in only skips the public-routability check.
+async fn assert_url_allowed(raw: &str, allow_internal: bool) -> Result<Vec<SocketAddr>, SsrfError> {
     let url = url::Url::parse(raw).map_err(|_| SsrfError::MissingHost)?;
 
     if !matches!(url.scheme(), "http" | "https") {
@@ -116,22 +118,35 @@ async fn assert_url_allowed(raw: &str, allow_internal: bool) -> Result<(), SsrfE
     // would slip past the literal check into a DNS lookup.
     let domain = match url.host() {
         None | Some(url::Host::Domain("")) => return Err(SsrfError::MissingHost),
-        Some(url::Host::Ipv4(v4)) => return check_ip(IpAddr::V4(v4), allow_internal),
-        Some(url::Host::Ipv6(v6)) => return check_ip(IpAddr::V6(v6), allow_internal),
+        Some(url::Host::Ipv4(v4)) => {
+            return vetted_literal(IpAddr::V4(v4), port, allow_internal);
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            return vetted_literal(IpAddr::V6(v6), port, allow_internal);
+        }
         Some(url::Host::Domain(d)) => d.to_owned(),
     };
 
-    let mut resolved = tokio::net::lookup_host((domain.as_str(), port))
+    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((domain.as_str(), port))
         .await
         .map_err(|_| SsrfError::Unresolvable)?
-        .peekable();
-    if resolved.peek().is_none() {
+        .collect();
+    if resolved.is_empty() {
         return Err(SsrfError::Unresolvable);
     }
-    for addr in resolved {
+    for addr in &resolved {
         check_ip(addr.ip(), allow_internal)?;
     }
-    Ok(())
+    Ok(resolved)
+}
+
+fn vetted_literal(
+    ip: IpAddr,
+    port: u16,
+    allow_internal: bool,
+) -> Result<Vec<SocketAddr>, SsrfError> {
+    check_ip(ip, allow_internal)?;
+    Ok(vec![SocketAddr::new(ip, port)])
 }
 
 /// Classify a single resolved/literal address for [`assert_public_url`].
@@ -170,11 +185,13 @@ fn is_internal_host(raw: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
+
     use super::{SsrfError, assert_url_allowed, is_blocked_ip, is_internal_host};
 
     /// The strict policy — what runs unless an operator opts in. Passing the
     /// flag explicitly keeps these assertions independent of process env.
-    async fn assert_public_url(url: &str) -> Result<(), SsrfError> {
+    async fn assert_public_url(url: &str) -> Result<Vec<SocketAddr>, SsrfError> {
         assert_url_allowed(url, false).await
     }
 
@@ -247,6 +264,24 @@ mod tests {
         ] {
             assert_public_url(url).await.expect("must be allowed");
         }
+    }
+
+    #[tokio::test]
+    async fn assert_url_allowed_returns_socket_addr_for_public_ip_literal() {
+        let addrs = assert_url_allowed("http://8.8.8.8/", false)
+            .await
+            .expect("must be allowed");
+        assert_eq!(addrs.len(), 1);
+        assert_eq!(addrs[0].ip(), ip("8.8.8.8"));
+        assert_eq!(addrs[0].port(), 80);
+    }
+
+    #[tokio::test]
+    async fn assert_url_allowed_errors_on_blocked_ip_literals() {
+        let err = assert_url_allowed("http://127.0.0.1/", false)
+            .await
+            .expect_err("must be blocked");
+        assert!(matches!(err, SsrfError::BlockedAddress(_)), "{err}");
     }
 
     #[tokio::test]

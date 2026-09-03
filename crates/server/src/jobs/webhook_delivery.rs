@@ -11,28 +11,14 @@
 //! when a dynamic record changes and a webhook's `event_pattern` matches.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, LazyLock};
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use db::Webhooks;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
-
-/// Process-wide client, reused across deliveries for connection pooling
-/// since each job is deserialized fresh from the queue row. The 10s timeout
-/// keeps a hung endpoint from occupying a worker permit through the whole
-/// retry budget. `build()` only fails on TLS init, which can't happen with
-/// rustls compiled in.
-static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        // A redirect could take a benign-looking URL into the internal
-        // network after the SSRF guard already approved it; never follow one.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
-});
 
 /// Payload for `webhooks.deliver` jobs.
 ///
@@ -80,15 +66,33 @@ impl queue::Job for WebhookDeliveryJob {
 
         // A blocked or unresolvable target won't become deliverable on retry,
         // so drop it like a disabled webhook rather than burning the retry budget.
-        if let Err(err) = crate::jobs::ssrf::assert_public_url(&webhook.url).await {
+        let addrs = match crate::jobs::ssrf::assert_public_url(&webhook.url).await {
+            Ok(addrs) => addrs,
+            Err(err) => {
+                tracing::warn!(
+                    webhook_id = %self.webhook_id,
+                    url = %webhook.url,
+                    error = %err,
+                    "refusing webhook delivery to a non-public address"
+                );
+                return Ok(());
+            }
+        };
+
+        let Some(host) = url::Url::parse(&webhook.url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        else {
             tracing::warn!(
                 webhook_id = %self.webhook_id,
                 url = %webhook.url,
-                error = %err,
-                "refusing webhook delivery to a non-public address"
+                "webhook URL has no host, dropping delivery"
             );
             return Ok(());
-        }
+        };
+
+        // Per-URL client: the process-wide pool cannot pin DNS per target.
+        let client = pinned_client(&host, &addrs)?;
 
         // A new span parented to the dispatching request, so the delivery
         // shows up in the originating trace. Must be new: the enclosing
@@ -103,7 +107,7 @@ impl queue::Job for WebhookDeliveryJob {
         let body = serde_json::to_vec(&self.payload)
             .map_err(|e| queue::JobError::msg(format!("serialize payload: {e}")))?;
 
-        let mut req = HTTP_CLIENT
+        let mut req = client
             .post(&webhook.url)
             .header("content-type", "application/json")
             .header("x-charter-event", &self.event);
@@ -148,6 +152,29 @@ impl queue::Job for WebhookDeliveryJob {
             )))
         }
     }
+}
+
+/// Client that can only dial `host` at the SSRF-vetted `addrs`. Built per
+/// delivery because `resolve` is a builder option, not a per-request one.
+fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, queue::JobError> {
+    let Some((first, rest)) = addrs.split_first() else {
+        return Err(queue::JobError::msg("no vetted addresses to pin"));
+    };
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        // A redirect could take a benign-looking URL into the internal
+        // network after the SSRF guard already approved it; never follow one.
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(host, *first);
+    if !rest.is_empty() {
+        // `resolve` overwrites the host mapping; keep every vetted address.
+        builder = builder.resolve_to_addrs(host, addrs);
+    }
+
+    builder
+        .build()
+        .map_err(|e| queue::JobError::msg(format!("http client: {e}")))
 }
 
 /// HMAC-SHA256 of `body` keyed by `secret`, lowercase hex. Kept fallible to
