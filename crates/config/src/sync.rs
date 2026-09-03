@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use db::{AppendRecord, Entity, Ledger, Manager, PostgresLedger};
 use otel::DbOperation;
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::diff::{self, ImportReport, OutcomeCounts, PruneReport};
 use crate::telemetry::{exactly_one, one_if_some, traced};
 use crate::types::{Config, Field, Permission, Resource, Webhook};
 use crate::{Error, Result};
@@ -105,17 +106,32 @@ const DELETE_RESOURCE_SQL: &str = "DELETE FROM metadata_resources WHERE name = $
 
 const DELETE_WEBHOOK_SQL: &str = "DELETE FROM metadata_webhooks WHERE name = $1";
 
+const DELETE_FIELD_SQL: &str = "DELETE FROM metadata_fields
+       WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
+         AND name = $2";
+
+const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
+       WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
+         AND role = $2
+         AND action = $3";
+
 /// Apply `cfg` to the database. See [`crate::Store::import`] for the public
 /// entry point and the full contract.
-pub(crate) async fn import(pool: &PgPool, cfg: &Config, telemetry: &otel::Handle) -> Result<()> {
+pub(crate) async fn import(
+    pool: &PgPool,
+    cfg: &Config,
+    telemetry: &otel::Handle,
+) -> Result<ImportReport> {
     let mut tx = pool.begin().await?;
 
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
     let mut changes: Vec<Change> = Vec::new();
+    let mut report = ImportReport::default();
 
     for r in &cfg.resources {
         let (id, outcome) = upsert_resource(&mut tx, r, telemetry).await?;
         resource_ids.insert(r.name.clone(), id);
+        record(&mut report.resources, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
                 action: format!("resource.{verb}"),
@@ -130,6 +146,7 @@ pub(crate) async fn import(pool: &PgPool, cfg: &Config, telemetry: &otel::Handle
             .get(&f.resource_name)
             .ok_or_else(|| Error::UnknownResource(f.resource_name.clone()))?;
         let (id, outcome) = upsert_field(&mut tx, resource_id, f, telemetry).await?;
+        record(&mut report.fields, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
                 action: format!("field.{verb}"),
@@ -144,6 +161,7 @@ pub(crate) async fn import(pool: &PgPool, cfg: &Config, telemetry: &otel::Handle
             .get(&p.resource_name)
             .ok_or_else(|| Error::UnknownResource(p.resource_name.clone()))?;
         let (id, outcome) = upsert_permission(&mut tx, resource_id, p, telemetry).await?;
+        record(&mut report.permissions, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
                 action: format!("permission.{verb}"),
@@ -159,6 +177,7 @@ pub(crate) async fn import(pool: &PgPool, cfg: &Config, telemetry: &otel::Handle
 
     for w in &cfg.webhooks {
         let (id, outcome) = upsert_webhook(&mut tx, w, telemetry).await?;
+        record(&mut report.webhooks, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
                 action: format!("webhook.{verb}"),
@@ -191,7 +210,15 @@ pub(crate) async fn import(pool: &PgPool, cfg: &Config, telemetry: &otel::Handle
         }
     }
 
-    Ok(())
+    Ok(report)
+}
+
+const fn record(counts: &mut OutcomeCounts, outcome: Outcome) {
+    match outcome {
+        Outcome::Created => counts.created += 1,
+        Outcome::Updated => counts.updated += 1,
+        Outcome::Unchanged => counts.unchanged += 1,
+    }
 }
 
 /// Outcome of an upsert, derived from the `DO UPDATE ... WHERE` guard and
@@ -597,6 +624,131 @@ pub(crate) async fn delete_webhook(
         async {
             let result = sqlx::query(DELETE_WEBHOOK_SQL)
                 .bind(name)
+                .execute(pool)
+                .await?;
+            Ok(result.rows_affected() > 0)
+        },
+    )
+    .await
+}
+
+/// Delete registry rows present in the database but missing from `cfg`.
+/// See [`crate::Store::prune`].
+pub(crate) async fn prune(
+    pool: &PgPool,
+    cfg: &Config,
+    telemetry: &otel::Handle,
+) -> Result<PruneReport> {
+    let live = crate::export::export(pool, telemetry).await?;
+    let plan = diff::diff(cfg, &live);
+
+    let orphan_resources: HashSet<&str> = plan
+        .resources
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+        .map(|e| e.name.as_str())
+        .collect();
+
+    let mut report = PruneReport::default();
+    let manager = Manager::new(pool.clone());
+
+    for field in plan
+        .fields
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        report.fields += 1;
+        if orphan_resources.contains(field.resource_name.as_str()) {
+            continue;
+        }
+        delete_field(pool, &field.resource_name, &field.name, telemetry).await?;
+        manager
+            .drop_data_key_index(&field.resource_name, &field.name)
+            .await?;
+    }
+
+    for permission in plan
+        .permissions
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        report.permissions += 1;
+        if orphan_resources.contains(permission.resource_name.as_str()) {
+            continue;
+        }
+        delete_permission(
+            pool,
+            &permission.resource_name,
+            &permission.role,
+            &permission.action,
+            telemetry,
+        )
+        .await?;
+    }
+
+    for resource in plan
+        .resources
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        delete_resource(pool, &resource.name, telemetry).await?;
+        report.resources += 1;
+    }
+
+    for webhook in plan
+        .webhooks
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        delete_webhook(pool, &webhook.name, telemetry).await?;
+        report.webhooks += 1;
+    }
+
+    Ok(report)
+}
+
+async fn delete_field(
+    pool: &PgPool,
+    resource_name: &str,
+    name: &str,
+    telemetry: &otel::Handle,
+) -> Result<bool> {
+    traced(
+        telemetry,
+        DbOperation::Delete,
+        "fields",
+        DELETE_FIELD_SQL,
+        |removed: &bool| u64::from(*removed),
+        async {
+            let result = sqlx::query(DELETE_FIELD_SQL)
+                .bind(resource_name)
+                .bind(name)
+                .execute(pool)
+                .await?;
+            Ok(result.rows_affected() > 0)
+        },
+    )
+    .await
+}
+
+async fn delete_permission(
+    pool: &PgPool,
+    resource_name: &str,
+    role: &str,
+    action: &str,
+    telemetry: &otel::Handle,
+) -> Result<bool> {
+    traced(
+        telemetry,
+        DbOperation::Delete,
+        "permissions",
+        DELETE_PERMISSION_SQL,
+        |removed: &bool| u64::from(*removed),
+        async {
+            let result = sqlx::query(DELETE_PERMISSION_SQL)
+                .bind(resource_name)
+                .bind(role)
+                .bind(action)
                 .execute(pool)
                 .await?;
             Ok(result.rows_affected() > 0)

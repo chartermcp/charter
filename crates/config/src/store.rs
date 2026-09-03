@@ -3,7 +3,7 @@
 use sqlx::PgPool;
 
 use crate::types::Config;
-use crate::{Result, export, sync};
+use crate::{ImportReport, PruneReport, Result, export, sync};
 
 /// Reads and writes registry config against Postgres. The only part of this
 /// crate that touches a database; parsing is all free functions.
@@ -57,10 +57,17 @@ impl Store {
     /// Applies `cfg` to the database: upserts registry rows and creates a data
     /// table for each enabled resource. Idempotent — re-running an unchanged
     /// config writes nothing. Rows in the database but missing from `cfg` are
-    /// left alone; use [`Store::delete_resource`] / [`Store::delete_webhook`]
-    /// to remove them explicitly.
-    pub async fn import(&self, cfg: &Config) -> Result<()> {
+    /// left alone; use [`Store::prune`] (or [`Store::delete_resource`] /
+    /// [`Store::delete_webhook`]) to remove them explicitly.
+    pub async fn import(&self, cfg: &Config) -> Result<ImportReport> {
         sync::import(&self.pool, cfg, &self.telemetry).await
+    }
+
+    /// Delete resources, fields, permissions, and webhooks present in the
+    /// database but missing from `cfg`. Deleting a resource also drops its
+    /// data table (and cascades its fields and permissions).
+    pub async fn prune(&self, cfg: &Config) -> Result<PruneReport> {
+        sync::prune(&self.pool, cfg, &self.telemetry).await
     }
 
     /// Remove a resource (cascades to its fields and permissions) and drop

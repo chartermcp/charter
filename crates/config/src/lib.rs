@@ -23,12 +23,17 @@ use std::path::Path;
 use uuid::Uuid;
 
 mod convert;
+mod diff;
 mod export;
 mod store;
 mod sync;
 mod telemetry;
 pub mod types;
 
+pub use diff::{
+    Change, Counts, Diff, Entry, FieldEntry, ImportReport, OutcomeCounts, PermissionEntry,
+    PruneReport, diff,
+};
 pub use store::Store;
 pub use types::*;
 
@@ -93,6 +98,30 @@ impl Error {
             name: name.into(),
             details,
             source,
+        }
+    }
+
+    /// True when Postgres has not created the registry tables yet (`42P01`).
+    /// Preview treats that as an empty live registry rather than failing.
+    #[must_use]
+    pub fn is_undefined_table(&self) -> bool {
+        match self {
+            Self::Sqlx(sqlx::Error::Database(err)) => err.code().as_deref() == Some("42P01"),
+            Self::Db(err) => {
+                let message = err.to_string();
+                message.contains("42P01") || message.contains("undefined_table")
+            }
+            Self::Sqlx(_)
+            | Self::Io(_)
+            | Self::Yaml(_)
+            | Self::Toml(_)
+            | Self::TomlSerialize(_)
+            | Self::Json(_)
+            | Self::UnknownResource(_)
+            | Self::UnknownFieldType(_)
+            | Self::UnknownAction(_)
+            | Self::DanglingForeignKey { .. }
+            | Self::Validation { .. } => false,
         }
     }
 }

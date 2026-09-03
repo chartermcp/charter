@@ -10,21 +10,46 @@ use super::infer::Inferred;
 #[derive(Serialize)]
 pub(super) struct ConfigImported<'a> {
     pub path: &'a str,
-    pub resources: usize,
-    pub fields: usize,
-    pub permissions: usize,
-    pub webhooks: usize,
+    pub created: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<usize>,
 }
 
-/// `--json` shape for `import config` without `--apply`: the same counts the
-/// applied run reports, plus the parsed config they came from.
+/// Per-kind created / updated / unchanged / would-remain counts.
+#[derive(Serialize)]
+pub(super) struct KindDiff {
+    pub created: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    pub would_remain: usize,
+}
+
+impl KindDiff {
+    pub(super) const fn from_counts(counts: config::Counts) -> Self {
+        Self {
+            created: counts.created,
+            updated: counts.updated,
+            unchanged: counts.unchanged,
+            would_remain: counts.would_remain,
+        }
+    }
+}
+
+/// `--json` shape for `import config` without `--apply`: a live diff against
+/// the database, plus the parsed config.
 #[derive(Serialize)]
 pub(super) struct ConfigPreview<'a> {
     pub path: &'a str,
-    pub resources: usize,
-    pub fields: usize,
-    pub permissions: usize,
-    pub webhooks: usize,
+    pub created: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    pub would_remain: usize,
+    pub resources: KindDiff,
+    pub fields: KindDiff,
+    pub permissions: KindDiff,
+    pub webhooks: KindDiff,
     pub config: &'a config::Config,
 }
 
@@ -156,5 +181,20 @@ mod tests {
         assert_eq!(value["total_rows"], 3);
         assert_eq!(value["unknown_headers"][0], "extra");
         assert_eq!(value["type_mismatches"][0]["sample_value"], "high");
+    }
+
+    #[test]
+    fn config_imported_omits_deleted_when_not_pruning() {
+        let doc = ConfigImported {
+            path: "charter.yaml",
+            created: 1,
+            updated: 0,
+            unchanged: 2,
+            deleted: None,
+        };
+        let value = serde_json::to_value(&doc).unwrap();
+        assert!(value.get("deleted").is_none(), "{value}");
+        assert_eq!(value["created"], 1);
+        assert_eq!(value["unchanged"], 2);
     }
 }

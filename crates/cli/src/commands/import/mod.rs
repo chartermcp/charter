@@ -24,6 +24,7 @@ const EXAMPLES: &str = "\
 Examples:
   charter import config --path examples/config.yaml
   charter import config --path examples/config.yaml --apply
+  charter import config --path examples/config.yaml --apply --prune --yes
   CHARTER_CONFIG_PATH=./charter.yaml charter import config --apply
   charter import excel --path ./sales.xlsx
   charter import excel --path ./sales.xlsx --data
@@ -35,6 +36,11 @@ Examples:
 /// subcommand printed the report.
 const DRY_RUN_FOOTER: &str = "Nothing was written. Re-run with --apply to import this.";
 
+/// Closing line of a config dry run: --apply is an upsert, not a sync.
+const CONFIG_DRY_RUN_FOOTER: &str = "\
+Nothing was written. Re-run with --apply to upsert these rows; rows in the \
+database missing from the file are left alone unless you also pass --prune --yes.";
+
 /// Import a configuration file or a spreadsheet into the database
 ///
 /// `config` upserts a YAML or TOML registry file. `excel` and `csv` read a
@@ -42,9 +48,8 @@ const DRY_RUN_FOOTER: &str = "Nothing was written. Re-run with --apply to import
 /// a field per column, and with --data loading the file's rows too.
 ///
 /// Every subcommand reports what it would import and writes nothing until you
-/// pass --apply, so a mistyped config or a misread spreadsheet costs you
-/// nothing. That dry run needs no database; --apply talks to the one named by
-/// DATABASE_URL.
+/// pass --apply. Spreadsheet dry runs need no database; config previews a live
+/// diff against the one named by DATABASE_URL. --apply talks to that database.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
 #[expect(clippy::doc_markdown)]
@@ -61,13 +66,15 @@ enum ImportCommand {
     ///
     /// Reads a file describing resources, fields, permissions, and webhooks,
     /// applies the database schema if it isn't already there, then upserts
-    /// those definitions.
+    /// those definitions. Rows in the database but missing from the file are
+    /// left alone: this is an upsert, not a sync, and does not delete.
     ///
-    /// Re-running with an edited file applies the changes, so this is the way
-    /// to evolve an API definition.
+    /// Re-running with an edited file creates or updates the rows the file
+    /// names. Removing a resource, field, permission, or webhook from the
+    /// file does not take it off the live API unless you also pass --prune.
     ///
-    /// Reports what the file describes and writes nothing unless --apply is
-    /// given.
+    /// Reports a live diff against the database (created / updated /
+    /// unchanged / would-remain) and writes nothing unless --apply is given.
     Config {
         /// Path to the YAML or TOML configuration file
         // `path` has no default, but clap treats an env value as satisfying a
@@ -78,10 +85,25 @@ enum ImportCommand {
 
         /// Upsert the definitions, instead of only reporting them
         ///
-        /// Without it the file is parsed and checked but nothing is written,
-        /// and no database is needed.
+        /// Without it the file is compared to the live database and nothing
+        /// is written. With it, rows named in the file are created or
+        /// updated; rows missing from the file stay live unless --prune is
+        /// also given.
         #[arg(long)]
         apply: bool,
+
+        /// Delete live rows that the file does not name
+        ///
+        /// Off by default. Only with --apply. Deletes resources, fields,
+        /// permissions, and webhooks present in the database but missing
+        /// from the file. Requires --yes. Deleting a resource also drops
+        /// its data table.
+        #[arg(long, requires = "apply")]
+        prune: bool,
+
+        /// Confirm --prune without prompting
+        #[arg(long)]
+        yes: bool,
     },
 
     /// Create resources and fields from a spreadsheet's sheets
@@ -155,11 +177,15 @@ enum ImportCommand {
         data: bool,
     },
 }
-
 impl ImportArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         match &self.command {
-            ImportCommand::Config { path, apply } => Self::handle_config(ctx, path, *apply),
+            ImportCommand::Config {
+                path,
+                apply,
+                prune,
+                yes,
+            } => Self::handle_config(ctx, path, *apply, *prune, *yes),
 
             ImportCommand::Excel {
                 path,
@@ -184,7 +210,13 @@ impl ImportArgs {
         }
     }
 
-    fn handle_config(ctx: &crate::Ctx, path: &Path, apply: bool) -> crate::Result<()> {
+    fn handle_config(
+        ctx: &crate::Ctx,
+        path: &Path,
+        apply: bool,
+        prune: bool,
+        yes: bool,
+    ) -> crate::Result<()> {
         let Some(path_str) = path.to_str() else {
             return Err(crate::CliError::new(
                 crate::Code::FileInvalidPath,
@@ -201,11 +233,15 @@ impl ImportArgs {
         })?;
         check_resource_references(&cfg)?;
 
-        // Checked before the connection, as in `handle_spreadsheet`: the
-        // default dry run reads the file and nothing else, so it works with no
-        // database configured at all.
-        if !apply {
-            return Self::render_config_preview(ctx, path_str, &cfg);
+        // Same guard as `resources delete`: never prompts, so this is safe
+        // for scripts and agents. clap already requires --apply with --prune.
+        if prune && !yes {
+            return Err(crate::CliError::new(
+                crate::Code::ArgsConfirmationRequired,
+                "--prune deletes registry rows that the file does not name; deleting a \
+                 resource also drops its data table",
+            )
+            .with_step("Re-run with `--yes` to confirm."));
         }
 
         let database_url = crate::settings::database_url()?;
@@ -220,6 +256,23 @@ impl ImportArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
+            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+
+            if !apply {
+                let live = match store.export().await {
+                    Ok(live) => live,
+                    Err(err) if err.is_undefined_table() => config::Config::default(),
+                    Err(err) => {
+                        return Err(crate::CliError::new(
+                            crate::Code::DbQueryFailed,
+                            "could not read the live registry",
+                        )
+                        .with_detail(err.to_string()));
+                    }
+                };
+                return Self::render_config_preview(ctx, path_str, &cfg, &live);
+            }
+
             db::ensure_schema(&pool, &[ledger::STATEMENTS])
                 .await
                 .map_err(crate::CliError::from)?;
@@ -227,8 +280,7 @@ impl ImportArgs {
             // Status, not result: confirms a precondition, not the thing
             // `import` was invoked to produce.
             output::status(format_args!("Database schema initialized"))?;
-            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
-            store.import(&cfg).await.map_err(|e| {
+            let imported = store.import(&cfg).await.map_err(|e| {
                 crate::CliError::new(
                     crate::Code::ConfigInvalidFile,
                     "could not apply the configuration",
@@ -236,25 +288,19 @@ impl ImportArgs {
                 .with_detail(e.to_string())
             })?;
 
-            if ctx.json {
-                return crate::json::print(&json::ConfigImported {
-                    path: path_str,
-                    resources: cfg.resources.len(),
-                    fields: cfg.fields.len(),
-                    permissions: cfg.permissions.len(),
-                    webhooks: cfg.webhooks.len(),
-                });
-            }
+            let deleted = if prune {
+                Some(store.prune(&cfg).await.map_err(|e| {
+                    crate::CliError::new(
+                        crate::Code::ConfigInvalidFile,
+                        "could not prune rows missing from the file",
+                    )
+                    .with_detail(e.to_string())
+                })?)
+            } else {
+                None
+            };
 
-            // Result, not status: the report of what actually changed.
-            output::result(format_args!(
-                "Imported the following:\n\t{} resource(s)\n\t{} field(s)\n\t{} permission(s)\n\t{} webhook(s)\nFrom {}",
-                cfg.resources.len(),
-                cfg.fields.len(),
-                cfg.permissions.len(),
-                cfg.webhooks.len(),
-                path.display(),
-            ))
+            Self::render_config_applied(ctx, path_str, &imported, deleted.as_ref())
         })
     }
 
@@ -262,68 +308,152 @@ impl ImportArgs {
         ctx: &crate::Ctx,
         path: &str,
         cfg: &config::Config,
+        live: &config::Config,
     ) -> crate::Result<()> {
+        let plan = config::diff(cfg, live);
+        let totals = plan.totals();
+
         if ctx.json {
             return crate::json::print(&json::ConfigPreview {
                 path,
-                resources: cfg.resources.len(),
-                fields: cfg.fields.len(),
-                permissions: cfg.permissions.len(),
-                webhooks: cfg.webhooks.len(),
+                created: totals.created,
+                updated: totals.updated,
+                unchanged: totals.unchanged,
+                would_remain: totals.would_remain,
+                resources: json::KindDiff::from_counts(plan.resource_counts()),
+                fields: json::KindDiff::from_counts(plan.field_counts()),
+                permissions: json::KindDiff::from_counts(plan.permission_counts()),
+                webhooks: json::KindDiff::from_counts(plan.webhook_counts()),
                 config: cfg,
             });
         }
 
         table::key_values(&[
             ("SOURCE", path.to_owned()),
-            ("RESOURCES", cfg.resources.len().to_string()),
-            ("FIELDS", cfg.fields.len().to_string()),
-            ("PERMISSIONS", cfg.permissions.len().to_string()),
-            ("WEBHOOKS", cfg.webhooks.len().to_string()),
+            ("CREATED", totals.created.to_string()),
+            ("UPDATED", totals.updated.to_string()),
+            ("UNCHANGED", totals.unchanged.to_string()),
+            ("WOULD-REMAIN", totals.would_remain.to_string()),
         ])?;
 
-        let resources: Vec<Vec<String>> = cfg
+        let resources: Vec<Vec<String>> = plan
             .resources
             .iter()
-            .map(|r| {
+            .map(|entry| {
+                let source = if entry.change == config::Change::WouldRemain {
+                    live
+                } else {
+                    cfg
+                };
+                let resource = source.resources.iter().find(|r| r.name == entry.name);
                 vec![
-                    r.name.clone(),
-                    cfg.fields
+                    entry.name.clone(),
+                    entry.change.as_str().to_owned(),
+                    source
+                        .fields
                         .iter()
-                        .filter(|f| f.resource_name == r.name)
+                        .filter(|f| f.resource_name == entry.name)
                         .count()
                         .to_string(),
-                    cfg.permissions
+                    source
+                        .permissions
                         .iter()
-                        .filter(|p| p.resource_name == r.name)
+                        .filter(|p| p.resource_name == entry.name)
                         .count()
                         .to_string(),
-                    state(r.enabled),
+                    resource.map(|r| state(r.enabled)).unwrap_or_default(),
                 ]
             })
             .collect();
         table::section(
             "Resources",
-            &["NAME", "FIELDS", "PERMISSIONS", "STATE"],
+            &["NAME", "CHANGE", "FIELDS", "PERMISSIONS", "STATE"],
             &resources,
             "resource",
             "resources",
         )?;
 
-        let webhooks: Vec<Vec<String>> = cfg
+        let webhooks: Vec<Vec<String>> = plan
             .webhooks
             .iter()
-            .map(|w| vec![w.name.clone(), w.event_pattern.clone(), state(w.enabled)])
+            .map(|entry| {
+                let source = if entry.change == config::Change::WouldRemain {
+                    live
+                } else {
+                    cfg
+                };
+                let webhook = source.webhooks.iter().find(|w| w.name == entry.name);
+                vec![
+                    entry.name.clone(),
+                    entry.change.as_str().to_owned(),
+                    webhook.map(|w| w.event_pattern.clone()).unwrap_or_default(),
+                    webhook.map(|w| state(w.enabled)).unwrap_or_default(),
+                ]
+            })
             .collect();
         table::section(
             "Webhooks",
-            &["NAME", "EVENT", "STATE"],
+            &["NAME", "CHANGE", "EVENT", "STATE"],
             &webhooks,
             "webhook",
             "webhooks",
         )?;
 
-        output::status(format_args!("{DRY_RUN_FOOTER}"))
+        let orphans: Vec<Vec<String>> = plan
+            .resources
+            .iter()
+            .filter(|e| e.change == config::Change::WouldRemain)
+            .map(|e| vec!["resource".to_owned(), e.name.clone()])
+            .chain(
+                plan.fields
+                    .iter()
+                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .map(|e| vec!["field".to_owned(), e.label()]),
+            )
+            .chain(
+                plan.permissions
+                    .iter()
+                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .map(|e| vec!["permission".to_owned(), e.label()]),
+            )
+            .chain(
+                plan.webhooks
+                    .iter()
+                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .map(|e| vec!["webhook".to_owned(), e.name.clone()]),
+            )
+            .collect();
+        if !orphans.is_empty() {
+            table::section("Would remain", &["KIND", "NAME"], &orphans, "row", "rows")?;
+        }
+
+        output::status(format_args!("{CONFIG_DRY_RUN_FOOTER}"))
+    }
+
+    fn render_config_applied(
+        ctx: &crate::Ctx,
+        path: &str,
+        imported: &config::ImportReport,
+        deleted: Option<&config::PruneReport>,
+    ) -> crate::Result<()> {
+        let totals = imported.totals();
+        if ctx.json {
+            return crate::json::print(&json::ConfigImported {
+                path,
+                created: totals.created,
+                updated: totals.updated,
+                unchanged: totals.unchanged,
+                deleted: deleted.map(config::PruneReport::total),
+            });
+        }
+
+        let deleted_line = deleted.map_or_else(String::new, |report| {
+            format!("\n\t{} deleted", report.total())
+        });
+        output::result(format_args!(
+            "Imported the following:\n\t{} created\n\t{} updated\n\t{} unchanged{deleted_line}\nFrom {path}",
+            totals.created, totals.updated, totals.unchanged,
+        ))
     }
 
     fn handle_spreadsheet(
@@ -595,7 +725,7 @@ fn or_none(values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
 
     use super::*;
 
@@ -644,10 +774,97 @@ mod tests {
         assert!(!data);
 
         let args = parse(&["import", "config", "--path", "charter.yaml"]);
-        let ImportCommand::Config { apply, .. } = args.command else {
+        let ImportCommand::Config {
+            apply, prune, yes, ..
+        } = args.command
+        else {
             panic!("parsed the config subcommand");
         };
         assert!(!apply, "a config import writes only under --apply too");
+        assert!(!prune, "prune is off unless asked for");
+        assert!(!yes);
+    }
+
+    #[test]
+    fn prune_requires_apply() {
+        let err =
+            OnlyImport::try_parse_from(["import", "config", "--path", "charter.yaml", "--prune"])
+                .expect_err("--prune needs --apply");
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument,
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn prune_with_apply_parses_without_yes() {
+        let args = parse(&[
+            "import",
+            "config",
+            "--path",
+            "charter.yaml",
+            "--apply",
+            "--prune",
+        ]);
+        let ImportCommand::Config {
+            apply, prune, yes, ..
+        } = args.command
+        else {
+            panic!("parsed the config subcommand");
+        };
+        assert!(apply);
+        assert!(prune);
+        assert!(
+            !yes,
+            "confirmation is a run-time check, like resources delete"
+        );
+    }
+
+    #[test]
+    fn prune_yes_parses_with_apply() {
+        let args = parse(&[
+            "import",
+            "config",
+            "--path",
+            "charter.yaml",
+            "--apply",
+            "--prune",
+            "--yes",
+        ]);
+        let ImportCommand::Config {
+            apply, prune, yes, ..
+        } = args.command
+        else {
+            panic!("parsed the config subcommand");
+        };
+        assert!(apply && prune && yes);
+    }
+
+    #[test]
+    fn config_long_help_says_upsert_not_a_full_sync() {
+        let cmd = OnlyImport::command();
+        let mut config = cmd
+            .find_subcommand("config")
+            .expect("config subcommand")
+            .clone();
+        let help = config.render_long_help().to_string();
+        let lower = help.to_ascii_lowercase();
+
+        assert!(lower.contains("upsert"), "{help}");
+        assert!(
+            help.contains("left alone") || lower.contains("does not delete"),
+            "{help}"
+        );
+        assert!(
+            !help.contains("this is the way to evolve an API definition"),
+            "{help}"
+        );
+        assert!(help.contains("--prune"), "{help}");
+        assert!(
+            !help.contains("fully evolves") && !help.contains("fully evolve"),
+            "{help}"
+        );
     }
 
     #[test]
