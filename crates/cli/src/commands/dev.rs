@@ -36,7 +36,7 @@ real deployment rather than a fresh dev database";
 /// without any further setup. It refuses to run when APP_ENV is production, and
 /// separately refuses when the database already has control-plane admins (a
 /// signal a fresh dev database doesn't have), unless
-/// --dangerously-allow-existing-admins is passed.
+/// --force is passed.
 ///
 /// The database comes from DATABASE_URL, read from the environment or ./.env.
 /// Use `charter serve` when you need to size the connection pool or the worker
@@ -76,7 +76,7 @@ pub(crate) struct DevArgs {
     /// by default. Only pass this if you know the database is safe to seed a
     /// printed dev credential into.
     #[arg(long)]
-    dangerously_allow_existing_admins: bool,
+    force: bool,
 }
 
 impl DevArgs {
@@ -93,7 +93,7 @@ impl DevArgs {
         let database_url = crate::settings::database_url()?;
 
         // Before the banner, so the credentials print with the startup output.
-        let seeded = bootstrap_dev_admin(&database_url, self.dangerously_allow_existing_admins)?;
+        let seeded = bootstrap_dev_admin(&database_url, self.force)?;
 
         let server_url = format!("http://localhost:{}", self.port);
 
@@ -205,7 +205,7 @@ fn bootstrap_dev_admin(
                 crate::CliError::new(crate::Code::RuntimeProductionRefused, reason)
                     .with_detail("`charter dev` seeds an operator and prints their credentials.")
                     .with_step("Use `charter serve` against a real deployment.")
-                    .with_step("Or pass --dangerously-allow-existing-admins to start anyway."),
+                    .with_step("Or pass --force to start anyway."),
             );
         }
         if has_existing_admins {

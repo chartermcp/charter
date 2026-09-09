@@ -171,6 +171,6 @@ Everything else.
 
 | Code | Exit | Fires when | What to do |
 | --- | --- | --- | --- |
-| `runtime.production_refused` | 6 | `charter dev` ran against something that looks like a real deployment: `APP_ENV=production`, or a database that already has a control-plane admin. | Use `charter serve`, then `charter admin grant --email ...` to name an operator (`charter admin create` if the person has no user yet). If you are certain, `charter dev` takes `--dangerously-allow-existing-admins`. |
+| `runtime.production_refused` | 6 | `charter dev` ran against something that looks like a real deployment: `APP_ENV=production`, or a database that already has a control-plane admin. | Use `charter serve`, then `charter admin grant --email ...` to name an operator (`charter admin create` if the person has no user yet). If you are certain, `charter dev` takes `--force`. |
 | `runtime.serialization_failed` | 1 | Rendering output as JSON failed. | Rare. Worth reporting if you can reproduce it. |
 | `runtime.internal` | 1 | Anything without a more specific code. | If you can reproduce it, please open an issue. Most failures should carry a better code than this. |
