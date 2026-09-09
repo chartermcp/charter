@@ -67,8 +67,8 @@ pub(crate) struct ServeArgs {
     no_openapi: bool,
 
     /// Disable the /v1/apis registry endpoints
-    #[arg(long, env = "CHARTER_DISABLE_METADATA", value_parser = crate::flags::truthy)]
-    no_metadata: bool,
+    #[arg(long, env = "CHARTER_DISABLE_REGISTRY", value_parser = crate::flags::truthy)]
+    no_registry: bool,
 
     /// Disable the /mcp MCP server endpoint
     #[arg(long, env = "CHARTER_DISABLE_MCP_SERVER", value_parser = crate::flags::truthy)]
@@ -129,7 +129,7 @@ impl ServeArgs {
             ServerOptions {
                 docs_enabled: !self.no_docs,
                 openapi_enabled: !self.no_openapi,
-                metadata_enabled: !self.no_metadata,
+                registry_enabled: !self.no_registry,
                 mcp_enabled: !self.no_mcp,
                 schema_init_enabled: !self.no_schema_init,
                 worker_enabled: !self.no_worker,

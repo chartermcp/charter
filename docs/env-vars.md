@@ -65,7 +65,7 @@ though it never sees the flag.
 | --- | --- | --- | --- |
 | `CHARTER_DISABLE_DOCS` | `--no-docs` | `false` | `/docs` and its assets |
 | `CHARTER_DISABLE_OPENAPI` | `--no-openapi` | `false` | `/openapi.json` and `/openapi.yaml` |
-| `CHARTER_DISABLE_METADATA` | `--no-metadata` | `false` | the `/v1/apis` control plane |
+| `CHARTER_DISABLE_REGISTRY` | `--no-registry` | `false` | the `/v1/apis` registry plane |
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 

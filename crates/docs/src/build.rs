@@ -195,7 +195,7 @@ pub(crate) fn resource_names(spec: &Value) -> Vec<String> {
         for key in paths.keys() {
             if let Some(rest) = key.strip_prefix("/v1/") {
                 let segment = rest.split('/').next().unwrap_or_default();
-                if !segment.is_empty() && segment != "metadata" {
+                if !segment.is_empty() && segment != "apis" {
                     names.insert(segment.to_owned());
                 }
             }
@@ -1220,6 +1220,13 @@ mod tests {
         assert_eq!(resource_names(&spec), vec!["things".to_owned()]);
         let empty = openapi::build_spec(&[], &[], &[], false);
         assert!(resource_names(&empty).is_empty());
+    }
+
+    #[test]
+    fn resource_names_ignore_registry_paths() {
+        let (_, resources, fields) = fixture();
+        let spec = openapi::build_spec(&resources, &fields, &[], true);
+        assert_eq!(resource_names(&spec), vec!["things".to_owned()]);
     }
 
     #[test]

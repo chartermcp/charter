@@ -135,7 +135,7 @@ impl DevArgs {
             ServerOptions {
                 docs_enabled: true,
                 openapi_enabled: true,
-                metadata_enabled: true,
+                registry_enabled: true,
                 mcp_enabled: true,
                 // Everything on: a fresh database just works, and webhooks and
                 // imports fire without a second terminal running `charter work`.

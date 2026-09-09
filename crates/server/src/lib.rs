@@ -46,7 +46,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 /// The `/v1/apis` registry routes, already behind `require_admin`.
 ///
-/// Separate from `router` so `--no-metadata` can drop just this subtree.
+/// Separate from `router` so `--no-registry` can drop just this subtree.
 pub fn registry_router(state: AppState) -> Router {
     handlers::metadata::router(state.clone()).layer(from_fn_with_state(
         state,
@@ -112,8 +112,8 @@ pub struct ServerOptions {
     pub docs_enabled: bool,
     /// Mounts `/openapi.json` and `/openapi.yaml`. Cleared by `--no-openapi`.
     pub openapi_enabled: bool,
-    /// Mounts the `/v1/apis` registry plane. Cleared by `--no-metadata`.
-    pub metadata_enabled: bool,
+    /// Mounts the `/v1/apis` registry plane. Cleared by `--no-registry`.
+    pub registry_enabled: bool,
     /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
     pub mcp_enabled: bool,
     /// Runs [`db::ensure_schema`] once after connecting. Cleared by
@@ -136,7 +136,7 @@ impl Default for ServerOptions {
         Self {
             docs_enabled: true,
             openapi_enabled: true,
-            metadata_enabled: true,
+            registry_enabled: true,
             mcp_enabled: true,
             schema_init_enabled: true,
             worker_enabled: false,
@@ -291,7 +291,7 @@ impl Server {
             }
 
             // Pre-gated (`require_admin`), like the `ledger` plane in `router()`.
-            if self.options.metadata_enabled && !handlers::metadata::disabled_from_env() {
+            if self.options.registry_enabled && !handlers::metadata::disabled_from_env() {
                 app = app.merge(registry_router(state.clone()));
             }
 

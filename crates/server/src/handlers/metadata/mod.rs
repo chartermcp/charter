@@ -1,5 +1,5 @@
 //! The `/v1/apis` registry plane: CRUD over the `resources`, `fields`,
-//! `permissions`, and `webhooks` tables. Toggled by the `--no-metadata` flag
+//! `permissions`, and `webhooks` tables. Toggled by the `--no-registry` flag
 //! plus [`disabled_from_env`].
 //!
 //! **This router is deliberately ungated** — no authentication or admin
@@ -62,11 +62,11 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Honor `CHARTER_DISABLE_METADATA` (opt-out). Truthy values skip the merge
+/// Honor `CHARTER_DISABLE_REGISTRY` (opt-out). Truthy values skip the merge
 /// entirely, so an unmounted path falls through to the standard 404 handler.
 #[must_use]
 pub fn disabled_from_env() -> bool {
-    std::env::var("CHARTER_DISABLE_METADATA").is_ok_and(|v| {
+    std::env::var("CHARTER_DISABLE_REGISTRY").is_ok_and(|v| {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "on" | "yes"
