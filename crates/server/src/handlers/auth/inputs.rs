@@ -136,11 +136,7 @@ pub(crate) struct ApiKeySummary {
     /// Leading characters of the plaintext, so a key is recognizable in a
     /// listing without exposing anything usable.
     pub(crate) token_prefix: String,
-    /// Set for a user-owned key; `null` for a service-account key.
-    pub(crate) user_id: Option<Uuid>,
-    /// Set for a service-account key; `null` for a user-owned key. Exactly one
-    /// of this and `userId` is ever populated.
-    pub(crate) service_account_id: Option<Uuid>,
+    pub(crate) user_id: Uuid,
     pub(crate) enabled: bool,
     pub(crate) expires_at: Option<DateTime<Utc>>,
     pub(crate) last_request: Option<DateTime<Utc>>,
@@ -156,7 +152,6 @@ impl From<db::auth::ApiKeyRow> for ApiKeySummary {
             name: row.name,
             token_prefix: row.token_prefix,
             user_id: row.user_id,
-            service_account_id: row.service_account_id,
             enabled: row.enabled,
             expires_at: row.expires_at,
             last_request: row.last_request,

@@ -29,6 +29,8 @@ pub struct UserRow {
     pub ban_reason: Option<String>,
     #[serde(rename = "banExpires", alias = "ban_expires")]
     pub ban_expires: Option<DateTime<Utc>>,
+    #[serde(rename = "adminSince", alias = "admin_since")]
+    pub admin_since: Option<DateTime<Utc>>,
 }
 
 impl UserRow {
@@ -37,6 +39,12 @@ impl UserRow {
     #[must_use]
     pub fn is_actively_banned(&self) -> bool {
         self.banned == Some(true) && self.ban_expires.is_none_or(|expires| expires > Utc::now())
+    }
+
+    /// Whether the user is a control-plane operator, independent of `role`.
+    #[must_use]
+    pub const fn is_admin(&self) -> bool {
+        self.admin_since.is_some()
     }
 }
 
@@ -50,6 +58,8 @@ pub struct CreateUser {
     pub role: Option<String>,
 }
 
+/// Patch input for [`Users::update`]. `admin_since` is absent on purpose:
+/// [`Users::set_admin_since`] is the only writer.
 #[derive(Debug, Clone, Default)]
 pub struct UpdateUser {
     pub name: Option<String>,
@@ -177,6 +187,67 @@ impl Users {
         Ok(rows.into_iter().next())
     }
 
+    /// Grant operator access with `Some(at)` or revoke it with `None`, returning
+    /// the updated row, or `None` when no user has that id.
+    pub async fn set_admin_since(
+        &self,
+        id: Uuid,
+        at: Option<DateTime<Utc>>,
+    ) -> Result<Option<UserRow>> {
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "WITH updated AS (
+                     UPDATE metadata_users
+                     SET admin_since = $2::timestamptz, updated_at = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[json!(id), json!(at)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Every operator, oldest grant first.
+    pub async fn list_admins(&self) -> Result<Vec<UserRow>> {
+        self.db
+            .query_as::<UserRow>(
+                "SELECT to_jsonb(u) FROM metadata_users u \
+                 WHERE u.admin_since IS NOT NULL ORDER BY u.admin_since",
+                &[],
+            )
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Whether any operator exists, which drives `charter dev`'s first-run seeding.
+    pub async fn any_admins(&self) -> Result<bool> {
+        let rows = self
+            .db
+            .execute(
+                "SELECT to_jsonb(u.id) FROM metadata_users u WHERE u.admin_since IS NOT NULL LIMIT 1",
+                &[],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
+    /// Users with no credential row, ordered by email: they cannot sign in, so
+    /// they are machine identities that only carry API keys.
+    pub async fn list_without_credentials(&self) -> Result<Vec<UserRow>> {
+        self.db
+            .query_as::<UserRow>(
+                "SELECT to_jsonb(u) FROM metadata_users u \
+                 WHERE NOT EXISTS (SELECT 1 FROM metadata_accounts a WHERE a.user_id = u.id) \
+                 ORDER BY u.email",
+                &[],
+            )
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
         let deleted = self
             .db
@@ -209,6 +280,7 @@ mod tests {
             banned: Some(false),
             ban_reason: None,
             ban_expires: None,
+            admin_since: None,
         }
     }
 
@@ -244,6 +316,44 @@ mod tests {
         assert_eq!(row.email, "ada@example.com");
         assert!(row.email_verified);
         assert_eq!(row.role.as_deref(), Some("admin"));
+    }
+
+    #[test]
+    fn admin_since_round_trips_camel_and_snake_case() {
+        let granted: chrono::DateTime<Utc> = "2026-02-03T04:05:06Z".parse().unwrap();
+        let mut row = fixture();
+        row.admin_since = Some(granted);
+
+        let encoded = serde_json::to_value(&row).unwrap();
+        let obj = encoded.as_object().unwrap();
+        assert!(obj.contains_key("adminSince"));
+        assert!(!obj.contains_key("admin_since"));
+
+        let from_camel: UserRow = serde_json::from_value(encoded).unwrap();
+        assert_eq!(from_camel.admin_since, Some(granted));
+
+        let projected = json!({
+            "id": "9f7f6f1e-9c7b-4a3a-9e3a-1f8f6f1e9c7b",
+            "name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "email_verified": true,
+            "image": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "role": "admin",
+            "banned": false,
+            "ban_reason": null,
+            "ban_expires": null,
+            "admin_since": "2026-02-03T04:05:06Z",
+        });
+        let from_snake: UserRow = serde_json::from_value(projected).unwrap();
+        assert_eq!(from_snake.admin_since, Some(granted));
+        assert!(from_snake.is_admin());
+    }
+
+    #[test]
+    fn is_admin_is_false_when_admin_since_is_null() {
+        assert!(!fixture().is_admin());
     }
 
     #[test]

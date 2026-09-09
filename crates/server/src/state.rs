@@ -11,8 +11,8 @@ use db::{Database, Ledger, Pool};
 use queue::Queue;
 
 use crate::middleware::resource_cache::ResourceCache;
-use crate::services::admin::{AdminAuthConfig, AdminAuthState};
 use crate::services::auth::{AuthConfig, AuthState};
+use crate::services::control_plane::{ControlPlaneAuth, LocalAdminAuth};
 
 /// The infrastructure ports the application is built on.
 ///
@@ -41,9 +41,9 @@ pub struct AppState {
     ledger: Arc<dyn Ledger>,
     queue: Arc<dyn Queue>,
     auth: AuthState,
-    /// Control-plane auth. Separate from `auth` so the two planes share no
-    /// resolution code; `None` validator means the control plane is closed.
-    admin_auth: AdminAuthState,
+    /// Decides who reaches `/v1/metadata`, `/mcp` and `/api/admin`. Defaults to
+    /// [`LocalAdminAuth`]; an add-on swaps its own in.
+    control_plane_auth: Arc<dyn ControlPlaneAuth>,
     /// In-process resource-metadata cache; see `middleware::resource_cache`.
     resources: ResourceCache,
     /// Defaults to `otel::noop()`.
@@ -96,15 +96,13 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), auth_config);
-        let admin_auth =
-            AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
-            admin_auth,
+            control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
         }
@@ -126,15 +124,13 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env()?);
-        let admin_auth =
-            AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
         Ok(Self {
             db,
             pool,
             ledger,
             queue,
             auth,
-            admin_auth,
+            control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
         })
@@ -151,15 +147,13 @@ impl AppState {
         );
         let queue: Arc<dyn Queue> = Arc::new(queue::PostgresQueue::new(pool.clone()));
         let auth = AuthState::new(Arc::clone(&db), config);
-        let admin_auth =
-            AdminAuthState::from_config(Arc::clone(&db), &AdminAuthConfig::from_env(), None);
         Self {
             db,
             pool,
             ledger,
             queue,
             auth,
-            admin_auth,
+            control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
         }
@@ -186,19 +180,16 @@ impl AppState {
         Ok(Self::from_pool(pg.pool().clone(), config))
     }
 
-    /// Replace control-plane auth wholesale.
-    ///
-    /// `Server::run` uses this to install a dev issuer, which is the only
-    /// way one ever reaches a running server.
+    /// Replace control-plane auth wholesale, e.g. with an add-on's provider.
     #[must_use]
-    pub fn with_admin_auth(mut self, admin_auth: AdminAuthState) -> Self {
-        self.admin_auth = admin_auth;
+    pub fn with_control_plane_auth(mut self, auth: Arc<dyn ControlPlaneAuth>) -> Self {
+        self.control_plane_auth = auth;
         self
     }
 
-    /// Control-plane auth dependencies.
-    pub(crate) const fn admin_auth(&self) -> &AdminAuthState {
-        &self.admin_auth
+    /// Whoever decides control-plane access for this deployment.
+    pub(crate) fn control_plane_auth(&self) -> &dyn ControlPlaneAuth {
+        self.control_plane_auth.as_ref()
     }
 
     /// The database port.

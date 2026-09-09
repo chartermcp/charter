@@ -89,16 +89,16 @@ fn apply_eq_check(
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::auth::{ServiceAccountRow, UserRow};
+    use db::auth::UserRow;
     use serde_json::{Map, Value, json};
     use uuid::Uuid;
 
     use super::apply_checks;
-    use crate::handlers::auth::principal::{KeyOwner, Principal};
+    use crate::handlers::auth::principal::Principal;
 
     fn principal_with_id(id: Uuid) -> Principal {
         Principal::ApiKey {
-            owner: KeyOwner::User(UserRow {
+            user: UserRow {
                 id,
                 name: "Test User".to_owned(),
                 email: "test@example.com".to_owned(),
@@ -110,21 +110,8 @@ mod tests {
                 banned: None,
                 ban_reason: None,
                 ban_expires: None,
-            }),
-        }
-    }
-
-    fn service_account_principal(id: Uuid) -> Principal {
-        Principal::ApiKey {
-            owner: KeyOwner::ServiceAccount(ServiceAccountRow {
-                id,
-                name: "ci".to_owned(),
-                description: None,
-                role: "agent".to_owned(),
-                disabled: false,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }),
+                admin_since: None,
+            },
         }
     }
 
@@ -185,13 +172,13 @@ mod tests {
 
     #[test]
     fn unresolvable_claim_fails_the_write() {
-        let account_id = Uuid::new_v4();
         let mut projected = map(json!({ "author_id": "whatever" }));
-        let checks = json!([{ "field": "author_id", "operator": "eq", "claim": "id" }]);
-        let principal = service_account_principal(account_id);
+        let checks =
+            json!([{ "field": "author_id", "operator": "eq", "claim": "service_account_id" }]);
+        let principal = principal_with_id(Uuid::new_v4());
 
         let err = apply_checks(&mut projected, Some(&checks), Some(&principal))
-            .expect_err("a service account can't satisfy claim `id`");
+            .expect_err("an unknown claim must not satisfy a check");
         assert!(err.errors.iter().any(|e| e.field == "author_id"));
     }
 

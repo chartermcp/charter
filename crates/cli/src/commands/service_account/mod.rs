@@ -1,7 +1,9 @@
 //! `charter service-account` — create machine identities and their keys.
 //!
-//! CLI-only: over the API, this would let a privileged user issue themselves a
-//! credential that outlives their own account.
+//! A service account is an ordinary user row with no credential row behind it,
+//! so it can hold API keys but can never sign in. CLI-only: over the API, this
+//! would let a privileged user issue themselves a credential that outlives
+//! their own account.
 
 mod handlers;
 mod json;
@@ -10,28 +12,32 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
-use db::auth::{ApiKeys, CreateServiceAccount, ServiceAccounts};
+use db::auth::{ApiKeys, CreateUser, Users};
+use prompt::Ask;
 
 use crate::interactive;
-use handlers::{handle_create, handle_delete, handle_key, handle_list, handle_set_disabled};
+use handlers::{handle_create, handle_delete, handle_key, handle_list, handle_set_banned};
+
+/// What `require_user` offers when an email doesn't resolve.
+const LS_COMMAND: &str = "charter service-account ls";
 
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
 Examples:
   charter service-account create
-  charter service-account create --name ci --role agent
+  charter service-account create --email ci@example.com --name ci --role agent
   charter service-account ls
   charter service-account ls --json
-  charter service-account key create --name ci
-  charter service-account disable --name ci
-  charter service-account delete --name ci --yes
+  charter service-account key create --email ci@example.com
+  charter service-account disable --email ci@example.com
+  charter service-account delete --email ci@example.com --yes
   charter service-account key revoke --id 00000000-0000-0000-0000-000000000000 --yes";
 
 /// Manage service accounts and their API keys
 ///
-/// A service account is a non-human identity that owns API keys. Unlike a
-/// user's key, it has no owner whose departure revokes it, which is what makes
-/// it the right credential for CI and other automation.
+/// A service account is a user with no password or session, so it owns API
+/// keys without an owner whose departure revokes them — the right credential
+/// for CI and other automation.
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ServiceAccountArgs {
@@ -43,11 +49,17 @@ pub(crate) struct ServiceAccountArgs {
 enum ServiceAccountCommand {
     /// Create a service account
     ///
-    /// Omit `--name` or `--role` on a terminal and this asks for them; when
-    /// stdin isn't a terminal, or under `--json`, a missing one is an error
-    /// instead — a script must never be answered by a prompt.
+    /// Omit any of `--email`, `--name`, or `--role` on a terminal and this asks
+    /// for it; when stdin isn't a terminal, or under `--json`, a missing one is
+    /// an error instead — a script must never be answered by a prompt.
     Create {
-        /// Unique name, e.g. `ci`; omit it to be prompted
+        /// Address that identifies the account, e.g. `ci@example.com`
+        ///
+        /// Omit it to be prompted. Nothing is ever sent to it: it is how every
+        /// other subcommand names this account.
+        #[arg(long)]
+        email: Option<String>,
+        /// Display name, e.g. `ci`; omit it to be prompted
         #[arg(long)]
         name: Option<String>,
         /// Role matched against the permissions table, e.g. `agent`
@@ -55,9 +67,6 @@ enum ServiceAccountCommand {
         /// Omit it to be prompted.
         #[arg(long)]
         role: Option<String>,
-        /// Optional human description
-        #[arg(long)]
-        description: Option<String>,
     },
     /// List every service account
     #[command(name = "ls", alias = "list")]
@@ -65,12 +74,12 @@ enum ServiceAccountCommand {
     /// Stop a service account's keys from authenticating, reversibly
     Disable {
         #[arg(long)]
-        name: String,
+        email: String,
     },
     /// Re-enable a disabled service account
     Enable {
         #[arg(long)]
-        name: String,
+        email: String,
     },
     /// Delete a service account and, by cascade, every key it owns
     ///
@@ -78,7 +87,7 @@ enum ServiceAccountCommand {
     /// owns go together.
     Delete {
         #[arg(long)]
-        name: String,
+        email: String,
 
         /// Confirm the deletion without prompting
         #[arg(long)]
@@ -95,9 +104,9 @@ enum ServiceAccountCommand {
 enum KeyCommand {
     /// Mint a key. The plaintext is printed once and never stored.
     Create {
-        /// Service account name; omit it to pick from a list
+        /// Service account email; omit it to pick from a list
         #[arg(long)]
-        name: Option<String>,
+        email: Option<String>,
         /// Optional label for the key
         #[arg(long)]
         label: Option<String>,
@@ -106,7 +115,7 @@ enum KeyCommand {
     #[command(name = "ls", alias = "list")]
     List {
         #[arg(long)]
-        name: String,
+        email: String,
     },
     /// Permanently delete one key by id
     ///
@@ -178,41 +187,30 @@ impl ServiceAccountArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
-            let accounts = ServiceAccounts::new(Arc::clone(&db));
+            let users = Users::new(Arc::clone(&db));
             let keys = ApiKeys::new(db);
 
             match &self.command {
-                ServiceAccountCommand::Create {
-                    name,
-                    role,
-                    description,
-                } => {
-                    handle_create(
-                        &accounts,
-                        ctx.json,
-                        name.clone(),
-                        role.clone(),
-                        description.clone(),
-                    )
-                    .await
+                ServiceAccountCommand::Create { email, name, role } => {
+                    handle_create(&users, ctx.json, email.clone(), name.clone(), role.clone()).await
                 }
 
-                ServiceAccountCommand::List => handle_list(&accounts, ctx.json).await,
+                ServiceAccountCommand::List => handle_list(&users, ctx.json).await,
 
-                ServiceAccountCommand::Disable { name } => {
-                    handle_set_disabled(&accounts, ctx.json, name, true).await
+                ServiceAccountCommand::Disable { email } => {
+                    handle_set_banned(&users, ctx.json, email, true).await
                 }
 
-                ServiceAccountCommand::Enable { name } => {
-                    handle_set_disabled(&accounts, ctx.json, name, false).await
+                ServiceAccountCommand::Enable { email } => {
+                    handle_set_banned(&users, ctx.json, email, false).await
                 }
 
-                ServiceAccountCommand::Delete { name, .. } => {
-                    handle_delete(&accounts, ctx.json, name).await
+                ServiceAccountCommand::Delete { email, .. } => {
+                    handle_delete(&users, ctx.json, email).await
                 }
 
                 ServiceAccountCommand::Key { command } => {
-                    handle_key(&accounts, &keys, ctx.json, command).await
+                    handle_key(&users, &keys, ctx.json, command).await
                 }
             }
         })
@@ -223,21 +221,17 @@ impl ServiceAccountCommand {
     /// The first `create` argument that wasn't given, for the pre-flight guard.
     fn missing_arg(&self) -> Option<&'static str> {
         match self {
-            Self::Create {
-                name,
-                role,
-                description,
-            } => Partial {
+            Self::Create { email, name, role } => Partial {
+                email: email.clone(),
                 name: name.clone(),
                 role: role.clone(),
-                description: description.clone(),
             }
             .complete()
             .err()
             .map(|given| given.missing_arg()),
             Self::Key {
-                command: KeyCommand::Create { name: None, .. },
-            } => Some("--name"),
+                command: KeyCommand::Create { email: None, .. },
+            } => Some("--email"),
             Self::List
             | Self::Disable { .. }
             | Self::Enable { .. }
@@ -250,38 +244,50 @@ impl ServiceAccountCommand {
 /// The `service-account create` values the wizard can supply, as parsed.
 #[derive(Debug, Default)]
 struct Partial {
+    email: Option<String>,
     name: Option<String>,
     role: Option<String>,
-    description: Option<String>,
 }
 
 impl Partial {
-    /// `Ok` when the command line gave a name and a role, so nothing needs
-    /// asking; `Err(self)` hands the partial back to prompt on.
-    fn complete(self) -> Result<CreateServiceAccount, Self> {
-        let (Some(name), Some(role)) = (self.name.as_deref(), self.role.as_deref()) else {
+    /// `Ok` when the command line gave all three, so nothing needs asking;
+    /// `Err(self)` hands the partial back to prompt on.
+    fn complete(self) -> Result<CreateUser, Self> {
+        let (Some(email), Some(name), Some(role)) = (
+            self.email.as_deref(),
+            self.name.as_deref(),
+            self.role.as_deref(),
+        ) else {
             return Err(self);
         };
-        Ok(CreateServiceAccount {
-            name: name.to_owned(),
-            role: role.to_owned(),
-            description: self.description,
-        })
+        Ok(new_account(
+            email.to_owned(),
+            name.to_owned(),
+            role.to_owned(),
+        ))
     }
 
     const fn missing_arg(&self) -> &'static str {
-        if self.name.is_none() {
+        if self.email.is_none() {
+            "--email"
+        } else if self.name.is_none() {
             "--name"
         } else {
             "--role"
         }
     }
 
-    fn prompt(
-        self,
-        reader: &mut dyn BufRead,
-        writer: &mut dyn Write,
-    ) -> crate::Result<CreateServiceAccount> {
+    fn prompt(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<CreateUser> {
+        let email = match self.email {
+            Some(given) => given,
+            None => interactive::ask(
+                Ask::text("Email").validate(|value: &String| {
+                    validation::rules::email(value).map_err(|(_, why)| why)
+                }),
+                reader,
+                writer,
+            )?,
+        };
         let name = match self.name {
             Some(given) => given,
             None => interactive::ask(
@@ -294,15 +300,20 @@ impl Partial {
             Some(given) => given,
             None => interactive::ask(interactive::identifier("Role"), reader, writer)?,
         };
-        let description = match self.description {
-            Some(given) => Some(given),
-            None => interactive::optional_text("Description", reader, writer)?,
-        };
-        Ok(CreateServiceAccount {
-            name,
-            role,
-            description,
-        })
+        Ok(new_account(email, name, role))
+    }
+}
+
+/// `email_verified` is true because nothing ever mails a service account: the
+/// address is a name, and leaving it unverified would only block sign-in paths
+/// this identity is already barred from.
+const fn new_account(email: String, name: String, role: String) -> CreateUser {
+    CreateUser {
+        name,
+        email,
+        email_verified: Some(true),
+        image: None,
+        role: Some(role),
     }
 }
 

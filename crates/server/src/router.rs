@@ -1,6 +1,6 @@
 //! Assembles the routes: the `/v1/{resource}` handlers behind
-//! [`resource_context`], the `/api/auth` and `/api/admin` surfaces, the health
-//! probes, and the read-only ledger behind [`require_admin`].
+//! [`resource_context`], the `/api/auth` surface, the health probes, and the
+//! `/api/admin` surface plus the read-only ledger behind [`require_admin`].
 //!
 //! Registry CRUD is not mounted here — `server::metadata_router` ships ungated
 //! so callers can add their own gate, which [`crate::registry_router`] does.
@@ -46,10 +46,9 @@ pub fn router(state: AppState) -> Router {
         .merge(v1)
         .nest("/api/auth", auth::router().with_state(state.clone()));
 
-    // The control plane's own surface. Each route carries its own gate rather
-    // than sharing a layer with the data plane, and `dev-token` is present only
-    // when a dev issuer exists to sign for it.
-    let control_plane = admin::router(&state).with_state(state.clone());
+    let control_plane = admin::router()
+        .layer(from_fn_with_state(state.clone(), require_admin))
+        .with_state(state.clone());
 
     // Health probes sit outside every auth/resource layer.
     Router::new()

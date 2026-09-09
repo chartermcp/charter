@@ -481,8 +481,8 @@ async fn handle_delete(
 }
 
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
-/// into a clear CLI error rather than a silent no-op. Mirrors
-/// `service_account.rs`'s `require_account`.
+/// into a clear CLI error rather than a silent no-op. Mirrors `keys.rs`'s
+/// `require_user`.
 async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
     finder
         .find(name)

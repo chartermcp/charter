@@ -28,10 +28,10 @@ pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
 pub use router::router;
-pub use services::admin::{AdminAuthConfig, AdminAuthState};
 pub use services::auth::config::{AuthConfig, is_production};
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};
+pub use services::control_plane::{ControlPlaneAuth, LocalAdminAuth, Operator, Unauthorized};
 pub use state::{AppState, Backends};
 
 use std::future::Future;
@@ -129,12 +129,6 @@ pub struct ServerOptions {
     /// Telemetry port, threaded onto `AppState` and the embedded worker.
     /// Defaults to [`otel::noop()`].
     pub telemetry: otel::Handle,
-    /// An in-process token issuer, which mounts `POST /api/admin/dev-token`.
-    ///
-    /// Only `charter dev` sets this. It's a value rather than a setting so that
-    /// turning the dev login on in production would mean editing `serve.rs`,
-    /// not copying an environment variable.
-    pub dev_issuer: Option<std::sync::Arc<oidc::DevIssuer>>,
 }
 
 impl Default for ServerOptions {
@@ -148,7 +142,6 @@ impl Default for ServerOptions {
             worker_enabled: false,
             worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
             telemetry: otel::noop(),
-            dev_issuer: None,
         }
     }
 }
@@ -270,31 +263,10 @@ impl Server {
             // Bind before connecting to the DB so port conflicts fail fast.
             let listener = tokio::net::TcpListener::bind(self.addr).await?;
             tracing::info!("listening on http://{}", listener.local_addr()?);
-            let mut state = AppState::connect(&self.db)
+            let state = AppState::connect(&self.db)
                 .await
                 .map_err(std::io::Error::other)?
                 .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
-
-            // A dev issuer replaces whatever the environment configured, so
-            // `charter dev` doesn't also need an IdP to reach its own registry.
-            if let Some(issuer) = &self.options.dev_issuer {
-                let db = state.db();
-                state = state.with_admin_auth(AdminAuthState::with_dev_issuer(
-                    db,
-                    std::sync::Arc::clone(issuer),
-                ));
-            }
-
-            // Warned here rather than where the config is read, so it reflects
-            // the final wiring: a dev issuer may have just supplied what the
-            // environment didn't.
-            if !state.admin_auth().is_enabled() {
-                tracing::warn!(
-                    "no OIDC issuer configured; the control plane (/v1/metadata) will \
-                     reject every request. Set OIDC_ISSUER_URL and OIDC_AUDIENCE, or \
-                     use `charter dev` for local development.",
-                );
-            }
 
             // Before any router is mounted: the docs renderer queries the
             // registry on first request, so the schema must already exist.

@@ -1,12 +1,8 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use db::auth::{Admins, CreateAdmin};
-use oidc::DevIssuer;
+use db::auth::{Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, Users};
 use server::{Server, ServerOptions, password, tokens};
-
-/// Audience the dev issuer mints for.
-const ADMIN_AUDIENCE: &str = "charter-control-plane";
 
 /// Email of the operator seeded on a first run.
 const DEV_ADMIN_EMAIL: &str = "dev@local.host";
@@ -20,7 +16,7 @@ Examples:
 
 /// Refusal message when `APP_ENV` names a production environment.
 const PRODUCTION_REFUSAL: &str = "\
-`charter dev` enables an email/password login for the control plane and is \
+`charter dev` seeds an operator with a printed password and API key, and is \
 not safe to run in production; APP_ENV says this is production";
 
 /// Refusal message when the target database already has control-plane
@@ -35,13 +31,11 @@ real deployment rather than a fresh dev database";
 /// surface is enabled, the worker count is fixed, and the URLs are printed on
 /// startup.
 ///
-/// Unlike `charter serve`, this enables an in-process token issuer so operators
-/// can sign in to the control plane with an email and password instead of
-/// standing up an identity provider. That issuer's keys are generated fresh on
-/// every start and are never written anywhere, so tokens do not survive a
-/// restart. It refuses to run when APP_ENV is production, and separately
-/// refuses when the database already has control-plane admins (a signal a
-/// fresh dev database doesn't have), unless
+/// Unlike `charter serve`, this seeds a control-plane operator on a fresh
+/// database and prints their password and API key, so the registry is reachable
+/// without any further setup. It refuses to run when APP_ENV is production, and
+/// separately refuses when the database already has control-plane admins (a
+/// signal a fresh dev database doesn't have), unless
 /// --dangerously-allow-existing-admins is passed.
 ///
 /// The database comes from DATABASE_URL, read from the environment or ./.env.
@@ -52,9 +46,9 @@ real deployment rather than a fresh dev database";
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct DevArgs {
-    // Unlike `charter serve`, defaults to loopback-only: `dev` mounts a
-    // password-based control-plane login, so it must not sail onto every
-    // interface just because APP_ENV was left unset. Override for the
+    // Unlike `charter serve`, defaults to loopback-only: `dev` prints a
+    // working operator credential, so it must not sail onto every interface
+    // just because APP_ENV was left unset. Override for the
     // container/docker-compose workflow, which does need 0.0.0.0.
     /// Bind address
     #[arg(
@@ -79,32 +73,26 @@ pub(crate) struct DevArgs {
     ///
     /// A real deployment has admins; a fresh dev database does not, so this
     /// is treated as a production signal independent of APP_ENV and refused
-    /// by default. Only pass this if you know the database is safe to expose
-    /// a dev password login against.
+    /// by default. Only pass this if you know the database is safe to seed a
+    /// printed dev credential into.
     #[arg(long)]
     dangerously_allow_existing_admins: bool,
 }
 
 impl DevArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
-        // Catches running the wrong subcommand on a real host. `serve.rs`
-        // simply has no code that can build a `DevIssuer`.
+        // Catches running the wrong subcommand on a real host.
         if server::is_production() {
             return Err(crate::CliError::new(
                 crate::Code::RuntimeProductionRefused,
                 PRODUCTION_REFUSAL,
             )
-            .with_step("Use `charter serve` with OIDC_ISSUER_URL configured instead."));
+            .with_step("Use `charter serve`, then `charter admin create` for an operator."));
         }
 
         let database_url = crate::settings::database_url()?;
 
-        // Kept in memory only, so a restart invalidates every token it issued.
-        let dev_issuer = Arc::new(DevIssuer::generate(ADMIN_AUDIENCE).map_err(|err| {
-            crate::CliError::new(crate::Code::AuthKeyGenerationFailed, err.to_string())
-        })?);
-
-        // Before the banner, so the password prints with the startup output.
+        // Before the banner, so the credentials print with the startup output.
         let seeded = bootstrap_dev_admin(&database_url, self.dangerously_allow_existing_admins)?;
 
         let server_url = format!("http://localhost:{}", self.port);
@@ -120,8 +108,8 @@ impl DevArgs {
             queues = server::jobs::QUEUES.join(", "),
         );
 
-        if let Some(password) = &seeded {
-            // Shown once. Only the hash is kept, so it can't be recovered —
+        if let Some(seeded) = &seeded {
+            // Shown once. Only hashes are kept, so neither can be recovered —
             // use `charter admin create` for another.
             use std::fmt::Write as _;
             // Writing to a `String` can't fail.
@@ -130,7 +118,11 @@ impl DevArgs {
                 "\n  Seeded a control-plane admin (shown once):\n\
                  \x20   email     {DEV_ADMIN_EMAIL}\n\
                  \x20   password  {password}\n\
-                 \x20   token     POST {server_url}/api/admin/dev-token\n\n"
+                 \x20   api key   {key}\n\n\
+                 \x20 curl -H \"authorization: Bearer {key}\" \\\n\
+                 \x20      {server_url}/v1/metadata/resources\n\n",
+                password = seeded.password,
+                key = seeded.api_key,
             );
         }
         crate::output::banner(&banner)?;
@@ -151,7 +143,6 @@ impl DevArgs {
                 worker_enabled: true,
                 worker_concurrency: server::DEFAULT_WORKER_CONCURRENCY,
                 telemetry: ctx.telemetry(),
-                dev_issuer: Some(dev_issuer),
             },
         )
         .run()?;
@@ -174,16 +165,22 @@ const fn admins_refusal(
     }
 }
 
-/// Create a first operator if the database has none, returning the password
+/// The credentials `bootstrap_dev_admin` minted, printed once in the banner.
+struct SeededAdmin {
+    password: String,
+    api_key: String,
+}
+
+/// Create a first operator if the database has none, returning the credentials
 /// generated for them. Returns `None` if any admin already exists and
 /// `allow_existing_admins` overrides the refusal; errors if it doesn't.
 ///
-/// The password is random every time: a fixed one in an open-source project is
+/// Both secrets are random every time: a fixed one in an open-source project is
 /// a credential every reader already has.
 fn bootstrap_dev_admin(
     database_url: &str,
     allow_existing_admins: bool,
-) -> crate::Result<Option<String>> {
+) -> crate::Result<Option<SeededAdmin>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -200,13 +197,13 @@ fn bootstrap_dev_admin(
             .map_err(crate::CliError::from)?;
 
         let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool));
-        let admins = Admins::new(db);
+        let users = Users::new(Arc::clone(&db));
 
-        let has_existing_admins = admins.any_exist().await.map_err(crate::CliError::from)?;
+        let has_existing_admins = users.any_admins().await.map_err(crate::CliError::from)?;
         if let Some(reason) = admins_refusal(has_existing_admins, allow_existing_admins) {
             return Err(
                 crate::CliError::new(crate::Code::RuntimeProductionRefused, reason)
-                    .with_detail("`charter dev` mounts a password-based control-plane login.")
+                    .with_detail("`charter dev` seeds an operator and prints their credentials.")
                     .with_step("Use `charter serve` against a real deployment.")
                     .with_step("Or pass --dangerously-allow-existing-admins to start anyway."),
             );
@@ -219,16 +216,52 @@ fn bootstrap_dev_admin(
         let password_hash = password::hash(&password)
             .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))?;
 
-        admins
-            .create(CreateAdmin {
+        let user = users
+            .create(CreateUser {
                 name: "Dev Admin".to_owned(),
                 email: DEV_ADMIN_EMAIL.to_owned(),
-                password_hash: Some(password_hash),
+                email_verified: Some(true),
+                image: None,
+                role: Some("admin".to_owned()),
             })
             .await
             .map_err(crate::CliError::from)?;
 
-        Ok(Some(password))
+        // Their own creation time, so this needs no clock of its own.
+        users
+            .set_admin_since(user.id, Some(user.created_at))
+            .await
+            .map_err(crate::CliError::from)?;
+
+        Accounts::new(Arc::clone(&db))
+            .create(CreateAccount {
+                user_id: user.id,
+                account_id: user.id.to_string(),
+                provider_id: "credential".to_owned(),
+                password: Some(password_hash),
+                access_token: None,
+                refresh_token: None,
+                id_token: None,
+                access_token_expires_at: None,
+                refresh_token_expires_at: None,
+                scope: None,
+            })
+            .await
+            .map_err(crate::CliError::from)?;
+
+        let api_key = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
+        ApiKeys::new(db)
+            .create(CreateApiKey {
+                user_id: user.id,
+                name: Some("Dev key".to_owned()),
+                token_prefix: tokens::key_prefix_hint(&api_key, 6),
+                token_hash: tokens::hash_api_key(&api_key),
+                expires_at: None,
+            })
+            .await
+            .map_err(crate::CliError::from)?;
+
+        Ok(Some(SeededAdmin { password, api_key }))
     })
 }
 

@@ -253,7 +253,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::{Principal, auth_method_of, substitute_resource};
-    use crate::handlers::auth::principal::KeyOwner;
 
     #[test]
     fn substitutes_the_resource_segment_in_a_bare_collection_route() {
@@ -294,6 +293,7 @@ mod tests {
             banned: None,
             ban_reason: None,
             ban_expires: None,
+            admin_since: None,
         }
     }
 
@@ -323,9 +323,7 @@ mod tests {
 
     #[test]
     fn api_key_principal_maps_to_api_key() {
-        let principal = Principal::ApiKey {
-            owner: KeyOwner::User(fake_user()),
-        };
+        let principal = Principal::ApiKey { user: fake_user() };
         assert_eq!(auth_method_of(Some(&principal)), AuthMethod::ApiKey);
     }
 }

@@ -23,7 +23,6 @@ db = { path = "../db" }
 excel = { path = "../excel" }
 ledger = { path = "../ledger" }
 mcp_server = { path = "../mcp_server" }
-oidc = { path = "../oidc" }
 otel = { path = "../otel" }
 prompt = { path = "../prompt" }
 queue = { path = "../queue" }

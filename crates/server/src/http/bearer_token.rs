@@ -1,7 +1,4 @@
-//! `Authorization: Bearer` header parsing, shared by the data-plane
-//! `Principal` and control-plane `AdminPrincipal` extractors. Splitting a
-//! header string is the only thing those two share — see their own doc
-//! comments for why credential resolution otherwise stays separate.
+//! `Authorization: Bearer` header parsing for the `Principal` extractor.
 
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;

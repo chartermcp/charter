@@ -41,6 +41,45 @@ fn list_still_works_as_an_alias_for_ls() {
     ));
 }
 
+/// `enable`/`disable` were the old names; they must keep working.
+#[test]
+fn grant_and_revoke_answer_to_their_old_names() {
+    for argv in [
+        ["admin", "grant", "--email", "jane@example.com"],
+        ["admin", "enable", "--email", "jane@example.com"],
+    ] {
+        assert!(matches!(
+            parse(&argv).command,
+            AdminCommand::Grant { email } if email == "jane@example.com"
+        ));
+    }
+    for argv in [
+        ["admin", "revoke", "--email", "jane@example.com"],
+        ["admin", "disable", "--email", "jane@example.com"],
+    ] {
+        assert!(matches!(
+            parse(&argv).command,
+            AdminCommand::Revoke { email } if email == "jane@example.com"
+        ));
+    }
+}
+
+/// The nested `key` group has its own `List`, renamed separately.
+#[test]
+fn key_ls_is_the_canonical_name_and_list_is_its_alias() {
+    for argv in [
+        ["admin", "key", "ls", "--email", "jane@example.com"],
+        ["admin", "key", "list", "--email", "jane@example.com"],
+    ] {
+        assert!(matches!(
+            parse(&argv).command,
+            AdminCommand::Key {
+                command: KeyCommand::List { email },
+            } if email == "jane@example.com"
+        ));
+    }
+}
+
 #[test]
 fn missing_arg_names_the_first_absent_one() {
     assert_eq!(Partial::default().missing_arg(), "--email");
@@ -105,17 +144,31 @@ fn the_wizard_never_asks_for_a_password() {
 }
 
 #[test]
-fn delete_without_yes_still_parses() {
-    let args = parse(&["admin", "delete", "--email", "jane@example.com"]);
+fn key_revoke_without_yes_still_parses() {
+    let args = parse(&[
+        "admin",
+        "key",
+        "revoke",
+        "--id",
+        "00000000-0000-0000-0000-000000000000",
+    ]);
     assert!(matches!(
         args.command,
-        AdminCommand::Delete { yes: false, .. }
+        AdminCommand::Key {
+            command: KeyCommand::Revoke { yes: false, .. }
+        }
     ));
 }
 
 #[test]
-fn delete_without_yes_is_refused_before_any_database_work() {
-    let args = parse(&["admin", "delete", "--email", "jane@example.com"]);
+fn key_revoke_without_yes_is_refused_before_any_database_work() {
+    let args = parse(&[
+        "admin",
+        "key",
+        "revoke",
+        "--id",
+        "00000000-0000-0000-0000-000000000000",
+    ]);
 
     let err = args.preflight(false).expect_err("needs --yes");
 
@@ -124,10 +177,25 @@ fn delete_without_yes_is_refused_before_any_database_work() {
 }
 
 #[test]
-fn delete_with_yes_passes_preflight() {
-    let args = parse(&["admin", "delete", "--email", "jane@example.com", "--yes"]);
+fn key_revoke_with_yes_passes_preflight() {
+    let args = parse(&[
+        "admin",
+        "key",
+        "revoke",
+        "--id",
+        "00000000-0000-0000-0000-000000000000",
+        "--yes",
+    ]);
 
     args.preflight(false).expect("confirmed");
+}
+
+/// Revoking the mark is reversible with `grant`, so it needs no confirmation.
+#[test]
+fn revoke_needs_no_confirmation() {
+    let args = parse(&["admin", "revoke", "--email", "jane@example.com"]);
+
+    args.preflight(true).expect("nothing to confirm");
 }
 
 #[test]
@@ -153,4 +221,31 @@ fn a_fully_specified_create_passes_json_preflight() {
     ]);
 
     args.preflight(true).expect("nothing left to ask");
+}
+
+/// A password is now an ordinary credential, not a dev-only login.
+#[test]
+fn create_with_a_password_passes_preflight() {
+    let args = parse(&[
+        "admin",
+        "create",
+        "--email",
+        "jane@example.com",
+        "--name",
+        "Jane Doe",
+        "--password",
+        "hunter2",
+    ]);
+
+    args.preflight(true).expect("no refusal on --password");
+}
+
+#[test]
+fn key_create_missing_email_under_json_is_an_error() {
+    let args = parse(&["admin", "key", "create"]);
+
+    let err = args.preflight(true).expect_err("json never prompts");
+
+    assert_eq!(err.code(), crate::Code::ArgsMissingRequired);
+    assert!(err.next_steps()[0].contains("--json"), "{err}");
 }

@@ -1,5 +1,5 @@
 //! Brute-force throttle shared by the password-based auth handlers
-//! (`/api/auth/token`, `/api/auth/sign-in/email`, `/api/admin/dev-token`): 5
+//! (`/api/auth/token`, `/api/auth/sign-in/email`): 5
 //! failures per 15-minute window per `(scope, ip)`, checked before password
 //! hashing so a locked-out attacker can't burn argon2 cycles trying. Each
 //! scope also has a [`GLOBAL_IP`] bucket so rotating source IPs can't multiply

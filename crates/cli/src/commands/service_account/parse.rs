@@ -40,21 +40,27 @@ fn list_still_works_as_an_alias_for_ls() {
 #[test]
 fn key_ls_is_the_canonical_name_and_list_is_its_alias() {
     for argv in [
-        ["service-account", "key", "ls", "--name", "ci"],
-        ["service-account", "key", "list", "--name", "ci"],
+        ["service-account", "key", "ls", "--email", "ci@example.com"],
+        [
+            "service-account",
+            "key",
+            "list",
+            "--email",
+            "ci@example.com",
+        ],
     ] {
         assert!(matches!(
             parse(&argv).command,
             ServiceAccountCommand::Key {
-                command: KeyCommand::List { name },
-            } if name == "ci"
+                command: KeyCommand::List { email },
+            } if email == "ci@example.com"
         ));
     }
 }
 
 #[test]
 fn delete_without_yes_still_parses() {
-    let args = parse(&["service-account", "delete", "--name", "ci"]);
+    let args = parse(&["service-account", "delete", "--email", "ci@example.com"]);
     assert!(matches!(
         args.command,
         ServiceAccountCommand::Delete { yes: false, .. }
@@ -63,7 +69,7 @@ fn delete_without_yes_still_parses() {
 
 #[test]
 fn delete_without_yes_is_refused_before_any_database_work() {
-    let args = parse(&["service-account", "delete", "--name", "ci"]);
+    let args = parse(&["service-account", "delete", "--email", "ci@example.com"]);
 
     let err = args.preflight(false).expect_err("needs --yes");
 
@@ -73,7 +79,13 @@ fn delete_without_yes_is_refused_before_any_database_work() {
 
 #[test]
 fn delete_with_yes_passes_preflight() {
-    let args = parse(&["service-account", "delete", "--name", "ci", "--yes"]);
+    let args = parse(&[
+        "service-account",
+        "delete",
+        "--email",
+        "ci@example.com",
+        "--yes",
+    ]);
 
     args.preflight(false).expect("confirmed");
 }
@@ -109,7 +121,7 @@ fn key_revoke_with_yes_passes_preflight() {
 }
 
 #[test]
-fn create_missing_name_under_json_is_an_error() {
+fn create_missing_email_under_json_is_an_error() {
     let args = parse(&["service-account", "create"]);
 
     let err = args.preflight(true).expect_err("json never prompts");
@@ -120,10 +132,29 @@ fn create_missing_name_under_json_is_an_error() {
 }
 
 #[test]
+fn create_missing_role_under_json_names_the_role_flag() {
+    let args = parse(&[
+        "service-account",
+        "create",
+        "--email",
+        "ci@example.com",
+        "--name",
+        "ci",
+    ]);
+
+    let err = args.preflight(true).expect_err("json never prompts");
+
+    assert_eq!(err.code(), crate::Code::ArgsMissingRequired);
+    assert!(err.summary().contains("--role"), "{err}");
+}
+
+#[test]
 fn a_fully_specified_create_passes_json_preflight() {
     let args = parse(&[
         "service-account",
         "create",
+        "--email",
+        "ci@example.com",
         "--name",
         "ci",
         "--role",
@@ -134,7 +165,7 @@ fn a_fully_specified_create_passes_json_preflight() {
 }
 
 #[test]
-fn key_create_missing_name_under_json_is_an_error() {
+fn key_create_missing_email_under_json_is_an_error() {
     let args = parse(&["service-account", "key", "create"]);
 
     let err = args.preflight(true).expect_err("json never prompts");

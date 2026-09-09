@@ -362,9 +362,9 @@ pub(crate) async fn import(
             preview_response(&resource_name, &report)
         }
         ImportAction::Import => {
-            // `None` for a service-account caller: the import is attributed to
-            // no human, rather than to a stand-in one.
-            let created_by = principal.as_ref().and_then(Principal::user_id);
+            // `None` for an anonymous caller, so the import is attributed to
+            // nobody rather than to a stand-in.
+            let created_by = principal.as_ref().map(Principal::user_id);
             match scope
                 .run(state.records().import_dispatch(
                     &ctx,

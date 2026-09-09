@@ -135,10 +135,6 @@ impl ServeArgs {
                 worker_enabled: !self.no_worker,
                 worker_concurrency: self.worker_concurrency,
                 telemetry: ctx.telemetry(),
-                // Always `None`: the control plane's password login only
-                // exists under `charter dev`. Enabling it in production
-                // means editing this line, not an environment variable.
-                dev_issuer: None,
             },
         )
         .run()?;

@@ -110,13 +110,21 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
         .await
         .expect("ensure_schema");
 
-    // Stand in for the dormant Better-Auth tables an older Charter created.
-    // A reset has to sweep these, or they linger forever now that no DDL
-    // names them. Spelled out as literals because sqlx 0.9 rejects dynamic SQL.
+    // Stand in for the dormant Better-Auth tables an older Charter created,
+    // plus the separate admin and service-account tables it created before
+    // operators became users. A reset has to sweep these, or they linger
+    // forever now that no DDL names them. Spelled out as literals because
+    // sqlx 0.9 rejects dynamic SQL.
     for sql in [
         "CREATE TABLE verifications (id uuid PRIMARY KEY)",
         "CREATE TABLE oauth_applications (id uuid PRIMARY KEY)",
         "CREATE TABLE invitations (id uuid PRIMARY KEY)",
+        "CREATE TABLE metadata_admins (id uuid PRIMARY KEY)",
+        "CREATE TABLE metadata_admin_identities (
+            id        uuid PRIMARY KEY,
+            admin_id  uuid NOT NULL REFERENCES metadata_admins(id)
+        )",
+        "CREATE TABLE metadata_service_accounts (id uuid PRIMARY KEY)",
     ] {
         sqlx::query(sql)
             .execute(&harness.pool)
@@ -128,7 +136,14 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
         .await
         .expect("reset_schema");
 
-    for table in ["verifications", "oauth_applications", "invitations"] {
+    for table in [
+        "verifications",
+        "oauth_applications",
+        "invitations",
+        "metadata_admin_identities",
+        "metadata_service_accounts",
+        "metadata_admins",
+    ] {
         assert!(
             !table_exists(&harness.pool, table).await,
             "{table} should have been dropped by reset_schema"

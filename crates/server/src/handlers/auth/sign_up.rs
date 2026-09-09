@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use db::auth::{ApiKeyOwner, CreateAccount, CreateApiKey, CreateSession, CreateUser};
+use db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
 use serde_json::{Value, json};
 use validation::{Document, resource};
 
@@ -102,7 +102,7 @@ pub(crate) async fn handler(
         let api_key_plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
         auth.api_keys()
             .create(CreateApiKey {
-                owner: ApiKeyOwner::User(user.id),
+                user_id: user.id,
                 name: Some("Initial key".to_owned()),
                 token_prefix: tokens::key_prefix_hint(&api_key_plaintext, 6),
                 token_hash: tokens::hash_api_key(&api_key_plaintext),

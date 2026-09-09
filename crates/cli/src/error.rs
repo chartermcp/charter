@@ -91,8 +91,6 @@ pub enum Code {
 
     /// Password hashing failed.
     AuthHashFailed,
-    /// Generating a signing key failed.
-    AuthKeyGenerationFailed,
 
     /// The person answering the prompts cancelled.
     PromptCancelled,
@@ -145,7 +143,6 @@ impl Code {
         Self::ImportRowInvalid,
         Self::ImportRowLimit,
         Self::AuthHashFailed,
-        Self::AuthKeyGenerationFailed,
         Self::PromptCancelled,
         Self::PromptInputEnded,
         Self::PromptFailed,
@@ -192,7 +189,6 @@ impl Code {
             Self::ImportRowInvalid => "import.row_invalid",
             Self::ImportRowLimit => "import.row_limit",
             Self::AuthHashFailed => "auth.hash_failed",
-            Self::AuthKeyGenerationFailed => "auth.key_generation_failed",
             Self::PromptCancelled => "prompt.cancelled",
             Self::PromptInputEnded => "prompt.input_ended",
             Self::PromptFailed => "prompt.failed",
@@ -245,7 +241,6 @@ impl Code {
             | Self::ImportRowInvalid
             | Self::ImportRowLimit
             | Self::AuthHashFailed
-            | Self::AuthKeyGenerationFailed
             | Self::PromptFailed
             | Self::RuntimeSerializationFailed
             | Self::RuntimeInternal => 1,

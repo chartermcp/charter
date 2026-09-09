@@ -27,7 +27,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use common::{
-    FieldSpec, PermSpec, mint_api_key, register_resource, seed_admin_token, seed_user, start_db,
+    FieldSpec, PermSpec, mint_api_key, register_resource, seed_admin_key, seed_user, start_db,
 };
 
 /// Boot `state`'s router wrapped with `otel::instrument` (the layer `Server::run` applies
@@ -435,18 +435,12 @@ async fn a_registry_create_opens_a_handler_span_tagged_resources() {
 
     let test_db = start_db().await;
     let pool = &test_db.pool;
-    let (issuer, token) = seed_admin_token(pool).await;
-    let bearer = format!("Bearer {token}");
+    let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
     let state = server::AppState::new(pool.clone())
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
-    let db = state.db();
-    let state = state.with_admin_auth(server::AdminAuthState::with_dev_issuer(
-        db,
-        Arc::new(issuer),
-    ));
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -473,18 +467,12 @@ async fn a_registry_not_found_tags_the_wire_error_code_on_the_span() {
 
     let test_db = start_db().await;
     let pool = &test_db.pool;
-    let (issuer, token) = seed_admin_token(pool).await;
-    let bearer = format!("Bearer {token}");
+    let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
     let state = server::AppState::new(pool.clone())
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
-    let db = state.db();
-    let state = state.with_admin_auth(server::AdminAuthState::with_dev_issuer(
-        db,
-        Arc::new(issuer),
-    ));
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -545,18 +533,12 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
 
     let test_db = start_db().await;
     let pool = &test_db.pool;
-    let (issuer, token) = seed_admin_token(pool).await;
-    let bearer = format!("Bearer {token}");
+    let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
     let state = server::AppState::new(pool.clone())
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
-    let db = state.db();
-    let state = state.with_admin_auth(server::AdminAuthState::with_dev_issuer(
-        db,
-        Arc::new(issuer),
-    ));
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -575,7 +557,7 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
         .into_iter()
         .find(|s| s.attr("charter.auth.method").is_some())
         .expect("require_admin tagged some span with the auth method");
-    assert_eq!(tagged.attr("charter.auth.method"), Some("oidc"));
+    assert_eq!(tagged.attr("charter.auth.method"), Some("api_key"));
     assert_eq!(tagged.attr("charter.user.role"), Some("admin"));
 }
 

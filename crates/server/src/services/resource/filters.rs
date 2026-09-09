@@ -45,12 +45,12 @@ pub(super) fn filters_to_db(
 mod tests {
     use chrono::Utc;
     use db::Record;
-    use db::auth::{ServiceAccountRow, UserRow};
+    use db::auth::UserRow;
     use serde_json::json;
     use uuid::Uuid;
 
     use super::row_matches_filters;
-    use crate::handlers::auth::principal::{KeyOwner, Principal};
+    use crate::handlers::auth::principal::Principal;
 
     fn record(data: serde_json::Value) -> Record {
         Record {
@@ -64,7 +64,7 @@ mod tests {
 
     fn principal_with_id(id: Uuid) -> Principal {
         Principal::ApiKey {
-            owner: KeyOwner::User(UserRow {
+            user: UserRow {
                 id,
                 name: "Test User".to_owned(),
                 email: "test@example.com".to_owned(),
@@ -76,22 +76,8 @@ mod tests {
                 banned: None,
                 ban_reason: None,
                 ban_expires: None,
-            }),
-        }
-    }
-
-    /// A key owned by a machine identity, which has no user id at all.
-    fn service_account_principal(id: Uuid) -> Principal {
-        Principal::ApiKey {
-            owner: KeyOwner::ServiceAccount(ServiceAccountRow {
-                id,
-                name: "ci".to_owned(),
-                description: None,
-                role: "agent".to_owned(),
-                disabled: false,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }),
+                admin_since: None,
+            },
         }
     }
 
@@ -112,46 +98,6 @@ mod tests {
         assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
     }
 
-    /// A machine identity is nobody's stand-in: `claim: "id"` must resolve to
-    /// nothing for it, so a permission scoped to "rows you own" yields no rows
-    /// rather than quietly matching another identity's.
-    #[test]
-    fn row_matches_filters_fails_closed_for_a_service_account_on_the_id_claim() {
-        let account_id = Uuid::new_v4();
-        // The row is even "owned" by this account's id, and it still must not
-        // match — `id` means the acting *user*, not whoever is acting.
-        let rec = record(json!({ "owner_id": account_id.to_string() }));
-        let filters = json!([{ "field": "owner_id", "operator": "eq", "claim": "id" }]);
-        let principal = service_account_principal(account_id);
-
-        assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
-    }
-
-    /// The escape hatch that makes the fail-closed rule above usable: a
-    /// permission can scope rows to the acting service account explicitly.
-    #[test]
-    fn row_matches_filters_accepts_a_service_account_on_its_own_claim() {
-        let account_id = Uuid::new_v4();
-        let rec = record(json!({ "owner_id": account_id.to_string() }));
-        let filters =
-            json!([{ "field": "owner_id", "operator": "eq", "claim": "service_account_id" }]);
-        let principal = service_account_principal(account_id);
-
-        assert!(row_matches_filters(&rec, Some(&filters), Some(&principal)));
-    }
-
-    /// The mirror of the above: a human must not match a service-account claim.
-    #[test]
-    fn row_matches_filters_fails_closed_for_a_user_on_the_service_account_claim() {
-        let user_id = Uuid::new_v4();
-        let rec = record(json!({ "owner_id": user_id.to_string() }));
-        let filters =
-            json!([{ "field": "owner_id", "operator": "eq", "claim": "service_account_id" }]);
-        let principal = principal_with_id(user_id);
-
-        assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
-    }
-
     /// An unknown claim name fails closed for a real principal too, not just
     /// for the `claims: None` case `registry::authz`'s own tests cover.
     #[test]
@@ -159,6 +105,19 @@ mod tests {
         let user_id = Uuid::new_v4();
         let rec = record(json!({ "owner_id": user_id.to_string() }));
         let filters = json!([{ "field": "owner_id", "operator": "eq", "claim": "nonsense" }]);
+        let principal = principal_with_id(user_id);
+
+        assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));
+    }
+
+    /// Guards the removal of the `service_account_id` claim: an old permission
+    /// still naming it must yield no rows, not every row.
+    #[test]
+    fn rejects_an_unknown_claim_by_failing_closed() {
+        let user_id = Uuid::new_v4();
+        let rec = record(json!({ "owner_id": user_id.to_string() }));
+        let filters =
+            json!([{ "field": "owner_id", "operator": "eq", "claim": "service_account_id" }]);
         let principal = principal_with_id(user_id);
 
         assert!(!row_matches_filters(&rec, Some(&filters), Some(&principal)));

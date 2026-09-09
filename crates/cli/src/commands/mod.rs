@@ -4,6 +4,7 @@ mod export;
 mod fields;
 mod health;
 mod import;
+mod keys;
 mod mcp;
 mod migrate;
 mod permissions;

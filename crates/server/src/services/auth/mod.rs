@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use axum_extra::extract::cookie::Key;
 use db::Database;
-use db::auth::{Accounts, ApiKeys, ServiceAccounts, Sessions, TokenThrottles, Users};
+use db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users};
 
 pub(crate) use config::AuthConfig;
 
@@ -84,10 +84,6 @@ impl AuthState {
 
     pub(crate) fn api_keys(&self) -> ApiKeys {
         ApiKeys::new(Arc::clone(&self.db))
-    }
-
-    pub(crate) fn service_accounts(&self) -> ServiceAccounts {
-        ServiceAccounts::new(Arc::clone(&self.db))
     }
 
     pub(crate) fn token_throttles(&self) -> TokenThrottles {

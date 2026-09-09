@@ -1,31 +1,29 @@
 //! `GET /api/admin/whoami` — the signed-in operator's own record.
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use validation::{Document, resource};
 
-use crate::handlers::admin::principal::{AdminPrincipal, AdminRejection};
+use crate::services::control_plane::Operator;
 use crate::state::AppState;
 
 pub(crate) async fn handler(
     State(state): State<AppState>,
-    principal: AdminPrincipal,
-) -> Result<impl IntoResponse, AdminRejection> {
-    let telemetry = state.telemetry();
-    crate::telemetry::with_resource_span(&telemetry, "whoami", "admin", async {
-        // Includes the external identity, so an operator can tell which
-        // credential they are actually holding.
-        let attrs = json!({
-            "email": principal.admin.email,
-            "name": principal.admin.name,
-            "issuer": principal.claims.iss,
-            "subject": principal.claims.sub,
-        });
-
-        let doc: Document<Value> = Document::new(resource("admin", principal.admin.id, attrs));
-        Ok(doc.into_response_with(StatusCode::OK))
-    })
-    .await
+    Extension(operator): Extension<Operator>,
+) -> impl IntoResponse {
+    // `with_resource_span` wants a fallible body; the gate already decided, so
+    // there is nothing left here that can fail.
+    let scope = state.telemetry().resource_span("whoami", "admin");
+    scope
+        .run(async move {
+            let attrs = json!({
+                "email": operator.email,
+                "name": operator.name,
+            });
+            let doc: Document<Value> = Document::new(resource("admin", operator.user_id, attrs));
+            doc.into_response_with(StatusCode::OK)
+        })
+        .await
 }

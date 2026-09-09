@@ -1,9 +1,8 @@
 //! `/api/admin/*` — the control plane's own surface.
 //!
-//! Only `whoami` is documented. `POST /api/admin/dev-token` is mounted only
-//! under `charter dev` and doesn't exist on a deployed server, so publishing
-//! it would advertise a login that isn't real; `charter dev` prints its URL
-//! in the startup banner instead.
+//! Only `whoami` lives here. The dev-token login this endpoint once sat beside
+//! is gone; [`tests::the_dev_login_is_never_documented`] keeps it from coming
+//! back into the spec.
 
 use serde_json::{Map, Value, json};
 
@@ -25,13 +24,12 @@ pub(crate) fn add_admin_paths(paths: &mut Map<String, Value>) {
 fn whoami_operation() -> Value {
     json!({
         "summary": "Fetch the authenticated operator",
-        "description": "Resolve the caller's control-plane bearer token to the \
-            `admins` row it is bound to, along with the issuer and subject that \
-            identified them.\n\n\
-            This is the **control plane**, which is separate from `/api/auth`: \
-            it accepts only a JWT from the configured OIDC issuer, never a \
-            session cookie or an API key. Operators are provisioned out of band \
-            with `charter admin create`; a successful sign-in never creates one.",
+        "description": "Resolve the caller's credential to the operator record \
+            behind it.\n\n\
+            This is the **control plane**. It takes the same session cookie or \
+            API key `/api/auth` issues, but only from a user marked as an \
+            operator. That mark is set out of band with `charter admin`; no \
+            HTTP route grants it, and a user's `role` has no bearing on it.",
         "tags": [TAG],
         "security": [{ "BearerAuth": [] }],
         "responses": {
@@ -51,15 +49,7 @@ fn whoami_operation() -> Value {
                                     "type": "object",
                                     "properties": {
                                         "name": { "type": "string" },
-                                        "email": { "type": "string", "format": "email" },
-                                        "issuer": {
-                                            "type": "string",
-                                            "description": "The token's `iss` claim"
-                                        },
-                                        "subject": {
-                                            "type": "string",
-                                            "description": "The token's `sub` claim"
-                                        }
+                                        "email": { "type": "string", "format": "email" }
                                     }
                                 }
                             }
@@ -72,19 +62,17 @@ fn whoami_operation() -> Value {
                         "id": EXAMPLE_ID,
                         "attributes": {
                             "name": "Jane Doe",
-                            "email": "jane@example.com",
-                            "issuer": "https://idp.example.com/realms/charter",
-                            "subject": "f:1c9e:jane"
+                            "email": "jane@example.com"
                         }
                     }
                 }),
             ),
             "401": {
                 "description": "No usable control-plane credential.\n\n\
-                    Every failure renders identically — missing token, bad \
-                    signature, wrong audience, unknown operator, and disabled \
-                    operator alike — so this endpoint cannot be used to discover \
-                    which addresses are operators."
+                    Every failure renders identically — no credential, an \
+                    unknown one, an expired one, and a valid one belonging to a \
+                    non-operator alike — so this endpoint cannot be used to \
+                    discover which addresses are operators."
             }
         }
     })
@@ -103,8 +91,8 @@ mod tests {
         );
     }
 
-    /// The dev-only login must never be advertised: it does not exist on a
-    /// deployed server, and no configuration can bring it back.
+    /// The dev-only login is gone, and must never be advertised again: no
+    /// configuration can bring it back.
     #[test]
     fn the_dev_login_is_never_documented() {
         for include_registry in [false, true] {
@@ -126,7 +114,7 @@ mod tests {
                 .expect("security array")
                 .iter()
                 .any(|req| req.get("BearerAuth").is_some()),
-            "the control plane is bearer-only: {security}"
+            "the control plane must advertise a bearer credential: {security}"
         );
     }
 }

@@ -1,25 +1,24 @@
-//! The gate on `/v1/metadata` and the ledger. Requires an [`AdminPrincipal`],
-//! so a session cookie or API key can never get through.
+//! The gate on `/v1/metadata`, `/mcp`, `/api/admin` and the ledger. Delegates
+//! the decision to the configured
+//! [`ControlPlaneAuth`](crate::services::control_plane::ControlPlaneAuth).
 //!
-//! Being an admin is the entire decision, so there is no "allowed in but not
+//! Being an operator is the entire decision, so there is no "allowed in but not
 //! permitted" case and no `403` — every failure is the same `401`.
 //!
-//! On success the admin is stashed as a [`ledger::Actor`], which is how write
-//! handlers record who made a change without depending on this module.
+//! On success the operator is stashed as a [`ledger::Actor`], which is how
+//! write handlers record who made a change without depending on this module.
 
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
 use ledger::{Actor, Entity};
-use otel::AuthMethod;
 use validation::ErrorDocument;
 
-use crate::handlers::admin::principal::AdminPrincipal;
 use crate::state::AppState;
 
-/// Role recorded on traces. Fixed, because admins don't have roles — it exists
-/// so control-plane traffic is separable on a dashboard.
+/// Role recorded on traces. Fixed, because being an operator isn't a role — it
+/// exists so control-plane traffic is separable on a dashboard.
 const ADMIN_ROLE_ATTR: &str = "admin";
 
 /// Reject anyone who isn't a control-plane operator.
@@ -30,37 +29,34 @@ pub(crate) async fn require_admin(
 ) -> Response {
     let (mut parts, body) = req.into_parts();
 
-    let principal = match AdminPrincipal::from_request_parts(&mut parts, &state).await {
-        Ok(principal) => principal,
-        Err(err) => {
-            tracing::warn!(auth.error = %err, "control-plane principal resolution failed");
-            return unauthorized();
-        }
+    let Ok(operator) = state.control_plane_auth().resolve(&mut parts, &state).await else {
+        return unauthorized();
     };
 
     // Mirrors `resource_context`, so these requests still show up on the
     // auth dashboards.
     let scope = state.telemetry().current();
-    scope.auth_method(AuthMethod::Oidc);
+    scope.auth_method(operator.auth_method);
     scope.user_role(ADMIN_ROLE_ATTR);
 
-    // The label carries the external identity, so an audit record names more
-    // than the local row.
+    let label = operator.detail.as_ref().map_or_else(
+        || operator.name.clone(),
+        |detail| format!("{} ({detail})", operator.name),
+    );
     parts.extensions.insert(Actor(Entity {
         kind: "admin".to_owned(),
-        id: principal.admin.id.to_string(),
-        label: Some(format!(
-            "{} ({}#{})",
-            principal.admin.name, principal.claims.iss, principal.claims.sub
-        )),
+        id: operator.user_id.to_string(),
+        label: Some(label),
     }));
+    parts.extensions.insert(operator);
 
     next.run(Request::from_parts(parts, body)).await
 }
 
 /// The one response for every rejection. Telling them apart would let a caller
-/// work out which addresses are operators.
-fn unauthorized() -> Response {
+/// work out which addresses are operators. Shared with the `?registry=true`
+/// openapi variant, which gates on the same credential.
+pub(crate) fn unauthorized() -> Response {
     ErrorDocument::single(
         StatusCode::UNAUTHORIZED,
         "unauthorized",

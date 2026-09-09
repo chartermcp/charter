@@ -1,80 +1,105 @@
-//! `--json` output shapes for `charter admin`. Wrappers exist where the
-//! shape on the wire differs from `db::auth::AdminRow` (identities on
-//! list; no password hash; `snake_case` keys matching the rest of the CLI).
+//! `--json` output shapes for `charter admin`. Dedicated wrappers so a listing
+//! carries only what an operator needs, and CLI keys stay `snake_case`.
 
 use serde::Serialize;
+use serde_json::{Value, json};
 
-/// `--json` shape for `admin ls`.
+/// `--json` shape for `admin ls`, `admin grant`, and `admin revoke`.
 #[derive(Serialize)]
 pub(super) struct AdminListItem<'a> {
     pub id: uuid::Uuid,
     pub email: &'a str,
     pub name: &'a str,
-    pub disabled: bool,
-    pub identities: Vec<IdentityRef<'a>>,
+    /// The grant time as an RFC3339 string, or null after a revoke.
+    pub admin_since: Value,
 }
 
-/// One bound IdP identity, as listed under `--json`.
-#[derive(Serialize)]
-pub(super) struct IdentityRef<'a> {
-    pub issuer: &'a str,
-    pub subject: &'a str,
+impl<'a> From<&'a db::auth::UserRow> for AdminListItem<'a> {
+    fn from(row: &'a db::auth::UserRow) -> Self {
+        Self {
+            id: row.id,
+            email: &row.email,
+            name: &row.name,
+            admin_since: json!(row.admin_since),
+        }
+    }
 }
 
-/// `--json` shape for `admin create` and enable/disable.
+/// `--json` shape for `admin create`. The key plaintext is here because this is
+/// the only time it exists anywhere.
 #[derive(Serialize)]
 pub(super) struct AdminCreated<'a> {
     pub id: uuid::Uuid,
     pub email: &'a str,
     pub name: &'a str,
-    pub disabled: bool,
-}
-
-/// `--json` shape for `admin link-identity`.
-#[derive(Serialize)]
-pub(super) struct IdentityLinked<'a> {
-    pub email: &'a str,
-    pub issuer: &'a str,
-    pub subject: &'a str,
-}
-
-/// `--json` shape for `admin delete`.
-#[derive(Serialize)]
-pub(super) struct AdminDeleted<'a> {
-    pub id: uuid::Uuid,
-    pub email: &'a str,
+    pub admin_since: Value,
+    pub key: &'a str,
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
-    #[test]
-    fn admin_deleted_has_exactly_id_and_email() {
-        let deleted = AdminDeleted {
-            id: uuid::Uuid::nil(),
-            email: "jane@example.com",
-        };
+    const TIMESTAMP: &str = "2026-08-12T03:04:05Z";
+    const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-        let value = serde_json::to_value(&deleted).unwrap();
+    // Built via `from_value` rather than a struct literal: this crate has no
+    // direct `chrono` dependency, and `UserRow` derives `Deserialize`.
+    fn admin_row(admin_since: &Value) -> db::auth::UserRow {
+        serde_json::from_value(json!({
+            "id": NIL_ID,
+            "name": "Jane Doe",
+            "email": "jane@example.com",
+            "email_verified": true,
+            "image": null,
+            "created_at": TIMESTAMP,
+            "updated_at": TIMESTAMP,
+            "role": "admin",
+            "banned": false,
+            "ban_reason": null,
+            "ban_expires": null,
+            "admin_since": admin_since,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn admin_list_item_carries_the_grant_time_as_rfc3339() {
+        let row = admin_row(&json!(TIMESTAMP));
+
+        let value = serde_json::to_value(AdminListItem::from(&row)).unwrap();
         let object = value.as_object().unwrap();
 
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["email", "id"]);
-        assert_eq!(object["email"], json!("jane@example.com"));
-        assert_eq!(object["id"], json!(uuid::Uuid::nil()));
+        assert_eq!(keys, ["admin_since", "email", "id", "name"]);
+        assert_eq!(object["admin_since"], json!(TIMESTAMP));
+        assert_eq!(object["id"], json!(NIL_ID));
     }
 
     #[test]
-    fn admin_created_has_id_email_name_and_disabled() {
+    fn a_revoked_admin_keeps_the_admin_since_key_as_null() {
+        let row = admin_row(&Value::Null);
+
+        let value = serde_json::to_value(AdminListItem::from(&row)).unwrap();
+        let object = value.as_object().unwrap();
+
+        assert!(
+            object.contains_key("admin_since"),
+            "the key must be present so agents can rely on it, not omitted"
+        );
+        assert_eq!(object["admin_since"], Value::Null);
+    }
+
+    #[test]
+    fn admin_created_carries_the_key_once() {
         let created = AdminCreated {
             id: uuid::Uuid::nil(),
             email: "jane@example.com",
             name: "Jane Doe",
-            disabled: false,
+            admin_since: json!(TIMESTAMP),
+            key: "sna_secret",
         };
 
         let value = serde_json::to_value(&created).unwrap();
@@ -82,8 +107,9 @@ mod tests {
 
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["disabled", "email", "id", "name"]);
-        assert_eq!(object["disabled"], json!(false));
+        assert_eq!(keys, ["admin_since", "email", "id", "key", "name"]);
+        assert_eq!(object["key"], json!("sna_secret"));
+        assert!(object.get("token_hash").is_none());
     }
 
     #[test]
@@ -93,28 +119,5 @@ mod tests {
         let value = serde_json::to_value(&rows).unwrap();
 
         assert_eq!(value, json!([]));
-    }
-
-    #[test]
-    fn admin_list_item_nests_identities() {
-        let item = AdminListItem {
-            id: uuid::Uuid::nil(),
-            email: "jane@example.com",
-            name: "Jane Doe",
-            disabled: false,
-            identities: vec![IdentityRef {
-                issuer: "https://idp.example",
-                subject: "abc",
-            }],
-        };
-
-        let value = serde_json::to_value(&item).unwrap();
-
-        assert_eq!(
-            value["identities"][0]["issuer"],
-            json!("https://idp.example")
-        );
-        assert_eq!(value["identities"][0]["subject"], json!("abc"));
-        assert_eq!(value["disabled"], json!(false));
     }
 }

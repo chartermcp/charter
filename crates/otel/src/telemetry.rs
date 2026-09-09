@@ -478,7 +478,7 @@ pub enum AuthMethod {
     ApiKey,
     /// A cookie-backed session.
     Session,
-    /// A control-plane bearer JWT, validated against the configured issuer.
+    /// A JWT, set by an external control-plane auth provider.
     Oidc,
     /// No principal was resolved.
     Anonymous,

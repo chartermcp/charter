@@ -37,7 +37,7 @@
 
 use std::sync::Arc;
 
-use db::auth::{ApiKeyOwner, ApiKeys, CreateApiKey, CreateUser, Users};
+use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
 use db::{CreateField, CreateResource, Fields, Resources};
 use integration_tests::{SpawnOptions, TestApp, step, unique_email};
 use rmcp::model::{
@@ -191,7 +191,7 @@ async fn seed_user_with_role(app: &TestApp, role: &str) -> String {
     let plaintext = server::tokens::random_api_key(server::tokens::DEFAULT_API_KEY_PREFIX);
     ApiKeys::new(Arc::clone(&db))
         .create(CreateApiKey {
-            owner: ApiKeyOwner::User(user.id),
+            user_id: user.id,
             name: Some("mcp test key".to_owned()),
             token_prefix: server::tokens::key_prefix_hint(&plaintext, 6),
             token_hash: server::tokens::hash_api_key(&plaintext),

@@ -484,8 +484,8 @@ async fn step_metadata_subresources_reject_non_admin(app: &TestApp) {
         let collection = app.url(&format!("/v1/metadata/{sub}"));
         let item = app.url(&format!("/v1/metadata/{sub}/{}", Uuid::new_v4()));
 
-        // 401 rather than 403 throughout: control-plane access is membership in
-        // `admins`, so there is no authenticated-but-unauthorized state to
+        // 401 rather than 403 throughout: control-plane access is `admin_since`
+        // being set, so there is no authenticated-but-unauthorized state to
         // report — and a distinct status would leak who is an operator.
         let get = user.get(&collection).send().await.expect("user get");
         assert_eq!(get.status(), 401, "non-admin GET {sub}");

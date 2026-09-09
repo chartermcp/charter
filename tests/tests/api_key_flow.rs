@@ -272,20 +272,15 @@ async fn step_create_and_revoke_db_state(app: &TestApp) {
         .await
         .expect("user row");
 
-    let row: (Option<Uuid>, Option<Uuid>, Option<String>, bool) = sqlx::query_as(
-        "SELECT user_id, service_account_id, name, enabled FROM metadata_api_keys WHERE id = $1",
-    )
-    .bind(key_uuid)
-    .fetch_one(&app.pool)
-    .await
-    .expect("api-key row exists");
-    assert_eq!(row.0, Some(user_id), "key is owned by the caller");
-    assert_eq!(
-        row.1, None,
-        "an HTTP-minted key has no service-account owner"
-    );
-    assert_eq!(row.2.as_deref(), Some("smoke-test"), "key name persisted");
-    assert!(row.3, "freshly minted key is not disabled");
+    let row: (Uuid, Option<String>, bool) =
+        sqlx::query_as("SELECT user_id, name, enabled FROM metadata_api_keys WHERE id = $1")
+            .bind(key_uuid)
+            .fetch_one(&app.pool)
+            .await
+            .expect("api-key row exists");
+    assert_eq!(row.0, user_id, "key is owned by the caller");
+    assert_eq!(row.1.as_deref(), Some("smoke-test"), "key name persisted");
+    assert!(row.2, "freshly minted key is not disabled");
 
     let revoke = app
         .client

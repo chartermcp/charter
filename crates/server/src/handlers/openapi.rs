@@ -10,15 +10,15 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{FromRequestParts, Query, State};
+use axum::extract::{Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::get;
 use db::{Fields, FieldsFilter, Permissions, PermissionsFilter, Resources};
 use serde_json::Value;
 
-use crate::handlers::admin::principal::AdminPrincipal;
+use crate::middleware::require_admin::unauthorized;
 use crate::state::AppState;
 
 /// Query-param flag toggled by `?registry=true`; any other value is off.
@@ -81,10 +81,14 @@ async fn build(
     // `?registry=true` documents the admin-only `/v1/metadata/*` path
     // shapes, so that variant needs the same credential the routes
     // themselves require.
-    if include_registry {
-        if let Err(rejection) = AdminPrincipal::from_request_parts(parts, state).await {
-            return Err(rejection.into_response());
-        }
+    if include_registry
+        && state
+            .control_plane_auth()
+            .resolve(parts, state)
+            .await
+            .is_err()
+    {
+        return Err(unauthorized());
     }
 
     let db = state.db();

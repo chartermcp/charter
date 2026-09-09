@@ -1,23 +1,20 @@
-use db::auth::{ApiKeyOwner, ApiKeys, CreateApiKey, ServiceAccounts};
+use db::auth::{ApiKeys, UpdateUser, UserRow, Users};
 use prompt::Select;
-use server::tokens;
+use types::Patch;
 
-use super::json::{AccountDeleted, AccountJson, KeyCreated, KeyListItem, KeyRevoked};
-use super::{KeyCommand, Partial};
+use super::json::{AccountDeleted, AccountJson};
+use super::{KeyCommand, LS_COMMAND, Partial};
+use crate::commands::keys;
 use crate::{interactive, output};
 
 pub(super) async fn handle_create(
-    accounts: &ServiceAccounts,
+    users: &Users,
     json: bool,
+    email: Option<String>,
     name: Option<String>,
     role: Option<String>,
-    description: Option<String>,
 ) -> crate::Result<()> {
-    let given = Partial {
-        name,
-        role,
-        description,
-    };
+    let given = Partial { email, name, role };
     let input = match given.complete() {
         Ok(input) => input,
         Err(given) if interactive::available(json) => {
@@ -26,15 +23,14 @@ pub(super) async fn handle_create(
         }
         Err(given) => return Err(interactive::missing(given.missing_arg(), json)),
     };
-    let row = accounts
-        .create(input)
-        .await
-        .map_err(crate::CliError::from)?;
+    let row = users.create(input).await.map_err(crate::CliError::from)?;
     note(
         json,
         format_args!(
-            "Created service account `{}` with role `{}`",
-            row.name, row.role
+            "Created service account `{}` with role `{}`. It has no password, so it can \
+             only act through an API key.",
+            row.email,
+            row.role.as_deref().unwrap_or("none")
         ),
     )?;
     if json {
@@ -44,8 +40,11 @@ pub(super) async fn handle_create(
     }
 }
 
-pub(super) async fn handle_list(accounts: &ServiceAccounts, json: bool) -> crate::Result<()> {
-    let rows = accounts.list().await.map_err(crate::CliError::from)?;
+pub(super) async fn handle_list(users: &Users, json: bool) -> crate::Result<()> {
+    let rows = users
+        .list_without_credentials()
+        .await
+        .map_err(crate::CliError::from)?;
     if json {
         let payload: Vec<AccountJson<'_>> = rows.iter().map(AccountJson::from).collect();
         return crate::json::print(&payload);
@@ -55,64 +54,69 @@ pub(super) async fn handle_list(accounts: &ServiceAccounts, json: bool) -> crate
         return Ok(());
     }
     for row in rows {
-        let state = if row.disabled { "disabled" } else { "enabled" };
+        let state = if row.is_actively_banned() {
+            "disabled"
+        } else {
+            "enabled"
+        };
         output::result(format_args!(
-            "{}\t{}\t{}\t{}",
-            row.id, row.name, row.role, state
+            "{}\t{}\t{}\t{}\t{}",
+            row.id,
+            row.email,
+            row.name,
+            row.role.as_deref().unwrap_or(""),
+            state
         ))?;
     }
     Ok(())
 }
 
-pub(super) async fn handle_set_disabled(
-    accounts: &ServiceAccounts,
+/// Disable by banning: the ban check the data plane already runs on every
+/// request is what stops the account's keys, so there is no second switch.
+pub(super) async fn handle_set_banned(
+    users: &Users,
     json: bool,
-    name: &str,
-    disabled: bool,
+    email: &str,
+    banned: bool,
 ) -> crate::Result<()> {
-    let row = require_account(accounts, name).await?;
-    accounts
-        .set_disabled(row.id, disabled)
+    let row = keys::require_user(users, email, LS_COMMAND).await?;
+    let updated = users
+        .update(
+            row.id,
+            UpdateUser {
+                banned: Patch::Set(banned),
+                ..Default::default()
+            },
+        )
         .await
-        .map_err(crate::CliError::from)?;
-    if disabled {
+        .map_err(crate::CliError::from)?
+        .unwrap_or(row);
+
+    if banned {
         note(
             json,
             format_args!(
-                "Disabled `{name}`. Its keys stop authenticating within 60s \
+                "Disabled `{email}`. Its keys stop authenticating within 60s \
                  (the auth cache TTL)."
             ),
         )?;
     } else {
-        note(json, format_args!("Enabled `{name}`."))?;
+        note(json, format_args!("Enabled `{email}`."))?;
     }
     if json {
-        crate::json::print(&AccountJson {
-            id: row.id,
-            name: &row.name,
-            description: row.description.as_deref(),
-            role: &row.role,
-            disabled,
-        })?;
+        crate::json::print(&AccountJson::from(&updated))?;
     }
     Ok(())
 }
 
-pub(super) async fn handle_delete(
-    accounts: &ServiceAccounts,
-    json: bool,
-    name: &str,
-) -> crate::Result<()> {
-    let row = require_account(accounts, name).await?;
-    accounts
-        .delete(row.id)
-        .await
-        .map_err(crate::CliError::from)?;
-    note(json, format_args!("Deleted `{name}` and all of its keys."))?;
+pub(super) async fn handle_delete(users: &Users, json: bool, email: &str) -> crate::Result<()> {
+    let row = keys::require_user(users, email, LS_COMMAND).await?;
+    users.delete(row.id).await.map_err(crate::CliError::from)?;
+    note(json, format_args!("Deleted `{email}` and all of its keys."))?;
     if json {
         crate::json::print(&AccountDeleted {
             id: row.id,
-            name: &row.name,
+            email: &row.email,
         })?;
     }
     Ok(())
@@ -120,9 +124,9 @@ pub(super) async fn handle_delete(
 
 /// The account a key belongs to: given on the command line, or picked from the
 /// accounts that exist. A lookup failure falls back to typing one, leaving
-/// `require_account` to report the real problem.
-async fn resolve_account_name(
-    accounts: &ServiceAccounts,
+/// `require_user` to report the real problem.
+async fn resolve_account_email(
+    users: &Users,
     given: Option<&str>,
     json: bool,
 ) -> crate::Result<String> {
@@ -130,25 +134,25 @@ async fn resolve_account_name(
         return Ok(given.to_owned());
     }
     if !interactive::available(json) {
-        return Err(interactive::missing("--name", json));
+        return Err(interactive::missing("--email", json));
     }
 
-    let names: Vec<String> = accounts
-        .list()
+    let emails: Vec<String> = users
+        .list_without_credentials()
         .await
-        .map(|rows| rows.into_iter().map(|row| row.name).collect())
+        .map(|rows| rows.into_iter().map(|row: UserRow| row.email).collect())
         .unwrap_or_default();
 
     let (mut reader, mut writer) = interactive::streams();
-    if names.is_empty() {
+    if emails.is_empty() {
         return interactive::ask(
-            interactive::identifier("Service account name"),
+            interactive::identifier("Service account email"),
             &mut reader,
             &mut writer,
         );
     }
     interactive::select(
-        Select::new("Service account", names).default(0),
+        Select::new("Service account", emails).default(0),
         interactive::Menus::detect(),
         &mut reader,
         &mut writer,
@@ -156,134 +160,24 @@ async fn resolve_account_name(
 }
 
 pub(super) async fn handle_key(
-    accounts: &ServiceAccounts,
-    keys: &ApiKeys,
+    users: &Users,
+    api_keys: &ApiKeys,
     json: bool,
     command: &KeyCommand,
 ) -> crate::Result<()> {
     match command {
-        KeyCommand::Create { name, label } => {
-            handle_key_create(accounts, keys, json, name.as_deref(), label.as_deref()).await
+        KeyCommand::Create { email, label } => {
+            let email = resolve_account_email(users, email.as_deref(), json).await?;
+            keys::handle_key_create(users, api_keys, json, &email, LS_COMMAND, label.as_deref())
+                .await
         }
-        KeyCommand::List { name } => handle_key_list(accounts, keys, json, name).await,
-        KeyCommand::Revoke { id, .. } => handle_key_revoke(keys, json, *id).await,
+        KeyCommand::List { email } => {
+            keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await
+        }
+        KeyCommand::Revoke { id, .. } => {
+            keys::handle_key_revoke(api_keys, json, *id, "charter service-account key ls").await
+        }
     }
-}
-
-async fn handle_key_create(
-    accounts: &ServiceAccounts,
-    keys: &ApiKeys,
-    json: bool,
-    name: Option<&str>,
-    label: Option<&str>,
-) -> crate::Result<()> {
-    let name = resolve_account_name(accounts, name, json).await?;
-    let account = require_account(accounts, &name).await?;
-    let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
-
-    let row = keys
-        .create(CreateApiKey {
-            owner: ApiKeyOwner::ServiceAccount(account.id),
-            name: label.map(str::to_owned),
-            token_prefix: tokens::key_prefix_hint(&plaintext, 6),
-            token_hash: tokens::hash_api_key(&plaintext),
-            expires_at: None,
-        })
-        .await
-        .map_err(crate::CliError::from)?;
-
-    // Status to stderr, key to stdout, so `... | pbcopy` gets only the
-    // key. This is the only time the plaintext exists anywhere.
-    note(
-        json,
-        format_args!("Created key for `{name}`. Copy it now — only its hash is stored."),
-    )?;
-    if json {
-        crate::json::print(&KeyCreated {
-            id: row.id,
-            account: &name,
-            name: row.name.as_deref(),
-            key: &plaintext,
-        })
-    } else {
-        output::result(format_args!("{plaintext}"))
-    }
-}
-
-async fn handle_key_list(
-    accounts: &ServiceAccounts,
-    keys: &ApiKeys,
-    json: bool,
-    name: &str,
-) -> crate::Result<()> {
-    let account = require_account(accounts, name).await?;
-    let rows = keys
-        .list_for_service_account(account.id)
-        .await
-        .map_err(crate::CliError::from)?;
-    if json {
-        let payload: Vec<KeyListItem<'_>> = rows
-            .iter()
-            .map(|row| KeyListItem {
-                id: row.id,
-                token_prefix: &row.token_prefix,
-                name: row.name.as_deref(),
-                enabled: row.enabled,
-            })
-            .collect();
-        return crate::json::print(&payload);
-    }
-    if rows.is_empty() {
-        output::status(format_args!("No keys for `{name}`."))?;
-        return Ok(());
-    }
-    for row in rows {
-        let state = if row.enabled { "enabled" } else { "disabled" };
-        output::result(format_args!(
-            "{}\t{}…\t{}\t{}",
-            row.id,
-            row.token_prefix,
-            row.name.unwrap_or_default(),
-            state
-        ))?;
-    }
-    Ok(())
-}
-
-async fn handle_key_revoke(keys: &ApiKeys, json: bool, id: uuid::Uuid) -> crate::Result<()> {
-    let deleted = keys.delete(id).await.map_err(crate::CliError::from)?;
-    if !deleted {
-        return Err(crate::CliError::not_found(
-            format!("no key with id {id}"),
-            "charter service-account key ls",
-        ));
-    }
-    note(
-        json,
-        format_args!("Revoked key {id}. It stops authenticating within 60s (the auth cache TTL)."),
-    )?;
-    if json {
-        crate::json::print(&KeyRevoked { id })?;
-    }
-    Ok(())
-}
-
-/// Look up by name, turning "no such account" into a clear CLI error rather
-/// than a silent no-op.
-async fn require_account(
-    accounts: &ServiceAccounts,
-    name: &str,
-) -> crate::Result<db::auth::ServiceAccountRow> {
-    accounts
-        .find_by_name(name)
-        .await
-        .map_err(crate::CliError::from)?
-        .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("no service account named `{name}`"),
-                "charter service-account ls",
-            )
-        })
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.

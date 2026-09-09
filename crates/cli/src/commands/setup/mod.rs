@@ -24,7 +24,6 @@ Examples:
 const COMPOSE_FILE: &str = "compose.yaml";
 const ENV_FILE: &str = ".env";
 const GITIGNORE_FILE: &str = ".gitignore";
-const REALM_FILE: &str = "deploy/keycloak/realm-charter-dev.json";
 
 /// Fallback when an API name has no characters usable in a Postgres identifier.
 const FALLBACK_SLUG: &str = "charter";
@@ -34,9 +33,8 @@ const FALLBACK_SLUG: &str = "charter";
 /// Writes a compose.yaml with Postgres and a Grafana/OTel stack ready to
 /// start, a .env pointing at them, and a .gitignore that keeps the .env out
 /// of git, into the directory given as PATH or the current one. Prompts for
-/// an API name and for whether to include Keycloak for local OIDC testing,
-/// offers to start a git repository, and prints the command that registers
-/// the MCP server with any agent CLI found on this machine.
+/// an API name, offers to start a git repository, and prints the command that
+/// registers the MCP server with any agent CLI found on this machine.
 ///
 /// Safe to re-run: a file that already exists is left alone and reported as
 /// skipped, unless --force is given. Run charter dev next.
@@ -75,23 +73,18 @@ impl SetupArgs {
         let name = resolve_name(yes, default_name(&project_dir).as_deref())?;
         let slug = slug(&name);
 
-        let keycloak = confirm(yes, "Include Keycloak for local OIDC testing?", false)?;
-
         write_file(
             &project_dir,
             COMPOSE_FILE,
-            &templates::render_compose(&slug, keycloak),
+            &templates::render_compose(&slug),
             self.force,
         )?;
         write_file(
             &project_dir,
             ENV_FILE,
-            &templates::render_env(&name, &slug, keycloak),
+            &templates::render_env(&name, &slug),
             self.force,
         )?;
-        if keycloak {
-            write_file(&project_dir, REALM_FILE, templates::REALM_JSON, self.force)?;
-        }
         ignore_env_file(&project_dir)?;
 
         if clients::on_path("docker") {
@@ -106,7 +99,7 @@ impl SetupArgs {
         maybe_git_init(&project_dir, yes)?;
 
         clients::report_registration_commands(&project_dir)?;
-        print_next_steps(self.path.as_deref(), &project_dir, &cwd, keycloak)?;
+        print_next_steps(self.path.as_deref(), &project_dir, &cwd)?;
         Ok(())
     }
 }
@@ -237,8 +230,8 @@ fn ignore_env_file(dir: &Path) -> Result<()> {
 
 /// Write, skip an existing file, or overwrite it with `force`.
 ///
-/// `name` may be a nested path (e.g. the Keycloak realm file), so the parent
-/// is created recursively rather than assumed to exist.
+/// `name` may be a nested path, so the parent is created recursively rather
+/// than assumed to exist.
 fn write_file(dir: &Path, name: &str, contents: &str, force: bool) -> Result<bool> {
     let path = dir.join(name);
     if path.exists() && !force {
@@ -289,25 +282,15 @@ fn maybe_git_init(dir: &Path, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn print_next_steps(
-    path_arg: Option<&Path>,
-    project_dir: &Path,
-    cwd: &Path,
-    keycloak: bool,
-) -> Result<()> {
+fn print_next_steps(path_arg: Option<&Path>, project_dir: &Path, cwd: &Path) -> Result<()> {
     let cd = match path_arg {
         Some(path) if project_dir != cwd => format!("  cd {}\n", path.display()),
         _ => String::new(),
     };
-    let keycloak_line = if keycloak {
-        "  docker compose --profile keycloak up -d\n"
-    } else {
-        ""
-    };
     // `charter mcp` and `charter dev` both apply the schema on startup,
     // so `charter migrate` isn't a step a new project has to take.
     output::status(format_args!(
-        "\nNext steps:\n{cd}  docker compose up -d\n{keycloak_line}  charter dev"
+        "\nNext steps:\n{cd}  docker compose up -d\n  charter dev"
     ))
 }
 
@@ -446,9 +429,9 @@ mod tests {
     fn write_file_creates_missing_parent_directories_for_a_nested_name() {
         let dir = scratch_dir("write-nested");
 
-        let wrote = write_file(&dir, "deploy/keycloak/realm.json", "{}", false).unwrap();
+        let wrote = write_file(&dir, "config/nested/settings.json", "{}", false).unwrap();
 
-        let contents = fs::read_to_string(dir.join("deploy/keycloak/realm.json")).unwrap();
+        let contents = fs::read_to_string(dir.join("config/nested/settings.json")).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert!(wrote);
         assert_eq!(contents, "{}");

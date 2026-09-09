@@ -8,7 +8,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::Utc;
-use db::auth::{ApiKeyOwner, CreateApiKey};
+use db::auth::CreateApiKey;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use validation::{Document, Valid, resource};
@@ -74,7 +74,7 @@ pub(crate) async fn handler(
         let row = auth
             .api_keys()
             .create(CreateApiKey {
-                owner: ApiKeyOwner::User(user.id),
+                user_id: user.id,
                 name,
                 token_prefix: tokens::key_prefix_hint(&plaintext, 6),
                 token_hash: tokens::hash_api_key(&plaintext),

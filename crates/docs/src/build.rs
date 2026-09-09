@@ -65,11 +65,10 @@ const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
         "control-plane",
         "Control Plane",
         "Administering Charter itself: the registry, the metadata surface, and \
-         the ledger. This is a separate plane from the endpoints above — it \
-         accepts only a bearer JWT from the configured OIDC issuer, never a \
-         session cookie or an API key, whatever role that credential carries. \
-         Operators are provisioned out of band with `charter admin create`; a \
-         successful sign-in never creates one.",
+         the ledger. It takes the same session cookie or API key as the \
+         endpoints above, but only from a user marked as an operator. That \
+         mark is set out of band with `charter admin`; no HTTP route grants \
+         it, and a user's role has no bearing on it.",
         CONTROL_PLANE_OPS,
     ),
 ];

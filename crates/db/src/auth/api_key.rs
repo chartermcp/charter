@@ -7,24 +7,6 @@ use uuid::Uuid;
 
 use crate::{Database, DatabaseError, DatabaseExt, Result};
 
-/// Who a key belongs to. An enum rather than two `Option`s, so callers can't
-/// end up handling an owner that is neither or both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ApiKeyOwner {
-    User(Uuid),
-    ServiceAccount(Uuid),
-}
-
-impl ApiKeyOwner {
-    /// The underlying row id, whichever arm this is.
-    #[must_use]
-    pub const fn id(&self) -> Uuid {
-        match self {
-            Self::User(id) | Self::ServiceAccount(id) => *id,
-        }
-    }
-}
-
 /// An API key.
 ///
 /// `token_hash` is a plain SHA-256 of the key, not a password hash: the key is
@@ -39,9 +21,7 @@ pub struct ApiKeyRow {
     #[serde(rename = "tokenHash", alias = "token_hash")]
     pub token_hash: String,
     #[serde(rename = "userId", alias = "user_id")]
-    pub user_id: Option<Uuid>,
-    #[serde(rename = "serviceAccountId", alias = "service_account_id")]
-    pub service_account_id: Option<Uuid>,
+    pub user_id: Uuid,
     pub enabled: bool,
     #[serde(rename = "expiresAt", alias = "expires_at")]
     pub expires_at: Option<DateTime<Utc>>,
@@ -55,25 +35,10 @@ pub struct ApiKeyRow {
     pub updated_at: DateTime<Utc>,
 }
 
-impl ApiKeyRow {
-    /// Who this key belongs to.
-    ///
-    /// `None` means the row has no owner, which the database shouldn't allow.
-    /// Treat it as corrupt and refuse the key rather than guessing.
-    #[must_use]
-    pub const fn owner(&self) -> Option<ApiKeyOwner> {
-        match (self.user_id, self.service_account_id) {
-            (Some(id), None) => Some(ApiKeyOwner::User(id)),
-            (None, Some(id)) => Some(ApiKeyOwner::ServiceAccount(id)),
-            (Some(_), Some(_)) | (None, None) => None,
-        }
-    }
-}
-
 /// Insert input for [`ApiKeys::create`].
 #[derive(Debug, Clone)]
 pub struct CreateApiKey {
-    pub owner: ApiKeyOwner,
+    pub user_id: Uuid,
     pub name: Option<String>,
     /// Leading characters of the plaintext, for display.
     pub token_prefix: String,
@@ -128,33 +93,14 @@ impl ApiKeys {
             .map_err(Into::into)
     }
 
-    pub async fn list_for_service_account(&self, account_id: Uuid) -> Result<Vec<ApiKeyRow>> {
-        self.db
-            .query_as::<ApiKeyRow>(
-                "SELECT to_jsonb(k) FROM metadata_api_keys k \
-                 WHERE k.service_account_id = $1::uuid ORDER BY k.created_at DESC",
-                &[json!(account_id)],
-            )
-            .await
-            .map_err(Into::into)
-    }
-
     pub async fn create(&self, input: CreateApiKey) -> Result<ApiKeyRow> {
-        // Only one of the two columns is ever bound; the table's CHECK
-        // constraint is what actually guarantees that, so a future caller
-        // can't quietly set both.
-        let (user_id, service_account_id) = match input.owner {
-            ApiKeyOwner::User(id) => (Some(id), None),
-            ApiKeyOwner::ServiceAccount(id) => (None, Some(id)),
-        };
-
         let rows = self
             .db
             .query_as::<ApiKeyRow>(
                 "WITH inserted AS (
                      INSERT INTO metadata_api_keys
-                         (name, token_prefix, token_hash, user_id, service_account_id, expires_at)
-                     VALUES ($1, $2, $3, $4::uuid, $5::uuid, $6::timestamptz)
+                         (name, token_prefix, token_hash, user_id, expires_at)
+                     VALUES ($1, $2, $3, $4::uuid, $5::timestamptz)
                      RETURNING *
                  )
                  SELECT to_jsonb(inserted) FROM inserted",
@@ -162,8 +108,7 @@ impl ApiKeys {
                     json!(input.name),
                     json!(input.token_prefix),
                     json!(input.token_hash),
-                    json!(user_id),
-                    json!(service_account_id),
+                    json!(input.user_id),
                     json!(input.expires_at),
                 ],
             )

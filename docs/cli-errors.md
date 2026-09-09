@@ -154,7 +154,6 @@ Credentials. Both are rare, and the detail carries the cause from the underlying
 | Code | Exit | Fires when | What to do |
 | --- | --- | --- | --- |
 | `auth.hash_failed` | 1 | Password hashing failed. | Read the detail. Worth reporting if you can reproduce it. |
-| `auth.key_generation_failed` | 1 | Generating a signing key for the dev issuer failed. | Read the detail. Worth reporting if you can reproduce it. |
 
 ### `prompt.*`
 
@@ -172,6 +171,6 @@ Everything else.
 
 | Code | Exit | Fires when | What to do |
 | --- | --- | --- | --- |
-| `runtime.production_refused` | 6 | A development-only path ran against something that looks like a real deployment. That covers `charter dev` with `APP_ENV=production` or with an existing control-plane admin, and `admin create --password` in production. | Use `charter serve` with `OIDC_ISSUER_URL`. If you are certain, `charter dev` takes `--dangerously-allow-existing-admins`. |
+| `runtime.production_refused` | 6 | `charter dev` ran against something that looks like a real deployment: `APP_ENV=production`, or a database that already has a control-plane admin. | Use `charter serve`, then `charter admin grant --email ...` to name an operator (`charter admin create` if the person has no user yet). If you are certain, `charter dev` takes `--dangerously-allow-existing-admins`. |
 | `runtime.serialization_failed` | 1 | Rendering output as JSON failed. | Rare. Worth reporting if you can reproduce it. |
 | `runtime.internal` | 1 | Anything without a more specific code. | If you can reproduce it, please open an issue. Most failures should carry a better code than this. |

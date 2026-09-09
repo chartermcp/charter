@@ -1,18 +1,16 @@
 //! Who can reach `/v1/metadata`.
 //!
-//! It takes a bearer JWT matching a row in `admins`. Nothing about a user grants
-//! it, which is why `admins` is its own table — see
-//! [`step_a_user_whose_role_column_says_admin_is_still_refused`].
+//! It takes an ordinary Charter credential — session cookie or API key — whose
+//! user has `admin_since` set. The free-text `role` column has nothing to do
+//! with it, which is what
+//! [`step_a_user_whose_role_column_says_admin_is_still_refused`] pins.
 //!
 //! Every rejection is `401`, never `403`, so nobody can probe which addresses
 //! are operators.
 //!
-//! Rejecting a data-plane API key or service-account key is covered by
-//! `plane_isolation.rs`, not duplicated here.
-//!
 //! Chained onto one `TestApp::spawn()` so a single Postgres testcontainer
-//! covers every gate behavior; each step uses its own unique admin email so
-//! steps stay independent even though they share the `admins` table.
+//! covers every gate behavior; each step uses its own unique address so steps
+//! stay independent.
 
 #![allow(
     clippy::unwrap_used,
@@ -55,6 +53,15 @@ async fn mint_api_key(app: &TestApp, client: &reqwest::Client) -> String {
         .to_owned()
 }
 
+async fn get_resources_with_key(app: &TestApp, key: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(app.url(RESOURCES_PATH))
+        .bearer_auth(key)
+        .send()
+        .await
+        .expect("request completes")
+}
+
 async fn assert_unauthorized(response: reqwest::Response) {
     assert_eq!(response.status(), 401);
     let body: Value = response.json().await.expect("json body");
@@ -86,8 +93,9 @@ async fn step_metadata_rejects_anonymous_post_with_401(app: &TestApp) {
 
 /// **The regression test this restructure exists for.**
 ///
-/// Before the split, `metadata_users.role == "admin"` was the entire wall between an API
-/// consumer and `delete_resource`. Setting that column must now be inert.
+/// `metadata_users.role == "admin"` was once the entire wall between an API
+/// consumer and `delete_resource`. Only `admin_since` counts now, so setting
+/// that column must be inert.
 async fn step_a_user_whose_role_column_says_admin_is_still_refused(app: &TestApp) {
     step("a_user_whose_role_column_says_admin_is_still_refused");
     let client = TestApp::cookie_client();
@@ -104,13 +112,7 @@ async fn step_a_user_whose_role_column_says_admin_is_still_refused(app: &TestApp
 
     // And their API key, which inherits the same role.
     let key = mint_api_key(app, &client).await;
-    let via_key = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&key)
-        .send()
-        .await
-        .expect("request completes");
-    assert_unauthorized(via_key).await;
+    assert_unauthorized(get_resources_with_key(app, &key).await).await;
 }
 
 async fn step_metadata_rejects_a_plain_user_cookie(app: &TestApp) {
@@ -130,24 +132,40 @@ async fn step_metadata_rejects_a_plain_user_cookie(app: &TestApp) {
 async fn step_metadata_rejects_a_garbage_bearer_token(app: &TestApp) {
     step("metadata_rejects_a_garbage_bearer_token");
     for token in ["sna_not_a_real_key", "not-a-jwt", "a.b.c"] {
-        let response = reqwest::Client::new()
-            .get(app.url(RESOURCES_PATH))
-            .bearer_auth(token)
-            .send()
-            .await
-            .expect("request completes");
-
+        let response = get_resources_with_key(app, token).await;
         assert_eq!(response.status(), 401, "{token} should be refused");
     }
 }
 
-async fn step_an_admin_token_can_list_resources(app: &TestApp) {
-    step("an_admin_token_can_list_resources");
-    let token = app.admin_token(&unique_email("ops-list")).await;
+async fn step_rejects_a_non_admin_users_api_key(app: &TestApp) {
+    step("rejects_a_non_admin_users_api_key");
+    let client = TestApp::cookie_client();
+    let _ = signup_user(app, &client).await;
+    let key = mint_api_key(app, &client).await;
 
-    let response = reqwest::Client::new()
+    assert_unauthorized(get_resources_with_key(app, &key).await).await;
+}
+
+/// A machine identity is just a user with no credential row, so it is refused
+/// for the same reason a person without `admin_since` is.
+async fn step_rejects_a_service_account_key_from_a_non_admin(app: &TestApp) {
+    step("rejects_a_service_account_key_from_a_non_admin");
+    let id = app
+        .create_service_account("Robot", &unique_email("robot"), "agent")
+        .await;
+    let key = app.service_account_key(id).await;
+
+    assert_unauthorized(get_resources_with_key(app, &key).await).await;
+}
+
+async fn step_an_admin_session_cookie_can_list_resources(app: &TestApp) {
+    step("an_admin_session_cookie_can_list_resources");
+    let client = TestApp::cookie_client();
+    let user_id = signup_user(app, &client).await;
+    app.set_admin(user_id, true).await;
+
+    let response = client
         .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&token)
         .send()
         .await
         .expect("request completes");
@@ -157,13 +175,13 @@ async fn step_an_admin_token_can_list_resources(app: &TestApp) {
     assert!(body["data"].is_array(), "list returns a data array");
 }
 
-async fn step_an_admin_token_can_create_a_resource(app: &TestApp) {
-    step("an_admin_token_can_create_a_resource");
-    let token = app.admin_token(&unique_email("ops-create")).await;
+async fn step_an_admin_api_key_can_create_a_resource(app: &TestApp) {
+    step("an_admin_api_key_can_create_a_resource");
+    let key = app.admin_token(&unique_email("ops-create")).await;
 
     let response = reqwest::Client::new()
         .post(app.url(RESOURCES_PATH))
-        .bearer_auth(&token)
+        .bearer_auth(&key)
         .json(&json!({ "name": "widgets" }))
         .send()
         .await
@@ -175,156 +193,79 @@ async fn step_an_admin_token_can_create_a_resource(app: &TestApp) {
     assert_eq!(body["data"]["attributes"]["name"], json!("widgets"));
 }
 
-/// A token that is correctly formed and correctly signed — just not by a key
-/// this deployment trusts. This is the forged-token case.
-async fn step_a_token_from_another_issuer_is_refused(app: &TestApp) {
-    step("a_token_from_another_issuer_is_refused");
-    let email = unique_email("ops-foreign-issuer");
-    app.seed_admin(&email, "Ops").await;
-    let forged = TestApp::foreign_admin_jwt(&email);
-
-    let response = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&forged)
-        .send()
-        .await
-        .expect("request completes");
-
-    assert_unauthorized(response).await;
-}
-
-/// No just-in-time provisioning: authenticating at the issuer is not the same
-/// as being an operator here.
-async fn step_a_valid_token_for_an_unknown_address_creates_nothing(app: &TestApp) {
-    step("a_valid_token_for_an_unknown_address_creates_nothing");
-    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admins")
-        .fetch_one(&app.pool)
-        .await
-        .expect("count admins");
-
-    let email = unique_email("nobody");
-    let token = app.admin_jwt("nobody-subject", &email);
-
-    let response = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .expect("request completes");
-    assert_unauthorized(response).await;
-
-    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admins")
-        .fetch_one(&app.pool)
-        .await
-        .expect("count admins");
+/// A ban stops an operator the same way it stops any other user.
+async fn step_rejects_a_banned_admin(app: &TestApp) {
+    step("rejects_a_banned_admin");
+    let email = unique_email("ops-banned");
+    let key = app.admin_token(&email).await;
     assert_eq!(
-        after, before,
-        "a rejected login must not provision an admin"
+        get_resources_with_key(app, &key).await.status(),
+        200,
+        "precondition: the key works"
     );
+
+    let user_id = app.user_id_by_email(&email).await;
+    app.set_user_banned(user_id, true).await;
+
+    assert_unauthorized(get_resources_with_key(app, &key).await).await;
 }
 
-/// A disabled operator loses access immediately — the admin row is re-read on
-/// every request rather than trusted for the token's lifetime.
-async fn step_a_disabled_admin_is_refused_without_waiting_for_expiry(app: &TestApp) {
-    step("a_disabled_admin_is_refused_without_waiting_for_expiry");
-    let email = unique_email("ops-disabled");
-    let admin_id = app.seed_admin(&email, "Ops").await;
-    let token = app.admin_jwt("ops-disabled-subject", &email);
+/// The guard on the 60s auth cache: a key that just authenticated must stop
+/// working the moment `admin_since` is cleared, without waiting for the entry
+/// to age out.
+async fn step_revoking_admin_since_takes_effect_without_waiting_for_the_cache(app: &TestApp) {
+    step("revoking_admin_since_takes_effect_without_waiting_for_the_cache");
+    let email = unique_email("ops-revoked");
+    let key = app.admin_token(&email).await;
+    assert_eq!(
+        get_resources_with_key(app, &key).await.status(),
+        200,
+        "precondition: the key works"
+    );
 
-    let before = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .expect("request completes");
-    assert_eq!(before.status(), 200, "precondition: the token works");
+    let user_id = app.user_id_by_email(&email).await;
+    app.set_admin(user_id, false).await;
 
-    sqlx::query("UPDATE metadata_admins SET disabled = true WHERE id = $1")
-        .bind(admin_id)
-        .execute(&app.pool)
-        .await
-        .expect("disable admin");
-
-    // Same token, still unexpired.
-    let after = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .expect("request completes");
-    assert_unauthorized(after).await;
+    assert_unauthorized(get_resources_with_key(app, &key).await).await;
 }
 
-/// First sign-in claims a waiting row, and records the binding so later
-/// requests resolve on `(iss, sub)` without consulting email again.
-async fn step_the_first_sign_in_claims_the_admin_row(app: &TestApp) {
-    step("the_first_sign_in_claims_the_admin_row");
-    let email = unique_email("ops-claim");
-    let admin_id = app.seed_admin(&email, "Ops").await;
+/// Granting operator access changes nothing about which rows the data plane
+/// lets them touch: `role` is untouched, so permissions resolve as before.
+async fn step_granting_admin_does_not_change_the_data_plane_role(app: &TestApp) {
+    step("granting_admin_does_not_change_the_data_plane_role");
+    let client = TestApp::cookie_client();
+    let user_id = signup_user(app, &client).await;
+    app.set_admin(user_id, true).await;
 
-    let before: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admin_identities WHERE admin_id = $1")
-            .bind(admin_id)
-            .fetch_one(&app.pool)
-            .await
-            .expect("count identities");
-    assert_eq!(before, 0, "the row starts unclaimed");
-
-    let token = app.admin_jwt("ops-claim-subject", &email);
-    let response = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&token)
+    let response = client
+        .get(app.url("/api/auth/whoami"))
         .send()
         .await
         .expect("request completes");
     assert_eq!(response.status(), 200);
-
-    let subject: String =
-        sqlx::query_scalar("SELECT subject FROM metadata_admin_identities WHERE admin_id = $1")
-            .bind(admin_id)
-            .fetch_one(&app.pool)
-            .await
-            .expect("identity row");
+    let body: Value = response.json().await.expect("json body");
     assert_eq!(
-        subject, "ops-claim-subject",
-        "the sign-in bound this subject"
+        body["data"]["attributes"]["role"],
+        json!("user"),
+        "admin_since must not touch the data-plane role"
     );
 }
 
-/// Auto-linking is bounded to the *first* identity. A second subject arriving
-/// with the same verified address is refused, so a compromised or additional
-/// issuer can't attach itself to an established operator.
-async fn step_a_second_subject_cannot_auto_link_by_email_match(app: &TestApp) {
-    step("a_second_subject_cannot_auto_link_by_email_match");
-    let email = unique_email("ops-autolink");
-    let admin_id = app.seed_admin(&email, "Ops").await;
+/// Addresses are matched case-insensitively, so an operator seeded in mixed
+/// case still resolves.
+async fn step_an_admin_is_found_case_insensitively_by_email(app: &TestApp) {
+    step("an_admin_is_found_case_insensitively_by_email");
+    let email = unique_email("Ops-Mixed-Case");
+    let user_id = app.seed_admin(&email, "Ops").await;
 
-    let first = app.admin_jwt("ops-autolink-subject", &email);
-    let ok = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&first)
-        .send()
-        .await
-        .expect("request completes");
-    assert_eq!(ok.status(), 200, "precondition: the row is claimed");
+    assert_eq!(
+        app.user_id_by_email(&email.to_lowercase()).await,
+        user_id,
+        "lower-casing the address finds the same operator"
+    );
 
-    // Same address, different subject — an impostor at the same issuer.
-    let second = app.admin_jwt("impostor-subject", &email);
-    let response = reqwest::Client::new()
-        .get(app.url(RESOURCES_PATH))
-        .bearer_auth(&second)
-        .send()
-        .await
-        .expect("request completes");
-    assert_unauthorized(response).await;
-
-    let identities: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM metadata_admin_identities WHERE admin_id = $1")
-            .bind(admin_id)
-            .fetch_one(&app.pool)
-            .await
-            .expect("count identities");
-    assert_eq!(identities, 1, "no second binding was created");
+    let key = app.service_account_key(user_id).await;
+    assert_eq!(get_resources_with_key(app, &key).await.status(), 200);
 }
 
 #[tokio::test]
@@ -336,11 +277,12 @@ async fn control_plane_gate_behaviors() {
     step_a_user_whose_role_column_says_admin_is_still_refused(&app).await;
     step_metadata_rejects_a_plain_user_cookie(&app).await;
     step_metadata_rejects_a_garbage_bearer_token(&app).await;
-    step_an_admin_token_can_list_resources(&app).await;
-    step_an_admin_token_can_create_a_resource(&app).await;
-    step_a_token_from_another_issuer_is_refused(&app).await;
-    step_a_valid_token_for_an_unknown_address_creates_nothing(&app).await;
-    step_a_disabled_admin_is_refused_without_waiting_for_expiry(&app).await;
-    step_the_first_sign_in_claims_the_admin_row(&app).await;
-    step_a_second_subject_cannot_auto_link_by_email_match(&app).await;
+    step_rejects_a_non_admin_users_api_key(&app).await;
+    step_rejects_a_service_account_key_from_a_non_admin(&app).await;
+    step_an_admin_session_cookie_can_list_resources(&app).await;
+    step_an_admin_api_key_can_create_a_resource(&app).await;
+    step_rejects_a_banned_admin(&app).await;
+    step_revoking_admin_since_takes_effect_without_waiting_for_the_cache(&app).await;
+    step_granting_admin_does_not_change_the_data_plane_role(&app).await;
+    step_an_admin_is_found_case_insensitively_by_email(&app).await;
 }

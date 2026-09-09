@@ -1,9 +1,7 @@
-//! `charter admin` — create control-plane operators.
+//! `charter admin` — grant and revoke control-plane access.
 //!
-//! Creating the row is the invitation: signing in never creates an admin, so
-//! the named person's first sign-in claims a row someone already made for them.
-//!
-//! CLI-only. No HTTP route grants operator access.
+//! An admin is an ordinary user row carrying an `admin_since` mark. Only this
+//! command writes it: no HTTP route grants operator access.
 
 mod handlers;
 mod json;
@@ -12,31 +10,34 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
-use db::auth::{AdminIdentities, Admins};
+use db::auth::{Accounts, ApiKeys, Users};
 use prompt::Ask;
 
 use crate::interactive;
-use handlers::{
-    handle_create, handle_delete, handle_link, handle_list, handle_set_disabled, handle_unlink,
-};
+use handlers::{handle_create, handle_grant, handle_key, handle_list, handle_revoke};
+
+/// What `require_user` offers when an email doesn't resolve.
+const LS_COMMAND: &str = "charter admin ls";
 
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
 Examples:
   charter admin create
   charter admin create --email jane@example.com --name 'Jane Doe'
+  charter admin create --email jane@example.com --name 'Jane Doe' --password 'hunter2'
   charter admin ls
   charter admin ls --json
-  charter admin disable --email jane@example.com
-  charter admin delete --email jane@example.com --yes
-  charter admin link-identity --email jane@example.com \\
-      --issuer https://keycloak.example.com/realms/charter --subject 7f3c...";
+  charter admin grant --email jane@example.com
+  charter admin revoke --email jane@example.com
+  charter admin key create --email jane@example.com --label laptop
+  charter admin key revoke --id 00000000-0000-0000-0000-000000000000 --yes";
 
 /// Manage control-plane operators
 ///
-/// Admins administer Charter itself: the registry, the metadata surface, and
-/// the ledger. They are a separate identity from the users of your API, so no
-/// change to a user's record can grant control-plane access.
+/// An admin is a user carrying a control-plane mark, so the session cookie or
+/// API key they already use on the data plane also reaches the registry, the
+/// metadata surface, and the ledger. The mark is independent of the `role`
+/// column, and only this command sets it.
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct AdminArgs {
@@ -46,11 +47,12 @@ pub(crate) struct AdminArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum AdminCommand {
-    /// Create an admin, to be claimed by its first verified sign-in
+    /// Create an admin user and mint their first API key
     ///
-    /// Omit `--email` or `--name` on a terminal and this asks for them; when
-    /// stdin isn't a terminal, or under `--json`, a missing one is an error
-    /// instead — a script must never be answered by a prompt.
+    /// The key is printed once and never stored. Omit `--email` or `--name` on
+    /// a terminal and this asks for them; when stdin isn't a terminal, or under
+    /// `--json`, a missing one is an error instead — a script must never be
+    /// answered by a prompt.
     Create {
         /// Omit it to be prompted
         #[arg(long)]
@@ -58,56 +60,66 @@ enum AdminCommand {
         /// Omit it to be prompted
         #[arg(long)]
         name: Option<String>,
-        /// Set a password for `charter dev` login (dev only; refused in production)
+        /// Set a password so they can also sign in
         ///
         /// Never prompted for: these prompts echo what you type, so a password
         /// would land in the terminal and in shell history-adjacent scrollback.
         #[arg(long)]
         password: Option<String>,
     },
-    /// List admins and their linked identities
+    /// List admins and when each was granted access
     #[command(name = "ls", alias = "list")]
     List,
-    /// Revoke an admin's access, reversibly
-    Disable {
-        #[arg(long)]
-        email: String,
-    },
-    /// Restore a disabled admin
-    Enable {
-        #[arg(long)]
-        email: String,
-    },
-    /// Bind an IdP identity to an admin by hand
+    /// Grant an existing user control-plane access
     ///
-    /// Needed when an admin already holds one identity, since automatic
-    /// linking only ever claims an unclaimed row.
-    LinkIdentity {
+    /// Idempotent: an admin already marked keeps their original grant time.
+    #[command(alias = "enable")]
+    Grant {
         #[arg(long)]
         email: String,
-        /// The token's `iss` claim, exactly as the IdP emits it
-        #[arg(long)]
-        issuer: String,
-        /// The token's `sub` claim
-        #[arg(long)]
-        subject: String,
     },
-    /// Remove a binding, so the identity can be claimed again
-    Unlink {
-        #[arg(long)]
-        issuer: String,
-        #[arg(long)]
-        subject: String,
-    },
-    /// Delete an admin and all of its identity bindings
+    /// Take control-plane access away from a user
     ///
-    /// Refused without --yes. Irreversible: the admin and every identity
-    /// binding go together.
-    Delete {
+    /// Effective on their next request. This does not ban the user: their
+    /// account, sessions, and API keys keep working on the data plane.
+    #[command(alias = "disable")]
+    Revoke {
         #[arg(long)]
         email: String,
+    },
+    /// Manage an admin's API keys
+    Key {
+        #[command(subcommand)]
+        command: KeyCommand,
+    },
+}
 
-        /// Confirm the deletion without prompting
+#[derive(clap::Subcommand, Debug)]
+enum KeyCommand {
+    /// Mint a key. The plaintext is printed once and never stored.
+    Create {
+        /// Admin email; omit it to pick from a list
+        #[arg(long)]
+        email: Option<String>,
+        /// Optional label for the key
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// List an admin's keys (never shows key material)
+    #[command(name = "ls", alias = "list")]
+    List {
+        #[arg(long)]
+        email: String,
+    },
+    /// Permanently delete one key by id
+    ///
+    /// Refused without --yes. Irreversible: the key cannot authenticate
+    /// again once deleted.
+    Revoke {
+        #[arg(long)]
+        id: uuid::Uuid,
+
+        /// Confirm the revocation without prompting
         #[arg(long)]
         yes: bool,
     },
@@ -119,30 +131,21 @@ impl AdminArgs {
     fn preflight(&self, json: bool) -> crate::Result<()> {
         // Checked before any DB work, mirroring `resources delete`: never
         // prompts, so this is safe for scripts and agents.
-        if let AdminCommand::Delete { yes, .. } = &self.command
-            && !*yes
-        {
-            return Err(crate::CliError::new(
-                crate::Code::ArgsConfirmationRequired,
-                "`admin delete` permanently removes the admin and all of its identity bindings",
-            )
-            .with_step("Re-run with `--yes` to confirm."));
-        }
-
-        // Defense in depth only: the dev issuer that consumes this hash cannot
-        // be constructed under `charter serve` at all.
-        if let AdminCommand::Create {
-            password: Some(_), ..
-        } = &self.command
-            && server::is_production()
-        {
-            return Err(crate::CliError::new(
-                crate::Code::RuntimeProductionRefused,
-                "`--password` sets a credential for the `charter dev` login, which is never \
-                 enabled in production",
-            )
-            .with_detail("Refusing because APP_ENV says this is production.")
-            .with_step("Drop `--password` and bind an OIDC identity instead."));
+        match &self.command {
+            AdminCommand::Key {
+                command: KeyCommand::Revoke { yes, .. },
+            } if !*yes => {
+                return Err(crate::CliError::new(
+                    crate::Code::ArgsConfirmationRequired,
+                    "`admin key revoke` permanently deletes the key",
+                )
+                .with_step("Re-run with `--yes` to confirm."));
+            }
+            AdminCommand::Create { .. }
+            | AdminCommand::List
+            | AdminCommand::Grant { .. }
+            | AdminCommand::Revoke { .. }
+            | AdminCommand::Key { .. } => {}
         }
 
         // Only reachable when nothing can be asked — under `--json`, or off a
@@ -171,8 +174,9 @@ impl AdminArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
-            let admins = Admins::new(Arc::clone(&db));
-            let identities = AdminIdentities::new(db);
+            let users = Users::new(Arc::clone(&db));
+            let accounts = Accounts::new(Arc::clone(&db));
+            let keys = ApiKeys::new(db);
 
             match &self.command {
                 AdminCommand::Create {
@@ -180,55 +184,49 @@ impl AdminArgs {
                     name,
                     password,
                 } => {
+                    let given = Partial {
+                        email: email.clone(),
+                        name: name.clone(),
+                    };
                     handle_create(
-                        &admins,
+                        &users,
+                        &accounts,
+                        &keys,
                         ctx.json,
-                        email.clone(),
-                        name.clone(),
+                        given,
                         password.as_deref(),
                     )
                     .await
                 }
 
-                AdminCommand::List => handle_list(&admins, &identities, ctx.json).await,
+                AdminCommand::List => handle_list(&users, ctx.json).await,
 
-                AdminCommand::Disable { email } => {
-                    handle_set_disabled(&admins, ctx.json, email, true).await
-                }
+                AdminCommand::Grant { email } => handle_grant(&users, ctx.json, email).await,
 
-                AdminCommand::Enable { email } => {
-                    handle_set_disabled(&admins, ctx.json, email, false).await
-                }
+                AdminCommand::Revoke { email } => handle_revoke(&users, ctx.json, email).await,
 
-                AdminCommand::LinkIdentity {
-                    email,
-                    issuer,
-                    subject,
-                } => handle_link(&admins, &identities, ctx.json, email, issuer, subject).await,
-
-                AdminCommand::Unlink { issuer, subject } => {
-                    handle_unlink(&identities, ctx.json, issuer, subject).await
-                }
-
-                AdminCommand::Delete { email, .. } => handle_delete(&admins, ctx.json, email).await,
+                AdminCommand::Key { command } => handle_key(&users, &keys, ctx.json, command).await,
             }
         })
     }
 }
 
 impl AdminCommand {
-    /// The first `create` argument that wasn't given, for the pre-flight guard.
+    /// The first argument that wasn't given, for the pre-flight guard.
     fn missing_arg(&self) -> Option<&'static str> {
-        let Self::Create { email, name, .. } = self else {
-            return None;
-        };
-        Partial {
-            email: email.clone(),
-            name: name.clone(),
+        match self {
+            Self::Create { email, name, .. } => Partial {
+                email: email.clone(),
+                name: name.clone(),
+            }
+            .complete()
+            .err()
+            .map(|given| given.missing_arg()),
+            Self::Key {
+                command: KeyCommand::Create { email: None, .. },
+            } => Some("--email"),
+            Self::List | Self::Grant { .. } | Self::Revoke { .. } | Self::Key { .. } => None,
         }
-        .complete()
-        .err()
-        .map(|given| given.missing_arg())
     }
 }
 

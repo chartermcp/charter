@@ -1,6 +1,7 @@
-//! In-process bearer-token verification cache: one DB read on miss, zero on
-//! hit within the 60s window. Tracks two paths — hashed token → cached
-//! principal (the primary lookup), and `key_id` → hashed token (lets a
+//! In-process bearer-token verification cache: it saves the key lookup, not
+//! the user lookup — `resolve_bearer` re-reads the owner on every hit so a ban
+//! or a revoked grant takes effect at once. Tracks two paths: hashed token →
+//! cached entry (the primary lookup), and `key_id` → hashed token (lets a
 //! revoked key be invalidated by row id without ever seeing the plaintext).
 
 use std::collections::{HashMap, HashSet};
@@ -8,23 +9,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use db::auth::UserRow;
 use moka::future::Cache;
 use uuid::Uuid;
-
-use crate::handlers::auth::principal::KeyOwner;
 
 const TTL: Duration = Duration::from_secs(60);
 const MAX_CAPACITY: u64 = 10_000;
 
 /// Cached snapshot of an authenticated bearer call.
-///
-/// Stores the fully resolved [`KeyOwner`] (not just its id) so the middleware
-/// avoids a second DB read inside the TTL window. The 60s ceiling is also what
-/// bounds how long a disabled service account keeps working.
 #[derive(Debug, Clone)]
 pub(crate) struct CachedAuth {
     pub(crate) key_id: Uuid,
-    pub(crate) owner: KeyOwner,
+    pub(crate) user: UserRow,
     /// Earliest of (`api_keys.expires_at`, now+TTL).
     pub(crate) expires_at: DateTime<Utc>,
 }
@@ -75,12 +71,10 @@ impl AuthCache {
     }
 
     pub(crate) async fn insert(&self, hashed_token: String, value: CachedAuth) {
-        if let KeyOwner::User(user) = &value.owner {
-            self.user_key_index()
-                .entry(user.id)
-                .or_default()
-                .insert(value.key_id);
-        }
+        self.user_key_index()
+            .entry(value.user.id)
+            .or_default()
+            .insert(value.key_id);
         self.inner
             .by_key_id
             .insert(value.key_id, hashed_token.clone())

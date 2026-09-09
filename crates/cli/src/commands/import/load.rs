@@ -92,8 +92,7 @@ pub(super) async fn stage(
             &mut *tx,
             &CreateCsvImport {
                 resource_id: resource.resource.id,
-                // A CLI import is attributed to no human, the same way a
-                // service-account import is.
+                // A CLI import has no signed-in user to attribute it to.
                 created_by: None,
                 total_rows,
             },

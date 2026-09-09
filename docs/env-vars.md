@@ -69,29 +69,18 @@ though it never sees the flag.
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 
-## Control plane (OIDC)
+## Control plane
 
-These validate bearer tokens for `/v1/metadata` and `/api/admin`. The whole plane defaults to
-refusing. With `OIDC_ISSUER_URL` unset, Charter rejects every control-plane request rather than
-letting it through.
-
-| Variable | Default | Controls |
-| --- | --- | --- |
-| `OIDC_ISSUER_URL` | unset | Expected `iss` claim, and the switch for the control plane as a whole. Empty counts as unset. |
-| `OIDC_AUDIENCE` | falls back to `OIDC_CLIENT_ID` | Expected `aud` claim. If the issuer is set and neither of these is, Charter logs an error and disables the control plane rather than skipping the audience check. |
-| `OIDC_CLIENT_ID` | unset | Audience fallback only. No client secret is used. |
-| `OIDC_JWKS_REFRESH_INTERVAL_SECS` | `900` | How long a fetched JWKS is served before a refresh. |
-| `OIDC_JWKS_FORCED_REFRESH_COOLDOWN_SECS` | `10` | Minimum gap between refreshes forced by an unknown `kid`. |
-| `OIDC_MAX_TOKEN_LIFETIME_SECS` | `3600` | Longest token lifetime accepted, whatever the issuer's `exp` says. |
-
-`crates/oidc` reads nothing itself. `crates/server/src/services/admin/config.rs` reads these and
-passes them in.
+`/v1/metadata` and `/api/admin` have no settings of their own. They take the same session cookie
+or API key as the data plane, and accept it only from a user marked as an operator with
+`charter admin grant --email ...` (`charter admin create` if the person has no user yet).
+`charter dev` seeds one for you.
 
 ## Deployment environment and sessions
 
 | Variable | Default | Controls |
 | --- | --- | --- |
-| `APP_ENV` | unset, meaning not production | Only the exact strings `production` and `prod` count, case-sensitively. Production turns on `Secure` cookies, makes `COOKIE_SIGNING_KEY` mandatory, and makes `charter dev` and `admin create --password` refuse to run (`runtime.production_refused`, exit 6). |
+| `APP_ENV` | unset, meaning not production | Only the exact strings `production` and `prod` count, case-sensitively. Production turns on `Secure` cookies, makes `COOKIE_SIGNING_KEY` mandatory, and makes `charter dev` refuse to run (`runtime.production_refused`, exit 6). |
 | `COOKIE_SIGNING_KEY` | a fixed dev key | HMAC key for session cookies. Must be at least 64 bytes, in production or out. Unset in production, or too short anywhere, fails `AppState` construction, so the server does not start. |
 | `SESSION_TTL_SECONDS` | `604800` (7 days) | Session row lifetime. |
 | `CHARTER_DEFAULT_ROLE` | `user` | Role given to a new user when none is specified. |
@@ -195,7 +184,6 @@ on one does not send you looking for a Rust read site.
 | Variable | Where | Consumed by |
 | --- | --- | --- |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | `compose.yaml`, `.devcontainer/compose.yaml` | the `postgres` image |
-| `KC_BOOTSTRAP_ADMIN_USERNAME`, `KC_BOOTSTRAP_ADMIN_PASSWORD`, `KC_HEALTH_ENABLED` | `compose.yaml` | the Keycloak image, under the `keycloak` profile |
 | `GF_PATHS_DATA` | `compose.yaml` | the `grafana/otel-lgtm` image |
 | `CHARTER_IMAGE` | `justfile` | `just`, naming the local Docker image. Shares the prefix but is not read by the binary. |
 | `TARGETARCH` | `Dockerfile` | Docker buildx, filled in per platform |
@@ -203,6 +191,6 @@ on one does not send you looking for a Rust read site.
 | `CARGO_TERM_COLOR`, `CARGO_INCREMENTAL`, `CARGO_NET_RETRY`, `CARGO_TARGET_DIR`, `RUSTUP_MAX_RETRIES` | CI workflows | `cargo` and `rustup` |
 
 A handful of names that look like variables are Rust constants: `SESSION_COOKIE_NAME`,
-`ADMIN_AUDIENCE`, `MAX_IMPORT_ROWS`, `MAX_LIMIT`, `ALLOWED_ALGORITHMS`, `JSONAPI_CONTENT_TYPE`,
+`MAX_IMPORT_ROWS`, `MAX_LIMIT`, `ALLOWED_ALGORITHMS`, `JSONAPI_CONTENT_TYPE`,
 `STANDARD_COLUMNS` and others. They are compiled in, and the environment cannot change them.
 `CARGO_PKG_VERSION` and `CARGO_MANIFEST_DIR` are `env!` macros that Cargo resolves at build time.

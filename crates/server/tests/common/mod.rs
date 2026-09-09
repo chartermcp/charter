@@ -23,12 +23,11 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use db::auth::{Admins, ApiKeyOwner, ApiKeys, CreateAdmin, CreateApiKey, CreateUser, Users};
+use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
 use db::{
     CreateField, CreatePermission, CreateResource, Database, Fields, Manager, Permissions,
     Resources,
 };
-use oidc::DevIssuer;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -111,7 +110,7 @@ pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
     let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
     ApiKeys::new(db)
         .create(CreateApiKey {
-            owner: ApiKeyOwner::User(user_id),
+            user_id,
             name: None,
             token_prefix: plaintext.chars().take(6).collect(),
             token_hash: hash_api_key(&plaintext),
@@ -122,38 +121,27 @@ pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
     plaintext
 }
 
-/// Audience the control plane validates against in these tests.
-pub const ADMIN_AUDIENCE: &str = "charter-control-plane";
-
-/// Seed a control-plane operator and mint a token that claims it.
-///
-/// Returns the issuer too: the caller must install its validator on the
-/// `AppState` via `with_admin_auth`, since a `DevIssuer`'s keys exist only in
-/// the process that generated them.
-pub async fn seed_admin_token(pool: &PgPool) -> (DevIssuer, String) {
-    let issuer = DevIssuer::generate(ADMIN_AUDIENCE).expect("generate dev issuer");
-    let email = format!("admin-{}@example.test", Uuid::new_v4());
-
+/// Seed a control-plane operator and return a plaintext API key they own.
+pub async fn seed_admin_key(pool: &PgPool) -> String {
     let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
-    Admins::new(db)
-        .create(CreateAdmin {
+    let users = Users::new(db);
+    let user = users
+        .create(CreateUser {
             name: "Telemetry Admin".to_owned(),
-            email: email.clone(),
-            password_hash: None,
+            email: format!("admin-{}@example.test", Uuid::new_v4()),
+            email_verified: Some(true),
+            role: Some("user".to_owned()),
+            ..Default::default()
         })
         .await
-        .expect("create admin");
+        .expect("create admin user");
+    users
+        .set_admin_since(user.id, Some(user.created_at))
+        .await
+        .expect("set admin_since")
+        .expect("user exists");
 
-    let token = issuer
-        .mint(
-            "telemetry-subject",
-            &email,
-            "Telemetry Admin",
-            Duration::from_secs(300),
-        )
-        .expect("mint admin token");
-
-    (issuer, token)
+    mint_api_key(pool, user.id).await
 }
 
 /// A field spec for [`register_resource`]. Defaults mirror `CreateField`'s

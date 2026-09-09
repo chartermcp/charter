@@ -19,7 +19,6 @@ members = [
     "crates/types",
     "crates/cli",
     "crates/registry",
-    "crates/oidc",
     "crates/prompt",
 ]
 default-members = [
@@ -42,7 +41,6 @@ default-members = [
     "crates/types",
     "crates/cli",
     "crates/registry",
-    "crates/oidc",
     "crates/prompt",
 ]
 resolver = "3"
