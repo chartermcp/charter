@@ -24,7 +24,7 @@ pub(crate) struct Loaded {
 }
 
 /// Load the registry and build the spec, always with the admin
-/// `/v1/metadata/*` registry routes included (`include_registry = true`) so
+/// `/v1/apis/*` registry routes included (`include_registry = true`) so
 /// docs can render the Metadata section — unlike the public `/openapi.json`.
 pub(crate) async fn load(db: &Arc<dyn Database>) -> Result<Loaded, DocsError> {
     let resources = Resources::new(Arc::clone(db)).list().await?;

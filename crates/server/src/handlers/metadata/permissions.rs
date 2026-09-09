@@ -1,4 +1,4 @@
-//! `/v1/metadata/permissions` CRUD, over the [`registry::Permissions`]
+//! `/v1/apis/permissions` CRUD, over the [`registry::Permissions`]
 //! validate-then-persist wrapper.
 //!
 //! Like `fields`, a permission is a child of a resource and carries a

@@ -41,7 +41,7 @@ pub struct AppState {
     ledger: Arc<dyn Ledger>,
     queue: Arc<dyn Queue>,
     auth: AuthState,
-    /// Decides who reaches `/v1/metadata`, `/mcp` and `/api/admin`. Defaults to
+    /// Decides who reaches `/v1/apis`, `/mcp` and `/api/admin`. Defaults to
     /// [`LocalAdminAuth`]; an add-on swaps its own in.
     control_plane_auth: Arc<dyn ControlPlaneAuth>,
     /// In-process resource-metadata cache; see `middleware::resource_cache`.

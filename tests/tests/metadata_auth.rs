@@ -1,4 +1,4 @@
-//! Who can reach `/v1/metadata`.
+//! Who can reach `/v1/apis`.
 //!
 //! It takes an ordinary Charter credential — session cookie or API key — whose
 //! user has `admin_since` set. The free-text `role` column has nothing to do
@@ -26,7 +26,7 @@ use integration_tests::{TestApp, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const RESOURCES_PATH: &str = "/v1/metadata/resources";
+const RESOURCES_PATH: &str = "/v1/apis/resources";
 
 async fn signup_user(app: &TestApp, client: &reqwest::Client) -> Uuid {
     app.signup(

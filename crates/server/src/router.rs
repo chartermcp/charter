@@ -55,7 +55,7 @@ pub fn router(state: AppState) -> Router {
         .merge(health::router(state.clone()))
         .merge(data_plane)
         .nest("/api/admin", control_plane)
-        .nest("/v1/metadata", metadata_subtree(state))
+        .nest("/v1/apis", metadata_subtree(state))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
 }
@@ -82,7 +82,7 @@ async fn method_not_allowed() -> impl IntoResponse {
     .into_response_with(StatusCode::METHOD_NOT_ALLOWED)
 }
 
-/// The admin-gated read-only `ledger` routes under `/v1/metadata`; registry
+/// The admin-gated read-only `ledger` routes under `/v1/apis`; registry
 /// CRUD lives in [`crate::registry_router`].
 fn metadata_subtree(state: AppState) -> Router {
     ledger::routes::<AppState>()
@@ -191,11 +191,11 @@ mod tests {
         let id = "00000000-0000-0000-0000-000000000000";
         let mut routes: Vec<(&str, String)> = Vec::new();
         for resource in ["resources", "permissions", "fields", "webhooks"] {
-            routes.push(("GET", format!("/v1/metadata/{resource}")));
-            routes.push(("POST", format!("/v1/metadata/{resource}")));
-            routes.push(("GET", format!("/v1/metadata/{resource}/{id}")));
-            routes.push(("PATCH", format!("/v1/metadata/{resource}/{id}")));
-            routes.push(("DELETE", format!("/v1/metadata/{resource}/{id}")));
+            routes.push(("GET", format!("/v1/apis/{resource}")));
+            routes.push(("POST", format!("/v1/apis/{resource}")));
+            routes.push(("GET", format!("/v1/apis/{resource}/{id}")));
+            routes.push(("PATCH", format!("/v1/apis/{resource}/{id}")));
+            routes.push(("DELETE", format!("/v1/apis/{resource}/{id}")));
         }
 
         let app = crate::registry_router(test_state());

@@ -1,5 +1,5 @@
 //! Full CRUD coverage for the admin-only registry endpoints
-//! (`/v1/metadata/{resources,fields,permissions,webhooks}`). Requests are flat JSON, not
+//! (`/v1/apis/{resources,fields,permissions,webhooks}`). Requests are flat JSON, not
 //! JSON:API-enveloped, and unknown keys are silently dropped rather than rejected.
 //!
 //! List assertions use `.any(|r| r.id == id)` rather than exact counts, since steps
@@ -33,7 +33,7 @@ async fn setup_admin(app: &TestApp) -> reqwest::Client {
 /// Fields and permissions in the tests below are created against this resource's id.
 async fn create_resource(app: &TestApp, admin: &reqwest::Client, name: &str) -> Uuid {
     let response = admin
-        .post(app.url("/v1/metadata/resources"))
+        .post(app.url("/v1/apis/resources"))
         .json(&json!({ "name": name }))
         .send()
         .await
@@ -89,7 +89,7 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     let name = unique_name("widgets");
 
     let create = admin
-        .post(app.url("/v1/metadata/resources"))
+        .post(app.url("/v1/apis/resources"))
         .json(&json!({ "name": name, "description": "Widget catalog" }))
         .send()
         .await
@@ -101,7 +101,7 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     let id = created["data"]["id"].as_str().expect("id").to_owned();
 
     let list = admin
-        .get(app.url("/v1/metadata/resources"))
+        .get(app.url("/v1/apis/resources"))
         .send()
         .await
         .expect("list");
@@ -117,7 +117,7 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     );
 
     let show = admin
-        .get(app.url(&format!("/v1/metadata/resources/{id}")))
+        .get(app.url(&format!("/v1/apis/resources/{id}")))
         .send()
         .await
         .expect("get");
@@ -126,7 +126,7 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     assert_eq!(shown["data"]["attributes"]["name"], json!(name));
 
     let patch = admin
-        .patch(app.url(&format!("/v1/metadata/resources/{id}")))
+        .patch(app.url(&format!("/v1/apis/resources/{id}")))
         .json(&json!({ "description": "Updated catalog" }))
         .send()
         .await
@@ -139,14 +139,14 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     );
 
     let delete = admin
-        .delete(app.url(&format!("/v1/metadata/resources/{id}")))
+        .delete(app.url(&format!("/v1/apis/resources/{id}")))
         .send()
         .await
         .expect("delete");
     assert_eq!(delete.status(), 204);
 
     let gone = admin
-        .get(app.url(&format!("/v1/metadata/resources/{id}")))
+        .get(app.url(&format!("/v1/apis/resources/{id}")))
         .send()
         .await
         .expect("get deleted");
@@ -155,7 +155,7 @@ async fn step_resources_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clie
     assert_eq!(gone_body["errors"][0]["code"].as_str(), Some("not_found"));
 
     let delete_again = admin
-        .delete(app.url(&format!("/v1/metadata/resources/{id}")))
+        .delete(app.url(&format!("/v1/apis/resources/{id}")))
         .send()
         .await
         .expect("delete again");
@@ -168,7 +168,7 @@ async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &re
     let _ = create_resource(app, admin, &name).await;
 
     let response = admin
-        .post(app.url("/v1/metadata/resources"))
+        .post(app.url("/v1/apis/resources"))
         .json(&json!({ "name": name }))
         .send()
         .await
@@ -185,7 +185,7 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     let field_name = unique_name("headline");
 
     let create = admin
-        .post(app.url("/v1/metadata/fields"))
+        .post(app.url("/v1/apis/fields"))
         .json(&json!({
             "resource_id": resource_id,
             "name": field_name,
@@ -212,7 +212,7 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     let id = created["data"]["id"].as_str().expect("id").to_owned();
 
     let list = admin
-        .get(app.url(&format!("/v1/metadata/fields?resource_id={resource_id}")))
+        .get(app.url(&format!("/v1/apis/fields?resource_id={resource_id}")))
         .send()
         .await
         .expect("list fields");
@@ -229,14 +229,14 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     );
 
     let show = admin
-        .get(app.url(&format!("/v1/metadata/fields/{id}")))
+        .get(app.url(&format!("/v1/apis/fields/{id}")))
         .send()
         .await
         .expect("get field");
     assert_eq!(show.status(), 200);
 
     let patch = admin
-        .patch(app.url(&format!("/v1/metadata/fields/{id}")))
+        .patch(app.url(&format!("/v1/apis/fields/{id}")))
         .json(&json!({ "required": true }))
         .send()
         .await
@@ -246,13 +246,13 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     assert_eq!(patched["data"]["attributes"]["required"], json!(true));
 
     let delete = admin
-        .delete(app.url(&format!("/v1/metadata/fields/{id}")))
+        .delete(app.url(&format!("/v1/apis/fields/{id}")))
         .send()
         .await
         .expect("delete field");
     assert_eq!(delete.status(), 204);
     let gone = admin
-        .get(app.url(&format!("/v1/metadata/fields/{id}")))
+        .get(app.url(&format!("/v1/apis/fields/{id}")))
         .send()
         .await
         .expect("get deleted field");
@@ -265,7 +265,7 @@ async fn step_fields_unknown_resource_id_is_400_foreign_key(
 ) {
     step("fields_unknown_resource_id_is_400_foreign_key");
     let response = admin
-        .post(app.url("/v1/metadata/fields"))
+        .post(app.url("/v1/apis/fields"))
         .json(&json!({
             "resource_id": Uuid::new_v4(),
             "name": unique_name("orphan"),
@@ -288,7 +288,7 @@ async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Cl
     let resource_id = create_resource(app, admin, &unique_name("docs")).await;
 
     let create = admin
-        .post(app.url("/v1/metadata/permissions"))
+        .post(app.url("/v1/apis/permissions"))
         .json(&json!({
             "resource_id": resource_id,
             "role": "viewer",
@@ -312,14 +312,14 @@ async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Cl
     let id = created["data"]["id"].as_str().expect("id").to_owned();
 
     let show = admin
-        .get(app.url(&format!("/v1/metadata/permissions/{id}")))
+        .get(app.url(&format!("/v1/apis/permissions/{id}")))
         .send()
         .await
         .expect("get permission");
     assert_eq!(show.status(), 200);
 
     let patch = admin
-        .patch(app.url(&format!("/v1/metadata/permissions/{id}")))
+        .patch(app.url(&format!("/v1/apis/permissions/{id}")))
         .json(&json!({ "action": "update" }))
         .send()
         .await
@@ -329,13 +329,13 @@ async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Cl
     assert_eq!(patched["data"]["attributes"]["action"], json!("update"));
 
     let delete = admin
-        .delete(app.url(&format!("/v1/metadata/permissions/{id}")))
+        .delete(app.url(&format!("/v1/apis/permissions/{id}")))
         .send()
         .await
         .expect("delete permission");
     assert_eq!(delete.status(), 204);
     let gone = admin
-        .get(app.url(&format!("/v1/metadata/permissions/{id}")))
+        .get(app.url(&format!("/v1/apis/permissions/{id}")))
         .send()
         .await
         .expect("get deleted permission");
@@ -348,7 +348,7 @@ async fn step_permissions_unknown_resource_id_is_400_foreign_key(
 ) {
     step("permissions_unknown_resource_id_is_400_foreign_key");
     let response = admin
-        .post(app.url("/v1/metadata/permissions"))
+        .post(app.url("/v1/apis/permissions"))
         .json(&json!({
             "resource_id": Uuid::new_v4(),
             "role": "viewer",
@@ -371,7 +371,7 @@ async fn step_webhooks_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clien
     let name = unique_name("notifier");
 
     let create = admin
-        .post(app.url("/v1/metadata/webhooks"))
+        .post(app.url("/v1/apis/webhooks"))
         .json(&json!({
             "name": name,
             "url": "https://hooks.example.com/endpoint",
@@ -400,7 +400,7 @@ async fn step_webhooks_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clien
     let id = created["data"]["id"].as_str().expect("id").to_owned();
 
     let list = admin
-        .get(app.url("/v1/metadata/webhooks"))
+        .get(app.url("/v1/apis/webhooks"))
         .send()
         .await
         .expect("list webhooks");
@@ -416,14 +416,14 @@ async fn step_webhooks_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clien
     );
 
     let show = admin
-        .get(app.url(&format!("/v1/metadata/webhooks/{id}")))
+        .get(app.url(&format!("/v1/apis/webhooks/{id}")))
         .send()
         .await
         .expect("get webhook");
     assert_eq!(show.status(), 200);
 
     let patch = admin
-        .patch(app.url(&format!("/v1/metadata/webhooks/{id}")))
+        .patch(app.url(&format!("/v1/apis/webhooks/{id}")))
         .json(&json!({ "enabled": false }))
         .send()
         .await
@@ -433,13 +433,13 @@ async fn step_webhooks_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Clien
     assert_eq!(patched["data"]["attributes"]["enabled"], json!(false));
 
     let delete = admin
-        .delete(app.url(&format!("/v1/metadata/webhooks/{id}")))
+        .delete(app.url(&format!("/v1/apis/webhooks/{id}")))
         .send()
         .await
         .expect("delete webhook");
     assert_eq!(delete.status(), 204);
     let gone = admin
-        .get(app.url(&format!("/v1/metadata/webhooks/{id}")))
+        .get(app.url(&format!("/v1/apis/webhooks/{id}")))
         .send()
         .await
         .expect("get deleted webhook");
@@ -455,8 +455,8 @@ async fn step_metadata_subresources_reject_anonymous(app: &TestApp) {
 
     // Collection GET/POST and item DELETE all 401 before the handler runs.
     for sub in SUBRESOURCES {
-        let collection = app.url(&format!("/v1/metadata/{sub}"));
-        let item = app.url(&format!("/v1/metadata/{sub}/{}", Uuid::new_v4()));
+        let collection = app.url(&format!("/v1/apis/{sub}"));
+        let item = app.url(&format!("/v1/apis/{sub}/{}", Uuid::new_v4()));
 
         let get = anon.get(&collection).send().await.expect("anon get");
         assert_eq!(get.status(), 401, "anon GET {sub}");
@@ -481,8 +481,8 @@ async fn step_metadata_subresources_reject_non_admin(app: &TestApp) {
         .await;
 
     for sub in SUBRESOURCES {
-        let collection = app.url(&format!("/v1/metadata/{sub}"));
-        let item = app.url(&format!("/v1/metadata/{sub}/{}", Uuid::new_v4()));
+        let collection = app.url(&format!("/v1/apis/{sub}"));
+        let item = app.url(&format!("/v1/apis/{sub}/{}", Uuid::new_v4()));
 
         // 401 rather than 403 throughout: control-plane access is `admin_since`
         // being set, so there is no authenticated-but-unauthorized state to

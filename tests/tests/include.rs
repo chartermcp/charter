@@ -119,7 +119,7 @@ async fn add_permission(
 ) {
     let rid = resource_id(app, resource).await;
     let response = admin
-        .post(app.url("/v1/metadata/permissions"))
+        .post(app.url("/v1/apis/permissions"))
         .json(&json!({
             "resource_id": rid,
             "role": role,

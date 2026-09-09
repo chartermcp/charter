@@ -32,7 +32,7 @@ const PASSWORD: &str = "correct-horse-battery-staple";
 /// the test until it asks for it this way.
 async fn resource_id_by_name(app: &TestApp, admin: &reqwest::Client, name: &str) -> Uuid {
     let response = admin
-        .get(app.url("/v1/metadata/resources"))
+        .get(app.url("/v1/apis/resources"))
         .send()
         .await
         .expect("list resources");
@@ -140,7 +140,7 @@ async fn step_permission_grant_takes_effect_immediately_not_after_ttl(
     assert_eq!(before.status(), 403, "guest has no read permission yet");
 
     let grant = admin
-        .post(app.url("/v1/metadata/permissions"))
+        .post(app.url("/v1/apis/permissions"))
         .json(&json!({
             "resource_id": resource_id,
             "role": "guest",
@@ -196,7 +196,7 @@ async fn step_new_field_is_writable_immediately_not_after_ttl(
     assert_eq!(warm.status(), 201);
 
     let field_create = admin
-        .post(app.url("/v1/metadata/fields"))
+        .post(app.url("/v1/apis/fields"))
         .json(&json!({
             "resource_id": resource_id,
             "name": "notes",
@@ -211,7 +211,7 @@ async fn step_new_field_is_writable_immediately_not_after_ttl(
     // and append rather than sending just the new field.
     let perm_list = admin
         .get(app.url(&format!(
-            "/v1/metadata/permissions?resource_id={resource_id}&role=agent"
+            "/v1/apis/permissions?resource_id={resource_id}&role=agent"
         )))
         .send()
         .await
@@ -237,7 +237,7 @@ async fn step_new_field_is_writable_immediately_not_after_ttl(
     fields.push("notes".to_owned());
 
     let perm_patch = admin
-        .patch(app.url(&format!("/v1/metadata/permissions/{permission_id}")))
+        .patch(app.url(&format!("/v1/apis/permissions/{permission_id}")))
         .json(&json!({ "fields": fields }))
         .send()
         .await
@@ -295,7 +295,7 @@ async fn step_resource_disable_takes_effect_immediately_not_after_ttl(
     assert_eq!(warm.status(), 200, "resource starts enabled");
 
     let disable = admin
-        .patch(app.url(&format!("/v1/metadata/resources/{resource_id}")))
+        .patch(app.url(&format!("/v1/apis/resources/{resource_id}")))
         .json(&json!({ "enabled": false }))
         .send()
         .await
@@ -333,7 +333,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
     step("deleting_the_permission_makes_the_identical_request_403");
 
     let create_resource = admin
-        .post(app.url("/v1/metadata/resources"))
+        .post(app.url("/v1/apis/resources"))
         .json(&json!({
             "name": "widgets_cache_delete",
             "enabled": true,
@@ -362,7 +362,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
         .expect("ensure_data_gin_index");
 
     let create_field = admin
-        .post(app.url("/v1/metadata/fields"))
+        .post(app.url("/v1/apis/fields"))
         .json(&json!({
             "resource_id": resource_id,
             "name": "title",
@@ -374,7 +374,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
     assert_eq!(create_field.status(), 201);
 
     let grant = admin
-        .post(app.url("/v1/metadata/permissions"))
+        .post(app.url("/v1/apis/permissions"))
         .json(&json!({
             "resource_id": resource_id,
             "role": "member",
@@ -407,7 +407,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
     // path that calls `invalidate_all()` and actually clears the warm cache
     // entry from the request above.
     let delete = admin
-        .delete(app.url(&format!("/v1/metadata/permissions/{permission_id}")))
+        .delete(app.url(&format!("/v1/apis/permissions/{permission_id}")))
         .send()
         .await
         .expect("delete permission");

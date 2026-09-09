@@ -1,4 +1,4 @@
-//! `/v1/metadata/resources` CRUD, over the [`registry::Resources`]
+//! `/v1/apis/resources` CRUD, over the [`registry::Resources`]
 //! validate-then-persist wrapper. Validation and repository-input
 //! construction live in `crates/registry`, shared with the MCP tool surface
 //! and the config importer.

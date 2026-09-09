@@ -249,7 +249,7 @@ impl TestApp {
         };
         let state = server::AppState::from_parts(backends, config.clone());
         // `registry_router` ships separately (mirroring `charter serve`), so merge it on
-        // top to restore the `/v1/metadata/*` surface.
+        // top to restore the `/v1/apis/*` surface.
         let mut app = server::router(state.clone()).merge(server::registry_router(state.clone()));
         // OpenAPI endpoints sit outside the auth gate, merged the same way `charter serve` does.
         if options.openapi_enabled {
@@ -446,7 +446,7 @@ impl TestApp {
     /// A client that carries a control-plane bearer token on every request.
     ///
     /// Returns the same `reqwest::Client` type as `signup_with_role`, so call sites driving
-    /// `/v1/metadata` don't need to change beyond how the client is obtained.
+    /// `/v1/apis` don't need to change beyond how the client is obtained.
     pub async fn admin_client(&self) -> reqwest::Client {
         self.admin_client_for(&unique_email("admin")).await
     }

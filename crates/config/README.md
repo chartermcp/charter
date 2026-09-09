@@ -56,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     store.import(&cfg).await?;
 
     // 3. Round-trip back out. HTTP registry access is per-entity CRUD on
-    //    `/v1/metadata/{resources,fields,permissions,webhooks}` — not a bulk
+    //    `/v1/apis/{resources,fields,permissions,webhooks}` — not a bulk
     //    import/export. CLI export defaults to TOML; `--format yaml` here.
     let yaml = store.export_yaml().await?;
     println!("{yaml}");
@@ -100,7 +100,7 @@ pub struct Config {
 
 The format is the CLI bulk I/O shape (`charter import config` /
 `charter export`). HTTP registry access is per-entity CRUD on
-`/v1/metadata/{resources,fields,permissions,webhooks}`. Keys are camelCase
+`/v1/apis/{resources,fields,permissions,webhooks}`. Keys are camelCase
 (`resourceName`, `readOnly`, `eventPattern`, …) in flat top-level arrays.
 Complete annotated examples of both spellings live in
 `examples/config.yaml` and `examples/config.toml` — they describe the identical

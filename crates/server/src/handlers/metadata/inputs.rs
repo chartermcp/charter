@@ -1,4 +1,4 @@
-//! Wire-level input types for the `/v1/metadata/webhooks` POST/PATCH
+//! Wire-level input types for the `/v1/apis/webhooks` POST/PATCH
 //! endpoints, validated inline via [`Valid`](validation::Valid).
 //!
 //! Resources/fields/permissions DTOs moved to `crates/types`/`crates/registry`

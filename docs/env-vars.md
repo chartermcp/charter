@@ -65,13 +65,13 @@ though it never sees the flag.
 | --- | --- | --- | --- |
 | `CHARTER_DISABLE_DOCS` | `--no-docs` | `false` | `/docs` and its assets |
 | `CHARTER_DISABLE_OPENAPI` | `--no-openapi` | `false` | `/openapi.json` and `/openapi.yaml` |
-| `CHARTER_DISABLE_METADATA` | `--no-metadata` | `false` | the `/v1/metadata` control plane |
+| `CHARTER_DISABLE_METADATA` | `--no-metadata` | `false` | the `/v1/apis` control plane |
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 
 ## Control plane
 
-`/v1/metadata` and `/api/admin` have no settings of their own. They take the same session cookie
+`/v1/apis` and `/api/admin` have no settings of their own. They take the same session cookie
 or API key as the data plane, and accept it only from a user marked as an operator with
 `charter admin grant --email ...` (`charter admin create` if the person has no user yet).
 `charter dev` seeds one for you.

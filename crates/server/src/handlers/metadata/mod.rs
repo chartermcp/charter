@@ -1,4 +1,4 @@
-//! The `/v1/metadata` registry plane: CRUD over the `resources`, `fields`,
+//! The `/v1/apis` registry plane: CRUD over the `resources`, `fields`,
 //! `permissions`, and `webhooks` tables. Toggled by the `--no-metadata` flag
 //! plus [`disabled_from_env`].
 //!
@@ -23,41 +23,38 @@ use crate::state::AppState;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route(
-            "/v1/metadata/resources",
+            "/v1/apis/resources",
             get(resources::list).post(resources::create),
         )
         .route(
-            "/v1/metadata/resources/{id}",
+            "/v1/apis/resources/{id}",
             get(resources::get)
                 .patch(resources::update)
                 .delete(resources::delete),
         )
         .route(
-            "/v1/metadata/permissions",
+            "/v1/apis/permissions",
             get(permissions::list).post(permissions::create),
         )
         .route(
-            "/v1/metadata/permissions/{id}",
+            "/v1/apis/permissions/{id}",
             get(permissions::get)
                 .patch(permissions::update)
                 .delete(permissions::delete),
         )
+        .route("/v1/apis/fields", get(fields::list).post(fields::create))
         .route(
-            "/v1/metadata/fields",
-            get(fields::list).post(fields::create),
-        )
-        .route(
-            "/v1/metadata/fields/{id}",
+            "/v1/apis/fields/{id}",
             get(fields::get)
                 .patch(fields::update)
                 .delete(fields::delete),
         )
         .route(
-            "/v1/metadata/webhooks",
+            "/v1/apis/webhooks",
             get(webhooks::list).post(webhooks::create),
         )
         .route(
-            "/v1/metadata/webhooks/{id}",
+            "/v1/apis/webhooks/{id}",
             get(webhooks::get)
                 .patch(webhooks::update)
                 .delete(webhooks::delete),

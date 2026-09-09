@@ -1,4 +1,4 @@
-//! `/v1/metadata/webhooks` CRUD, straight over the [`db::Webhooks`] repository.
+//! `/v1/apis/webhooks` CRUD, straight over the [`db::Webhooks`] repository.
 //! Event dispatch is driven separately by
 //! [`ResourceService`](crate::services::resource::ResourceService).
 //!

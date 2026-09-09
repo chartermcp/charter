@@ -144,7 +144,7 @@ async fn drop_registry(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Create the `webhooks` table backing the `/v1/metadata/webhooks` admin
+/// Create the `webhooks` table backing the `/v1/apis/webhooks` admin
 /// surface. No foreign keys, so it can be created in any order relative to
 /// the registry tables.
 async fn ensure_webhooks(pool: &PgPool) -> Result<()> {

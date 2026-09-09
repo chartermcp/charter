@@ -44,7 +44,7 @@ use axum::middleware::from_fn_with_state;
 use tower_http::cors::CorsLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-/// The `/v1/metadata` registry routes, already behind `require_admin`.
+/// The `/v1/apis` registry routes, already behind `require_admin`.
 ///
 /// Separate from `router` so `--no-metadata` can drop just this subtree.
 pub fn registry_router(state: AppState) -> Router {
@@ -112,7 +112,7 @@ pub struct ServerOptions {
     pub docs_enabled: bool,
     /// Mounts `/openapi.json` and `/openapi.yaml`. Cleared by `--no-openapi`.
     pub openapi_enabled: bool,
-    /// Mounts the `/v1/metadata` registry plane. Cleared by `--no-metadata`.
+    /// Mounts the `/v1/apis` registry plane. Cleared by `--no-metadata`.
     pub metadata_enabled: bool,
     /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
     pub mcp_enabled: bool,

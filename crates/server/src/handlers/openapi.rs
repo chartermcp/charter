@@ -78,7 +78,7 @@ async fn build(
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"));
 
     // The base spec stays public (probes, client generators), but
-    // `?registry=true` documents the admin-only `/v1/metadata/*` path
+    // `?registry=true` documents the admin-only `/v1/apis/*` path
     // shapes, so that variant needs the same credential the routes
     // themselves require.
     if include_registry

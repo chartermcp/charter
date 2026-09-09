@@ -7,7 +7,7 @@
 # CLI export defaults to TOML (`charter export --path ./charter.toml`);
 # pass `--format yaml` or CHARTER_EXPORT_FORMAT=yaml for this spelling.
 #
-# HTTP is per-entity CRUD on /v1/metadata/{resources,fields,permissions,webhooks}.
+# HTTP is per-entity CRUD on /v1/apis/{resources,fields,permissions,webhooks}.
 #
 # Four top-level sections:
 #   resources:    resource (table) definitions

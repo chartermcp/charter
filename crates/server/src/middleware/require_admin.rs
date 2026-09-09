@@ -1,4 +1,4 @@
-//! The gate on `/v1/metadata`, `/mcp`, `/api/admin` and the ledger. Delegates
+//! The gate on `/v1/apis`, `/mcp`, `/api/admin` and the ledger. Delegates
 //! the decision to the configured
 //! [`ControlPlaneAuth`](crate::services::control_plane::ControlPlaneAuth).
 //!

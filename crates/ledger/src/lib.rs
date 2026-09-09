@@ -37,7 +37,7 @@ pub(crate) const TYPE_NAME: &str = "ledger";
 /// `/ledger/{id}` (show). GET only — records are appended programmatically,
 /// never over HTTP.
 ///
-/// Intended to be merged under `/v1/metadata` by a parent router that owns
+/// Intended to be merged under `/v1/apis` by a parent router that owns
 /// the admin/setup guards.
 pub fn routes<S>() -> axum::Router<S>
 where

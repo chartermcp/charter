@@ -1,4 +1,4 @@
-//! `/v1/metadata/fields` CRUD, over the [`registry::Fields`]
+//! `/v1/apis/fields` CRUD, over the [`registry::Fields`]
 //! validate-then-persist wrapper.
 //!
 //! Each row carries a `resource` relationship, since fields are children of

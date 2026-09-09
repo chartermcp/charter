@@ -41,7 +41,7 @@ async fn spawn(state: server::AppState) -> String {
     .await
 }
 
-/// As [`spawn`], but with the admin-gated `/v1/metadata` registry CRUD merged in — the
+/// As [`spawn`], but with the admin-gated `/v1/apis` registry CRUD merged in — the
 /// only subtree that exercises `require_admin`.
 async fn spawn_with_registry(state: server::AppState) -> String {
     let app = server::router(state.clone()).merge(server::registry_router(state.clone()));
@@ -444,12 +444,12 @@ async fn a_registry_create_opens_a_handler_span_tagged_resources() {
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
-        .post(format!("{base_url}/v1/metadata/resources"))
+        .post(format!("{base_url}/v1/apis/resources"))
         .header("Authorization", &bearer)
         .json(&json!({ "name": "gadgets", "enabled": true }))
         .send()
         .await
-        .expect("POST /v1/metadata/resources completes");
+        .expect("POST /v1/apis/resources completes");
     assert_eq!(response.status(), 201);
 
     let span = recorder
@@ -476,14 +476,11 @@ async fn a_registry_not_found_tags_the_wire_error_code_on_the_span() {
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
-        .get(format!(
-            "{base_url}/v1/metadata/resources/{}",
-            Uuid::new_v4()
-        ))
+        .get(format!("{base_url}/v1/apis/resources/{}", Uuid::new_v4()))
         .header("Authorization", &bearer)
         .send()
         .await
-        .expect("GET /v1/metadata/resources/{id} completes");
+        .expect("GET /v1/apis/resources/{id} completes");
     assert_eq!(response.status(), 404);
 
     let body: Value = response.json().await.expect("json body");
@@ -542,11 +539,11 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
-        .get(format!("{base_url}/v1/metadata/resources"))
+        .get(format!("{base_url}/v1/apis/resources"))
         .header("Authorization", &bearer)
         .send()
         .await
-        .expect("GET /v1/metadata/resources completes");
+        .expect("GET /v1/apis/resources completes");
     assert_eq!(response.status(), 200);
 
     // `require_admin` tags via `Telemetry::current()`, which resolves to the HTTP span
@@ -581,11 +578,11 @@ async fn a_non_admin_rejection_opens_no_handler_span() {
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
-        .get(format!("{base_url}/v1/metadata/resources"))
+        .get(format!("{base_url}/v1/apis/resources"))
         .header("Authorization", &bearer)
         .send()
         .await
-        .expect("GET /v1/metadata/resources completes");
+        .expect("GET /v1/apis/resources completes");
     assert_eq!(response.status(), 401);
 
     assert!(
