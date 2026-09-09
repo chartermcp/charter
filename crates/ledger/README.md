@@ -88,7 +88,7 @@ A repeat `append` with the same `idempotency_key` writes nothing and returns the
 original record.
 
 **3. Mount the read API** under a parent router that owns the auth/setup guards
-(the composition root merges it into `/v1/apis`, so it is admin-only):
+(the composition root merges it into `/registry`, so it is admin-only):
 
 ```rust
 let router = Router::new()

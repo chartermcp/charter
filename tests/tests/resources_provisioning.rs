@@ -482,7 +482,7 @@ async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
 
     // No `ensure_table` call: `registry::Resources::create` must leave a
     // usable table behind on its own. Front doors that aren't the CLI or the
-    // config importer — MCP `create_resource`, `POST /v1/apis/resources`
+    // config importer — MCP `create_resource`, `POST /registry/resources`
     // — have no `Manager`, and used to leave a resource whose every read
     // failed with a 500.
     let row = registry

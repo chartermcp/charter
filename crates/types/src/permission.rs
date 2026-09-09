@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::Patch;
 
-/// Body of `POST /v1/apis/permissions`.
+/// Body of `POST /registry/permissions`.
 ///
 /// `action` is deliberately `String`, not [`crate::enums::Action`] — see the
 /// doc on [`crate::enums::Action`] for why (each caller enforces its own,
@@ -21,7 +21,7 @@ pub struct CreatePermissionInput {
     pub checks: Option<Vec<Value>>,
 }
 
-/// Body of `PATCH /v1/apis/permissions/:id`.
+/// Body of `PATCH /registry/permissions/:id`.
 ///
 /// `filters` and `checks` are nullable columns, so each needs the 3-state
 /// encoding of [`Patch`] to distinguish "leave unchanged" from "clear to

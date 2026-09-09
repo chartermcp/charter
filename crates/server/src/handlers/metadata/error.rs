@@ -1,4 +1,4 @@
-//! JSON:API error type for the `/v1/apis` registry handlers.
+//! JSON:API error type for the `/registry` registry handlers.
 //!
 //! Distinct from the records plane's `ServiceError`
 //! (`crate::services::resource`), which `handlers::records` maps separately.

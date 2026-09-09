@@ -30,7 +30,7 @@ pub struct Operator {
 #[derive(Debug)]
 pub struct Unauthorized;
 
-/// Decides who may reach `/v1/apis`, `/mcp`, and `/api/admin`.
+/// Decides who may reach `/registry`, `/mcp`, and `/api/admin`.
 #[async_trait::async_trait]
 pub trait ControlPlaneAuth: Send + Sync + 'static {
     /// Resolve the request's credential to an operator, or refuse it.

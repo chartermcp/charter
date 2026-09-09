@@ -119,7 +119,7 @@ const API_KEY_OPS: &[AuthOp] = &[
 ];
 
 /// The `/docs/metadata/{slug}` pages: (slug, page label, lede, operations).
-/// These are the admin-only `/v1/apis/*` registry endpoints, present only
+/// These are the admin-only `/registry/*` registry endpoints, present only
 /// when the spec is loaded with `include_registry` (see `crate::load`).
 const METADATA_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     (
@@ -168,34 +168,34 @@ macro_rules! registry_ops {
 
 registry_ops!(
     RESOURCE_REGISTRY_OPS,
-    "/v1/apis/resources",
-    "/v1/apis/resources/{id}"
+    "/registry/resources",
+    "/registry/resources/{id}"
 );
 registry_ops!(
     FIELD_REGISTRY_OPS,
-    "/v1/apis/fields",
-    "/v1/apis/fields/{id}"
+    "/registry/fields",
+    "/registry/fields/{id}"
 );
 registry_ops!(
     PERMISSION_REGISTRY_OPS,
-    "/v1/apis/permissions",
-    "/v1/apis/permissions/{id}"
+    "/registry/permissions",
+    "/registry/permissions/{id}"
 );
 registry_ops!(
     WEBHOOK_REGISTRY_OPS,
-    "/v1/apis/webhooks",
-    "/v1/apis/webhooks/{id}"
+    "/registry/webhooks",
+    "/registry/webhooks/{id}"
 );
 
 /// The set of documented resource names, derived from the spec's path keys
-/// (first segment after `/v1/`, excluding `/v1/apis/*`).
+/// (first segment after `/v1/`, excluding `/registry/*`).
 pub(crate) fn resource_names(spec: &Value) -> Vec<String> {
     let mut names = BTreeSet::new();
     if let Some(paths) = spec.get("paths").and_then(Value::as_object) {
         for key in paths.keys() {
             if let Some(rest) = key.strip_prefix("/v1/") {
                 let segment = rest.split('/').next().unwrap_or_default();
-                if !segment.is_empty() && segment != "apis" {
+                if !segment.is_empty() && segment != "registry" {
                     names.insert(segment.to_owned());
                 }
             }
@@ -781,7 +781,7 @@ fn status_label(status: &str) -> String {
     }
 }
 
-// The admin `/v1/apis/*` registry endpoints are structurally identical to
+// The admin `/registry/*` registry endpoints are structurally identical to
 // the auth surface, so these reuse `AuthPageDoc` and `auth_operation`.
 
 /// Static sidebar entries for the Metadata section. `name` carries a `/`

@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use crate::Patch;
 
-/// Body of `POST /v1/apis/resources`.
+/// Body of `POST /registry/resources`.
 ///
 /// Booleans are `Option<bool>` so an absent key falls back to the column
 /// default at write time (the caller `COALESCE`s to the SQL default) rather
@@ -17,7 +17,7 @@ pub struct CreateResourceInput {
     pub allow_anonymous_access: Option<bool>,
 }
 
-/// Body of `PATCH /v1/apis/resources/:id`.
+/// Body of `PATCH /registry/resources/:id`.
 ///
 /// Every field uses `Option<T>` so only the keys present in the request body
 /// are applied to the row; `description` additionally needs the 3-state

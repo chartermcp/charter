@@ -1,4 +1,4 @@
-//! Static path definitions for the admin-only `/v1/apis/*` registry router.
+//! Static path definitions for the admin-only `/registry/*` registry router.
 //!
 //! Mirrors `crates/server/src/handlers/metadata/{mod,inputs,resources,fields,
 //! permissions,webhooks}.rs` — keep in sync by hand. Request bodies are plain
@@ -18,7 +18,7 @@ const EXAMPLE_ID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const EXAMPLE_RESOURCE_ID: &str = "7b3e2c4a-1f6d-4b8e-9a0c-2d5e6f7a8b9c";
 const EXAMPLE_TIMESTAMP: &str = "2024-01-01T00:00:00Z";
 
-/// Append every `/v1/apis/{entity}` and `/v1/apis/{entity}/{id}` path.
+/// Append every `/registry/{entity}` and `/registry/{entity}/{id}` path.
 /// Emitted only when the caller opted into registry routes.
 pub(crate) fn add_registry_paths(paths: &mut Map<String, Value>) {
     for entity in [
@@ -52,14 +52,14 @@ struct Entity {
 
 fn entity_paths(paths: &mut Map<String, Value>, e: &Entity) {
     paths.insert(
-        format!("/v1/apis/{}", e.key),
+        format!("/registry/{}", e.key),
         json!({
             "get": list_op(e),
             "post": create_op(e),
         }),
     );
     paths.insert(
-        format!("/v1/apis/{}/{{id}}", e.key),
+        format!("/registry/{}/{{id}}", e.key),
         json!({
             "parameters": [id_path_parameter()],
             "get": get_op(e),
@@ -611,21 +611,21 @@ mod tests {
     /// Every registry path key and its verbs, as emitted by
     /// `add_registry_paths`.
     const EXPECTED: &[(&str, &[&str])] = &[
-        ("/v1/apis/resources", &["get", "post"]),
-        ("/v1/apis/resources/{id}", &["get", "patch", "delete"]),
-        ("/v1/apis/fields", &["get", "post"]),
-        ("/v1/apis/fields/{id}", &["get", "patch", "delete"]),
-        ("/v1/apis/permissions", &["get", "post"]),
-        ("/v1/apis/permissions/{id}", &["get", "patch", "delete"]),
-        ("/v1/apis/webhooks", &["get", "post"]),
-        ("/v1/apis/webhooks/{id}", &["get", "patch", "delete"]),
+        ("/registry/resources", &["get", "post"]),
+        ("/registry/resources/{id}", &["get", "patch", "delete"]),
+        ("/registry/fields", &["get", "post"]),
+        ("/registry/fields/{id}", &["get", "patch", "delete"]),
+        ("/registry/permissions", &["get", "post"]),
+        ("/registry/permissions/{id}", &["get", "patch", "delete"]),
+        ("/registry/webhooks", &["get", "post"]),
+        ("/registry/webhooks/{id}", &["get", "patch", "delete"]),
     ];
 
     #[test]
     fn registry_paths_present_only_when_opted_in() {
         let off = build_spec(&[], &[], &[], false);
         assert!(
-            off["paths"]["/v1/apis/resources"].is_null(),
+            off["paths"]["/registry/resources"].is_null(),
             "registry paths must be gated behind include_registry"
         );
 
@@ -643,7 +643,7 @@ mod tests {
     #[test]
     fn create_documents_schema_and_example() {
         let spec = build_spec(&[], &[], &[], true);
-        let body = &spec["paths"]["/v1/apis/fields"]["post"]["requestBody"];
+        let body = &spec["paths"]["/registry/fields"]["post"]["requestBody"];
         let content = &body["content"][schemas::JSON_MEDIA_TYPE];
         let required: Vec<&str> = content["schema"]["required"]
             .as_array()
@@ -659,7 +659,7 @@ mod tests {
     fn responses_embed_jsonapi_examples() {
         let spec = build_spec(&[], &[], &[], true);
 
-        let created = &spec["paths"]["/v1/apis/resources"]["post"]["responses"]["201"];
+        let created = &spec["paths"]["/registry/resources"]["post"]["responses"]["201"];
         let example = &created["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
         assert_eq!(example["data"]["type"].as_str(), Some("resources"));
         assert_eq!(
@@ -667,12 +667,12 @@ mod tests {
             Some("products")
         );
 
-        let listed = &spec["paths"]["/v1/apis/permissions"]["get"]["responses"]["200"];
+        let listed = &spec["paths"]["/registry/permissions"]["get"]["responses"]["200"];
         let example = &listed["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
         assert!(example["data"].as_array().is_some());
 
         // Webhooks never expose the signing secret.
-        let hook = &spec["paths"]["/v1/apis/webhooks"]["get"]["responses"]["200"]["content"]
+        let hook = &spec["paths"]["/registry/webhooks"]["get"]["responses"]["200"]["content"]
             [schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
         assert!(hook["attributes"]["secret"].is_null());
     }
@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn delete_is_no_content() {
         let spec = build_spec(&[], &[], &[], true);
-        let del = &spec["paths"]["/v1/apis/resources/{id}"]["delete"];
+        let del = &spec["paths"]["/registry/resources/{id}"]["delete"];
         assert!(del["responses"]["204"]["description"].is_string());
         assert!(
             del["responses"]["204"]["content"].is_null(),
@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn webhook_note_explains_async_delivery() {
         let spec = build_spec(&[], &[], &[], true);
-        let desc = spec["paths"]["/v1/apis/webhooks"]["post"]["description"]
+        let desc = spec["paths"]["/registry/webhooks"]["post"]["description"]
             .as_str()
             .unwrap();
         assert!(desc.contains("dispatched asynchronously"));
@@ -719,7 +719,7 @@ mod tests {
     fn related_entities_carry_resource_relationship() {
         let spec = build_spec(&[], &[], &[], true);
         for key in ["fields", "permissions"] {
-            let example = &spec["paths"][&format!("/v1/apis/{key}")]["get"]["responses"]["200"]["content"]
+            let example = &spec["paths"][&format!("/registry/{key}")]["get"]["responses"]["200"]["content"]
                 [schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
             assert_eq!(
                 example["relationships"]["resource"]["data"]["type"].as_str(),

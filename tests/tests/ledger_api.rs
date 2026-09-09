@@ -1,5 +1,5 @@
 //! End-to-end coverage for the read-only ledger HTTP API mounted at
-//! `/v1/apis/ledger`: admin-guarded, paginated, and filterable by `action`
+//! `/registry/ledger`: admin-guarded, paginated, and filterable by `action`
 //! and `subject`. Records are seeded in-process via `Ledger::append` (there
 //! are no write endpoints), then read back over HTTP as an admin.
 //!
@@ -153,10 +153,10 @@ async fn step_readyz_reports_ready_when_db_reachable(app: &TestApp) {
 
 async fn step_index_rejects_anonymous_with_401(app: &TestApp) {
     step("index_rejects_anonymous_with_401");
-    // The `ledger` plane shares `require_admin` with `/v1/apis/resources`,
+    // The `ledger` plane shares `require_admin` with `/registry/resources`,
     // but nothing else probes the ledger route's own anonymous-401 case.
     let response = reqwest::Client::new()
-        .get(app.url("/v1/apis/ledger"))
+        .get(app.url("/registry/ledger"))
         .send()
         .await
         .expect("request completes");
@@ -175,7 +175,7 @@ async fn step_index_requires_admin(app: &TestApp) {
         .await;
 
     let response = member
-        .get(app.url("/v1/apis/ledger"))
+        .get(app.url("/registry/ledger"))
         .send()
         .await
         .expect("request completes");
@@ -191,7 +191,7 @@ async fn step_index_requires_admin(app: &TestApp) {
 
 async fn step_index_lists_all_records_with_pagination_meta(app: &TestApp, admin: &reqwest::Client) {
     step("index_lists_all_records_with_pagination_meta");
-    let (status, body) = get(app, admin, "/v1/apis/ledger?subject_id=ledger-list").await;
+    let (status, body) = get(app, admin, "/registry/ledger?subject_id=ledger-list").await;
     assert_eq!(status, 200, "admin index should be 200: {body:?}");
     assert_eq!(body["data"].as_array().expect("data array").len(), 3);
     assert_eq!(body["meta"]["total"], 3);
@@ -204,14 +204,14 @@ async fn step_index_lists_all_records_with_pagination_meta(app: &TestApp, admin:
 async fn step_index_filters_by_action_and_subject(app: &TestApp, admin: &reqwest::Client) {
     step("index_filters_by_action_and_subject");
 
-    let (_s, by_action) = get(app, admin, "/v1/apis/ledger?action=order.paid").await;
+    let (_s, by_action) = get(app, admin, "/registry/ledger?action=order.paid").await;
     assert_eq!(by_action["data"].as_array().expect("data").len(), 2);
     assert_eq!(by_action["meta"]["total"], 2);
 
     let (_s, by_subject) = get(
         app,
         admin,
-        "/v1/apis/ledger?subject_type=user&subject_id=ledger-filter-1",
+        "/registry/ledger?subject_type=user&subject_id=ledger-filter-1",
     )
     .await;
     assert_eq!(by_subject["data"].as_array().expect("data").len(), 2);
@@ -220,7 +220,7 @@ async fn step_index_filters_by_action_and_subject(app: &TestApp, admin: &reqwest
     let (_s, both) = get(
         app,
         admin,
-        "/v1/apis/ledger?action=order.paid&subject_id=ledger-filter-1",
+        "/registry/ledger?action=order.paid&subject_id=ledger-filter-1",
     )
     .await;
     assert_eq!(both["data"].as_array().expect("data").len(), 1);
@@ -231,7 +231,7 @@ async fn step_index_paginates_with_limit_and_offset(app: &TestApp, admin: &reqwe
     let (status, page) = get(
         app,
         admin,
-        "/v1/apis/ledger?subject_id=ledger-list&_limit=1&_offset=0",
+        "/registry/ledger?subject_id=ledger-list&_limit=1&_offset=0",
     )
     .await;
     assert_eq!(status, 200);
@@ -247,12 +247,12 @@ async fn step_index_paginates_with_limit_and_offset(app: &TestApp, admin: &reqwe
 
 async fn step_show_returns_a_record_or_404(app: &TestApp, admin: &reqwest::Client, id: Uuid) {
     step("show_returns_a_record_or_404");
-    let (status, body) = get(app, admin, &format!("/v1/apis/ledger/{id}")).await;
+    let (status, body) = get(app, admin, &format!("/registry/ledger/{id}")).await;
     assert_eq!(status, 200, "show should be 200: {body:?}");
     assert_eq!(body["data"]["id"], id.to_string());
     assert_eq!(body["data"]["attributes"]["action"], "ledger.demo.c");
 
-    let (missing, _body) = get(app, admin, &format!("/v1/apis/ledger/{}", Uuid::new_v4())).await;
+    let (missing, _body) = get(app, admin, &format!("/registry/ledger/{}", Uuid::new_v4())).await;
     assert_eq!(missing, 404, "unknown id should be 404");
 }
 

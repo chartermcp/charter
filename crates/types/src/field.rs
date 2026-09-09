@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::Patch;
 
-/// Body of `POST /v1/apis/fields`.
+/// Body of `POST /registry/fields`.
 ///
 /// `field_type` is deliberately `String`, not [`crate::enums::FieldType`] —
 /// see that type's doc for why. Wire key `type` maps to `field_type`, and
@@ -30,7 +30,7 @@ pub struct CreateFieldInput {
     pub relations: Option<Value>,
 }
 
-/// Body of `PATCH /v1/apis/fields/:id`.
+/// Body of `PATCH /registry/fields/:id`.
 ///
 /// `display_name`, `description`, `content_type`, `generated_from`, and
 /// `relations` are nullable columns, so each needs the 3-state encoding of

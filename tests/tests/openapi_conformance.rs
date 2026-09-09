@@ -174,7 +174,7 @@ async fn step_every_documented_resource_route_is_served(
 
     for (path, ops) in paths {
         if !path.starts_with("/v1/")
-            || path.starts_with("/v1/apis")
+            || path.starts_with("/registry")
             || path.contains("{id}")
             || path.ends_with("/import")
         {
@@ -335,7 +335,7 @@ async fn step_spec_enum_values_match_handler(app: &TestApp, roles: &Roles, spec:
 async fn step_metadata_security_scheme_is_enforced(app: &TestApp, roles: &Roles, spec: &Value) {
     step("metadata_security_scheme_is_enforced");
 
-    let security = &spec["paths"]["/v1/apis/resources"]["get"]["security"];
+    let security = &spec["paths"]["/registry/resources"]["get"]["security"];
     let advertises_bearer = security
         .as_array()
         .expect("security array")
@@ -347,7 +347,7 @@ async fn step_metadata_security_scheme_is_enforced(app: &TestApp, roles: &Roles,
     );
 
     // The handler must enforce exactly that contract.
-    let path = app.url("/v1/apis/resources");
+    let path = app.url("/registry/resources");
     let anon = roles.public.get(&path).send().await.expect("anon metadata");
     assert_eq!(anon.status(), 401, "anonymous metadata read is 401");
 
@@ -366,7 +366,7 @@ async fn step_registry_flag_requires_admin(app: &TestApp, roles: &Roles) {
     let path = app.url("/openapi.json?registry=true");
 
     // The base spec is intentionally public, but `?registry=true` documents
-    // the admin-only `/v1/apis/*` path shapes, so it needs the same
+    // the admin-only `/registry/*` path shapes, so it needs the same
     // credential the routes themselves require.
     let anon = roles
         .public
@@ -405,8 +405,8 @@ async fn step_registry_flag_requires_admin(app: &TestApp, roles: &Roles) {
     );
     let body: Value = admin.json().await.expect("admin registry-flag body");
     assert!(
-        body["paths"]["/v1/apis/resources"].is_object(),
-        "admin-gated spec should document /v1/apis/resources: {body}"
+        body["paths"]["/registry/resources"].is_object(),
+        "admin-gated spec should document /registry/resources: {body}"
     );
 }
 

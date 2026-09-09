@@ -41,7 +41,7 @@ async fn create_webhook(
     enabled: bool,
 ) -> String {
     let resp = admin
-        .post(app.url("/v1/apis/webhooks"))
+        .post(app.url("/registry/webhooks"))
         .json(&json!({
             "name": format!("hook-{}", uuid::Uuid::new_v4()),
             "url": "https://hooks.example.test/sink",

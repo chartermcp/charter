@@ -66,7 +66,7 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "CHARTER_DISABLE_OPENAPI", value_parser = crate::flags::truthy)]
     no_openapi: bool,
 
-    /// Disable the /v1/apis registry endpoints
+    /// Disable the /registry registry endpoints
     #[arg(long, env = "CHARTER_DISABLE_REGISTRY", value_parser = crate::flags::truthy)]
     no_registry: bool,
 

@@ -120,7 +120,7 @@ impl DevArgs {
                  \x20   password  {password}\n\
                  \x20   api key   {key}\n\n\
                  \x20 curl -H \"authorization: Bearer {key}\" \\\n\
-                 \x20      {server_url}/v1/apis/resources\n\n",
+                 \x20      {server_url}/registry/resources\n\n",
                 password = seeded.password,
                 key = seeded.api_key,
             );
