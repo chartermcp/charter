@@ -80,9 +80,7 @@ impl McpArgs {
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             } else {
-                db::ensure_schema(&pool, &[ledger::STATEMENTS])
-                    .await
-                    .map_err(crate::CliError::from)?;
+                db::migrate(&pool).await.map_err(crate::CliError::from)?;
             }
 
             let db: Arc<dyn Database> = Arc::new(pg);

@@ -238,7 +238,7 @@ fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
             if undefined_table_code(&other) {
                 tracing::error!(
                     error = %other,
-                    "undefined_table; schema may have been dropped — restart `charter serve` (without --no-schema-init) to re-run ensure_schema"
+                    "undefined_table; schema may have been dropped — restart `charter serve` (without --no-schema-init) to re-run migrations"
                 );
             } else {
                 tracing::error!(error = %other, "unhandled database error");

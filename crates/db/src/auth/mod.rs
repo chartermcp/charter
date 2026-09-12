@@ -1,4 +1,5 @@
-//! Auth tables, row types, and their CRUD clients. See [`schema`] for the DDL.
+//! Auth tables, row types, and their CRUD clients. The DDL is in
+//! `crates/db/migrations/0003_auth.sql`.
 //!
 //! Each module here has a row struct (`*Row`), an insert input (`Create*`), and
 //! a client that goes through the [`crate::Database`] port, so auth queries are
@@ -6,7 +7,6 @@
 
 mod account;
 mod api_key;
-pub(crate) mod schema;
 mod session;
 mod token_throttle;
 mod user;

@@ -64,7 +64,7 @@ impl DbHarness {
 /// `resource_fields` tables are created unconditionally by
 /// `db::ensure_schema`, the same way `resources_provisioning.rs` relies on it.
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres(&[]).await;
+    let (pool, container) = raw_postgres().await;
     DbHarness {
         pool,
         _container: container,

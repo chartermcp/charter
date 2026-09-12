@@ -25,10 +25,11 @@ types, so it can own its repository without a cycle. `db` then depends on
 - **Types + repository** (`repository.rs`) — `Entity`, `AppendRecord`,
   `LedgerRecord`, and `Ledger::new(pool)` with `append`. Optional `with_enrich`
   merges service-level context (service name, environment, …) into every record.
-- **Schema** (`schema.rs`) — `SCHEMA` / `INDEXES` / `STATEMENTS` /
-  `DROP_STATEMENTS` as plain `&str` consts. The crate never opens a connection;
-  the composition root applies them (see Usage). The table has no foreign keys —
-  audit records outlive the entities they describe — so apply order is free.
+- **Schema** — DDL for `metadata_ledger` lives in
+  `crates/db/migrations/0005_ledger.sql`, applied by `db::migrate` alongside
+  every other table (see Usage). The crate never opens a connection itself.
+  The table has no foreign keys — audit records outlive the entities they
+  describe — so apply order is free.
 - **Read API** (`handlers.rs`) — mount with `ledger::routes()`. Read-only:
   `GET /ledger` (paginated + filterable) and `GET /ledger/{id}`. There are no
   write endpoints; records are appended in-process via `Ledger::append`.
@@ -50,11 +51,11 @@ types, so it can own its repository without a cycle. `db` then depends on
 
 ## Usage
 
-**1. Apply the schema** at startup, alongside the core tables and any other
-context modules (the seam takes one `&[&str]` per context):
+**1. Apply the schema** at startup — `db::migrate` runs every embedded
+migration, including `metadata_ledger`, in one call:
 
 ```rust
-db::ensure_schema(&pool, &[fields::STATEMENTS, ledger::STATEMENTS]).await?;
+db::migrate(&pool).await?;
 ```
 
 **2. Append records:**

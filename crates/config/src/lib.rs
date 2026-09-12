@@ -2,8 +2,8 @@
 //! in `resources` / `fields` / `permissions` / `webhooks`, and reconstruct it
 //! back out.
 //!
-//! Schema/DDL lives in the `db` crate (`db::ensure_schema`); this crate is
-//! purely the config ↔ database transport layer.
+//! Schema/DDL lives in the `db` crate (`db::migrate`); this crate is purely
+//! the config ↔ database transport layer.
 
 #![cfg_attr(
     test,

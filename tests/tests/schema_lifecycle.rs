@@ -1,5 +1,6 @@
-//! Tests for `ensure_schema` / `reset_schema`: what a fresh apply creates, that
-//! re-applying is harmless, and what a reset does and does not delete.
+//! Tests for `migrate` / `reset_schema`: what a fresh apply creates, that
+//! re-applying and adopting a pre-migrations database are harmless, and what
+//! a reset does and does not delete.
 
 #![allow(
     clippy::unwrap_used,
@@ -26,7 +27,7 @@ struct DbHarness {
 }
 
 /// A container with **no** schema applied, unlike the other suites' `fresh_db`
-/// helpers — these tests drive `ensure_schema` themselves.
+/// helpers — these tests drive `migrate` themselves.
 async fn empty_db() -> DbHarness {
     let container = Postgres::default()
         .with_tag("17-alpine")
@@ -51,21 +52,17 @@ async fn empty_db() -> DbHarness {
     }
 }
 
-fn modules() -> Vec<&'static [&'static str]> {
-    vec![ledger::STATEMENTS]
-}
-
-fn drop_modules() -> Vec<&'static [&'static str]> {
-    vec![ledger::DROP_STATEMENTS]
+/// Number of migrations embedded in the binary, as an `i64` for comparing
+/// against `count(*)` query results.
+fn migration_count() -> i64 {
+    i64::try_from(db::MIGRATOR.iter().count()).expect("migration count fits in i64")
 }
 
 #[tokio::test]
-async fn ensure_schema_creates_a_usable_schema_and_is_idempotent() {
+async fn migrate_creates_a_usable_schema_and_is_idempotent() {
     let harness = empty_db().await;
 
-    db::ensure_schema(&harness.pool, &modules())
-        .await
-        .expect("first ensure_schema");
+    db::migrate(&harness.pool).await.expect("first migrate");
 
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_users")
         .fetch_one(&harness.pool)
@@ -73,42 +70,133 @@ async fn ensure_schema_creates_a_usable_schema_and_is_idempotent() {
         .expect("query the users table");
     assert_eq!(users, 0);
 
-    // Every statement is `IF NOT EXISTS`, so a re-run must be a no-op rather
-    // than an error.
-    db::ensure_schema(&harness.pool, &modules())
+    let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
+        .fetch_one(&harness.pool)
         .await
-        .expect("second ensure_schema");
+        .expect("query metadata_migrations");
+    assert_eq!(applied, migration_count());
+
+    // sqlx skips versions already recorded in `metadata_migrations`, so a
+    // re-run must be a no-op rather than an error.
+    db::migrate(&harness.pool).await.expect("second migrate");
+
+    let applied_again: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
+        .fetch_one(&harness.pool)
+        .await
+        .expect("query metadata_migrations again");
+    assert_eq!(applied_again, migration_count());
+}
+
+/// The upgrade path for every deployment created by the old hand-rolled
+/// `ensure_schema`: `migrate` must adopt tables that already exist rather
+/// than fail, and still bring them up to the current shape.
+#[tokio::test]
+async fn migrate_adopts_a_database_created_before_migrations_existed() {
+    let harness = empty_db().await;
+
+    sqlx::query(
+        "CREATE TABLE metadata_queue_jobs (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            queue text NOT NULL DEFAULT 'default',
+            job_type text NOT NULL,
+            payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+            attempts integer NOT NULL DEFAULT 0,
+            max_attempts integer NOT NULL DEFAULT 3,
+            available_at timestamptz NOT NULL DEFAULT now(),
+            reserved_until timestamptz,
+            reserved_by text,
+            last_error text,
+            created_at timestamptz NOT NULL DEFAULT now()
+        )",
+    )
+    .execute(&harness.pool)
+    .await
+    .expect("create legacy metadata_queue_jobs");
+
+    sqlx::query(
+        "CREATE TABLE metadata_users (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            name text NOT NULL,
+            email text NOT NULL,
+            email_verified boolean NOT NULL DEFAULT false,
+            image text,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            role text,
+            banned boolean DEFAULT false,
+            ban_reason text,
+            ban_expires timestamptz,
+            admin_since timestamptz
+        )",
+    )
+    .execute(&harness.pool)
+    .await
+    .expect("create legacy metadata_users");
+
+    sqlx::query("INSERT INTO metadata_users (name, email) VALUES ('Ada', 'ada@example.com')")
+        .execute(&harness.pool)
+        .await
+        .expect("seed a pre-existing row");
+
+    db::migrate(&harness.pool)
+        .await
+        .expect("migrate adopts the pre-existing tables");
+
+    let seeded: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM metadata_users WHERE email = 'ada@example.com'")
+            .fetch_one(&harness.pool)
+            .await
+            .expect("query the adopted users table");
+    assert_eq!(seeded, 1, "the pre-existing row must survive adoption");
+
+    let has_batch_id: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns \
+         WHERE table_name = 'metadata_queue_jobs' AND column_name = 'batch_id'",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("query information_schema for batch_id");
+    assert_eq!(has_batch_id, 1, "migrate must add the batch_id column");
+
+    let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
+        .fetch_one(&harness.pool)
+        .await
+        .expect("query metadata_migrations");
+    assert_eq!(applied, migration_count());
 }
 
 #[tokio::test]
 async fn reset_schema_rebuilds_the_schema_and_drops_its_data() {
     let harness = empty_db().await;
-    db::ensure_schema(&harness.pool, &modules())
-        .await
-        .expect("ensure_schema");
+    db::migrate(&harness.pool).await.expect("migrate");
 
     sqlx::query("INSERT INTO metadata_users (name, email) VALUES ('Ada', 'ada@example.com')")
         .execute(&harness.pool)
         .await
         .expect("seed a row");
 
-    db::reset_schema(&harness.pool, &modules(), &drop_modules())
-        .await
-        .expect("reset_schema");
+    db::reset_schema(&harness.pool).await.expect("reset_schema");
 
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_users")
         .fetch_one(&harness.pool)
         .await
         .expect("query the rebuilt users table");
     assert_eq!(users, 0, "reset rebuilds the table empty");
+
+    // Proves `drop_schema` removed the tracking table too — otherwise the
+    // migrator would think the baseline was already applied and reset_schema
+    // would leave an empty database.
+    let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
+        .fetch_one(&harness.pool)
+        .await
+        .expect("query metadata_migrations after reset");
+    assert_eq!(applied, migration_count());
 }
 
 #[tokio::test]
 async fn reset_schema_clears_tables_charter_no_longer_creates() {
     let harness = empty_db().await;
-    db::ensure_schema(&harness.pool, &modules())
-        .await
-        .expect("ensure_schema");
+    db::migrate(&harness.pool).await.expect("migrate");
 
     // Stand in for the dormant Better-Auth tables an older Charter created,
     // plus the separate admin and service-account tables it created before
@@ -132,9 +220,7 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
             .expect("create legacy table");
     }
 
-    db::reset_schema(&harness.pool, &modules(), &drop_modules())
-        .await
-        .expect("reset_schema");
+    db::reset_schema(&harness.pool).await.expect("reset_schema");
 
     for table in [
         "verifications",
@@ -157,9 +243,7 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
 #[tokio::test]
 async fn reset_schema_keeps_resource_data_tables() {
     let harness = empty_db().await;
-    db::ensure_schema(&harness.pool, &modules())
-        .await
-        .expect("ensure_schema");
+    db::migrate(&harness.pool).await.expect("migrate");
 
     let manager = db::Manager::new(harness.pool.clone());
     manager.ensure_table("users").await.expect("ensure_table");
@@ -168,9 +252,7 @@ async fn reset_schema_keeps_resource_data_tables() {
         .await
         .expect("seed the resource table");
 
-    db::reset_schema(&harness.pool, &modules(), &drop_modules())
-        .await
-        .expect("reset_schema");
+    db::reset_schema(&harness.pool).await.expect("reset_schema");
 
     let rows: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "users""#)
         .fetch_one(&harness.pool)

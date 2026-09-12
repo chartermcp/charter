@@ -33,7 +33,7 @@ struct DbHarness {
 }
 
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres(&[ledger::STATEMENTS]).await;
+    let (pool, container) = raw_postgres().await;
     DbHarness {
         pool,
         _container: container,

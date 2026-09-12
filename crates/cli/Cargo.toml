@@ -21,7 +21,6 @@ config = { path = "../config" }
 csv_import = { path = "../csv_import" }
 db = { path = "../db" }
 excel = { path = "../excel" }
-ledger = { path = "../ledger" }
 mcp_server = { path = "../mcp_server" }
 otel = { path = "../otel" }
 prompt = { path = "../prompt" }

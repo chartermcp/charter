@@ -9,12 +9,12 @@ Examples:
 
 /// Apply the database schema
 ///
-/// Creates the tables Charter needs in the database named by DATABASE_URL.
-/// Safe to re-run: objects that already exist are left alone.
+/// Applies any pending schema migrations to the database named by
+/// DATABASE_URL, tracked in the metadata_migrations table. Safe to re-run:
+/// already-applied migrations are skipped.
 ///
-/// Charter has no incremental migrations. Existing tables are left as they
-/// are, so when a release changes the shape of one, --reset rebuilds the
-/// schema from scratch instead.
+/// --reset is only for starting over: it drops every Charter-managed table
+/// and rebuilds the schema from scratch, destroying all data in them.
 ///
 /// This applies the schema only. Resource, field, permission, and webhook
 /// definitions are loaded separately with `charter import config`.
@@ -27,8 +27,9 @@ pub(crate) struct MigrateArgs {
     /// Drop every Charter-managed table, then recreate the schema
     ///
     /// DESTRUCTIVE: all data in Charter-managed tables is permanently lost.
-    /// This is how you move a database to a new schema, since there are no
-    /// incremental migrations. Requires --yes.
+    /// This is for starting over, not for applying schema changes — the
+    /// normal `charter migrate` already does that incrementally. Requires
+    /// --yes.
     #[arg(long)]
     reset: bool,
 
@@ -60,7 +61,7 @@ impl MigrateArgs {
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             if self.reset {
-                db::reset_schema(&pool, &[ledger::STATEMENTS], &[ledger::DROP_STATEMENTS])
+                db::reset_schema(&pool)
                     .await
                     .map_err(crate::CliError::from)?;
 
@@ -68,13 +69,11 @@ impl MigrateArgs {
                 return Ok(());
             }
 
-            db::ensure_schema(&pool, &[ledger::STATEMENTS])
-                .await
-                .map_err(crate::CliError::from)?;
+            db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
             // Status, not result: migrate produces nothing pipeable, just a
             // confirmation that the schema is in place.
-            output::status(format_args!("Database schema applied"))?;
+            output::status(format_args!("Database migrations applied"))?;
             Ok(())
         })
     }

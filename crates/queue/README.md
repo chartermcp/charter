@@ -16,7 +16,7 @@ no external broker.
 | Dead-letter inspection              | `metadata_queue_failed_jobs` table                               |
 
 Tables (`metadata_queue_jobs`, `metadata_queue_failed_jobs`) live in the `db` crate and are
-created by `db::ensure_schema`, which `charter serve`, `charter dev`,
+created by `db::migrate`, which `charter serve`, `charter dev`,
 `charter work`, and `charter mcp` all run on startup — so a fresh install needs
 no extra setup.
 
@@ -53,7 +53,7 @@ impl Job for SendEmail {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = db::connect(&db::ConnectOptions::new(database_url)).await?;
-    db::ensure_schema(&pool, &[]).await?;
+    db::migrate(&pool).await?;
 
     // 1. Dispatch from anywhere that has a pool. The `dispatch*` helpers live on
     //    the `QueueExt` extension trait (imported above).
@@ -179,7 +179,7 @@ async fn handle(self, _ctx: JobContext) -> Result<(), JobError> {
 
 ## Schema
 
-Created by `db::ensure_schema`:
+Created by `db::migrate`:
 
 ```sql
 metadata_queue_jobs (

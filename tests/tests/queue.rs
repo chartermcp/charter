@@ -35,7 +35,7 @@ struct DbHarness {
 }
 
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres(&[]).await;
+    let (pool, container) = raw_postgres().await;
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS job_runs (
             id    bigserial PRIMARY KEY,

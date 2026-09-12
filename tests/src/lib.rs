@@ -30,7 +30,7 @@ use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-/// Start a fresh Postgres testcontainer, connect a pool, and apply `modules`' schema.
+/// Start a fresh Postgres testcontainer, connect a pool, and apply every migration.
 ///
 /// Replaces the bootstrap `ledger.rs`, `queue.rs`, `queue_batch.rs`, and
 /// `worker_registration.rs` each hand-rolled with drifting `max_connections`.
@@ -42,7 +42,7 @@ use uuid::Uuid;
 ///
 /// The returned `ContainerAsync` must be held by the caller for as long as the pool is
 /// used — once it drops, the container stops and every connection breaks.
-pub async fn raw_postgres(modules: &[&[&str]]) -> (Pool, ContainerAsync<Postgres>) {
+pub async fn raw_postgres() -> (Pool, ContainerAsync<Postgres>) {
     let container = Postgres::default()
         .with_tag("17-alpine")
         .start()
@@ -63,9 +63,7 @@ pub async fn raw_postgres(modules: &[&[&str]]) -> (Pool, ContainerAsync<Postgres
         .await
         .expect("connect to test postgres");
 
-    db::ensure_schema(&pool, modules)
-        .await
-        .expect("apply schema");
+    db::migrate(&pool).await.expect("apply schema");
 
     (pool, container)
 }
@@ -201,9 +199,7 @@ impl TestApp {
             .await
             .expect("connect to test postgres");
 
-        db::ensure_schema(&pool, &[ledger::STATEMENTS])
-            .await
-            .expect("apply schema");
+        db::migrate(&pool).await.expect("apply schema");
 
         // Bind first so `base_url` matches the OAuth provider's `callbackURL` allow-list.
         let listener = TcpListener::bind("127.0.0.1:0")

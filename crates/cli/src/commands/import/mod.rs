@@ -273,9 +273,7 @@ impl ImportArgs {
                 return Self::render_config_preview(ctx, path_str, &cfg, &live);
             }
 
-            db::ensure_schema(&pool, &[ledger::STATEMENTS])
-                .await
-                .map_err(crate::CliError::from)?;
+            db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
             // Status, not result: confirms a precondition, not the thing
             // `import` was invoked to produce.
@@ -513,9 +511,7 @@ impl ImportArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            db::ensure_schema(&pool, &[ledger::STATEMENTS])
-                .await
-                .map_err(crate::CliError::from)?;
+            db::migrate(&pool).await.map_err(crate::CliError::from)?;
             output::status(format_args!("Database schema initialized"))?;
 
             let cfg = infer::to_config(inferred);

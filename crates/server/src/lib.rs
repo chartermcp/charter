@@ -116,7 +116,7 @@ pub struct ServerOptions {
     pub registry_enabled: bool,
     /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
     pub mcp_enabled: bool,
-    /// Runs [`db::ensure_schema`] once after connecting. Cleared by
+    /// Runs [`db::migrate`] once after connecting. Cleared by
     /// `--no-schema-init` / `CHARTER_DISABLE_SCHEMA_INIT` for deployments
     /// that migrate out-of-band and want a missing table to fail loudly.
     pub schema_init_enabled: bool,
@@ -270,10 +270,10 @@ impl Server {
 
             // Before any router is mounted: the docs renderer queries the
             // registry on first request, so the schema must already exist.
-            // DDL is `CREATE TABLE IF NOT EXISTS`, so this is a no-op on an
+            // sqlx skips already-applied versions, so this is a no-op on an
             // already-migrated database.
             if self.options.schema_init_enabled {
-                db::ensure_schema(&state.pool(), &[ledger::STATEMENTS])
+                db::migrate(&state.pool())
                     .await
                     .map_err(std::io::Error::other)?;
             } else {

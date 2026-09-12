@@ -192,9 +192,7 @@ fn bootstrap_dev_admin(
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
         // The server does this too, but seeding needs the tables now.
-        db::ensure_schema(&pool, &[ledger::STATEMENTS])
-            .await
-            .map_err(crate::CliError::from)?;
+        db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
         let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool));
         let users = Users::new(Arc::clone(&db));

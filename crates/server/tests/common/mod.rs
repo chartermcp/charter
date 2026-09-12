@@ -65,9 +65,7 @@ pub async fn start_db() -> TestDb {
         .await
         .expect("connect to test postgres");
 
-    db::ensure_schema(&pool, &[ledger::STATEMENTS])
-        .await
-        .expect("apply schema");
+    db::migrate(&pool).await.expect("apply schema");
 
     TestDb {
         _container: container,

@@ -12,8 +12,6 @@ use uuid::Uuid;
 
 use crate::Result;
 
-pub(crate) mod schema;
-
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct JobRow {
     pub id: Uuid,

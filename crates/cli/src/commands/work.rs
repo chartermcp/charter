@@ -75,9 +75,7 @@ impl WorkArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            db::ensure_schema(&pool, &[ledger::STATEMENTS])
-                .await
-                .map_err(crate::CliError::from)?;
+            db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
             // The shared allow-list unless `--queue` narrowed it.
             let queues = if self.queues.is_empty() {

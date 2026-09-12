@@ -6,7 +6,7 @@ out. The crate serializes both formats (`to_yaml` / `to_toml`); CLI export
 defaults to TOML (`charter export`, override with `--format yaml` or
 `CHARTER_EXPORT_FORMAT=yaml`).
 
-Schema/DDL lives in the [`db`] crate — call `db::ensure_schema(&pool)` to
+Schema/DDL lives in the [`db`] crate — call `db::migrate(&pool)` to
 create the registry (and auth) tables idempotently before importing.
 
 ## Schema
@@ -52,7 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = db::connect(&db::ConnectOptions::new(database_url)).await?;
 
     // 1. Ensure registry schema exists.
-    db::ensure_schema(&pool).await?;
+    db::migrate(&pool).await?;
 
     // 2. Load a config file and apply it. `from_path` picks the parser from
     //    the extension — `.toml` is TOML, anything else is YAML.
@@ -165,7 +165,7 @@ config::to_yaml(&cfg)       -> Result<String>
 config::to_toml(&cfg)       -> Result<String>   // CLI `charter export` default
 
 // Schema (lives in the db crate)
-db::ensure_schema(&pool).await?
+db::migrate(&pool).await?
 db::drop_schema(&pool).await?      // tests / charter config reset
 
 // Database access — one entry point, telemetry optional
