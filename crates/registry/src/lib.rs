@@ -22,11 +22,13 @@
 pub mod authz;
 mod fields;
 mod permissions;
+mod resource_fields;
 mod resources;
 pub mod rules;
 
 pub use fields::Fields;
 pub use permissions::Permissions;
+pub use resource_fields::ResourceFields;
 pub use resources::Resources;
 
 /// Error produced by the registry layer.
@@ -37,6 +39,8 @@ pub use resources::Resources;
 pub enum RegistryError {
     #[error("resource not found")]
     NotFound,
+    #[error("field is bound to {count} resource(s); detach it first")]
+    Bound { count: u64 },
     #[error(transparent)]
     Validation(#[from] validation::ValidationErrors),
     #[error(transparent)]
@@ -58,6 +62,15 @@ mod tests {
     fn not_found_displays_fixed_message() {
         let err = RegistryError::NotFound;
         assert_eq!(err.to_string(), "resource not found");
+    }
+
+    #[test]
+    fn bound_display_reports_the_binding_count() {
+        let err = RegistryError::Bound { count: 3 };
+        assert_eq!(
+            err.to_string(),
+            "field is bound to 3 resource(s); detach it first"
+        );
     }
 
     #[test]

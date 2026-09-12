@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use db::FieldRow;
+use db::ResourceField;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 use validation::rules::{self, max_length, one_of, required_str};
@@ -20,7 +20,7 @@ const TEXT_MAX: usize = 65_536;
 pub(super) fn project_and_validate(
     mut attributes: Map<String, Value>,
     envelope_extras: &Map<String, Value>,
-    allowed_fields: &[FieldRow],
+    allowed_fields: &[ResourceField],
 ) -> Result<Map<String, Value>, ValidationErrors> {
     let mut v = Validator::new();
     let mut out = Map::new();
@@ -68,11 +68,11 @@ pub(super) fn project_and_validate(
 pub(super) fn project_partial(
     attributes: Map<String, Value>,
     envelope_extras: &Map<String, Value>,
-    allowed_fields: &[FieldRow],
+    allowed_fields: &[ResourceField],
 ) -> Result<Map<String, Value>, ValidationErrors> {
     let mut v = Validator::new();
     let mut out = Map::new();
-    let allowed: HashMap<&str, &FieldRow> = allowed_fields
+    let allowed: HashMap<&str, &ResourceField> = allowed_fields
         .iter()
         .map(|f| (f.name.as_str(), f))
         .collect();
@@ -126,11 +126,11 @@ fn data_pointer_for(key: &str) -> String {
 }
 
 /// A field has a usable default when `default_value` is `Some(non-null)`.
-const fn has_default(field: &FieldRow) -> bool {
+const fn has_default(field: &ResourceField) -> bool {
     !matches!(field.default_value, None | Some(Value::Null))
 }
 
-fn validate_field_value(v: &mut Validator, field: &FieldRow, value: &Value) {
+fn validate_field_value(v: &mut Validator, field: &ResourceField, value: &Value) {
     let name = field.name.as_str();
     match field.field_type.as_str() {
         "string" => {
@@ -200,7 +200,7 @@ fn validate_field_value(v: &mut Validator, field: &FieldRow, value: &Value) {
 
 /// Run the per-field declarative `validations` rules (`minLength`, `integer`,
 /// `min`, `max`, …); skips a rule when the value's JSON shape doesn't match.
-fn apply_declared_validations(v: &mut Validator, field: &FieldRow, value: &Value) {
+fn apply_declared_validations(v: &mut Validator, field: &ResourceField, value: &Value) {
     let name = field.name.as_str();
     let Some(arr) = field.validations.as_ref().and_then(Value::as_array) else {
         return;
@@ -298,13 +298,14 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::{FieldRow, Map, Value, project_and_validate, project_partial};
+    use super::{Map, ResourceField, Value, project_and_validate, project_partial};
 
-    /// Bare `FieldRow` fixture; tests override via struct-update syntax.
-    fn field(name: &str, field_type: &str, required: bool) -> FieldRow {
-        FieldRow {
+    /// Bare `ResourceField` fixture; tests override via struct-update syntax.
+    fn field(name: &str, field_type: &str, required: bool) -> ResourceField {
+        ResourceField {
             id: Uuid::nil(),
             resource_id: Uuid::nil(),
+            field_id: Uuid::nil(),
             name: name.to_owned(),
             field_type: field_type.to_owned(),
             required,
@@ -324,8 +325,8 @@ mod tests {
         }
     }
 
-    fn enum_field(name: &str, required: bool, values: &[&str]) -> FieldRow {
-        FieldRow {
+    fn enum_field(name: &str, required: bool, values: &[&str]) -> ResourceField {
+        ResourceField {
             enum_values: Some(json!(values)),
             ..field(name, "enum", required)
         }
@@ -336,8 +337,8 @@ mod tests {
         field_type: &str,
         required: bool,
         rules: Value,
-    ) -> FieldRow {
-        FieldRow {
+    ) -> ResourceField {
+        ResourceField {
             validations: Some(rules),
             ..field(name, field_type, required)
         }
@@ -425,7 +426,7 @@ mod tests {
     fn attribute_outside_allowed_set_is_unknown_field_on_create() {
         // No fields are allowed at all, so any attribute key — including a
         // literal `data` — is rejected as unknown.
-        let fields: Vec<FieldRow> = vec![];
+        let fields: Vec<ResourceField> = vec![];
         let attributes = attrs(&json!({ "data": { "anything": "goes" } }));
 
         let err = project_and_validate(attributes, &Map::new(), &fields)
@@ -442,7 +443,7 @@ mod tests {
     fn attribute_outside_allowed_set_is_unknown_field_on_partial_update() {
         // `listed_by` isn't in the update-action field set (mirrors the
         // agent-role permission in examples/homes.yaml).
-        let fields: Vec<FieldRow> = vec![];
+        let fields: Vec<ResourceField> = vec![];
         let attributes = attrs(&json!({ "listed_by": Uuid::nil().to_string() }));
 
         let err = project_partial(attributes, &Map::new(), &fields)
@@ -457,7 +458,7 @@ mod tests {
 
     #[test]
     fn envelope_extra_key_is_unknown_field_with_data_pointer() {
-        let fields: Vec<FieldRow> = vec![];
+        let fields: Vec<ResourceField> = vec![];
         let envelope_extras = attrs(&json!({ "this": "that" }));
 
         let err = project_and_validate(Map::new(), &envelope_extras, &fields)
@@ -478,7 +479,7 @@ mod tests {
     #[test]
     fn missing_required_field_is_flagged_but_field_with_default_is_not() {
         let title = field("title", "string", true); // required, no default
-        let status = FieldRow {
+        let status = ResourceField {
             default_value: Some(json!("active")),
             ..field("status", "enum", true) // required, but has a YAML default
         };

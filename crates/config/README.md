@@ -11,29 +11,37 @@ create the registry (and auth) tables idempotently before importing.
 
 ## Schema
 
-Four registry tables:
+Five registry tables:
 
 | Table            | Purpose                                       |
 |------------------|-----------------------------------------------|
-| `metadata_resources`   | Resource (data-table) definitions             |
-| `metadata_fields`      | Field definitions, FK → `metadata_resources(id)`    |
-| `metadata_permissions` | Per-(resource, role, action) rules            |
-| `metadata_webhooks`    | Outbound webhook subscriptions (independent)  |
+| `metadata_resources`      | Resource (data-table) definitions                                    |
+| `metadata_fields`         | Reusable field **definitions** — globally unique by `name`, not owned by a resource |
+| `metadata_resource_fields`| **Bindings**: attaches a definition to a resource with per-resource rules (`required`, `sortable`, `searchable`, `is_unique`, `default_value`, `validations`, `generated_from`) |
+| `metadata_permissions`    | Per-(resource, role, action) rules                                   |
+| `metadata_webhooks`       | Outbound webhook subscriptions (independent)                         |
 
-`metadata_fields.resource_id` and `metadata_permissions.resource_id` are foreign keys
-with `ON DELETE CASCADE`, so deleting a resource removes its fields and
-permissions in one shot.
+A field definition belongs to no resource on its own; `metadata_resource_fields`
+is what makes it appear on a resource's schema. The same definition (e.g. a
+`title` string, or a `listed_by` relation) can be bound to more than one
+resource, each with its own rules — that's the whole point of the split.
+`metadata_resource_fields.resource_id` is `ON DELETE CASCADE` (deleting a
+resource drops its bindings), `metadata_resource_fields.field_id` is
+`ON DELETE RESTRICT` (a definition can't be dropped while anything still
+binds it — see [Errors](#errors)). `metadata_permissions.resource_id` is also
+`ON DELETE CASCADE`.
 
-Indexes are tuned for the dominant access pattern — *resource → its fields*
-and *resource → its permissions* — plus a covering index on
-`(resource_id, role, action)` for permission checks:
+Indexes are tuned for the dominant access patterns — *resource → its
+bindings* (both directions) and *resource → its permissions* — plus a
+covering index on `(resource_id, role, action)` for permission checks:
 
 ```text
-idx_fields_resource_id
-idx_permissions_resource_id
-idx_permissions_role
-idx_permissions_lookup       -- (resource_id, role, action)
-idx_webhooks_enabled
+metadata_idx_resource_fields_resource_id
+metadata_idx_resource_fields_field_id
+metadata_idx_permissions_resource_id
+metadata_idx_permissions_role
+metadata_idx_permissions_lookup       -- (resource_id, role, action)
+metadata_idx_webhooks_enabled
 ```
 
 ## Quick start
@@ -66,12 +74,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `import` is idempotent: re-running with the same config upserts existing rows
-by name (resources, webhooks) or by `(resource_id, name)` /
-`(resource_id, role, action)` (fields, permissions). It does **not** prune
-rows that are absent from the config — use `delete_resource` /
-`delete_webhook` to remove things explicitly.
+by name (resources, webhooks, field definitions) or by composite key
+(`(resource_id, field_id)` for bindings, `(resource_id, role, action)` for
+permissions). It does **not** prune rows that are absent from the config —
+use `Store::prune` (or `delete_resource` / `delete_webhook`) to remove
+things explicitly.
 
 ## What happens on import
+
+Upsert order is **field definitions → resources → bindings → permissions →
+webhooks**: a binding needs both a `field_id` and a `resource_id` already
+resolved.
 
 1. The registry rows go into the registry tables inside a single transaction. Either
    everything in the config lands or nothing does.
@@ -79,9 +92,9 @@ rows that are absent from the config — use `delete_resource` /
    data table is created via `db::Manager::ensure_table` (standard
    `id / created_at / updated_at / deleted_at / data` shape).
 3. A GIN index over `data` is added to each data table, plus a btree
-   expression index on `data->>'field'` for every field that is `sortable`,
-   `unique`, or a `relation` (these are the common WHERE / ORDER BY
-   targets).
+   expression index on `data->>'field'` for every *binding* that is
+   `sortable`, `unique`, or on a `relation`-typed field (these are the common
+   WHERE / ORDER BY targets).
 
 The data tables and the registry tables share the same `PgPool`, so a
 caller can use both `config` and `db::Client` against the same database
@@ -91,20 +104,38 @@ without extra wiring.
 
 ```rust
 pub struct Config {
-    pub resources:   Vec<Resource>,
-    pub fields:      Vec<Field>,
+    pub resources:   Vec<Resource>,   // each carries its own field bindings
+    pub fields:      Vec<Field>,      // reusable definitions, declared once
     pub permissions: Vec<Permission>,
     pub webhooks:    Vec<Webhook>,
+}
+
+pub struct Resource {
+    pub name: String,
+    // ...
+    pub fields: Vec<FieldBinding>,    // this resource's bindings
+}
+
+pub struct FieldBinding {
+    pub field: String,                // definition name, resolved against `Config::fields`
+    pub required: bool,
+    pub sortable: bool,
+    pub searchable: bool,
+    pub unique: bool,
+    pub default_value: Value,
+    pub validations: Vec<Value>,
+    pub generated_from: Option<GeneratedFrom>,
 }
 ```
 
 The format is the CLI bulk I/O shape (`charter import config` /
 `charter export`). HTTP registry access is per-entity CRUD on
-`/registry/{resources,fields,permissions,webhooks}`. Keys are camelCase
-(`resourceName`, `readOnly`, `eventPattern`, …) in flat top-level arrays.
-Complete annotated examples of both spellings live in
-`examples/config.yaml` and `examples/config.toml` — they describe the identical
-registry, and a unit test asserts they parse equal. Field types:
+`/registry/fields` (definitions) and
+`/registry/resources/{resource}/fields` (bindings). Keys are camelCase
+(`resourceName`, `readOnly`, `eventPattern`, …). Complete annotated examples
+of both spellings live in `examples/config.yaml` and `examples/config.toml`
+— they describe the identical registry, and a unit test asserts they parse
+equal. Field types:
 
 ```text
 string | number | boolean | datetime | timestamp
@@ -118,6 +149,10 @@ strings appear in `permissions[]`.
 `validations`, `filters`, and `checks` are stored as `serde_json::Value`
 to preserve the polymorphic rule shapes (`minLength` carries `value`,
 `regex` carries `pattern` + `flags`, etc.) without lossy validation.
+`generated_from` is likewise opaque, but note its wire/storage shape uses
+`source_field` in snake_case (`registry::rules::check_binding_shape` requires
+it) even though the YAML/TOML spelling is `sourceField`; `crate::convert`
+handles the translation.
 
 ## API surface
 
@@ -139,6 +174,8 @@ let store = store.with_telemetry(telemetry);           // db.* spans + charter.d
 
 // Sync
 store.import(&cfg).await?
+store.prune(&cfg).await?           // deletes bindings/permissions/resources/webhooks
+                                    // missing from `cfg`; never prunes field definitions
 store.delete_resource("posts").await?
 store.delete_webhook("posts-to-slack").await?
 
@@ -157,16 +194,40 @@ telemetry silently went missing.
 `config::Error` wraps the underlying causes (`io`, `yaml`, `toml`, `json`,
 `sqlx`, `db::Error`) plus the registry-specific ones:
 
-- `UnknownResource(name)` — a `fields[]` or `permissions[]` entry referenced
-  a `resourceName` that wasn't declared in `resources[]`.
+- `UnknownResource(name)` — a `resources[].fields[]` binding's resource, or a
+  `permissions[]` entry, referenced a `resourceName`/resource that wasn't
+  declared in `resources[]`.
+- `UnknownField(name)` — a `resources[].fields[]` binding's `field` named a
+  definition that isn't declared in the top-level `fields[]`.
 - `UnknownFieldType` / `UnknownAction` — the database holds a string that
   doesn't match any known variant (schema drift or hand-edited row).
-- `DanglingForeignKey { table, resource_id }` — a `metadata_fields` or
-  `metadata_permissions` row points at a `resource_id` that no longer exists.
-  Should be impossible while the FK constraint is intact; surfaces if a
-  caller has disabled or dropped it.
+- `DanglingForeignKey { table, resource_id }` — a `metadata_resource_fields`
+  or `metadata_permissions` row points at a `resource_id` that no longer
+  exists. Should be impossible while the FK constraint is intact; surfaces if
+  a caller has disabled or dropped it.
+- `Validation` — a resource, field definition, or binding failed the shared
+  shape checks in `registry::{Resources,Fields,ResourceFields}`. Changing a
+  bound field definition's `type`, or deleting one that's still bound,
+  surfaces as `registry::RegistryError::Bound` at the registry layer before
+  it ever reaches this crate — `config::Store` doesn't expose a way to do
+  either.
 
 Convert with `?` and let it propagate.
+
+## Pruning
+
+`Store::prune` deletes **bindings**, permissions, resources, and webhooks
+that are live in the database but absent from the config file. Field
+*definitions* are never pruned — a definition with no bindings just sits in
+`metadata_fields` unused; remove it explicitly with `charter fields delete`
+(which itself refuses while anything still binds it).
+
+## A note on `webhooks[].fieldIds`
+
+`metadata_webhooks.field_ids` round-trips through `import`/`export` like any
+other column, but nothing in the server currently reads it — every webhook
+delivery carries the full record regardless of this list. Treat it as
+reserved for a future payload filter, not a currently-enforced allow-list.
 
 ## Tests
 

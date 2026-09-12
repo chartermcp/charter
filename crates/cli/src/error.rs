@@ -61,6 +61,8 @@ pub enum Code {
     RegistryProvisioningIncomplete,
     /// Something else changed the record while this command ran.
     RegistryConcurrentModification,
+    /// A field definition is still bound to one or more resources.
+    RegistryBound,
 
     /// A name or id given on the command line matched nothing.
     LookupNotFound,
@@ -130,6 +132,7 @@ impl Code {
         Self::RegistryNotFound,
         Self::RegistryProvisioningIncomplete,
         Self::RegistryConcurrentModification,
+        Self::RegistryBound,
         Self::LookupNotFound,
         Self::FileNotFound,
         Self::FileExists,
@@ -176,6 +179,7 @@ impl Code {
             Self::RegistryNotFound => "registry.not_found",
             Self::RegistryProvisioningIncomplete => "registry.provisioning_incomplete",
             Self::RegistryConcurrentModification => "registry.concurrent_modification",
+            Self::RegistryBound => "registry.bound",
             Self::LookupNotFound => "lookup.not_found",
             Self::FileNotFound => "file.not_found",
             Self::FileExists => "file.exists",
@@ -231,6 +235,7 @@ impl Code {
             | Self::DbInvalidJsonKey
             | Self::RegistryInvalid
             | Self::RegistryProvisioningIncomplete
+            | Self::RegistryBound
             | Self::FileUnreadable
             | Self::FileUnwritable
             | Self::FileInvalidPath

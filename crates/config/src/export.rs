@@ -8,18 +8,22 @@ use uuid::Uuid;
 
 use crate::telemetry::{len_of, traced};
 use crate::types::{
-    Action, Config, Field, FieldType, GeneratedFrom, Permission, Relation, Resource, RetryConfig,
-    Webhook,
+    Action, Config, Field, FieldBinding, FieldType, GeneratedFrom, Permission, Relation, Resource,
+    RetryConfig, Webhook,
 };
 use crate::{Error, Result};
 
 const RESOURCES_SQL: &str = r"SELECT id, name, description, enabled, read_only, allow_anonymous_access
            FROM metadata_resources ORDER BY name";
 
-const FIELDS_SQL: &str = r"SELECT resource_id, name, field_type, required, sortable, searchable, is_unique,
-              display_name, description, content_type, default_value, enum_values,
-              validations, generated_from, relations
-       FROM metadata_fields ORDER BY resource_id, name";
+const FIELDS_SQL: &str = r"SELECT name, field_type, display_name, description, content_type,
+              enum_values, relations
+       FROM metadata_fields ORDER BY name";
+
+const RESOURCE_FIELDS_SQL: &str = r"SELECT rf.resource_id, f.name, rf.required, rf.sortable,
+              rf.searchable, rf.is_unique, rf.default_value, rf.validations, rf.generated_from
+       FROM metadata_resource_fields rf JOIN metadata_fields f ON f.id = rf.field_id
+       ORDER BY rf.resource_id, f.name";
 
 const PERMISSIONS_SQL: &str = r"SELECT resource_id, role, action, fields, filters, checks
        FROM metadata_permissions ORDER BY resource_id, role, action";
@@ -47,18 +51,23 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
 
     let mut resources = Vec::with_capacity(resource_rows.len());
     let mut id_to_name: HashMap<Uuid, String> = HashMap::with_capacity(resource_rows.len());
-    for (id, name, description, enabled, read_only, allow_anonymous_access) in resource_rows {
+    let mut id_to_index: HashMap<Uuid, usize> = HashMap::with_capacity(resource_rows.len());
+    for (index, (id, name, description, enabled, read_only, allow_anonymous_access)) in
+        resource_rows.into_iter().enumerate()
+    {
         id_to_name.insert(id, name.clone());
+        id_to_index.insert(id, index);
         resources.push(Resource {
             name,
             description,
             enabled,
             read_only,
             allow_anonymous_access,
+            fields: Vec::new(),
         });
     }
 
-    let field_rows: Vec<FieldRow> = traced(
+    let field_def_rows: Vec<FieldDefRow> = traced(
         telemetry,
         DbOperation::Select,
         "fields",
@@ -71,15 +80,8 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
     )
     .await?;
 
-    let mut fields = Vec::with_capacity(field_rows.len());
-    for row in field_rows {
-        let resource_name = id_to_name
-            .get(&row.resource_id)
-            .ok_or_else(|| Error::DanglingForeignKey {
-                table: "fields",
-                resource_id: row.resource_id,
-            })?
-            .clone();
+    let mut fields = Vec::with_capacity(field_def_rows.len());
+    for row in field_def_rows {
         let ty = FieldType::parse(&row.field_type)
             .ok_or_else(|| Error::UnknownFieldType(row.field_type.clone()))?;
         let enum_values: Vec<String> = row
@@ -87,6 +89,45 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
             .as_ref()
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
+        let relations: Option<Relation> = row
+            .relations
+            .as_ref()
+            .filter(|v| !v.is_null())
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?;
+
+        fields.push(Field {
+            name: row.name,
+            ty,
+            display_name: row.display_name,
+            description: row.description,
+            content_type: row.content_type,
+            enum_values,
+            relations,
+        });
+    }
+
+    let resource_field_rows: Vec<ResourceFieldRow> = traced(
+        telemetry,
+        DbOperation::Select,
+        "resource_fields",
+        RESOURCE_FIELDS_SQL,
+        len_of,
+        async {
+            let rows = sqlx::query_as(RESOURCE_FIELDS_SQL).fetch_all(pool).await?;
+            Ok(rows)
+        },
+    )
+    .await?;
+
+    for row in resource_field_rows {
+        let index =
+            *id_to_index
+                .get(&row.resource_id)
+                .ok_or_else(|| Error::DanglingForeignKey {
+                    table: "resource_fields",
+                    resource_id: row.resource_id,
+                })?;
         let validations: Vec<Value> = row
             .validations
             .as_ref()
@@ -98,29 +139,16 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
             .filter(|v| !v.is_null())
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
-        let relations: Option<Relation> = row
-            .relations
-            .as_ref()
-            .filter(|v| !v.is_null())
-            .map(|v| serde_json::from_value(v.clone()))
-            .transpose()?;
 
-        fields.push(Field {
-            resource_name,
-            name: row.name,
-            ty,
+        resources[index].fields.push(FieldBinding {
+            field: row.name,
             required: row.required,
             sortable: row.sortable,
             searchable: row.searchable,
             unique: row.is_unique,
-            display_name: row.display_name,
-            description: row.description,
-            content_type: row.content_type,
             default_value: row.default_value.unwrap_or(Value::Null),
-            enum_values,
             validations,
             generated_from,
-            relations,
         });
     }
 
@@ -225,24 +253,29 @@ pub(crate) async fn export_yaml(pool: &PgPool, telemetry: &otel::Handle) -> Resu
     Ok(serde_yaml_ng::to_string(&cfg)?)
 }
 
-#[expect(clippy::struct_excessive_bools)] // mirrors `fields` row 1:1
 #[derive(sqlx::FromRow)]
-struct FieldRow {
-    resource_id: Uuid,
+struct FieldDefRow {
     name: String,
     field_type: String,
+    display_name: Option<String>,
+    description: Option<String>,
+    content_type: Option<String>,
+    enum_values: Option<Value>,
+    relations: Option<Value>,
+}
+
+#[expect(clippy::struct_excessive_bools)] // mirrors the `resource_fields` row 1:1
+#[derive(sqlx::FromRow)]
+struct ResourceFieldRow {
+    resource_id: Uuid,
+    name: String,
     required: bool,
     sortable: bool,
     searchable: bool,
     is_unique: bool,
-    display_name: Option<String>,
-    description: Option<String>,
-    content_type: Option<String>,
     default_value: Option<Value>,
-    enum_values: Option<Value>,
     validations: Option<Value>,
     generated_from: Option<Value>,
-    relations: Option<Value>,
 }
 
 #[derive(sqlx::FromRow)]

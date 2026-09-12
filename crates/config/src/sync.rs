@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::diff::{self, ImportReport, OutcomeCounts, PruneReport};
 use crate::telemetry::{exactly_one, one_if_some, traced};
-use crate::types::{Config, Field, Permission, Resource, Webhook};
+use crate::types::{Config, Field, FieldBinding, Permission, Resource, Webhook};
 use crate::{Error, Result};
 
 const RESOURCE_ID_SQL: &str = "SELECT id FROM metadata_resources WHERE name = $1";
@@ -28,41 +28,50 @@ const UPSERT_RESOURCE_SQL: &str = r"INSERT INTO metadata_resources
           OR metadata_resources.allow_anonymous_access IS DISTINCT FROM EXCLUDED.allow_anonymous_access
        RETURNING id, (xmax::text::bigint = 0)";
 
-const FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE resource_id = $1 AND name = $2";
+const FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE name = $1";
 
 const UPSERT_FIELD_SQL: &str = r"INSERT INTO metadata_fields
-         (resource_id, name, field_type, required, sortable, searchable, is_unique,
-          display_name, description, content_type, default_value, enum_values,
-          validations, generated_from, relations, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())
-       ON CONFLICT (resource_id, name) DO UPDATE SET
+         (name, field_type, display_name, description, content_type, enum_values, relations, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+       ON CONFLICT (name) DO UPDATE SET
          field_type     = EXCLUDED.field_type,
+         display_name   = EXCLUDED.display_name,
+         description    = EXCLUDED.description,
+         content_type   = EXCLUDED.content_type,
+         enum_values    = EXCLUDED.enum_values,
+         relations      = EXCLUDED.relations,
+         updated_at     = now()
+       WHERE metadata_fields.field_type   IS DISTINCT FROM EXCLUDED.field_type
+          OR metadata_fields.display_name IS DISTINCT FROM EXCLUDED.display_name
+          OR metadata_fields.description  IS DISTINCT FROM EXCLUDED.description
+          OR metadata_fields.content_type IS DISTINCT FROM EXCLUDED.content_type
+          OR metadata_fields.enum_values  IS DISTINCT FROM EXCLUDED.enum_values
+          OR metadata_fields.relations    IS DISTINCT FROM EXCLUDED.relations
+       RETURNING id, (xmax::text::bigint = 0)";
+
+const RESOURCE_FIELD_ID_SQL: &str =
+    "SELECT id FROM metadata_resource_fields WHERE resource_id = $1 AND field_id = $2";
+
+const UPSERT_RESOURCE_FIELD_SQL: &str = r"INSERT INTO metadata_resource_fields
+         (resource_id, field_id, required, sortable, searchable, is_unique,
+          default_value, validations, generated_from, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+       ON CONFLICT (resource_id, field_id) DO UPDATE SET
          required       = EXCLUDED.required,
          sortable       = EXCLUDED.sortable,
          searchable     = EXCLUDED.searchable,
          is_unique      = EXCLUDED.is_unique,
-         display_name   = EXCLUDED.display_name,
-         description    = EXCLUDED.description,
-         content_type   = EXCLUDED.content_type,
          default_value  = EXCLUDED.default_value,
-         enum_values    = EXCLUDED.enum_values,
          validations    = EXCLUDED.validations,
          generated_from = EXCLUDED.generated_from,
-         relations      = EXCLUDED.relations,
          updated_at     = now()
-       WHERE metadata_fields.field_type     IS DISTINCT FROM EXCLUDED.field_type
-          OR metadata_fields.required       IS DISTINCT FROM EXCLUDED.required
-          OR metadata_fields.sortable       IS DISTINCT FROM EXCLUDED.sortable
-          OR metadata_fields.searchable     IS DISTINCT FROM EXCLUDED.searchable
-          OR metadata_fields.is_unique      IS DISTINCT FROM EXCLUDED.is_unique
-          OR metadata_fields.display_name   IS DISTINCT FROM EXCLUDED.display_name
-          OR metadata_fields.description    IS DISTINCT FROM EXCLUDED.description
-          OR metadata_fields.content_type   IS DISTINCT FROM EXCLUDED.content_type
-          OR metadata_fields.default_value  IS DISTINCT FROM EXCLUDED.default_value
-          OR metadata_fields.enum_values    IS DISTINCT FROM EXCLUDED.enum_values
-          OR metadata_fields.validations    IS DISTINCT FROM EXCLUDED.validations
-          OR metadata_fields.generated_from IS DISTINCT FROM EXCLUDED.generated_from
-          OR metadata_fields.relations      IS DISTINCT FROM EXCLUDED.relations
+       WHERE metadata_resource_fields.required       IS DISTINCT FROM EXCLUDED.required
+          OR metadata_resource_fields.sortable       IS DISTINCT FROM EXCLUDED.sortable
+          OR metadata_resource_fields.searchable     IS DISTINCT FROM EXCLUDED.searchable
+          OR metadata_resource_fields.is_unique      IS DISTINCT FROM EXCLUDED.is_unique
+          OR metadata_resource_fields.default_value  IS DISTINCT FROM EXCLUDED.default_value
+          OR metadata_resource_fields.validations    IS DISTINCT FROM EXCLUDED.validations
+          OR metadata_resource_fields.generated_from IS DISTINCT FROM EXCLUDED.generated_from
        RETURNING id, (xmax::text::bigint = 0)";
 
 const PERMISSION_ID_SQL: &str =
@@ -106,9 +115,9 @@ const DELETE_RESOURCE_SQL: &str = "DELETE FROM metadata_resources WHERE name = $
 
 const DELETE_WEBHOOK_SQL: &str = "DELETE FROM metadata_webhooks WHERE name = $1";
 
-const DELETE_FIELD_SQL: &str = "DELETE FROM metadata_fields
+const DELETE_BINDING_SQL: &str = "DELETE FROM metadata_resource_fields
        WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
-         AND name = $2";
+         AND field_id = (SELECT id FROM metadata_fields WHERE name = $2)";
 
 const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
        WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
@@ -117,6 +126,10 @@ const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
 
 /// Apply `cfg` to the database. See [`crate::Store::import`] for the public
 /// entry point and the full contract.
+///
+/// Upsert order is fields (definitions) → resources → bindings →
+/// permissions → webhooks: bindings need both a `field_id` and a
+/// `resource_id` resolved first.
 pub(crate) async fn import(
     pool: &PgPool,
     cfg: &Config,
@@ -124,9 +137,23 @@ pub(crate) async fn import(
 ) -> Result<ImportReport> {
     let mut tx = pool.begin().await?;
 
+    let mut field_ids: HashMap<String, Uuid> = HashMap::new();
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
     let mut changes: Vec<Change> = Vec::new();
     let mut report = ImportReport::default();
+
+    for f in &cfg.fields {
+        let (id, outcome) = upsert_field(&mut tx, f, telemetry).await?;
+        field_ids.insert(f.name.clone(), id);
+        record(&mut report.fields, outcome);
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("field.{verb}"),
+                object: entity("field", id, Some(f.name.clone())),
+                after: serde_json::to_value(f)?,
+            });
+        }
+    }
 
     for r in &cfg.resources {
         let (id, outcome) = upsert_resource(&mut tx, r, telemetry).await?;
@@ -141,18 +168,37 @@ pub(crate) async fn import(
         }
     }
 
-    for f in &cfg.fields {
+    for r in &cfg.resources {
         let resource_id = *resource_ids
-            .get(&f.resource_name)
-            .ok_or_else(|| Error::UnknownResource(f.resource_name.clone()))?;
-        let (id, outcome) = upsert_field(&mut tx, resource_id, f, telemetry).await?;
-        record(&mut report.fields, outcome);
-        if let Some(verb) = outcome.verb() {
-            changes.push(Change {
-                action: format!("field.{verb}"),
-                object: entity("field", id, Some(f.name.clone())),
-                after: serde_json::to_value(f)?,
-            });
+            .get(&r.name)
+            .ok_or_else(|| Error::UnknownResource(r.name.clone()))?;
+        let sibling_names: Vec<&str> = r.fields.iter().map(|b| b.field.as_str()).collect();
+
+        for b in &r.fields {
+            let field_id = *field_ids
+                .get(&b.field)
+                .ok_or_else(|| Error::UnknownField(b.field.clone()))?;
+            let siblings: Vec<&str> = sibling_names
+                .iter()
+                .copied()
+                .filter(|name| *name != b.field)
+                .collect();
+            let target = BindingTarget {
+                resource_id,
+                field_id,
+                resource_name: &r.name,
+                siblings: &siblings,
+            };
+
+            let (id, outcome) = upsert_binding(&mut tx, &target, b, telemetry).await?;
+            record(&mut report.bindings, outcome);
+            if let Some(verb) = outcome.verb() {
+                changes.push(Change {
+                    action: format!("binding.{verb}"),
+                    object: entity("binding", id, Some(format!("{}.{}", r.name, b.field))),
+                    after: serde_json::to_value(b)?,
+                });
+            }
         }
     }
 
@@ -194,6 +240,8 @@ pub(crate) async fn import(
     // Data tables are created separately so a partial failure here doesn't
     // roll back metadata that was correctly stored.
     let manager = Manager::new(pool.clone());
+    let field_defs: HashMap<&str, &Field> =
+        cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
     for r in &cfg.resources {
         if !r.enabled {
             continue;
@@ -201,10 +249,14 @@ pub(crate) async fn import(
         manager.ensure_table(&r.name).await?;
         manager.ensure_data_gin_index(&r.name).await?;
 
-        for f in cfg.fields.iter().filter(|f| f.resource_name == r.name) {
-            if needs_jsonb_key_index(f) {
+        for b in &r.fields {
+            // Already validated to exist during the binding upsert pass above.
+            let Some(field) = field_defs.get(b.field.as_str()) else {
+                continue;
+            };
+            if needs_jsonb_key_index(b, field) {
                 manager
-                    .ensure_data_key_index(&r.name, &f.name, f.unique)
+                    .ensure_data_key_index(&r.name, &b.field, b.unique)
                     .await?;
             }
         }
@@ -298,8 +350,8 @@ async fn record_changes(pool: &PgPool, changes: Vec<Change>, telemetry: &otel::H
     }
 }
 
-const fn needs_jsonb_key_index(f: &Field) -> bool {
-    db::needs_data_key_index(f.sortable, f.unique, f.ty.as_str())
+const fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
+    db::needs_data_key_index(b.sortable, b.unique, field.ty.as_str())
 }
 
 async fn upsert_resource(
@@ -360,29 +412,19 @@ async fn upsert_resource(
 
 async fn upsert_field(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    resource_id: Uuid,
     f: &Field,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
     // Same reasoning as `upsert_resource`. `Fields::validate_shape` skips the
     // `type` one_of check (redundant since `f.ty` is already a closed enum)
     // but still runs the `enum_values`/`relations` shape checks.
-    registry::Fields::validate_shape(&crate::convert::field_input(f, resource_id))
-        .map_err(|e| Error::validation("field", format!("{}.{}", f.resource_name, f.name), e))?;
+    registry::Fields::validate_shape(&crate::convert::field_input(f))
+        .map_err(|e| Error::validation("field", f.name.clone(), e))?;
 
     let enum_values = if f.enum_values.is_empty() {
         Value::Null
     } else {
         serde_json::to_value(&f.enum_values)?
-    };
-    let validations = if f.validations.is_empty() {
-        Value::Null
-    } else {
-        Value::Array(f.validations.clone())
-    };
-    let generated_from = match &f.generated_from {
-        Some(g) => serde_json::to_value(g)?,
-        None => Value::Null,
     };
     let relations = match &f.relations {
         Some(r) => serde_json::to_value(r)?,
@@ -397,20 +439,12 @@ async fn upsert_field(
         one_if_some,
         async {
             let row = sqlx::query_as(UPSERT_FIELD_SQL)
-                .bind(resource_id)
                 .bind(&f.name)
                 .bind(f.ty.as_str())
-                .bind(f.required)
-                .bind(f.sortable)
-                .bind(f.searchable)
-                .bind(f.unique)
                 .bind(&f.display_name)
                 .bind(&f.description)
                 .bind(&f.content_type)
-                .bind(&f.default_value)
                 .bind(&enum_values)
-                .bind(&validations)
-                .bind(&generated_from)
                 .bind(&relations)
                 .fetch_optional(&mut **tx)
                 .await?;
@@ -430,8 +464,89 @@ async fn upsert_field(
             exactly_one,
             async {
                 let id = sqlx::query_scalar(FIELD_ID_SQL)
-                    .bind(resource_id)
                     .bind(&f.name)
+                    .fetch_one(&mut **tx)
+                    .await?;
+                Ok(id)
+            },
+        )
+        .await?;
+        Ok((id, Outcome::Unchanged))
+    }
+}
+
+/// The resolved identity of one `resources[].fields[]` entry, bundled so
+/// `upsert_binding` stays under the argument-count lint.
+struct BindingTarget<'a> {
+    resource_id: Uuid,
+    field_id: Uuid,
+    resource_name: &'a str,
+    siblings: &'a [&'a str],
+}
+
+async fn upsert_binding(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    target: &BindingTarget<'_>,
+    b: &FieldBinding,
+    telemetry: &otel::Handle,
+) -> Result<(Uuid, Outcome)> {
+    // Same reasoning as `upsert_resource`/`upsert_field`.
+    registry::ResourceFields::validate_shape(&crate::convert::binding_input(b), target.siblings)
+        .map_err(|e| {
+            Error::validation(
+                "binding",
+                format!("{}.{}", target.resource_name, b.field),
+                e,
+            )
+        })?;
+
+    let validations = if b.validations.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(b.validations.clone())
+    };
+    let generated_from = b
+        .generated_from
+        .as_ref()
+        .map_or(Value::Null, crate::convert::generated_from_value);
+
+    let upserted: Option<(Uuid, bool)> = traced(
+        telemetry,
+        DbOperation::Insert,
+        "resource_fields",
+        UPSERT_RESOURCE_FIELD_SQL,
+        one_if_some,
+        async {
+            let row = sqlx::query_as(UPSERT_RESOURCE_FIELD_SQL)
+                .bind(target.resource_id)
+                .bind(target.field_id)
+                .bind(b.required)
+                .bind(b.sortable)
+                .bind(b.searchable)
+                .bind(b.unique)
+                .bind(&b.default_value)
+                .bind(&validations)
+                .bind(&generated_from)
+                .fetch_optional(&mut **tx)
+                .await?;
+            Ok(row)
+        },
+    )
+    .await?;
+
+    if let Some((id, inserted)) = upserted {
+        Ok((id, Outcome::from_insert(inserted)))
+    } else {
+        let id: Uuid = traced(
+            telemetry,
+            DbOperation::Select,
+            "resource_fields",
+            RESOURCE_FIELD_ID_SQL,
+            exactly_one,
+            async {
+                let id = sqlx::query_scalar(RESOURCE_FIELD_ID_SQL)
+                    .bind(target.resource_id)
+                    .bind(target.field_id)
                     .fetch_one(&mut **tx)
                     .await?;
                 Ok(id)
@@ -580,7 +695,7 @@ async fn upsert_webhook(
     }
 }
 
-/// Remove a resource (cascades to its fields and permissions) and drop the
+/// Remove a resource (cascades to its bindings and permissions) and drop the
 /// underlying data table. See [`crate::Store::delete_resource`].
 pub(crate) async fn delete_resource(
     pool: &PgPool,
@@ -633,7 +748,9 @@ pub(crate) async fn delete_webhook(
 }
 
 /// Delete registry rows present in the database but missing from `cfg`.
-/// See [`crate::Store::prune`].
+/// Bindings are pruned; field *definitions* never are — remove those via
+/// `charter fields delete` once nothing binds them. See
+/// [`crate::Store::prune`].
 pub(crate) async fn prune(
     pool: &PgPool,
     cfg: &Config,
@@ -652,18 +769,18 @@ pub(crate) async fn prune(
     let mut report = PruneReport::default();
     let manager = Manager::new(pool.clone());
 
-    for field in plan
-        .fields
+    for binding in plan
+        .bindings
         .iter()
         .filter(|e| e.change == diff::Change::WouldRemain)
     {
-        report.fields += 1;
-        if orphan_resources.contains(field.resource_name.as_str()) {
+        report.bindings += 1;
+        if orphan_resources.contains(binding.resource_name.as_str()) {
             continue;
         }
-        delete_field(pool, &field.resource_name, &field.name, telemetry).await?;
+        delete_binding(pool, &binding.resource_name, &binding.field, telemetry).await?;
         manager
-            .drop_data_key_index(&field.resource_name, &field.name)
+            .drop_data_key_index(&binding.resource_name, &binding.field)
             .await?;
     }
 
@@ -707,22 +824,22 @@ pub(crate) async fn prune(
     Ok(report)
 }
 
-async fn delete_field(
+async fn delete_binding(
     pool: &PgPool,
     resource_name: &str,
-    name: &str,
+    field_name: &str,
     telemetry: &otel::Handle,
 ) -> Result<bool> {
     traced(
         telemetry,
         DbOperation::Delete,
-        "fields",
-        DELETE_FIELD_SQL,
+        "resource_fields",
+        DELETE_BINDING_SQL,
         |removed: &bool| u64::from(*removed),
         async {
-            let result = sqlx::query(DELETE_FIELD_SQL)
+            let result = sqlx::query(DELETE_BINDING_SQL)
                 .bind(resource_name)
-                .bind(name)
+                .bind(field_name)
                 .execute(pool)
                 .await?;
             Ok(result.rows_affected() > 0)

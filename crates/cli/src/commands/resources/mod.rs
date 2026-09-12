@@ -1,5 +1,6 @@
-//! `charter resources` — manage registry resources and their backing data
-//! tables directly against Postgres, without going through the HTTP API.
+//! `charter resources` — manage registry resources, their backing data
+//! tables, and their bound fields directly against Postgres, without going
+//! through the HTTP API.
 //!
 //! CLI-only, like `charter admin` and `charter service-account`: no HTTP
 //! route grants this. `--json` is available on every subcommand so an AI
@@ -12,10 +13,18 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use db::Database;
-use prompt::Confirm;
+use prompt::{Confirm, Select};
+use serde_json::Value;
 use types::Patch;
+use uuid::Uuid;
 
+use super::field_index;
 use crate::{interactive, output};
+
+/// Progress prose repeated by every binding mutation: a running server caches
+/// a resource's lookup — including its bound fields — for 60s.
+const BINDING_CACHE_NOTE: &str = "A running server caches resource lookups — a resource and its \
+                                   fields — for 60s, so this may take that long to take effect.";
 
 /// Usage examples appended to the long help output.
 const EXAMPLES: &str = "\
@@ -26,13 +35,20 @@ Examples:
   charter resources ls --json
   charter resources view posts
   charter resources disable posts
+  charter resources fields posts
+  charter resources attach posts slug --required --unique
+  charter resources update-field posts slug --sortable
+  charter resources detach posts slug --yes
   charter resources delete posts --yes";
 
-/// Manage registry resources and their backing data tables
+/// Manage registry resources, their backing data tables, and their bound fields
 ///
-/// A resource is a named collection backed by its own Postgres jsonb table.
-/// This talks to Postgres directly, the same way charter admin and charter
-/// service-account do, rather than through the HTTP metadata API.
+/// A resource is a named collection backed by its own Postgres jsonb table. A
+/// field is bound to a resource with `attach`, which layers per-resource
+/// rules (`required`, `sortable`, `searchable`, `unique`, …) onto a shared
+/// field definition managed by `charter fields`. This talks to Postgres
+/// directly, the same way charter admin and charter service-account do,
+/// rather than through the HTTP metadata API.
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ResourcesArgs {
@@ -109,10 +125,12 @@ enum ResourcesCommand {
         name: String,
     },
 
-    /// Delete a resource; its fields, permissions, and data table go with it
+    /// Delete a resource; its bindings, permissions, and data table go with it
     ///
     /// Refused without --yes. Irreversible: the physical data table and every
     /// row in it are dropped, so a later resource reusing the name starts empty.
+    /// The field *definitions* it used are untouched — they may still be bound
+    /// to other resources.
     Delete {
         /// Resource id or name
         name: String,
@@ -122,6 +140,150 @@ enum ResourcesCommand {
         yes: bool,
 
         /// Accepted for compatibility; deleting always drops the data table now
+        #[arg(long, hide = true)]
+        purge: bool,
+    },
+
+    /// List a resource's bound fields (definition ⨝ binding)
+    Fields {
+        /// Resource id or name
+        resource: String,
+    },
+
+    /// Bind an existing field definition onto a resource
+    ///
+    /// The field must already exist — create it first with `charter fields
+    /// create`. Omit the resource or field on a terminal and this asks for
+    /// whichever is missing. Under `--json`, or when stdin isn't a terminal,
+    /// a missing one is an error instead.
+    Attach {
+        /// Resource id or name; omit it to be prompted
+        resource: Option<String>,
+
+        /// Field id or name; omit it to be prompted
+        field: Option<String>,
+
+        /// Reject writes that omit this field (the default is optional)
+        #[arg(long, conflicts_with = "optional")]
+        required: bool,
+
+        /// Allow writes that omit this field (the default)
+        #[arg(long)]
+        optional: bool,
+
+        /// Provision a btree index so this field can be sorted on
+        #[arg(long, conflicts_with = "not_sortable")]
+        sortable: bool,
+
+        /// Leave this field unsortable (the default)
+        #[arg(long)]
+        not_sortable: bool,
+
+        /// Mark this field as usable in text search
+        #[arg(long, conflicts_with = "not_searchable")]
+        searchable: bool,
+
+        /// Leave this field out of text search (the default)
+        #[arg(long)]
+        not_searchable: bool,
+
+        /// Provision a unique btree index enforcing distinct values
+        #[arg(long, conflicts_with = "not_unique")]
+        unique: bool,
+
+        /// Allow duplicate values (the default)
+        #[arg(long)]
+        not_unique: bool,
+
+        /// Default value, as a JSON scalar, array, or object
+        #[arg(long, value_parser = crate::flags::json_value)]
+        default_value: Option<Value>,
+
+        /// Validation rules, as a JSON array
+        #[arg(long, value_parser = crate::flags::json_array)]
+        validations: Option<Value>,
+
+        /// Generation rule for a computed field, as a JSON object; its
+        /// `source_field` must name another field already bound to this
+        /// resource
+        #[arg(long, value_parser = crate::flags::json_value)]
+        generated_from: Option<Value>,
+    },
+
+    /// Update a resource's rules for an already-bound field
+    UpdateField {
+        /// Resource id or name; omit it to be prompted
+        resource: Option<String>,
+
+        /// Field id or name; omit it to be prompted
+        field: Option<String>,
+
+        /// Reject writes that omit this field
+        #[arg(long, conflicts_with = "optional")]
+        required: bool,
+
+        /// Allow writes that omit this field
+        #[arg(long)]
+        optional: bool,
+
+        /// Provision a btree index so this field can be sorted on
+        #[arg(long, conflicts_with = "not_sortable")]
+        sortable: bool,
+
+        /// Drop this field's sortable index, if it has one
+        #[arg(long)]
+        not_sortable: bool,
+
+        /// Mark this field as usable in text search
+        #[arg(long, conflicts_with = "not_searchable")]
+        searchable: bool,
+
+        /// Leave this field out of text search
+        #[arg(long)]
+        not_searchable: bool,
+
+        /// Provision a unique btree index enforcing distinct values
+        #[arg(long, conflicts_with = "not_unique")]
+        unique: bool,
+
+        /// Drop uniqueness, allowing duplicate values
+        #[arg(long)]
+        not_unique: bool,
+
+        /// Set the default value, as a JSON scalar, array, or object
+        #[arg(long, value_parser = crate::flags::json_value)]
+        default_value: Option<Value>,
+
+        /// Set the validation rules, as a JSON array
+        #[arg(long, value_parser = crate::flags::json_array)]
+        validations: Option<Value>,
+
+        /// Set the generation rule for a computed field, as a JSON object
+        #[arg(long, value_parser = crate::flags::json_value, conflicts_with = "clear_generated_from")]
+        generated_from: Option<Value>,
+
+        /// Clear the generation rule back to none
+        #[arg(long)]
+        clear_generated_from: bool,
+    },
+
+    /// Detach a field from a resource
+    ///
+    /// Refused without --yes. The field *definition* is untouched — this only
+    /// removes this resource's binding to it, along with the resource's own
+    /// per-field data index, if it had one.
+    Detach {
+        /// Resource id or name; omit it to be prompted
+        resource: Option<String>,
+
+        /// Field id or name; omit it to be prompted
+        field: Option<String>,
+
+        /// Confirm the detach without prompting
+        #[arg(long)]
+        yes: bool,
+
+        /// Accepted for compatibility; detaching always drops the data index now
         #[arg(long, hide = true)]
         purge: bool,
     },
@@ -136,8 +298,17 @@ impl ResourcesArgs {
         {
             return Err(crate::CliError::new(
                 crate::Code::ArgsConfirmationRequired,
-                "`resources delete` permanently removes the resource's metadata; its fields \
+                "`resources delete` permanently removes the resource's metadata; its bindings \
                  and permissions cascade with it",
+            )
+            .with_step("Re-run with `--yes` to confirm."));
+        }
+        if let ResourcesCommand::Detach { yes, .. } = &self.command
+            && !*yes
+        {
+            return Err(crate::CliError::new(
+                crate::Code::ArgsConfirmationRequired,
+                "`resources detach` permanently removes the resource's rules for this field",
             )
             .with_step("Re-run with `--yes` to confirm."));
         }
@@ -150,6 +321,11 @@ impl ResourcesArgs {
         {
             return Err(interactive::missing("NAME", ctx.json));
         }
+        if !interactive::available(ctx.json)
+            && let Some(arg) = self.command.missing_binding_arg()
+        {
+            return Err(interactive::missing(arg, ctx.json));
+        }
 
         let database_url = crate::settings::database_url()?;
 
@@ -157,62 +333,179 @@ impl ResourcesArgs {
             .enable_all()
             .build()?;
 
-        rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
-                .await
-                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            // `PgPool` is cheap to clone; `Postgres::new` consumes its copy.
-            let manager = db::Manager::new(pool.clone());
-            let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
-            let registry = registry::Resources::new(Arc::clone(&db));
-            // `db::Resources` has `find()`, which accepts a UUID or a name;
-            // `registry::Resources` doesn't expose it.
-            let finder = db::Resources::new(db);
+        rt.block_on(self.dispatch(ctx, database_url))
+    }
 
-            match &self.command {
-                ResourcesCommand::List => handle_list(&registry, ctx.json).await,
+    /// The connected part of `run`, split out so clippy's line-count limit
+    /// counts the pre-flight guards and the dispatch separately.
+    async fn dispatch(&self, ctx: &crate::Ctx, database_url: String) -> crate::Result<()> {
+        let options = db::ConnectOptions::new(database_url);
+        let pool = db::connect(&options)
+            .await
+            .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
+        // `PgPool` is cheap to clone; `Postgres::new` consumes its copy.
+        let manager = db::Manager::new(pool.clone());
+        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
+        let registry = registry::Resources::new(Arc::clone(&db));
+        let bindings = registry::ResourceFields::new(Arc::clone(&db));
+        let fields_finder = db::Fields::new(Arc::clone(&db));
+        // `db::Resources` has `find()`, which accepts a UUID or a name;
+        // `registry::Resources` doesn't expose it.
+        let finder = db::Resources::new(db);
 
-                ResourcesCommand::View { name } => handle_view(&finder, ctx.json, name).await,
+        match &self.command {
+            ResourcesCommand::List => handle_list(&registry, ctx.json).await,
 
-                ResourcesCommand::Create {
-                    name,
-                    description,
-                    enabled,
-                    disabled,
-                    read_only,
-                    allow_anonymous,
-                } => {
-                    let flags = CreateFlags {
-                        description: description.as_deref(),
-                        enabled: tri_state(*enabled, *disabled),
-                        read_only: *read_only,
-                        allow_anonymous: *allow_anonymous,
-                    };
-                    let input = match name {
-                        Some(name) => flags.into_input(name.clone()),
-                        None if interactive::available(ctx.json) => {
-                            let (mut reader, mut writer) = interactive::streams();
-                            prompt_create(&flags, &mut reader, &mut writer)?
-                        }
-                        None => return Err(interactive::missing("NAME", ctx.json)),
-                    };
-                    handle_create(&registry, &manager, ctx.json, input).await
-                }
+            ResourcesCommand::View { name } => handle_view(&finder, ctx.json, name).await,
 
-                ResourcesCommand::Enable { name } => {
-                    handle_set_enabled(&registry, &finder, ctx.json, name, true).await
-                }
-
-                ResourcesCommand::Disable { name } => {
-                    handle_set_enabled(&registry, &finder, ctx.json, name, false).await
-                }
-
-                ResourcesCommand::Delete { name, .. } => {
-                    handle_delete(&registry, &finder, ctx.json, name).await
-                }
+            ResourcesCommand::Create {
+                name,
+                description,
+                enabled,
+                disabled,
+                read_only,
+                allow_anonymous,
+            } => {
+                let flags = CreateFlags {
+                    description: description.as_deref(),
+                    enabled: tri_state(*enabled, *disabled),
+                    read_only: *read_only,
+                    allow_anonymous: *allow_anonymous,
+                };
+                let input = match name {
+                    Some(name) => flags.into_input(name.clone()),
+                    None if interactive::available(ctx.json) => {
+                        let (mut reader, mut writer) = interactive::streams();
+                        prompt_create(&flags, &mut reader, &mut writer)?
+                    }
+                    None => return Err(interactive::missing("NAME", ctx.json)),
+                };
+                handle_create(&registry, &manager, ctx.json, input).await
             }
-        })
+
+            ResourcesCommand::Enable { name } => {
+                handle_set_enabled(&registry, &finder, ctx.json, name, true).await
+            }
+
+            ResourcesCommand::Disable { name } => {
+                handle_set_enabled(&registry, &finder, ctx.json, name, false).await
+            }
+
+            ResourcesCommand::Delete { name, .. } => {
+                handle_delete(&registry, &finder, ctx.json, name).await
+            }
+
+            ResourcesCommand::Fields { resource } => {
+                handle_fields(&finder, ctx.json, resource).await
+            }
+
+            ResourcesCommand::Attach {
+                resource,
+                field,
+                required,
+                optional,
+                sortable,
+                not_sortable,
+                searchable,
+                not_searchable,
+                unique,
+                not_unique,
+                default_value,
+                validations,
+                generated_from,
+            } => {
+                let (resource_row, field_value) =
+                    resolve_attach_target(resource.clone(), field.clone(), &finder, &fields_finder)
+                        .await?;
+                let input = types::AttachFieldInput {
+                    field: field_value,
+                    required: field_index::optional_bool(*required, *optional),
+                    sortable: field_index::optional_bool(*sortable, *not_sortable),
+                    searchable: field_index::optional_bool(*searchable, *not_searchable),
+                    unique: field_index::optional_bool(*unique, *not_unique),
+                    default_value: default_value.clone(),
+                    validations: array_items(validations.as_ref()),
+                    generated_from: generated_from.clone(),
+                };
+                handle_attach(&bindings, ctx.json, resource_row, input).await
+            }
+
+            ResourcesCommand::UpdateField {
+                resource,
+                field,
+                required,
+                optional,
+                sortable,
+                not_sortable,
+                searchable,
+                not_searchable,
+                unique,
+                not_unique,
+                default_value,
+                validations,
+                generated_from,
+                clear_generated_from,
+            } => {
+                let (found, field_value) =
+                    resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
+                let target = match_binding(&found, &field_value)?;
+                let input = types::UpdateResourceFieldInput {
+                    required: field_index::optional_bool(*required, *optional),
+                    sortable: field_index::optional_bool(*sortable, *not_sortable),
+                    searchable: field_index::optional_bool(*searchable, *not_searchable),
+                    unique: field_index::optional_bool(*unique, *not_unique),
+                    default_value: default_value.clone(),
+                    validations: array_items(validations.as_ref()),
+                    generated_from: field_index::patch_value(
+                        generated_from.clone(),
+                        *clear_generated_from,
+                    ),
+                };
+                handle_update_field(&bindings, ctx.json, found, target, input).await
+            }
+
+            ResourcesCommand::Detach {
+                resource, field, ..
+            } => {
+                let (found, field_value) =
+                    resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
+                let target = match_binding(&found, &field_value)?;
+                handle_detach(&bindings, ctx.json, found, target).await
+            }
+        }
+    }
+}
+
+impl ResourcesCommand {
+    /// The first `attach`/`update-field`/`detach` argument that's missing, for
+    /// the pre-flight guard. `None` for every other subcommand, and once both
+    /// `resource` and `field` are given.
+    const fn missing_binding_arg(&self) -> Option<&'static str> {
+        let (resource, field) = match self {
+            Self::Attach {
+                resource, field, ..
+            }
+            | Self::UpdateField {
+                resource, field, ..
+            }
+            | Self::Detach {
+                resource, field, ..
+            } => (resource, field),
+            Self::List
+            | Self::View { .. }
+            | Self::Create { .. }
+            | Self::Enable { .. }
+            | Self::Disable { .. }
+            | Self::Delete { .. }
+            | Self::Fields { .. } => return None,
+        };
+        if resource.is_none() {
+            Some("RESOURCE")
+        } else if field.is_none() {
+            Some("FIELD")
+        } else {
+            None
+        }
     }
 }
 
@@ -245,16 +538,7 @@ async fn handle_list(registry: &registry::Resources, json: bool) -> crate::Resul
 }
 
 async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> crate::Result<()> {
-    let found = finder
-        .find(name)
-        .await
-        .map_err(crate::CliError::from)?
-        .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("no resource named `{name}`"),
-                "charter resources ls",
-            )
-        })?;
+    let found = require_resource_with_relations(finder, name).await?;
 
     if json {
         return crate::json::print(&json::ResourceView {
@@ -266,12 +550,21 @@ async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> crate::R
 
     crate::table::key_values(&identity(&found.resource))?;
 
-    let field_rows: Vec<Vec<String>> = found
-        .fields
-        .iter()
-        .map(|f| vec![f.name.clone(), f.field_type.clone()])
-        .collect();
-    crate::table::section("Fields", &["NAME", "TYPE"], &field_rows, "field", "fields")?;
+    let field_rows: Vec<Vec<String>> = found.fields.iter().map(binding_row_cells).collect();
+    crate::table::section(
+        "Fields",
+        &[
+            "NAME",
+            "TYPE",
+            "REQUIRED",
+            "SORTABLE",
+            "SEARCHABLE",
+            "UNIQUE",
+        ],
+        &field_rows,
+        "field",
+        "fields",
+    )?;
 
     let permission_rows: Vec<Vec<String>> = found
         .permissions
@@ -286,6 +579,43 @@ async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> crate::R
         "permissions",
     )?;
     Ok(())
+}
+
+async fn handle_fields(finder: &db::Resources, json: bool, resource: &str) -> crate::Result<()> {
+    let found = require_resource_with_relations(finder, resource).await?;
+
+    if json {
+        return crate::json::print(&found.fields);
+    }
+    if found.fields.is_empty() {
+        output::status(format_args!("No fields bound to `{resource}`."))?;
+        return Ok(());
+    }
+    let table_rows: Vec<Vec<String>> = found.fields.iter().map(binding_row_cells).collect();
+    crate::table::render(
+        &[
+            "NAME",
+            "TYPE",
+            "REQUIRED",
+            "SORTABLE",
+            "SEARCHABLE",
+            "UNIQUE",
+        ],
+        &table_rows,
+    )
+}
+
+/// `resources fields`/`resources view`'s field-table row, shared so the two
+/// listings read identically.
+fn binding_row_cells(row: &db::ResourceField) -> Vec<String> {
+    vec![
+        row.name.clone(),
+        row.field_type.clone(),
+        flag_label(row.required).to_owned(),
+        flag_label(row.sortable).to_owned(),
+        flag_label(row.searchable).to_owned(),
+        flag_label(row.is_unique).to_owned(),
+    ]
 }
 
 /// The `create` flags other than the name, as parsed. Shared by the
@@ -480,21 +810,304 @@ async fn handle_delete(
     Ok(())
 }
 
+async fn handle_attach(
+    bindings: &registry::ResourceFields,
+    json: bool,
+    resource_row: db::ResourceRow,
+    input: types::AttachFieldInput,
+) -> crate::Result<()> {
+    let row = bindings
+        .attach(&resource_row.id.to_string(), input)
+        .await
+        .map_err(|e| errors::render_binding_error(e, &resource_row.name))?;
+
+    let index = field_index::needs_index(row.sortable, row.is_unique, &row.field_type)
+        .then(|| db::Manager::data_key_index_name(&resource_row.name, &row.name));
+
+    note(
+        json,
+        format_args!(
+            "Attached field `{}` to resource `{}`{}. {BINDING_CACHE_NOTE}",
+            row.name,
+            resource_row.name,
+            field_index::index_note(index.as_deref()),
+        ),
+    )?;
+    if json {
+        crate::json::print(&json::BindingAttached {
+            binding: &row,
+            index: index.as_deref(),
+        })
+    } else {
+        crate::table::record_or_id(
+            &binding_identity(&row, &resource_row.name),
+            &row.id.to_string(),
+        )
+    }
+}
+
+async fn handle_update_field(
+    bindings: &registry::ResourceFields,
+    json: bool,
+    found: db::ResourceWithRelations,
+    target: db::ResourceField,
+    input: types::UpdateResourceFieldInput,
+) -> crate::Result<()> {
+    let resource_name = found.resource.name;
+    let updated = bindings
+        .update(
+            &target.resource_id.to_string(),
+            &target.field_id.to_string(),
+            input,
+        )
+        .await
+        .map_err(|e| errors::render_binding_error(e, &resource_name))?
+        .ok_or_else(|| {
+            crate::CliError::new(
+                crate::Code::RegistryConcurrentModification,
+                format!(
+                    "field `{}` on resource `{resource_name}` was detached by something else \
+                     while this command ran",
+                    target.name
+                ),
+            )
+            .with_step("Re-run the command to see the current state.")
+        })?;
+
+    let before = (
+        field_index::needs_index(target.sortable, target.is_unique, &target.field_type),
+        target.is_unique,
+    );
+    let after = (
+        field_index::needs_index(updated.sortable, updated.is_unique, &updated.field_type),
+        updated.is_unique,
+    );
+    let change = field_index::IndexChange::compute(&resource_name, &target.name, before, after);
+
+    note(
+        json,
+        format_args!(
+            "Updated field `{}` on resource `{resource_name}`{}. {BINDING_CACHE_NOTE}",
+            target.name,
+            change.note(),
+        ),
+    )?;
+    if json {
+        crate::json::print(&json::BindingUpdated {
+            binding: &updated,
+            index: change.name(),
+        })?;
+    } else {
+        crate::table::record_if_tty(&binding_identity(&updated, &resource_name))?;
+    }
+    Ok(())
+}
+
+async fn handle_detach(
+    bindings: &registry::ResourceFields,
+    json: bool,
+    found: db::ResourceWithRelations,
+    target: db::ResourceField,
+) -> crate::Result<()> {
+    let resource_name = found.resource.name;
+    let detached = bindings
+        .detach(
+            &target.resource_id.to_string(),
+            &target.field_id.to_string(),
+        )
+        .await
+        .map_err(|e| errors::render_binding_error(e, &resource_name))?;
+    if !detached {
+        return Err(crate::CliError::new(
+            crate::Code::RegistryConcurrentModification,
+            format!(
+                "field `{}` on resource `{resource_name}` was already detached while this \
+                 command ran",
+                target.name
+            ),
+        )
+        .with_step("Re-run the command to see the current state."));
+    }
+
+    let had_index = field_index::needs_index(target.sortable, target.is_unique, &target.field_type);
+    note(
+        json,
+        format_args!(
+            "Detached field `{}` from resource `{resource_name}`{}. {BINDING_CACHE_NOTE}",
+            target.name,
+            if had_index {
+                " and dropped its data index"
+            } else {
+                ""
+            },
+        ),
+    )?;
+    if json {
+        crate::json::print(&json::BindingDetached {
+            field_id: target.field_id,
+            name: &target.name,
+            resource: &resource_name,
+            index_dropped: had_index,
+        })?;
+    }
+    Ok(())
+}
+
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors `keys.rs`'s
 /// `require_user`.
 async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
+    Ok(require_resource_with_relations(finder, name)
+        .await?
+        .resource)
+}
+
+/// Resolve `name` to its row together with its bindings and permissions.
+async fn require_resource_with_relations(
+    finder: &db::Resources,
+    name: &str,
+) -> crate::Result<db::ResourceWithRelations> {
     finder
         .find(name)
         .await
         .map_err(crate::CliError::from)?
-        .map(|found| found.resource)
         .ok_or_else(|| {
             crate::CliError::not_found(
                 format!("no resource named `{name}`"),
                 "charter resources ls",
             )
         })
+}
+
+/// Existing resource names, for a wizard's resource menu. A lookup failure is
+/// not fatal: fall back to typing a name and let the resolve step report the
+/// real problem.
+async fn resource_names(finder: &db::Resources) -> crate::Result<Vec<String>> {
+    Ok(finder
+        .list()
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.name).collect())
+        .unwrap_or_default())
+}
+
+/// Ask a select-from-list question, falling back to a typed answer when
+/// `choices` is empty.
+fn prompt_pick(
+    label: &str,
+    choices: Vec<String>,
+    menus: interactive::Menus,
+    reader: &mut dyn BufRead,
+    writer: &mut dyn Write,
+) -> crate::Result<String> {
+    if choices.is_empty() {
+        return interactive::ask(interactive::identifier(label), reader, writer);
+    }
+    interactive::select(
+        Select::new(label, choices).default(0),
+        menus,
+        reader,
+        writer,
+    )
+}
+
+/// Resolve `attach`'s resource and field, prompting for whichever is missing
+/// on a terminal — the pre-flight guard in `run()` already ruled out getting
+/// here with a missing one and no way to ask. The field menu offers every
+/// field definition, since attach is how a definition becomes usable on a
+/// resource.
+async fn resolve_attach_target(
+    resource: Option<String>,
+    field: Option<String>,
+    finder: &db::Resources,
+    fields_finder: &db::Fields,
+) -> crate::Result<(db::ResourceRow, String)> {
+    let menus = interactive::Menus::detect();
+
+    let resource_name = if let Some(r) = resource {
+        r
+    } else {
+        // Awaited *before* the streams are locked: a lock held across an
+        // `.await` would make this function's future `!Send`.
+        let choices = resource_names(finder).await?;
+        let (mut reader, mut writer) = interactive::streams();
+        prompt_pick("Resource", choices, menus, &mut reader, &mut writer)?
+    };
+    let resource_row = require_resource(finder, &resource_name).await?;
+
+    let field_value = if let Some(f) = field {
+        f
+    } else {
+        let choices = fields_finder
+            .list()
+            .await
+            .map(|rows| rows.into_iter().map(|row| row.name).collect())
+            .unwrap_or_default();
+        let (mut reader, mut writer) = interactive::streams();
+        prompt_pick("Field", choices, menus, &mut reader, &mut writer)?
+    };
+
+    Ok((resource_row, field_value))
+}
+
+/// Resolve `update-field`/`detach`'s resource and field, prompting for
+/// whichever is missing on a terminal — same pre-flight guarantee as
+/// [`resolve_attach_target`]. The field menu offers only the resource's
+/// already-bound fields, since both operate on an existing binding.
+async fn resolve_bound_target(
+    resource: Option<String>,
+    field: Option<String>,
+    finder: &db::Resources,
+) -> crate::Result<(db::ResourceWithRelations, String)> {
+    let menus = interactive::Menus::detect();
+
+    let resource_name = if let Some(r) = resource {
+        r
+    } else {
+        // Awaited *before* the streams are locked: a lock held across an
+        // `.await` would make this function's future `!Send`.
+        let choices = resource_names(finder).await?;
+        let (mut reader, mut writer) = interactive::streams();
+        prompt_pick("Resource", choices, menus, &mut reader, &mut writer)?
+    };
+    let found = require_resource_with_relations(finder, &resource_name).await?;
+
+    let field_value = if let Some(f) = field {
+        f
+    } else {
+        let choices = found.fields.iter().map(|f| f.name.clone()).collect();
+        let (mut reader, mut writer) = interactive::streams();
+        prompt_pick("Field", choices, menus, &mut reader, &mut writer)?
+    };
+
+    Ok((found, field_value))
+}
+
+/// Match `field` (a definition id or name) against `found`'s current
+/// bindings, turning "not bound here" into a clear CLI error.
+fn match_binding(
+    found: &db::ResourceWithRelations,
+    field: &str,
+) -> crate::Result<db::ResourceField> {
+    let matched = Uuid::parse_str(field).map_or_else(
+        |_| found.fields.iter().find(|f| f.name == field),
+        |id| found.fields.iter().find(|f| f.field_id == id),
+    );
+    matched.cloned().ok_or_else(|| {
+        crate::CliError::not_found(
+            format!(
+                "resource `{}` has no field bound named `{field}`",
+                found.resource.name
+            ),
+            &format!("charter resources fields {}", found.resource.name),
+        )
+    })
+}
+
+/// Unwrap a `--validations` value into the element list the input type wants.
+/// `crate::flags::json_array` already rejected anything that isn't an array,
+/// so a non-array here can only mean the flag was absent.
+fn array_items(value: Option<&Value>) -> Option<Vec<Value>> {
+    value.and_then(Value::as_array).cloned()
 }
 
 /// Build the "created but not provisioned" error for a `create` step
@@ -546,6 +1159,48 @@ fn identity(row: &db::ResourceRow) -> Vec<(&'static str, String)> {
     pairs
 }
 
+/// The label/value pairs describing a resource↔field binding, shared by every
+/// subcommand that renders one. `resource_name` is the caller's
+/// already-resolved resource name, shown in place of the row's raw
+/// `resource_id` uuid.
+fn binding_identity(row: &db::ResourceField, resource_name: &str) -> Vec<(&'static str, String)> {
+    let mut pairs = vec![
+        ("id", row.id.to_string()),
+        ("resource", resource_name.to_owned()),
+        ("field", row.name.clone()),
+        ("type", row.field_type.clone()),
+        ("required", flag_label(row.required).to_owned()),
+        ("sortable", flag_label(row.sortable).to_owned()),
+        ("searchable", flag_label(row.searchable).to_owned()),
+        ("unique", flag_label(row.is_unique).to_owned()),
+    ];
+    if let Some(v) = &row.display_name {
+        pairs.push(("display_name", v.clone()));
+    }
+    if let Some(v) = &row.description {
+        pairs.push(("description", v.clone()));
+    }
+    if let Some(v) = &row.content_type {
+        pairs.push(("content_type", v.clone()));
+    }
+    if let Some(v) = &row.default_value {
+        pairs.push(("default_value", v.to_string()));
+    }
+    if let Some(v) = &row.enum_values {
+        pairs.push(("enum_values", field_index::render_enum_values(v)));
+    }
+    if let Some(v) = &row.validations {
+        pairs.push(("validations", v.to_string()));
+    }
+    if let Some(v) = &row.generated_from {
+        pairs.push(("generated_from", v.to_string()));
+    }
+    if let Some(v) = &row.relations {
+        pairs.push(("relations", v.to_string()));
+    }
+    pairs
+}
+
 const fn state_label(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
 }
@@ -560,6 +1215,14 @@ const fn audience_label(allow_anonymous_access: bool) -> &'static str {
     } else {
         "authenticated"
     }
+}
+
+/// `resources` labels its flags with a category and a value (`state:
+/// enabled`), but every binding flag is already a predicate, so repeating it
+/// would read `required: required` / `required: optional`. A plain yes/no
+/// also keeps the field table narrow.
+const fn flag_label(set: bool) -> &'static str {
+    if set { "yes" } else { "no" }
 }
 
 #[cfg(test)]
@@ -732,6 +1395,230 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn fields_requires_the_resource_positional() {
+        let args = parse(&["resources", "fields", "posts"]);
+        assert!(matches!(
+            args.command,
+            ResourcesCommand::Fields { resource } if resource == "posts"
+        ));
+    }
+
+    #[test]
+    fn attach_parses_bare_so_resource_and_field_can_be_prompted_for() {
+        let args = parse(&["resources", "attach"]);
+        assert!(matches!(
+            args.command,
+            ResourcesCommand::Attach {
+                resource: None,
+                field: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn attach_required_and_optional_conflict() {
+        let err = OnlyResources::try_parse_from([
+            "resources",
+            "attach",
+            "posts",
+            "slug",
+            "--required",
+            "--optional",
+        ])
+        .expect_err("--required and --optional conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn attach_sortable_and_not_sortable_conflict() {
+        let err = OnlyResources::try_parse_from([
+            "resources",
+            "attach",
+            "posts",
+            "slug",
+            "--sortable",
+            "--not-sortable",
+        ])
+        .expect_err("--sortable and --not-sortable conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn attach_searchable_and_not_searchable_conflict() {
+        let err = OnlyResources::try_parse_from([
+            "resources",
+            "attach",
+            "posts",
+            "slug",
+            "--searchable",
+            "--not-searchable",
+        ])
+        .expect_err("--searchable and --not-searchable conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn attach_unique_and_not_unique_conflict() {
+        let err = OnlyResources::try_parse_from([
+            "resources",
+            "attach",
+            "posts",
+            "slug",
+            "--unique",
+            "--not-unique",
+        ])
+        .expect_err("--unique and --not-unique conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn attach_parses_every_flag_together() {
+        let args = parse(&[
+            "resources",
+            "attach",
+            "posts",
+            "slug",
+            "--required",
+            "--sortable",
+            "--searchable",
+            "--unique",
+            "--default-value",
+            "\"x\"",
+            "--validations",
+            r#"[{"rule":"min_length","value":3}]"#,
+            "--generated-from",
+            r#"{"source_field":"title"}"#,
+        ]);
+        let ResourcesCommand::Attach {
+            resource,
+            field,
+            required,
+            sortable,
+            searchable,
+            unique,
+            default_value,
+            validations,
+            generated_from,
+            ..
+        } = args.command
+        else {
+            panic!("expected Attach");
+        };
+        assert_eq!(resource.as_deref(), Some("posts"));
+        assert_eq!(field.as_deref(), Some("slug"));
+        assert!(required && sortable && searchable && unique);
+        assert_eq!(default_value, Some(serde_json::json!("x")));
+        assert_eq!(
+            validations,
+            Some(serde_json::json!([{"rule": "min_length", "value": 3}]))
+        );
+        assert_eq!(
+            generated_from,
+            Some(serde_json::json!({"source_field": "title"}))
+        );
+    }
+
+    #[test]
+    fn update_field_generated_from_and_clear_generated_from_conflict() {
+        let err = OnlyResources::try_parse_from([
+            "resources",
+            "update-field",
+            "posts",
+            "slug",
+            "--generated-from",
+            "{}",
+            "--clear-generated-from",
+        ])
+        .expect_err("--generated-from and --clear-generated-from conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn detach_requires_yes_to_run_but_still_parses_without_it() {
+        let args = parse(&["resources", "detach", "posts", "slug"]);
+        assert!(matches!(
+            args.command,
+            ResourcesCommand::Detach { yes: false, .. }
+        ));
+    }
+
+    #[test]
+    fn missing_binding_arg_names_resource_first_then_field() {
+        assert_eq!(
+            ResourcesCommand::Attach {
+                resource: None,
+                field: None,
+                required: false,
+                optional: false,
+                sortable: false,
+                not_sortable: false,
+                searchable: false,
+                not_searchable: false,
+                unique: false,
+                not_unique: false,
+                default_value: None,
+                validations: None,
+                generated_from: None,
+            }
+            .missing_binding_arg(),
+            Some("RESOURCE")
+        );
+        assert_eq!(
+            ResourcesCommand::Attach {
+                resource: Some("posts".to_owned()),
+                field: None,
+                required: false,
+                optional: false,
+                sortable: false,
+                not_sortable: false,
+                searchable: false,
+                not_searchable: false,
+                unique: false,
+                not_unique: false,
+                default_value: None,
+                validations: None,
+                generated_from: None,
+            }
+            .missing_binding_arg(),
+            Some("FIELD")
+        );
+    }
+
+    #[test]
+    fn missing_binding_arg_is_none_once_both_are_given() {
+        assert_eq!(
+            ResourcesCommand::Detach {
+                resource: Some("posts".to_owned()),
+                field: Some("slug".to_owned()),
+                yes: false,
+                purge: false,
+            }
+            .missing_binding_arg(),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_binding_arg_ignores_other_subcommands() {
+        assert_eq!(ResourcesCommand::List.missing_binding_arg(), None);
+    }
+
+    #[test]
+    fn array_items_extracts_the_array_elements() {
+        let value = serde_json::json!([{"rule": "min_length", "value": 3}]);
+        assert_eq!(
+            array_items(Some(&value)),
+            Some(vec![serde_json::json!({"rule": "min_length", "value": 3})])
+        );
+    }
+
+    #[test]
+    fn array_items_is_none_when_the_flag_was_absent() {
+        assert_eq!(array_items(None), None);
+    }
+
     // Built via `from_value` rather than a struct literal with a `chrono`
     // value: this crate has no direct `chrono` dependency (only `db` does),
     // and `ResourceRow` already derives `Deserialize`, so a JSON fixture
@@ -744,6 +1631,31 @@ mod tests {
             "enabled": true,
             "read_only": false,
             "allow_anonymous_access": false,
+            "created_at": "2026-08-12T03:04:05Z",
+            "updated_at": "2026-08-12T03:04:05Z",
+        }))
+        .unwrap()
+    }
+
+    fn sample_binding(name: &str, field_id: &str) -> db::ResourceField {
+        serde_json::from_value(serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000000",
+            "field_id": field_id,
+            "resource_id": "00000000-0000-0000-0000-000000000000",
+            "name": name,
+            "field_type": "string",
+            "required": true,
+            "sortable": false,
+            "searchable": true,
+            "is_unique": false,
+            "display_name": null,
+            "description": null,
+            "content_type": null,
+            "default_value": null,
+            "enum_values": null,
+            "validations": null,
+            "generated_from": null,
+            "relations": null,
             "created_at": "2026-08-12T03:04:05Z",
             "updated_at": "2026-08-12T03:04:05Z",
         }))
@@ -779,5 +1691,49 @@ mod tests {
             pairs.last(),
             Some(&("description", "Blog posts".to_owned()))
         );
+    }
+
+    #[test]
+    fn binding_identity_orders_pairs() {
+        let row = sample_binding("slug", "11111111-1111-1111-1111-111111111111");
+
+        let pairs = binding_identity(&row, "posts");
+
+        let labels: Vec<&str> = pairs.iter().map(|(label, _)| *label).collect();
+        assert_eq!(
+            labels,
+            [
+                "id",
+                "resource",
+                "field",
+                "type",
+                "required",
+                "sortable",
+                "searchable",
+                "unique"
+            ]
+        );
+    }
+
+    #[test]
+    fn match_binding_matches_by_field_id_or_name() {
+        let found = db::ResourceWithRelations {
+            resource: sample_resource(None),
+            fields: vec![sample_binding(
+                "slug",
+                "11111111-1111-1111-1111-111111111111",
+            )],
+            permissions: Vec::new(),
+        };
+
+        assert!(match_binding(&found, "slug").is_ok());
+        assert!(match_binding(&found, "11111111-1111-1111-1111-111111111111").is_ok());
+        assert!(match_binding(&found, "nope").is_err());
+    }
+
+    #[test]
+    fn flag_label_reads_as_a_plain_answer_to_its_column() {
+        assert_eq!(flag_label(true), "yes");
+        assert_eq!(flag_label(false), "no");
     }
 }

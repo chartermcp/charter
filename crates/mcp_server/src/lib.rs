@@ -17,11 +17,13 @@
 mod service;
 
 pub use service::{
-    CreateFieldParams, CreateResourceParams, DatabaseService, DeleteFieldParams,
-    DeletePermissionParams, DeleteResourceParams, DeleteResult, FieldOut, FilterOp, FilterParam,
-    GetRecordParams, GetRecordResult, GrantPermissionParams, ListRecordsParams, ListRecordsResult,
-    PermissionOut, RecordOut, RelationParam, ResourceOut, SortDirection, SortParam, ToolGroup,
-    ToolInfo, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams, UpdatePermissionResult,
+    AttachFieldParams, CreateFieldParams, CreateResourceParams, DatabaseService, DeleteFieldParams,
+    DeletePermissionParams, DeleteResourceParams, DeleteResult, DetachFieldParams, FieldOut,
+    FilterOp, FilterParam, GetRecordParams, GetRecordResult, GrantPermissionParams,
+    ListRecordsParams, ListRecordsResult, ListResourceFieldsParams, ListResourceFieldsResult,
+    PermissionOut, RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection,
+    SortParam, ToolGroup, ToolInfo, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams,
+    UpdatePermissionResult, UpdateResourceFieldParams, UpdateResourceFieldResult,
     UpdateResourceParams, UpdateResourceResult, ValueKind, tools,
 };
 

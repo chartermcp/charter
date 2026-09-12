@@ -21,9 +21,11 @@ mod field;
 mod patch;
 mod permission;
 mod resource;
+mod resource_field;
 
 pub use enums::{Action, FieldType};
 pub use field::{CreateFieldInput, UpdateFieldInput};
 pub use patch::Patch;
 pub use permission::{CreatePermissionInput, UpdatePermissionInput};
 pub use resource::{CreateResourceInput, UpdateResourceInput};
+pub use resource_field::{AttachFieldInput, UpdateResourceFieldInput};

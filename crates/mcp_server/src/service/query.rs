@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 
 use db::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, FieldRow,
-    escape_like_pattern, validate_like_pattern,
+    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
+    ResourceField, escape_like_pattern, validate_like_pattern,
 };
 use serde_json::Value;
 
@@ -123,10 +123,10 @@ impl FilterParam {
 pub(crate) fn authorize_list_params(
     filters: &[FilterParam],
     sort: Option<&SortParam>,
-    visible: &[FieldRow],
+    visible: &[ResourceField],
     resource: &str,
 ) -> Result<(), String> {
-    let allowed: HashMap<&str, &FieldRow> = visible
+    let allowed: HashMap<&str, &ResourceField> = visible
         .iter()
         .map(|field| (field.name.as_str(), field))
         .collect();
@@ -338,7 +338,7 @@ fn scalar_to_string(value: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use db::{DbFilterOp, DbFilterValue, FieldRow};
+    use db::{DbFilterOp, DbFilterValue, ResourceField};
     use serde_json::{Value, json};
 
     use super::{
@@ -407,10 +407,11 @@ mod tests {
         }
     }
 
-    fn visible_field(name: &str, sortable: bool, searchable: bool) -> FieldRow {
+    fn visible_field(name: &str, sortable: bool, searchable: bool) -> ResourceField {
         let now = chrono::Utc::now();
-        FieldRow {
+        ResourceField {
             id: uuid::Uuid::nil(),
+            field_id: uuid::Uuid::nil(),
             resource_id: uuid::Uuid::nil(),
             name: name.to_owned(),
             field_type: "string".to_owned(),

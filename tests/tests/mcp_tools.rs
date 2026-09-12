@@ -38,8 +38,8 @@
 use std::sync::Arc;
 
 use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
-use db::{CreateField, CreateResource, Fields, Resources};
-use integration_tests::{SpawnOptions, TestApp, step, unique_email};
+use db::{AttachField, CreateField, CreateResource, Fields, ResourceFields, Resources};
+use integration_tests::{SpawnOptions, TestApp, ensure_field, step, unique_email};
 use rmcp::model::{
     CallToolRequestParams, ClientInfo, JsonObject, ProtocolVersion, RequestMetaObject,
 };
@@ -157,15 +157,23 @@ async fn seed_resource(app: &TestApp, name: &str) -> Uuid {
         .await
         .expect("create resource");
 
-    Fields::new(Arc::clone(&db))
-        .create(CreateField {
-            resource_id: resource.id,
+    let field = ensure_field(
+        &db,
+        CreateField {
             name: "name".to_owned(),
             field_type: "string".to_owned(),
             ..Default::default()
+        },
+    )
+    .await;
+    ResourceFields::new(Arc::clone(&db))
+        .attach(AttachField {
+            resource_id: resource.id,
+            field_id: field.id,
+            ..Default::default()
         })
         .await
-        .expect("create name field");
+        .expect("attach name field");
 
     resource.id
 }
@@ -511,15 +519,22 @@ async fn mcp_read_tools_enforce_the_configured_role_permission() {
     let projected = format!("projected_{}", Uuid::new_v4().simple());
     let resource_id = seed_resource(&app, &projected).await;
     let db = app.db();
-    Fields::new(Arc::clone(&db))
+    let secret = Fields::new(Arc::clone(&db))
         .create(CreateField {
-            resource_id,
             name: "secret".to_owned(),
             field_type: "string".to_owned(),
             ..Default::default()
         })
         .await
         .expect("create secret field");
+    ResourceFields::new(Arc::clone(&db))
+        .attach(AttachField {
+            resource_id,
+            field_id: secret.id,
+            ..Default::default()
+        })
+        .await
+        .expect("attach secret field");
     db::Permissions::new(Arc::clone(&db))
         .create(db::CreatePermission {
             resource_id,

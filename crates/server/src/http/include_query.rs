@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use db::FieldRow;
+use db::ResourceField;
 use validation::ParamError;
 
 /// Tree of include paths. An empty child map marks a leaf. Newtype wrapper
@@ -50,7 +50,7 @@ pub(crate) const MAX_DEPTH: usize = 3;
 
 pub(crate) fn parse_include(
     value: &str,
-    allowed: &HashMap<&str, &FieldRow>,
+    allowed: &HashMap<&str, &ResourceField>,
     resource: &str,
 ) -> Result<IncludeTree, Vec<ParamError>> {
     let mut errors = Vec::new();
@@ -123,10 +123,11 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    fn relation_field(name: &str) -> FieldRow {
-        FieldRow {
+    fn relation_field(name: &str) -> ResourceField {
+        ResourceField {
             id: Uuid::nil(),
             resource_id: Uuid::nil(),
+            field_id: Uuid::nil(),
             name: name.to_owned(),
             field_type: "relation".to_owned(),
             required: false,
@@ -148,7 +149,7 @@ mod tests {
         }
     }
 
-    fn scalar_field(name: &str) -> FieldRow {
+    fn scalar_field(name: &str) -> ResourceField {
         let mut f = relation_field(name);
         f.field_type = "string".to_owned();
         f.relations = None;
@@ -191,7 +192,7 @@ mod tests {
 
     #[test]
     fn unknown_top_level_errors() {
-        let allowed: HashMap<&str, &FieldRow> = HashMap::new();
+        let allowed: HashMap<&str, &ResourceField> = HashMap::new();
         let errs = parse_include("ghost", &allowed, "properties").expect_err("rejects");
         assert_eq!(errs.len(), 1);
         assert_eq!(errs[0].code, "INVALID_INCLUDE");

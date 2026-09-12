@@ -9,6 +9,29 @@ pub(super) fn render_registry_error(err: RegistryError) -> crate::CliError {
     crate::registry_errors::render_registry_error(err, "resource", Some(&resource_unique_message))
 }
 
+/// Render a [`RegistryError`] from a `registry::ResourceFields` call
+/// (`attach`/`update-field`/`detach`) as a CLI-facing error. `resource` names
+/// the resource the binding belongs to, for the unique-constraint message.
+pub(super) fn render_binding_error(err: RegistryError, resource: &str) -> crate::CliError {
+    let unique =
+        |constraint: &str, _value: Option<&str>| binding_unique_message(constraint, resource);
+    crate::registry_errors::render_registry_error(err, "field binding", Some(&unique))
+}
+
+/// `metadata_resource_fields_resource_id_field_id_key` is the auto-generated
+/// Postgres name for `metadata_resource_fields`' `UNIQUE (resource_id,
+/// field_id)` (`crates/db/src/schema.rs`) — also synthesized by
+/// `registry::ResourceFields::attach`'s pre-flight duplicate-binding check
+/// (`crates/registry/src/resource_fields.rs`).
+fn binding_unique_message(constraint: &str, resource: &str) -> Option<String> {
+    if constraint != "metadata_resource_fields_resource_id_field_id_key" {
+        return None;
+    }
+    Some(format!(
+        "that field is already bound to resource `{resource}`"
+    ))
+}
+
 /// `resources_name_key` gets a name-shaped message because
 /// `registry::Resources::create` synthesizes this exact constraint/detail
 /// shape for its pre-flight name-conflict check
@@ -55,6 +78,25 @@ mod tests {
             render_registry_error(RegistryError::Database(err)).to_string(),
             "a resource named `posts` already exists"
         );
+    }
+
+    #[test]
+    fn binding_unique_violation_names_the_resource() {
+        let err = db::Error::UniqueViolation {
+            constraint: Some("metadata_resource_fields_resource_id_field_id_key".to_owned()),
+            detail: Some("Key (resource_id, field_id)=(a, b) already exists.".to_owned()),
+        };
+
+        let rendered = render_binding_error(RegistryError::Database(err), "posts").to_string();
+
+        assert_eq!(rendered, "that field is already bound to resource `posts`");
+    }
+
+    #[test]
+    fn binding_error_not_found_uses_the_field_binding_noun() {
+        let rendered = render_binding_error(RegistryError::NotFound, "posts").to_string();
+
+        assert_eq!(rendered, "field binding not found");
     }
 
     #[test]

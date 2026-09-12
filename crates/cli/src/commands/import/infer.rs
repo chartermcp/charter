@@ -26,9 +26,14 @@ impl Origin {
 
 /// One column mapped to a field, keeping the header it came from so the
 /// preview can show what a renamed field was called in the file.
+///
+/// `binding` carries the trivial (all-default) per-resource rule inference
+/// always produces — a spreadsheet header has no way to say "required" or
+/// "unique" — while `field` is the reusable definition it's attached to.
 #[derive(Debug, Clone)]
 pub(super) struct InferredField {
     pub field: config::Field,
+    pub binding: config::FieldBinding,
     pub source_column: String,
 }
 
@@ -90,17 +95,17 @@ fn read_csv(path: &Path) -> crate::Result<ParsedCsv> {
 /// Borrow an inferred field as the shape the importer validates against.
 ///
 /// `enum_values` is always `None`: inference never produces an `enum` field.
-pub(super) fn field_spec(field: &config::Field) -> FieldSpec<'_> {
+pub(super) fn field_spec(field: &InferredField) -> FieldSpec<'_> {
     FieldSpec {
-        name: &field.name,
-        field_type: field.ty.as_str(),
-        required: field.required,
-        sortable: field.sortable,
-        searchable: field.searchable,
-        unique: field.unique,
-        display_name: field.display_name.as_deref(),
-        description: field.description.as_deref(),
-        content_type: field.content_type.as_deref(),
+        name: &field.field.name,
+        field_type: field.field.ty.as_str(),
+        required: field.binding.required,
+        sortable: field.binding.sortable,
+        searchable: field.binding.searchable,
+        unique: field.binding.unique,
+        display_name: field.field.display_name.as_deref(),
+        description: field.field.description.as_deref(),
+        content_type: field.field.content_type.as_deref(),
         default_value: None,
         enum_values: None,
     }
@@ -252,7 +257,8 @@ fn build(
             .with_step("Rename one of them in the file."));
         }
         fields.push(InferredField {
-            field: field(&name, field_name, ty, &header),
+            field: field_definition(field_name.clone(), ty, &header),
+            binding: field_binding(field_name),
             source_column: header,
         });
     }
@@ -272,30 +278,39 @@ fn build(
             enabled: true,
             read_only: false,
             allow_anonymous_access: false,
+            fields: fields.iter().map(|f| f.binding.clone()).collect(),
         },
         fields,
         origin,
     })
 }
 
-fn field(resource_name: &str, name: String, ty: config::FieldType, header: &str) -> config::Field {
+/// The reusable field definition inferred for one column.
+fn field_definition(name: String, ty: config::FieldType, header: &str) -> config::Field {
     config::Field {
         // The header is worth keeping only when it isn't already the name.
         display_name: (name != header).then(|| header.to_owned()),
-        resource_name: resource_name.to_owned(),
         name,
         ty,
+        description: None,
+        content_type: None,
+        enum_values: Vec::new(),
+        relations: None,
+    }
+}
+
+/// The trivial (all-default) per-resource binding inference always produces —
+/// a spreadsheet header carries no rule information beyond its name and type.
+const fn field_binding(name: String) -> config::FieldBinding {
+    config::FieldBinding {
+        field: name,
         required: false,
         sortable: false,
         searchable: false,
         unique: false,
-        description: None,
-        content_type: None,
         default_value: serde_json::Value::Null,
-        enum_values: Vec::new(),
         validations: Vec::new(),
         generated_from: None,
-        relations: None,
     }
 }
 
@@ -461,7 +476,9 @@ mod tests {
         let cfg = to_config(&inferred);
         assert_eq!(cfg.resources.len(), 1);
         assert_eq!(cfg.fields.len(), 1);
-        assert_eq!(cfg.fields[0].resource_name, "people");
+        assert_eq!(cfg.fields[0].name, "email");
+        assert_eq!(cfg.resources[0].fields.len(), 1);
+        assert_eq!(cfg.resources[0].fields[0].field, "email");
         assert!(cfg.permissions.is_empty());
         assert!(cfg.webhooks.is_empty());
     }

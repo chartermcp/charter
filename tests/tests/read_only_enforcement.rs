@@ -18,7 +18,10 @@
 
 use std::sync::Arc;
 
-use db::{CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions, Resources};
+use db::{
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions,
+    ResourceFields, Resources,
+};
 use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
 use serde_json::json;
 use uuid::Uuid;
@@ -54,15 +57,22 @@ async fn seed_read_only_resource(app: &TestApp) -> Uuid {
         .await
         .expect("ensure_data_gin_index");
 
-    Fields::new(Arc::clone(&db))
+    let title = Fields::new(Arc::clone(&db))
         .create(CreateField {
-            resource_id: resource.id,
             name: "title".to_owned(),
             field_type: "string".to_owned(),
             ..Default::default()
         })
         .await
         .expect("create title field");
+    ResourceFields::new(Arc::clone(&db))
+        .attach(AttachField {
+            resource_id: resource.id,
+            field_id: title.id,
+            ..Default::default()
+        })
+        .await
+        .expect("attach title field");
 
     let permissions = Permissions::new(app.db());
     for action in ["read", "create", "update", "delete"] {

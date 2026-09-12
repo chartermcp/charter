@@ -1,13 +1,13 @@
 //! Turns parsed config into the shared `Create*Input` DTOs, so an import can be
 //! validated before any SQL runs.
 //!
-//! Fields and permissions also need a resolved `resource_id`, which the orphan
-//! rules won't allow as a `From` impl, so those are plain functions.
+//! Permissions also need a resolved `resource_id`, which the orphan rules
+//! won't allow as a `From` impl, so that one is a plain function.
 
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::types::{Field, Permission, Resource};
+use crate::types::{Field, FieldBinding, GeneratedFrom, Permission, Resource};
 
 impl From<&Resource> for types::CreateResourceInput {
     fn from(r: &Resource) -> Self {
@@ -21,44 +21,66 @@ impl From<&Resource> for types::CreateResourceInput {
     }
 }
 
-/// Converts a `Field` into `CreateFieldInput`, filling in the resolved
-/// `resource_id` (see the module doc for why this isn't a `From` impl).
-pub(crate) fn field_input(f: &Field, resource_id: Uuid) -> types::CreateFieldInput {
+/// Converts a `Field` definition into `CreateFieldInput`.
+pub(crate) fn field_input(f: &Field) -> types::CreateFieldInput {
     types::CreateFieldInput {
-        resource_id,
         name: f.name.clone(),
         field_type: f.ty.as_str().to_owned(),
-        required: Some(f.required),
-        sortable: Some(f.sortable),
-        searchable: Some(f.searchable),
-        unique: Some(f.unique),
         display_name: f.display_name.clone(),
         description: f.description.clone(),
         content_type: f.content_type.clone(),
-        default_value: if f.default_value.is_null() {
-            None
-        } else {
-            Some(f.default_value.clone())
-        },
         enum_values: if f.enum_values.is_empty() {
             None
         } else {
             Some(f.enum_values.clone())
         },
-        validations: if f.validations.is_empty() {
-            None
-        } else {
-            Some(f.validations.clone())
-        },
-        generated_from: f
-            .generated_from
-            .as_ref()
-            .map(|g| serde_json::to_value(g).unwrap_or(Value::Null)),
         relations: f
             .relations
             .as_ref()
             .map(|r| serde_json::to_value(r).unwrap_or(Value::Null)),
     }
+}
+
+/// Converts a `FieldBinding` into `AttachFieldInput`.
+pub(crate) fn binding_input(b: &FieldBinding) -> types::AttachFieldInput {
+    types::AttachFieldInput {
+        field: b.field.clone(),
+        required: Some(b.required),
+        sortable: Some(b.sortable),
+        searchable: Some(b.searchable),
+        unique: Some(b.unique),
+        default_value: if b.default_value.is_null() {
+            None
+        } else {
+            Some(b.default_value.clone())
+        },
+        validations: if b.validations.is_empty() {
+            None
+        } else {
+            Some(b.validations.clone())
+        },
+        generated_from: b.generated_from.as_ref().map(generated_from_value),
+    }
+}
+
+/// Renders a `GeneratedFrom` as the JSON shape stored in the
+/// `generated_from` column and checked by
+/// `registry::rules::check_binding_shape`: `source_field` in `snake_case`,
+/// unlike the camelCase `GeneratedFrom` derives for YAML/TOML.
+pub(crate) fn generated_from_value(g: &GeneratedFrom) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert(
+        "source_field".to_owned(),
+        Value::String(g.source_field.clone()),
+    );
+    obj.insert("transform".to_owned(), Value::String(g.transform.clone()));
+    if let Some(prefix) = &g.prefix {
+        obj.insert("prefix".to_owned(), Value::String(prefix.clone()));
+    }
+    if let Some(suffix) = &g.suffix {
+        obj.insert("suffix".to_owned(), Value::String(suffix.clone()));
+    }
+    Value::Object(obj)
 }
 
 /// Converts a `Permission` into `CreatePermissionInput`, filling in the
@@ -85,12 +107,12 @@ pub(crate) fn permission_input(p: &Permission, resource_id: Uuid) -> types::Crea
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
+    use serde_json::json;
     use uuid::Uuid;
 
     use crate::types::{Action, FieldType, GeneratedFrom, Relation};
 
-    use super::{Field, Permission, Resource};
+    use super::{Field, FieldBinding, Permission, Resource};
 
     #[test]
     fn resource_conversion_maps_every_field() {
@@ -100,6 +122,7 @@ mod tests {
             enabled: true,
             read_only: true,
             allow_anonymous_access: true,
+            fields: vec![],
         };
         let input = types::CreateResourceInput::from(&r);
         assert_eq!(input.name, "posts");
@@ -111,27 +134,13 @@ mod tests {
 
     #[test]
     fn field_conversion_maps_every_field() {
-        let resource_id = Uuid::new_v4();
         let f = Field {
-            resource_name: "posts".to_owned(),
             name: "title".to_owned(),
             ty: FieldType::String,
-            required: true,
-            sortable: true,
-            searchable: true,
-            unique: true,
             display_name: Some("Title".to_owned()),
             description: Some("Post headline".to_owned()),
             content_type: Some("plain_text".to_owned()),
-            default_value: json!("Untitled"),
             enum_values: vec![],
-            validations: vec![json!({ "rule": "minLength", "value": 3 })],
-            generated_from: Some(GeneratedFrom {
-                source_field: "title".to_owned(),
-                transform: "slug".to_owned(),
-                prefix: Some("post-".to_owned()),
-                suffix: None,
-            }),
             relations: Some(Relation {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
@@ -139,31 +148,13 @@ mod tests {
                 name: Some("author".to_owned()),
             }),
         };
-        let input = super::field_input(&f, resource_id);
-        assert_eq!(input.resource_id, resource_id);
+        let input = super::field_input(&f);
         assert_eq!(input.name, "title");
         assert_eq!(input.field_type, "string");
-        assert_eq!(input.required, Some(true));
-        assert_eq!(input.sortable, Some(true));
-        assert_eq!(input.searchable, Some(true));
-        assert_eq!(input.unique, Some(true));
         assert_eq!(input.display_name.as_deref(), Some("Title"));
         assert_eq!(input.description.as_deref(), Some("Post headline"));
         assert_eq!(input.content_type.as_deref(), Some("plain_text"));
-        assert_eq!(input.default_value, Some(json!("Untitled")));
         assert_eq!(input.enum_values, None);
-        assert_eq!(
-            input.validations,
-            Some(vec![json!({ "rule": "minLength", "value": 3 })])
-        );
-        assert_eq!(
-            input.generated_from,
-            Some(json!({
-                "sourceField": "title",
-                "transform": "slug",
-                "prefix": "post-",
-            }))
-        );
         assert_eq!(
             input.relations,
             Some(json!({
@@ -178,31 +169,76 @@ mod tests {
     #[test]
     fn field_conversion_maps_empty_collections_to_none() {
         let f = Field {
-            resource_name: "posts".to_owned(),
             name: "status".to_owned(),
             ty: FieldType::Enum,
-            required: false,
-            sortable: false,
-            searchable: false,
-            unique: false,
             display_name: None,
             description: None,
             content_type: None,
-            default_value: Value::Null,
             enum_values: vec!["draft".to_owned(), "published".to_owned()],
-            validations: vec![],
-            generated_from: None,
             relations: None,
         };
-        let input = super::field_input(&f, Uuid::nil());
+        let input = super::field_input(&f);
         assert_eq!(
             input.enum_values,
             Some(vec!["draft".to_owned(), "published".to_owned()])
         );
+        assert_eq!(input.relations, None);
+    }
+
+    #[test]
+    fn binding_conversion_maps_every_field() {
+        let b = FieldBinding {
+            field: "title".to_owned(),
+            required: true,
+            sortable: true,
+            searchable: true,
+            unique: true,
+            default_value: json!("Untitled"),
+            validations: vec![json!({ "rule": "minLength", "value": 3 })],
+            generated_from: Some(GeneratedFrom {
+                source_field: "title".to_owned(),
+                transform: "slug".to_owned(),
+                prefix: Some("post-".to_owned()),
+                suffix: None,
+            }),
+        };
+        let input = super::binding_input(&b);
+        assert_eq!(input.field, "title");
+        assert_eq!(input.required, Some(true));
+        assert_eq!(input.sortable, Some(true));
+        assert_eq!(input.searchable, Some(true));
+        assert_eq!(input.unique, Some(true));
+        assert_eq!(input.default_value, Some(json!("Untitled")));
+        assert_eq!(
+            input.validations,
+            Some(vec![json!({ "rule": "minLength", "value": 3 })])
+        );
+        assert_eq!(
+            input.generated_from,
+            Some(json!({
+                "source_field": "title",
+                "transform": "slug",
+                "prefix": "post-",
+            }))
+        );
+    }
+
+    #[test]
+    fn binding_conversion_maps_empty_collections_to_none() {
+        let b = FieldBinding {
+            field: "status".to_owned(),
+            required: false,
+            sortable: false,
+            searchable: false,
+            unique: false,
+            default_value: serde_json::Value::Null,
+            validations: vec![],
+            generated_from: None,
+        };
+        let input = super::binding_input(&b);
         assert_eq!(input.validations, None);
         assert_eq!(input.default_value, None);
         assert_eq!(input.generated_from, None);
-        assert_eq!(input.relations, None);
     }
 
     #[test]
@@ -264,6 +300,7 @@ mod tests {
             enabled: true,
             read_only: false,
             allow_anonymous_access: false,
+            fields: vec![],
         };
         let input = types::CreateResourceInput::from(&r);
         let err = registry::Resources::validate_shape(&input)
@@ -298,23 +335,15 @@ mod tests {
         // `enumValues` is required when `type: enum`; an empty list must fail
         // the same rule the HTTP metadata API enforces.
         let f = Field {
-            resource_name: "posts".to_owned(),
             name: "status".to_owned(),
             ty: FieldType::Enum,
-            required: true,
-            sortable: false,
-            searchable: false,
-            unique: false,
             display_name: None,
             description: None,
             content_type: None,
-            default_value: Value::Null,
             enum_values: vec![],
-            validations: vec![],
-            generated_from: None,
             relations: None,
         };
-        let input = super::field_input(&f, Uuid::nil());
+        let input = super::field_input(&f);
         let err = registry::Fields::validate_shape(&input)
             .expect_err("enum type with no enumValues is invalid");
         assert!(
@@ -333,12 +362,23 @@ mod tests {
             let input = types::CreateResourceInput::from(r);
             registry::Resources::validate_shape(&input)
                 .unwrap_or_else(|e| panic!("resource `{}`: {:?}", r.name, e.errors));
+
+            let sibling_names: Vec<&str> = r.fields.iter().map(|b| b.field.as_str()).collect();
+            for b in &r.fields {
+                let siblings: Vec<&str> = sibling_names
+                    .iter()
+                    .copied()
+                    .filter(|name| *name != b.field)
+                    .collect();
+                let input = super::binding_input(b);
+                registry::ResourceFields::validate_shape(&input, &siblings)
+                    .unwrap_or_else(|e| panic!("binding `{}.{}`: {:?}", r.name, b.field, e.errors));
+            }
         }
         for f in &cfg.fields {
-            let input = super::field_input(f, Uuid::nil());
-            registry::Fields::validate_shape(&input).unwrap_or_else(|e| {
-                panic!("field `{}.{}`: {:?}", f.resource_name, f.name, e.errors)
-            });
+            let input = super::field_input(f);
+            registry::Fields::validate_shape(&input)
+                .unwrap_or_else(|e| panic!("field `{}`: {:?}", f.name, e.errors));
         }
         for p in &cfg.permissions {
             let input = super::permission_input(p, Uuid::nil());

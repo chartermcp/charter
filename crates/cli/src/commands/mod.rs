@@ -1,6 +1,7 @@
 mod admin;
 mod dev;
 mod export;
+mod field_index;
 mod fields;
 mod health;
 mod import;

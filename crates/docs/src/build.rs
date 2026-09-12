@@ -2,12 +2,12 @@
 //! [`crate::model`] view-models the templates render.
 //!
 //! Pure: `(spec, resources, fields) -> models`. The spec is the source of truth
-//! for what's documented; the typed [`FieldRow`]s only supply declaration order
+//! for what's documented; the typed [`ResourceField`]s only supply declaration order
 //! and `display_name`. Type/operator handling mirrors `crates/openapi/src/spec.rs` — keep in sync.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use db::{FieldRow, ResourceRow};
+use db::{ResourceField, ResourceRow};
 use serde_json::{Map, Value};
 
 use crate::example;
@@ -231,7 +231,7 @@ pub(crate) fn nav(spec: &Value) -> Vec<NavItem> {
 pub(crate) fn resource_doc(
     spec: &Value,
     resources: &[ResourceRow],
-    fields: &[FieldRow],
+    fields: &[ResourceField],
     name: &str,
 ) -> Option<ResourceDoc> {
     let coll_key = format!("/v1/{name}");
@@ -240,7 +240,7 @@ pub(crate) fn resource_doc(
 
     let resource = resources.iter().find(|r| r.name == name);
     let description = resource.and_then(|r| r.description.clone());
-    let field_order: Vec<&FieldRow> = resource.map_or_else(Vec::new, |r| {
+    let field_order: Vec<&ResourceField> = resource.map_or_else(Vec::new, |r| {
         fields.iter().filter(|f| f.resource_id == r.id).collect()
     });
 
@@ -294,7 +294,7 @@ fn toc_item(anchor: &str, label: &str) -> TocItem {
 
 fn build_properties(
     response_props: &Map<String, Value>,
-    field_order: &[&FieldRow],
+    field_order: &[&ResourceField],
     required: &BTreeSet<String>,
 ) -> (Vec<PropertyDoc>, Vec<PropertyDoc>) {
     let mut properties = Vec::new();
@@ -400,7 +400,7 @@ fn enum_values(schema: &Value) -> Vec<String> {
 
 fn build_filters(
     coll: Option<&Value>,
-    field_order: &[&FieldRow],
+    field_order: &[&ResourceField],
 ) -> (Vec<FilterGroup>, Vec<StructuralParam>) {
     let params = coll
         .and_then(|c| c.get("get"))
@@ -944,9 +944,10 @@ mod tests {
         }
     }
 
-    fn field(resource_id: Uuid, name: &str, field_type: &str) -> FieldRow {
-        FieldRow {
+    fn field(resource_id: Uuid, name: &str, field_type: &str) -> ResourceField {
+        ResourceField {
             id: Uuid::new_v4(),
+            field_id: Uuid::new_v4(),
             resource_id,
             name: name.to_owned(),
             field_type: field_type.to_owned(),
@@ -981,7 +982,7 @@ mod tests {
         }
     }
 
-    fn fixture() -> (Value, Vec<ResourceRow>, Vec<FieldRow>) {
+    fn fixture() -> (Value, Vec<ResourceRow>, Vec<ResourceField>) {
         let id = Uuid::new_v4();
         let r = resource(id, "things", false);
         let mut title = field(id, "title", "string");
@@ -1278,7 +1279,9 @@ mod tests {
         let create = page.operations.iter().find(|o| o.id == "create").unwrap();
         let req = create.request.as_ref().expect("create has a request");
         assert_eq!(req.media_type, "application/json");
-        assert!(req.body.contains("\"resource_id\""));
+        assert!(req.body.contains("\"name\""));
+        // Fields are reusable definitions now, not bound to a single resource.
+        assert!(!req.body.contains("\"resource_id\""));
 
         let created = create
             .responses

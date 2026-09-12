@@ -3,7 +3,7 @@
 //! `axum::Extension<ResourceContext>`.
 
 use axum::http::Method;
-use db::{FieldRow, ResourceRow};
+use db::{ResourceField, ResourceRow};
 use serde_json::Value;
 
 /// `(role, action)` → `PermissionRow` matching, shared with the MCP tool
@@ -35,7 +35,7 @@ pub(crate) struct ResourceContext {
     pub(crate) action: Action,
     pub(crate) role: String,
     /// `resource.fields` ∩ `permission.fields`.
-    pub(crate) allowed_fields: Vec<FieldRow>,
+    pub(crate) allowed_fields: Vec<ResourceField>,
     pub(crate) filters: Option<Value>,
     /// Server-injected write values (e.g. stamping `author_id` to the
     /// caller), enforced by [`crate::services::resource::checks`].

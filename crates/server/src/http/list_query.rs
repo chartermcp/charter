@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 
 use db::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, FieldRow,
-    escape_like_pattern, validate_like_pattern,
+    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
+    ResourceField, escape_like_pattern, validate_like_pattern,
 };
 use serde_json::Value;
 use validation::ParamError;
@@ -57,7 +57,7 @@ pub(crate) fn parse(
     ctx: &ResourceContext,
 ) -> Result<ListOptions, Vec<ParamError>> {
     let mut state = ParseState::new();
-    let allowed: HashMap<&str, &FieldRow> = ctx
+    let allowed: HashMap<&str, &ResourceField> = ctx
         .allowed_fields
         .iter()
         .map(|f| (f.name.as_str(), f))
@@ -126,7 +126,7 @@ fn dispatch(
     state: &mut ParseState,
     key: &str,
     value: &str,
-    allowed: &HashMap<&str, &FieldRow>,
+    allowed: &HashMap<&str, &ResourceField>,
     resource: &str,
 ) {
     match key {
@@ -147,7 +147,7 @@ fn dispatch(
 fn parse_include(
     state: &mut ParseState,
     value: &str,
-    allowed: &HashMap<&str, &FieldRow>,
+    allowed: &HashMap<&str, &ResourceField>,
     resource: &str,
 ) {
     match include_query::parse_include(value, allowed, resource) {
@@ -195,7 +195,7 @@ fn parse_sort(
     state: &mut ParseState,
     key: &str,
     value: &str,
-    allowed: &HashMap<&str, &FieldRow>,
+    allowed: &HashMap<&str, &ResourceField>,
     resource: &str,
 ) {
     let (direction, name) = value
@@ -232,7 +232,7 @@ fn parse_fields(
     state: &mut ParseState,
     key: &str,
     value: &str,
-    allowed: &HashMap<&str, &FieldRow>,
+    allowed: &HashMap<&str, &ResourceField>,
     resource: &str,
 ) {
     let mut names: Vec<String> = Vec::new();
@@ -260,7 +260,7 @@ fn parse_filter(
     state: &mut ParseState,
     key: &str,
     value: &str,
-    allowed: &HashMap<&str, &FieldRow>,
+    allowed: &HashMap<&str, &ResourceField>,
     resource: &str,
 ) {
     let Some((field_name, op_str)) = key.rsplit_once("__") else {
@@ -344,7 +344,7 @@ const fn is_text_search_op(op: DbFilterOp) -> bool {
     )
 }
 
-/// Map a `FieldRow.field_type` string (deserialized from the YAML `type:`)
+/// Map a `ResourceField.field_type` string (deserialized from the YAML `type:`)
 /// to the SQL cast kind. Unknown types fall back to text — the parser will
 /// still produce safe SQL, just without numeric/boolean operators.
 fn kind_of(field_type: &str) -> FieldKind {
@@ -448,15 +448,16 @@ mod tests {
 
     use db::{DbFilterOp, ResourceRow};
 
-    use super::{FieldRow, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, parse};
+    use super::{HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, parse};
     use crate::context::Action;
 
-    /// Bare `FieldRow` fixture; tests override `sortable`/`searchable`/
+    /// Bare `ResourceField` fixture; tests override `sortable`/`searchable`/
     /// `field_type` via struct-update syntax as needed.
-    fn field(name: &str, field_type: &str, sortable: bool, searchable: bool) -> FieldRow {
-        FieldRow {
+    fn field(name: &str, field_type: &str, sortable: bool, searchable: bool) -> ResourceField {
+        ResourceField {
             id: Uuid::nil(),
             resource_id: Uuid::nil(),
+            field_id: Uuid::nil(),
             name: name.to_owned(),
             field_type: field_type.to_owned(),
             required: false,
@@ -476,7 +477,7 @@ mod tests {
         }
     }
 
-    fn ctx(allowed_fields: Vec<FieldRow>) -> ResourceContext {
+    fn ctx(allowed_fields: Vec<ResourceField>) -> ResourceContext {
         ResourceContext {
             resource: ResourceRow {
                 id: Uuid::nil(),

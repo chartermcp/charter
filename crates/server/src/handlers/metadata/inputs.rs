@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let body = body_json(err.into_body()).await;
         assert_eq!(body["errors"][0]["code"], "missing_field");
-        assert_eq!(body["errors"][0]["source"]["pointer"], "/resource_id");
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/name");
     }
 
     #[tokio::test]

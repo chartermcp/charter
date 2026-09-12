@@ -8,8 +8,7 @@ use std::sync::Arc;
 
 use csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
 use db::{
-    AppendRecord, CsvImportRows, CsvImports, Database, Entity, FieldRow, Fields, FieldsFilter,
-    Record, Resources,
+    AppendRecord, CsvImportRows, CsvImports, Database, Entity, Record, ResourceField, Resources,
 };
 use ledger::Ledger;
 use queue::{Queue, QueueExt};
@@ -45,7 +44,6 @@ pub(crate) struct ResourceService {
     /// Fans record mutations out to matching webhooks.
     pub(crate) webhooks: WebhookService,
     pub(crate) resources: Resources,
-    pub(crate) fields: Fields,
     pub(crate) csv_imports: CsvImports,
     pub(crate) csv_import_rows: CsvImportRows,
 }
@@ -115,7 +113,6 @@ impl ResourceService {
         webhooks: WebhookService,
     ) -> Self {
         let resources = Resources::new(Arc::clone(&db));
-        let fields = Fields::new(Arc::clone(&db));
         let csv_imports = CsvImports::new(Arc::clone(&db));
         let csv_import_rows = CsvImportRows::new(Arc::clone(&db));
         Self {
@@ -124,7 +121,6 @@ impl ResourceService {
             queue,
             webhooks,
             resources,
-            fields,
             csv_imports,
             csv_import_rows,
         }
@@ -588,21 +584,6 @@ impl ResourceService {
         created_by: Option<Uuid>,
         resource_name: &str,
     ) -> Result<ImportDispatch, ServiceError> {
-        // Reserved for future cross-checks; validation itself uses the
-        // role-writable subset already on `ctx.allowed_fields`.
-        if let Err(err) = self
-            .fields
-            .list(FieldsFilter {
-                resource_id: Some(ctx.resource.id),
-            })
-            .await
-        {
-            tracing::error!(error = %err, resource = %resource_name, "fields load failed");
-            return Err(ServiceError::Internal {
-                detail: "import failed",
-            });
-        }
-
         let mut validated = match validate_rows(parsed, &ctx.allowed_fields) {
             Ok(v) => v,
             Err(errs) => return Err(ServiceError::RowValidation(errs)),
@@ -690,7 +671,7 @@ pub(crate) struct ImportDispatch {
 pub(crate) fn to_resource_object(
     resource: &str,
     record: Record,
-    attribute_fields: &[FieldRow],
+    attribute_fields: &[ResourceField],
 ) -> Value {
     let mut source = if let Value::Object(map) = record.data {
         map
@@ -715,7 +696,7 @@ pub(crate) fn to_resource_object(
 fn build_object(
     resource_name: &str,
     record: Record,
-    attribute_fields: &[FieldRow],
+    attribute_fields: &[ResourceField],
     by_parent: &HashMap<Uuid, Map<String, Value>>,
 ) -> Value {
     let id = record.id;
@@ -731,9 +712,9 @@ fn build_object(
 /// Narrow `allowed_fields` to those requested via `?fields=...`, preserving
 /// registry order. Returns the full allowed set if no `fields` param was given.
 fn select_attribute_fields<'a>(
-    allowed: &'a [FieldRow],
+    allowed: &'a [ResourceField],
     requested: Option<&[String]>,
-) -> Cow<'a, [FieldRow]> {
+) -> Cow<'a, [ResourceField]> {
     let Some(requested) = requested else {
         return Cow::Borrowed(allowed);
     };

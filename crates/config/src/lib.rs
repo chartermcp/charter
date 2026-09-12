@@ -31,7 +31,7 @@ mod telemetry;
 pub mod types;
 
 pub use diff::{
-    Change, Counts, Diff, Entry, FieldEntry, ImportReport, OutcomeCounts, PermissionEntry,
+    BindingEntry, Change, Counts, Diff, Entry, ImportReport, OutcomeCounts, PermissionEntry,
     PruneReport, diff,
 };
 pub use store::Store;
@@ -49,8 +49,10 @@ pub enum Error {
     TomlSerialize(#[from] toml::ser::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("field references unknown resource: {0}")]
+    #[error("resource-scoped entry references unknown resource: {0}")]
     UnknownResource(String),
+    #[error("binding references unknown field: {0}")]
+    UnknownField(String),
     #[error("unknown field type stored in db: {0}")]
     UnknownFieldType(String),
     #[error("unknown action stored in db: {0}")]
@@ -118,6 +120,7 @@ impl Error {
             | Self::TomlSerialize(_)
             | Self::Json(_)
             | Self::UnknownResource(_)
+            | Self::UnknownField(_)
             | Self::UnknownFieldType(_)
             | Self::UnknownAction(_)
             | Self::DanglingForeignKey { .. }
@@ -181,30 +184,31 @@ resources:
   - name: posts
     description: "Blog posts"
     enabled: true
+    fields:
+      - field: title
+        required: true
+        sortable: true
+        searchable: true
+        defaultValue: "Untitled"
+        validations:
+          - { rule: minLength, value: 3 }
+          - { rule: maxLength, value: 200 }
+      - field: status
+        required: true
+      - field: author_id
+        required: true
   - name: users
     description: "User profiles"
     readOnly: true
 
 fields:
-  - resourceName: posts
-    name: title
+  - name: title
     type: string
-    required: true
-    sortable: true
-    searchable: true
-    defaultValue: "Untitled"
-    validations:
-      - { rule: minLength, value: 3 }
-      - { rule: maxLength, value: 200 }
-  - resourceName: posts
-    name: status
+  - name: status
     type: enum
-    required: true
     enumValues: [draft, review, published]
-  - resourceName: posts
-    name: author_id
+  - name: author_id
     type: relation
-    required: true
     relations:
       resource: users
       field: id
@@ -251,9 +255,6 @@ webhooks:
         let title = &cfg.fields[0];
         assert_eq!(title.name, "title");
         assert_eq!(title.ty, FieldType::String);
-        assert!(title.required);
-        assert_eq!(title.default_value, json!("Untitled"));
-        assert_eq!(title.validations.len(), 2);
 
         let status = &cfg.fields[1];
         assert_eq!(status.ty, FieldType::Enum);
@@ -263,6 +264,13 @@ webhooks:
         let rel = author.relations.as_ref().expect("relations");
         assert_eq!(rel.resource, "users");
         assert_eq!(rel.ty, "many-to-one");
+
+        assert_eq!(cfg.resources[0].fields.len(), 3);
+        let title_binding = &cfg.resources[0].fields[0];
+        assert_eq!(title_binding.field, "title");
+        assert!(title_binding.required);
+        assert_eq!(title_binding.default_value, json!("Untitled"));
+        assert_eq!(title_binding.validations.len(), 2);
 
         assert_eq!(cfg.permissions.len(), 2);
         assert_eq!(cfg.permissions[0].action, Action::Read);

@@ -1,7 +1,7 @@
 //! `--json` output shapes for `charter resources` and the writer that prints
-//! them. `db::ResourceRow`, `db::FieldRow`, and `db::PermissionRow` already
-//! derive `Serialize`; the wrappers here exist only where the shape on the
-//! wire differs from what the database types provide directly.
+//! them. `db::ResourceRow`, `db::ResourceField`, and `db::PermissionRow`
+//! already derive `Serialize`; the wrappers here exist only where the shape
+//! on the wire differs from what the database types provide directly.
 
 use serde::Serialize;
 
@@ -9,8 +9,34 @@ use serde::Serialize;
 #[derive(Serialize)]
 pub(super) struct ResourceView<'a> {
     pub resource: &'a db::ResourceRow,
-    pub fields: &'a [db::FieldRow],
+    pub fields: &'a [db::ResourceField],
     pub permissions: &'a [db::PermissionRow],
+}
+
+/// `--json` shape for `resources attach`; `index` is the per-field jsonb
+/// index the binding provisioned, or `null` if it didn't need one.
+#[derive(Serialize)]
+pub(super) struct BindingAttached<'a> {
+    #[serde(flatten)]
+    pub binding: &'a db::ResourceField,
+    pub index: Option<&'a str>,
+}
+
+/// `--json` shape for `resources update-field`; same shape as attach.
+#[derive(Serialize)]
+pub(super) struct BindingUpdated<'a> {
+    #[serde(flatten)]
+    pub binding: &'a db::ResourceField,
+    pub index: Option<&'a str>,
+}
+
+/// `--json` shape for `resources detach`.
+#[derive(Serialize)]
+pub(super) struct BindingDetached<'a> {
+    pub field_id: uuid::Uuid,
+    pub name: &'a str,
+    pub resource: &'a str,
+    pub index_dropped: bool,
 }
 
 /// `--json` shape for `resources create`; `table` is the actual (possibly
@@ -60,9 +86,10 @@ mod tests {
         .unwrap()
     }
 
-    fn sample_field() -> db::FieldRow {
+    fn sample_field() -> db::ResourceField {
         serde_json::from_value(json!({
             "id": NIL_ID,
+            "field_id": NIL_ID,
             "resource_id": NIL_ID,
             "name": "title",
             "field_type": "string",
@@ -167,6 +194,71 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(keys, ["id", "name", "purged"]);
         assert_eq!(object["purged"], json!(true));
+    }
+
+    #[test]
+    fn binding_attached_serializes_flat_with_no_binding_key() {
+        let field = sample_field();
+        let attached = BindingAttached {
+            binding: &field,
+            index: Some("idx_posts_data_title"),
+        };
+
+        let value = serde_json::to_value(&attached).unwrap();
+        let object = value.as_object().unwrap();
+
+        assert!(
+            object.get("binding").is_none(),
+            "expected a flat object, found a nested \"binding\" key: {value}"
+        );
+        assert_eq!(object["name"], json!("title"));
+        assert_eq!(object["index"], json!("idx_posts_data_title"));
+    }
+
+    #[test]
+    fn binding_attached_index_is_null_when_none() {
+        let field = sample_field();
+        let attached = BindingAttached {
+            binding: &field,
+            index: None,
+        };
+
+        let value = serde_json::to_value(&attached).unwrap();
+
+        assert_eq!(value["index"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn binding_updated_matches_binding_attached_shape() {
+        let field = sample_field();
+        let updated = BindingUpdated {
+            binding: &field,
+            index: Some("idx_posts_data_title"),
+        };
+
+        let value = serde_json::to_value(&updated).unwrap();
+        let object = value.as_object().unwrap();
+
+        assert!(object.get("binding").is_none());
+        assert_eq!(object["name"], json!("title"));
+    }
+
+    #[test]
+    fn binding_detached_has_exactly_four_keys() {
+        let detached = BindingDetached {
+            field_id: uuid::Uuid::nil(),
+            name: "title",
+            resource: "posts",
+            index_dropped: true,
+        };
+
+        let value = serde_json::to_value(&detached).unwrap();
+        let object = value.as_object().unwrap();
+
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["field_id", "index_dropped", "name", "resource"]);
+        assert_eq!(object["index_dropped"], json!(true));
     }
 
     #[test]

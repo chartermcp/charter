@@ -8,7 +8,8 @@ use crate::queue::schema as queue_schema;
 ///
 /// The DDL is all `CREATE TABLE IF NOT EXISTS`, so this fills in what's
 /// missing but leaves an existing table alone even if its shape has since
-/// changed. Moving a database to a new schema means [`reset_schema`].
+/// changed. Moving an existing database to a new schema means running
+/// `charter migrate --reset`, which calls [`reset_schema`].
 pub async fn ensure_schema(pool: &PgPool, modules: &[&[&str]]) -> Result<()> {
     ensure_registry(pool).await?;
     ensure_webhooks(pool).await?;
@@ -96,25 +97,36 @@ async fn ensure_registry(pool: &PgPool) -> Result<()> {
 
     sqlx::query(
         r"CREATE TABLE IF NOT EXISTS metadata_fields (
-            id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            resource_id     uuid NOT NULL REFERENCES metadata_resources(id) ON DELETE CASCADE,
-            name            text NOT NULL,
-            field_type      text NOT NULL,
-            required        boolean NOT NULL DEFAULT false,
-            sortable        boolean NOT NULL DEFAULT false,
-            searchable      boolean NOT NULL DEFAULT false,
-            is_unique       boolean NOT NULL DEFAULT false,
-            display_name    text,
-            description     text,
-            content_type    text,
-            default_value   jsonb,
-            enum_values     jsonb,
-            validations     jsonb,
-            generated_from  jsonb,
-            relations       jsonb,
-            created_at      timestamptz NOT NULL DEFAULT now(),
-            updated_at      timestamptz NOT NULL DEFAULT now(),
-            UNIQUE (resource_id, name)
+            id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            name         text NOT NULL UNIQUE,
+            field_type   text NOT NULL,
+            display_name text,
+            description  text,
+            content_type text,
+            enum_values  jsonb,
+            relations    jsonb,
+            created_at   timestamptz NOT NULL DEFAULT now(),
+            updated_at   timestamptz NOT NULL DEFAULT now()
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r"CREATE TABLE IF NOT EXISTS metadata_resource_fields (
+            id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            resource_id    uuid NOT NULL REFERENCES metadata_resources(id) ON DELETE CASCADE,
+            field_id       uuid NOT NULL REFERENCES metadata_fields(id) ON DELETE RESTRICT,
+            required       boolean NOT NULL DEFAULT false,
+            sortable       boolean NOT NULL DEFAULT false,
+            searchable     boolean NOT NULL DEFAULT false,
+            is_unique      boolean NOT NULL DEFAULT false,
+            default_value  jsonb,
+            validations    jsonb,
+            generated_from jsonb,
+            created_at     timestamptz NOT NULL DEFAULT now(),
+            updated_at     timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (resource_id, field_id)
         )",
     )
     .execute(&mut *tx)
@@ -124,7 +136,8 @@ async fn ensure_registry(pool: &PgPool) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS metadata_idx_permissions_resource_id ON metadata_permissions (resource_id)",
         "CREATE INDEX IF NOT EXISTS metadata_idx_permissions_role ON metadata_permissions (role)",
         "CREATE INDEX IF NOT EXISTS metadata_idx_permissions_lookup ON metadata_permissions (resource_id, role, action)",
-        "CREATE INDEX IF NOT EXISTS metadata_idx_fields_resource_id ON metadata_fields (resource_id)",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_resource_fields_resource_id ON metadata_resource_fields (resource_id)",
+        "CREATE INDEX IF NOT EXISTS metadata_idx_resource_fields_field_id ON metadata_resource_fields (field_id)",
     ] {
         sqlx::query(sql).execute(&mut *tx).await?;
     }
@@ -135,6 +148,7 @@ async fn ensure_registry(pool: &PgPool) -> Result<()> {
 
 async fn drop_registry(pool: &PgPool) -> Result<()> {
     for sql in [
+        "DROP TABLE IF EXISTS metadata_resource_fields CASCADE",
         "DROP TABLE IF EXISTS metadata_fields CASCADE",
         "DROP TABLE IF EXISTS metadata_permissions CASCADE",
         "DROP TABLE IF EXISTS metadata_resources CASCADE",

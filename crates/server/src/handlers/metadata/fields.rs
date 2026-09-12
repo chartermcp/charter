@@ -1,25 +1,21 @@
 //! `/registry/fields` CRUD, over the [`registry::Fields`]
 //! validate-then-persist wrapper.
 //!
-//! Each row carries a `resource` relationship, since fields are children of
-//! `resources`.
+//! Fields are reusable definitions with no resource of their own; the
+//! per-resource rules and the `resource`/`field` relationships live on the
+//! binding, see `handlers::metadata::resource_fields`.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{FieldRow, FieldsFilter};
-use serde::Deserialize;
+use db::FieldRow;
 use serde_json::json;
 use types::{CreateFieldInput, UpdateFieldInput};
 use uuid::Uuid;
 use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
-use crate::handlers::metadata::jsonapi::{
-    AsResource, Collection, Created, Document, Resource, one_relationship,
-};
-use crate::handlers::metadata::resources::TYPE_NAME as RESOURCE_TYPE;
-use crate::http::query::Query;
+use crate::handlers::metadata::jsonapi::{AsResource, Collection, Created, Document, Resource};
 use crate::state::AppState;
 
 /// JSON:API `type` for field objects.
@@ -33,47 +29,23 @@ impl AsResource for FieldRow {
             attributes: json!({
                 "name": self.name,
                 "type": self.field_type,
-                "required": self.required,
-                "sortable": self.sortable,
-                "searchable": self.searchable,
-                "unique": self.is_unique,
                 "display_name": self.display_name,
                 "description": self.description,
                 "content_type": self.content_type,
-                "default_value": self.default_value,
                 "enum_values": self.enum_values,
-                "validations": self.validations,
-                "generated_from": self.generated_from,
                 "relations": self.relations,
                 "created_at": self.created_at,
                 "updated_at": self.updated_at,
             }),
-            relationships: Some(one_relationship(
-                "resource",
-                RESOURCE_TYPE,
-                self.resource_id,
-            )),
+            relationships: None,
         }
     }
 }
 
-/// Query string for the list endpoint: `?resource_id=` scopes to one resource.
-#[derive(Debug, Deserialize)]
-pub(crate) struct ListQuery {
-    resource_id: Option<Uuid>,
-}
-
-pub(crate) async fn list(
-    State(state): State<AppState>,
-    Query(q): Query<ListQuery>,
-) -> Result<Collection, MetadataError> {
+pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "fields", async {
-        let rows = registry::Fields::new(state.db())
-            .list(FieldsFilter {
-                resource_id: q.resource_id,
-            })
-            .await?;
+        let rows = registry::Fields::new(state.db()).list().await?;
         Ok(Collection {
             data: rows.iter().map(AsResource::as_resource).collect(),
         })
@@ -105,8 +77,9 @@ pub(crate) async fn create(
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "fields", async {
         let row = registry::Fields::new(state.db()).create(body).await?;
-        // `FieldRow` lacks the parent resource's name (the cache key), and
-        // field mutations are rare, so wipe the whole cache rather than resolve it.
+        // A fresh definition isn't bound to any resource yet, so nothing in
+        // the cache can be stale — invalidated anyway since mutations here
+        // are rare and this keeps the three handlers symmetric.
         state.resource_cache().invalidate_all();
         Ok(Created(Document {
             data: row.as_resource(),

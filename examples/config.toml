@@ -12,9 +12,12 @@
 # for YAML. HTTP is per-entity CRUD on
 # /registry/{resources,fields,permissions,webhooks}.
 #
-# Four top-level sections, each an array of tables:
-#   [[resources]]    resource (table) definitions
-#   [[fields]]       field definitions assigned to resources (flat form)
+# Four top-level sections:
+#   [[resources]]    resource (table) definitions, each carrying the field
+#                    bindings (per-resource rules) for the fields it uses
+#   [[fields]]       reusable field DEFINITIONS — name/type/display metadata
+#                    only. A definition is declared once no matter how many
+#                    resources bind it.
 #   [[permissions]]  per-role, per-action field/filter/check rules (flat form)
 #   [[webhooks]]     outbound webhook subscriptions (optional)
 #
@@ -29,6 +32,12 @@
 #   * Inside a [[table]] entry, every plain key must appear BEFORE any
 #     [sub.table] header, or the keys after it land in the sub-table. Small
 #     nested blocks below use inline tables ({ … }) to avoid that trap.
+# ---------------------------------------------------------------------------
+#   Array-of-tables gotcha: `[[resources.fields]]` below is an array of
+#   inline tables (`fields = [ { … }, { … } ]`), not `[[resources.fields]]`
+#   headers — TOML doesn't allow a nested array-of-tables to interleave with
+#   sibling [[resources]] entries in a readable way, so bindings are written
+#   as inline tables instead.
 # ============================================================================
 
 # ---------------------------------------------------------------------------
@@ -41,23 +50,64 @@ description = "Blog posts"     # optional — 1..500 chars
 enabled = true                 # optional — default true; disable to keep schema but block routes
 readOnly = false               # optional — true blocks all writes (sync-from-auth resources, etc.)
 allowAnonymousAccess = false   # optional — allow unauthenticated requests on this resource
+# Every array element below is kept on a single physical line: TOML inline
+# tables (`{ … }`) may not contain a newline anywhere inside them, including
+# inside a nested array or inline table.
+fields = [
+  # --- Simple string with full validation set ------------------------------
+  { field = "title", required = true, sortable = true, searchable = true, unique = false, defaultValue = "Untitled", validations = [{ rule = "minLength", value = 3 }, { rule = "maxLength", value = 200 }, { rule = "regex", pattern = "^[^<>]+$", flags = "i" }] },
+  # --- Auto-generated field (slug from title) ------------------------------
+  # sourceField must reference a sibling binding on this resource.
+  # transform ∈ slug | lowercase | uppercase | trim | prefix | suffix
+  { field = "slug", required = false, sortable = true, searchable = false, unique = true, generatedFrom = { sourceField = "title", transform = "slug", prefix = "post-", suffix = "" } },
+  # --- Long-form text -------------------------------------------------------
+  { field = "body", required = true, sortable = false, searchable = true, unique = false },
+  # --- Number with min/max + integer rule -----------------------------------
+  { field = "view_count", required = false, sortable = true, searchable = false, unique = false, defaultValue = 0, validations = [{ rule = "integer" }, { rule = "minValue", value = 0 }, { rule = "maxValue", value = 1000000000 }] },
+  # --- Boolean ---------------------------------------------------------------
+  { field = "published", required = true, sortable = true, searchable = false, unique = false, defaultValue = false },
+  # --- Datetime / Timestamp ---------------------------------------------------
+  { field = "published_at", required = false, sortable = true, searchable = false, unique = false },
+  # --- Enum (definition must include enumValues) ------------------------------
+  { field = "status", required = true, sortable = true, searchable = false, unique = false, defaultValue = "draft" },
+  # --- UUID (free-form, e.g. external IDs) -------------------------------------
+  { field = "external_id", required = false, sortable = false, searchable = false, unique = true },
+  # --- JSON blob -----------------------------------------------------------------
+  { field = "metadata", required = false, sortable = false, searchable = false, unique = false, defaultValue = {} },
+  # --- Relation (definition must include relations block) -------------------------
+  { field = "author_id", required = true, sortable = false, searchable = false, unique = false },
+]
 
 [[resources]]
 name = "comments"
 description = "Comments on posts"
 enabled = true
+fields = [
+  { field = "post_id", required = true, sortable = true, searchable = false, unique = false },
+  { field = "user_id", required = true, sortable = false, searchable = false, unique = false },
+  # `comment_body` — renamed from `body` to avoid colliding with the
+  # `posts.body` definition (field definitions are global; the two
+  # resources' text bodies don't share a definition, so they can't share a
+  # name).
+  { field = "comment_body", required = true, sortable = false, searchable = true, unique = false, validations = [{ rule = "minLength", value = 1 }, { rule = "maxLength", value = 5000 }] },
+]
 
 [[resources]]
 name = "users"
 description = "User profiles (synced from Better Auth — read-only)"
 readOnly = true
 enabled = true
+fields = [
+  { field = "name", required = false, sortable = true, searchable = true, unique = false },
+  { field = "email", required = false, sortable = false, searchable = false, unique = true },
+]
 
 # ---------------------------------------------------------------------------
-# FIELDS
+# FIELDS — reusable definitions
 # ---------------------------------------------------------------------------
-# Every field references its resource by `resourceName`. System fields
-# (id, created_at, updated_at, deleted_at) are reserved — do not redeclare.
+# Declared once by name, regardless of how many resources bind it above.
+# System fields (id, created_at, updated_at, deleted_at) are reserved — do
+# not redeclare.
 #
 # type ∈ string | number | boolean | datetime | timestamp | json | uuid
 #       | text | enum | relation
@@ -72,190 +122,80 @@ enabled = true
 #   mime_type cron_expression semantic_version
 # ---------------------------------------------------------------------------
 
-# --- Simple string with full validation set --------------------------------
 [[fields]]
-resourceName = "posts"
 name = "title"
 type = "string"
-required = true
-sortable = true
-searchable = true              # included in ?q= full-text search
-unique = false
 displayName = "Title"          # human-friendly label (UI)
 description = "Post headline"
 contentType = "plain_text"
-defaultValue = "Untitled"
-validations = [
-  { rule = "minLength", value = 3 },
-  { rule = "maxLength", value = 200 },
-  { rule = "regex", pattern = "^[^<>]+$", flags = "i" },
-  # other string rules: email, url, startsWith, endsWith, includes
-]
 
-# --- Auto-generated field (slug from title) --------------------------------
 [[fields]]
-resourceName = "posts"
 name = "slug"
 type = "string"
-required = false               # auto-filled on write
-sortable = true
-searchable = false
-unique = true
 contentType = "slug"
-# sourceField must reference a sibling field on this resource.
-# transform ∈ slug | lowercase | uppercase | trim | prefix | suffix
-# prefix/suffix are optional (prefix is used with transform=prefix or always prepended).
-generatedFrom = { sourceField = "title", transform = "slug", prefix = "post-", suffix = "" }
 
-# --- Long-form text --------------------------------------------------------
 [[fields]]
-resourceName = "posts"
 name = "body"
 type = "text"
-required = true
-sortable = false
-searchable = true
-unique = false
 contentType = "markdown"
 
-# --- Number with min/max + integer rule ------------------------------------
 [[fields]]
-resourceName = "posts"
 name = "view_count"
 type = "number"
-required = false
-sortable = true
-searchable = false
-unique = false
-defaultValue = 0
 contentType = "quantity"
-validations = [
-  { rule = "integer" },
-  { rule = "minValue", value = 0 },
-  { rule = "maxValue", value = 1000000000 },
-]
 
-# --- Boolean ---------------------------------------------------------------
 [[fields]]
-resourceName = "posts"
 name = "published"
 type = "boolean"
-required = true
-sortable = true
-searchable = false
-unique = false
-defaultValue = false
 
-# --- Datetime / Timestamp --------------------------------------------------
 [[fields]]
-resourceName = "posts"
 name = "published_at"
 type = "datetime"
-required = false
-sortable = true
-searchable = false
-unique = false
 
-# --- Enum (must include enumValues) ----------------------------------------
 [[fields]]
-resourceName = "posts"
 name = "status"
 type = "enum"
-required = true
-sortable = true
-searchable = false
-unique = false
-defaultValue = "draft"
 enumValues = ["draft", "review", "published", "archived"]
 
-# --- UUID (free-form, e.g. external IDs) -----------------------------------
 [[fields]]
-resourceName = "posts"
 name = "external_id"
 type = "uuid"
-required = false
-sortable = false
-searchable = false
-unique = true
 
-# --- JSON blob -------------------------------------------------------------
 [[fields]]
-resourceName = "posts"
 name = "metadata"
 type = "json"
-required = false
-sortable = false
-searchable = false
-unique = false
-defaultValue = {}              # empty inline table = empty JSON object
 
-# --- Relation (must include relations block) -------------------------------
 # resource — target resource name;  field — target field on that resource
 # type ∈ one-to-one | one-to-many | many-to-one | many-to-many
 # name — optional alias used by ?include=author
 [[fields]]
-resourceName = "posts"
 name = "author_id"
 type = "relation"
-required = true
-sortable = false
-searchable = false
-unique = false
 relations = { resource = "users", field = "id", type = "many-to-one", name = "author" }
 
-# --- Fields on a second resource -------------------------------------------
 [[fields]]
-resourceName = "comments"
 name = "post_id"
 type = "relation"
-required = true
-sortable = true
-searchable = false
-unique = false
 relations = { resource = "posts", field = "id", type = "many-to-one", name = "post" }
 
 [[fields]]
-resourceName = "comments"
-name = "user_id"
-type = "relation"
-required = true
-sortable = false
-searchable = false
-unique = false
-relations = { resource = "users", field = "id", type = "many-to-one" }
+name = "comment_body"
+type = "text"
 
 [[fields]]
-resourceName = "comments"
-name = "body"
-type = "text"
-required = true
-sortable = false
-searchable = true
-unique = false
-validations = [
-  { rule = "minLength", value = 1 },
-  { rule = "maxLength", value = 5000 },
-]
+name = "user_id"
+type = "relation"
+relations = { resource = "users", field = "id", type = "many-to-one" }
 
 # --- User profile fields (read-only resource) ------------------------------
 [[fields]]
-resourceName = "users"
 name = "name"
 type = "string"
-required = false
-sortable = true
-searchable = true
-unique = false
 contentType = "full_name"
 
 [[fields]]
-resourceName = "users"
 name = "email"
 type = "string"
-required = false
-sortable = false
-searchable = false
-unique = true
 contentType = "email"
 
 # ---------------------------------------------------------------------------
@@ -371,13 +311,13 @@ checks = [{ field = "author_id", operator = "eq", claim = "id" }]
 resourceName = "comments"
 role = "user"
 action = "read"
-fields = ["id", "post_id", "user_id", "body"]
+fields = ["id", "post_id", "user_id", "comment_body"]
 
 [[permissions]]
 resourceName = "comments"
 role = "user"
 action = "create"
-fields = ["post_id", "user_id", "body"]
+fields = ["post_id", "user_id", "comment_body"]
 checks = [{ field = "user_id", operator = "eq", claim = "id" }]
 
 [[permissions]]
@@ -420,6 +360,8 @@ eventPattern = "posts.*"
 enabled = true
 # `fieldIds` omitted = full record. To whitelist instead, list field UUIDs:
 #   fieldIds = ["…uuid…", "…uuid…"]
+# Note: `fieldIds` is stored but not currently enforced — every webhook
+# delivers the full record regardless of this list.
 
 # max 20 entries; Host/Content-Type/Content-Length/Transfer-Encoding reserved
 [webhooks.headers]

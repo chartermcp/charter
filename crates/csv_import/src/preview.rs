@@ -1,4 +1,4 @@
-use db::FieldRow;
+use db::ResourceField;
 use serde_json::Value;
 
 use crate::coerce::{Coerced, coerce};
@@ -8,10 +8,10 @@ use crate::parse::ParsedCsv;
 /// has.
 ///
 /// Lets a caller preview or validate against fields that aren't in the
-/// database yet — a `FieldRow` would need an id and timestamps it can't
+/// database yet — a `ResourceField` would need an id and timestamps it can't
 /// invent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools)] // mirrors FieldRow columns 1:1
+#[expect(clippy::struct_excessive_bools)] // mirrors ResourceField columns 1:1
 pub struct FieldSpec<'a> {
     pub name: &'a str,
     pub field_type: &'a str,
@@ -26,8 +26,8 @@ pub struct FieldSpec<'a> {
     pub enum_values: Option<&'a Value>,
 }
 
-impl<'a> From<&'a FieldRow> for FieldSpec<'a> {
-    fn from(field: &'a FieldRow) -> Self {
+impl<'a> From<&'a ResourceField> for FieldSpec<'a> {
+    fn from(field: &'a ResourceField) -> Self {
         Self {
             name: field.name.as_str(),
             field_type: field.field_type.as_str(),
@@ -44,11 +44,11 @@ impl<'a> From<&'a FieldRow> for FieldSpec<'a> {
     }
 }
 
-/// Lightweight projection of a `FieldRow` for `PreviewReport`. Holds the
+/// Lightweight projection of a `ResourceField` for `PreviewReport`. Holds the
 /// pieces the client needs to render a mapping UI and decide how to prepare
 /// the CSV.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools)] // mirrors FieldRow columns 1:1
+#[expect(clippy::struct_excessive_bools)] // mirrors ResourceField columns 1:1
 pub struct FieldRef {
     pub name: String,
     pub field_type: String,
@@ -107,13 +107,13 @@ pub struct PreviewReport {
 /// Build a [`PreviewReport`] for `parsed` against `writable_fields` — the
 /// fields the caller's role can write.
 #[must_use]
-pub fn preview(parsed: &ParsedCsv, writable_fields: &[FieldRow]) -> PreviewReport {
+pub fn preview(parsed: &ParsedCsv, writable_fields: &[ResourceField]) -> PreviewReport {
     let specs: Vec<FieldSpec<'_>> = writable_fields.iter().map(FieldSpec::from).collect();
     preview_with(parsed, &specs)
 }
 
 /// [`preview`] against borrowed field attributes, for a caller whose fields
-/// aren't `FieldRow`s — a CLI previewing a spreadsheet before creating them,
+/// aren't `ResourceField`s — a CLI previewing a spreadsheet before creating them,
 /// say.
 #[must_use]
 pub fn preview_with(parsed: &ParsedCsv, writable_fields: &[FieldSpec<'_>]) -> PreviewReport {
@@ -182,17 +182,18 @@ pub fn preview_with(parsed: &ParsedCsv, writable_fields: &[FieldSpec<'_>]) -> Pr
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::FieldRow;
+    use db::ResourceField;
     use serde_json::json;
     use uuid::Uuid;
 
     use super::{FieldSpec, ParsedCsv, preview, preview_with};
 
-    /// Minimal `FieldRow` builder; callers override individual columns with
-    /// struct-update syntax (`FieldRow { required: true, ..field(...) }`).
-    fn field(name: &str, field_type: &str) -> FieldRow {
-        FieldRow {
+    /// Minimal `ResourceField` builder; callers override individual columns with
+    /// struct-update syntax (`ResourceField { required: true, ..field(...) }`).
+    fn field(name: &str, field_type: &str) -> ResourceField {
+        ResourceField {
             id: Uuid::new_v4(),
+            field_id: Uuid::new_v4(),
             resource_id: Uuid::new_v4(),
             name: name.to_owned(),
             field_type: field_type.to_owned(),
@@ -214,60 +215,60 @@ mod tests {
     }
 
     /// Mirrors the `properties` resource shape from `examples/homes.yaml`.
-    fn properties_writable_fields() -> Vec<FieldRow> {
+    fn properties_writable_fields() -> Vec<ResourceField> {
         vec![
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 searchable: true,
                 ..field("title", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 ..field("price", "number")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 ..field("bedrooms", "number")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 ..field("bathrooms", "number")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 enum_values: Some(json!(["house", "condo", "townhouse", "apartment"])),
                 ..field("property_type", "enum")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 default_value: Some(json!("active")),
                 enum_values: Some(json!(["active", "pending", "sold"])),
                 ..field("status", "enum")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 searchable: true,
                 ..field("address", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 searchable: true,
                 ..field("city", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 enum_values: Some(json!(["TX", "CA"])),
                 ..field("state", "enum")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("zip_code", "string")
             },
@@ -364,18 +365,18 @@ mod tests {
     }
 
     /// The borrowed form is what a caller uses before the fields exist in the
-    /// database, so it has to report exactly what the `FieldRow` form does.
+    /// database, so it has to report exactly what the `ResourceField` form does.
     #[test]
     fn preview_with_matches_preview_over_equivalent_rows() {
         let parsed = homes_csv_with_diagnostics();
         let equivalent_rows = vec![
-            FieldRow {
+            ResourceField {
                 required: true,
                 sortable: true,
                 searchable: true,
                 ..field("title", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 display_name: Some("Bedrooms".to_owned()),
                 enum_values: Some(json!(["1", "2", "3"])),

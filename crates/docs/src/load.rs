@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use db::{
-    Database, FieldRow, Fields, FieldsFilter, Permissions, PermissionsFilter, ResourceRow,
-    Resources,
+    Database, Permissions, PermissionsFilter, ResourceField, ResourceFields, ResourceFieldsFilter,
+    ResourceRow, Resources,
 };
 use serde_json::Value;
 
@@ -20,7 +20,7 @@ use crate::error::DocsError;
 pub(crate) struct Loaded {
     pub spec: Value,
     pub resources: Vec<ResourceRow>,
-    pub fields: Vec<FieldRow>,
+    pub fields: Vec<ResourceField>,
 }
 
 /// Load the registry and build the spec, always with the admin
@@ -28,8 +28,8 @@ pub(crate) struct Loaded {
 /// docs can render the Metadata section — unlike the public `/openapi.json`.
 pub(crate) async fn load(db: &Arc<dyn Database>) -> Result<Loaded, DocsError> {
     let resources = Resources::new(Arc::clone(db)).list().await?;
-    let fields = Fields::new(Arc::clone(db))
-        .list(FieldsFilter::default())
+    let fields = ResourceFields::new(Arc::clone(db))
+        .list(ResourceFieldsFilter { resource_id: None })
         .await?;
     let permissions = Permissions::new(Arc::clone(db))
         .list(PermissionsFilter::default())

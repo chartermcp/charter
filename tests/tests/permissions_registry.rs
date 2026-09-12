@@ -301,6 +301,7 @@ async fn step_duplicate_resource_role_action_is_a_unique_violation(harness: &DbH
             );
         }
         other @ (registry::RegistryError::NotFound
+        | registry::RegistryError::Bound { .. }
         | registry::RegistryError::Validation(_)
         | registry::RegistryError::Database(_)
         | registry::RegistryError::Json(_)) => {

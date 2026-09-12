@@ -198,7 +198,6 @@ async fn step_new_field_is_writable_immediately_not_after_ttl(
     let field_create = admin
         .post(app.url("/registry/fields"))
         .json(&json!({
-            "resource_id": resource_id,
             "name": "notes",
             "type": "string",
         }))
@@ -206,6 +205,16 @@ async fn step_new_field_is_writable_immediately_not_after_ttl(
         .await
         .expect("create field");
     assert_eq!(field_create.status(), 201);
+    let field_body: Value = field_create.json().await.expect("field json");
+    let field_id = field_body["data"]["id"].as_str().expect("field id");
+
+    let attach = admin
+        .post(app.url(&format!("/registry/resources/{resource_id}/fields")))
+        .json(&json!({ "field": field_id }))
+        .send()
+        .await
+        .expect("attach field");
+    assert_eq!(attach.status(), 201);
 
     // Permission `fields` is a full replace, so read the current list back
     // and append rather than sending just the new field.
@@ -361,17 +370,28 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
         .await
         .expect("ensure_data_gin_index");
 
+    // `title` is already taken by the homes registry this test imported, so
+    // pick a definition name that doesn't collide globally.
     let create_field = admin
         .post(app.url("/registry/fields"))
         .json(&json!({
-            "resource_id": resource_id,
-            "name": "title",
+            "name": "widget_label",
             "type": "string",
         }))
         .send()
         .await
         .expect("create field");
     assert_eq!(create_field.status(), 201);
+    let field_body: Value = create_field.json().await.expect("field json");
+    let field_id = field_body["data"]["id"].as_str().expect("field id");
+
+    let attach_field = admin
+        .post(app.url(&format!("/registry/resources/{resource_id}/fields")))
+        .json(&json!({ "field": field_id }))
+        .send()
+        .await
+        .expect("attach field");
+    assert_eq!(attach_field.status(), 201);
 
     let grant = admin
         .post(app.url("/registry/permissions"))
@@ -379,7 +399,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
             "resource_id": resource_id,
             "role": "member",
             "action": "read",
-            "fields": ["title"],
+            "fields": ["widget_label"],
         }))
         .send()
         .await

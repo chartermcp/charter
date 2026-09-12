@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use db::{
-    CreateField as DbCreateField, Database, FieldRow, FieldsFilter, UpdateField as DbUpdateField,
-};
+use db::{CreateField as DbCreateField, Database, FieldRow, UpdateField as DbUpdateField};
 use serde_json::Value;
 use types::{CreateFieldInput, FieldType, Patch, UpdateFieldInput};
 use uuid::Uuid;
@@ -30,8 +28,8 @@ impl Fields {
     }
 
     /// Plain passthrough — no validation applies to a read.
-    pub async fn list(&self, filter: FieldsFilter) -> Result<Vec<FieldRow>, RegistryError> {
-        Ok(self.repo.list(filter).await?)
+    pub async fn list(&self) -> Result<Vec<FieldRow>, RegistryError> {
+        Ok(self.repo.list().await?)
     }
 
     /// Plain passthrough — no validation applies to a read.
@@ -44,25 +42,16 @@ impl Fields {
         Self::validate_create(&input)?;
 
         let enum_values = input.enum_values.map(serde_json::to_value).transpose()?;
-        let validations = input.validations.map(Value::Array);
 
         let row = self
             .repo
             .create(DbCreateField {
-                resource_id: input.resource_id,
                 name: input.name,
                 field_type: input.field_type,
-                required: input.required,
-                sortable: input.sortable,
-                searchable: input.searchable,
-                is_unique: input.unique,
                 display_name: input.display_name,
                 description: input.description,
                 content_type: input.content_type,
-                default_value: input.default_value,
                 enum_values,
-                validations,
-                generated_from: input.generated_from,
                 relations: input.relations,
             })
             .await?;
@@ -89,6 +78,23 @@ impl Fields {
         let mut v = Validator::new();
         if let Some(t) = &input.field_type {
             v.check("type", &t.as_str(), |s| one_of(s, FieldType::ALL));
+            // A type change would leave every existing binding's rules
+            // (validations, defaults, …) validated against a type that no
+            // longer matches, so it's rejected outright rather than
+            // reconciled.
+            if *t != existing.field_type {
+                let count = self.repo.binding_count(id).await?;
+                if count > 0 {
+                    v.push(
+                        "type",
+                        "bound",
+                        format!(
+                            "cannot change the type of a field bound to {count} resource(s); \
+                             detach it first"
+                        ),
+                    );
+                }
+            }
         }
 
         // enum_values is 2-state (set-or-leave, no clear): absent falls back
@@ -131,7 +137,6 @@ impl Fields {
         v.finish()?;
 
         let enum_values = input.enum_values.map(serde_json::to_value).transpose()?;
-        let validations = input.validations.map(Value::Array);
 
         let row = self
             .repo
@@ -139,17 +144,10 @@ impl Fields {
                 id,
                 DbUpdateField {
                     field_type: input.field_type,
-                    required: input.required,
-                    sortable: input.sortable,
-                    searchable: input.searchable,
-                    is_unique: input.unique,
                     display_name: input.display_name,
                     description: input.description,
                     content_type: input.content_type,
-                    default_value: input.default_value,
                     enum_values,
-                    validations,
-                    generated_from: input.generated_from,
                     relations: input.relations,
                 },
             )
@@ -157,8 +155,13 @@ impl Fields {
         Ok(row)
     }
 
-    /// Plain passthrough — nothing to validate about deleting by id.
+    /// Refuse to delete a definition still bound to a resource — its bindings
+    /// carry per-resource rules that would otherwise be orphaned.
     pub async fn delete(&self, id: Uuid) -> Result<bool, RegistryError> {
+        let count = self.repo.binding_count(id).await?;
+        if count > 0 {
+            return Err(RegistryError::Bound { count });
+        }
         Ok(self.repo.delete(id).await?)
     }
 
@@ -227,26 +230,17 @@ fn push_shape_errors(v: &mut Validator, input: &CreateFieldInput) {
 #[cfg(test)]
 mod tests {
     use types::CreateFieldInput;
-    use uuid::Uuid;
 
     use super::Fields;
 
     fn valid() -> CreateFieldInput {
         CreateFieldInput {
-            resource_id: Uuid::nil(),
             name: "title".to_owned(),
             field_type: "string".to_owned(),
-            required: None,
-            sortable: None,
-            searchable: None,
-            unique: None,
             display_name: None,
             description: None,
             content_type: None,
-            default_value: None,
             enum_values: None,
-            validations: None,
-            generated_from: None,
             relations: None,
         }
     }

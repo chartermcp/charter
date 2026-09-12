@@ -315,10 +315,11 @@ pub struct DeleteResourceParams {
 }
 
 /// Arguments for `create_field`.
+///
+/// Defines a reusable field, not yet attached to any resource — follow up
+/// with `attach_field` to bind it to one with per-resource rules.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct CreateFieldParams {
-    /// Resource the field belongs to, by name or UUID.
-    pub resource: String,
     /// Field name, as it will appear as a key inside each record's `data`
     /// object. Must start with a letter or underscore and contain only
     /// letters, digits, and underscores; 63 characters or fewer.
@@ -327,20 +328,6 @@ pub struct CreateFieldParams {
     /// "json", "uuid", "text", "enum", "relation".
     #[serde(rename = "type")]
     pub field_type: String,
-    /// Whether the field must be present on every record. Defaults to
-    /// `false`.
-    #[serde(default)]
-    pub required: Option<bool>,
-    /// Whether records can be sorted by this field. Defaults to `false`.
-    #[serde(default)]
-    pub sortable: Option<bool>,
-    /// Whether records can be filtered by this field. Defaults to `false`.
-    #[serde(default)]
-    pub searchable: Option<bool>,
-    /// Whether the field's value must be unique across the resource.
-    /// Defaults to `false`.
-    #[serde(default)]
-    pub unique: Option<bool>,
     /// Human-readable label for the field. Omit for none.
     #[serde(default)]
     pub display_name: Option<String>,
@@ -351,22 +338,10 @@ pub struct CreateFieldParams {
     /// field). Omit for none.
     #[serde(default)]
     pub content_type: Option<String>,
-    /// Default value applied when a record omits this field. Omit for
-    /// none.
-    #[serde(default)]
-    pub default_value: Option<Value>,
     /// Allowed values. Required and non-empty when `type` is "enum";
     /// ignored otherwise.
     #[serde(default)]
     pub enum_values: Option<Vec<String>>,
-    /// Extra validation rules applied to the field's value on write. Omit
-    /// for none.
-    #[serde(default)]
-    pub validations: Option<Vec<Value>>,
-    /// Description of how the field's value is computed, for generated
-    /// fields. Omit for none.
-    #[serde(default)]
-    pub generated_from: Option<Value>,
     /// Target of the relationship. Required when `type` is "relation";
     /// ignored otherwise.
     #[serde(default)]
@@ -374,23 +349,15 @@ pub struct CreateFieldParams {
 }
 
 impl CreateFieldParams {
-    /// Shape into the registry's create DTO once `resource` is resolved to an id.
-    pub(crate) fn into_input(self, resource_id: Uuid) -> types::CreateFieldInput {
+    /// Shape into the registry's create DTO.
+    pub(crate) fn into_input(self) -> types::CreateFieldInput {
         types::CreateFieldInput {
-            resource_id,
             name: self.name,
             field_type: self.field_type,
-            required: self.required,
-            sortable: self.sortable,
-            searchable: self.searchable,
-            unique: self.unique,
             display_name: self.display_name,
             description: self.description,
             content_type: self.content_type,
-            default_value: self.default_value,
             enum_values: self.enum_values,
-            validations: self.validations,
-            generated_from: self.generated_from,
             relations: self.relations.map(RelationParam::into_value),
         }
     }
@@ -408,18 +375,6 @@ pub struct UpdateFieldParams {
     /// unchanged.
     #[serde(default, rename = "type")]
     pub field_type: Option<String>,
-    /// Omit to leave unchanged.
-    #[serde(default)]
-    pub required: Option<bool>,
-    /// Omit to leave unchanged.
-    #[serde(default)]
-    pub sortable: Option<bool>,
-    /// Omit to leave unchanged.
-    #[serde(default)]
-    pub searchable: Option<bool>,
-    /// Omit to leave unchanged.
-    #[serde(default)]
-    pub unique: Option<bool>,
     /// Omit to leave unchanged; pass `null` to clear.
     #[serde(default)]
     pub display_name: Patch<String>,
@@ -432,18 +387,7 @@ pub struct UpdateFieldParams {
     /// Omit to leave unchanged. This column has no PATCH-clear state — pass
     /// a value or omit the key.
     #[serde(default)]
-    pub default_value: Option<Value>,
-    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
-    /// a value or omit the key.
-    #[serde(default)]
     pub enum_values: Option<Vec<String>>,
-    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
-    /// a value or omit the key.
-    #[serde(default)]
-    pub validations: Option<Vec<Value>>,
-    /// Omit to leave unchanged; pass `null` to clear.
-    #[serde(default)]
-    pub generated_from: Patch<Value>,
     /// Omit to leave unchanged; pass `null` to clear.
     #[serde(default)]
     pub relations: Patch<RelationParam>,
@@ -453,17 +397,10 @@ impl From<UpdateFieldParams> for types::UpdateFieldInput {
     fn from(params: UpdateFieldParams) -> Self {
         Self {
             field_type: params.field_type,
-            required: params.required,
-            sortable: params.sortable,
-            searchable: params.searchable,
-            unique: params.unique,
             display_name: params.display_name,
             description: params.description,
             content_type: params.content_type,
-            default_value: params.default_value,
             enum_values: params.enum_values,
-            validations: params.validations,
-            generated_from: params.generated_from,
             relations: params.relations.map(RelationParam::into_value),
         }
     }
@@ -483,6 +420,145 @@ pub struct UpdateFieldResult {
 pub struct DeleteFieldParams {
     /// UUID of the field to delete.
     pub field_id: Uuid,
+}
+
+/// Arguments for `list_resource_fields`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct ListResourceFieldsParams {
+    /// Resource to list bindings for, by name or UUID.
+    pub resource: String,
+}
+
+/// Result of `list_resource_fields`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ListResourceFieldsResult {
+    /// False when no resource matches `resource`.
+    pub found: bool,
+    /// The resource's field bindings, or empty when `found` is false.
+    pub fields: Vec<ResourceFieldOut>,
+}
+
+/// Arguments for `attach_field`.
+///
+/// Binds an existing field definition onto a resource with per-resource
+/// rules.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct AttachFieldParams {
+    /// Resource to attach the field to, by name or UUID.
+    pub resource: String,
+    /// Field definition to attach, by name or UUID.
+    pub field: String,
+    /// Whether the field must be present on every record. Defaults to
+    /// `false`.
+    #[serde(default)]
+    pub required: Option<bool>,
+    /// Whether records can be sorted by this field. Defaults to `false`.
+    #[serde(default)]
+    pub sortable: Option<bool>,
+    /// Whether records can be filtered by this field. Defaults to `false`.
+    #[serde(default)]
+    pub searchable: Option<bool>,
+    /// Whether the field's value must be unique across the resource.
+    /// Defaults to `false`.
+    #[serde(default)]
+    pub unique: Option<bool>,
+    /// Default value applied when a record omits this field. Omit for
+    /// none.
+    #[serde(default)]
+    pub default_value: Option<Value>,
+    /// Extra validation rules applied to the field's value on write. Omit
+    /// for none.
+    #[serde(default)]
+    pub validations: Option<Vec<Value>>,
+    /// Description of how the field's value is computed, for generated
+    /// fields. Omit for none.
+    #[serde(default)]
+    pub generated_from: Option<Value>,
+}
+
+impl AttachFieldParams {
+    /// Shape into the registry's attach DTO. `resource` is dropped here
+    /// because it's consumed separately to address
+    /// `registry::ResourceFields::attach`.
+    pub(crate) fn into_input(self) -> types::AttachFieldInput {
+        types::AttachFieldInput {
+            field: self.field,
+            required: self.required,
+            sortable: self.sortable,
+            searchable: self.searchable,
+            unique: self.unique,
+            default_value: self.default_value,
+            validations: self.validations,
+            generated_from: self.generated_from,
+        }
+    }
+}
+
+/// Arguments for `update_resource_field`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct UpdateResourceFieldParams {
+    /// Resource the binding belongs to, by name or UUID.
+    pub resource: String,
+    /// Field definition the binding attaches, by name or UUID.
+    pub field: String,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub required: Option<bool>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub sortable: Option<bool>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub searchable: Option<bool>,
+    /// Omit to leave unchanged.
+    #[serde(default)]
+    pub unique: Option<bool>,
+    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
+    /// a value or omit the key.
+    #[serde(default)]
+    pub default_value: Option<Value>,
+    /// Omit to leave unchanged. This column has no PATCH-clear state — pass
+    /// a value or omit the key.
+    #[serde(default)]
+    pub validations: Option<Vec<Value>>,
+    /// Omit to leave unchanged; pass `null` to clear.
+    #[serde(default)]
+    pub generated_from: Patch<Value>,
+}
+
+impl UpdateResourceFieldParams {
+    /// Shape into the registry's update DTO. `resource`/`field` are dropped
+    /// here because they're consumed separately to address
+    /// `registry::ResourceFields::update`.
+    pub(crate) fn into_input(self) -> types::UpdateResourceFieldInput {
+        types::UpdateResourceFieldInput {
+            required: self.required,
+            sortable: self.sortable,
+            searchable: self.searchable,
+            unique: self.unique,
+            default_value: self.default_value,
+            validations: self.validations,
+            generated_from: self.generated_from,
+        }
+    }
+}
+
+/// Result of `update_resource_field`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UpdateResourceFieldResult {
+    /// False when no binding matches `resource`/`field`.
+    pub found: bool,
+    /// The updated binding, or null when `found` is false.
+    pub field: Option<ResourceFieldOut>,
+}
+
+/// Arguments for `detach_field`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct DetachFieldParams {
+    /// Resource to detach the field from, by name or UUID.
+    pub resource: String,
+    /// Field definition to detach, by name or UUID.
+    pub field: String,
 }
 
 /// Arguments for `grant_permission`.
@@ -625,15 +701,65 @@ impl From<db::ResourceRow> for ResourceOut {
     }
 }
 
-/// A field as returned by the schema tools.
+/// A field definition as returned by the schema tools.
 ///
-/// Mirrors [`db::FieldRow`] field-for-field.
-#[expect(clippy::struct_excessive_bools)] // mirrors the `fields` table columns 1:1
+/// Mirrors [`db::FieldRow`] field-for-field. Per-resource rules
+/// (`required`, `sortable`, …) aren't here — see [`ResourceFieldOut`].
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct FieldOut {
     /// Primary key of the field.
     pub id: Uuid,
-    /// UUID of the resource the field belongs to.
+    /// Field name, as it appears as a key inside each record's `data`
+    /// object.
+    pub name: String,
+    /// One of "string", "number", "boolean", "datetime", "timestamp",
+    /// "json", "uuid", "text", "enum", "relation".
+    pub field_type: String,
+    /// Human-readable label, if any.
+    pub display_name: Option<String>,
+    /// Human-readable description, if any.
+    pub description: Option<String>,
+    /// MIME type hint for the field's stored value, if any.
+    pub content_type: Option<String>,
+    /// Allowed values, when `field_type` is "enum".
+    pub enum_values: Option<Value>,
+    /// Target of the relationship, when `field_type` is "relation".
+    pub relations: Option<Value>,
+    /// When the field was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the field was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<db::FieldRow> for FieldOut {
+    fn from(row: db::FieldRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            field_type: row.field_type,
+            display_name: row.display_name,
+            description: row.description,
+            content_type: row.content_type,
+            enum_values: row.enum_values,
+            relations: row.relations,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+/// A resource↔field binding as returned by the schema tools.
+///
+/// Mirrors [`db::ResourceField`] field-for-field: the effective,
+/// per-resource view of a field definition joined with its binding's rules.
+#[expect(clippy::struct_excessive_bools)] // mirrors the effective-field columns 1:1
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ResourceFieldOut {
+    /// Primary key of the binding.
+    pub id: Uuid,
+    /// UUID of the field definition this binding attaches.
+    pub field_id: Uuid,
+    /// UUID of the resource the field is attached to.
     pub resource_id: Uuid,
     /// Field name, as it appears as a key inside each record's `data`
     /// object.
@@ -667,16 +793,17 @@ pub struct FieldOut {
     pub generated_from: Option<Value>,
     /// Target of the relationship, when `field_type` is "relation".
     pub relations: Option<Value>,
-    /// When the field was created (RFC 3339).
+    /// When the binding was created (RFC 3339).
     pub created_at: DateTime<Utc>,
-    /// When the field was last updated (RFC 3339).
+    /// When the binding was last updated (RFC 3339).
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::FieldRow> for FieldOut {
-    fn from(row: db::FieldRow) -> Self {
+impl From<db::ResourceField> for ResourceFieldOut {
+    fn from(row: db::ResourceField) -> Self {
         Self {
             id: row.id,
+            field_id: row.field_id,
             resource_id: row.resource_id,
             name: row.name,
             field_type: row.field_type,
@@ -769,17 +896,10 @@ mod tests {
         let params = UpdateFieldParams {
             field_id: Uuid::nil(),
             field_type: Some("relation".to_owned()),
-            required: None,
-            sortable: None,
-            searchable: None,
-            unique: None,
             display_name: Patch::Unchanged,
             description: Patch::Unchanged,
             content_type: Patch::Unchanged,
-            default_value: None,
             enum_values: None,
-            validations: None,
-            generated_from: Patch::Unchanged,
             relations: Patch::Set(super::RelationParam {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
@@ -802,17 +922,10 @@ mod tests {
         let params = UpdateFieldParams {
             field_id: Uuid::nil(),
             field_type: None,
-            required: None,
-            sortable: None,
-            searchable: None,
-            unique: None,
             display_name: Patch::Unchanged,
             description: Patch::Unchanged,
             content_type: Patch::Unchanged,
-            default_value: None,
             enum_values: None,
-            validations: None,
-            generated_from: Patch::Unchanged,
             relations: Patch::Clear,
         };
         let input = types::UpdateFieldInput::from(params);

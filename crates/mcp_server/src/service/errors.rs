@@ -37,10 +37,10 @@ pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
 
 /// Map a [`registry::RegistryError`] onto the error the MCP client sees.
 ///
-/// Caller mistakes (`NotFound`, `Validation`, and constraint violations) map
-/// to `invalid_params`; `Validation` also carries the full failed-check list
-/// in `data` so the model can fix everything in one round trip. Anything
-/// else is `internal_error`.
+/// Caller mistakes (`NotFound`, `Bound`, `Validation`, and constraint
+/// violations) map to `invalid_params`; `Validation` also carries the full
+/// failed-check list in `data`, and `Bound` carries the binding count, so the
+/// model can fix things in one round trip. Anything else is `internal_error`.
 pub(crate) fn registry_error(err: RegistryError) -> ErrorData {
     let message = err.to_string();
     match err {
@@ -51,6 +51,9 @@ pub(crate) fn registry_error(err: RegistryError) -> ErrorData {
                 .map(|e| json!({ "field": e.field, "code": e.code, "message": e.message }))
                 .collect();
             ErrorData::invalid_params(message, Some(json!({ "errors": details })))
+        }
+        RegistryError::Bound { count } => {
+            ErrorData::invalid_params(message, Some(json!({ "bound_count": count })))
         }
         RegistryError::NotFound
         | RegistryError::Database(
@@ -77,6 +80,14 @@ mod tests {
         let err = registry_error(RegistryError::NotFound);
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
         assert!(err.data.is_none());
+    }
+
+    #[test]
+    fn registry_bound_is_invalid_params_with_the_count_in_data() {
+        let err = registry_error(RegistryError::Bound { count: 2 });
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        let data = err.data.expect("bound count carries `data`");
+        assert_eq!(data["bound_count"], 2);
     }
 
     #[test]

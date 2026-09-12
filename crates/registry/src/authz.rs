@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use db::{DbFilter, DbFilterOp, DbFilterValue, FieldKind, FieldRow, PermissionRow, Record};
+use db::{DbFilter, DbFilterOp, DbFilterValue, FieldKind, PermissionRow, Record, ResourceField};
 use serde_json::Value;
 
 /// Resolves a permission filter's `claim: "..."` to a value for whoever is
@@ -59,7 +59,7 @@ pub fn pick_permission<'a>(
 /// Intersect the resource's field rows with the permission's `fields` jsonb
 /// array. A non-array or empty value yields "no fields visible", never
 /// "all fields visible."
-pub fn project_fields(fields: &[FieldRow], permission_fields: &Value) -> Vec<FieldRow> {
+pub fn project_fields(fields: &[ResourceField], permission_fields: &Value) -> Vec<ResourceField> {
     let Some(allowed) = permission_fields.as_array() else {
         return Vec::new();
     };
@@ -287,7 +287,7 @@ fn value_to_text(value: &Value) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use db::{DbFilterOp, DbFilterValue, FieldRow, PermissionRow, Record};
+    use db::{DbFilterOp, DbFilterValue, PermissionRow, Record, ResourceField};
     use serde_json::{Value, json};
     use uuid::Uuid;
 
@@ -311,9 +311,10 @@ mod tests {
         }
     }
 
-    fn field(name: &str) -> FieldRow {
+    fn field(name: &str) -> ResourceField {
         serde_json::from_value(json!({
             "id": Uuid::new_v4(),
+            "field_id": Uuid::new_v4(),
             "resource_id": Uuid::new_v4(),
             "name": name,
             "field_type": "string",
@@ -332,7 +333,7 @@ mod tests {
             "created_at": FIXED_INSTANT,
             "updated_at": FIXED_INSTANT,
         }))
-        .expect("valid FieldRow fixture")
+        .expect("valid ResourceField fixture")
     }
 
     fn permission(role: &str, action: Action, fields: &Value) -> PermissionRow {

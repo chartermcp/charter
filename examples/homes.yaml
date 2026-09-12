@@ -3,173 +3,145 @@ resources:
     description: "User profiles (synced from auth, read-only)"
     readOnly: true
     enabled: true
+    fields:
+      - field: name
+        sortable: true
+        searchable: true
+      - field: email
+      - field: image
+      - field: primary_role
+        sortable: true
 
   - name: properties
     description: "Real estate property listings"
     enabled: true
+    fields:
+      - field: title
+        required: true
+        sortable: true
+        searchable: true
+        validations:
+          - rule: minLength
+            value: 3
+      - field: description
+        searchable: true
+      - field: price
+        required: true
+        sortable: true
+      - field: bedrooms
+        required: true
+        sortable: true
+        validations:
+          - rule: integer
+      - field: bathrooms
+        required: true
+        sortable: true
+        validations:
+          - rule: integer
+      - field: sqft
+        sortable: true
+      - field: property_type
+        required: true
+        sortable: true
+      - field: status
+        required: true
+        sortable: true
+        defaultValue: active
+      - field: image_url
+      - field: address
+        required: true
+        searchable: true
+      - field: city
+        required: true
+        sortable: true
+        searchable: true
+      - field: state
+        required: true
+        sortable: true
+      - field: zip_code
+        required: true
+      - field: listed_by
 
   - name: favorites
     description: "User-saved favorite properties"
     enabled: true
+    fields:
+      - field: property_id
+        required: true
+        sortable: true
+      - field: user_id
+        required: true
 
 fields:
   # Fields for users (read-only, synced from auth)
-  - resourceName: users
-    name: name
+  - name: name
     type: string
-    required: false
-    sortable: true
-    searchable: true
-    unique: false
     contentType: full_name
 
-  - resourceName: users
-    name: email
+  - name: email
     type: string
-    required: false
-    sortable: false
-    searchable: false
-    unique: false
     contentType: email
 
-  - resourceName: users
-    name: image
+  - name: image
     type: string
-    required: false
-    sortable: false
-    searchable: false
-    unique: false
     contentType: image_url
 
-  - resourceName: users
-    name: primary_role
+  - name: primary_role
     type: string
-    required: false
-    sortable: true
-    searchable: false
-    unique: false
 
   # Fields for properties
-  - resourceName: properties
-    name: title
+  - name: title
     type: string
-    required: true
-    sortable: true
-    searchable: true
-    unique: false
-    validations:
-      - rule: minLength
-        value: 3
 
-  - resourceName: properties
-    name: description
+  - name: description
     type: text
-    required: false
-    sortable: false
-    searchable: true
-    unique: false
     contentType: description
 
-  - resourceName: properties
-    name: price
+  - name: price
     type: number
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
     contentType: currency
 
-  - resourceName: properties
-    name: bedrooms
+  - name: bedrooms
     type: number
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
-    contentType: quantity
-    validations:
-      - rule: integer
-
-  - resourceName: properties
-    name: bathrooms
-    type: number
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
-    contentType: quantity
-    validations:
-      - rule: integer
-
-  - resourceName: properties
-    name: sqft
-    type: number
-    required: false
-    sortable: true
-    searchable: false
-    unique: false
     contentType: quantity
 
-  - resourceName: properties
-    name: property_type
+  - name: bathrooms
+    type: number
+    contentType: quantity
+
+  - name: sqft
+    type: number
+    contentType: quantity
+
+  - name: property_type
     type: enum
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
     enumValues:
       - house
       - condo
       - townhouse
       - apartment
 
-  - resourceName: properties
-    name: status
+  - name: status
     type: enum
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
-    defaultValue: active
     enumValues:
       - active
       - pending
       - sold
 
-  - resourceName: properties
-    name: image_url
+  - name: image_url
     type: string
-    required: false
-    sortable: false
-    searchable: false
-    unique: false
     contentType: image_url
 
-  - resourceName: properties
-    name: address
+  - name: address
     type: string
-    required: true
-    sortable: false
-    searchable: true
-    unique: false
     contentType: address
 
-  - resourceName: properties
-    name: city
+  - name: city
     type: string
-    required: true
-    sortable: true
-    searchable: true
-    unique: false
     contentType: city
 
-  - resourceName: properties
-    name: state
+  - name: state
     type: enum
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
     contentType: state
     enumValues:
       - AL
@@ -223,47 +195,27 @@ fields:
       - WI
       - WY
 
-  - resourceName: properties
-    name: zip_code
+  - name: zip_code
     type: string
-    required: true
-    sortable: false
-    searchable: false
-    unique: false
     contentType: zip_code
 
-  - resourceName: properties
-    name: listed_by
+  - name: listed_by
     type: relation
-    required: false
-    sortable: false
-    searchable: false
-    unique: false
     relations:
       resource: users
       field: id
       type: many-to-one
 
   # Fields for favorites
-  - resourceName: favorites
-    name: property_id
+  - name: property_id
     type: relation
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
     relations:
       resource: properties
       field: id
       type: many-to-one
 
-  - resourceName: favorites
-    name: user_id
+  - name: user_id
     type: uuid
-    required: true
-    sortable: false
-    searchable: false
-    unique: false
 
 permissions:
   # Users — public can read name and image

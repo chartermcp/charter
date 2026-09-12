@@ -15,7 +15,10 @@
     clippy::str_to_string
 )]
 
-use db::{CreateField, Fields, Permissions, PermissionsFilter, Resources, UpdatePermission};
+use db::{
+    AttachField, CreateField, Fields, Permissions, PermissionsFilter, ResourceFields, Resources,
+    UpdatePermission,
+};
 use integration_tests::{
     Roles, TestApp, create_property_with, signup_homes_roles, step, unique_email,
 };
@@ -175,9 +178,8 @@ async fn add_relation_field(
     target_field: &str,
 ) {
     let rid = resource_id(app, resource).await;
-    Fields::new(app.db())
+    let field = Fields::new(app.db())
         .create(CreateField {
-            resource_id: rid,
             name: name.to_owned(),
             field_type: "relation".to_owned(),
             relations: Some(json!({
@@ -189,6 +191,14 @@ async fn add_relation_field(
         })
         .await
         .expect("create relation field");
+    ResourceFields::new(app.db())
+        .attach(AttachField {
+            resource_id: rid,
+            field_id: field.id,
+            ..Default::default()
+        })
+        .await
+        .expect("attach relation field");
 }
 
 /// Append a field name to a role's `permission.fields` array so a new

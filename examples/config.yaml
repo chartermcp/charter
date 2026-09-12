@@ -10,21 +10,25 @@
 # HTTP is per-entity CRUD on /registry/{resources,fields,permissions,webhooks}.
 #
 # Four top-level sections:
-#   resources:    resource (table) definitions
-#   fields:       field definitions assigned to resources (flat form)
+#   resources:    resource (table) definitions, each carrying the field
+#                 bindings (per-resource rules) for the fields it uses
+#   fields:       reusable field DEFINITIONS — name/type/display metadata
+#                 only. A definition is declared once here no matter how
+#                 many resources bind it.
 #   permissions:  per-role, per-action field/filter/check rules (flat form)
 #   webhooks:     outbound webhook subscriptions (optional)
 #
 # Roles are NOT a top-level section — they are auto-created on import from
 # the `role` values referenced in `permissions[]`.
-#
-# Both the FLAT form (shown here, matches the exporter output) and an
-# INLINE form (fields & permissions nested under each resource entry) are
-# accepted by the importer. Stick to flat unless you have a reason not to.
 # ============================================================================
 
 # ---------------------------------------------------------------------------
 # RESOURCES
+# ---------------------------------------------------------------------------
+# Each resource lists the field DEFINITIONS (declared below, under `fields:`)
+# it binds, plus the per-resource rules for that binding: required, sortable,
+# searchable, unique, defaultValue, validations, generatedFrom. The same
+# definition can be bound by more than one resource, each with its own rules.
 # ---------------------------------------------------------------------------
 resources:
   - name: posts # required — snake_case, regex ^[A-Za-z_][A-Za-z0-9_]*$
@@ -32,21 +36,148 @@ resources:
     enabled: true # optional — default true; disable to keep schema but block routes
     readOnly: false # optional — true blocks all writes (sync-from-auth resources, etc.)
     allowAnonymousAccess: false # optional — allow unauthenticated requests on this resource
+    fields:
+      # --- Simple string with full validation set -----------------------
+      - field: title
+        required: true
+        sortable: true
+        searchable: true # included in ?q= full-text search
+        unique: false
+        defaultValue: "Untitled"
+        validations:
+          - { rule: minLength, value: 3 }
+          - { rule: maxLength, value: 200 }
+          - { rule: regex, pattern: "^[^<>]+$", flags: "i" }
+          # other string rules: email, url, startsWith, endsWith, includes
+
+      # --- Auto-generated field (slug from title) ------------------------
+      - field: slug
+        required: false # auto-filled on write
+        sortable: true
+        searchable: false
+        unique: true
+        generatedFrom:
+          sourceField: title # must reference a sibling binding on this resource
+          transform: slug # slug | lowercase | uppercase | trim | prefix | suffix
+          prefix: "post-" # optional (used with transform=prefix or always prepended)
+          suffix: "" # optional
+
+      # --- Long-form text -------------------------------------------------
+      - field: body
+        required: true
+        sortable: false
+        searchable: true
+        unique: false
+
+      # --- Number with min/max + integer rule ------------------------------
+      - field: view_count
+        required: false
+        sortable: true
+        searchable: false
+        unique: false
+        defaultValue: 0
+        validations:
+          - { rule: integer }
+          - { rule: minValue, value: 0 }
+          - { rule: maxValue, value: 1000000000 }
+
+      # --- Boolean ----------------------------------------------------------
+      - field: published
+        required: true
+        sortable: true
+        searchable: false
+        unique: false
+        defaultValue: false
+
+      # --- Datetime / Timestamp ---------------------------------------------
+      - field: published_at
+        required: false
+        sortable: true
+        searchable: false
+        unique: false
+
+      # --- Enum (definition must include enumValues) -------------------------
+      - field: status
+        required: true
+        sortable: true
+        searchable: false
+        unique: false
+        defaultValue: draft
+
+      # --- UUID (free-form, e.g. external IDs) -------------------------------
+      - field: external_id
+        required: false
+        sortable: false
+        searchable: false
+        unique: true
+
+      # --- JSON blob ----------------------------------------------------------
+      - field: metadata
+        required: false
+        sortable: false
+        searchable: false
+        unique: false
+        defaultValue: {}
+
+      # --- Relation (definition must include relations block) -----------------
+      - field: author_id
+        required: true
+        sortable: false
+        searchable: false
+        unique: false
 
   - name: comments
     description: "Comments on posts"
     enabled: true
+    fields:
+      - field: post_id
+        required: true
+        sortable: true
+        searchable: false
+        unique: false
+
+      - field: user_id
+        required: true
+        sortable: false
+        searchable: false
+        unique: false
+
+      # `comment_body` — renamed from `body` to avoid colliding with the
+      # `posts.body` definition above (field definitions are global; the two
+      # resources' text bodies don't share a definition, so they can't share
+      # a name).
+      - field: comment_body
+        required: true
+        sortable: false
+        searchable: true
+        unique: false
+        validations:
+          - { rule: minLength, value: 1 }
+          - { rule: maxLength, value: 5000 }
 
   - name: users
     description: "User profiles (synced from Better Auth — read-only)"
     readOnly: true
     enabled: true
+    fields:
+      - field: name
+        required: false
+        sortable: true
+        searchable: true
+        unique: false
+
+      - field: email
+        required: false
+        sortable: false
+        searchable: false
+        unique: true
 
 # ---------------------------------------------------------------------------
-# FIELDS
+# FIELDS — reusable definitions
 # ---------------------------------------------------------------------------
-# Every field references its resource by `resourceName`. System fields
-# (id, created_at, updated_at, deleted_at) are reserved — do not redeclare.
+# Declared once by name, regardless of how many resources bind it above.
+# System fields (id, created_at, updated_at, deleted_at) are reserved — do
+# not redeclare.
 #
 # type ∈ string | number | boolean | datetime | timestamp | json | uuid
 #       | text | enum | relation
@@ -61,186 +192,77 @@ resources:
 #   mime_type cron_expression semantic_version
 # ---------------------------------------------------------------------------
 fields:
-
-  # --- Simple string with full validation set ---------------------------
-  - resourceName: posts
-    name: title
+  - name: title
     type: string
-    required: true
-    sortable: true
-    searchable: true # included in ?q= full-text search
-    unique: false
     displayName: "Title" # human-friendly label (UI)
     description: "Post headline"
     contentType: plain_text
-    defaultValue: "Untitled"
-    validations:
-      - { rule: minLength, value: 3 }
-      - { rule: maxLength, value: 200 }
-      - { rule: regex, pattern: "^[^<>]+$", flags: "i" }
-      # other string rules: email, url, startsWith, endsWith, includes
 
-  # --- Auto-generated field (slug from title) ---------------------------
-  - resourceName: posts
-    name: slug
+  - name: slug
     type: string
-    required: false # auto-filled on write
-    sortable: true
-    searchable: false
-    unique: true
     contentType: slug
-    generatedFrom:
-      sourceField: title # must reference a sibling field on this resource
-      transform: slug # slug | lowercase | uppercase | trim | prefix | suffix
-      prefix: "post-" # optional (used with transform=prefix or always prepended)
-      suffix: "" # optional
 
-  # --- Long-form text ---------------------------------------------------
-  - resourceName: posts
-    name: body
+  - name: body
     type: text
-    required: true
-    sortable: false
-    searchable: true
-    unique: false
     contentType: markdown
 
-  # --- Number with min/max + integer rule -------------------------------
-  - resourceName: posts
-    name: view_count
+  - name: view_count
     type: number
-    required: false
-    sortable: true
-    searchable: false
-    unique: false
-    defaultValue: 0
     contentType: quantity
-    validations:
-      - { rule: integer }
-      - { rule: minValue, value: 0 }
-      - { rule: maxValue, value: 1000000000 }
 
-  # --- Boolean ----------------------------------------------------------
-  - resourceName: posts
-    name: published
+  - name: published
     type: boolean
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
-    defaultValue: false
 
-  # --- Datetime / Timestamp --------------------------------------------
-  - resourceName: posts
-    name: published_at
+  - name: published_at
     type: datetime
-    required: false
-    sortable: true
-    searchable: false
-    unique: false
 
-  # --- Enum (must include enumValues) -----------------------------------
-  - resourceName: posts
-    name: status
+  - name: status
     type: enum
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
-    defaultValue: draft
     enumValues:
       - draft
       - review
       - published
       - archived
 
-  # --- UUID (free-form, e.g. external IDs) ------------------------------
-  - resourceName: posts
-    name: external_id
+  - name: external_id
     type: uuid
-    required: false
-    sortable: false
-    searchable: false
-    unique: true
 
-  # --- JSON blob --------------------------------------------------------
-  - resourceName: posts
-    name: metadata
+  - name: metadata
     type: json
-    required: false
-    sortable: false
-    searchable: false
-    unique: false
-    defaultValue: {}
 
-  # --- Relation (must include relations block) --------------------------
-  - resourceName: posts
-    name: author_id
+  - name: author_id
     type: relation
-    required: true
-    sortable: false
-    searchable: false
-    unique: false
     relations:
       resource: users # target resource name
       field: id # target field on that resource
       type: many-to-one # one-to-one | one-to-many | many-to-one | many-to-many
       name: author # optional alias used by ?include=author
 
-  # --- Fields on a second resource --------------------------------------
-  - resourceName: comments
-    name: post_id
+  - name: post_id
     type: relation
-    required: true
-    sortable: true
-    searchable: false
-    unique: false
     relations:
       resource: posts
       field: id
       type: many-to-one
       name: post
 
-  - resourceName: comments
-    name: user_id
+  - name: comment_body
+    type: text
+
+  - name: user_id
     type: relation
-    required: true
-    sortable: false
-    searchable: false
-    unique: false
     relations:
       resource: users
       field: id
       type: many-to-one
 
-  - resourceName: comments
-    name: body
-    type: text
-    required: true
-    sortable: false
-    searchable: true
-    unique: false
-    validations:
-      - { rule: minLength, value: 1 }
-      - { rule: maxLength, value: 5000 }
-
   # --- User profile fields (read-only resource) -------------------------
-  - resourceName: users
-    name: name
+  - name: name
     type: string
-    required: false
-    sortable: true
-    searchable: true
-    unique: false
     contentType: full_name
 
-  - resourceName: users
-    name: email
+  - name: email
     type: string
-    required: false
-    sortable: false
-    searchable: false
-    unique: true
     contentType: email
 
 # ---------------------------------------------------------------------------
@@ -378,12 +400,12 @@ permissions:
   - resourceName: comments
     role: user
     action: read
-    fields: [id, post_id, user_id, body]
+    fields: [id, post_id, user_id, comment_body]
 
   - resourceName: comments
     role: user
     action: create
-    fields: [post_id, user_id, body]
+    fields: [post_id, user_id, comment_body]
     checks:
       - { field: user_id, operator: eq, claim: id }
 
@@ -430,7 +452,9 @@ webhooks:
       backoffMultiplier: 2 # 1..10
       initialDelayMs: 1000 # 100..60000
       maxDelayMs: 300000 # 1000..3600000  (5 min here)
-    fieldIds: null # null = full record; or array of field UUIDs to whitelist
+    fieldIds: null # null = full record; or array of field UUIDs to whitelist. Note:
+    # `fieldIds` is stored but not currently enforced — every webhook delivers
+    # the full record regardless of this list. Left in place for a future filter.
 
   - name: catch-all-audit
     url: https://audit.internal.example/charter

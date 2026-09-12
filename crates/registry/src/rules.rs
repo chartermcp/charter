@@ -121,12 +121,64 @@ pub fn check_field_shape(
     }
 }
 
+/// Validate a resource↔field binding's `validations`/`generated_from` shape.
+///
+/// DB-free so `crates/config` can reuse it without a `Database` handle.
+/// `siblings` are the names of the resource's other bound fields, used to
+/// check `generated_from.source_field`.
+pub fn check_binding_shape(
+    v: &mut Validator,
+    validations: Option<&[Value]>,
+    generated_from: Option<&Value>,
+    siblings: &[&str],
+) {
+    if let Some(entries) = validations {
+        for (i, entry) in entries.iter().enumerate() {
+            let has_rule = entry
+                .as_object()
+                .and_then(|obj| obj.get("rule"))
+                .and_then(Value::as_str)
+                .is_some();
+            if !has_rule {
+                v.push(
+                    format!("validations[{i}]"),
+                    "invalid_rule",
+                    "must be an object with a string `rule` key",
+                );
+            }
+        }
+    }
+
+    if let Some(gf) = generated_from {
+        match gf
+            .as_object()
+            .and_then(|obj| obj.get("source_field"))
+            .and_then(Value::as_str)
+        {
+            Some(source_field) => {
+                if !siblings.contains(&source_field) {
+                    v.push(
+                        "generated_from",
+                        "unknown_source_field",
+                        format!("source_field `{source_field}` is not bound to this resource"),
+                    );
+                }
+            }
+            None => v.push(
+                "generated_from",
+                "invalid_value",
+                "must be an object with a string `source_field`",
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
     use validation::Validator;
 
-    use super::check_field_shape;
+    use super::{check_binding_shape, check_field_shape};
 
     fn errs(v: Validator) -> Vec<(String, &'static str)> {
         v.finish().map_or_else(
@@ -257,6 +309,86 @@ mod tests {
 
         let mut v = Validator::new();
         check_field_shape(&mut v, "string", Some(&[]), Some(&json!({})));
+        assert!(errs(v).is_empty());
+    }
+
+    #[test]
+    fn check_binding_shape_accepts_no_validations_or_generated_from() {
+        let mut v = Validator::new();
+        check_binding_shape(&mut v, None, None, &[]);
+        assert!(errs(v).is_empty());
+    }
+
+    #[test]
+    fn check_binding_shape_rejects_a_validations_entry_without_a_rule_key() {
+        let mut v = Validator::new();
+        let vals = [json!({ "min": 3 })];
+        check_binding_shape(&mut v, Some(&vals), None, &[]);
+        assert_eq!(errs(v), vec![("validations[0]".to_owned(), "invalid_rule")]);
+    }
+
+    #[test]
+    fn check_binding_shape_rejects_a_non_object_validations_entry() {
+        let mut v = Validator::new();
+        let vals = [json!("not-an-object")];
+        check_binding_shape(&mut v, Some(&vals), None, &[]);
+        assert_eq!(errs(v), vec![("validations[0]".to_owned(), "invalid_rule")]);
+    }
+
+    #[test]
+    fn check_binding_shape_accepts_a_validations_entry_with_a_rule_key() {
+        let mut v = Validator::new();
+        let vals = [json!({ "rule": "min_length", "value": 3 })];
+        check_binding_shape(&mut v, Some(&vals), None, &[]);
+        assert!(errs(v).is_empty());
+    }
+
+    #[test]
+    fn check_binding_shape_flags_only_the_bad_entry_among_several() {
+        let mut v = Validator::new();
+        let vals = [json!({ "rule": "required" }), json!({ "min": 3 })];
+        check_binding_shape(&mut v, Some(&vals), None, &[]);
+        assert_eq!(errs(v), vec![("validations[1]".to_owned(), "invalid_rule")]);
+    }
+
+    #[test]
+    fn check_binding_shape_rejects_generated_from_missing_source_field() {
+        let mut v = Validator::new();
+        let gf = json!({ "template": "{{x}}" });
+        check_binding_shape(&mut v, None, Some(&gf), &[]);
+        assert_eq!(
+            errs(v),
+            vec![("generated_from".to_owned(), "invalid_value")]
+        );
+    }
+
+    #[test]
+    fn check_binding_shape_rejects_generated_from_that_is_not_an_object() {
+        let mut v = Validator::new();
+        let gf = json!("slug");
+        check_binding_shape(&mut v, None, Some(&gf), &[]);
+        assert_eq!(
+            errs(v),
+            vec![("generated_from".to_owned(), "invalid_value")]
+        );
+    }
+
+    #[test]
+    fn check_binding_shape_rejects_generated_from_with_unknown_source_field() {
+        let mut v = Validator::new();
+        let gf = json!({ "source_field": "slug" });
+        check_binding_shape(&mut v, None, Some(&gf), &["title"]);
+        assert_eq!(
+            errs(v),
+            vec![("generated_from".to_owned(), "unknown_source_field")]
+        );
+    }
+
+    #[test]
+    fn check_binding_shape_accepts_generated_from_naming_a_sibling() {
+        let mut v = Validator::new();
+        let gf = json!({ "source_field": "title" });
+        check_binding_shape(&mut v, None, Some(&gf), &["title"]);
         assert!(errs(v).is_empty());
     }
 }

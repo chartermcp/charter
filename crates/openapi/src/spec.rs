@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use db::{FieldRow, PermissionRow, ResourceRow};
+use db::{PermissionRow, ResourceField, ResourceRow};
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
@@ -17,7 +17,7 @@ const OPENAPI_VERSION: &str = "3.1.0";
 /// management alongside resource access.
 pub fn build_spec(
     resources: &[ResourceRow],
-    fields: &[FieldRow],
+    fields: &[ResourceField],
     permissions: &[PermissionRow],
     include_registry: bool,
 ) -> Value {
@@ -64,11 +64,15 @@ const fn info_description() -> &'static str {
      `/v1/{resource}` are derived from the live registry tables."
 }
 
-type ResourceEntry<'a> = (&'a ResourceRow, Vec<&'a FieldRow>, Vec<&'a PermissionRow>);
+type ResourceEntry<'a> = (
+    &'a ResourceRow,
+    Vec<&'a ResourceField>,
+    Vec<&'a PermissionRow>,
+);
 
 fn group_by_resource<'a>(
     resources: &'a [ResourceRow],
-    fields: &'a [FieldRow],
+    fields: &'a [ResourceField],
     permissions: &'a [PermissionRow],
 ) -> Vec<ResourceEntry<'a>> {
     let mut out: Vec<ResourceEntry<'a>> = resources
@@ -102,7 +106,7 @@ fn group_by_resource<'a>(
 fn add_resource_paths(
     paths: &mut Map<String, Value>,
     resource: &ResourceRow,
-    fields: &[&FieldRow],
+    fields: &[&ResourceField],
     permissions: &[&PermissionRow],
 ) {
     let name = resource.name.as_str();
@@ -152,7 +156,7 @@ fn add_resource_paths(
 fn list_operation(
     resource_name: &str,
     tag: &str,
-    fields: &[&FieldRow],
+    fields: &[&ResourceField],
     resource: &ResourceRow,
 ) -> Value {
     let parameters = list_query_parameters(fields);
@@ -177,7 +181,7 @@ fn list_operation(
     })
 }
 
-fn show_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value {
+fn show_operation(resource_name: &str, tag: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "summary": format!("Fetch a single {resource_name} by id"),
         "tags": [tag],
@@ -204,7 +208,7 @@ fn show_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value
 fn create_operation(
     resource_name: &str,
     tag: &str,
-    fields: &[&FieldRow],
+    fields: &[&ResourceField],
     resource: &ResourceRow,
 ) -> Value {
     json!({
@@ -236,7 +240,7 @@ fn create_operation(
     })
 }
 
-fn replace_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value {
+fn replace_operation(resource_name: &str, tag: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "summary": format!("Replace a {resource_name}"),
         "description": format!(
@@ -272,7 +276,7 @@ fn replace_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Va
     })
 }
 
-fn update_operation(resource_name: &str, tag: &str, fields: &[&FieldRow]) -> Value {
+fn update_operation(resource_name: &str, tag: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "summary": format!("Update a {resource_name}"),
         "description": format!(
@@ -574,7 +578,7 @@ fn import_accepted_response_schema() -> Value {
     })
 }
 
-fn list_query_parameters(fields: &[&FieldRow]) -> Vec<Value> {
+fn list_query_parameters(fields: &[&ResourceField]) -> Vec<Value> {
     let mut params = vec![
         json!({
             "name": "_limit",
@@ -626,7 +630,7 @@ fn list_query_parameters(fields: &[&FieldRow]) -> Vec<Value> {
     params
 }
 
-fn sort_schema(fields: &[&FieldRow]) -> Value {
+fn sort_schema(fields: &[&ResourceField]) -> Value {
     let sortable: BTreeSet<String> = fields
         .iter()
         .filter(|f| f.sortable)
@@ -638,7 +642,7 @@ fn sort_schema(fields: &[&FieldRow]) -> Value {
     json!({ "type": "string", "enum": sortable.into_iter().collect::<Vec<_>>() })
 }
 
-fn include_parameter(fields: &[&FieldRow]) -> Value {
+fn include_parameter(fields: &[&ResourceField]) -> Value {
     let relations: BTreeSet<&str> = fields
         .iter()
         .filter(|f| f.field_type == "relation")
@@ -668,7 +672,7 @@ fn include_parameter(fields: &[&FieldRow]) -> Value {
 
 /// Filter operators for a field. `db::DbFilterOp` is the source of truth for
 /// the vocabulary; mirrors `parse_op` in `crates/db/src/list_query.rs`.
-fn operators_for(field: &FieldRow) -> Vec<&'static str> {
+fn operators_for(field: &ResourceField) -> Vec<&'static str> {
     let mut ops = db::DbFilterOp::BASE.to_vec();
     if field.searchable && matches!(field.field_type.as_str(), "string" | "text") {
         ops.extend_from_slice(db::DbFilterOp::TEXT_EXTRAS);
@@ -676,11 +680,11 @@ fn operators_for(field: &FieldRow) -> Vec<&'static str> {
     ops
 }
 
-fn filter_description(field: &FieldRow, op: &str) -> String {
+fn filter_description(field: &ResourceField, op: &str) -> String {
     format!("Filter `{}` by `{op}`", field.name)
 }
 
-fn filter_schema(field: &FieldRow, op: &str) -> Value {
+fn filter_schema(field: &ResourceField, op: &str) -> Value {
     match op {
         "is_null" | "is_not_null" => json!({ "type": "boolean" }),
         "in" | "nin" => json!({
@@ -691,7 +695,7 @@ fn filter_schema(field: &FieldRow, op: &str) -> Value {
     }
 }
 
-fn collection_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+fn collection_response_schema(resource_name: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "type": "object",
         "required": ["data", "meta"],
@@ -743,7 +747,7 @@ fn collection_meta_schema() -> Value {
     })
 }
 
-fn single_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+fn single_response_schema(resource_name: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "type": "object",
         "required": ["data"],
@@ -757,7 +761,7 @@ fn single_response_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     })
 }
 
-fn create_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+fn create_request_schema(resource_name: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "type": "object",
         "required": ["data"],
@@ -774,7 +778,7 @@ fn create_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     })
 }
 
-fn patch_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+fn patch_request_schema(resource_name: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "type": "object",
         "required": ["data"],
@@ -791,7 +795,7 @@ fn patch_request_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
     })
 }
 
-fn resource_object_schema(resource_name: &str, fields: &[&FieldRow]) -> Value {
+fn resource_object_schema(resource_name: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "type": "object",
         "required": ["type", "id", "attributes"],
@@ -814,7 +818,7 @@ enum AttributeContext {
     Filter,
 }
 
-fn attributes_schema(fields: &[&FieldRow], context: AttributeContext) -> Value {
+fn attributes_schema(fields: &[&ResourceField], context: AttributeContext) -> Value {
     let mut properties = Map::new();
     let mut required: Vec<Value> = Vec::new();
     for field in fields {
@@ -844,7 +848,7 @@ fn attributes_schema(fields: &[&FieldRow], context: AttributeContext) -> Value {
 }
 
 /// Map a single field to its JSON Schema; also used for filter parameters.
-fn attribute_schema(field: &FieldRow, context: AttributeContext) -> Value {
+fn attribute_schema(field: &ResourceField, context: AttributeContext) -> Value {
     let mut schema = base_schema_for_type(field);
     apply_declared_validations(&mut schema, field);
     if matches!(
@@ -867,7 +871,7 @@ fn attribute_schema(field: &FieldRow, context: AttributeContext) -> Value {
     schema
 }
 
-fn base_schema_for_type(field: &FieldRow) -> Value {
+fn base_schema_for_type(field: &ResourceField) -> Value {
     match field.field_type.as_str() {
         "string" => json!({ "type": "string", "maxLength": 255 }),
         "text" => json!({ "type": "string", "maxLength": 65_536 }),
@@ -891,7 +895,7 @@ fn base_schema_for_type(field: &FieldRow) -> Value {
 
 /// Translate the per-field `validations` array into JSON Schema constraints.
 /// The `integer` rule promotes `type: number` to `type: integer`.
-fn apply_declared_validations(schema: &mut Value, field: &FieldRow) {
+fn apply_declared_validations(schema: &mut Value, field: &ResourceField) {
     let Some(rules) = field.validations.as_ref().and_then(Value::as_array) else {
         return;
     };
@@ -935,7 +939,7 @@ fn apply_declared_validations(schema: &mut Value, field: &FieldRow) {
     }
 }
 
-const fn has_default(field: &FieldRow) -> bool {
+const fn has_default(field: &ResourceField) -> bool {
     !matches!(field.default_value, None | Some(Value::Null))
 }
 
@@ -978,7 +982,7 @@ use crate::schemas::error_response as error_ref;
 mod tests {
     use super::*;
     use chrono::Utc;
-    use db::{FieldRow, PermissionRow, ResourceRow};
+    use db::{PermissionRow, ResourceField, ResourceRow};
     use uuid::Uuid;
 
     fn resource(name: &str, enabled: bool, read_only: bool) -> ResourceRow {
@@ -994,9 +998,10 @@ mod tests {
         }
     }
 
-    fn field(resource_id: Uuid, name: &str, field_type: &str) -> FieldRow {
-        FieldRow {
+    fn field(resource_id: Uuid, name: &str, field_type: &str) -> ResourceField {
+        ResourceField {
             id: Uuid::new_v4(),
+            field_id: Uuid::new_v4(),
             resource_id,
             name: name.to_owned(),
             field_type: field_type.to_owned(),

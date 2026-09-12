@@ -35,6 +35,11 @@ pub(crate) fn render_registry_error(
             CliError::new(Code::RegistryNotFound, format!("{noun} not found"))
                 .with_step(format!("Run `charter {noun}s ls` to see what exists."))
         }
+        RegistryError::Bound { count } => CliError::new(
+            Code::RegistryBound,
+            format!("{noun} is bound to {count} resource(s)"),
+        )
+        .with_step("Detach it first: charter resources detach <resource> <field>"),
         RegistryError::Validation(errors) => render_validation_errors(errors, noun),
         RegistryError::Database(db_err) => render_db_error(db_err, unique),
         RegistryError::Json(json_err) => CliError::new(

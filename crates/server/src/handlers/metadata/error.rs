@@ -12,6 +12,11 @@ pub(crate) enum MetadataError {
     #[error("resource not found")]
     NotFound,
 
+    /// A field definition still has resource bindings — refuse the mutation
+    /// (a type change) or the delete until the caller detaches them.
+    #[error("field is bound to {count} resource(s); detach it first")]
+    Bound { count: u64 },
+
     #[error("database error: {0}")]
     Database(#[from] db::Error),
 
@@ -30,6 +35,7 @@ impl From<registry::RegistryError> for MetadataError {
     fn from(err: registry::RegistryError) -> Self {
         match err {
             registry::RegistryError::NotFound => Self::NotFound,
+            registry::RegistryError::Bound { count } => Self::Bound { count },
             registry::RegistryError::Validation(errors) => Self::Validation(errors),
             registry::RegistryError::Database(err) => Self::Database(err),
             registry::RegistryError::Json(err) => Self::Json(err),
@@ -60,6 +66,9 @@ impl MetadataError {
                 "Not Found",
                 self.to_string(),
             ),
+            Self::Bound { .. } => {
+                simple(StatusCode::CONFLICT, "bound", "Conflict", self.to_string())
+            }
             Self::Database(err) => map_database_error(err),
             Self::Json(ref err) => {
                 tracing::error!(error = %err, "json serialization error");
@@ -118,6 +127,7 @@ impl crate::telemetry::HandlerErrorCode for MetadataError {
     fn error_code(&self) -> &'static str {
         match self {
             Self::NotFound => "not_found",
+            Self::Bound { .. } => "bound",
             Self::Database(err) => database_error_code(err),
             Self::Json(_) => "internal_error",
             Self::Validation(_) => "validation_error",

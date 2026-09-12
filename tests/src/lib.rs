@@ -551,15 +551,22 @@ impl TestApp {
             .await
             .expect("create data table");
 
-        db::Fields::new(Arc::clone(&db))
+        let field = db::Fields::new(Arc::clone(&db))
             .create(db::CreateField {
-                resource_id: resource.id,
                 name: "owner_id".to_owned(),
                 field_type: "string".to_owned(),
                 ..Default::default()
             })
             .await
             .expect("create owner_id field");
+        db::ResourceFields::new(Arc::clone(&db))
+            .attach(db::AttachField {
+                resource_id: resource.id,
+                field_id: field.id,
+                ..Default::default()
+            })
+            .await
+            .expect("attach owner_id field");
 
         // `read` and `delete` both carry the filter, so callers can assert
         // ownership scoping through whichever of index/show/delete suits the
@@ -722,6 +729,69 @@ pub async fn create_property_with(app: &TestApp, roles: &Roles, overrides: Value
         .as_str()
         .and_then(|s| Uuid::parse_str(s).ok())
         .expect("response carries property id")
+}
+
+/// POST `/registry/fields` with a bearer `admin_token` and return the new
+/// definition's id. Expects 201; panics with the response body otherwise.
+pub async fn create_field(app: &TestApp, admin_token: &str, body: Value) -> Uuid {
+    let response = reqwest::Client::new()
+        .post(app.url("/registry/fields"))
+        .bearer_auth(admin_token)
+        .json(&body)
+        .send()
+        .await
+        .expect("create field request completes");
+    assert_eq!(
+        response.status(),
+        201,
+        "create field should succeed: {:?}",
+        response.text().await.ok()
+    );
+    let body: Value = response.json().await.expect("create-field json");
+    body["data"]["id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .expect("create-field response carries field id")
+}
+
+/// POST `/registry/resources/{resource}/fields` with a bearer `admin_token` and
+/// return the parsed JSON:API body. Expects 201; panics with the response body
+/// otherwise.
+pub async fn attach_field(app: &TestApp, admin_token: &str, resource: &str, body: Value) -> Value {
+    let response = reqwest::Client::new()
+        .post(app.url(&format!("/registry/resources/{resource}/fields")))
+        .bearer_auth(admin_token)
+        .json(&body)
+        .send()
+        .await
+        .expect("attach field request completes");
+    assert_eq!(
+        response.status(),
+        201,
+        "attach field should succeed: {:?}",
+        response.text().await.ok()
+    );
+    response.json().await.expect("attach-field json")
+}
+
+/// Get-or-create a field definition by name.
+///
+/// Field definitions are globally unique by name now that a field is a
+/// reusable definition rather than a per-resource row, so scenarios chaining
+/// several `seed_*` helpers onto one `TestApp` (each wanting a same-named
+/// field, e.g. `title`, on a different resource) must share one definition
+/// rather than each trying to insert their own and colliding on `UNIQUE
+/// (name)`.
+pub async fn ensure_field(db: &Arc<dyn db::Database>, input: db::CreateField) -> db::FieldRow {
+    let fields = db::Fields::new(Arc::clone(db));
+    if let Some(existing) = fields
+        .get_by_name(&input.name)
+        .await
+        .expect("get_by_name field")
+    {
+        return existing;
+    }
+    fields.create(input).await.expect("create field")
 }
 
 /// Assert a response is a spec-compliant JSON:API error envelope

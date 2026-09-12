@@ -4,7 +4,7 @@
 //! call it after an export so the CLI can report created / updated /
 //! unchanged / would-remain without inventing a second comparison.
 
-use crate::types::{Config, Field, Permission, Resource, Webhook};
+use crate::types::{Config, Field, FieldBinding, Permission, Resource, Webhook};
 
 /// What would happen to one registry row if the file were applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +82,7 @@ impl OutcomeCounts {
 pub struct ImportReport {
     pub resources: OutcomeCounts,
     pub fields: OutcomeCounts,
+    pub bindings: OutcomeCounts,
     pub permissions: OutcomeCounts,
     pub webhooks: OutcomeCounts,
 }
@@ -91,17 +92,18 @@ impl ImportReport {
     pub const fn totals(&self) -> OutcomeCounts {
         self.resources
             .add(self.fields)
+            .add(self.bindings)
             .add(self.permissions)
             .add(self.webhooks)
     }
 }
 
-/// Rows [`crate::Store::prune`] deleted (including fields/permissions that
-/// cascade off a deleted resource).
+/// Rows [`crate::Store::prune`] deleted (including bindings/permissions that
+/// cascade off a deleted resource). Field *definitions* are never pruned.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PruneReport {
     pub resources: usize,
-    pub fields: usize,
+    pub bindings: usize,
     pub permissions: usize,
     pub webhooks: usize,
 }
@@ -109,7 +111,7 @@ pub struct PruneReport {
 impl PruneReport {
     #[must_use]
     pub const fn total(&self) -> usize {
-        self.resources + self.fields + self.permissions + self.webhooks
+        self.resources + self.bindings + self.permissions + self.webhooks
     }
 }
 
@@ -120,18 +122,18 @@ pub struct Entry {
     pub name: String,
 }
 
-/// A field in a [`Diff`], keyed by `(resource_name, name)`.
+/// A resource↔field binding in a [`Diff`], keyed by `(resource_name, field)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FieldEntry {
+pub struct BindingEntry {
     pub change: Change,
     pub resource_name: String,
-    pub name: String,
+    pub field: String,
 }
 
-impl FieldEntry {
+impl BindingEntry {
     #[must_use]
     pub fn label(&self) -> String {
-        format!("{}.{}", self.resource_name, self.name)
+        format!("{}.{}", self.resource_name, self.field)
     }
 }
 
@@ -155,7 +157,8 @@ impl PermissionEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Diff {
     pub resources: Vec<Entry>,
-    pub fields: Vec<FieldEntry>,
+    pub fields: Vec<Entry>,
+    pub bindings: Vec<BindingEntry>,
     pub permissions: Vec<PermissionEntry>,
     pub webhooks: Vec<Entry>,
 }
@@ -169,6 +172,11 @@ impl Diff {
     #[must_use]
     pub fn field_counts(&self) -> Counts {
         count(self.fields.iter().map(|e| e.change))
+    }
+
+    #[must_use]
+    pub fn binding_counts(&self) -> Counts {
+        count(self.bindings.iter().map(|e| e.change))
     }
 
     #[must_use]
@@ -186,6 +194,7 @@ impl Diff {
     pub fn totals(&self) -> Counts {
         let mut totals = self.resource_counts();
         totals.add(self.field_counts());
+        totals.add(self.binding_counts());
         totals.add(self.permission_counts());
         totals.add(self.webhook_counts());
         totals
@@ -208,21 +217,38 @@ fn count(changes: impl Iterator<Item = Change>) -> Counts {
 #[must_use]
 pub fn diff(file: &Config, live: &Config) -> Diff {
     Diff {
-        resources: diff_named(&file.resources, &live.resources, |r: &Resource| {
-            r.name.as_str()
-        }),
-        fields: diff_fields(&file.fields, &live.fields),
+        resources: diff_named(
+            &file.resources,
+            &live.resources,
+            |r: &Resource| r.name.as_str(),
+            Resource::attrs_eq,
+        ),
+        fields: diff_named(
+            &file.fields,
+            &live.fields,
+            |f: &Field| f.name.as_str(),
+            PartialEq::eq,
+        ),
+        bindings: diff_bindings(&file.resources, &live.resources),
         permissions: diff_permissions(&file.permissions, &live.permissions),
-        webhooks: diff_named(&file.webhooks, &live.webhooks, |w: &Webhook| {
-            w.name.as_str()
-        }),
+        webhooks: diff_named(
+            &file.webhooks,
+            &live.webhooks,
+            |w: &Webhook| w.name.as_str(),
+            PartialEq::eq,
+        ),
     }
 }
 
-fn diff_named<T: PartialEq>(
+/// Diff two lists by a string key, using `eq` to tell created/unchanged/
+/// updated apart. `eq` is a parameter rather than a `T: PartialEq` bound so
+/// [`Resource`] can compare only its own attributes, leaving its nested
+/// bindings to [`diff_bindings`].
+fn diff_named<T>(
     file: &[T],
     live: &[T],
     name: impl for<'a> Fn(&'a T) -> &'a str,
+    eq: impl Fn(&T, &T) -> bool,
 ) -> Vec<Entry> {
     use std::collections::{HashMap, HashSet};
 
@@ -235,7 +261,7 @@ fn diff_named<T: PartialEq>(
         seen.insert(k);
         let change = match live_by_name.get(&k) {
             None => Change::Created,
-            Some(existing) if *existing == item => Change::Unchanged,
+            Some(existing) if eq(existing, item) => Change::Unchanged,
             Some(_) => Change::Updated,
         };
         out.push(Entry {
@@ -256,39 +282,49 @@ fn diff_named<T: PartialEq>(
     out
 }
 
-fn diff_fields(file: &[Field], live: &[Field]) -> Vec<FieldEntry> {
+/// Diff bindings flattened out of `resources[].fields`, keyed by
+/// `(resource_name, field)`.
+fn diff_bindings(file: &[Resource], live: &[Resource]) -> Vec<BindingEntry> {
     use std::collections::{HashMap, HashSet};
 
-    let live_by_key: HashMap<(&str, &str), &Field> = live
+    let live_by_key: HashMap<(&str, &str), &FieldBinding> = live
         .iter()
-        .map(|f| ((f.resource_name.as_str(), f.name.as_str()), f))
+        .flat_map(|r| {
+            r.fields
+                .iter()
+                .map(move |b| ((r.name.as_str(), b.field.as_str()), b))
+        })
         .collect();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
 
-    for item in file {
-        let k = (item.resource_name.as_str(), item.name.as_str());
-        seen.insert(k);
-        let change = match live_by_key.get(&k) {
-            None => Change::Created,
-            Some(existing) if *existing == item => Change::Unchanged,
-            Some(_) => Change::Updated,
-        };
-        out.push(FieldEntry {
-            change,
-            resource_name: item.resource_name.clone(),
-            name: item.name.clone(),
-        });
+    for r in file {
+        for b in &r.fields {
+            let k = (r.name.as_str(), b.field.as_str());
+            seen.insert(k);
+            let change = match live_by_key.get(&k) {
+                None => Change::Created,
+                Some(existing) if *existing == b => Change::Unchanged,
+                Some(_) => Change::Updated,
+            };
+            out.push(BindingEntry {
+                change,
+                resource_name: r.name.clone(),
+                field: b.field.clone(),
+            });
+        }
     }
 
-    for item in live {
-        let k = (item.resource_name.as_str(), item.name.as_str());
-        if !seen.contains(&k) {
-            out.push(FieldEntry {
-                change: Change::WouldRemain,
-                resource_name: item.resource_name.clone(),
-                name: item.name.clone(),
-            });
+    for r in live {
+        for b in &r.fields {
+            let k = (r.name.as_str(), b.field.as_str());
+            if !seen.contains(&k) {
+                out.push(BindingEntry {
+                    change: Change::WouldRemain,
+                    resource_name: r.name.clone(),
+                    field: b.field.clone(),
+                });
+            }
         }
     }
     out
@@ -408,27 +444,44 @@ mod tests {
     }
 
     #[test]
-    fn fields_and_permissions_diff_by_composite_key() {
+    fn field_definitions_diff_by_name() {
         let file = from_yaml(
-            "resources:\n  - name: posts\nfields:\n  - resourceName: posts\n    name: title\n    \
-             type: string\n  - resourceName: posts\n    name: body\n    type: text\npermissions:\n  \
-             - resourceName: posts\n    role: public\n    action: read\n",
+            "fields:\n  - name: title\n    type: string\n  - name: body\n    type: text\n",
         )
         .unwrap();
         let live = from_yaml(
-            "resources:\n  - name: posts\nfields:\n  - resourceName: posts\n    name: title\n    \
-             type: string\n    required: true\n  - resourceName: posts\n    name: slug\n    type: \
-             string\npermissions:\n  - resourceName: posts\n    role: public\n    action: read\n  - \
-             resourceName: posts\n    role: admin\n    action: delete\n",
+            "fields:\n  - name: title\n    type: string\n  - name: slug\n    type: string\n",
         )
         .unwrap();
         let plan = diff(&file, &live);
 
+        assert_eq!(plan.field_counts().unchanged, 1, "title");
         assert_eq!(plan.field_counts().created, 1, "body");
-        assert_eq!(plan.field_counts().updated, 1, "title required");
         assert_eq!(plan.field_counts().would_remain, 1, "slug");
+    }
+
+    #[test]
+    fn bindings_and_permissions_diff_by_composite_key() {
+        let file = from_yaml(
+            "resources:\n  - name: posts\n    fields:\n      - field: title\n      - field: body\npermissions:\n  - resourceName: posts\n    role: public\n    action: read\n",
+        )
+        .unwrap();
+        let live = from_yaml(
+            "resources:\n  - name: posts\n    fields:\n      - field: title\n        required: true\n      - field: slug\npermissions:\n  - resourceName: posts\n    role: public\n    action: read\n  - resourceName: posts\n    role: admin\n    action: delete\n",
+        )
+        .unwrap();
+        let plan = diff(&file, &live);
+
+        assert_eq!(plan.binding_counts().created, 1, "body");
+        assert_eq!(plan.binding_counts().updated, 1, "title required");
+        assert_eq!(plan.binding_counts().would_remain, 1, "slug");
         assert_eq!(plan.permission_counts().unchanged, 1);
         assert_eq!(plan.permission_counts().would_remain, 1, "admin delete");
+        assert_eq!(
+            plan.resource_counts().unchanged,
+            1,
+            "posts attrs unaffected by its bindings"
+        );
         assert_eq!(plan.totals().created, 1);
         assert_eq!(plan.totals().updated, 1);
         assert_eq!(plan.totals().unchanged, 2); // resource + public read

@@ -3,7 +3,7 @@
 //! (gated on the addressed resource existing and being enabled, and on the
 //! configured [`DatabaseService::mcp_role`]'s read permission — see
 //! [`registry::authz`]), the schema-mutation tools wrap
-//! `registry::{Resources, Fields, Permissions}`.
+//! `registry::{Resources, Fields, ResourceFields, Permissions}`.
 //!
 //! Filter, sort, and paging semantics must stay in sync with the HTTP query
 //! grammar in `crates/server/src/http/list_query.rs`. Authorization semantics
@@ -15,9 +15,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::Router;
-use db::{Database, FieldRow, Record};
+use db::{Database, Record, ResourceField};
 use registry::authz::{self, Action};
-use registry::{Fields, Permissions, RegistryError, Resources};
+use registry::{Fields, Permissions, RegistryError, ResourceFields, Resources};
 use rmcp::{
     ErrorData, Json, ServerHandler,
     handler::server::wrapper::Parameters,
@@ -38,12 +38,14 @@ mod errors;
 mod query;
 
 pub use dto::{
-    CreateFieldParams, CreateResourceParams, DeleteFieldParams, DeletePermissionParams,
-    DeleteResourceParams, DeleteResult, FieldOut, FilterOp, FilterParam, GetRecordParams,
-    GetRecordResult, GrantPermissionParams, ListRecordsParams, ListRecordsResult, PermissionOut,
-    RecordOut, RelationParam, ResourceOut, SortDirection, SortParam, UpdateFieldParams,
-    UpdateFieldResult, UpdatePermissionParams, UpdatePermissionResult, UpdateResourceParams,
-    UpdateResourceResult, ValueKind,
+    AttachFieldParams, CreateFieldParams, CreateResourceParams, DeleteFieldParams,
+    DeletePermissionParams, DeleteResourceParams, DeleteResult, DetachFieldParams, FieldOut,
+    FilterOp, FilterParam, GetRecordParams, GetRecordResult, GrantPermissionParams,
+    ListRecordsParams, ListRecordsResult, ListResourceFieldsParams, ListResourceFieldsResult,
+    PermissionOut, RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection,
+    SortParam, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams,
+    UpdatePermissionResult, UpdateResourceFieldParams, UpdateResourceFieldResult,
+    UpdateResourceParams, UpdateResourceResult, ValueKind,
 };
 use errors::{db_error, registry_error};
 use query::{authorize_list_params, build_query};
@@ -377,18 +379,19 @@ impl DatabaseService {
         Ok(Json(DeleteResult { deleted }))
     }
 
-    /// Add a field to a resource.
+    /// Define a reusable field.
     ///
     /// `enum` fields need a non-empty `enum_values`; `relation` fields need
-    /// `relations`; every other type ignores both.
+    /// `relations`; every other type ignores both. The field starts unattached
+    /// to any resource — follow up with `attach_field` to bind it, with
+    /// per-resource rules, to one or more resources.
     #[tool(name = "create_field", annotations(title = "Create field"))]
     async fn create_field(
         &self,
         Parameters(params): Parameters<CreateFieldParams>,
     ) -> Result<Json<FieldOut>, ErrorData> {
-        let resource_id = resolve_resource_id(&self.db, &params.resource).await?;
         let row = Fields::new(Arc::clone(&self.db))
-            .create(params.into_input(resource_id))
+            .create(params.into_input())
             .await
             .map_err(registry_error)?;
         self.schema_changed();
@@ -399,7 +402,8 @@ impl DatabaseService {
     ///
     /// Only the properties present in the call are changed. Validation runs
     /// against the field's *effective* type — its current type unless this
-    /// call also changes `type`.
+    /// call also changes `type`. Changing `type` is rejected while the field
+    /// is bound to any resource.
     #[tool(
         name = "update_field",
         annotations(title = "Update field", idempotent_hint = true)
@@ -420,10 +424,10 @@ impl DatabaseService {
         }))
     }
 
-    /// Remove a field from a resource.
+    /// Delete a field definition.
     ///
-    /// Existing records keep whatever data is already stored under this key —
-    /// this only stops it being part of the resource's schema going forward.
+    /// Refused while the field is still attached to any resource — detach it
+    /// from every resource first with `detach_field`.
     #[tool(
         name = "delete_field",
         annotations(title = "Delete field", destructive_hint = true)
@@ -434,6 +438,95 @@ impl DatabaseService {
     ) -> Result<Json<DeleteResult>, ErrorData> {
         let deleted = Fields::new(Arc::clone(&self.db))
             .delete(params.field_id)
+            .await
+            .map_err(registry_error)?;
+        self.schema_changed();
+        Ok(Json(DeleteResult { deleted }))
+    }
+
+    /// List the fields attached to a resource, with their per-resource rules.
+    #[tool(
+        name = "list_resource_fields",
+        annotations(
+            title = "List resource fields",
+            read_only_hint = true,
+            idempotent_hint = true
+        )
+    )]
+    async fn list_resource_fields(
+        &self,
+        Parameters(params): Parameters<ListResourceFieldsParams>,
+    ) -> Result<Json<ListResourceFieldsResult>, ErrorData> {
+        let fields = ResourceFields::new(Arc::clone(&self.db))
+            .list(&params.resource)
+            .await
+            .map_err(registry_error)?;
+        Ok(Json(ListResourceFieldsResult {
+            found: fields.is_some(),
+            fields: fields
+                .unwrap_or_default()
+                .into_iter()
+                .map(ResourceFieldOut::from)
+                .collect(),
+        }))
+    }
+
+    /// Attach an existing field definition to a resource, with per-resource
+    /// rules.
+    #[tool(name = "attach_field", annotations(title = "Attach field"))]
+    async fn attach_field(
+        &self,
+        Parameters(params): Parameters<AttachFieldParams>,
+    ) -> Result<Json<ResourceFieldOut>, ErrorData> {
+        let resource = params.resource.clone();
+        let row = ResourceFields::new(Arc::clone(&self.db))
+            .attach(&resource, params.into_input())
+            .await
+            .map_err(registry_error)?;
+        self.schema_changed();
+        Ok(Json(ResourceFieldOut::from(row)))
+    }
+
+    /// Update the per-resource rules on a resource↔field binding.
+    ///
+    /// Only the properties present in the call are changed.
+    #[tool(
+        name = "update_resource_field",
+        annotations(title = "Update resource field", idempotent_hint = true)
+    )]
+    async fn update_resource_field(
+        &self,
+        Parameters(params): Parameters<UpdateResourceFieldParams>,
+    ) -> Result<Json<UpdateResourceFieldResult>, ErrorData> {
+        let resource = params.resource.clone();
+        let field = params.field.clone();
+        let row = ResourceFields::new(Arc::clone(&self.db))
+            .update(&resource, &field, params.into_input())
+            .await
+            .map_err(registry_error)?;
+        self.schema_changed();
+        Ok(Json(UpdateResourceFieldResult {
+            found: row.is_some(),
+            field: row.map(ResourceFieldOut::from),
+        }))
+    }
+
+    /// Detach a field from a resource.
+    ///
+    /// The field definition itself, and any other resource it's attached to,
+    /// are untouched. Existing records keep whatever data is already stored
+    /// under this key — this only stops it being part of the resource's
+    /// schema going forward.
+    #[tool(
+        name = "detach_field",
+        annotations(title = "Detach field", destructive_hint = true)
+    )]
+    async fn detach_field(
+        &self,
+        Parameters(params): Parameters<DetachFieldParams>,
+    ) -> Result<Json<DeleteResult>, ErrorData> {
+        let deleted = ResourceFields::new(Arc::clone(&self.db))
+            .detach(&params.resource, &params.field)
             .await
             .map_err(registry_error)?;
         self.schema_changed();
@@ -590,8 +683,18 @@ fn group_of(name: &str) -> ToolGroup {
     match name {
         // No `create_role` (role is a free-text column, not a table) or
         // `create_relation` (covered by `create_field`'s `relations` param).
-        "create_resource" | "update_resource" | "delete_resource" | "create_field"
-        | "update_field" | "delete_field" | "grant_permission" | "update_permission"
+        "create_resource"
+        | "update_resource"
+        | "delete_resource"
+        | "create_field"
+        | "update_field"
+        | "delete_field"
+        | "list_resource_fields"
+        | "attach_field"
+        | "update_resource_field"
+        | "detach_field"
+        | "grant_permission"
+        | "update_permission"
         | "delete_permission" => ToolGroup::Schema,
         "create_api_key" | "export_definition" => ToolGroup::Admin,
         _ => ToolGroup::Data,
@@ -638,7 +741,7 @@ fn forbidden(role: &str, table: &str) -> ErrorData {
 
 /// Strip `record.data` down to `visible`'s field names, mirroring the field
 /// projection the HTTP data plane applies via `to_resource_object`.
-fn project_record_data(mut record: Record, visible: &[FieldRow]) -> Record {
+fn project_record_data(mut record: Record, visible: &[ResourceField]) -> Record {
     let source = if let Value::Object(map) = record.data {
         map
     } else {
@@ -673,7 +776,7 @@ mod tests {
 
     use chrono::Utc;
     use db::{
-        Database, DatabaseError, DatabaseResult, DbListQuery, FieldRow, PermissionRow, Record,
+        Database, DatabaseError, DatabaseResult, DbListQuery, PermissionRow, Record, ResourceField,
         ResourceRow, Transaction,
     };
     use rmcp::handler::server::wrapper::Parameters;
@@ -692,7 +795,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct FakeDb {
         resources: Vec<ResourceRow>,
-        fields: Vec<FieldRow>,
+        fields: Vec<ResourceField>,
         permissions: Vec<PermissionRow>,
         records: Vec<Record>,
     }
@@ -714,7 +817,7 @@ mod tests {
         }
 
         #[must_use]
-        fn fields(mut self, fields: Vec<FieldRow>) -> Self {
+        fn fields(mut self, fields: Vec<ResourceField>) -> Self {
             self.fields = fields;
             self
         }
@@ -751,10 +854,11 @@ mod tests {
         }
     }
 
-    fn field_row(resource_id: Uuid, name: &str) -> FieldRow {
+    fn field_row(resource_id: Uuid, name: &str) -> ResourceField {
         let now = Utc::now();
-        FieldRow {
+        ResourceField {
             id: Uuid::new_v4(),
+            field_id: Uuid::new_v4(),
             resource_id,
             name: name.to_owned(),
             field_type: "string".to_owned(),
@@ -850,7 +954,7 @@ mod tests {
         // Mirrors the fixed SQL `db::Resources::find` issues, just enough to
         // resolve a resource by name or id plus its fields and permissions.
         async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
-            if sql.contains("FROM metadata_fields f") {
+            if sql.contains("FROM metadata_resource_fields rf") {
                 let resource_id = params
                     .first()
                     .and_then(Value::as_str)
@@ -859,7 +963,7 @@ mod tests {
                     .fields
                     .iter()
                     .filter(|f| Some(f.resource_id) == resource_id)
-                    .map(|f| serde_json::to_value(f).expect("FieldRow serializes"))
+                    .map(|f| serde_json::to_value(f).expect("ResourceField serializes"))
                     .collect());
             }
             if sql.contains("FROM metadata_permissions p") {
@@ -1330,18 +1434,22 @@ mod tests {
     }
 
     /// Every tool the router registers, alphabetized.
-    const ALL_TOOL_NAMES: [&str; 11] = [
+    const ALL_TOOL_NAMES: [&str; 15] = [
+        "attach_field",
         "create_field",
         "create_resource",
         "delete_field",
         "delete_permission",
         "delete_resource",
+        "detach_field",
         "get_record",
         "grant_permission",
         "list_records",
+        "list_resource_fields",
         "update_field",
         "update_permission",
         "update_resource",
+        "update_resource_field",
     ];
 
     #[test]
@@ -1404,6 +1512,10 @@ mod tests {
         assert_eq!(group_of("create_field"), ToolGroup::Schema);
         assert_eq!(group_of("update_field"), ToolGroup::Schema);
         assert_eq!(group_of("delete_field"), ToolGroup::Schema);
+        assert_eq!(group_of("list_resource_fields"), ToolGroup::Schema);
+        assert_eq!(group_of("attach_field"), ToolGroup::Schema);
+        assert_eq!(group_of("update_resource_field"), ToolGroup::Schema);
+        assert_eq!(group_of("detach_field"), ToolGroup::Schema);
         assert_eq!(group_of("grant_permission"), ToolGroup::Schema);
         assert_eq!(group_of("update_permission"), ToolGroup::Schema);
         assert_eq!(group_of("delete_permission"), ToolGroup::Schema);

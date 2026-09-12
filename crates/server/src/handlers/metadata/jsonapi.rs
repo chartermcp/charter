@@ -37,13 +37,25 @@ pub(crate) trait AsResource {
     fn as_resource(&self) -> Resource;
 }
 
+/// Build a `data.relationships` value with one entry per `(name, related_type, id)`.
+pub(crate) fn relationships(items: &[(&str, &'static str, Uuid)]) -> Value {
+    let map: serde_json::Map<String, Value> = items
+        .iter()
+        .map(|(name, related_type, id)| {
+            (
+                (*name).to_owned(),
+                serde_json::json!({
+                    "data": { "type": related_type, "id": id.to_string() }
+                }),
+            )
+        })
+        .collect();
+    Value::Object(map)
+}
+
 /// Build a `data.relationships` value pointing at a single related resource.
 pub(crate) fn one_relationship(name: &str, related_type: &'static str, id: Uuid) -> Value {
-    serde_json::json!({
-        name: {
-            "data": { "type": related_type, "id": id.to_string() }
-        }
-    })
+    relationships(&[(name, related_type, id)])
 }
 
 fn into_jsonapi_response<T: Serialize>(status: StatusCode, body: T) -> Response {

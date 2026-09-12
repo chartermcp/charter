@@ -25,8 +25,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
 use db::{
-    CreateField, CreatePermission, CreateResource, Database, Fields, Manager, Permissions,
-    Resources,
+    AttachField, CreateField, CreatePermission, CreateResource, Database, Fields, Manager,
+    Permissions, ResourceFields, Resources,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -245,21 +245,29 @@ pub async fn register_resource(
         .expect("create data table");
 
     let field_repo = Fields::new(Arc::clone(&db));
+    let resource_field_repo = ResourceFields::new(Arc::clone(&db));
     for spec in fields {
-        field_repo
+        let field = field_repo
             .create(CreateField {
-                resource_id: resource.id,
                 name: spec.name.to_owned(),
                 field_type: spec.field_type.to_owned(),
-                required: Some(spec.required),
-                sortable: Some(spec.sortable),
-                searchable: Some(spec.searchable),
                 enum_values: spec.enum_values.clone(),
                 relations: spec.relations.clone(),
                 ..Default::default()
             })
             .await
-            .expect("create field");
+            .expect("create field definition");
+        resource_field_repo
+            .attach(AttachField {
+                resource_id: resource.id,
+                field_id: field.id,
+                required: Some(spec.required),
+                sortable: Some(spec.sortable),
+                searchable: Some(spec.searchable),
+                ..Default::default()
+            })
+            .await
+            .expect("attach field to resource");
     }
 
     let perm_repo = Permissions::new(Arc::clone(&db));

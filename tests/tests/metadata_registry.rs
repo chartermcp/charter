@@ -67,7 +67,8 @@ async fn metadata_full_crud_lifecycles() {
     step_resources_full_crud_lifecycle(&app, &admin).await;
     step_resources_duplicate_name_is_409_conflict(&app, &admin).await;
     step_fields_full_crud_lifecycle(&app, &admin).await;
-    step_fields_unknown_resource_id_is_400_foreign_key(&app, &admin).await;
+    step_attach_unknown_resource_is_404(&app, &admin).await;
+    step_attach_unknown_field_is_404(&app, &admin).await;
     step_permissions_full_crud_lifecycle(&app, &admin).await;
     step_permissions_unknown_resource_id_is_400_foreign_key(&app, &admin).await;
     step_webhooks_full_crud_lifecycle(&app, &admin).await;
@@ -181,13 +182,13 @@ async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &re
 
 async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client) {
     step("fields_full_crud_lifecycle");
-    let resource_id = create_resource(app, admin, &unique_name("catalog")).await;
+    let resource_name = unique_name("catalog");
+    let resource_id = create_resource(app, admin, &resource_name).await;
     let field_name = unique_name("headline");
 
     let create = admin
         .post(app.url("/registry/fields"))
         .json(&json!({
-            "resource_id": resource_id,
             "name": field_name,
             "type": "string",
         }))
@@ -204,15 +205,15 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     assert_eq!(created["data"]["type"], json!("fields"));
     assert_eq!(created["data"]["attributes"]["name"], json!(field_name));
     assert_eq!(created["data"]["attributes"]["type"], json!("string"));
-    // Fields still expose a JSON:API relationship back to their parent resource.
-    assert_eq!(
-        created["data"]["relationships"]["resource"]["data"]["id"].as_str(),
-        Some(resource_id.to_string().as_str())
+    // A bare definition carries no relationship to any resource.
+    assert!(
+        created["data"]["relationships"].is_null(),
+        "a definition has no relationships: {created}"
     );
     let id = created["data"]["id"].as_str().expect("id").to_owned();
 
     let list = admin
-        .get(app.url(&format!("/registry/fields?resource_id={resource_id}")))
+        .get(app.url("/registry/fields"))
         .send()
         .await
         .expect("list fields");
@@ -224,8 +225,7 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
             .into_iter()
             .flatten()
             .any(|r| r["id"].as_str() == Some(id.as_str())),
-        // `resource_id` scoping must not accidentally hide the row it owns.
-        "scoped list should contain the field: {listed}"
+        "list should contain the field: {listed}"
     );
 
     let show = admin
@@ -235,15 +235,50 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
         .expect("get field");
     assert_eq!(show.status(), 200);
 
+    // Per-resource rules live on the binding, not the definition.
+    let attach = admin
+        .post(app.url(&format!("/registry/resources/{resource_name}/fields")))
+        .json(&json!({ "field": id, "required": false }))
+        .send()
+        .await
+        .expect("attach field");
+    assert_eq!(
+        attach.status(),
+        201,
+        "attach should be 201: {:?}",
+        attach.text().await.ok()
+    );
+    let attached: Value = attach.json().await.expect("attach json");
+    assert_eq!(attached["data"]["type"], json!("resource-fields"));
+    assert_eq!(
+        attached["data"]["relationships"]["resource"]["data"]["id"].as_str(),
+        Some(resource_id.to_string().as_str())
+    );
+    assert_eq!(
+        attached["data"]["relationships"]["field"]["data"]["id"].as_str(),
+        Some(id.as_str())
+    );
+
     let patch = admin
-        .patch(app.url(&format!("/registry/fields/{id}")))
+        .patch(app.url(&format!(
+            "/registry/resources/{resource_name}/fields/{field_name}"
+        )))
         .json(&json!({ "required": true }))
         .send()
         .await
-        .expect("patch field");
+        .expect("patch binding");
     assert_eq!(patch.status(), 200);
     let patched: Value = patch.json().await.expect("patch json");
     assert_eq!(patched["data"]["attributes"]["required"], json!(true));
+
+    let detach = admin
+        .delete(app.url(&format!(
+            "/registry/resources/{resource_name}/fields/{field_name}"
+        )))
+        .send()
+        .await
+        .expect("detach binding");
+    assert_eq!(detach.status(), 204);
 
     let delete = admin
         .delete(app.url(&format!("/registry/fields/{id}")))
@@ -259,28 +294,46 @@ async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client)
     assert_eq!(gone.status(), 404);
 }
 
-async fn step_fields_unknown_resource_id_is_400_foreign_key(
-    app: &TestApp,
-    admin: &reqwest::Client,
-) {
-    step("fields_unknown_resource_id_is_400_foreign_key");
-    let response = admin
+async fn step_attach_unknown_resource_is_404(app: &TestApp, admin: &reqwest::Client) {
+    step("attach_unknown_resource_is_404");
+    let field_name = unique_name("orphan_field");
+    let create = admin
         .post(app.url("/registry/fields"))
-        .json(&json!({
-            "resource_id": Uuid::new_v4(),
-            "name": unique_name("orphan"),
-            "type": "string",
-        }))
+        .json(&json!({ "name": field_name, "type": "string" }))
         .send()
         .await
-        .expect("create orphan field");
+        .expect("create field");
+    assert_eq!(create.status(), 201);
+    let created: Value = create.json().await.expect("create json");
+    let field_id = created["data"]["id"].as_str().expect("id").to_owned();
+
+    let response = admin
+        .post(app.url(&format!("/registry/resources/{}/fields", Uuid::new_v4())))
+        .json(&json!({ "field": field_id }))
+        .send()
+        .await
+        .expect("attach to unknown resource");
 
     let (status, body) = status_and_body(response).await;
-    assert_eq!(status, 400);
-    assert_eq!(
-        body["errors"][0]["code"].as_str(),
-        Some("foreign_key_violation")
-    );
+    assert_eq!(status, 404);
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("not_found"));
+}
+
+async fn step_attach_unknown_field_is_404(app: &TestApp, admin: &reqwest::Client) {
+    step("attach_unknown_field_is_404");
+    let resource_name = unique_name("catalog_two");
+    let _ = create_resource(app, admin, &resource_name).await;
+
+    let response = admin
+        .post(app.url(&format!("/registry/resources/{resource_name}/fields")))
+        .json(&json!({ "field": Uuid::new_v4().to_string() }))
+        .send()
+        .await
+        .expect("attach unknown field");
+
+    let (status, body) = status_and_body(response).await;
+    assert_eq!(status, 404);
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("not_found"));
 }
 
 async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client) {

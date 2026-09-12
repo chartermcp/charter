@@ -48,6 +48,7 @@ pub(super) struct ConfigPreview<'a> {
     pub would_remain: usize,
     pub resources: KindDiff,
     pub fields: KindDiff,
+    pub bindings: KindDiff,
     pub permissions: KindDiff,
     pub webhooks: KindDiff,
     pub config: &'a config::Config,

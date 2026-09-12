@@ -15,7 +15,10 @@
 
 use std::sync::Arc;
 
-use db::{CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions, Resources};
+use db::{
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions,
+    ResourceFields, Resources,
+};
 use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -50,16 +53,24 @@ async fn seed_notes_put_acl(app: &TestApp) -> Uuid {
         .expect("ensure_data_gin_index");
 
     let fields = Fields::new(Arc::clone(&db));
+    let resource_fields = ResourceFields::new(Arc::clone(&db));
     for name in ["title", "body", "secret"] {
-        fields
+        let field = fields
             .create(CreateField {
-                resource_id: resource.id,
                 name: name.to_owned(),
                 field_type: "string".to_owned(),
                 ..Default::default()
             })
             .await
             .expect("create field");
+        resource_fields
+            .attach(AttachField {
+                resource_id: resource.id,
+                field_id: field.id,
+                ..Default::default()
+            })
+            .await
+            .expect("attach field");
     }
 
     let permissions = Permissions::new(app.db());

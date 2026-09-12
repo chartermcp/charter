@@ -6,8 +6,9 @@ use serde_json::json;
 use types::Patch;
 use uuid::Uuid;
 
+use crate::resource_fields::RESOURCE_FIELD_SELECT;
 use crate::{
-    Database, DatabaseError, DatabaseExt, FieldRow, PermissionRow, Result, safe_table_name,
+    Database, DatabaseError, DatabaseExt, PermissionRow, ResourceField, Result, safe_table_name,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,7 +46,7 @@ pub struct UpdateResource {
 #[derive(Debug, Clone)]
 pub struct ResourceWithRelations {
     pub resource: ResourceRow,
-    pub fields: Vec<FieldRow>,
+    pub fields: Vec<ResourceField>,
     pub permissions: Vec<PermissionRow>,
 }
 
@@ -115,8 +116,10 @@ impl Resources {
 
         let fields = self
             .db
-            .query_as::<FieldRow>(
-                "SELECT to_jsonb(f) FROM metadata_fields f WHERE f.resource_id = $1::uuid ORDER BY f.name",
+            .query_as::<ResourceField>(
+                &format!(
+                    "{RESOURCE_FIELD_SELECT} WHERE rf.resource_id = $1::uuid ORDER BY f.name) x"
+                ),
                 &[json!(resource.id)],
             )
             .await?;

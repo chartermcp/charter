@@ -16,9 +16,11 @@ const TAG: &str = "metadata";
 /// the row's own id, `EXAMPLE_RESOURCE_ID` the parent resource it points at.
 const EXAMPLE_ID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const EXAMPLE_RESOURCE_ID: &str = "7b3e2c4a-1f6d-4b8e-9a0c-2d5e6f7a8b9c";
+const EXAMPLE_FIELD_ID: &str = "9c0a1b2d-4e5f-4a6b-8c7d-1e2f3a4b5c6d";
 const EXAMPLE_TIMESTAMP: &str = "2024-01-01T00:00:00Z";
 
-/// Append every `/registry/{entity}` and `/registry/{entity}/{id}` path.
+/// Append every `/registry/{entity}` and `/registry/{entity}/{id}` path, plus
+/// the nested `/registry/resources/{resource}/fields[/{field}]` bindings.
 /// Emitted only when the caller opted into registry routes.
 pub(crate) fn add_registry_paths(paths: &mut Map<String, Value>) {
     for entity in [
@@ -29,6 +31,46 @@ pub(crate) fn add_registry_paths(paths: &mut Map<String, Value>) {
     ] {
         entity_paths(paths, &entity);
     }
+    resource_fields_paths(paths);
+}
+
+/// The resource↔field binding paths. Nested under a resource rather than a
+/// flat `/registry/{key}` collection, so they're built by hand instead of
+/// through `entity_paths`.
+fn resource_fields_paths(paths: &mut Map<String, Value>) {
+    let e = resource_fields_entity();
+    paths.insert(
+        "/registry/resources/{resource}/fields".to_owned(),
+        json!({
+            "parameters": [id_or_name_path_parameter("resource")],
+            "get": list_op(&e),
+            "post": create_op(&e),
+        }),
+    );
+    paths.insert(
+        "/registry/resources/{resource}/fields/{field}".to_owned(),
+        json!({
+            "parameters": [
+                id_or_name_path_parameter("resource"),
+                id_or_name_path_parameter("field"),
+            ],
+            "get": get_op(&e),
+            "patch": update_op(&e),
+            "delete": delete_op(&e),
+        }),
+    );
+}
+
+/// A required path parameter that resolves by UUID or by name (used for the
+/// nested resource/field bindings, which accept either).
+fn id_or_name_path_parameter(name: &'static str) -> Value {
+    json!({
+        "name": name,
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" },
+        "description": "UUID or name"
+    })
 }
 
 /// Everything the generic operation builders need to emit one registry
@@ -250,56 +292,116 @@ fn fields_entity() -> Entity {
     Entity {
         key: "fields",
         singular: "field",
-        note: "",
+        note: "A field is a reusable definition, shared across resources; per-resource \
+               rules (`required`, `sortable`, …) live on the binding at \
+               `/registry/resources/{resource}/fields`.",
         create_schema: json!({
             "type": "object",
-            "required": ["resource_id", "name", "type"],
+            "required": ["name", "type"],
             "properties": {
-                "resource_id": { "type": "string", "format": "uuid" },
                 "name": { "type": "string" },
                 "type": field_type,
-                "required": { "type": "boolean", "default": false },
-                "sortable": { "type": "boolean", "default": false },
-                "searchable": { "type": "boolean", "default": false },
-                "unique": { "type": "boolean", "default": false },
                 "display_name": { "type": ["string", "null"] },
                 "description": { "type": ["string", "null"] },
                 "content_type": { "type": ["string", "null"] },
-                "default_value": { "description": "Any JSON value; the column default" },
                 "enum_values": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Required when `type` is `enum`" },
-                "validations": { "type": ["array", "null"], "items": { "type": "object" } },
-                "generated_from": { "description": "Generator spec for computed fields" },
                 "relations": { "type": ["object", "null"], "description": "Required when `type` is `relation` (`resource`, `field`, `type`)" }
             }
         }),
         create_example: json!({
-            "resource_id": EXAMPLE_RESOURCE_ID,
             "name": "price",
             "type": "number",
+            "display_name": "Price"
+        }),
+        update_schema: json!({
+            "type": "object",
+            "properties": {
+                "type": { "type": "string" },
+                "display_name": { "type": ["string", "null"] },
+                "description": { "type": ["string", "null"] },
+                "content_type": { "type": ["string", "null"] },
+                "enum_values": { "type": ["array", "null"], "items": { "type": "string" } },
+                "relations": { "type": ["object", "null"] }
+            }
+        }),
+        update_example: json!({ "description": "Unit price in USD" }),
+        resource_schema: resource_object_schema(
+            "fields",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "type": { "type": "string" },
+                    "display_name": { "type": ["string", "null"] },
+                    "description": { "type": ["string", "null"] },
+                    "content_type": { "type": ["string", "null"] },
+                    "enum_values": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "relations": { "type": ["object", "null"] },
+                    "created_at": { "type": "string", "format": "date-time" },
+                    "updated_at": { "type": "string", "format": "date-time" }
+                }
+            }),
+            None,
+        ),
+        resource_example: resource_object_example(
+            "fields",
+            json!({
+                "name": "price",
+                "type": "number",
+                "display_name": "Price",
+                "description": null,
+                "content_type": null,
+                "enum_values": null,
+                "relations": null,
+                "created_at": EXAMPLE_TIMESTAMP,
+                "updated_at": EXAMPLE_TIMESTAMP
+            }),
+            None,
+        ),
+    }
+}
+
+/// The resource↔field binding: per-resource rules layered onto a shared
+/// [`fields_entity`] definition.
+fn resource_fields_entity() -> Entity {
+    Entity {
+        key: "resource-fields",
+        singular: "resource field",
+        note: "",
+        create_schema: json!({
+            "type": "object",
+            "required": ["field"],
+            "properties": {
+                "field": { "type": "string", "description": "Field id or name to attach" },
+                "required": { "type": "boolean", "default": false },
+                "sortable": { "type": "boolean", "default": false },
+                "searchable": { "type": "boolean", "default": false },
+                "unique": { "type": "boolean", "default": false },
+                "default_value": { "description": "Any JSON value; the column default" },
+                "validations": { "type": ["array", "null"], "items": { "type": "object" } },
+                "generated_from": { "description": "Generator spec for computed fields" }
+            }
+        }),
+        create_example: json!({
+            "field": "price",
             "required": true,
             "sortable": true
         }),
         update_schema: json!({
             "type": "object",
             "properties": {
-                "type": { "type": "string" },
                 "required": { "type": "boolean" },
                 "sortable": { "type": "boolean" },
                 "searchable": { "type": "boolean" },
                 "unique": { "type": "boolean" },
-                "display_name": { "type": ["string", "null"] },
-                "description": { "type": ["string", "null"] },
-                "content_type": { "type": ["string", "null"] },
                 "default_value": {},
-                "enum_values": { "type": ["array", "null"], "items": { "type": "string" } },
                 "validations": { "type": ["array", "null"], "items": { "type": "object" } },
-                "generated_from": {},
-                "relations": { "type": ["object", "null"] }
+                "generated_from": {}
             }
         }),
         update_example: json!({ "searchable": true }),
         resource_schema: resource_object_schema(
-            "fields",
+            "resource-fields",
             json!({
                 "type": "object",
                 "properties": {
@@ -321,10 +423,10 @@ fn fields_entity() -> Entity {
                     "updated_at": { "type": "string", "format": "date-time" }
                 }
             }),
-            Some(resource_relationship_schema()),
+            Some(resource_and_field_relationship_schema()),
         ),
         resource_example: resource_object_example(
-            "fields",
+            "resource-fields",
             json!({
                 "name": "price",
                 "type": "number",
@@ -343,7 +445,7 @@ fn fields_entity() -> Entity {
                 "created_at": EXAMPLE_TIMESTAMP,
                 "updated_at": EXAMPLE_TIMESTAMP
             }),
-            Some(resource_relationship_example()),
+            Some(resource_and_field_relationship_example()),
         ),
     }
 }
@@ -588,6 +690,47 @@ fn resource_relationship_example() -> Value {
     })
 }
 
+/// `relationships` sub-schema for a resource↔field binding: points at both
+/// the resource and the field definition it binds.
+fn resource_and_field_relationship_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "resource": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "type": { "type": "string", "const": "resources" },
+                            "id": { "type": "string", "format": "uuid" }
+                        }
+                    }
+                }
+            },
+            "field": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "type": { "type": "string", "const": "fields" },
+                            "id": { "type": "string", "format": "uuid" }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn resource_and_field_relationship_example() -> Value {
+    json!({
+        "resource": { "data": { "type": "resources", "id": EXAMPLE_RESOURCE_ID } },
+        "field": { "data": { "type": "fields", "id": EXAMPLE_FIELD_ID } }
+    })
+}
+
 /// Retry policy object (`RetryConfigInput`). Nullable in every context it
 /// appears.
 fn retry_config_schema() -> Value {
@@ -619,6 +762,11 @@ mod tests {
         ("/registry/permissions/{id}", &["get", "patch", "delete"]),
         ("/registry/webhooks", &["get", "post"]),
         ("/registry/webhooks/{id}", &["get", "patch", "delete"]),
+        ("/registry/resources/{resource}/fields", &["get", "post"]),
+        (
+            "/registry/resources/{resource}/fields/{field}",
+            &["get", "patch", "delete"],
+        ),
     ];
 
     #[test]
@@ -651,7 +799,7 @@ mod tests {
             .iter()
             .filter_map(Value::as_str)
             .collect();
-        assert_eq!(required, vec!["resource_id", "name", "type"]);
+        assert_eq!(required, vec!["name", "type"]);
         assert_eq!(content["example"]["type"].as_str(), Some("number"));
     }
 
@@ -716,16 +864,38 @@ mod tests {
     }
 
     #[test]
-    fn related_entities_carry_resource_relationship() {
+    fn permissions_carry_resource_relationship() {
         let spec = build_spec(&[], &[], &[], true);
-        for key in ["fields", "permissions"] {
-            let example = &spec["paths"][&format!("/registry/{key}")]["get"]["responses"]["200"]["content"]
-                [schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
-            assert_eq!(
-                example["relationships"]["resource"]["data"]["type"].as_str(),
-                Some("resources"),
-                "{key} entries point at their resource"
-            );
-        }
+        let example = &spec["paths"]["/registry/permissions"]["get"]["responses"]["200"]["content"]
+            [schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
+        assert_eq!(
+            example["relationships"]["resource"]["data"]["type"].as_str(),
+            Some("resources"),
+        );
+    }
+
+    #[test]
+    fn field_definitions_carry_no_binding_relationship() {
+        // Fields are reusable across resources, so a definition has no
+        // `resource` relationship — only a binding does.
+        let spec = build_spec(&[], &[], &[], true);
+        let example = &spec["paths"]["/registry/fields"]["get"]["responses"]["200"]["content"]
+            [schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
+        assert!(example["relationships"].is_null());
+    }
+
+    #[test]
+    fn resource_fields_carry_resource_and_field_relationships() {
+        let spec = build_spec(&[], &[], &[], true);
+        let example = &spec["paths"]["/registry/resources/{resource}/fields"]["get"]["responses"]["200"]
+            ["content"][schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
+        assert_eq!(
+            example["relationships"]["resource"]["data"]["type"].as_str(),
+            Some("resources")
+        );
+        assert_eq!(
+            example["relationships"]["field"]["data"]["type"].as_str(),
+            Some("fields")
+        );
     }
 }

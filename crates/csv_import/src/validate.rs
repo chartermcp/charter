@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use db::FieldRow;
+use db::ResourceField;
 use serde_json::{Map, Value};
 
 use crate::coerce::{Coerced, coerce};
@@ -34,14 +34,14 @@ pub struct ValidatedRow {
 /// catch them as `unknown_headers`.
 pub fn validate_rows(
     parsed: &ParsedCsv,
-    writable_fields: &[FieldRow],
+    writable_fields: &[ResourceField],
 ) -> Result<Vec<ValidatedRow>, RowErrors> {
     let specs: Vec<FieldSpec<'_>> = writable_fields.iter().map(FieldSpec::from).collect();
     validate_rows_with(parsed, &specs)
 }
 
 /// [`validate_rows`] against borrowed field attributes, for a caller whose
-/// fields aren't `FieldRow`s.
+/// fields aren't `ResourceField`s.
 pub fn validate_rows_with(
     parsed: &ParsedCsv,
     writable_fields: &[FieldSpec<'_>],
@@ -129,17 +129,18 @@ const fn has_usable_default(field: &FieldSpec<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::FieldRow;
+    use db::ResourceField;
     use serde_json::json;
     use uuid::Uuid;
 
     use super::{ParsedCsv, validate_rows};
 
-    /// Minimal `FieldRow` builder; callers override individual columns with
-    /// struct-update syntax (`FieldRow { required: true, ..field(...) }`).
-    fn field(name: &str, field_type: &str) -> FieldRow {
-        FieldRow {
+    /// Minimal `ResourceField` builder; callers override individual columns with
+    /// struct-update syntax (`ResourceField { required: true, ..field(...) }`).
+    fn field(name: &str, field_type: &str) -> ResourceField {
+        ResourceField {
             id: Uuid::new_v4(),
+            field_id: Uuid::new_v4(),
             resource_id: Uuid::new_v4(),
             name: name.to_owned(),
             field_type: field_type.to_owned(),
@@ -163,49 +164,49 @@ mod tests {
     /// Mirrors the `properties` resource shape from `examples/homes.yaml`.
     /// `zip_code` is deliberately required and absent from the CSV headers
     /// below.
-    fn properties_writable_fields() -> Vec<FieldRow> {
+    fn properties_writable_fields() -> Vec<ResourceField> {
         vec![
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("title", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("price", "number")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("bedrooms", "number")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("bathrooms", "number")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 enum_values: Some(json!(["house", "condo", "townhouse", "apartment"])),
                 ..field("property_type", "enum")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 default_value: Some(json!("active")),
                 enum_values: Some(json!(["active", "pending", "sold"])),
                 ..field("status", "enum")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("address", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("city", "string")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 enum_values: Some(json!(["TX", "CA"])),
                 ..field("state", "enum")
             },
-            FieldRow {
+            ResourceField {
                 required: true,
                 ..field("zip_code", "string")
             },

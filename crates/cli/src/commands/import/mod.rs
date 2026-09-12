@@ -322,6 +322,7 @@ impl ImportArgs {
                 would_remain: totals.would_remain,
                 resources: json::KindDiff::from_counts(plan.resource_counts()),
                 fields: json::KindDiff::from_counts(plan.field_counts()),
+                bindings: json::KindDiff::from_counts(plan.binding_counts()),
                 permissions: json::KindDiff::from_counts(plan.permission_counts()),
                 webhooks: json::KindDiff::from_counts(plan.webhook_counts()),
                 config: cfg,
@@ -349,11 +350,9 @@ impl ImportArgs {
                 vec![
                     entry.name.clone(),
                     entry.change.as_str().to_owned(),
-                    source
-                        .fields
-                        .iter()
-                        .filter(|f| f.resource_name == entry.name)
-                        .count()
+                    resource
+                        .map(|r| r.fields.len())
+                        .unwrap_or_default()
                         .to_string(),
                     source
                         .permissions
@@ -371,6 +370,32 @@ impl ImportArgs {
             &resources,
             "resource",
             "resources",
+        )?;
+
+        let fields: Vec<Vec<String>> = plan
+            .fields
+            .iter()
+            .map(|entry| vec![entry.name.clone(), entry.change.as_str().to_owned()])
+            .collect();
+        table::section("Fields", &["NAME", "CHANGE"], &fields, "field", "fields")?;
+
+        let bindings: Vec<Vec<String>> = plan
+            .bindings
+            .iter()
+            .map(|entry| {
+                vec![
+                    entry.resource_name.clone(),
+                    entry.field.clone(),
+                    entry.change.as_str().to_owned(),
+                ]
+            })
+            .collect();
+        table::section(
+            "Bindings",
+            &["RESOURCE", "FIELD", "CHANGE"],
+            &bindings,
+            "binding",
+            "bindings",
         )?;
 
         let webhooks: Vec<Vec<String>> = plan
@@ -408,7 +433,13 @@ impl ImportArgs {
                 plan.fields
                     .iter()
                     .filter(|e| e.change == config::Change::WouldRemain)
-                    .map(|e| vec!["field".to_owned(), e.label()]),
+                    .map(|e| vec!["field".to_owned(), e.name.clone()]),
+            )
+            .chain(
+                plan.bindings
+                    .iter()
+                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .map(|e| vec!["binding".to_owned(), e.label()]),
             )
             .chain(
                 plan.permissions
@@ -581,11 +612,7 @@ impl ImportArgs {
                     return Ok(None);
                 }
                 let parsed = item.rows()?;
-                let specs: Vec<_> = item
-                    .fields
-                    .iter()
-                    .map(|f| infer::field_spec(&f.field))
-                    .collect();
+                let specs: Vec<_> = item.fields.iter().map(infer::field_spec).collect();
                 Ok(Some(csv_import::preview_with(&parsed, &specs)))
             })
             .collect::<crate::Result<_>>()?;
@@ -643,24 +670,31 @@ impl ImportArgs {
     }
 }
 
-/// Every field and permission has to name a resource the same file declares:
-/// `config::Store::import` resolves those names against the file's own
-/// `resources` list only, never against what the database already has, so an
-/// undeclared name fails the whole import. Caught here to name every offender
-/// at once, and to catch them with no database at all.
+/// Every permission has to name a resource, and every resource↔field binding
+/// has to name a field, that the same file declares: `config::Store::import`
+/// resolves those names against the file's own `resources`/`fields` lists
+/// only, never against what the database already has, so an undeclared name
+/// fails the whole import. Caught here to name every offender at once, and to
+/// catch them with no database at all.
 fn check_resource_references(cfg: &config::Config) -> crate::Result<()> {
-    let declared: std::collections::HashSet<&str> =
+    let declared_resources: std::collections::HashSet<&str> =
         cfg.resources.iter().map(|r| r.name.as_str()).collect();
+    let declared_fields: std::collections::HashSet<&str> =
+        cfg.fields.iter().map(|f| f.name.as_str()).collect();
 
     let orphans: Vec<String> = cfg
-        .fields
+        .resources
         .iter()
-        .filter(|f| !declared.contains(f.resource_name.as_str()))
-        .map(|f| format!("field `{}` needs resource `{}`", f.name, f.resource_name))
+        .flat_map(|r| {
+            r.fields
+                .iter()
+                .filter(|b| !declared_fields.contains(b.field.as_str()))
+                .map(move |b| format!("resource `{}` binds undeclared field `{}`", r.name, b.field))
+        })
         .chain(
             cfg.permissions
                 .iter()
-                .filter(|p| !declared.contains(p.resource_name.as_str()))
+                .filter(|p| !declared_resources.contains(p.resource_name.as_str()))
                 .map(|p| {
                     format!(
                         "permission `{}` for role `{}` needs resource `{}`",
@@ -868,33 +902,32 @@ mod tests {
     }
 
     #[test]
-    fn a_config_that_declares_every_resource_it_references_passes() {
+    fn a_config_that_declares_every_resource_and_field_it_references_passes() {
         let cfg = config::from_yaml(
-            "resources:\n  - name: posts\nfields:\n  - resourceName: posts\n    name: title\n    \
-             type: string\npermissions:\n  - resourceName: posts\n    role: public\n    action: \
-             read\n",
+            "resources:\n  - name: posts\n    fields:\n      - field: title\nfields:\n  - name: \
+             title\n    type: string\npermissions:\n  - resourceName: posts\n    role: public\n    \
+             action: read\n",
         )
         .unwrap();
-        check_resource_references(&cfg).expect("posts is declared");
+        check_resource_references(&cfg).expect("posts and title are declared");
     }
 
     /// `Store::import` resolves these against the file alone, so an
     /// undeclared name is a guaranteed failure — worth catching before the
     /// database is even reached.
     #[test]
-    fn a_config_referencing_an_undeclared_resource_is_rejected() {
+    fn a_config_referencing_an_undeclared_resource_or_field_is_rejected() {
         let cfg = config::from_yaml(
-            "resources:\n  - name: posts\nfields:\n  - resourceName: authors\n    name: bio\n    \
-             type: string\npermissions:\n  - resourceName: tags\n    role: public\n    action: \
-             read\n",
+            "resources:\n  - name: posts\n    fields:\n      - field: bio\npermissions:\n  - \
+             resourceName: tags\n    role: public\n    action: read\n",
         )
         .unwrap();
-        let err = check_resource_references(&cfg).expect_err("authors and tags are undeclared");
+        let err = check_resource_references(&cfg).expect_err("bio and tags are undeclared");
 
         assert_eq!(err.code(), crate::Code::ImportUndeclaredResource);
         let detail = err.detail().expect("the orphans are listed as detail");
         assert!(
-            detail.contains("field `bio` needs resource `authors`"),
+            detail.contains("resource `posts` binds undeclared field `bio`"),
             "{detail}"
         );
         assert!(

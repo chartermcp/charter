@@ -46,13 +46,12 @@ mod manager;
 mod permissions;
 mod query;
 pub mod queue;
+mod resource_fields;
 mod resources;
 mod schema;
 mod webhooks;
 
-pub use fields::{
-    Cardinality, CreateField, FieldRow, Fields, FieldsFilter, RelationConfig, UpdateField,
-};
+pub use fields::{Cardinality, CreateField, FieldRow, Fields, RelationConfig, UpdateField};
 pub use imports::{
     CreateCsvImport, CreateCsvImportRow, CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate,
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
@@ -67,6 +66,10 @@ pub use permissions::{
     CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };
 pub use queue::{BatchRow, Batches, ClaimedJob, CreateBatch, EnqueueJob, JobRow, Jobs};
+pub use resource_fields::{
+    AttachField, ResourceField, ResourceFieldRow, ResourceFields, ResourceFieldsFilter,
+    UpdateResourceField,
+};
 pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
 };

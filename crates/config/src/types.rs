@@ -27,16 +27,51 @@ pub struct Resource {
     pub read_only: bool,
     #[serde(default)]
     pub allow_anonymous_access: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldBinding>,
 }
 
-#[expect(clippy::struct_excessive_bools)] // mirrors the field row 1:1 in YAML & DB
+impl Resource {
+    /// Equality used by [`crate::diff::diff`] for the resource-level entry:
+    /// compares only the resource's own attributes, since its bindings get
+    /// their own `BindingEntry` diff.
+    pub(crate) fn attrs_eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.description == other.description
+            && self.enabled == other.enabled
+            && self.read_only == other.read_only
+            && self.allow_anonymous_access == other.allow_anonymous_access
+    }
+}
+
+/// A reusable field definition. Per-resource rules (`required`, `sortable`,
+/// …) live on the [`FieldBinding`] attaching this definition to a resource,
+/// not here.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Field {
-    pub resource_name: String,
     pub name: String,
     #[serde(rename = "type")]
     pub ty: FieldType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enum_values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relations: Option<Relation>,
+}
+
+/// Attaches a field definition (by name) onto a resource, carrying the
+/// per-resource rules the old flat `Field` used to hold directly.
+#[expect(clippy::struct_excessive_bools)] // mirrors the binding row 1:1 in YAML & DB
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldBinding {
+    pub field: String,
     #[serde(default)]
     pub required: bool,
     #[serde(default)]
@@ -45,22 +80,12 @@ pub struct Field {
     pub searchable: bool,
     #[serde(default)]
     pub unique: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content_type: Option<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub default_value: Value,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub enum_values: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub validations: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated_from: Option<GeneratedFrom>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relations: Option<Relation>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -114,6 +139,12 @@ impl FieldType {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedFrom {
+    // Accepts both spellings on the way in: YAML/TOML write `sourceField`
+    // like the rest of the wire format, but `source_field` (snake_case) is
+    // what `registry::rules::check_binding_shape` requires in the stored
+    // `generated_from` column — `crate::convert` renders it that way on the
+    // way out, and export reads it back through this alias.
+    #[serde(alias = "source_field")]
     pub source_field: String,
     pub transform: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -15,7 +15,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
-use db::{Fields, FieldsFilter, Permissions, PermissionsFilter, Resources};
+use db::{Permissions, PermissionsFilter, ResourceFields, ResourceFieldsFilter, Resources};
 use serde_json::Value;
 
 use crate::middleware::require_admin::unauthorized;
@@ -96,8 +96,8 @@ async fn build(
         .list()
         .await
         .map_err(|err| internal_error(&format!("failed to list resources: {err}")))?;
-    let fields = Fields::new(Arc::clone(&db))
-        .list(FieldsFilter::default())
+    let fields = ResourceFields::new(Arc::clone(&db))
+        .list(ResourceFieldsFilter::default())
         .await
         .map_err(|err| internal_error(&format!("failed to list fields: {err}")))?;
     let permissions = Permissions::new(db)

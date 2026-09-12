@@ -27,8 +27,11 @@
 
 use std::sync::Arc;
 
-use db::{CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions, Resources};
-use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
+use db::{
+    AttachField, CreateField, CreatePermission, CreateResource, Manager, Permissions,
+    ResourceFields, Resources,
+};
+use integration_tests::{TestApp, assert_json_api_error, ensure_field, step, unique_email};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -64,15 +67,23 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
         .await
         .expect("ensure_data_gin_index");
 
-    Fields::new(Arc::clone(&db))
-        .create(CreateField {
-            resource_id: resource.id,
+    let title = ensure_field(
+        &db,
+        CreateField {
             name: "title".to_owned(),
             field_type: "string".to_owned(),
             ..Default::default()
+        },
+    )
+    .await;
+    ResourceFields::new(Arc::clone(&db))
+        .attach(AttachField {
+            resource_id: resource.id,
+            field_id: title.id,
+            ..Default::default()
         })
         .await
-        .expect("create title field");
+        .expect("attach title field");
 
     let table = db::safe_table_name(name);
     let _row_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

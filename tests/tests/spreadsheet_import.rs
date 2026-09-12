@@ -31,21 +31,23 @@ use uuid::Uuid;
 /// `Name` (string), `Score` (float), and `Active` (boolean).
 fn inferred_config() -> config::Config {
     let field = |name: &str, ty: config::FieldType, display: Option<&str>| config::Field {
-        resource_name: "people".to_owned(),
         name: name.to_owned(),
         ty,
+        display_name: display.map(str::to_owned),
+        description: None,
+        content_type: None,
+        enum_values: Vec::new(),
+        relations: None,
+    };
+    let binding = |name: &str| config::FieldBinding {
+        field: name.to_owned(),
         required: false,
         sortable: false,
         searchable: false,
         unique: false,
-        display_name: display.map(str::to_owned),
-        description: None,
-        content_type: None,
         default_value: Value::Null,
-        enum_values: Vec::new(),
         validations: Vec::new(),
         generated_from: None,
-        relations: None,
     };
 
     config::Config {
@@ -55,6 +57,7 @@ fn inferred_config() -> config::Config {
             enabled: true,
             read_only: false,
             allow_anonymous_access: false,
+            fields: vec![binding("name"), binding("score"), binding("active")],
         }],
         fields: vec![
             field("name", config::FieldType::String, Some("Name")),

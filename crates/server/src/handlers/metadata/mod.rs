@@ -11,6 +11,7 @@ pub(crate) mod fields;
 pub(crate) mod inputs;
 pub(crate) mod jsonapi;
 pub(crate) mod permissions;
+pub(crate) mod resource_fields;
 pub(crate) mod resources;
 pub(crate) mod webhooks;
 
@@ -27,10 +28,20 @@ pub fn router(state: AppState) -> Router {
             get(resources::list).post(resources::create),
         )
         .route(
-            "/registry/resources/{id}",
+            "/registry/resources/{resource}",
             get(resources::get)
                 .patch(resources::update)
                 .delete(resources::delete),
+        )
+        .route(
+            "/registry/resources/{resource}/fields",
+            get(resource_fields::list).post(resource_fields::attach),
+        )
+        .route(
+            "/registry/resources/{resource}/fields/{field}",
+            get(resource_fields::get)
+                .patch(resource_fields::update)
+                .delete(resource_fields::detach),
         )
         .route(
             "/registry/permissions",

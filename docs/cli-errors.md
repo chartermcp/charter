@@ -69,7 +69,7 @@ wrong costs nothing.
 | Code | Exit | Fires when | What to do |
 | --- | --- | --- | --- |
 | `args.missing_required` | 2 | A required argument is missing and the CLI has no way to ask for it, because `--json` never prompts and neither does a pipe. | Pass it on the command line, or re-run on a terminal to be prompted. |
-| `args.confirmation_required` | 6 | A destructive command ran without `--yes`. That means `migrate --reset`, or `delete` under `resources`, `fields` or `permissions`. | Re-run with `--yes` once you have read what it removes. |
+| `args.confirmation_required` | 6 | A destructive command ran without `--yes`. That means `migrate --reset`; `delete` under `resources`, `fields` or `permissions`; `resources detach`; or `import config --prune`. | Re-run with `--yes` once you have read what it removes. |
 
 ### `config.*`
 
@@ -81,7 +81,7 @@ The environment and config files.
 | `config.invalid_env` | 5 | A variable is set to something that doesn't parse, e.g. a non-numeric port. | The message names the variable and the value it got. |
 | `config.env_file_unreadable` | 5 | `--env-file` names a file the CLI cannot read. | Check the path. The implicit `./.env` is optional, so its absence is never an error. |
 | `config.env_file_malformed` | 5 | An env-file line is not `KEY=VALUE`. Reported as `path:line`. | Fix that line. The parser skips blank lines and `#` comments, and accepts `export KEY=VALUE`. |
-| `config.invalid_file` | 5 | A config file failed to parse, validate, or apply. | `charter export` writes a valid file you can diff against. |
+| `config.invalid_file` | 5 | A config file failed to parse, validate, or apply — including a binding naming a field, or a field/permission naming a resource, that the applied database state doesn't have. | `charter export` writes a valid file you can diff against. |
 
 ### `db.*`
 
@@ -111,6 +111,7 @@ Resources, fields and permissions.
 | `registry.not_found` | 3 | The registry has no such record. | List what exists with the matching `ls` command. |
 | `registry.provisioning_incomplete` | 1 | Metadata committed but the table or index behind it did not. These steps are deliberately not transactional. | The error names two ways out. Re-run the idempotent command, or delete and retry. |
 | `registry.concurrent_modification` | 4 | Something else changed or removed the record while the command ran. | Re-run to see the current state. |
+| `registry.bound` | 1 | Field definition is still bound to one or more resources; detach it first. | Run `charter resources detach <resource> <field>` for each resource it's bound to, then retry. |
 
 ### `lookup.*`
 
@@ -143,7 +144,7 @@ CSV and spreadsheet import.
 | `import.parse_failed` | 1 | A CSV or spreadsheet could not be parsed. The message names the file. | Check the file is the format the subcommand expects. |
 | `import.sheet_not_found` | 1 | The workbook has no sheet by that name. | The detail lists the sheets it does have. Pass one with `--sheet`. |
 | `import.unusable_column` | 1 | A column's header or contents can't become a field, because the header holds no letters or digits, collides with a record's own columns, or maps to the same field as another column. Also fires when the file has no columns at all. | Rename the column in the file, or pass `--resource`. |
-| `import.undeclared_resource` | 1 | The file references a resource it does not declare. | The detail lists each one. Add a `[[resources]]` entry, or drop the reference. |
+| `import.undeclared_resource` | 1 | A resource↔field binding names a field, or a permission names a resource, the file does not declare. | The detail lists each one. Add the missing `[[fields]]`/`[[resources]]` entry, or drop the reference. |
 | `import.row_invalid` | 1 | Rows do not match the resource's fields, or the file has no data rows. | The detail names the offending rows. |
 | `import.row_limit` | 1 | The file has more rows than one import accepts. | Split it into batches. |
 

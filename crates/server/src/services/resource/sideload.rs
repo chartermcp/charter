@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use db::{Cardinality, FieldRow, Record, ResourceWithRelations};
+use db::{Cardinality, Record, ResourceField, ResourceWithRelations};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use validation::ParamError;
@@ -102,7 +102,7 @@ struct Frame<'a> {
     /// rows freshly fetched via `list_by_ids`, so only the root avoids a
     /// clone of every parent record (including its arbitrary-size `data`).
     records: Cow<'a, [Record]>,
-    allowed_fields: Vec<FieldRow>,
+    allowed_fields: Vec<ResourceField>,
     subtree: IncludeTree,
     /// `true` only for the parent frame; child frames don't emit
     /// relationships blocks on included resources (v1 keeps `included` flat).

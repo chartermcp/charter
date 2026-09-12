@@ -63,9 +63,11 @@ impl Store {
         sync::import(&self.pool, cfg, &self.telemetry).await
     }
 
-    /// Delete resources, fields, permissions, and webhooks present in the
+    /// Delete resources, bindings, permissions, and webhooks present in the
     /// database but missing from `cfg`. Deleting a resource also drops its
-    /// data table (and cascades its fields and permissions).
+    /// data table (and cascades its bindings and permissions). Field
+    /// *definitions* are never pruned — remove those via `charter fields
+    /// delete` once nothing binds them.
     pub async fn prune(&self, cfg: &Config) -> Result<PruneReport> {
         sync::prune(&self.pool, cfg, &self.telemetry).await
     }
