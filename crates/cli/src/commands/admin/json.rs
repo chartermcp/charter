@@ -99,7 +99,7 @@ mod tests {
             email: "jane@example.com",
             name: "Jane Doe",
             admin_since: json!(TIMESTAMP),
-            key: "sna_secret",
+            key: "crt_secret",
         };
 
         let value = serde_json::to_value(&created).unwrap();
@@ -108,7 +108,7 @@ mod tests {
         let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, ["admin_since", "email", "id", "key", "name"]);
-        assert_eq!(object["key"], json!("sna_secret"));
+        assert_eq!(object["key"], json!("crt_secret"));
         assert!(object.get("token_hash").is_none());
     }
 

@@ -2,7 +2,7 @@
 //!
 //! - Session cookies are 32 random bytes emitted as URL-safe base64 (no
 //!   padding). Stored verbatim in `session.token`.
-//! - API keys carry a configurable prefix (default `sna_`) plus 32 random
+//! - API keys carry a configurable prefix (default `crt_`) plus 32 random
 //!   bytes. Stored in `api_keys.token_hash` as SHA-256(base64url-no-pad) of
 //!   the full plaintext.
 //!
@@ -14,8 +14,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
-/// Default prefix every Charter API key carries (`sna_…`).
-pub const DEFAULT_API_KEY_PREFIX: &str = "sna_";
+/// Default prefix every Charter API key carries (`crt_…`).
+pub const DEFAULT_API_KEY_PREFIX: &str = "crt_";
 
 /// 32 random bytes (256 bits of entropy), URL-safe base64, no padding.
 /// Length is 43 characters.
@@ -46,7 +46,7 @@ pub fn hash_api_key(plaintext: &str) -> String {
 }
 
 /// First `n` characters of the plaintext key, stored in `token_prefix` as a
-/// display hint (e.g. `sna_ab…`). Callers pass 6.
+/// display hint (e.g. `crt_ab…`). Callers pass 6.
 pub fn key_prefix_hint(plaintext: &str, n: usize) -> String {
     plaintext.chars().take(n).collect()
 }
@@ -71,15 +71,15 @@ mod tests {
     #[test]
     fn api_key_starts_with_prefix() {
         let k = random_api_key(DEFAULT_API_KEY_PREFIX);
-        assert!(k.starts_with("sna_"));
+        assert!(k.starts_with("crt_"));
         // prefix (4) + 32-byte base64url (43) = 47 chars
         assert_eq!(k.len(), 47);
     }
 
     #[test]
     fn hash_is_deterministic_and_43_chars() {
-        let h1 = hash_api_key("sna_example");
-        let h2 = hash_api_key("sna_example");
+        let h1 = hash_api_key("crt_example");
+        let h2 = hash_api_key("crt_example");
         assert_eq!(h1, h2, "same input → same hash");
         assert_eq!(h1.len(), 43, "SHA-256 base64url no-pad is 43 chars");
     }
@@ -91,6 +91,6 @@ mod tests {
 
     #[test]
     fn prefix_hint_takes_first_n_chars() {
-        assert_eq!(key_prefix_hint("sna_abcdef0123", 6), "sna_ab");
+        assert_eq!(key_prefix_hint("crt_abcdef0123", 6), "crt_ab");
     }
 }

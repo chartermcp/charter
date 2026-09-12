@@ -149,7 +149,7 @@ async fn step_rejects_a_key_with_no_owner(app: &TestApp) {
 
     let orphan =
         sqlx::query("INSERT INTO metadata_api_keys (token_prefix, token_hash) VALUES ($1, $2)")
-            .bind("sna_aa")
+            .bind("crt_aa")
             .bind(Uuid::new_v4().to_string())
             .execute(&app.pool)
             .await;

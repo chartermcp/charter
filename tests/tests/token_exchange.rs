@@ -57,7 +57,7 @@ async fn step_succeeds_with_correct_password(app: &TestApp) {
     let key = body["meta"]["token"]
         .as_str()
         .expect("plaintext token in meta");
-    assert!(key.starts_with("sna_"), "token should be a Charter api-key");
+    assert!(key.starts_with("crt_"), "token should be a Charter api-key");
     assert_eq!(body["meta"]["user"]["email"].as_str(), Some(email.as_str()));
 
     let whoami = anon

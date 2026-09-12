@@ -131,7 +131,7 @@ async fn step_metadata_rejects_a_plain_user_cookie(app: &TestApp) {
 
 async fn step_metadata_rejects_a_garbage_bearer_token(app: &TestApp) {
     step("metadata_rejects_a_garbage_bearer_token");
-    for token in ["sna_not_a_real_key", "not-a-jwt", "a.b.c"] {
+    for token in ["crt_not_a_real_key", "not-a-jwt", "a.b.c"] {
         let response = get_resources_with_key(app, token).await;
         assert_eq!(response.status(), 401, "{token} should be refused");
     }

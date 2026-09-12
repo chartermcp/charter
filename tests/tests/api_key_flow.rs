@@ -59,7 +59,7 @@ async fn signup_and_mint_key(app: &TestApp) -> (String, String, String) {
         .as_str()
         .expect("response carries key id")
         .to_string();
-    assert!(key.starts_with("sna_"), "key prefix");
+    assert!(key.starts_with("crt_"), "key prefix");
 
     (email, key, key_id)
 }
@@ -214,7 +214,7 @@ async fn step_whoami_rejects_invalid_bearer(app: &TestApp) {
     step("whoami_rejects_invalid_bearer");
     let response = reqwest::Client::new()
         .get(app.url("/api/auth/whoami"))
-        .bearer_auth("sna_not_a_real_key")
+        .bearer_auth("crt_not_a_real_key")
         .send()
         .await
         .expect("request completes");

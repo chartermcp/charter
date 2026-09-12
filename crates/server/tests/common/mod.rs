@@ -106,7 +106,7 @@ pub async fn seed_user_with_role(pool: &PgPool, role: &str) -> Uuid {
 
 /// Mint an API key for `user_id` and return the plaintext bearer token.
 pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
-    let plaintext = format!("sna_{}", Uuid::new_v4().simple());
+    let plaintext = format!("crt_{}", Uuid::new_v4().simple());
     let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
     ApiKeys::new(db)
         .create(CreateApiKey {

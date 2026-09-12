@@ -14,7 +14,7 @@ const TAG: &str = "auth";
 /// Stable sample values shared with `crates/docs/src/example.rs` for deterministic docs.
 const EXAMPLE_ID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const EXAMPLE_TIMESTAMP: &str = "2024-01-01T00:00:00Z";
-const EXAMPLE_API_KEY: &str = "sna_x6Cj1tQYpZ3kF8mWvR2uH5sLnB0dGaEe";
+const EXAMPLE_API_KEY: &str = "crt_x6Cj1tQYpZ3kF8mWvR2uH5sLnB0dGaEe";
 
 /// Append every `/api/auth/*` path. Always emitted, since the auth router is
 /// mounted unconditionally by the api crate.
@@ -456,7 +456,7 @@ fn token_operation() -> Value {
                         "id": EXAMPLE_ID,
                         "attributes": {
                             "name": "Token - 2024-01-01 00:00:00",
-                            "tokenPrefix": "sna_x6"
+                            "tokenPrefix": "crt_x6"
                         }
                     },
                     "meta": {
@@ -720,7 +720,7 @@ fn api_key_resource_example() -> Value {
         "attributes": {
             "id": EXAMPLE_ID,
             "name": "CI deploy key",
-            "tokenPrefix": "sna_x6",
+            "tokenPrefix": "crt_x6",
             "userId": EXAMPLE_ID,
             "enabled": true,
             "expiresAt": null,
