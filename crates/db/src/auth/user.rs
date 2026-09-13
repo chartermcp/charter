@@ -222,18 +222,6 @@ impl Users {
             .map_err(Into::into)
     }
 
-    /// Whether any operator exists, which drives `charter dev`'s first-run seeding.
-    pub async fn any_admins(&self) -> Result<bool> {
-        let rows = self
-            .db
-            .execute(
-                "SELECT to_jsonb(u.id) FROM metadata_users u WHERE u.admin_since IS NOT NULL LIMIT 1",
-                &[],
-            )
-            .await?;
-        Ok(!rows.is_empty())
-    }
-
     /// Users with no credential row, ordered by email: they cannot sign in, so
     /// they are machine identities that only carry API keys.
     pub async fn list_without_credentials(&self) -> Result<Vec<UserRow>> {
