@@ -41,10 +41,17 @@ release-prep VERSION:
     cargo update --workspace
     @echo "Bumped to {{ VERSION }}. Next: git commit --signoff, merge to main, then git tag -s v{{ VERSION }}"
 
-# Cross-compile a static release binary the way CI does. Needs cargo-zigbuild
-# and zig; TARGET is e.g. x86_64-unknown-linux-musl or aarch64-unknown-linux-musl.
+# Cross-compile a static release binary the way CI does. Needs cargo-zigbuild,
+# zig, and cargo-auditable; TARGET is e.g. x86_64-unknown-linux-musl or
+# aarch64-unknown-linux-musl. `cargo auditable` must precede `zigbuild`.
 dist TARGET:
-    cargo zigbuild --release --locked --bin charter --target {{ TARGET }}
+    cargo auditable zigbuild --release --locked --bin charter --target {{ TARGET }}
+
+# CycloneDX SBOM for a single target, matching the release workflow. Needs
+# cargo-cyclonedx. Writes charter-TARGET.cdx.json in the workspace root.
+sbom TARGET:
+    cargo cyclonedx --format json --spec-version 1.5 --target {{ TARGET }} --describe binaries
+    mv charter_bin.cdx.json charter-{{ TARGET }}.cdx.json
 
 # ARCH is Docker's name (amd64/arm64), matching the Dockerfile's TARGETARCH.
 # Stage a locally-built binary as dist/charter-ARCH for `just docker-build`.

@@ -2,9 +2,12 @@
 #
 # Publishes, in order:
 #   1. a guard that refuses to release a tag main hasn't already validated
-#   2. static binaries for linux (x86_64/aarch64 musl) and macOS (both arches)
-#   3. a multi-arch image on GHCR, assembled from those same binaries
-#   4. a GitHub Release with tarballs, SHA256SUMS, and cosign signatures
+#   2. static binaries for linux (x86_64/aarch64 musl) and macOS (both arches),
+#      each built with cargo-auditable and accompanied by a CycloneDX SBOM
+#   3. a multi-arch image on GHCR, assembled from those same binaries, plus a
+#      Syft SBOM covering the base image layers cargo-cyclonedx cannot see
+#   4. a GitHub Release with tarballs, per-target `.cdx.json` SBOMs,
+#      SHA256SUMS, cosign signatures, and SBOM attestations
 #
 # Windows is deliberately absent — see the commented matrix entry in `binaries`.
 #
@@ -26,6 +29,9 @@
 #     binary builds never see a token that can write packages or contents.
 #   - The tag name reaches `run:` blocks through `env:`, never as a `${{ }}`
 #     interpolation, per the same rule ci.yml documents.
+#   - SBOMs are per-target (musl vs darwin pull different transitive deps) and
+#     named to match the tarballs. cargo-cyclonedx currently tops out at
+#     CycloneDX 1.5; bump `--spec-version` when 1.6 ships (upstream PR #872).
 
 name: Release
 
@@ -186,6 +192,14 @@ jobs:
           shared-key: ci
           save-if: false
 
+      # Embeds the dependency list into the binary so consumers can reconstruct
+      # an SBOM from the artifact they actually downloaded (`cargo auditable`
+      # must precede `zigbuild` in the subcommand order).
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+        with:
+          tool: cargo-auditable@0.7.5
+
       # install-action ships the cargo-zigbuild binary but NOT zig itself, so
       # zig is installed separately. The PyPI `ziglang` wheel is the upstream
       # project's own distribution and is what cargo-zigbuild falls back to when
@@ -207,18 +221,40 @@ jobs:
 
       # `--bin charter` scopes the build to the root package, so the `tests`
       # member and its testcontainers dependency graph never compile.
-      # [profile.release] already sets strip = true, so there's nothing to strip.
+      # [profile.release] already sets strip = true; cargo-auditable's section
+      # survives strip, so there's nothing further to do here.
       - name: Build (zigbuild)
         if: ${{ matrix.zigbuild }}
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo zigbuild --release --locked --bin charter --target "$TARGET"
+        run: cargo auditable zigbuild --release --locked --bin charter --target "$TARGET"
 
       - name: Build
         if: ${{ !matrix.zigbuild }}
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked --bin charter --target "$TARGET"
+        run: cargo auditable build --release --locked --bin charter --target "$TARGET"
+
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+        with:
+          tool: cargo-cyclonedx@0.5.9
+
+      # Same feature flags as the build above (none today). Dev-deps are omitted
+      # by cargo-cyclonedx itself. `--describe binaries` keeps the SBOM scoped
+      # to the `charter` binary rather than every workspace member; the tool
+      # names that file `charter_bin.cdx.json`, which we rename to match the
+      # tarball. Spec 1.5 is the highest cargo-cyclonedx currently emits.
+      - name: Generate SBOM
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo cyclonedx \
+            --format json \
+            --spec-version 1.5 \
+            --target "$TARGET" \
+            --describe binaries
+          mv charter_bin.cdx.json "charter-${TARGET}.cdx.json"
 
       # LICENSE and NOTICE both ship: Apache-2.0 section 4(d) requires the
       # NOTICE text to travel with any redistribution.
@@ -247,6 +283,16 @@ jobs:
         with:
           name: charter-${{ matrix.target }}
           path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      # Separate from the binary artifact so a working-directory mismatch fails
+      # the job instead of shipping a release with no SBOM.
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-${{ matrix.target }}
+          path: charter-${{ matrix.target }}.cdx.json
           if-no-files-found: error
           retention-days: 7
 
@@ -333,9 +379,76 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+      # cargo-cyclonedx only sees crates; Syft covers the distroless base image
+      # (ca-certs, etc.) that ends up in what users actually pull.
+      - name: Generate image SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.2
+        with:
+          image: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          format: cyclonedx-json
+          output-file: charter-image.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Upload image SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-image
+          path: charter-image.cdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Attest image SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: charter-image.cdx.json
+          push-to-registry: true
+
+  # One attestation per tarball↔SBOM pair. Kept off the binaries job so those
+  # runners never see write-attestations credentials.
+  attest-sboms:
+    name: Attest SBOM (${{ matrix.target }})
+    needs: [guard, binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+          - target: aarch64-unknown-linux-musl
+          - target: aarch64-apple-darwin
+          - target: x86_64-apple-darwin
+
+    steps:
+      - name: Download the tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: charter-${{ matrix.target }}
+          path: artifacts
+
+      - name: Download the SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sbom-${{ matrix.target }}
+          path: sboms
+
+      - name: Attest CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: artifacts/charter-${{ needs.guard.outputs.version }}-${{ matrix.target }}.tar.gz
+          sbom-path: sboms/charter-${{ matrix.target }}.cdx.json
+
   release:
     name: Publish GitHub Release
-    needs: [guard, binaries, image]
+    needs: [guard, binaries, image, attest-sboms]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -344,21 +457,29 @@ jobs:
       attestations: write
 
     steps:
-      - name: Download every artifact
+      - name: Download every binary artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: charter-*
           path: artifacts
           merge-multiple: true
 
+      - name: Download every SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: sbom-*
+          path: sboms
+          merge-multiple: true
+
       # The bare per-arch binaries exist only to feed the image build; shipping
       # them alongside the tarballs would just be the same bytes twice.
-      - name: Collect the tarballs and checksum them
+      - name: Collect the tarballs, SBOMs, and checksum them
         run: |
           mkdir -p dist
           mv artifacts/*.tar.gz dist/
+          mv sboms/*.cdx.json dist/
           cd dist
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum *.tar.gz *.cdx.json > SHA256SUMS
           cat SHA256SUMS
 
       - name: Install cosign
@@ -369,7 +490,7 @@ jobs:
       - name: Sign the artifacts
         run: |
           cd dist
-          for file in *.tar.gz SHA256SUMS; do
+          for file in *.tar.gz *.cdx.json SHA256SUMS; do
             cosign sign-blob --yes "$file" --bundle "$file.cosign.bundle"
           done
 
@@ -415,7 +536,14 @@ jobs:
             echo "cosign verify ghcr.io/$REPO:$VERSION \\"
             echo "  --certificate-identity-regexp '^https://github.com/$REPO/\.github/workflows/release\.yml@' \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo
+            echo "gh attestation verify charter-$VERSION-x86_64-unknown-linux-musl.tar.gz --repo $REPO"
             echo '```'
+            echo
+            echo "Per-target CycloneDX SBOMs (\`charter-<target>.cdx.json\`) and an image SBOM"
+            echo "(\`charter-image.cdx.json\`) ship alongside the tarballs. Binaries were built"
+            echo "with \`cargo auditable\`, so the crate dependency list is also recoverable"
+            echo "from the binary itself via \`rust-audit-info\` or \`auditable2cdx\`."
           } > notes.md
 
           # `--notes` rather than `--notes-file`: only the former composes with

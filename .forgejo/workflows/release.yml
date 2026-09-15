@@ -6,9 +6,10 @@
 #   - No container image. Codeberg does not run a container registry, so there
 #     is nowhere to push. GHCR is the only place charter images are published.
 #   - No macOS or Windows binaries. There is one self-hosted Linux runner.
-#   - No Sigstore signatures or provenance attestations. Keyless signing needs
-#     Fulcio to trust the CI provider's OIDC issuer, and Codeberg is not on that
-#     list. Only SHA256SUMS ships here.
+#   - No Sigstore signatures or provenance/SBOM attestations. Keyless signing
+#     needs Fulcio to trust the CI provider's OIDC issuer, and Codeberg is not
+#     on that list. Only SHA256SUMS ships here. CycloneDX `.cdx.json` files are
+#     still generated and attached so the mirror carries the same inventory.
 #
 # GitHub is the authoritative release. Treat these tarballs as a mirror for
 # people who don't want to fetch from GitHub, and point anyone who needs
@@ -107,14 +108,31 @@ jobs:
       - name: Install cargo-zigbuild
         run: command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
 
+      # cargo auditable must precede zigbuild in the subcommand order.
+      - name: Install cargo-auditable
+        run: command -v cargo-auditable >/dev/null || cargo install --locked cargo-auditable
+
+      - name: Install cargo-cyclonedx
+        run: command -v cargo-cyclonedx >/dev/null || cargo install --locked cargo-cyclonedx
+
       # zigbuild rather than a native arm64 runner: one toolchain covers both
       # musl targets, and static binaries are what the release image expects.
+      # Spec 1.5 is the highest cargo-cyclonedx currently emits; bump when 1.6
+      # ships upstream.
       - name: Build
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          mkdir -p dist
           for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            cargo zigbuild --release --locked --bin charter --target "$target"
+            cargo auditable zigbuild --release --locked --bin charter --target "$target"
+
+            cargo cyclonedx \
+              --format json \
+              --spec-version 1.5 \
+              --target "$target" \
+              --describe binaries
+            mv charter_bin.cdx.json "dist/charter-${target}.cdx.json"
 
             staging="charter-$VERSION-$target"
             mkdir -p "dist/$staging"
@@ -125,7 +143,7 @@ jobs:
             rm -rf "dist/${staging:?}"
           done
 
-          cd dist && sha256sum ./*.tar.gz > SHA256SUMS && cat SHA256SUMS
+          cd dist && sha256sum ./*.tar.gz ./*.cdx.json > SHA256SUMS && cat SHA256SUMS
 
       # Hand-rolled against the Forgejo API rather than via a release action,
       # for the same reason ci.yml hand-rolls its DCO check: it is a dozen lines
@@ -139,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          body='Mirror of the GitHub release. Signed artifacts, provenance attestations, and container images are published there — this host provides linux binaries and checksums only.'
+          body='Mirror of the GitHub release. Signed artifacts, provenance/SBOM attestations, and container images are published there — this host provides linux binaries, CycloneDX SBOMs, and checksums only.'
 
           release_id=$(curl -fsS -X POST "$API/releases" \
             -H "Authorization: token $TOKEN" \

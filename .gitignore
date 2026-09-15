@@ -2,6 +2,8 @@
 # Staging area for release binaries (`just dist-stage`, and the release
 # workflow's image build).
 /dist
+# Local SBOMs from `just sbom` / cargo-cyclonedx.
+/*.cdx.json
 .env
 lcov.info
 target/llvm-cov*

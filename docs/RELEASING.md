@@ -30,11 +30,19 @@ and does **not** move the `latest`, `1.2`, or `1` image tags. Use one to rehears
 | macOS aarch64 / x86_64 | yes | — |
 | Windows | placeholder, out of scope | — |
 | Container image (`ghcr.io/snaapi/charter`, amd64 + arm64) | yes | — |
+| Per-target CycloneDX SBOM (`.cdx.json`) | yes | yes (linux only) |
+| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | — |
 | `SHA256SUMS` | yes | yes |
-| Cosign signatures + SLSA provenance | yes | — |
+| Cosign signatures + SLSA provenance + SBOM attestations | yes | — |
 
 GitHub is the authoritative release. Codeberg gets a linux-binary mirror because it has no
 container registry, no macOS runner, and isn't an OIDC issuer Sigstore trusts.
+
+Release binaries are built with `cargo auditable`, so the crate dependency list is embedded in
+the binary itself and recoverable with `rust-audit-info` or `auditable2cdx` even without the
+`.cdx.json` file.
+Per-target SBOMs come from `cargo-cyclonedx` (crate graph only); the image SBOM comes from Syft
+and additionally covers the distroless base layers.
 
 The image is assembled by copying the already-built musl binaries into
 `gcr.io/distroless/static-debian12:nonroot` — nothing compiles during the image build, so the
@@ -67,7 +75,8 @@ repository, workflow path, and tag — metadata only, never artifact contents.
 ## Reproducing a release build locally
 
 ```sh
-just dist x86_64-unknown-linux-musl        # needs cargo-zigbuild and zig
+just dist x86_64-unknown-linux-musl        # needs cargo-zigbuild, zig, cargo-auditable
+just sbom x86_64-unknown-linux-musl        # needs cargo-cyclonedx
 just dist-stage x86_64-unknown-linux-musl amd64
 just docker-build
 ```
