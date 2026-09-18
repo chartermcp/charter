@@ -8,7 +8,7 @@ const EXAMPLES: &str = "\
 Examples:
   charter serve
   charter serve --port 8080
-  charter serve --no-docs --no-mcp
+  charter serve --no-docs --no-mcp --no-llms
   charter serve --no-worker
 
 Environment:
@@ -19,9 +19,10 @@ Environment:
 
 /// Run the production API server
 ///
-/// Serves the REST API, the OpenAPI document, the docs page, and the MCP
-/// endpoint from a single process, backed by the Postgres database named by
-/// DATABASE_URL, read from the environment or ./.env.
+/// Serves the REST API, the OpenAPI document, the docs page, the llms.txt
+/// endpoints, and the MCP endpoint from a single process, backed by the
+/// Postgres database named by DATABASE_URL, read from the environment or
+/// ./.env.
 ///
 /// Every surface is enabled by default; the --no-* flags turn individual ones
 /// off. For local work reach for `charter dev`, which enables everything and
@@ -65,6 +66,10 @@ pub(crate) struct ServeArgs {
     /// Disable the OpenAPI document endpoints
     #[arg(long, env = "CHARTER_DISABLE_OPENAPI", value_parser = crate::flags::truthy)]
     no_openapi: bool,
+
+    /// Disable the /llms.txt and /llms-full.txt endpoints
+    #[arg(long, env = "CHARTER_DISABLE_LLMS", value_parser = crate::flags::truthy)]
+    no_llms: bool,
 
     /// Disable the /registry registry endpoints
     #[arg(long, env = "CHARTER_DISABLE_REGISTRY", value_parser = crate::flags::truthy)]
@@ -129,6 +134,7 @@ impl ServeArgs {
             ServerOptions {
                 docs_enabled: !self.no_docs,
                 openapi_enabled: !self.no_openapi,
+                llms_enabled: !self.no_llms,
                 registry_enabled: !self.no_registry,
                 mcp_enabled: !self.no_mcp,
                 schema_init_enabled: !self.no_schema_init,

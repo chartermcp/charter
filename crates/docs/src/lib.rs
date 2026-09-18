@@ -2,10 +2,15 @@
 //!
 //! Serves a docs site under `/docs`, built from the same `OpenAPI` spec the
 //! `openapi` crate generates from the live registry. See [`disabled_from_env`].
+//! LLM-oriented Markdown lives at [`llms_router`] (`/llms.txt`,
+//! `/llms-full.txt`).
 //!
 //! ```ignore
 //! if !docs::disabled_from_env() {
 //!     app = app.merge(docs::router(pool.clone()));
+//! }
+//! if !docs::llms_disabled_from_env() {
+//!     app = app.merge(docs::llms_router(pool.clone(), name, version, base_url));
 //! }
 //! ```
 
@@ -26,6 +31,7 @@ mod build;
 mod error;
 mod example;
 mod handlers;
+mod llms;
 mod load;
 mod model;
 mod state;
@@ -38,6 +44,8 @@ use axum::routing::get;
 use db::Database;
 
 use crate::state::DocsState;
+
+pub use llms::{llms_disabled_from_env, llms_router};
 
 /// Build the docs router. Owns its full `/docs/...` paths so the composition
 /// root can `.merge` it alongside the API router.

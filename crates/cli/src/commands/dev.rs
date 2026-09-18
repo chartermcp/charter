@@ -115,6 +115,7 @@ impl DevArgs {
              \x20   ✓ REST      {server_url}/v1\n\
              \x20   ✓ OpenAPI   {server_url}/openapi.json\n\
              \x20   ✓ Docs      {server_url}/docs\n\
+             \x20   ✓ LLMs      {server_url}/llms.txt\n\
              \x20   ✓ MCP       {server_url}/mcp\n\
              \x20   ✓ Worker    queues: {queues}\n",
             version = env!("CARGO_PKG_VERSION"),
@@ -165,6 +166,7 @@ impl DevArgs {
             ServerOptions {
                 docs_enabled: true,
                 openapi_enabled: true,
+                llms_enabled: true,
                 registry_enabled: true,
                 mcp_enabled: true,
                 // Everything on: a fresh database just works, and webhooks and

@@ -121,6 +121,8 @@ pub struct SpawnOptions {
     pub openapi_enabled: bool,
     /// Merges the `/docs` site. Defaults `true`, mirroring `openapi_enabled`.
     pub docs_enabled: bool,
+    /// Merges `/llms.txt` and `/llms-full.txt`. Defaults `true`.
+    pub llms_enabled: bool,
     /// Merges the `/mcp` tool surface. Defaults `true`.
     pub mcp_enabled: bool,
     /// Forces the `/mcp` mount's strict-protocol narrowing on or off, bypassing
@@ -138,6 +140,7 @@ impl Default for SpawnOptions {
         Self {
             openapi_enabled: true,
             docs_enabled: true,
+            llms_enabled: true,
             mcp_enabled: true,
             mcp_strict: false,
             mcp_role: None,
@@ -253,6 +256,14 @@ impl TestApp {
         }
         if options.docs_enabled {
             app = app.merge(docs::router(state.db(), "Charter Test".to_owned(), "test"));
+        }
+        if options.llms_enabled {
+            app = app.merge(docs::llms_router(
+                state.db(),
+                "Charter Test".to_owned(),
+                "test",
+                base_url.clone(),
+            ));
         }
         // Pre-gated (`require_admin`), like `registry_router`. Settings are passed
         // explicitly rather than read from `CHARTER_MCP_*` so the mount isn't at the

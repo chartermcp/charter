@@ -112,6 +112,8 @@ pub struct ServerOptions {
     pub docs_enabled: bool,
     /// Mounts `/openapi.json` and `/openapi.yaml`. Cleared by `--no-openapi`.
     pub openapi_enabled: bool,
+    /// Mounts `/llms.txt` and `/llms-full.txt`. Cleared by `--no-llms`.
+    pub llms_enabled: bool,
     /// Mounts the `/registry` registry plane. Cleared by `--no-registry`.
     pub registry_enabled: bool,
     /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
@@ -136,6 +138,7 @@ impl Default for ServerOptions {
         Self {
             docs_enabled: true,
             openapi_enabled: true,
+            llms_enabled: true,
             registry_enabled: true,
             mcp_enabled: true,
             schema_init_enabled: true,
@@ -283,6 +286,16 @@ impl Server {
             let mut app = router(state.clone());
             if self.options.docs_enabled && !docs::disabled_from_env() {
                 app = app.merge(docs::router(state.db(), display_name(), self.version));
+            }
+            // Outside the auth/resource middleware so agents can discover the
+            // API without credentials — independent of the HTML `/docs` site.
+            if self.options.llms_enabled && !docs::llms_disabled_from_env() {
+                app = app.merge(docs::llms_router(
+                    state.db(),
+                    display_name(),
+                    self.version,
+                    state.auth().config().base_url.clone(),
+                ));
             }
             // Outside the auth/resource middleware so probes and client
             // generators can read the schema without credentials.
