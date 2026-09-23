@@ -389,6 +389,16 @@ async fn step_a_resource_built_only_over_mcp_serves_traffic(
     .await;
     call_tool(
         client,
+        "attach_field",
+        json!({
+            "resource": resource_name,
+            "field": "title",
+            "required": true,
+        }),
+    )
+    .await;
+    call_tool(
+        client,
         "grant_permission",
         json!({
             "resource": resource_name,

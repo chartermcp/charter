@@ -17,12 +17,14 @@ use crate::rules::{LONG_TEXT_MAX, NAME_MAX, not_reserved_table_prefix};
 #[derive(Clone)]
 pub struct Resources {
     repo: db::Resources,
+    fields: db::Fields,
 }
 
 impl Resources {
-    pub const fn new(db: Arc<dyn Database>) -> Self {
+    pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
-            repo: db::Resources::new(db),
+            repo: db::Resources::new(Arc::clone(&db)),
+            fields: db::Fields::new(db),
         }
     }
 
@@ -95,10 +97,28 @@ impl Resources {
         Ok(row)
     }
 
-    /// Plain passthrough — nothing to validate about deleting by id.
+    /// Refuse to drop a resource that other relation fields still point at.
     /// Irreversible: `db::Resources::delete` also drops the resource's
     /// physical data table, so its rows are gone too, not just the metadata.
     pub async fn delete(&self, id: Uuid) -> Result<bool, RegistryError> {
+        let Some(existing) = self.repo.get(id).await? else {
+            return Ok(false);
+        };
+        let inbound = self.fields.targeting_resource(&existing.name).await?;
+        if !inbound.is_empty() {
+            let names: Vec<&str> = inbound.iter().map(|f| f.name.as_str()).collect();
+            return Err(RegistryError::Validation(ValidationErrors {
+                errors: vec![validation::FieldError {
+                    field: "id".to_owned(),
+                    code: "referenced",
+                    message: format!(
+                        "cannot delete resource `{}`; relation field(s) still target it: {}",
+                        existing.name,
+                        names.join(", ")
+                    ),
+                }],
+            }));
+        }
         Ok(self.repo.delete(id).await?)
     }
 

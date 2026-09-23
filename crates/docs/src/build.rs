@@ -146,8 +146,9 @@ const METADATA_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     (
         "webhooks",
         "Webhooks",
-        "Register outbound webhook subscriptions. Delivery is not implemented in \
-         this build; these endpoints manage the registry rows only.",
+        "Register outbound webhook subscriptions. Matching record mutations \
+         enqueue signed HTTP deliveries with retry according to each row's \
+         retry_config.",
         WEBHOOK_REGISTRY_OPS,
     ),
 ];

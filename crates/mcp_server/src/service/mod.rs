@@ -38,14 +38,16 @@ mod errors;
 mod query;
 
 pub use dto::{
-    AttachFieldParams, CreateFieldParams, CreateResourceParams, DeleteFieldParams,
-    DeletePermissionParams, DeleteResourceParams, DeleteResult, DetachFieldParams, FieldOut,
-    FilterOp, FilterParam, GetRecordParams, GetRecordResult, GrantPermissionParams,
-    ListRecordsParams, ListRecordsResult, ListResourceFieldsParams, ListResourceFieldsResult,
-    PermissionOut, RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection,
-    SortParam, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams,
-    UpdatePermissionResult, UpdateResourceFieldParams, UpdateResourceFieldResult,
-    UpdateResourceParams, UpdateResourceResult, ValueKind,
+    AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams,
+    DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteResult,
+    DeleteWebhookParams, DetachFieldParams, FieldOut, FilterOp, FilterParam, GetRecordParams,
+    GetRecordResult, GetUserParams, GetUserResult, GetWebhookParams, GetWebhookResult,
+    GrantPermissionParams, ListRecordsParams, ListRecordsResult, ListResourceFieldsParams,
+    ListResourceFieldsResult, ListUsersParams, ListUsersResult, ListWebhooksResult, PermissionOut,
+    RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection, SortParam,
+    UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams, UpdatePermissionResult,
+    UpdateResourceFieldParams, UpdateResourceFieldResult, UpdateResourceParams,
+    UpdateResourceResult, UserOut, ValueKind, WebhookOut,
 };
 use errors::{db_error, registry_error};
 use query::{authorize_list_params, build_query};
@@ -321,7 +323,9 @@ impl DatabaseService {
     /// Create a new resource (an API-exposed table).
     ///
     /// Starts with no fields and no permissions — follow up with `create_field`
-    /// and `grant_permission` to shape it.
+    /// and `grant_permission` to shape it. `id`, `created_at`, and `updated_at`
+    /// are assigned by the server and come back in the result; there's no
+    /// parameter for them.
     #[tool(name = "create_resource", annotations(title = "Create resource"))]
     async fn create_resource(
         &self,
@@ -384,7 +388,9 @@ impl DatabaseService {
     /// `enum` fields need a non-empty `enum_values`; `relation` fields need
     /// `relations`; every other type ignores both. The field starts unattached
     /// to any resource — follow up with `attach_field` to bind it, with
-    /// per-resource rules, to one or more resources.
+    /// per-resource rules, to one or more resources. `id`, `created_at`, and
+    /// `updated_at` are assigned by the server and come back in the result;
+    /// there's no parameter for them.
     #[tool(name = "create_field", annotations(title = "Create field"))]
     async fn create_field(
         &self,
@@ -473,6 +479,11 @@ impl DatabaseService {
 
     /// Attach an existing field definition to a resource, with per-resource
     /// rules.
+    ///
+    /// This creates a new binding row (its own `id`, `created_at`, and
+    /// `updated_at`, assigned by the server — there's no parameter for them).
+    /// `required`, `sortable`, `searchable`, and `unique` all default to
+    /// `false` when omitted.
     #[tool(name = "attach_field", annotations(title = "Attach field"))]
     async fn attach_field(
         &self,
@@ -536,7 +547,9 @@ impl DatabaseService {
     /// Grant a role permission to perform an action on a resource.
     ///
     /// `role` is free text — there is no roles table, so this is the create
-    /// verb for permissions rather than `create_permission`.
+    /// verb for permissions rather than `create_permission`. `id`,
+    /// `created_at`, and `updated_at` are assigned by the server and come
+    /// back in the result; there's no parameter for them.
     #[tool(name = "grant_permission", annotations(title = "Grant permission"))]
     async fn grant_permission(
         &self,
@@ -589,6 +602,139 @@ impl DatabaseService {
             .map_err(registry_error)?;
         self.schema_changed();
         Ok(Json(DeleteResult { deleted }))
+    }
+
+    /// List outbound webhook subscriptions, ordered by name.
+    #[tool(
+        name = "list_webhooks",
+        annotations(title = "List webhooks", read_only_hint = true, idempotent_hint = true)
+    )]
+    async fn list_webhooks(&self) -> Result<Json<ListWebhooksResult>, ErrorData> {
+        let webhooks = db::Webhooks::new(Arc::clone(&self.db))
+            .list()
+            .await
+            .map_err(|err| {
+                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
+            })?;
+        Ok(Json(ListWebhooksResult {
+            webhooks: webhooks.into_iter().map(WebhookOut::from).collect(),
+        }))
+    }
+
+    /// Fetch one webhook by id.
+    #[tool(
+        name = "get_webhook",
+        annotations(title = "Get webhook", read_only_hint = true, idempotent_hint = true)
+    )]
+    async fn get_webhook(
+        &self,
+        Parameters(params): Parameters<GetWebhookParams>,
+    ) -> Result<Json<GetWebhookResult>, ErrorData> {
+        let row = db::Webhooks::new(Arc::clone(&self.db))
+            .get(params.webhook_id)
+            .await
+            .map_err(|err| {
+                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
+            })?;
+        Ok(Json(GetWebhookResult {
+            found: row.is_some(),
+            webhook: row.map(WebhookOut::from),
+        }))
+    }
+
+    /// Create an outbound webhook subscription.
+    ///
+    /// `url` must start with `http://` or `https://`. `name` must be unique.
+    /// `id`, `created_at`, and `updated_at` are assigned by the server and
+    /// come back in the result; there's no parameter for them.
+    #[tool(name = "create_webhook", annotations(title = "Create webhook"))]
+    async fn create_webhook(
+        &self,
+        Parameters(params): Parameters<CreateWebhookParams>,
+    ) -> Result<Json<WebhookOut>, ErrorData> {
+        if !(params.url.starts_with("http://") || params.url.starts_with("https://")) {
+            return Err(ErrorData::invalid_params(
+                "url must start with http:// or https://",
+                None,
+            ));
+        }
+        let row = db::Webhooks::new(Arc::clone(&self.db))
+            .create(db::CreateWebhook {
+                name: params.name,
+                url: params.url,
+                event_pattern: params.event_pattern,
+                enabled: params.enabled,
+                headers: params.headers,
+                retry_config: params.retry_config,
+                field_ids: params.field_ids,
+            })
+            .await
+            .map_err(|err| {
+                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
+            })?;
+        Ok(Json(WebhookOut::from(row)))
+    }
+
+    /// Delete a webhook subscription.
+    #[tool(
+        name = "delete_webhook",
+        annotations(title = "Delete webhook", destructive_hint = true)
+    )]
+    async fn delete_webhook(
+        &self,
+        Parameters(params): Parameters<DeleteWebhookParams>,
+    ) -> Result<Json<DeleteResult>, ErrorData> {
+        let deleted = db::Webhooks::new(Arc::clone(&self.db))
+            .delete(params.webhook_id)
+            .await
+            .map_err(|err| {
+                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
+            })?;
+        Ok(Json(DeleteResult { deleted }))
+    }
+
+    /// List auth users (id, email, name, role), newest-created first. Does
+    /// not return credentials.
+    #[tool(
+        name = "list_users",
+        annotations(title = "List users", read_only_hint = true, idempotent_hint = true)
+    )]
+    async fn list_users(
+        &self,
+        Parameters(params): Parameters<ListUsersParams>,
+    ) -> Result<Json<ListUsersResult>, ErrorData> {
+        let limit = params.limit.unwrap_or(100).clamp(1, 1000);
+        let offset = params.offset.unwrap_or(0).max(0);
+        let users = db::auth::Users::new(Arc::clone(&self.db))
+            .list(limit, offset)
+            .await
+            .map_err(|err| {
+                ErrorData::internal_error(format!("query against \"users\" failed: {err}"), None)
+            })?;
+        Ok(Json(ListUsersResult {
+            users: users.into_iter().map(UserOut::from).collect(),
+        }))
+    }
+
+    /// Fetch one auth user by id.
+    #[tool(
+        name = "get_user",
+        annotations(title = "Get user", read_only_hint = true, idempotent_hint = true)
+    )]
+    async fn get_user(
+        &self,
+        Parameters(params): Parameters<GetUserParams>,
+    ) -> Result<Json<GetUserResult>, ErrorData> {
+        let row = db::auth::Users::new(Arc::clone(&self.db))
+            .get(params.user_id)
+            .await
+            .map_err(|err| {
+                ErrorData::internal_error(format!("query against \"users\" failed: {err}"), None)
+            })?;
+        Ok(Json(GetUserResult {
+            found: row.is_some(),
+            user: row.map(UserOut::from),
+        }))
     }
 }
 
@@ -695,8 +841,12 @@ fn group_of(name: &str) -> ToolGroup {
         | "detach_field"
         | "grant_permission"
         | "update_permission"
-        | "delete_permission" => ToolGroup::Schema,
-        "create_api_key" | "export_definition" => ToolGroup::Admin,
+        | "delete_permission"
+        | "list_webhooks"
+        | "get_webhook"
+        | "create_webhook"
+        | "delete_webhook" => ToolGroup::Schema,
+        "create_api_key" | "export_definition" | "list_users" | "get_user" => ToolGroup::Admin,
         _ => ToolGroup::Data,
     }
 }
@@ -1434,18 +1584,24 @@ mod tests {
     }
 
     /// Every tool the router registers, alphabetized.
-    const ALL_TOOL_NAMES: [&str; 15] = [
+    const ALL_TOOL_NAMES: [&str; 21] = [
         "attach_field",
         "create_field",
         "create_resource",
+        "create_webhook",
         "delete_field",
         "delete_permission",
         "delete_resource",
+        "delete_webhook",
         "detach_field",
         "get_record",
+        "get_user",
+        "get_webhook",
         "grant_permission",
         "list_records",
         "list_resource_fields",
+        "list_users",
+        "list_webhooks",
         "update_field",
         "update_permission",
         "update_resource",
@@ -1519,6 +1675,8 @@ mod tests {
         assert_eq!(group_of("grant_permission"), ToolGroup::Schema);
         assert_eq!(group_of("update_permission"), ToolGroup::Schema);
         assert_eq!(group_of("delete_permission"), ToolGroup::Schema);
+        assert_eq!(group_of("create_webhook"), ToolGroup::Schema);
+        assert_eq!(group_of("list_users"), ToolGroup::Admin);
         assert_eq!(group_of("create_record"), ToolGroup::Data);
         assert_eq!(group_of("create_api_key"), ToolGroup::Admin);
         assert_eq!(group_of("something_new"), ToolGroup::Data);

@@ -11,6 +11,7 @@ repository.workspace = true
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # `tty` (comfy-table's default) pulls in `crossterm`, but every one of its
 # other transitive deps is already in this lockfile via other crates, so the
 # real cost is just `crossterm` itself — worth it for real terminal-width

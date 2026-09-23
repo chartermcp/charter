@@ -207,11 +207,9 @@ pub enum SortDirection {
 pub struct RelationParam {
     /// Name of the resource this field relates to.
     pub resource: String,
-    /// Name of the field on the target resource this relation points to
-    /// (commonly "id").
+    /// Target field on the related resource. Must be `"id"`.
     pub field: String,
-    /// Cardinality of the relationship: "many-to-one", "one-to-many", or
-    /// "many-to-many".
+    /// Cardinality of the relationship. v1 accepts `"many-to-one"` only.
     #[serde(rename = "type")]
     pub cardinality: String,
 }
@@ -865,6 +863,172 @@ impl From<db::PermissionRow> for PermissionOut {
             updated_at: row.updated_at,
         }
     }
+}
+
+/// A webhook subscription as returned by the webhook tools.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WebhookOut {
+    /// Primary key of the webhook.
+    pub id: Uuid,
+    /// Unique name.
+    pub name: String,
+    /// Delivery URL.
+    pub url: String,
+    /// Event glob: `*`, `posts.*`, `*.created`, or an exact event name.
+    pub event_pattern: String,
+    /// Whether deliveries are enqueued.
+    pub enabled: bool,
+    /// Extra request headers, if any.
+    pub headers: Option<Value>,
+    /// Retry policy, if any.
+    pub retry_config: Option<Value>,
+    /// Attribute keys to keep on `before`/`after`; omit for the full record.
+    pub field_ids: Option<Value>,
+    /// When the webhook was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the webhook was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<db::WebhookRow> for WebhookOut {
+    fn from(row: db::WebhookRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            url: row.url,
+            event_pattern: row.event_pattern,
+            enabled: row.enabled,
+            headers: row.headers,
+            retry_config: row.retry_config,
+            field_ids: row.field_ids,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+/// Arguments for `get_webhook`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetWebhookParams {
+    /// UUID of the webhook.
+    pub webhook_id: Uuid,
+}
+
+/// Result of `get_webhook`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct GetWebhookResult {
+    /// False when no webhook has this id.
+    pub found: bool,
+    /// The webhook, or null when `found` is false.
+    pub webhook: Option<WebhookOut>,
+}
+
+/// Result of `list_webhooks`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ListWebhooksResult {
+    /// The webhooks, ordered by name.
+    pub webhooks: Vec<WebhookOut>,
+}
+
+/// Arguments for `create_webhook`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CreateWebhookParams {
+    /// Unique name.
+    pub name: String,
+    /// Delivery URL (`http` or `https`).
+    pub url: String,
+    /// Event glob: `*`, `posts.*`, `*.created`, or an exact event name.
+    pub event_pattern: String,
+    /// Whether deliveries are enqueued. Defaults to `true`.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Extra request headers sent with every delivery. Omit for none.
+    #[serde(default)]
+    pub headers: Option<Value>,
+    /// Retry policy for failed deliveries. Omit for the server default.
+    #[serde(default)]
+    pub retry_config: Option<Value>,
+    /// Attribute keys to keep on the delivered `before`/`after` payloads.
+    /// Omit to deliver the full record.
+    #[serde(default)]
+    pub field_ids: Option<Value>,
+}
+
+/// Arguments for `delete_webhook`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DeleteWebhookParams {
+    /// UUID of the webhook to delete.
+    pub webhook_id: Uuid,
+}
+
+/// An auth user as returned by the user tools. Omits ban internals.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UserOut {
+    /// Primary key of the user.
+    pub id: Uuid,
+    /// Display name.
+    pub name: String,
+    /// Login email.
+    pub email: String,
+    /// The user's role for authorization purposes — the same string a
+    /// permission's `role` (see `grant_permission`) is matched against. Null
+    /// if the user has no role.
+    pub role: Option<String>,
+    /// Whether the user is a control-plane operator, independent of `role`.
+    pub admin: bool,
+    /// When the user was created (RFC 3339).
+    pub created_at: DateTime<Utc>,
+    /// When the user was last updated (RFC 3339).
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<db::auth::UserRow> for UserOut {
+    fn from(row: db::auth::UserRow) -> Self {
+        let admin = row.is_admin();
+        Self {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+            role: row.role,
+            admin,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+/// Arguments for `get_user`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetUserParams {
+    /// UUID of the user.
+    pub user_id: Uuid,
+}
+
+/// Result of `get_user`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct GetUserResult {
+    /// False when no user has this id.
+    pub found: bool,
+    /// The user, or null when `found` is false.
+    pub user: Option<UserOut>,
+}
+
+/// Arguments for `list_users`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ListUsersParams {
+    /// Maximum users to return, from 1 to 1000. Defaults to 100.
+    #[serde(default)]
+    pub limit: Option<i64>,
+    /// Users to skip, for paging. Defaults to 0.
+    #[serde(default)]
+    pub offset: Option<i64>,
+}
+
+/// Result of `list_users`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ListUsersResult {
+    /// The matching users, newest-created first.
+    pub users: Vec<UserOut>,
 }
 
 #[cfg(test)]

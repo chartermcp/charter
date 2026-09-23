@@ -127,7 +127,6 @@ pub(crate) struct StoreData {
     pub id: Option<Value>,
     #[expect(dead_code)]
     pub lid: Option<Value>,
-    #[expect(dead_code)]
     pub relationships: Option<Value>,
     #[expect(dead_code)]
     pub links: Option<Value>,
@@ -141,7 +140,18 @@ pub(crate) struct StoreData {
 
 impl Validate for StoreRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
-        Ok(())
+        let mut v = validation::Validator::new();
+        if let Some(rel) = &self.data.relationships
+            && !rel.is_null()
+            && rel.as_object().is_none_or(|o| !o.is_empty())
+        {
+            v.push(
+                "/data/relationships",
+                "unsupported",
+                "write `relationships` is not supported; send relation ids as attributes",
+            );
+        }
+        v.finish()
     }
 }
 
@@ -416,6 +426,13 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
         ServiceError::Validation(errors) => {
             scope.error_code("VALIDATION_FAILED");
             scope.error("Validation", "request attributes failed validation");
+            for err in &errors.errors {
+                tracing::info!(
+                    field = err.field.as_str(),
+                    code = err.code,
+                    "charter.validation.failure"
+                );
+            }
             errors.into_response()
         }
         ServiceError::TypeMismatch { resource } => {
@@ -457,6 +474,12 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
                 "CSV exceeds maximum row count",
             )
             .into_response_with(StatusCode::PAYLOAD_TOO_LARGE)
+        }
+        ServiceError::Conflict { detail } => {
+            scope.error_code("CONFLICT");
+            scope.error("Conflict", &detail);
+            ErrorDocument::single(StatusCode::CONFLICT, "conflict", "Conflict", detail)
+                .into_response_with(StatusCode::CONFLICT)
         }
         ServiceError::Internal { detail } => {
             scope.error_code("INTERNAL_ERROR");

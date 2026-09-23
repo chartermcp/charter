@@ -142,8 +142,10 @@ pub(crate) async fn import(
     let mut changes: Vec<Change> = Vec::new();
     let mut report = ImportReport::default();
 
+    let resource_names: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
+
     for f in &cfg.fields {
-        let (id, outcome) = upsert_field(&mut tx, f, telemetry).await?;
+        let (id, outcome) = upsert_field(&mut tx, f, &resource_names, telemetry).await?;
         field_ids.insert(f.name.clone(), id);
         record(&mut report.fields, outcome);
         if let Some(verb) = outcome.verb() {
@@ -206,7 +208,14 @@ pub(crate) async fn import(
         let resource_id = *resource_ids
             .get(&p.resource_name)
             .ok_or_else(|| Error::UnknownResource(p.resource_name.clone()))?;
-        let (id, outcome) = upsert_permission(&mut tx, resource_id, p, telemetry).await?;
+        let known_fields: Vec<&str> = cfg
+            .resources
+            .iter()
+            .find(|r| r.name == p.resource_name)
+            .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
+            .unwrap_or_default();
+        let (id, outcome) =
+            upsert_permission(&mut tx, resource_id, p, &known_fields, telemetry).await?;
         record(&mut report.permissions, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
@@ -413,6 +422,7 @@ async fn upsert_resource(
 async fn upsert_field(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     f: &Field,
+    resource_names: &HashSet<&str>,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
     // Same reasoning as `upsert_resource`. `Fields::validate_shape` skips the
@@ -420,6 +430,21 @@ async fn upsert_field(
     // but still runs the `enum_values`/`relations` shape checks.
     registry::Fields::validate_shape(&crate::convert::field_input(f))
         .map_err(|e| Error::validation("field", f.name.clone(), e))?;
+    if let Some(rel) = &f.relations
+        && !resource_names.contains(rel.resource.as_str())
+    {
+        return Err(Error::validation(
+            "field",
+            f.name.clone(),
+            validation::ValidationErrors {
+                errors: vec![validation::FieldError {
+                    field: "relations.resource".to_owned(),
+                    code: "not_found",
+                    message: format!("resource `{}` is not declared in this file", rel.resource),
+                }],
+            },
+        ));
+    }
 
     let enum_values = if f.enum_values.is_empty() {
         Value::Null
@@ -561,20 +586,24 @@ async fn upsert_permission(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     resource_id: Uuid,
     p: &Permission,
+    known_fields: &[&str],
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
     // Same reasoning as `upsert_resource`/`upsert_field`. `Permissions::
     // validate_shape` skips the `action` one_of check against the HTTP
     // 4-verb allow-list — config's `Action` enum has a fifth variant,
     // `import`, that HTTP/MCP don't accept but config does.
-    registry::Permissions::validate_shape(&crate::convert::permission_input(p, resource_id))
-        .map_err(|e| {
-            Error::validation(
-                "permission",
-                format!("{} {} {}", p.resource_name, p.role, p.action.as_str()),
-                e,
-            )
-        })?;
+    registry::Permissions::validate_shape_with_fields(
+        &crate::convert::permission_input(p, resource_id),
+        known_fields,
+    )
+    .map_err(|e| {
+        Error::validation(
+            "permission",
+            format!("{} {} {}", p.resource_name, p.role, p.action.as_str()),
+            e,
+        )
+    })?;
 
     let fields = serde_json::to_value(&p.fields)?;
     let filters = if p.filters.is_empty() {

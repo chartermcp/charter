@@ -166,10 +166,22 @@ pub(super) async fn handle_key(
     command: &KeyCommand,
 ) -> crate::Result<()> {
     match command {
-        KeyCommand::Create { email, label } => {
+        KeyCommand::Create {
+            email,
+            label,
+            expires_at,
+        } => {
             let email = resolve_account_email(users, email.as_deref(), json).await?;
-            keys::handle_key_create(users, api_keys, json, &email, LS_COMMAND, label.as_deref())
-                .await
+            keys::handle_key_create(
+                users,
+                api_keys,
+                json,
+                &email,
+                LS_COMMAND,
+                label.as_deref(),
+                *expires_at,
+            )
+            .await
         }
         KeyCommand::List { email } => {
             keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await

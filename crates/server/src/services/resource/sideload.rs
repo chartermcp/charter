@@ -137,7 +137,10 @@ async fn process_relation<'a>(
     let field = frame
         .allowed_fields
         .iter()
-        .find(|f| f.name == relation_name)
+        .find(|f| {
+            f.name == relation_name
+                || f.relation().and_then(|rel| rel.name).as_deref() == Some(relation_name)
+        })
         .ok_or_else(|| {
             StepError::Bad(bad(format!(
                 "include {relation_name:?} is not a readable relation of {:?}",

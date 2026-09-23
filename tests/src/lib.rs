@@ -357,6 +357,48 @@ impl TestApp {
             .import(&cfg)
             .await
             .expect("import registry");
+        self.backfill_users_resource().await;
+    }
+
+    /// Copy `metadata_users` into the `users` resource table when that
+    /// resource exists, so relation fields that target `users` can resolve
+    /// auth identities.
+    async fn backfill_users_resource(&self) {
+        let result = sqlx::query(
+            r#"INSERT INTO "users" (id, data)
+               SELECT id, jsonb_build_object('name', name, 'email', email)
+               FROM metadata_users
+               ON CONFLICT (id) DO NOTHING"#,
+        )
+        .execute(&self.pool)
+        .await;
+        if let Err(err) = result {
+            let undefined_table = err
+                .as_database_error()
+                .and_then(sqlx::error::DatabaseError::code)
+                .is_some_and(|code| code == "42P01");
+            assert!(undefined_table, "backfill users resource: {err}");
+        }
+    }
+
+    /// Insert a matching `users` resource row for an auth user, when the
+    /// resource table exists.
+    async fn mirror_user_profile(&self, id: Uuid, name: &str, email: &str) {
+        let result = sqlx::query(
+            r#"INSERT INTO "users" (id, data) VALUES ($1, $2)
+               ON CONFLICT (id) DO NOTHING"#,
+        )
+        .bind(id)
+        .bind(json!({ "name": name, "email": email }))
+        .execute(&self.pool)
+        .await;
+        if let Err(err) = result {
+            let undefined_table = err
+                .as_database_error()
+                .and_then(sqlx::error::DatabaseError::code)
+                .is_some_and(|code| code == "42P01");
+            assert!(undefined_table, "mirror user profile: {err}");
+        }
     }
 
     /// POST `/api/auth/sign-up/email` on the given client and return the new user's id.
@@ -376,10 +418,12 @@ impl TestApp {
             .expect("signup request completes");
         assert_eq!(response.status(), 200, "signup should succeed for {email}");
         let body: Value = response.json().await.expect("signup json");
-        body["data"]["id"]
+        let id = body["data"]["id"]
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok())
-            .expect("signup response carries user id")
+            .expect("signup response carries user id");
+        self.mirror_user_profile(id, name, email).await;
+        id
     }
 
     /// Promote a user to a non-default role. Signup always assigns `default_role`
@@ -418,6 +462,7 @@ impl TestApp {
             .await
             .expect("set admin_since")
             .expect("user exists");
+        self.mirror_user_profile(user.id, name, email).await;
         user.id
     }
 
@@ -481,7 +526,7 @@ impl TestApp {
     /// No HTTP route mints machine identities, so tests seed this straight into the
     /// database the same way `set_role` does.
     pub async fn create_service_account(&self, name: &str, email: &str, role: &str) -> Uuid {
-        Users::new(self.db())
+        let user = Users::new(self.db())
             .create(CreateUser {
                 name: name.to_owned(),
                 email: email.to_owned(),
@@ -490,8 +535,9 @@ impl TestApp {
                 role: Some(role.to_owned()),
             })
             .await
-            .expect("create service account")
-            .id
+            .expect("create service account");
+        self.mirror_user_profile(user.id, name, email).await;
+        user.id
     }
 
     /// Mint a key owned by `user_id` and return the plaintext bearer token.

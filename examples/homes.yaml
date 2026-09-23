@@ -1,6 +1,6 @@
 resources:
   - name: users
-    description: "User profiles (synced from auth, read-only)"
+    description: "User profiles (a regular resource; not synced from metadata_users)"
     readOnly: true
     enabled: true
     fields:

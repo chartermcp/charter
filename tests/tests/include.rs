@@ -27,12 +27,9 @@ use sqlx::Executor;
 use types::Patch;
 use uuid::Uuid;
 
-/// Sign up a `user`-role client and an `agent`-role client, then mirror both
-/// into the registry's `_users` table (separate from auth's `users`, and not
-/// mirrored automatically) so `?include=listed_by` has a target row to
-/// resolve. The mirrored `email` is a fresh throwaway, not the signup
-/// address: nothing in this file asserts against it, only the linked id and
-/// `name`/`primary_role`.
+/// Sign up a `user`-role client and an `agent`-role client, then stamp
+/// `primary_role` onto the mirrored `users` resource rows so include
+/// permission filters can target it.
 async fn setup_roles(app: &TestApp) -> Roles {
     let roles = signup_homes_roles(app).await;
     mirror_user_to_registry(
@@ -297,8 +294,8 @@ async fn include_target_becomes_unreadable() {
     let app = TestApp::spawn_with_homes_registry().await;
     let roles = setup_roles(&app).await;
 
-    step_include_fk_soft_deleted_target(&app, &roles).await;
     step_include_respects_permission_row_filters(&app, &roles).await;
+    step_include_fk_soft_deleted_target(&app, &roles).await;
 }
 
 async fn step_include_top_level_many_to_one(app: &TestApp, roles: &Roles) {

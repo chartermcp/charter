@@ -24,6 +24,7 @@ pub struct FieldSpec<'a> {
     pub content_type: Option<&'a str>,
     pub default_value: Option<&'a Value>,
     pub enum_values: Option<&'a Value>,
+    pub validations: Option<&'a Value>,
 }
 
 impl<'a> From<&'a ResourceField> for FieldSpec<'a> {
@@ -40,6 +41,7 @@ impl<'a> From<&'a ResourceField> for FieldSpec<'a> {
             content_type: field.content_type.as_deref(),
             default_value: field.default_value.as_ref(),
             enum_values: field.enum_values.as_ref(),
+            validations: field.validations.as_ref(),
         }
     }
 }
@@ -396,6 +398,7 @@ mod tests {
                 content_type: None,
                 default_value: None,
                 enum_values: None,
+                validations: None,
             },
             FieldSpec {
                 name: "bedrooms",
@@ -409,6 +412,7 @@ mod tests {
                 content_type: None,
                 default_value: None,
                 enum_values: equivalent_rows[1].enum_values.as_ref(),
+                validations: equivalent_rows[1].validations.as_ref(),
             },
         ];
 

@@ -108,6 +108,7 @@ pub(super) fn field_spec(field: &InferredField) -> FieldSpec<'_> {
         content_type: field.field.content_type.as_deref(),
         default_value: None,
         enum_values: None,
+        validations: None,
     }
 }
 

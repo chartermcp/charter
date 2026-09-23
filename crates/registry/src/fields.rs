@@ -7,7 +7,7 @@ use serde_json::Value;
 use types::{CreateFieldInput, FieldType, Patch, UpdateFieldInput};
 use uuid::Uuid;
 use validation::rules::{identifier, max_length, one_of, required_str};
-use validation::{ValidationErrors, Validator};
+use validation::{FieldError, ValidationErrors, Validator};
 
 use crate::RegistryError;
 use crate::rules::{
@@ -18,12 +18,14 @@ use crate::rules::{
 #[derive(Clone)]
 pub struct Fields {
     repo: db::Fields,
+    resources: db::Resources,
 }
 
 impl Fields {
-    pub const fn new(db: Arc<dyn Database>) -> Self {
+    pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
-            repo: db::Fields::new(db),
+            repo: db::Fields::new(Arc::clone(&db)),
+            resources: db::Resources::new(db),
         }
     }
 
@@ -40,6 +42,8 @@ impl Fields {
     /// Validate `input`, shape the jsonb columns, then insert.
     pub async fn create(&self, input: CreateFieldInput) -> Result<FieldRow, RegistryError> {
         Self::validate_create(&input)?;
+        self.ensure_relation_target(input.relations.as_ref())
+            .await?;
 
         let enum_values = input.enum_values.map(serde_json::to_value).transpose()?;
 
@@ -135,6 +139,8 @@ impl Fields {
             });
         }
         v.finish()?;
+        self.ensure_relation_target(effective_relations.as_ref())
+            .await?;
 
         let enum_values = input.enum_values.map(serde_json::to_value).transpose()?;
 
@@ -184,6 +190,26 @@ impl Fields {
         });
         push_shape_errors(&mut v, input);
         v.finish()
+    }
+
+    async fn ensure_relation_target(&self, relations: Option<&Value>) -> Result<(), RegistryError> {
+        let Some(name) = relations
+            .and_then(Value::as_object)
+            .and_then(|obj| obj.get("resource"))
+            .and_then(Value::as_str)
+        else {
+            return Ok(());
+        };
+        if self.resources.exists_by_name(name).await? {
+            return Ok(());
+        }
+        Err(RegistryError::Validation(ValidationErrors {
+            errors: vec![FieldError {
+                field: "relations.resource".to_owned(),
+                code: "not_found",
+                message: format!("resource `{name}` does not exist"),
+            }],
+        }))
     }
 }
 

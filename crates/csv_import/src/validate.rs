@@ -72,7 +72,11 @@ pub fn validate_rows_with(
                     attributes.insert(field.name.to_owned(), v);
                 }
                 Coerced::Empty => {
-                    if field.required && !has_usable_default(field) {
+                    if let Some(default) = field.default_value
+                        && !default.is_null()
+                    {
+                        attributes.insert(field.name.to_owned(), default.clone());
+                    } else if field.required {
                         errors.push(RowError {
                             row_index,
                             field: field.name.to_owned(),
@@ -95,17 +99,43 @@ pub fn validate_rows_with(
         // Catch required fields the CSV doesn't carry a column for at all —
         // the per-column loop above only sees fields that have a header.
         for field in writable_fields {
-            if !field.required || has_usable_default(field) {
-                continue;
-            }
             if !attributes.contains_key(field.name) {
-                errors.push(RowError {
-                    row_index,
-                    field: field.name.to_owned(),
-                    code: "required",
-                    message: format!("`{}` must not be empty", field.name),
-                });
+                if let Some(default) = field.default_value
+                    && !default.is_null()
+                {
+                    attributes.insert(field.name.to_owned(), default.clone());
+                } else if field.required {
+                    errors.push(RowError {
+                        row_index,
+                        field: field.name.to_owned(),
+                        code: "required",
+                        message: format!("`{}` must not be empty", field.name),
+                    });
+                }
             }
+        }
+
+        let mut v = validation::Validator::new();
+        for field in writable_fields {
+            if let Some(value) = attributes.get(field.name) {
+                registry::values::validate_named_value(
+                    &mut v,
+                    field.name,
+                    field.field_type,
+                    field.required,
+                    field.enum_values,
+                    field.validations,
+                    value,
+                );
+            }
+        }
+        for err in v.finish().err().map(|e| e.errors).unwrap_or_default() {
+            errors.push(RowError {
+                row_index,
+                field: err.field,
+                code: err.code,
+                message: err.message,
+            });
         }
 
         out.push(ValidatedRow {
@@ -119,11 +149,6 @@ pub fn validate_rows_with(
     } else {
         Err(errors)
     }
-}
-
-/// A field has a usable default when `default_value` is `Some(non-null)`.
-const fn has_usable_default(field: &FieldSpec<'_>) -> bool {
-    !matches!(field.default_value, None | Some(Value::Null))
 }
 
 #[cfg(test)]

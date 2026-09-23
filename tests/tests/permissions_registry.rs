@@ -24,7 +24,10 @@ use integration_tests::{raw_postgres, step};
 use serde_json::json;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;
-use types::{CreatePermissionInput, CreateResourceInput, Patch, UpdatePermissionInput};
+use types::{
+    AttachFieldInput, CreateFieldInput, CreatePermissionInput, CreateResourceInput, Patch,
+    UpdatePermissionInput,
+};
 use uuid::Uuid;
 
 struct DbHarness {
@@ -45,6 +48,16 @@ impl DbHarness {
     fn permissions(&self) -> registry::Permissions {
         let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
         registry::Permissions::new(db)
+    }
+
+    fn fields(&self) -> registry::Fields {
+        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        registry::Fields::new(db)
+    }
+
+    fn resource_fields(&self) -> registry::ResourceFields {
+        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        registry::ResourceFields::new(db)
     }
 }
 
@@ -72,13 +85,66 @@ fn create_resource_input(name: &str) -> CreateResourceInput {
 /// Permissions need a parent resource row to satisfy the `resource_id`
 /// foreign key, but — unlike `fields_provisioning.rs`'s `seed_resource` —
 /// nothing physical: no `ensure_table`, no `ensure_data_gin_index`.
-/// Permissions never touch the data table.
+/// Permissions never touch the data table. Field names in `fields` /
+/// `filters` / `checks` must still be bound to the resource.
 async fn seed_resource(harness: &DbHarness, name: &str) -> ResourceRow {
-    harness
+    let row = harness
         .resources()
         .create(create_resource_input(name))
         .await
-        .expect("create resource metadata")
+        .expect("create resource metadata");
+    bind_permission_fields(harness, &row.name).await;
+    row
+}
+
+fn create_field_input(name: &str) -> CreateFieldInput {
+    CreateFieldInput {
+        name: name.to_owned(),
+        field_type: "string".to_owned(),
+        display_name: None,
+        description: None,
+        content_type: None,
+        enum_values: None,
+        relations: None,
+    }
+}
+
+fn attach_input(field_id: Uuid) -> AttachFieldInput {
+    AttachFieldInput {
+        field: field_id.to_string(),
+        required: None,
+        sortable: None,
+        searchable: None,
+        unique: None,
+        default_value: None,
+        validations: None,
+        generated_from: None,
+    }
+}
+
+/// Bind the field names this file's permission rows refer to. Definitions
+/// are global, so the same `title`/`body`/`owner_id`/`status` rows are
+/// reused across resources.
+async fn bind_permission_fields(harness: &DbHarness, resource_name: &str) {
+    let fields = harness.fields();
+    let resource_fields = harness.resource_fields();
+    let existing = fields.list().await.expect("list field definitions");
+    for name in ["title", "body", "owner_id", "status"] {
+        let field_id = match existing.iter().find(|f| f.name == name) {
+            Some(row) => row.id,
+            None => {
+                fields
+                    .create(create_field_input(name))
+                    .await
+                    .expect("create field definition")
+                    .id
+            }
+        };
+        resource_fields
+            .attach(resource_name, attach_input(field_id))
+            .await
+            .expect("attach field");
+    }
 }
 
 fn create_permission_input(resource_id: Uuid, role: &str, action: &str) -> CreatePermissionInput {

@@ -92,6 +92,12 @@ struct Clause {
 enum ClauseOp {
     Eq,
     Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    In,
+    Nin,
     IsNull,
     IsNotNull,
 }
@@ -131,6 +137,12 @@ fn parse_restriction(value: Option<&Value>) -> Restriction {
         let op = match operator {
             "eq" => ClauseOp::Eq,
             "neq" => ClauseOp::Neq,
+            "gt" => ClauseOp::Gt,
+            "gte" => ClauseOp::Gte,
+            "lt" => ClauseOp::Lt,
+            "lte" => ClauseOp::Lte,
+            "in" => ClauseOp::In,
+            "nin" => ClauseOp::Nin,
             "is_null" => ClauseOp::IsNull,
             "is_not_null" => ClauseOp::IsNotNull,
             other => {
@@ -143,7 +155,14 @@ fn parse_restriction(value: Option<&Value>) -> Restriction {
         };
         let expected = match op {
             ClauseOp::IsNull | ClauseOp::IsNotNull => None,
-            ClauseOp::Eq | ClauseOp::Neq => {
+            ClauseOp::Eq
+            | ClauseOp::Neq
+            | ClauseOp::Gt
+            | ClauseOp::Gte
+            | ClauseOp::Lt
+            | ClauseOp::Lte
+            | ClauseOp::In
+            | ClauseOp::Nin => {
                 if let Some(claim) = obj.get("claim").and_then(Value::as_str) {
                     Some(Expected::Claim(claim.to_owned()))
                 } else if let Some(literal) = obj.get("value") {
@@ -193,6 +212,52 @@ fn clause_matches(clause: &Clause, record: &Record, claims: Option<&dyn Claims>)
         // everything."
         ClauseOp::Eq => resolve_expected(clause, claims).is_some_and(|e| actual == Some(&e)),
         ClauseOp::Neq => resolve_expected(clause, claims).is_some_and(|e| actual != Some(&e)),
+        ClauseOp::Gt | ClauseOp::Gte | ClauseOp::Lt | ClauseOp::Lte => {
+            let Some(expected) = resolve_expected(clause, claims) else {
+                return false;
+            };
+            let Some(actual) = actual else {
+                return false;
+            };
+            cmp_json(actual, &expected).is_some_and(|ord| match clause.op {
+                ClauseOp::Gt => ord.is_gt(),
+                ClauseOp::Gte => ord.is_ge(),
+                ClauseOp::Lt => ord.is_lt(),
+                ClauseOp::Lte => ord.is_le(),
+                ClauseOp::Eq
+                | ClauseOp::Neq
+                | ClauseOp::In
+                | ClauseOp::Nin
+                | ClauseOp::IsNull
+                | ClauseOp::IsNotNull => false,
+            })
+        }
+        ClauseOp::In => list_contains(clause, claims, actual),
+        ClauseOp::Nin => {
+            resolve_expected(clause, claims).is_some() && !list_contains(clause, claims, actual)
+        }
+    }
+}
+
+fn list_contains(clause: &Clause, claims: Option<&dyn Claims>, actual: Option<&Value>) -> bool {
+    let Some(expected) = resolve_expected(clause, claims) else {
+        return false;
+    };
+    let Some(actual) = actual else {
+        return false;
+    };
+    match expected {
+        Value::Array(items) => items.iter().any(|item| item == actual),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
+            expected == *actual
+        }
+    }
+}
+
+fn cmp_json(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
+    match (left.as_f64(), right.as_f64()) {
+        (Some(a), Some(b)) => a.partial_cmp(&b),
+        _ => Some(value_to_text(left).cmp(&value_to_text(right))),
     }
 }
 
@@ -256,6 +321,12 @@ fn clause_to_db_filter(clause: &Clause, claims: Option<&dyn Claims>) -> Option<D
         ClauseOp::IsNotNull => (DbFilterOp::IsNotNull, DbFilterValue::None),
         ClauseOp::Eq => (DbFilterOp::Eq, expected_db_value(clause, claims)?),
         ClauseOp::Neq => (DbFilterOp::Neq, expected_db_value(clause, claims)?),
+        ClauseOp::Gt => (DbFilterOp::Gt, expected_db_value(clause, claims)?),
+        ClauseOp::Gte => (DbFilterOp::Gte, expected_db_value(clause, claims)?),
+        ClauseOp::Lt => (DbFilterOp::Lt, expected_db_value(clause, claims)?),
+        ClauseOp::Lte => (DbFilterOp::Lte, expected_db_value(clause, claims)?),
+        ClauseOp::In => (DbFilterOp::In, expected_db_list(clause, claims)?),
+        ClauseOp::Nin => (DbFilterOp::Nin, expected_db_list(clause, claims)?),
     };
     Some(DbFilter {
         field: clause.field.clone(),
@@ -265,6 +336,17 @@ fn clause_to_db_filter(clause: &Clause, claims: Option<&dyn Claims>) -> Option<D
         op,
         value,
     })
+}
+
+fn expected_db_list(clause: &Clause, claims: Option<&dyn Claims>) -> Option<DbFilterValue> {
+    let expected = resolve_expected(clause, claims)?;
+    let items = match expected {
+        Value::Array(values) => values.iter().map(value_to_text).collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
+            vec![value_to_text(&expected)]
+        }
+    };
+    Some(DbFilterValue::List(items))
 }
 
 fn expected_db_value(clause: &Clause, claims: Option<&dyn Claims>) -> Option<DbFilterValue> {
@@ -455,8 +537,27 @@ mod tests {
     fn row_matches_filters_fails_closed_on_an_unsupported_operator() {
         let claims = FakeClaims(HashMap::from([("id", json!("abc"))]));
         let rec = record(&json!({ "owner_id": "abc" }));
-        let filters = json!([{ "field": "owner_id", "operator": "gt", "claim": "id" }]);
+        let filters = json!([{ "field": "owner_id", "operator": "regex", "claim": "id" }]);
         assert!(!row_matches_filters(&rec, Some(&filters), Some(&claims)));
+    }
+
+    #[test]
+    fn row_matches_filters_gt_compares_numbers() {
+        let rec = record(&json!({ "views": 10 }));
+        let filters = json!([{ "field": "views", "operator": "gt", "value": 5 }]);
+        assert!(row_matches_filters(&rec, Some(&filters), None));
+        let filters = json!([{ "field": "views", "operator": "gt", "value": 10 }]);
+        assert!(!row_matches_filters(&rec, Some(&filters), None));
+    }
+
+    #[test]
+    fn row_matches_filters_in_matches_a_listed_value() {
+        let rec = record(&json!({ "status": "published" }));
+        let filters =
+            json!([{ "field": "status", "operator": "in", "value": ["draft", "published"] }]);
+        assert!(row_matches_filters(&rec, Some(&filters), None));
+        let filters = json!([{ "field": "status", "operator": "nin", "value": ["draft"] }]);
+        assert!(row_matches_filters(&rec, Some(&filters), None));
     }
 
     #[test]
@@ -607,7 +708,7 @@ mod tests {
 
     #[test]
     fn filters_to_db_matches_none_on_an_unsupported_operator() {
-        let filters = json!([{ "field": "owner_id", "operator": "gt", "value": "x" }]);
+        let filters = json!([{ "field": "owner_id", "operator": "regex", "value": "x" }]);
         assert!(matches!(
             filters_to_db(Some(&filters), None),
             DbFilterOutcome::MatchNone

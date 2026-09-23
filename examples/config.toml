@@ -94,7 +94,7 @@ fields = [
 
 [[resources]]
 name = "users"
-description = "User profiles (synced from Better Auth — read-only)"
+description = "User profiles (a regular resource; not synced from metadata_users)"
 readOnly = true
 enabled = true
 fields = [
@@ -166,7 +166,7 @@ name = "metadata"
 type = "json"
 
 # resource — target resource name;  field — target field on that resource
-# type ∈ one-to-one | one-to-many | many-to-one | many-to-many
+# type ∈ many-to-one (v1)
 # name — optional alias used by ?include=author
 [[fields]]
 name = "author_id"

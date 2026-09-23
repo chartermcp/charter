@@ -12,6 +12,7 @@ repository.workspace = true
 # config-format-specific, so all three front doors can depend on this crate
 # without pulling in each other's transitive dependencies.
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 types = { path = "../types" }
 db = { path = "../db" }
 validation = { path = "../validation" }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use db::{
     CreatePermission as DbCreatePermission, Database, PermissionRow, PermissionsFilter,
-    UpdatePermission as DbUpdatePermission,
+    ResourceFieldsFilter, UpdatePermission as DbUpdatePermission,
 };
 use serde_json::Value;
 use types::{CreatePermissionInput, UpdatePermissionInput};
@@ -13,18 +13,20 @@ use validation::rules::{max_length, one_of, required_str};
 use validation::{ValidationErrors, Validator};
 
 use crate::RegistryError;
-use crate::rules::{HTTP_ACTIONS, NAME_MAX};
+use crate::rules::{HTTP_ACTIONS, NAME_MAX, check_permission_shape};
 
 /// Validate-then-persist wrapper over [`db::Permissions`].
 #[derive(Clone)]
 pub struct Permissions {
     repo: db::Permissions,
+    resource_fields: db::ResourceFields,
 }
 
 impl Permissions {
-    pub const fn new(db: Arc<dyn Database>) -> Self {
+    pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
-            repo: db::Permissions::new(db),
+            repo: db::Permissions::new(Arc::clone(&db)),
+            resource_fields: db::ResourceFields::new(db),
         }
     }
 
@@ -47,6 +49,13 @@ impl Permissions {
         input: CreatePermissionInput,
     ) -> Result<PermissionRow, RegistryError> {
         Self::validate_create(&input)?;
+        self.ensure_known_fields(
+            input.resource_id,
+            &input.fields,
+            input.filters.as_deref(),
+            input.checks.as_deref(),
+        )
+        .await?;
 
         let fields = serde_json::to_value(&input.fields)?;
         let filters = input.filters.map(Value::Array);
@@ -67,13 +76,15 @@ impl Permissions {
     }
 
     /// Validate `input`, shape the jsonb columns, then apply the patch.
-    /// `None` means no row matched `id`. Unlike `Fields::update`, this needs
-    /// no read — checks are independent of any existing row state.
+    /// `None` means no row matched `id`.
     pub async fn update(
         &self,
         id: Uuid,
         input: UpdatePermissionInput,
     ) -> Result<Option<PermissionRow>, RegistryError> {
+        let Some(existing) = self.repo.get(id).await? else {
+            return Ok(None);
+        };
         let mut v = Validator::new();
         if let Some(r) = &input.role {
             v.check("role", &r.as_str(), |s| required_str(s))
@@ -88,6 +99,13 @@ impl Permissions {
             }
         }
         v.finish()?;
+        self.ensure_known_fields(
+            existing.resource_id,
+            input.fields.as_deref().unwrap_or(&[]),
+            input.filters.as_set().map(Vec::as_slice),
+            input.checks.as_set().map(Vec::as_slice),
+        )
+        .await?;
 
         let fields = input
             .fields
@@ -125,7 +143,32 @@ impl Permissions {
     /// reject.
     pub fn validate_shape(input: &CreatePermissionInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
-        push_role_and_fields_errors(&mut v, &input.role, &input.fields);
+        push_role_and_fields_errors(&mut v, input);
+        check_permission_shape(
+            &mut v,
+            &input.fields,
+            input.filters.as_deref(),
+            input.checks.as_deref(),
+            None,
+        );
+        v.finish()
+    }
+
+    /// Same as [`Self::validate_shape`], plus field names must exist on the
+    /// resource (bound fields or `id`/`created_at`/`updated_at`).
+    pub fn validate_shape_with_fields(
+        input: &CreatePermissionInput,
+        known_fields: &[&str],
+    ) -> Result<(), ValidationErrors> {
+        let mut v = Validator::new();
+        push_role_and_fields_errors(&mut v, input);
+        check_permission_shape(
+            &mut v,
+            &input.fields,
+            input.filters.as_deref(),
+            input.checks.as_deref(),
+            Some(known_fields),
+        );
         v.finish()
     }
 
@@ -134,21 +177,46 @@ impl Permissions {
     /// allow-list.
     fn validate_create(input: &CreatePermissionInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
-        push_role_and_fields_errors(&mut v, &input.role, &input.fields);
+        push_role_and_fields_errors(&mut v, input);
+        check_permission_shape(
+            &mut v,
+            &input.fields,
+            input.filters.as_deref(),
+            input.checks.as_deref(),
+            None,
+        );
         v.check("action", &input.action.as_str(), |s| {
             one_of(s, HTTP_ACTIONS)
         });
         v.finish()
     }
+
+    async fn ensure_known_fields(
+        &self,
+        resource_id: Uuid,
+        fields: &[String],
+        filters: Option<&[Value]>,
+        checks: Option<&[Value]>,
+    ) -> Result<(), RegistryError> {
+        let bindings = self
+            .resource_fields
+            .list(ResourceFieldsFilter {
+                resource_id: Some(resource_id),
+            })
+            .await?;
+        let names: Vec<&str> = bindings.iter().map(|f| f.name.as_str()).collect();
+        let mut v = Validator::new();
+        check_permission_shape(&mut v, fields, filters, checks, Some(&names));
+        v.finish()?;
+        Ok(())
+    }
 }
 
-/// Rule list shared by [`Permissions::validate_shape`] and
-/// [`Permissions::validate_create`], factored out so the two never drift
-/// apart.
-fn push_role_and_fields_errors(v: &mut Validator, role: &str, fields: &[String]) {
-    v.check("role", &role, |s| required_str(s))
-        .check("role", &role, |s| max_length(s, NAME_MAX));
-    for (i, f) in fields.iter().enumerate() {
+/// Role/field required-and-length checks shared by the validate entry points.
+fn push_role_and_fields_errors(v: &mut Validator, input: &CreatePermissionInput) {
+    v.check("role", &input.role.as_str(), |s| required_str(s))
+        .check("role", &input.role.as_str(), |s| max_length(s, NAME_MAX));
+    for (i, f) in input.fields.iter().enumerate() {
         v.check(&format!("fields[{i}]"), &f.as_str(), |s| required_str(s));
     }
 }
@@ -277,5 +345,31 @@ mod tests {
             "{:?}",
             err.errors
         );
+    }
+
+    #[test]
+    fn validate_shape_with_fields_rejects_unbound_names() {
+        let err = Permissions::validate_shape_with_fields(&valid(), &["body"])
+            .expect_err("title is not bound");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "fields[0]" && e.code == "unknown_field"),
+            "{:?}",
+            err.errors
+        );
+    }
+
+    #[test]
+    fn validate_shape_with_fields_accepts_row_columns_without_bindings() {
+        let input = CreatePermissionInput {
+            fields: vec![
+                "id".to_owned(),
+                "created_at".to_owned(),
+                "updated_at".to_owned(),
+            ],
+            ..valid()
+        };
+        assert!(Permissions::validate_shape_with_fields(&input, &[]).is_ok());
     }
 }

@@ -48,7 +48,7 @@ resources:
           - { rule: minLength, value: 3 }
           - { rule: maxLength, value: 200 }
           - { rule: regex, pattern: "^[^<>]+$", flags: "i" }
-          # other string rules: email, url, startsWith, endsWith, includes
+          # other string rules: minLength, maxLength, pattern
 
       # --- Auto-generated field (slug from title) ------------------------
       - field: slug
@@ -156,7 +156,7 @@ resources:
           - { rule: maxLength, value: 5000 }
 
   - name: users
-    description: "User profiles (synced from Better Auth — read-only)"
+    description: "User profiles (a regular resource; not synced from metadata_users)"
     readOnly: true
     enabled: true
     fields:
@@ -235,7 +235,7 @@ fields:
     relations:
       resource: users # target resource name
       field: id # target field on that resource
-      type: many-to-one # one-to-one | one-to-many | many-to-one | many-to-many
+      type: many-to-one # v1 only supports many-to-one
       name: author # optional alias used by ?include=author
 
   - name: post_id
@@ -294,16 +294,10 @@ fields:
 #
 # Constraint shape:
 #   field:    field name on the resource
-#   operator: eq | neq | gt | lt | gte | lte | in | nin
+#   operator: eq | neq | gt | gte | lt | lte | in | nin
 #             | is_null | is_not_null
-#             | like | ilike | similar | regex | iregex
-#             | contains | contained_in | has_key | has_keys_any | has_keys_all
-#             | exists | not_exists
-#             | _and | _or | _not
 #   value:    literal — string | number | boolean | array | null  (optional)
-#   claim:    JWT/session claim path, e.g. id, email, role,
-#             metadata.org_id (dotted)                              (optional)
-#   refTable: { table, field } — pull value from another table     (optional)
+#   claim:    JWT/session claim path, e.g. id                      (optional)
 #
 # Admin tokens: GET/DELETE on /v1/<resource> are allowed without an
 # explicit admin permission entry; POST/PUT/PATCH require one.
@@ -452,9 +446,7 @@ webhooks:
       backoffMultiplier: 2 # 1..10
       initialDelayMs: 1000 # 100..60000
       maxDelayMs: 300000 # 1000..3600000  (5 min here)
-    fieldIds: null # null = full record; or array of field UUIDs to whitelist. Note:
-    # `fieldIds` is stored but not currently enforced — every webhook delivers
-    # the full record regardless of this list. Left in place for a future filter.
+    fieldIds: null # null = full record; or array of attribute names to keep on before/after
 
   - name: catch-all-audit
     url: https://audit.internal.example/charter

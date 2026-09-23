@@ -120,7 +120,10 @@ async fn step_matching_webhook_is_dispatched_on_record_create(
     assert_eq!(jobs.len(), 1, "exactly one delivery enqueued: {jobs:?}");
     assert_eq!(jobs[0]["webhook_id"].as_str(), Some(webhook_id.as_str()));
     assert_eq!(jobs[0]["event"].as_str(), Some("properties.created"));
-    assert_eq!(jobs[0]["payload"]["title"].as_str(), Some("Test Listing"));
+    assert_eq!(
+        jobs[0]["payload"]["after"]["title"].as_str(),
+        Some("Test Listing")
+    );
 }
 
 async fn step_non_matching_pattern_is_not_dispatched(

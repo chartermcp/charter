@@ -157,8 +157,9 @@ enum PermissionsCommand {
         #[arg(long, conflicts_with = "filters")]
         clear_filters: bool,
 
-        /// Set the field-level check predicates, as a JSON array; stored
-        /// but not yet read by any request path — reserved for future use
+        /// Set the field-level check predicates, as a JSON array.
+        /// On create/update, `eq` checks with a claim or value are written
+        /// onto the row (overriding any client-supplied value).
         #[arg(long, value_parser = crate::flags::json_array, conflicts_with = "clear_checks")]
         checks: Option<Value>,
 

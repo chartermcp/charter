@@ -25,6 +25,7 @@ mod permissions;
 mod resource_fields;
 mod resources;
 pub mod rules;
+pub mod values;
 
 pub use fields::Fields;
 pub use permissions::Permissions;

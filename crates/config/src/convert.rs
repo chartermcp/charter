@@ -379,10 +379,24 @@ mod tests {
             let input = super::field_input(f);
             registry::Fields::validate_shape(&input)
                 .unwrap_or_else(|e| panic!("field `{}`: {:?}", f.name, e.errors));
+            if let Some(rel) = &f.relations {
+                assert!(
+                    cfg.resources.iter().any(|r| r.name == rel.resource),
+                    "field `{}` targets unknown resource `{}`",
+                    f.name,
+                    rel.resource
+                );
+            }
         }
         for p in &cfg.permissions {
             let input = super::permission_input(p, Uuid::nil());
-            registry::Permissions::validate_shape(&input).unwrap_or_else(|e| {
+            let known: Vec<&str> = cfg
+                .resources
+                .iter()
+                .find(|r| r.name == p.resource_name)
+                .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
+                .unwrap_or_default();
+            registry::Permissions::validate_shape_with_fields(&input, &known).unwrap_or_else(|e| {
                 panic!(
                     "permission `{} {} {}`: {:?}",
                     p.resource_name,

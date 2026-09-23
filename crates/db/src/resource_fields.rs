@@ -378,6 +378,7 @@ mod tests {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
                 cardinality: Cardinality::ManyToOne,
+                name: None,
             })
         );
     }

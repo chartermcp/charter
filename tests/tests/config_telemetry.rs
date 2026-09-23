@@ -25,9 +25,10 @@ fn minimal_config() -> config::Config {
 resources:
   - name: widgets
     enabled: true
+    fields:
+      - field: title
 fields:
-  - resourceName: widgets
-    name: title
+  - name: title
     type: string
 permissions:
   - resourceName: widgets

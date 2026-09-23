@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn accepts_generated_from_naming_a_sibling() {
         let input = AttachFieldInput {
-            generated_from: Some(json!({ "source_field": "title" })),
+            generated_from: Some(json!({ "source_field": "title", "transform": "slug" })),
             ..valid()
         };
         assert!(ResourceFields::validate_shape(&input, &["title"]).is_ok());

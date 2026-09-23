@@ -76,28 +76,21 @@ pub(crate) fn parse_include(
             continue;
         }
 
-        // Top-level segment must be a relation field the caller can read.
-        // Deeper segments are resolved during sideload.
+        // Top-level segment must be a relation field the caller can read,
+        // addressed by field name or `relations.name` alias. The tree stores
+        // the field name so sideload can look it up.
         let top = segments[0];
-        match allowed.get(top) {
-            None => {
-                errors.push(err(format!(
-                    "include {top:?} is not a readable relation of {resource:?}"
-                )));
-                continue;
-            }
-            Some(field) if field.field_type != "relation" => {
-                errors.push(err(format!(
-                    "field {top:?} of {resource:?} is not a relation"
-                )));
-                continue;
-            }
-            Some(_) => {}
-        }
+        let Some(field) = resolve_relation(allowed, top) else {
+            errors.push(err(format!(
+                "include {top:?} is not a readable relation of {resource:?}"
+            )));
+            continue;
+        };
 
         let mut cursor = &mut tree;
-        for seg in segments {
-            cursor = cursor.entry(seg.to_owned());
+        for (i, seg) in segments.iter().enumerate() {
+            let key = if i == 0 { field.name.as_str() } else { seg };
+            cursor = cursor.entry(key.to_owned());
         }
     }
 
@@ -114,6 +107,19 @@ fn err(detail: String) -> ParamError {
         code: "INVALID_INCLUDE",
         detail,
     }
+}
+
+fn resolve_relation<'a>(
+    allowed: &HashMap<&str, &'a ResourceField>,
+    name: &str,
+) -> Option<&'a ResourceField> {
+    if let Some(field) = allowed.get(name).copied() {
+        return (field.field_type == "relation").then_some(field);
+    }
+    allowed.values().copied().find(|field| {
+        field.field_type == "relation"
+            && field.relation().and_then(|rel| rel.name).as_deref() == Some(name)
+    })
 }
 
 #[cfg(test)]
@@ -220,5 +226,17 @@ mod tests {
         let allowed = HashMap::from([("listed_by", &listed_by)]);
         let errs = parse_include("listed_by.", &allowed, "properties").expect_err("rejects");
         assert!(errs.iter().any(|e| e.detail.contains("empty segment")));
+    }
+
+    #[test]
+    fn include_alias_stores_the_field_name() {
+        let mut author_id = relation_field("author_id");
+        author_id.relations = Some(json!({
+            "resource": "users", "field": "id", "type": "many-to-one", "name": "author"
+        }));
+        let allowed = HashMap::from([("author_id", &author_id)]);
+        let tree = parse_include("author", &allowed, "posts").expect("parses alias");
+        assert!(tree.0.contains_key("author_id"));
+        assert!(!tree.0.contains_key("author"));
     }
 }

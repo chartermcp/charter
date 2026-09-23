@@ -5,7 +5,7 @@ mod field_index;
 mod fields;
 mod health;
 mod import;
-mod keys;
+pub(crate) mod keys;
 mod mcp;
 mod migrate;
 mod permissions;

@@ -910,24 +910,33 @@ fn apply_declared_validations(schema: &mut Value, field: &ResourceField) {
             continue;
         };
         match rule_name {
-            "minLength" => {
+            "minLength" | "min_length" => {
                 if let Some(n) = obj.get("value").and_then(Value::as_u64) {
                     map.insert("minLength".to_owned(), Value::from(n));
                 }
             }
-            "maxLength" => {
+            "maxLength" | "max_length" => {
                 if let Some(n) = obj.get("value").and_then(Value::as_u64) {
                     map.insert("maxLength".to_owned(), Value::from(n));
                 }
             }
-            "min" => {
+            "min" | "minValue" | "min_value" => {
                 if let Some(n) = obj.get("value").and_then(Value::as_f64) {
                     map.insert("minimum".to_owned(), Value::from(n));
                 }
             }
-            "max" => {
+            "max" | "maxValue" | "max_value" => {
                 if let Some(n) = obj.get("value").and_then(Value::as_f64) {
                     map.insert("maximum".to_owned(), Value::from(n));
+                }
+            }
+            "pattern" | "regex" => {
+                if let Some(p) = obj
+                    .get("pattern")
+                    .and_then(Value::as_str)
+                    .or_else(|| obj.get("value").and_then(Value::as_str))
+                {
+                    map.insert("pattern".to_owned(), Value::String(p.to_owned()));
                 }
             }
             // Only applies when the base type is `number`; leave others alone.

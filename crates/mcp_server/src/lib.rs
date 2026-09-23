@@ -17,14 +17,16 @@
 mod service;
 
 pub use service::{
-    AttachFieldParams, CreateFieldParams, CreateResourceParams, DatabaseService, DeleteFieldParams,
-    DeletePermissionParams, DeleteResourceParams, DeleteResult, DetachFieldParams, FieldOut,
-    FilterOp, FilterParam, GetRecordParams, GetRecordResult, GrantPermissionParams,
-    ListRecordsParams, ListRecordsResult, ListResourceFieldsParams, ListResourceFieldsResult,
-    PermissionOut, RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection,
-    SortParam, ToolGroup, ToolInfo, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams,
-    UpdatePermissionResult, UpdateResourceFieldParams, UpdateResourceFieldResult,
-    UpdateResourceParams, UpdateResourceResult, ValueKind, tools,
+    AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams,
+    DatabaseService, DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteResult,
+    DeleteWebhookParams, DetachFieldParams, FieldOut, FilterOp, FilterParam, GetRecordParams,
+    GetRecordResult, GetUserParams, GetUserResult, GetWebhookParams, GetWebhookResult,
+    GrantPermissionParams, ListRecordsParams, ListRecordsResult, ListResourceFieldsParams,
+    ListResourceFieldsResult, ListUsersParams, ListUsersResult, ListWebhooksResult, PermissionOut,
+    RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection, SortParam, ToolGroup,
+    ToolInfo, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams, UpdatePermissionResult,
+    UpdateResourceFieldParams, UpdateResourceFieldResult, UpdateResourceParams,
+    UpdateResourceResult, UserOut, ValueKind, WebhookOut, tools,
 };
 
 /// The spelling both env flags below accept for "yes".

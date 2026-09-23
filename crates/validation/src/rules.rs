@@ -186,6 +186,32 @@ pub fn max(value: f64, max: f64) -> Result<(), (&'static str, String)> {
     }
 }
 
+/// Require that `value` matches the regular expression `pattern`.
+///
+/// Patterns longer than 256 characters are rejected so a stored rule cannot
+/// force an expensive compile. Invalid patterns fail closed with
+/// `invalid_rule` rather than matching everything.
+pub fn pattern(value: &str, pattern: &str) -> Result<(), (&'static str, String)> {
+    const MAX_PATTERN: usize = 256;
+    if pattern.chars().count() > MAX_PATTERN {
+        return Err((
+            "invalid_rule",
+            "pattern is at most 256 characters".to_owned(),
+        ));
+    }
+    let re = regex::Regex::new(pattern).map_err(|_| {
+        (
+            "invalid_rule",
+            "must be a valid regular expression".to_owned(),
+        )
+    })?;
+    if re.is_match(value) {
+        Ok(())
+    } else {
+        Err(("pattern", format!("must match pattern `{pattern}`")))
+    }
+}
+
 /// Require that `value` matches one of `allowed`. The error lists the full
 /// allowed set so clients can correct the request without a docs lookup.
 pub fn one_of(value: &str, allowed: &[&str]) -> Result<(), (&'static str, String)> {
@@ -301,5 +327,23 @@ mod tests {
         assert!(min(5.0, 6.0).is_err());
         assert!(max(5.0, 5.0).is_ok());
         assert!(max(5.0, 4.0).is_err());
+    }
+
+    #[test]
+    fn pattern_accepts_a_match() {
+        assert!(pattern("hello", "^h").is_ok());
+        assert!(pattern("ab", "^[^<>]+$").is_ok());
+    }
+
+    #[test]
+    fn pattern_rejects_a_miss() {
+        let (code, _) = pattern("<script>", "^[^<>]+$").expect_err("angle brackets");
+        assert_eq!(code, "pattern");
+    }
+
+    #[test]
+    fn pattern_rejects_an_invalid_regex() {
+        let (code, _) = pattern("x", "(").expect_err("unbalanced");
+        assert_eq!(code, "invalid_rule");
     }
 }

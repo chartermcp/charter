@@ -4,13 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use db::ResourceField;
+use registry::values::{self, validate_field_value};
 use serde_json::{Map, Value};
-use uuid::Uuid;
-use validation::rules::{self, max_length, one_of, required_str};
 use validation::{ValidationErrors, Validator};
-
-const STRING_MAX: usize = 255;
-const TEXT_MAX: usize = 65_536;
 
 /// Validate the JSON:API envelope and resource attributes together,
 /// aggregating every failure into one `ValidationErrors`. Unknown envelope
@@ -26,7 +22,6 @@ pub(super) fn project_and_validate(
     let mut out = Map::new();
     let allowed_names: HashSet<&str> = allowed_fields.iter().map(|f| f.name.as_str()).collect();
 
-    // Absolute pointers distinguish envelope-level errors from attributes.
     for key in envelope_extras.keys() {
         v.push(
             data_pointer_for(key),
@@ -48,14 +43,25 @@ pub(super) fn project_and_validate(
     for field in allowed_fields {
         match attributes.remove(&field.name) {
             None | Some(Value::Null) => {
-                if field.required && !has_default(field) {
+                if let Some(default) = field.default_value.as_ref()
+                    && !default.is_null()
+                {
+                    out.insert(field.name.clone(), default.clone());
+                } else if field.required {
                     v.push(&field.name, "required", "must not be empty");
                 }
             }
             Some(value) => {
-                validate_field_value(&mut v, field, &value);
                 out.insert(field.name.clone(), value);
             }
+        }
+    }
+
+    values::apply_generated(allowed_fields, &mut out);
+
+    for field in allowed_fields {
+        if let Some(value) = out.get(&field.name) {
+            validate_field_value(&mut v, field, value);
         }
     }
 
@@ -94,8 +100,6 @@ pub(super) fn project_partial(
             );
             continue;
         };
-        // Callers can't null out a required field via partial update; null
-        // passes through only for optional fields.
         if matches!(value, Value::Null) {
             if field.required {
                 v.push(&field.name, "required", "must not be empty");
@@ -123,173 +127,6 @@ fn data_pointer_for(key: &str) -> String {
         }
     }
     out
-}
-
-/// A field has a usable default when `default_value` is `Some(non-null)`.
-const fn has_default(field: &ResourceField) -> bool {
-    !matches!(field.default_value, None | Some(Value::Null))
-}
-
-fn validate_field_value(v: &mut Validator, field: &ResourceField, value: &Value) {
-    let name = field.name.as_str();
-    match field.field_type.as_str() {
-        "string" => {
-            let Some(s) = value.as_str() else {
-                v.push(name, "invalid_type", "must be a string");
-                return;
-            };
-            if field.required {
-                if let Err((code, msg)) = required_str(s) {
-                    v.push(name, code, msg);
-                }
-            }
-            if let Err((code, msg)) = max_length(s, STRING_MAX) {
-                v.push(name, code, msg);
-            }
-        }
-        "text" => {
-            let Some(s) = value.as_str() else {
-                v.push(name, "invalid_type", "must be a string");
-                return;
-            };
-            if let Err((code, msg)) = max_length(s, TEXT_MAX) {
-                v.push(name, code, msg);
-            }
-        }
-        "number" if !value.is_number() => {
-            v.push(name, "invalid_type", "must be a number");
-            return;
-        }
-        "boolean" if !value.is_boolean() => {
-            v.push(name, "invalid_type", "must be a boolean");
-            return;
-        }
-        "datetime" | "timestamp" if !value.is_string() => {
-            v.push(name, "invalid_type", "must be an ISO 8601 datetime string");
-            return;
-        }
-        "uuid" | "relation" => {
-            let Some(s) = value.as_str() else {
-                v.push(name, "invalid_type", "must be a UUID string");
-                return;
-            };
-            if Uuid::parse_str(s).is_err() {
-                v.push(name, "invalid_uuid", "must be a valid UUID");
-            }
-        }
-        "enum" => {
-            let Some(s) = value.as_str() else {
-                v.push(name, "invalid_type", "must be a string");
-                return;
-            };
-            let allowed: Vec<&str> = field
-                .enum_values
-                .as_ref()
-                .and_then(Value::as_array)
-                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            if let Err((code, msg)) = one_of(s, &allowed) {
-                v.push(name, code, msg);
-            }
-        }
-        // `json` and unknown types pass through untouched.
-        _ => {}
-    }
-    apply_declared_validations(v, field, value);
-}
-
-/// Run the per-field declarative `validations` rules (`minLength`, `integer`,
-/// `min`, `max`, …); skips a rule when the value's JSON shape doesn't match.
-fn apply_declared_validations(v: &mut Validator, field: &ResourceField, value: &Value) {
-    let name = field.name.as_str();
-    let Some(arr) = field.validations.as_ref().and_then(Value::as_array) else {
-        return;
-    };
-    for rule in arr {
-        let Some(obj) = rule.as_object() else {
-            v.push(name, "invalid_rule", "validation rule must be an object");
-            continue;
-        };
-        let Some(rule_name) = obj.get("rule").and_then(Value::as_str) else {
-            v.push(name, "invalid_rule", "validation rule is missing `rule`");
-            continue;
-        };
-        match rule_name {
-            "minLength" => {
-                let Some(s) = value.as_str() else { continue };
-                let Some(min) = rule_usize(obj) else {
-                    v.push(
-                        name,
-                        "invalid_rule",
-                        "`minLength` needs a non-negative integer `value`",
-                    );
-                    continue;
-                };
-                if let Err((code, msg)) = rules::min_length(s, min) {
-                    v.push(name, code, msg);
-                }
-            }
-            "maxLength" => {
-                let Some(s) = value.as_str() else { continue };
-                let Some(max) = rule_usize(obj) else {
-                    v.push(
-                        name,
-                        "invalid_rule",
-                        "`maxLength` needs a non-negative integer `value`",
-                    );
-                    continue;
-                };
-                if let Err((code, msg)) = max_length(s, max) {
-                    v.push(name, code, msg);
-                }
-            }
-            "integer" => {
-                let Some(n) = value.as_f64() else { continue };
-                if let Err((code, msg)) = rules::integer(n) {
-                    v.push(name, code, msg);
-                }
-            }
-            "min" => {
-                let Some(n) = value.as_f64() else { continue };
-                let Some(threshold) = obj.get("value").and_then(Value::as_f64) else {
-                    v.push(name, "invalid_rule", "`min` needs a numeric `value`");
-                    continue;
-                };
-                if let Err((code, msg)) = rules::min(n, threshold) {
-                    v.push(name, code, msg);
-                }
-            }
-            "max" => {
-                let Some(n) = value.as_f64() else { continue };
-                let Some(threshold) = obj.get("value").and_then(Value::as_f64) else {
-                    v.push(name, "invalid_rule", "`max` needs a numeric `value`");
-                    continue;
-                };
-                if let Err((code, msg)) = rules::max(n, threshold) {
-                    v.push(name, code, msg);
-                }
-            }
-            "pattern" => {
-                v.push(
-                    name,
-                    "invalid_rule",
-                    "`pattern` validation is not yet implemented",
-                );
-            }
-            other => {
-                v.push(
-                    name,
-                    "invalid_rule",
-                    format!("unknown validation rule `{other}`"),
-                );
-            }
-        }
-    }
-}
-
-fn rule_usize(obj: &Map<String, Value>) -> Option<usize> {
-    let n = obj.get("value")?.as_u64()?;
-    usize::try_from(n).ok()
 }
 
 #[cfg(test)]
@@ -481,7 +318,8 @@ mod tests {
         let title = field("title", "string", true); // required, no default
         let status = ResourceField {
             default_value: Some(json!("active")),
-            ..field("status", "enum", true) // required, but has a YAML default
+            enum_values: Some(json!(["active", "pending"])),
+            ..field("status", "enum", true)
         };
         let fields = vec![title, status];
 
@@ -500,6 +338,68 @@ mod tests {
         assert!(
             !required_fields.contains(&"status"),
             "status has a defaultValue and must not be flagged required: {required_fields:?}"
+        );
+    }
+
+    #[test]
+    fn default_value_is_written_when_the_client_omits_the_field() {
+        let status = ResourceField {
+            default_value: Some(json!("active")),
+            enum_values: Some(json!(["active", "pending"])),
+            ..field("status", "enum", true)
+        };
+        let out = project_and_validate(Map::new(), &Map::new(), &[status])
+            .expect("default satisfies required");
+        assert_eq!(out.get("status"), Some(&json!("active")));
+    }
+
+    #[test]
+    fn generated_from_slug_overwrites_client_value() {
+        let title = field("title", "string", true);
+        let slug = ResourceField {
+            generated_from: Some(json!({
+                "source_field": "title",
+                "transform": "slug",
+                "prefix": "post-"
+            })),
+            ..field("slug", "string", false)
+        };
+        let attributes = attrs(&json!({ "title": "Hello World", "slug": "forged" }));
+        let out = project_and_validate(attributes, &Map::new(), &[title, slug]).expect("ok");
+        assert_eq!(out.get("slug"), Some(&json!("post-hello-world")));
+    }
+
+    #[test]
+    fn datetime_rejects_a_non_iso_string() {
+        let fields = vec![field("published_at", "datetime", true)];
+        let attributes = attrs(&json!({ "published_at": "not a date" }));
+        let err =
+            project_and_validate(attributes, &Map::new(), &fields).expect_err("garbage datetime");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "published_at" && e.code == "invalid_datetime"),
+            "{:?}",
+            err.errors
+        );
+    }
+
+    #[test]
+    fn regex_alias_is_enforced_as_pattern() {
+        let fields = vec![field_with_validations(
+            "title",
+            "string",
+            true,
+            json!([{ "rule": "regex", "pattern": "^[^<>]+$" }]),
+        )];
+        let attributes = attrs(&json!({ "title": "<nope>" }));
+        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("pattern");
+        assert!(
+            err.errors
+                .iter()
+                .any(|e| e.field == "title" && e.code == "pattern"),
+            "{:?}",
+            err.errors
         );
     }
 

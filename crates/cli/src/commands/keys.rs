@@ -1,6 +1,7 @@
 //! API-key create/list/revoke, shared by every command group whose subject
 //! owns keys, so a key is minted and printed the same way whoever holds it.
 
+use chrono::{DateTime, Utc};
 use db::auth::{ApiKeys, CreateApiKey, UserRow, Users};
 use serde::Serialize;
 use server::tokens;
@@ -50,7 +51,14 @@ pub(crate) async fn require_user(
         })
 }
 
+pub(crate) fn parse_rfc3339(s: &str) -> Result<DateTime<Utc>, String> {
+    DateTime::parse_from_rfc3339(s)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|e| format!("not an RFC 3339 timestamp: {e}"))
+}
+
 /// Mint a key for `email`. Prints the plaintext once; only its hash is stored.
+#[expect(clippy::too_many_arguments)] // last arg is optional expiry added onto the existing mint path
 pub(crate) async fn handle_key_create(
     users: &Users,
     keys: &ApiKeys,
@@ -58,6 +66,7 @@ pub(crate) async fn handle_key_create(
     email: &str,
     ls_command: &str,
     label: Option<&str>,
+    expires_at: Option<DateTime<Utc>>,
 ) -> crate::Result<()> {
     let user = require_user(users, email, ls_command).await?;
     let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
@@ -68,7 +77,7 @@ pub(crate) async fn handle_key_create(
             name: label.map(str::to_owned),
             token_prefix: tokens::key_prefix_hint(&plaintext, 6),
             token_hash: tokens::hash_api_key(&plaintext),
-            expires_at: None,
+            expires_at,
         })
         .await
         .map_err(crate::CliError::from)?;

@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
 use db::{
-    AppendRecord, CsvImportRows, CsvImports, Database, Entity, Record, ResourceField, Resources,
+    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, Entity, Record,
+    ResourceField, Resources,
 };
 use ledger::Ledger;
 use queue::{Queue, QueueExt};
@@ -25,6 +26,7 @@ use crate::services::webhook::WebhookService;
 mod checks;
 mod csv_staging;
 mod filters;
+mod relations;
 mod sideload;
 mod validate;
 
@@ -70,6 +72,9 @@ pub(crate) enum ServiceError {
     EmptyCsv,
     #[error("CSV exceeds maximum row count")]
     TooManyRows,
+    /// Unique index on a jsonb key — 409, not 500.
+    #[error("{detail}")]
+    Conflict { detail: String },
     #[error("{detail}")]
     Internal { detail: &'static str },
 }
@@ -286,6 +291,9 @@ impl ResourceService {
                 .map_err(ServiceError::Validation)?;
         checks::apply_checks(&mut projected, ctx.checks.as_ref(), principal)
             .map_err(ServiceError::Validation)?;
+        relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &projected)
+            .await
+            .map_err(ServiceError::Validation)?;
 
         match self
             .db
@@ -301,19 +309,14 @@ impl ResourceService {
                         id: record.id.to_string(),
                         label: None,
                     },
-                    json!({ "after": record.data.clone() }),
-                    record.data.clone(),
+                    None,
+                    Some(record.data.clone()),
                 )
                 .await;
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
-            Err(err) => {
-                tracing::error!(error = %err, resource = %resource_name, "insert failed");
-                Err(ServiceError::Internal {
-                    detail: "failed to create record",
-                })
-            }
+            Err(err) => Err(map_write_error(err, "failed to create record")),
         }
     }
 
@@ -353,7 +356,11 @@ impl ResourceService {
             merged.remove(&field.name);
         }
         merged.extend(projected);
+        registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
         checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
+            .map_err(ServiceError::Validation)?;
+        relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
+            .await
             .map_err(ServiceError::Validation)?;
 
         match self
@@ -370,20 +377,15 @@ impl ResourceService {
                         id: record.id.to_string(),
                         label: None,
                     },
-                    json!({ "before": existing.data, "after": record.data.clone() }),
-                    record.data.clone(),
+                    Some(existing.data.clone()),
+                    Some(record.data.clone()),
                 )
                 .await;
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => {
-                tracing::error!(error = %err, resource = %resource_name, %id, "replace failed");
-                Err(ServiceError::Internal {
-                    detail: "failed to replace record",
-                })
-            }
+            Err(err) => Err(map_write_error(err, "failed to replace record")),
         }
     }
 
@@ -417,10 +419,14 @@ impl ResourceService {
             Map::new()
         };
         merged.extend(projected);
+        registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
         // Re-stamp ownership on every patch, not just on create: a partial
         // update must not be a way to drift a checked field off its
         // server-injected value.
         checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
+            .map_err(ServiceError::Validation)?;
+        relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
+            .await
             .map_err(ServiceError::Validation)?;
         match self
             .db
@@ -436,20 +442,15 @@ impl ResourceService {
                         id: record.id.to_string(),
                         label: None,
                     },
-                    json!({ "before": existing.data, "after": record.data.clone() }),
-                    record.data.clone(),
+                    Some(existing.data.clone()),
+                    Some(record.data.clone()),
                 )
                 .await;
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => {
-                tracing::error!(error = %err, resource = %resource_name, %id, "patch failed");
-                Err(ServiceError::Internal {
-                    detail: "failed to update record",
-                })
-            }
+            Err(err) => Err(map_write_error(err, "failed to update record")),
         }
     }
 
@@ -475,8 +476,8 @@ impl ResourceService {
                         id: existing.id.to_string(),
                         label: None,
                     },
-                    json!({ "before": existing.data }),
-                    json!({ "id": existing.id }),
+                    Some(existing.data.clone()),
+                    None,
                 )
                 .await;
                 Ok(())
@@ -549,18 +550,45 @@ impl ResourceService {
         verb: &str,
         principal: Option<&Principal>,
         entity: Entity,
-        audit_data: Value,
-        webhook_payload: Value,
+        before: Option<Value>,
+        after: Option<Value>,
     ) {
         let event = format!("{}.{verb}", entity.kind);
         self.audit(
             event.clone(),
             principal.map(user_subject),
-            entity,
-            audit_data,
+            entity.clone(),
+            match (&before, &after) {
+                (Some(before), Some(after)) => json!({ "before": before, "after": after }),
+                (Some(before), None) => json!({ "before": before }),
+                (None, Some(after)) => json!({ "after": after }),
+                (None, None) => json!({}),
+            },
         )
         .await;
-        self.webhooks.dispatch_event(&event, webhook_payload).await;
+        let actor = principal.map(|p| {
+            json!({
+                "userId": p.user_id().to_string(),
+                "role": p.role(),
+            })
+        });
+        let trace = self.webhooks.telemetry.trace_context().map(|t| {
+            json!({
+                "traceId": t.trace_id(),
+                "spanId": t.span_id(),
+                "traceparent": t.traceparent,
+            })
+        });
+        let payload = json!({
+            "event": event,
+            "resource": entity.kind,
+            "id": entity.id,
+            "before": before,
+            "after": after,
+            "actor": actor,
+            "trace": trace,
+        });
+        self.webhooks.dispatch_event(&event, payload).await;
     }
 
     /// Synchronously analyze the uploaded CSV against the role-visible schema
@@ -600,7 +628,11 @@ impl ResourceService {
         // otherwise `checks` (e.g. `author_id: claim:id`) would be enforced on
         // every write path except the bulk one.
         for row in &mut validated {
+            registry::values::apply_generated(&ctx.allowed_fields, &mut row.attributes);
             checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), principal)
+                .map_err(ServiceError::Validation)?;
+            relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &row.attributes)
+                .await
                 .map_err(ServiceError::Validation)?;
         }
 
@@ -736,6 +768,29 @@ fn user_subject(principal: &Principal) -> Entity {
         kind: kind.to_owned(),
         id: id.to_string(),
         label: Some(principal.label().to_owned()),
+    }
+}
+
+fn map_write_error(err: DatabaseError, fallback: &'static str) -> ServiceError {
+    match err {
+        DatabaseError::UniqueViolation { detail, constraint } => ServiceError::Conflict {
+            detail: detail.unwrap_or_else(|| {
+                constraint.map_or_else(
+                    || "a unique field already has this value".to_owned(),
+                    |c| format!("unique constraint `{c}` violated"),
+                )
+            }),
+        },
+        other @ (DatabaseError::InvalidJsonKey(_)
+        | DatabaseError::ForeignKeyViolation { .. }
+        | DatabaseError::NotNullViolation { .. }
+        | DatabaseError::CheckViolation { .. }
+        | DatabaseError::Backend(_)
+        | DatabaseError::ReservedTableName(_)
+        | DatabaseError::Internal(_)) => {
+            tracing::error!(error = %other, "{fallback}");
+            ServiceError::Internal { detail: fallback }
+        }
     }
 }
 

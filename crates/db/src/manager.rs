@@ -65,8 +65,13 @@ pub(crate) fn data_key_index_sql(table: &str, key: &str, unique: bool) -> Result
     let escaped_key = escape_sql_literal(key)?;
     let index_name = Manager::data_key_index_name(table, key);
     let unique_kw = if unique { "UNIQUE " } else { "" };
+    let partial = if unique {
+        " WHERE deleted_at IS NULL"
+    } else {
+        ""
+    };
     let sql = format!(
-        r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}'))"#
+        r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}')){partial}"#
     );
     Ok((index_name, sql))
 }
@@ -209,6 +214,11 @@ impl Manager {
         unique: bool,
     ) -> Result<String> {
         let (index_name, sql) = data_key_index_sql(table, key, unique)?;
+        if unique {
+            sqlx::query(AssertSqlSafe(drop_data_key_index_sql(table, key)))
+                .execute(&self.pool)
+                .await?;
+        }
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }

@@ -53,10 +53,11 @@ impl WebhookService {
             if !hook.enabled || !event_matches(&hook.event_pattern, event) {
                 continue;
             }
+            let payload = project_payload(&payload, hook.field_ids.as_ref());
             let job = WebhookDeliveryJob {
                 webhook_id: hook.id,
                 event: event.to_owned(),
-                payload: payload.clone(),
+                payload,
                 trace: trace.clone(),
             };
             if let Err(err) = self.queue.dispatch(job).await {
@@ -67,11 +68,17 @@ impl WebhookService {
 }
 
 /// Match an event name against a webhook's `event_pattern`: `*` matches
-/// everything, a trailing `.*` matches any event under that prefix, else
-/// exact case-sensitive match.
+/// everything, a trailing `.*` matches any event under that prefix, a
+/// leading `*.` matches that verb on any resource, else exact case-sensitive
+/// match.
 fn event_matches(pattern: &str, event: &str) -> bool {
     if pattern == "*" {
         return true;
+    }
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        return event
+            .rsplit_once('.')
+            .is_some_and(|(_, verb)| verb == suffix);
     }
     if let Some(prefix) = pattern.strip_suffix(".*") {
         return event
@@ -79,6 +86,39 @@ fn event_matches(pattern: &str, event: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('.'));
     }
     pattern == event
+}
+
+/// Keep only named keys on `before`/`after` when `field_ids` is a non-empty
+/// string array. Unknown shapes pass through unchanged.
+fn project_payload(payload: &Value, field_ids: Option<&Value>) -> Value {
+    let Some(keys) = field_ids.and_then(Value::as_array) else {
+        return payload.clone();
+    };
+    let names: std::collections::HashSet<&str> = keys.iter().filter_map(Value::as_str).collect();
+    if names.is_empty() {
+        return payload.clone();
+    }
+    let Some(obj) = payload.as_object() else {
+        return payload.clone();
+    };
+    let mut out = serde_json::Map::new();
+    for (key, value) in obj {
+        if key == "before" || key == "after" {
+            if let Some(inner) = value.as_object() {
+                let projected: serde_json::Map<String, Value> = inner
+                    .iter()
+                    .filter(|(k, _)| *k == "id" || names.contains(k.as_str()))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                out.insert(key.clone(), Value::Object(projected));
+            } else {
+                out.insert(key.clone(), value.clone());
+            }
+        } else {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(out)
 }
 
 #[cfg(test)]
@@ -107,5 +147,13 @@ mod tests {
     fn prefix_wildcard_requires_dot_boundary() {
         assert!(!event_matches("posts.*", "posts"));
         assert!(!event_matches("posts.*", "postscript.created"));
+    }
+
+    #[test]
+    fn leading_wildcard_matches_verb_on_any_resource() {
+        assert!(event_matches("*.created", "posts.created"));
+        assert!(event_matches("*.created", "comments.created"));
+        assert!(!event_matches("*.created", "posts.updated"));
+        assert!(!event_matches("*.created", "created"));
     }
 }

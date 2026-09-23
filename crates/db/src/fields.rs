@@ -46,6 +46,8 @@ pub struct RelationConfig {
     pub resource: String,
     pub field: String,
     pub cardinality: Cardinality,
+    /// Optional include alias (`?include=author` instead of the field name).
+    pub name: Option<String>,
 }
 
 /// Parse `relations` if `field_type` is `relation`; `None` if not, or if the
@@ -72,6 +74,7 @@ pub(crate) fn relation_config(
         resource,
         field,
         cardinality,
+        name: obj.get("name").and_then(Value::as_str).map(str::to_owned),
     })
 }
 
@@ -251,6 +254,21 @@ impl Fields {
             .await?;
         Ok(!deleted.is_empty())
     }
+
+    /// Field definitions whose `relations.resource` names `resource`.
+    pub async fn targeting_resource(&self, resource: &str) -> Result<Vec<FieldRow>> {
+        let rows = self
+            .db
+            .query_as::<FieldRow>(
+                "SELECT to_jsonb(f) FROM metadata_fields f
+                 WHERE f.field_type = 'relation'
+                   AND f.relations->>'resource' = $1
+                 ORDER BY f.name",
+                &[json!(resource)],
+            )
+            .await?;
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +305,7 @@ mod tests {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
                 cardinality: Cardinality::ManyToOne,
+                name: None,
             })
         );
     }

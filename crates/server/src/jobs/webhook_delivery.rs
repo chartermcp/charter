@@ -39,7 +39,7 @@ pub struct WebhookDeliveryJob {
 impl queue::Job for WebhookDeliveryJob {
     const JOB_TYPE: &'static str = "webhooks.deliver";
     const QUEUE: &'static str = "webhooks";
-    const MAX_ATTEMPTS: i32 = 5;
+    const MAX_ATTEMPTS: i32 = 20;
 
     async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
         let webhook = match Webhooks::new(Arc::clone(&ctx.db))
@@ -61,6 +61,17 @@ impl queue::Job for WebhookDeliveryJob {
 
         if !webhook.enabled {
             tracing::debug!(webhook_id = %self.webhook_id, "webhook disabled, skipping delivery");
+            return Ok(());
+        }
+
+        let max_attempts = retry_max_attempts(webhook.retry_config.as_ref());
+        if ctx.attempt > max_attempts {
+            tracing::warn!(
+                webhook_id = %self.webhook_id,
+                attempt = ctx.attempt,
+                max_attempts,
+                "webhook retry budget exhausted, dropping delivery"
+            );
             return Ok(());
         }
 
@@ -152,6 +163,16 @@ impl queue::Job for WebhookDeliveryJob {
             )))
         }
     }
+}
+
+fn retry_max_attempts(config: Option<&Value>) -> u32 {
+    config
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("maxAttempts").or_else(|| o.get("max_attempts")))
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(5)
 }
 
 /// Client that can only dial `host` at the SSRF-vetted `addrs`. Built per

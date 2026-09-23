@@ -338,7 +338,38 @@ async fn step_attach_unknown_field_is_404(app: &TestApp, admin: &reqwest::Client
 
 async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client) {
     step("permissions_full_crud_lifecycle");
-    let resource_id = create_resource(app, admin, &unique_name("docs")).await;
+    let resource_name = unique_name("docs");
+    let resource_id = create_resource(app, admin, &resource_name).await;
+
+    let rejected = admin
+        .post(app.url("/registry/permissions"))
+        .json(&json!({
+            "resource_id": resource_id,
+            "role": "viewer",
+            "action": "read",
+            "fields": ["title"],
+        }))
+        .send()
+        .await
+        .expect("create permission before attach");
+    let (status, body) = status_and_body(rejected).await;
+    assert_eq!(status, 422);
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unknown_field"));
+
+    // `title` is already defined by the homes registry this app imported;
+    // permissions may only name fields bound to *this* resource.
+    let attach = admin
+        .post(app.url(&format!("/registry/resources/{resource_name}/fields")))
+        .json(&json!({ "field": "title" }))
+        .send()
+        .await
+        .expect("attach title");
+    assert_eq!(
+        attach.status(),
+        201,
+        "attach should be 201: {:?}",
+        attach.text().await.ok()
+    );
 
     let create = admin
         .post(app.url("/registry/permissions"))

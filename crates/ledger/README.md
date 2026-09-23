@@ -10,9 +10,8 @@ as immutable rows you can trust and trace later. It is built for auditability,
 not for metrics, logs, or debugging output. Every flexible field is stored as
 `jsonb`.
 
-The surface is deliberately tiny: one `append` call. Records are never updated
-or deleted, and reads are intentionally separate from writes (out of scope for
-now).
+The surface is deliberately tiny: one `append` call plus `GET /ledger`.
+Records are never updated or deleted.
 
 ## Why it's its own crate
 
@@ -109,5 +108,5 @@ envelope), `axum`, plus `sqlx`/`serde_json`/`chrono`/`uuid` for storage. It does
 
 ## Not done (deferred)
 
-Hash chaining, write-verification hooks, file/S3 backends, and any read/query API
-are out of scope for v1.
+Hash chaining, write-verification hooks, and file/S3 backends are out of
+scope for v1. `GET /ledger` is the read API.

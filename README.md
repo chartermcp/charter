@@ -18,7 +18,7 @@ Charter is a CLI-first API runtime. One binary runs local development and produc
 - **Field-level security**: control which fields each role can see
 - **Row-level security**: filter rows by user context
 - **Auto-injection**: populate fields like `owner_id` from the request context
-- **API key management**: hashed keys with expiration, rate limits, and usage tracking
+- **API key management**: hashed keys with optional expiration
 
 ### Resource management
 
@@ -26,17 +26,17 @@ Charter is a CLI-first API runtime. One binary runs local development and produc
 - Fields are reusable across resources
 - Soft delete for data retention
 - Enable or disable a resource without losing its data
-- Import and export config as YAML, GraphQL SDL (`.graphql`/`.gql`), or Excel/CSV
+- Import and export config as YAML or TOML; CSV and Excel import for record data
 - Automatic database table creation
 
 ### Events and webhooks
 
-- Lifecycle events: created, updated, deleted
-- Change tracking with old/new state comparisons
-- Session context on every event: `userId`, `role`, `ip`, `userAgent`
-- Distributed tracing: `traceId`, `spanId`, `requestId`, `correlationId`
-- Webhook subscriptions with wildcard pattern matching
-- Automatic retry with exponential backoff, plus delivery status tracking
+- Lifecycle events: created, updated, replaced, deleted
+- Change tracking with `before`/`after` on each event
+- Actor on every event: `userId`, `role`
+- Trace context when OpenTelemetry is enabled: `traceId`, `spanId`, `traceparent`
+- Webhook subscriptions with wildcard matching (`*`, `posts.*`, `*.created`)
+- Automatic retry with exponential backoff, honoring each webhook's `retryConfig`
 
 ### Background jobs
 
@@ -63,4 +63,4 @@ Charter has OpenTelemetry support built in. Endpoints, resources, errors, slow q
 
 ## Deployment
 
-Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the only external dependency. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one, and an adapter lets you deploy it as an AWS Lambda function instead.
+Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the only external dependency. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.

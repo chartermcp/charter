@@ -110,6 +110,9 @@ enum KeyCommand {
         /// Optional label for the key
         #[arg(long)]
         label: Option<String>,
+        /// When the key stops working (RFC 3339). Omit for no expiry.
+        #[arg(long, value_parser = crate::commands::keys::parse_rfc3339)]
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
     },
     /// List a service account's keys (never shows key material)
     #[command(name = "ls", alias = "list")]
