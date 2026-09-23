@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::output;
 
 /// Usage examples appended to the long help output.
@@ -5,12 +7,17 @@ const EXAMPLES: &str = "\
 Examples:
   charter health
   charter health --connect
+  charter health --connect --migrations
   charter --env-file=prod.env health --connect";
+
+/// A probe should fail fast rather than wait out sqlx's 30-second default.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Check that Charter is configured to run
 ///
-/// Verifies DATABASE_URL is set, and with --connect that the database on the
-/// other end actually answers. Exits non-zero when either check fails.
+/// Verifies DATABASE_URL is set, with --connect that the database on the
+/// other end actually answers, and with --migrations that the schema is up
+/// to date. Exits non-zero when the configuration or connection check fails.
 ///
 /// This is what the container image's HEALTHCHECK runs: the distroless image
 /// has no shell or curl, so the binary has to probe on its own behalf.
@@ -24,16 +31,23 @@ pub(crate) struct HealthArgs {
     ///
     /// Turns the check from "configured" into "reachable". Costs a connection
     /// and a round trip, so it is opt-in for probes that run on a short
-    /// interval.
+    /// interval. Gives up after five seconds.
     #[arg(long)]
     connect: bool,
+
+    /// Also report whether every schema migration has been applied
+    ///
+    /// Implies --connect. Pending migrations are reported but do not fail
+    /// the check; a migration that failed partway does.
+    #[arg(long)]
+    migrations: bool,
 }
 
 impl HealthArgs {
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
 
-        if !self.connect {
+        if !self.connect && !self.migrations {
             return output::status(format_args!("DATABASE_URL is set"));
         }
 
@@ -42,23 +56,72 @@ impl HealthArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
+            let options = db::ConnectOptions::new(database_url)
+                .with_max_connections(1)
+                .with_connect_timeout(CONNECT_TIMEOUT);
             // `Postgres` rather than the bare pool from `db::connect`: `ping`
             // lives on the `Database` port, and it touches no tables, so this
             // answers before `charter migrate` has ever run.
             let database = db::Postgres::connect(&options)
                 .await
-                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
+                .map_err(|e| connect_failed(&options.url, &e))?;
 
             db::Database::ping(&database)
                 .await
-                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
+                .map_err(|e| connect_failed(&options.url, &e))?;
 
             output::status(format_args!(
                 "DATABASE_URL is set and the database answered"
-            ))
+            ))?;
+
+            if self.migrations {
+                let status = db::migration_status(database.pool())
+                    .await
+                    .map_err(crate::CliError::from)?;
+                report_migrations(&status)?;
+            }
+
+            Ok(())
         })
     }
+}
+
+/// sqlx describes a connect timeout in pool terms; name the timeout instead.
+fn connect_failed(url: &str, err: &db::DatabaseError) -> crate::CliError {
+    let detail = if err.is_connect_timeout() {
+        format!("no connection within {} seconds", CONNECT_TIMEOUT.as_secs())
+    } else {
+        err.to_string()
+    };
+    crate::settings::connect_failed_with_detail(url, detail)
+}
+
+fn report_migrations(status: &db::MigrationStatus) -> crate::Result<()> {
+    if let Some(version) = status.dirty {
+        return Err(crate::CliError::new(
+            crate::Code::DbMigrationFailed,
+            format!("migration {version} failed partway and was not rolled back"),
+        )
+        .with_step(format!(
+            "Undo what migration {version} changed, then remove its row from `{}`.",
+            db::MIGRATOR.table_name
+        ))
+        .with_step("Run `charter migrate` to apply it again."));
+    }
+
+    let applied = status.applied.len();
+    let total = applied + status.pending.len();
+    if status.is_current() {
+        return output::status(format_args!(
+            "Database schema is up to date ({applied} of {total} migrations applied)"
+        ));
+    }
+
+    output::status(format_args!(
+        "Database schema is behind: {applied} of {total} migrations applied, {} pending",
+        status.pending.len()
+    ))?;
+    output::status(format_args!("Run `charter migrate` to apply them."))
 }
 
 #[cfg(test)]
@@ -98,5 +161,52 @@ mod tests {
     fn the_connection_check_is_opt_in() {
         assert!(!parse(&["health"]).connect);
         assert!(parse(&["health", "--connect"]).connect);
+    }
+
+    #[test]
+    fn the_migration_check_is_opt_in() {
+        assert!(!parse(&["health"]).migrations);
+        assert!(parse(&["health", "--migrations"]).migrations);
+    }
+
+    #[test]
+    fn a_connect_failure_keeps_the_driver_detail_and_drops_the_self_referential_step() {
+        let err = connect_failed(
+            "postgres://u:p@db.internal/charter",
+            &db::DatabaseError::Internal("connection refused".to_owned()),
+        );
+
+        assert_eq!(err.code(), crate::Code::DbConnectFailed);
+        assert_eq!(err.detail(), Some("connection refused"));
+        assert!(
+            !err.render_human().contains("charter health"),
+            "{}",
+            err.render_human()
+        );
+    }
+
+    #[test]
+    fn a_dirty_migration_is_a_migration_failed_error() {
+        let status = db::MigrationStatus {
+            applied: vec![1, 2],
+            pending: vec![3],
+            dirty: Some(2),
+        };
+
+        let err = report_migrations(&status).unwrap_err();
+
+        assert_eq!(err.code(), crate::Code::DbMigrationFailed);
+        assert!(err.to_string().contains("migration 2"), "{err}");
+    }
+
+    #[test]
+    fn pending_migrations_do_not_fail_the_check() {
+        let status = db::MigrationStatus {
+            applied: vec![1],
+            pending: vec![2, 3],
+            dirty: None,
+        };
+
+        assert!(report_migrations(&status).is_ok());
     }
 }

@@ -1,6 +1,7 @@
-//! Tests for `migrate` / `reset_schema`: what a fresh apply creates, that
-//! re-applying and adopting a pre-migrations database are harmless, and what
-//! a reset does and does not delete.
+//! Tests for `migrate` / `reset_schema` / `migration_status`: what a fresh
+//! apply creates, that re-applying and adopting a pre-migrations database are
+//! harmless, what a reset does and does not delete, and how the schema's
+//! state is reported.
 
 #![allow(
     clippy::unwrap_used,
@@ -259,6 +260,94 @@ async fn reset_schema_keeps_resource_data_tables() {
         .await
         .expect("the resource table survives a reset");
     assert_eq!(rows, 1, "reset must not touch user resource tables");
+}
+
+#[tokio::test]
+async fn migration_status_reports_everything_pending_on_an_empty_database() {
+    let harness = empty_db().await;
+
+    let status = db::migration_status(&harness.pool)
+        .await
+        .expect("migration_status");
+
+    assert!(status.applied.is_empty());
+    assert_eq!(
+        status.pending,
+        db::MIGRATOR.iter().map(|m| m.version).collect::<Vec<_>>()
+    );
+    assert_eq!(status.dirty, None);
+    assert!(!status.is_current());
+
+    // The check is read-only: asking must not create the tracking table.
+    assert!(
+        !table_exists(&harness.pool, "metadata_migrations").await,
+        "migration_status must not create metadata_migrations"
+    );
+}
+
+#[tokio::test]
+async fn migration_status_is_current_once_migrate_has_run() {
+    let harness = empty_db().await;
+    db::migrate(&harness.pool).await.expect("migrate");
+
+    let status = db::migration_status(&harness.pool)
+        .await
+        .expect("migration_status");
+
+    assert_eq!(status.applied.len(), db::MIGRATOR.iter().count());
+    assert!(status.pending.is_empty());
+    assert_eq!(status.dirty, None);
+    assert!(status.is_current());
+}
+
+#[tokio::test]
+async fn migration_status_reports_a_partially_applied_database() {
+    let harness = empty_db().await;
+    db::migrate(&harness.pool).await.expect("migrate");
+
+    let latest = db::MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .max()
+        .expect("at least one migration");
+    sqlx::query("DELETE FROM metadata_migrations WHERE version = $1")
+        .bind(latest)
+        .execute(&harness.pool)
+        .await
+        .expect("forget the latest migration");
+
+    let status = db::migration_status(&harness.pool)
+        .await
+        .expect("migration_status");
+
+    assert_eq!(status.pending, vec![latest]);
+    assert!(!status.is_current());
+}
+
+#[tokio::test]
+async fn migration_status_surfaces_a_migration_that_failed_partway() {
+    let harness = empty_db().await;
+    db::migrate(&harness.pool).await.expect("migrate");
+
+    let latest = db::MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .max()
+        .expect("at least one migration");
+    // sqlx marks a migration dirty by inserting its row with `success = false`
+    // before running it; a crash mid-way leaves that row behind.
+    sqlx::query("UPDATE metadata_migrations SET success = false WHERE version = $1")
+        .bind(latest)
+        .execute(&harness.pool)
+        .await
+        .expect("mark the latest migration dirty");
+
+    let status = db::migration_status(&harness.pool)
+        .await
+        .expect("migration_status");
+
+    assert_eq!(status.dirty, Some(latest));
+    assert!(!status.is_current());
 }
 
 async fn table_exists(pool: &Pool, name: &str) -> bool {

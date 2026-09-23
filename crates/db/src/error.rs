@@ -34,6 +34,15 @@ pub enum DatabaseError {
     Internal(String),
 }
 
+impl DatabaseError {
+    /// True when no connection could be opened within
+    /// [`ConnectOptions::connect_timeout`](kernel::ConnectOptions).
+    #[must_use]
+    pub const fn is_connect_timeout(&self) -> bool {
+        matches!(self, Self::Backend(sqlx::Error::PoolTimedOut))
+    }
+}
+
 pub type DatabaseResult<T> = Result<T, DatabaseError>;
 
 /// Classify a raw `sqlx::Error` into a structured constraint-violation variant
@@ -117,6 +126,13 @@ mod tests {
     use super::*;
     use sqlx::error::{DatabaseError as SqlxDatabaseError, ErrorKind};
     use std::fmt;
+
+    #[test]
+    fn only_a_pool_timeout_counts_as_a_connect_timeout() {
+        assert!(DatabaseError::Backend(sqlx::Error::PoolTimedOut).is_connect_timeout());
+        assert!(!DatabaseError::Backend(sqlx::Error::PoolClosed).is_connect_timeout());
+        assert!(!DatabaseError::Internal("x".to_owned()).is_connect_timeout());
+    }
 
     /// A `dyn sqlx::error::DatabaseError` stand-in so the `ErrorKind` match in
     /// `From<sqlx::Error>` can be driven directly, since the real

@@ -73,5 +73,5 @@ pub use resource_fields::{
 pub use resources::{
     CreateResource, ResourceRow, ResourceWithRelations, Resources, UpdateResource,
 };
-pub use schema::{MIGRATOR, drop_schema, migrate, reset_schema};
+pub use schema::{MIGRATOR, MigrationStatus, drop_schema, migrate, migration_status, reset_schema};
 pub use webhooks::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};

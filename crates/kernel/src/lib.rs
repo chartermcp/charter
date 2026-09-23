@@ -15,6 +15,8 @@
 //! environment variables itself — callers resolve [`ConnectOptions`] and
 //! pass it in.
 
+use std::time::Duration;
+
 use sqlx::PgPool;
 use sqlx::error::ErrorKind;
 use sqlx::postgres::{PgConnectOptions, PgDatabaseError, PgPoolOptions};
@@ -111,6 +113,9 @@ pub struct ConnectOptions {
     /// connection in the pool. `None` leaves the server's own default in
     /// effect (usually no timeout).
     pub statement_timeout_ms: Option<u64>,
+    /// How long opening the first connection may take before giving up.
+    /// `None` leaves sqlx's default (30 seconds) in effect.
+    pub connect_timeout: Option<Duration>,
 }
 
 impl ConnectOptions {
@@ -120,6 +125,7 @@ impl ConnectOptions {
             url: url.into(),
             max_connections: DEFAULT_MAX_CONNECTIONS,
             statement_timeout_ms: None,
+            connect_timeout: None,
         }
     }
 
@@ -136,6 +142,15 @@ impl ConnectOptions {
     #[must_use]
     pub const fn with_statement_timeout_ms(mut self, statement_timeout_ms: u64) -> Self {
         self.statement_timeout_ms = Some(statement_timeout_ms);
+        self
+    }
+
+    /// Give up on opening a connection after `connect_timeout`, for callers
+    /// like a health probe that would rather fail fast than wait out sqlx's
+    /// default.
+    #[must_use]
+    pub const fn with_connect_timeout(mut self, connect_timeout: Duration) -> Self {
+        self.connect_timeout = Some(connect_timeout);
         self
     }
 }
@@ -160,8 +175,12 @@ pub async fn connect(options: &ConnectOptions) -> Result<PgPool> {
         connect_options = connect_options.options([("statement_timeout", timeout_ms)]);
     }
 
-    PgPoolOptions::new()
-        .max_connections(options.max_connections)
+    let mut pool_options = PgPoolOptions::new().max_connections(options.max_connections);
+    if let Some(connect_timeout) = options.connect_timeout {
+        pool_options = pool_options.acquire_timeout(connect_timeout);
+    }
+
+    pool_options
         .connect_with(connect_options)
         .await
         .map_err(Into::into)
@@ -179,6 +198,7 @@ mod tests {
         assert_eq!(opts.url, URL);
         assert_eq!(opts.max_connections, DEFAULT_MAX_CONNECTIONS);
         assert_eq!(opts.statement_timeout_ms, None);
+        assert_eq!(opts.connect_timeout, None);
     }
 
     #[test]
@@ -192,6 +212,13 @@ mod tests {
     fn with_statement_timeout_ms_sets_the_field() {
         let opts = ConnectOptions::new(URL).with_statement_timeout_ms(5_000);
         assert_eq!(opts.statement_timeout_ms, Some(5_000));
+        assert_eq!(opts.url, URL);
+    }
+
+    #[test]
+    fn with_connect_timeout_sets_the_field() {
+        let opts = ConnectOptions::new(URL).with_connect_timeout(Duration::from_secs(5));
+        assert_eq!(opts.connect_timeout, Some(Duration::from_secs(5)));
         assert_eq!(opts.url, URL);
     }
 

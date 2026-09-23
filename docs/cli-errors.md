@@ -93,7 +93,7 @@ whether it surfaced over HTTP or here.
 | --- | --- | --- | --- |
 | `db.connect_failed` | 1 | The CLI could not reach the database. The message names the server, with any credentials in `DATABASE_URL` stripped out first. | Start the database, check `DATABASE_URL`, then `charter health`. |
 | `db.query_failed` | 1 | A query failed with no more specific classification. | The detail carries the driver's own message. |
-| `db.migration_failed` | 1 | A schema migration failed partway. | Read the detail. Migrations are re-runnable once you fix the cause. |
+| `db.migration_failed` | 1 | A schema migration failed partway, or `charter health --migrations` found one left in that state. | Read the detail. Migrations are re-runnable once you fix the cause. |
 | `db.conflict` | 4 | A unique constraint rejected the write, usually because the name already exists. | Choose another name, or view the existing record. |
 | `db.foreign_key_violation` | 1 | A reference points at a row that does not exist. | Create the referenced record first. |
 | `db.missing_field` | 1 | A `NOT NULL` column came through empty. | The message names the column. |

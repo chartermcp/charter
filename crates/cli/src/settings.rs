@@ -106,14 +106,20 @@ fn split_host_port(value: &str) -> (&str, Option<u16>) {
 /// knows which server was tried without `DATABASE_URL`'s password leaking
 /// into the terminal.
 pub(crate) fn connect_failed(url: &str, err: impl std::fmt::Display) -> crate::CliError {
+    connect_failed_with_detail(url, err.to_string())
+        .with_step("Run `charter health` to test the connection on its own.")
+}
+
+/// [`connect_failed`] without the step pointing at `charter health`, for
+/// `charter health` itself.
+pub(crate) fn connect_failed_with_detail(url: &str, detail: impl Into<String>) -> crate::CliError {
     crate::CliError::new(
         crate::Code::DbConnectFailed,
         format!("could not reach the database at {}", connection_label(url)),
     )
-    .with_detail(err.to_string())
+    .with_detail(detail)
     .with_step("Check the database is running and accepting connections.")
     .with_step("Check DATABASE_URL names the right host, port and database.")
-    .with_step("Run `charter health` to test the connection on its own.")
 }
 
 #[cfg(test)]
