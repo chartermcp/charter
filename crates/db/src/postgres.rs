@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, Executor, PgPool, Row};
 use uuid::Uuid;
 
-use crate::DbListQuery;
+use crate::{DbFilter, DbListQuery};
 
 use crate::{
     ConnectOptions, Database, DatabaseError, DatabaseResult as Result, Record, Transaction,
@@ -243,22 +243,22 @@ impl Database for Postgres {
         out
     }
 
-    async fn get(&self, table: &str, id: Uuid) -> Result<Option<Record>> {
+    async fn get(&self, table: &str, id: Uuid, row_scope: &[DbFilter]) -> Result<Option<Record>> {
         let scope = self.telemetry.db_span(DbOperation::Select, Some(table));
         let started = Instant::now();
 
         let out = scope
             .run(async {
-                let t = safe_table_name(table);
-                let sql = format!(
-                    r#"SELECT id, created_at, updated_at, deleted_at, data
-                       FROM "{t}" WHERE id = $1 AND deleted_at IS NULL"#
-                );
-                let row = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
-                    .bind(id)
-                    .fetch_optional(&self.pool)
-                    .await?;
-                Ok(row)
+                let opts = DbListQuery {
+                    filters: row_scope.to_vec(),
+                    sort: None,
+                    limit: 1,
+                    offset: 0,
+                };
+                let rows =
+                    crate::query::run_list(&self.pool, table, &opts, std::slice::from_ref(&id))
+                        .await?;
+                Ok(rows.into_iter().next())
             })
             .await;
 
@@ -283,7 +283,7 @@ impl Database for Postgres {
         let started = Instant::now();
 
         let out = scope
-            .run(crate::query::run_list(&self.pool, table, query))
+            .run(crate::query::run_list(&self.pool, table, query, &[]))
             .await;
 
         match &out {
@@ -302,7 +302,12 @@ impl Database for Postgres {
         out
     }
 
-    async fn list_by_ids(&self, table: &str, ids: &[Uuid]) -> Result<Vec<Record>> {
+    async fn list_by_ids(
+        &self,
+        table: &str,
+        ids: &[Uuid],
+        row_scope: &[DbFilter],
+    ) -> Result<Vec<Record>> {
         let scope = self.telemetry.db_span(DbOperation::Select, Some(table));
         let started = Instant::now();
 
@@ -311,16 +316,15 @@ impl Database for Postgres {
                 if ids.is_empty() {
                     return Ok(Vec::new());
                 }
-                let t = safe_table_name(table);
-                let sql = format!(
-                    r#"SELECT id, created_at, updated_at, deleted_at, data
-                       FROM "{t}" WHERE id = ANY($1) AND deleted_at IS NULL"#
-                );
-                let rows = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
-                    .bind(ids)
-                    .fetch_all(&self.pool)
-                    .await?;
-                Ok(rows)
+                let opts = DbListQuery {
+                    filters: row_scope.to_vec(),
+                    sort: None,
+                    // `ids` already bounds the result; this only keeps the
+                    // shared builder's mandatory LIMIT from truncating it.
+                    limit: i64::try_from(ids.len()).unwrap_or(i64::MAX),
+                    offset: 0,
+                };
+                crate::query::run_list(&self.pool, table, &opts, ids).await
             })
             .await;
 
@@ -376,25 +380,20 @@ impl Database for Postgres {
 
     /// Replace `data` wholesale. Partial-merge (PATCH) semantics are reconstructed
     /// by the caller, so backends needn't implement a jsonb merge operator.
-    async fn update(&self, table: &str, id: Uuid, data: &Value) -> Result<Option<Record>> {
+    async fn update(
+        &self,
+        table: &str,
+        id: Uuid,
+        data: &Value,
+        row_scope: &[DbFilter],
+    ) -> Result<Option<Record>> {
         let scope = self.telemetry.db_span(DbOperation::Update, Some(table));
         let started = Instant::now();
 
         let out = scope
-            .run(async {
-                let t = safe_table_name(table);
-                let sql = format!(
-                    r#"UPDATE "{t}" SET data = $2, updated_at = now()
-                       WHERE id = $1 AND deleted_at IS NULL
-                       RETURNING id, created_at, updated_at, deleted_at, data"#
-                );
-                let row = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
-                    .bind(id)
-                    .bind(data)
-                    .fetch_optional(&self.pool)
-                    .await?;
-                Ok(row)
-            })
+            .run(crate::query::run_update(
+                &self.pool, table, id, data, row_scope,
+            ))
             .await;
 
         match &out {
@@ -413,23 +412,12 @@ impl Database for Postgres {
         out
     }
 
-    async fn delete(&self, table: &str, id: Uuid) -> Result<bool> {
+    async fn delete(&self, table: &str, id: Uuid, row_scope: &[DbFilter]) -> Result<bool> {
         let scope = self.telemetry.db_span(DbOperation::Delete, Some(table));
         let started = Instant::now();
 
         let out = scope
-            .run(async {
-                let t = safe_table_name(table);
-                let sql = format!(
-                    r#"UPDATE "{t}" SET deleted_at = now()
-                       WHERE id = $1 AND deleted_at IS NULL"#
-                );
-                let result = sqlx::query(AssertSqlSafe(sql))
-                    .bind(id)
-                    .execute(&self.pool)
-                    .await?;
-                Ok(result.rows_affected() > 0)
-            })
+            .run(crate::query::run_delete(&self.pool, table, id, row_scope))
             .await;
 
         match &out {
@@ -443,6 +431,56 @@ impl Database for Postgres {
         self.telemetry.record_db_query(&DbQueryMetric {
             operation: DbOperation::Delete,
             table: Some(table),
+            duration: started.elapsed(),
+        });
+        out
+    }
+
+    /// Runs against a one-row subquery rather than the table, so nothing is
+    /// written and the row need not exist yet.
+    async fn scope_admits(&self, candidate: &Value, row_scope: &[DbFilter]) -> Result<bool> {
+        let scope = self.telemetry.db_span(DbOperation::Select, None);
+        let started = Instant::now();
+
+        let out = scope
+            .run(crate::query::run_scope_admits(
+                &self.pool, candidate, row_scope,
+            ))
+            .await;
+
+        if let Err(err) = &out {
+            scope.error(error_kind(err), &err.to_string());
+        }
+        self.telemetry.record_db_query(&DbQueryMetric {
+            operation: DbOperation::Select,
+            table: None,
+            duration: started.elapsed(),
+        });
+        out
+    }
+
+    /// Explodes the candidates server-side and returns the lowest offending
+    /// ordinal, so a fifty-thousand-row import costs one statement.
+    async fn scope_rejects_any(
+        &self,
+        candidates: &[Value],
+        row_scope: &[DbFilter],
+    ) -> Result<Option<usize>> {
+        let scope = self.telemetry.db_span(DbOperation::Select, None);
+        let started = Instant::now();
+
+        let out = scope
+            .run(crate::query::run_scope_rejects_any(
+                &self.pool, candidates, row_scope,
+            ))
+            .await;
+
+        if let Err(err) = &out {
+            scope.error(error_kind(err), &err.to_string());
+        }
+        self.telemetry.record_db_query(&DbQueryMetric {
+            operation: DbOperation::Select,
+            table: None,
             duration: started.elapsed(),
         });
         out

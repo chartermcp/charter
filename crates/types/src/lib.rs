@@ -1,7 +1,8 @@
 //! Wire-level DTOs for creating/updating resources, fields, and permissions,
-//! shared by the HTTP metadata API, the MCP tool surface, and the YAML
-//! config importer. Kept free of `db`/`validation` dependencies so all three
-//! can depend on this crate without pulling in each other's dependencies.
+//! plus the shared range limits in [`limits`], shared by the HTTP metadata
+//! API, the MCP tool surface, and the YAML config importer. Kept free of
+//! `db`/`validation` dependencies so all three can depend on this crate
+//! without pulling in each other's dependencies.
 
 #![cfg_attr(
     test,
@@ -18,12 +19,13 @@
 
 mod enums;
 mod field;
+pub mod limits;
 mod patch;
 mod permission;
 mod resource;
 mod resource_field;
 
-pub use enums::{Action, FieldType};
+pub use enums::{Action, FieldType, SqlKind};
 pub use field::{CreateFieldInput, UpdateFieldInput};
 pub use patch::Patch;
 pub use permission::{CreatePermissionInput, UpdatePermissionInput};

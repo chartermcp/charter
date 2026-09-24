@@ -31,7 +31,8 @@ pub use database::{Database, DatabaseExt, Transaction, TransactionExt};
 pub use error::{DatabaseError, DatabaseResult};
 pub use list_query::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
-    MAX_LIKE_PATTERN_LEN, MAX_LIKE_WILDCARDS, escape_like_pattern, validate_like_pattern,
+    MAX_LIKE_PATTERN_LEN, MAX_LIKE_WILDCARDS, escape_like_pattern, is_timestamp_literal,
+    validate_like_pattern,
 };
 pub use name::safe_table_name;
 pub use record::Record;

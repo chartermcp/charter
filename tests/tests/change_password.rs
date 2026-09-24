@@ -205,7 +205,7 @@ async fn step_rejects_wrong_current_password(app: &TestApp) {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
     assert_eq!(
         credential_hash(app, user_id).await,
@@ -251,7 +251,7 @@ async fn step_throttles_after_repeated_wrong_current_password(app: &TestApp) {
         .expect("change-password completes");
     assert_eq!(response.status(), 429, "expected 429 Too Many Requests");
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("RATE_LIMITED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("rate_limited"));
 
     assert_eq!(
         credential_hash(app, user_id).await,
@@ -301,7 +301,7 @@ async fn step_requires_authentication(app: &TestApp) {
 
     assert_eq!(response.status(), 401);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_rejects_expired_session(app: &TestApp) {
@@ -328,7 +328,7 @@ async fn step_rejects_expired_session(app: &TestApp) {
 
     assert_eq!(response.status(), 401);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("SESSION_EXPIRED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("session_expired"));
 
     let remaining = session_count(app, user_id).await;
     assert_eq!(remaining, 0, "expired session should be purged");

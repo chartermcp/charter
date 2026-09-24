@@ -141,6 +141,9 @@ impl ServeArgs {
                 worker_enabled: !self.no_worker,
                 worker_concurrency: self.worker_concurrency,
                 telemetry: ctx.telemetry(),
+                // `serve` claims nothing about the environment: APP_ENV and
+                // the bind address decide how strict startup is.
+                app_env: server::AppEnv::Unspecified,
             },
         )
         .run()?;

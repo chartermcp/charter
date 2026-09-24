@@ -595,7 +595,7 @@ async fn step_include_respects_permission_row_filters(app: &TestApp, roles: &Rol
 // Unknown include name, non-relation include target, role-filtered fields, and the depth
 // cap are covered at the unit level instead, in `http::include_query::tests`.
 
-/// A role with no read on the target resource gets 400 `INVALID_INCLUDE`,
+/// A role with no read on the target resource gets 400 `invalid_include`,
 /// not 403 — the request itself is legal, only the include subtree isn't.
 async fn step_include_target_unreadable_returns_400(app: &TestApp, admin: &reqwest::Client) {
     step("include_target_unreadable_returns_400");
@@ -626,7 +626,7 @@ async fn step_include_target_unreadable_returns_400(app: &TestApp, admin: &reqwe
         .expect("limited list");
     assert_eq!(response.status(), 400, "unreadable target → 400");
     let body: Value = response.json().await.expect("error json");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_INCLUDE"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("invalid_include"));
     assert_eq!(
         body["errors"][0]["source"]["parameter"].as_str(),
         Some("include")

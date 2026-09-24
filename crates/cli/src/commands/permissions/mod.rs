@@ -801,9 +801,9 @@ fn patch_array(value: Option<&Value>, clear: bool) -> Patch<Vec<Value>> {
 }
 
 /// Whether a `filters`/`checks` column restricts anything. `None` and
-/// `Some([])` are equivalent "no restriction" states —
-/// `row_matches_filters` (`crates/server/src/services/resource/filters.rs`)
-/// treats them identically — so only a non-empty array counts.
+/// `Some([])` are equivalent "no restriction" states — `registry::authz`'s
+/// `filters_to_db` resolves both to `AllowAll` — so only a non-empty array
+/// counts.
 fn has_restriction(value: Option<&Value>) -> bool {
     value
         .and_then(Value::as_array)

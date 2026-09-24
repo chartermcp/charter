@@ -106,7 +106,7 @@ async fn step_mints_authenticates_and_revokes(app: &TestApp) {
     let body: Value = after.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
 }
 
@@ -122,7 +122,7 @@ async fn step_create_requires_authentication(app: &TestApp) {
 
     assert_eq!(response.status(), 401, "anonymous create must be 401");
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_list_only_shows_callers_own_keys(app: &TestApp) {
@@ -207,7 +207,7 @@ async fn step_revoke_other_users_key_is_forbidden(app: &TestApp) {
 
     assert_eq!(response.status(), 403, "B may not revoke A's keys");
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 async fn step_whoami_rejects_invalid_bearer(app: &TestApp) {
@@ -223,7 +223,7 @@ async fn step_whoami_rejects_invalid_bearer(app: &TestApp) {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
 }
 
@@ -237,7 +237,7 @@ async fn step_whoami_rejects_anonymous(app: &TestApp) {
 
     assert_eq!(response.status(), 401);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_whoami_accepts_cookie_session(app: &TestApp) {

@@ -47,7 +47,11 @@ pub(super) async fn ensure_relations(
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
-        let found = match db.list_by_ids(&target, &unique).await {
+        // Unscoped on purpose: a relation target has to exist whether or not the
+        // writer can read it. The cost is that a creator can learn whether a
+        // given UUID exists in the target resource, which is accepted because
+        // ids are unguessable.
+        let found = match db.list_by_ids(&target, &unique, &[]).await {
             Ok(rows) => rows.into_iter().map(|r| r.id).collect::<HashSet<_>>(),
             Err(err) => {
                 tracing::error!(error = %err, resource = %target, "relation target lookup failed");

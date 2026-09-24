@@ -29,7 +29,7 @@ impl From<sqlx::Error> for Error {
 mod response {
     use axum::http::StatusCode;
     use axum::response::{IntoResponse, Response};
-    use validation::ErrorDocument;
+    use validation::{ErrorDocument, codes};
 
     use super::Error;
 
@@ -45,7 +45,7 @@ mod response {
             match self {
                 Self::NotFound => (
                     StatusCode::NOT_FOUND,
-                    "not_found",
+                    codes::NOT_FOUND,
                     "Not Found",
                     "ledger record not found".to_owned(),
                 ),
@@ -64,7 +64,7 @@ mod response {
     fn internal() -> (StatusCode, &'static str, &'static str, String) {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
+            codes::INTERNAL_ERROR,
             "Internal Server Error",
             "an internal error occurred".to_owned(),
         )

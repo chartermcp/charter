@@ -70,7 +70,7 @@ async fn metadata_full_crud_lifecycles() {
     step_attach_unknown_resource_is_404(&app, &admin).await;
     step_attach_unknown_field_is_404(&app, &admin).await;
     step_permissions_full_crud_lifecycle(&app, &admin).await;
-    step_permissions_unknown_resource_id_is_400_foreign_key(&app, &admin).await;
+    step_permissions_unknown_resource_id_is_422_foreign_key(&app, &admin).await;
     step_webhooks_full_crud_lifecycle(&app, &admin).await;
 }
 
@@ -178,6 +178,11 @@ async fn step_resources_duplicate_name_is_409_conflict(app: &TestApp, admin: &re
     let (status, body) = status_and_body(response).await;
     assert_eq!(status, 409);
     assert_eq!(body["errors"][0]["code"].as_str(), Some("conflict"));
+    let detail = body["errors"][0]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("name") && !detail.contains(&name),
+        "the column is named but the conflicting value is not: {detail}"
+    );
 }
 
 async fn step_fields_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Client) {
@@ -426,11 +431,11 @@ async fn step_permissions_full_crud_lifecycle(app: &TestApp, admin: &reqwest::Cl
     assert_eq!(gone.status(), 404);
 }
 
-async fn step_permissions_unknown_resource_id_is_400_foreign_key(
+async fn step_permissions_unknown_resource_id_is_422_foreign_key(
     app: &TestApp,
     admin: &reqwest::Client,
 ) {
-    step("permissions_unknown_resource_id_is_400_foreign_key");
+    step("permissions_unknown_resource_id_is_422_foreign_key");
     let response = admin
         .post(app.url("/registry/permissions"))
         .json(&json!({
@@ -443,7 +448,7 @@ async fn step_permissions_unknown_resource_id_is_400_foreign_key(
         .expect("create orphan permission");
 
     let (status, body) = status_and_body(response).await;
-    assert_eq!(status, 400);
+    assert_eq!(status, 422);
     assert_eq!(
         body["errors"][0]["code"].as_str(),
         Some("foreign_key_violation")

@@ -163,7 +163,7 @@ async fn step_index_rejects_anonymous_with_401(app: &TestApp) {
 
     assert_eq!(response.status().as_u16(), 401);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthorized"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_index_requires_admin(app: &TestApp) {

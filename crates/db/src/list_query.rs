@@ -15,6 +15,17 @@ pub enum FieldKind {
     Timestamp,
 }
 
+impl From<types::SqlKind> for FieldKind {
+    fn from(kind: types::SqlKind) -> Self {
+        match kind {
+            types::SqlKind::Text => Self::Text,
+            types::SqlKind::Number => Self::Number,
+            types::SqlKind::Boolean => Self::Boolean,
+            types::SqlKind::Timestamp => Self::Timestamp,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DbFilterOp {
     Eq,
@@ -80,6 +91,16 @@ impl DbFilterOp {
         "starts_with",
         "ends_with",
     ];
+
+    /// Whether this operator matches a text pattern (`LIKE`/`ILIKE`), which
+    /// only ever compares the field's text form.
+    #[must_use]
+    pub const fn is_pattern(self) -> bool {
+        matches!(
+            self,
+            Self::Like | Self::ILike | Self::Contains | Self::StartsWith | Self::EndsWith
+        )
+    }
 
     /// The wire name for this operator (the `__op` suffix in `field__op`).
     #[must_use]
@@ -225,9 +246,70 @@ pub fn escape_like_pattern(raw: &str) -> String {
     out
 }
 
+/// Whether `raw` is a date or timestamp Postgres will accept as `timestamptz`.
+///
+/// Shared so the query grammar and the permission row filters agree on what a
+/// timestamp literal is: a value only one of them accepts is either a 500 or a
+/// silently wrong row set.
+#[must_use]
+pub fn is_timestamp_literal(raw: &str) -> bool {
+    let raw = raw.trim();
+    chrono::DateTime::parse_from_rfc3339(raw).is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f").is_ok()
+        || chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_the_timestamp_literals_postgres_accepts() {
+        for raw in [
+            "2024-06-01",
+            "2024-06-01T09:30:00Z",
+            "2024-06-01T09:30:00.250+02:00",
+            "2024-06-01 09:30:00",
+            "  2024-06-01  ",
+        ] {
+            assert!(is_timestamp_literal(raw), "{raw} should be accepted");
+        }
+    }
+
+    #[test]
+    fn rejects_values_a_timestamptz_cast_would_refuse() {
+        for raw in ["", "12:34:56", "yesterday", "2024-13-01", "1717200000"] {
+            assert!(!is_timestamp_literal(raw), "{raw} should be rejected");
+        }
+    }
+
+    #[test]
+    fn only_the_pattern_operators_are_pattern_operators() {
+        for op in [
+            DbFilterOp::Like,
+            DbFilterOp::ILike,
+            DbFilterOp::Contains,
+            DbFilterOp::StartsWith,
+            DbFilterOp::EndsWith,
+        ] {
+            assert!(op.is_pattern(), "{} is a pattern op", op.as_str());
+        }
+        for op in [
+            DbFilterOp::Eq,
+            DbFilterOp::Neq,
+            DbFilterOp::Gt,
+            DbFilterOp::Gte,
+            DbFilterOp::Lt,
+            DbFilterOp::Lte,
+            DbFilterOp::In,
+            DbFilterOp::Nin,
+            DbFilterOp::IsNull,
+            DbFilterOp::IsNotNull,
+        ] {
+            assert!(!op.is_pattern(), "{} is not a pattern op", op.as_str());
+        }
+    }
 
     #[test]
     fn identifier_safety() {

@@ -1,10 +1,13 @@
 //! Auth configuration loaded from the environment at startup: cookie signing
 //! key, session TTL, password policy, email-login toggles, and OAuth
-//! provider config.
+//! provider config, plus the [`RuntimeProfile`] that decides whether the
+//! built-in development secrets may be used at all.
 
 use std::time::Duration;
 
 use axum_extra::extract::cookie::Key;
+use base64::Engine as _;
+use rand::Rng as _;
 
 use crate::services::auth::oauth::{OAuthProviders, Provider};
 
@@ -40,13 +43,96 @@ pub struct AuthConfig {
     pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
-/// Whether `APP_ENV` names a production environment.
-#[must_use]
-pub fn is_production() -> bool {
-    matches!(
-        std::env::var("APP_ENV").as_deref(),
-        Ok("production" | "prod")
-    )
+/// What the operator said this deployment is, read from `APP_ENV`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppEnv {
+    /// `production`, `prod`.
+    Production,
+    /// `development`, `dev`, `local`.
+    Development,
+    /// `test`, `testing`, `ci`.
+    Test,
+    /// Unset, or a value none of the others recognize.
+    #[default]
+    Unspecified,
+}
+
+impl AppEnv {
+    /// Read `APP_ENV`. An unrecognized value is [`AppEnv::Unspecified`]
+    /// rather than an error, so a typo never silently means "development".
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::parse(std::env::var("APP_ENV").ok().as_deref())
+    }
+
+    /// Pure so it's unit-testable without mutating process env, which the
+    /// test suite can't safely do (tests run in parallel).
+    fn parse(raw: Option<&str>) -> Self {
+        let Some(raw) = raw else {
+            return Self::Unspecified;
+        };
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "production" | "prod" => Self::Production,
+            "development" | "dev" | "local" => Self::Development,
+            "test" | "testing" | "ci" => Self::Test,
+            _ => Self::Unspecified,
+        }
+    }
+}
+
+/// Where this process believes it is running: what the operator declared, and
+/// whether it bound an address only this machine can reach.
+#[derive(Debug, Clone, Copy)]
+pub struct RuntimeProfile {
+    /// The declared environment.
+    pub app_env: AppEnv,
+    /// Whether the server's bind address is loopback-only.
+    pub loopback_bind: bool,
+}
+
+impl RuntimeProfile {
+    /// Take the environment from `APP_ENV`.
+    #[must_use]
+    pub fn from_env(loopback_bind: bool) -> Self {
+        Self {
+            app_env: AppEnv::from_env(),
+            loopback_bind,
+        }
+    }
+
+    /// Like [`RuntimeProfile::from_env`], but a `declared` environment other
+    /// than [`AppEnv::Unspecified`] wins over `APP_ENV` — that's how
+    /// `charter dev` says "this is a development run" without the operator
+    /// having to set the variable.
+    #[must_use]
+    pub fn resolve(declared: AppEnv, loopback_bind: bool) -> Self {
+        match declared {
+            AppEnv::Unspecified => Self::from_env(loopback_bind),
+            AppEnv::Production | AppEnv::Development | AppEnv::Test => Self {
+                app_env: declared,
+                loopback_bind,
+            },
+        }
+    }
+
+    /// Whether `APP_ENV` names a production environment.
+    #[must_use]
+    pub const fn is_production(self) -> bool {
+        matches!(self.app_env, AppEnv::Production)
+    }
+
+    /// Built-in dev secrets are allowed only on a bind nobody else can reach.
+    ///
+    /// Neither `APP_ENV=development` nor `APP_ENV=test` is enough on its own:
+    /// the signing key is published in this repository, so on a public address
+    /// anyone who reads it can forge a session cookie for any user. The test
+    /// harness always binds loopback, so it loses nothing.
+    const fn allows_builtin_secrets(self) -> bool {
+        match self.app_env {
+            AppEnv::Development | AppEnv::Test | AppEnv::Unspecified => self.loopback_bind,
+            AppEnv::Production => false,
+        }
+    }
 }
 
 /// Bytes `Key::from` (used to build the signed-cookie key) requires; a
@@ -58,9 +144,27 @@ const MIN_COOKIE_SIGNING_KEY_BYTES: usize = 64;
 const DEV_COOKIE_SIGNING_KEY: &[u8] =
     b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa";
 
+/// A fresh `COOKIE_SIGNING_KEY` value.
+///
+/// 64 random bytes in base64, the same shape `openssl rand -base64 64` prints.
+/// Lives beside the validator so a generated key is always one
+/// [`AuthConfig::from_env`] accepts.
+#[must_use]
+pub fn generate_cookie_signing_key() -> String {
+    let mut bytes = [0u8; MIN_COOKIE_SIGNING_KEY_BYTES];
+    rand::rng().fill_bytes(&mut bytes);
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
 /// Public URL used when `CHARTER_BASE_URL` is unset. Matches `serve`/`dev`
 /// default bind port so OAuth `redirect_uri` hits this process.
 const DEFAULT_BASE_URL: &str = "http://localhost:3000";
+
+/// Session lifetime when `SESSION_TTL_SECONDS` is unset.
+const DEFAULT_SESSION_TTL_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// Role assigned to new users when `CHARTER_DEFAULT_ROLE` is unset.
+const DEFAULT_ROLE: &str = "user";
 
 /// Resolve `CHARTER_BASE_URL`, falling back to [`DEFAULT_BASE_URL`] when the
 /// var is unset. Pure so it's unit-testable without mutating process env,
@@ -72,14 +176,16 @@ fn resolve_base_url(raw: Result<String, std::env::VarError>) -> String {
 /// Failures loading [`AuthConfig`] from the environment.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AuthConfigError {
-    /// Production must set its own key: a per-process random fallback would
-    /// invalidate every session on restart, and a shared dev key would let
-    /// anyone forge session cookies.
+    /// Anything that might be a real deployment must set its own key: the
+    /// built-in one is published in this repository, so whoever holds it can
+    /// forge a session cookie for any user.
     #[error(
-        "COOKIE_SIGNING_KEY must be set when APP_ENV is production/prod; generate one with, \
-         e.g., `openssl rand -base64 64` and set it before starting the server"
+        "refusing to start with the built-in development cookie signing key, which is \
+         published in Charter's source: set COOKIE_SIGNING_KEY (generate one with \
+         `openssl rand -base64 64`), or bind a loopback address (--host 127.0.0.1) \
+         with APP_ENV=development if this really is a local machine"
     )]
-    MissingInProduction,
+    MissingSigningKey,
 
     /// `axum_extra`'s `Key::from` panics on a short key; catching it here
     /// turns that panic into a startup error with an actionable message.
@@ -96,7 +202,7 @@ pub(crate) enum AuthConfigError {
 /// run in parallel and would race each other).
 fn resolve_cookie_signing_key(
     raw: Option<String>,
-    production: bool,
+    allow_builtin: bool,
 ) -> Result<Vec<u8>, AuthConfigError> {
     let bytes = raw.map(String::into_bytes).filter(|b| !b.is_empty());
     match bytes {
@@ -104,27 +210,33 @@ fn resolve_cookie_signing_key(
             Err(AuthConfigError::CookieSigningKeyTooShort { len: bytes.len() })
         }
         Some(bytes) => Ok(bytes),
-        None if production => Err(AuthConfigError::MissingInProduction),
-        None => Ok(DEV_COOKIE_SIGNING_KEY.to_vec()),
+        None if allow_builtin => Ok(DEV_COOKIE_SIGNING_KEY.to_vec()),
+        None => Err(AuthConfigError::MissingSigningKey),
     }
 }
 
 impl AuthConfig {
-    /// Load from environment variables, falling back to dev-safe defaults.
+    /// Load from environment variables, falling back to dev-safe defaults
+    /// only where `profile` says a built-in secret is acceptable.
     ///
     /// # Errors
-    /// Fails closed rather than starting with a weak or missing signing key:
-    /// see [`AuthConfigError`].
-    pub(crate) fn from_env() -> Result<Self, AuthConfigError> {
-        let cookie_secure = is_production();
+    /// Refuses to start rather than run with a weak, missing, or publicly known
+    /// signing key: see [`AuthConfigError`].
+    pub(crate) fn from_env(profile: RuntimeProfile) -> Result<Self, AuthConfigError> {
+        let allow_builtin = profile.allows_builtin_secrets();
+        // On any bind but loopback the cookie can cross a network, so it needs
+        // `Secure` (and HSTS with it) whatever the operator called the
+        // environment — `charter setup`'s template says `development` and is
+        // routinely put behind TLS with a real key.
+        let cookie_secure = !profile.loopback_bind || !allow_builtin;
 
         let cookie_signing_key =
-            resolve_cookie_signing_key(std::env::var("COOKIE_SIGNING_KEY").ok(), cookie_secure)?;
+            resolve_cookie_signing_key(std::env::var("COOKIE_SIGNING_KEY").ok(), allow_builtin)?;
 
         let session_ttl_secs: u64 = std::env::var("SESSION_TTL_SECONDS")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(7 * 24 * 60 * 60);
+            .unwrap_or(DEFAULT_SESSION_TTL_SECONDS);
 
         let email_password_enabled =
             std::env::var("ENABLE_EMAIL_PASSWORD_LOGIN").map_or(true, |v| v != "false");
@@ -133,7 +245,7 @@ impl AuthConfig {
             std::env::var("REQUIRE_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
 
         let default_role =
-            std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| "user".to_owned());
+            std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| DEFAULT_ROLE.to_owned());
 
         let base_url = resolve_base_url(std::env::var("CHARTER_BASE_URL"));
 
@@ -249,29 +361,154 @@ mod tests {
         assert_eq!(origin_of("https://").as_deref(), None);
     }
 
+    fn profile(app_env: AppEnv, loopback_bind: bool) -> RuntimeProfile {
+        RuntimeProfile {
+            app_env,
+            loopback_bind,
+        }
+    }
+
     #[test]
-    fn dev_falls_back_to_the_deterministic_key_when_unset() {
-        let key = resolve_cookie_signing_key(None, false).expect("dev key resolves");
+    fn app_env_parses_every_recognized_spelling() {
+        assert_eq!(AppEnv::parse(Some("production")), AppEnv::Production);
+        assert_eq!(AppEnv::parse(Some("PROD")), AppEnv::Production);
+        assert_eq!(AppEnv::parse(Some(" dev ")), AppEnv::Development);
+        assert_eq!(AppEnv::parse(Some("development")), AppEnv::Development);
+        assert_eq!(AppEnv::parse(Some("local")), AppEnv::Development);
+        assert_eq!(AppEnv::parse(Some("test")), AppEnv::Test);
+        assert_eq!(AppEnv::parse(Some("testing")), AppEnv::Test);
+        assert_eq!(AppEnv::parse(Some("ci")), AppEnv::Test);
+    }
+
+    #[test]
+    fn an_unset_or_unknown_app_env_is_unspecified() {
+        assert_eq!(AppEnv::parse(None), AppEnv::Unspecified);
+        assert_eq!(AppEnv::parse(Some("staging")), AppEnv::Unspecified);
+        assert_eq!(AppEnv::parse(Some("")), AppEnv::Unspecified);
+    }
+
+    #[test]
+    fn an_explicit_environment_wins_over_the_variable() {
+        let resolved = RuntimeProfile::resolve(AppEnv::Development, false);
+        assert_eq!(resolved.app_env, AppEnv::Development);
+        assert!(!resolved.loopback_bind);
+    }
+
+    #[test]
+    fn the_builtin_key_is_refused_on_a_public_bind_with_no_declared_environment() {
+        let err = resolve_cookie_signing_key(
+            None,
+            profile(AppEnv::Unspecified, false).allows_builtin_secrets(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AuthConfigError::MissingSigningKey));
+    }
+
+    #[test]
+    fn the_builtin_key_is_allowed_for_a_development_environment_on_loopback() {
+        let key = resolve_cookie_signing_key(
+            None,
+            profile(AppEnv::Development, true).allows_builtin_secrets(),
+        )
+        .expect("dev key resolves");
+        assert_eq!(key, DEV_COOKIE_SIGNING_KEY);
+    }
+
+    /// The key is published, so calling the environment "development" cannot
+    /// make it safe on an address other machines can reach.
+    #[test]
+    fn the_builtin_key_is_refused_for_a_development_environment_on_a_public_bind() {
+        let err = resolve_cookie_signing_key(
+            None,
+            profile(AppEnv::Development, false).allows_builtin_secrets(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AuthConfigError::MissingSigningKey));
+    }
+
+    #[test]
+    fn the_builtin_key_is_allowed_on_a_loopback_bind_with_no_declared_environment() {
+        let key = resolve_cookie_signing_key(
+            None,
+            profile(AppEnv::Unspecified, true).allows_builtin_secrets(),
+        )
+        .expect("dev key resolves");
         assert_eq!(key, DEV_COOKIE_SIGNING_KEY);
     }
 
     #[test]
-    fn production_refuses_to_start_when_unset() {
-        let err = resolve_cookie_signing_key(None, true).unwrap_err();
-        assert!(matches!(err, AuthConfigError::MissingInProduction));
+    fn production_always_requires_its_own_key_even_on_loopback() {
+        for loopback in [false, true] {
+            let err = resolve_cookie_signing_key(
+                None,
+                profile(AppEnv::Production, loopback).allows_builtin_secrets(),
+            )
+            .unwrap_err();
+            assert!(matches!(err, AuthConfigError::MissingSigningKey));
+        }
     }
 
     #[test]
-    fn production_refuses_to_start_when_the_var_is_empty() {
-        let err = resolve_cookie_signing_key(Some(String::new()), true).unwrap_err();
-        assert!(matches!(err, AuthConfigError::MissingInProduction));
+    fn an_empty_variable_counts_as_unset() {
+        let err = resolve_cookie_signing_key(
+            Some(String::new()),
+            profile(AppEnv::Unspecified, false).allows_builtin_secrets(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AuthConfigError::MissingSigningKey));
+    }
+
+    /// `Secure` follows the bind, not the declared environment: a cookie that
+    /// can cross a network needs it even when the operator said "development".
+    #[test]
+    fn cookies_are_secure_on_every_bind_but_loopback() {
+        let cases = [
+            (AppEnv::Production, false, true),
+            (AppEnv::Production, true, true),
+            (AppEnv::Development, false, true),
+            (AppEnv::Development, true, false),
+            (AppEnv::Test, false, true),
+            (AppEnv::Test, true, false),
+            (AppEnv::Unspecified, false, true),
+            (AppEnv::Unspecified, true, false),
+        ];
+        for (app_env, loopback, want_secure) in cases {
+            let profile = profile(app_env, loopback);
+            let allow_builtin = profile.allows_builtin_secrets();
+            assert_eq!(
+                !profile.loopback_bind || !allow_builtin,
+                want_secure,
+                "{app_env:?} loopback={loopback}"
+            );
+        }
+    }
+
+    /// The built-in key is only ever handed to a process bound where nothing
+    /// else can reach it, in every environment — `APP_ENV=test` on a public
+    /// address is still a published key on a reachable port.
+    #[test]
+    fn the_builtin_key_is_never_allowed_on_a_public_bind() {
+        for app_env in [
+            AppEnv::Production,
+            AppEnv::Development,
+            AppEnv::Test,
+            AppEnv::Unspecified,
+        ] {
+            let err =
+                resolve_cookie_signing_key(None, profile(app_env, false).allows_builtin_secrets())
+                    .unwrap_err();
+            assert!(
+                matches!(err, AuthConfigError::MissingSigningKey),
+                "{app_env:?}"
+            );
+        }
     }
 
     #[test]
-    fn rejects_a_key_shorter_than_the_minimum_in_either_environment() {
+    fn rejects_a_key_shorter_than_the_minimum_in_every_environment() {
         let short = "a".repeat(MIN_COOKIE_SIGNING_KEY_BYTES - 1);
-        for production in [false, true] {
-            let err = resolve_cookie_signing_key(Some(short.clone()), production).unwrap_err();
+        for allow_builtin in [false, true] {
+            let err = resolve_cookie_signing_key(Some(short.clone()), allow_builtin).unwrap_err();
             assert!(matches!(
                 err,
                 AuthConfigError::CookieSigningKeyTooShort { len } if len == short.len()
@@ -282,12 +519,22 @@ mod tests {
     #[test]
     fn accepts_an_explicit_key_at_or_above_the_minimum() {
         let exact = "k".repeat(MIN_COOKIE_SIGNING_KEY_BYTES);
-        let key = resolve_cookie_signing_key(Some(exact.clone()), true).expect("key accepted");
+        let key = resolve_cookie_signing_key(Some(exact.clone()), false).expect("key accepted");
         assert_eq!(key, exact.into_bytes());
 
         let longer = "k".repeat(MIN_COOKIE_SIGNING_KEY_BYTES + 16);
-        let key = resolve_cookie_signing_key(Some(longer.clone()), true).expect("key accepted");
+        let key = resolve_cookie_signing_key(Some(longer.clone()), false).expect("key accepted");
         assert_eq!(key, longer.into_bytes());
+    }
+
+    #[test]
+    fn a_generated_signing_key_is_long_enough_to_be_accepted_and_fresh_each_time() {
+        let first = generate_cookie_signing_key();
+        let second = generate_cookie_signing_key();
+        assert!(first.len() >= MIN_COOKIE_SIGNING_KEY_BYTES);
+        assert_ne!(first, second);
+        let key = resolve_cookie_signing_key(Some(first.clone()), false).expect("key accepted");
+        assert_eq!(key, first.into_bytes());
     }
 
     #[test]

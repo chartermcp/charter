@@ -28,7 +28,7 @@ pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
 pub use router::router;
-pub use services::auth::config::{AuthConfig, is_production};
+pub use services::auth::config::{AppEnv, AuthConfig, RuntimeProfile, generate_cookie_signing_key};
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};
 pub use services::control_plane::{ControlPlaneAuth, LocalAdminAuth, Operator, Unauthorized};
@@ -39,10 +39,12 @@ use std::net::SocketAddr;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{HeaderValue, Method, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::from_fn_with_state;
+use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
+use validation::ErrorDocument;
 
 /// The `/registry` registry routes, already behind `require_admin`.
 ///
@@ -131,6 +133,10 @@ pub struct ServerOptions {
     /// Telemetry port, threaded onto `AppState` and the embedded worker.
     /// Defaults to [`otel::noop()`].
     pub telemetry: otel::Handle,
+    /// What this process is, when the caller knows better than `APP_ENV` does
+    /// (`charter dev` declares [`AppEnv::Development`]). Left
+    /// [`AppEnv::Unspecified`], the variable decides; see [`RuntimeProfile`].
+    pub app_env: AppEnv,
 }
 
 impl Default for ServerOptions {
@@ -145,6 +151,7 @@ impl Default for ServerOptions {
             worker_enabled: false,
             worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
             telemetry: otel::noop(),
+            app_env: AppEnv::Unspecified,
         }
     }
 }
@@ -159,18 +166,27 @@ pub const DEFAULT_WORKER_CONCURRENCY: usize = 4;
 /// a decision this crate makes rather than an accident of the framework.
 pub const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
+/// A year, the shortest max-age browsers accept for preloading.
+const HSTS: &str = "max-age=31536000; includeSubDomains";
+
 /// Cross-cutting layers every entry point needs on top of the route-specific
 /// gates.
 ///
-/// Adds an explicit body-size cap, baseline security response headers, and
-/// CORS. Public so the integration-test harness can wrap its router the same
-/// way [`Server::run`] does. `trusted_origins` comes from
+/// Adds an explicit body-size cap, baseline security response headers, CORS,
+/// and the panic-to-500 guard. Public so the integration-test harness can wrap
+/// its router the same way [`Server::run`] does. `trusted_origins` comes from
 /// [`AuthConfig::trusted_origins`] (`CHARTER_TRUSTED_ORIGINS`): with none
 /// configured, no CORS headers are emitted at all, so browsers fall back to
 /// same-origin only. Charter is exposed directly with no proxy in front of
 /// it, so none of this is optional.
+///
+/// HSTS is not set here; it depends on whether cookies are `Secure`, so
+/// [`Server::run`] adds it.
 pub fn harden(app: Router, trusted_origins: &[String]) -> Router {
-    app.layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
+    // Innermost, so a panic in a handler or a route-level gate still comes
+    // back out through the header layers and carries them.
+    app.layer(CatchPanicLayer::custom(panic_response))
+        .layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -190,6 +206,31 @@ pub fn harden(app: Router, trusted_origins: &[String]) -> Router {
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
         .layer(cors_layer(trusted_origins))
+}
+
+/// The JSON:API 500 a panicking handler turns into.
+///
+/// One bad request then fails alone instead of taking the process — and with
+/// it, the embedded worker's in-flight job leases. The panic message is logged,
+/// never sent: it is as likely to name a table or a token as it is to help the
+/// caller.
+fn panic_response(panic: Box<dyn std::any::Any + Send + 'static>) -> axum::response::Response {
+    let message = match panic.downcast::<&'static str>() {
+        Ok(literal) => (*literal).to_owned(),
+        Err(other) => other.downcast::<String>().map_or_else(
+            |_| "panic payload of an unknown type".to_owned(),
+            |owned| *owned,
+        ),
+    };
+    tracing::error!(panic = message, "handler panicked; returning 500");
+
+    ErrorDocument::single(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Internal Server Error",
+        "the server failed to handle this request",
+    )
+    .into_response_with(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 /// Same-origin only unless an origin is explicitly trusted; never a
@@ -265,11 +306,18 @@ impl Server {
         rt.block_on(async {
             // Bind before connecting to the DB so port conflicts fail fast.
             let listener = tokio::net::TcpListener::bind(self.addr).await?;
-            tracing::info!("listening on http://{}", listener.local_addr()?);
-            let state = AppState::connect(&self.db)
+            // A loopback bind is the one case where an operator who set no
+            // APP_ENV can still be taken at their word about this not being a
+            // real deployment.
+            let profile =
+                RuntimeProfile::resolve(self.options.app_env, self.addr.ip().is_loopback());
+            let state = AppState::connect(&self.db, profile)
                 .await
                 .map_err(std::io::Error::other)?
                 .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
+            // After the configuration is accepted, so a refused startup never
+            // prints a line saying it is serving.
+            tracing::info!("listening on http://{}", listener.local_addr()?);
 
             // Before any router is mounted: the docs renderer queries the
             // registry on first request, so the schema must already exist.
@@ -313,8 +361,18 @@ impl Server {
             }
 
             // Outermost, after every merge, so it applies to every route:
-            // body-size cap, security headers, and CORS.
-            let app = harden(app, &state.auth().config().trusted_origins);
+            // body-size cap, security headers, CORS, and panic recovery.
+            let mut app = harden(app, &state.auth().config().trusted_origins);
+
+            // Only where cookies are already `Secure`: over plain HTTP this
+            // header is ignored anyway, and on a dev box it would pin
+            // localhost to HTTPS in the developer's browser for a year.
+            if state.auth().config().cookie_secure {
+                app = app.layer(SetResponseHeaderLayer::overriding(
+                    header::STRICT_TRANSPORT_SECURITY,
+                    HeaderValue::from_static(HSTS),
+                ));
+            }
 
             // Outermost, after every merge, so it sees every route and opens
             // exactly one span per request.

@@ -11,6 +11,7 @@ use db::{Database, Ledger, Pool};
 use queue::Queue;
 
 use crate::middleware::resource_cache::ResourceCache;
+use crate::services::auth::config::RuntimeProfile;
 use crate::services::auth::{AuthConfig, AuthState};
 use crate::services::control_plane::{ControlPlaneAuth, LocalAdminAuth};
 
@@ -56,11 +57,14 @@ impl AppState {
     /// for real telemetry.
     ///
     /// # Errors
-    /// Propagates `AuthConfig::from_env`'s failure to load the auth config
-    /// (e.g. a production deployment with no `COOKIE_SIGNING_KEY`, or one
-    /// shorter than 64 bytes).
-    pub fn new(pool: Pool) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Ok(Self::from_pool(pool, AuthConfig::from_env()?))
+    /// Propagates `AuthConfig::from_env`'s failure to load the auth config:
+    /// no `COOKIE_SIGNING_KEY` where `profile` forbids the built-in one, or a
+    /// key shorter than 64 bytes.
+    pub fn new(
+        pool: Pool,
+        profile: RuntimeProfile,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self::from_pool(pool, AuthConfig::from_env(profile)?))
     }
 
     /// Construct with an explicit cookie signing key, for tests that mint
@@ -72,8 +76,9 @@ impl AppState {
     pub fn with_cookie_key(
         pool: Pool,
         cookie_signing_key: &[u8],
+        profile: RuntimeProfile,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let mut config = AuthConfig::from_env()?;
+        let mut config = AuthConfig::from_env(profile)?;
         config.cookie_signing_key = cookie_signing_key.to_vec();
         Ok(Self::from_pool(pool, config))
     }
@@ -115,6 +120,7 @@ impl AppState {
     /// See [`AppState::new`].
     pub fn from_backends(
         backends: Backends,
+        profile: RuntimeProfile,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let Backends {
             db,
@@ -123,7 +129,7 @@ impl AppState {
             queue,
             telemetry,
         } = backends;
-        let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env()?);
+        let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env(profile)?);
         Ok(Self {
             db,
             pool,
@@ -163,9 +169,9 @@ impl AppState {
     ///
     /// # Errors
     /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
-    pub async fn from_url(url: &str) -> db::DatabaseResult<Self> {
+    pub async fn from_url(url: &str, profile: RuntimeProfile) -> db::DatabaseResult<Self> {
         let pg = db::Postgres::from_url(url).await?;
-        let config = auth_config_from_env()?;
+        let config = auth_config_from_env(profile)?;
         Ok(Self::from_pool(pg.pool().clone(), config))
     }
 
@@ -174,9 +180,12 @@ impl AppState {
     ///
     /// # Errors
     /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
-    pub async fn connect(options: &db::ConnectOptions) -> db::DatabaseResult<Self> {
+    pub async fn connect(
+        options: &db::ConnectOptions,
+        profile: RuntimeProfile,
+    ) -> db::DatabaseResult<Self> {
         let pg = db::Postgres::connect(options).await?;
-        let config = auth_config_from_env()?;
+        let config = auth_config_from_env(profile)?;
         Ok(Self::from_pool(pg.pool().clone(), config))
     }
 
@@ -266,8 +275,8 @@ impl AppState {
 /// failure into a [`db::DatabaseError`] so `from_url`/`connect` keep their
 /// existing `db::DatabaseResult` return type instead of gaining a second
 /// public error type.
-fn auth_config_from_env() -> db::DatabaseResult<AuthConfig> {
-    AuthConfig::from_env().map_err(|err| db::DatabaseError::Internal(err.to_string()))
+fn auth_config_from_env(profile: RuntimeProfile) -> db::DatabaseResult<AuthConfig> {
+    AuthConfig::from_env(profile).map_err(|err| db::DatabaseError::Internal(err.to_string()))
 }
 
 // Lets `SignedCookieJar` resolve its signing `Key` under `AppState`.

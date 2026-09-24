@@ -3,7 +3,7 @@
 //! `axum::Extension<ResourceContext>`.
 
 use axum::http::Method;
-use db::{ResourceField, ResourceRow};
+use db::{DbFilter, ResourceField, ResourceRow};
 use serde_json::Value;
 
 /// `(role, action)` → `PermissionRow` matching, shared with the MCP tool
@@ -27,6 +27,23 @@ pub(crate) const fn action_from_method(method: &Method) -> Option<Action> {
     })
 }
 
+/// Which rows of the resource the caller may touch, resolved once by the
+/// middleware from the permission's `filters` and enforced in SQL on every
+/// path.
+///
+/// A row missing the scoped key never satisfies `neq`/`nin`. `is_null` matches
+/// an absent key as well as a stored JSON `null`, and `is_not_null` is exactly
+/// that negated.
+#[derive(Debug, Clone)]
+pub(crate) enum RowScope {
+    /// The permission has no `filters` — every live row is in scope.
+    AllowAll,
+    /// The `filters` can never be satisfied (malformed, unknown field, or a
+    /// claim this caller can't resolve) — no row is in scope.
+    MatchNone,
+    Filters(Vec<DbFilter>),
+}
+
 /// Resolved, role-scoped view of the resource targeted by the current
 /// request, pushed onto `request.extensions_mut()` by the middleware.
 #[derive(Debug, Clone)]
@@ -36,7 +53,7 @@ pub(crate) struct ResourceContext {
     pub(crate) role: String,
     /// `resource.fields` ∩ `permission.fields`.
     pub(crate) allowed_fields: Vec<ResourceField>,
-    pub(crate) filters: Option<Value>,
+    pub(crate) row_scope: RowScope,
     /// Server-injected write values (e.g. stamping `author_id` to the
     /// caller), enforced by [`crate::services::resource::checks`].
     pub(crate) checks: Option<Value>,

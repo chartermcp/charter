@@ -744,7 +744,12 @@ mod tests {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn get(&self, _table: &str, _id: Uuid) -> db::DatabaseResult<Option<db::Record>> {
+        async fn get(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _scope: &[db::DbFilter],
+        ) -> db::DatabaseResult<Option<db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
@@ -760,6 +765,7 @@ mod tests {
             &self,
             _table: &str,
             _ids: &[Uuid],
+            _scope: &[db::DbFilter],
         ) -> db::DatabaseResult<Vec<db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
@@ -777,11 +783,25 @@ mod tests {
             _table: &str,
             _id: Uuid,
             _data: &Value,
+            _scope: &[db::DbFilter],
         ) -> db::DatabaseResult<Option<db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn delete(&self, _table: &str, _id: Uuid) -> db::DatabaseResult<bool> {
+        async fn delete(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _scope: &[db::DbFilter],
+        ) -> db::DatabaseResult<bool> {
+            unreachable!("oauth_authorize must reject before touching the DB")
+        }
+
+        async fn scope_admits(
+            &self,
+            _candidate: &Value,
+            _scope: &[db::DbFilter],
+        ) -> db::DatabaseResult<bool> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use db::ResourceField;
 use validation::ParamError;
+use validation::codes;
 
 /// Tree of include paths. An empty child map marks a leaf. Newtype wrapper
 /// because Rust forbids recursive type aliases.
@@ -104,7 +105,7 @@ pub(crate) fn parse_include(
 fn err(detail: String) -> ParamError {
     ParamError {
         parameter: "include".to_owned(),
-        code: "INVALID_INCLUDE",
+        code: codes::INVALID_INCLUDE,
         detail,
     }
 }
@@ -201,7 +202,7 @@ mod tests {
         let allowed: HashMap<&str, &ResourceField> = HashMap::new();
         let errs = parse_include("ghost", &allowed, "properties").expect_err("rejects");
         assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].code, "INVALID_INCLUDE");
+        assert_eq!(errs[0].code, codes::INVALID_INCLUDE);
     }
 
     #[test]
@@ -209,7 +210,7 @@ mod tests {
         let title = scalar_field("title");
         let allowed = HashMap::from([("title", &title)]);
         let errs = parse_include("title", &allowed, "properties").expect_err("rejects");
-        assert_eq!(errs[0].code, "INVALID_INCLUDE");
+        assert_eq!(errs[0].code, codes::INVALID_INCLUDE);
     }
 
     #[test]

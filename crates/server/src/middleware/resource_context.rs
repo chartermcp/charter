@@ -11,13 +11,13 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use db::Resources;
 use otel::AuthMethod;
-use validation::ErrorDocument;
+use validation::{ErrorDocument, codes};
 
-use crate::context::{Action, ResourceContext, action_from_method};
+use crate::context::{Action, ResourceContext, RowScope, action_from_method};
 use crate::handlers::auth::principal::Principal;
 use crate::middleware::resource_cache::LookupError;
 use crate::services::auth::error::AuthError;
-use crate::services::resource::{pick_permission, project_fields};
+use crate::services::resource::{DbFilterOutcome, filters_to_db, pick_permission, project_fields};
 use crate::state::AppState;
 
 /// Resolve the resource and permission, and stash them for the handler.
@@ -43,7 +43,7 @@ pub(crate) async fn resource_context(
     let Some(mut action) = action_from_method(req.method()) else {
         return ErrorDocument::single(
             StatusCode::METHOD_NOT_ALLOWED,
-            "METHOD_NOT_ALLOWED",
+            codes::METHOD_NOT_ALLOWED,
             "Method Not Allowed",
             "method not allowed",
         )
@@ -65,7 +65,7 @@ pub(crate) async fn resource_context(
         Ok(None) => {
             return ErrorDocument::single(
                 StatusCode::NOT_FOUND,
-                "NOT_FOUND",
+                codes::NOT_FOUND,
                 "Not Found",
                 format!("resource `{resource_param}` does not exist"),
             )
@@ -93,7 +93,7 @@ pub(crate) async fn resource_context(
     if !loaded.resource.enabled {
         return ErrorDocument::single(
             StatusCode::NOT_FOUND,
-            "NOT_FOUND",
+            codes::NOT_FOUND,
             "Not Found",
             format!("resource `{resource_param}` does not exist"),
         )
@@ -106,7 +106,7 @@ pub(crate) async fn resource_context(
     if loaded.resource.read_only && action != Action::Read {
         return ErrorDocument::single(
             StatusCode::FORBIDDEN,
-            "FORBIDDEN",
+            codes::FORBIDDEN,
             "Forbidden",
             format!("resource `{resource_param}` is read-only"),
         )
@@ -133,45 +133,59 @@ pub(crate) async fn resource_context(
     };
     req = Request::from_parts(parts, body);
 
-    let role = principal
-        .as_ref()
-        .and_then(|p| p.role())
-        .map_or_else(|| "anonymous".to_owned(), ToOwned::to_owned);
-
-    scope.user_role(&role);
     scope.auth_method(auth_method_of(principal.as_ref()));
 
-    if principal.is_none() && !loaded.resource.allow_anonymous_access {
-        tracing::warn!(
-            resource = %resource_param,
-            action = action.as_str(),
-            "rejecting unauthenticated request to resource that disallows anonymous access",
-        );
-        return ErrorDocument::single(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHENTICATED",
-            "Unauthorized",
-            "authentication required",
-        )
-        .into_response_with(StatusCode::UNAUTHORIZED);
-    }
+    // The anonymous grant belongs to callers with no credential at all, so the
+    // gate is decided before any role is named: an authenticated identity with
+    // a blank `role` must never fall through to `anonymous`.
+    let role = match principal.as_ref() {
+        None if loaded.resource.allow_anonymous_access => "anonymous".to_owned(),
+        None => {
+            tracing::warn!(
+                resource = %resource_param,
+                action = action.as_str(),
+                "rejecting unauthenticated request to resource that disallows anonymous access",
+            );
+            return ErrorDocument::single(
+                StatusCode::UNAUTHORIZED,
+                codes::UNAUTHENTICATED,
+                "Unauthorized",
+                "authentication required",
+            )
+            .into_response_with(StatusCode::UNAUTHORIZED);
+        }
+        Some(p) => {
+            let Some(named) = p.role().map(str::trim).filter(|r| !r.is_empty()) else {
+                tracing::warn!(
+                    resource = %resource_param,
+                    action = action.as_str(),
+                    "rejecting authenticated request from an identity with no role",
+                );
+                return forbidden("authenticated identity has no role");
+            };
+            named.to_owned()
+        }
+    };
+
+    scope.user_role(&role);
 
     let Some(permission) = pick_permission(&loaded.permissions, &role, action) else {
-        return ErrorDocument::single(
-            StatusCode::FORBIDDEN,
-            "FORBIDDEN",
-            "Forbidden",
-            format!(
-                "role `{role}` may not {} `{resource_param}`",
-                action.as_str()
-            ),
-        )
-        .into_response_with(StatusCode::FORBIDDEN);
+        return forbidden(format!(
+            "role `{role}` may not {} `{resource_param}`",
+            action.as_str()
+        ));
     };
 
     scope.has_filters(permission.filters.is_some());
 
     let allowed_fields = project_fields(&loaded.fields, &permission.fields);
+    // Resolved against every field on the resource, not just the readable ones:
+    // a permission may scope on a column it doesn't expose.
+    let row_scope = resolve_row_scope(
+        permission.filters.as_ref(),
+        principal.as_ref(),
+        &loaded.fields,
+    );
 
     req.extensions_mut().insert(MiddlewarePrincipal(principal));
 
@@ -180,11 +194,30 @@ pub(crate) async fn resource_context(
         action,
         role,
         allowed_fields,
-        filters: permission.filters.clone(),
+        row_scope,
         checks: permission.checks.clone(),
     });
 
     next.run(req).await
+}
+
+/// Translate the permission's `filters` into the SQL predicates every handler
+/// will enforce, once per request.
+fn resolve_row_scope(
+    filters: Option<&serde_json::Value>,
+    principal: Option<&Principal>,
+    fields: &[db::ResourceField],
+) -> RowScope {
+    match filters_to_db(filters, principal, fields) {
+        DbFilterOutcome::AllowAll => RowScope::AllowAll,
+        DbFilterOutcome::MatchNone => RowScope::MatchNone,
+        DbFilterOutcome::Filters(filters) => RowScope::Filters(filters),
+    }
+}
+
+fn forbidden(detail: impl Into<String>) -> Response {
+    ErrorDocument::single(StatusCode::FORBIDDEN, codes::FORBIDDEN, "Forbidden", detail)
+        .into_response_with(StatusCode::FORBIDDEN)
 }
 
 /// Canonical `Extension` type for handlers to read the principal stashed by
@@ -217,7 +250,7 @@ async fn load_resource(
 fn internal_error(detail: &'static str) -> Response {
     ErrorDocument::single(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "INTERNAL_ERROR",
+        codes::INTERNAL_ERROR,
         "Internal Server Error",
         detail,
     )

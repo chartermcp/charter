@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::resource_fields::RESOURCE_FIELD_SELECT;
 use crate::{
-    Database, DatabaseError, DatabaseExt, PermissionRow, ResourceField, Result, safe_table_name,
+    Database, DatabaseError, DatabaseExt, PermissionRow, ResourceField, Result, Transaction,
+    TransactionExt,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +140,11 @@ impl Resources {
         }))
     }
 
+    /// Insert the registry row and create the resource's physical data table
+    /// in one transaction: a resource never exists without the table its reads
+    /// depend on, because a failed `CREATE TABLE` rolls the row back with it.
+    /// The table is created even when the resource is disabled, so enabling it
+    /// later needs no further DDL.
     pub async fn create(&self, input: CreateResource) -> Result<ResourceRow> {
         // Resolve the column defaults here so every param binds as a concrete
         // value — binding a null bool would leave COALESCE's type ambiguous.
@@ -146,9 +152,9 @@ impl Resources {
         let read_only = input.read_only.unwrap_or(false);
         let allow_anonymous_access = input.allow_anonymous_access.unwrap_or(false);
 
-        let rows = self
-            .db
-            .query_as::<ResourceRow>(
+        let mut tx = self.db.begin().await?;
+        let rows: Vec<ResourceRow> = tx
+            .query_as(
                 "WITH inserted AS (
                      INSERT INTO metadata_resources
                          (name, description, enabled, read_only, allow_anonymous_access)
@@ -170,34 +176,17 @@ impl Resources {
             DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned())
         })?;
 
-        self.ensure_data_table(&row.name).await?;
+        ensure_data_table_in(&mut *tx, &row.name).await?;
+        tx.commit().await?;
         Ok(row)
-    }
-
-    /// Create the resource's physical data table and its GIN index, if they
-    /// aren't there already.
-    ///
-    /// Runs after the registry row is committed, the mirror of `delete`'s
-    /// ordering: a table with no resource pointing at it is harmless and
-    /// recoverable, whereas a resource whose table is missing fails every
-    /// read with a 500. The table is created even when the resource is
-    /// disabled, so enabling it later needs no further DDL.
-    async fn ensure_data_table(&self, name: &str) -> Result<()> {
-        let safe = crate::manager::safe_resource_table(name)?;
-        self.db
-            .execute(&crate::manager::create_table_sql(&safe), &[])
-            .await?;
-        let (_, index_sql) = crate::manager::data_gin_index_sql(&safe);
-        self.db.execute(&index_sql, &[]).await?;
-        Ok(())
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateResource) -> Result<Option<ResourceRow>> {
         let (description_set, description_value) = input.description.into_sql();
 
-        let rows = self
-            .db
-            .query_as::<ResourceRow>(
+        let mut tx = self.db.begin().await?;
+        let rows: Vec<ResourceRow> = tx
+            .query_as(
                 "WITH updated AS (
                      UPDATE metadata_resources SET
                          description            = CASE WHEN $2 THEN $3 ELSE description END,
@@ -225,43 +214,47 @@ impl Resources {
         // skips DDL for those), so enabling it is the other moment its table
         // becomes necessary.
         if let (Some(row), Some(true)) = (row.as_ref(), input.enabled) {
-            self.ensure_data_table(&row.name).await?;
+            ensure_data_table_in(&mut *tx, &row.name).await?;
         }
+        tx.commit().await?;
         Ok(row)
     }
 
-    /// Delete the registry row, then drop the resource's physical `_<name>`
-    /// data table. Irreversible: once the table is dropped, every row in it
-    /// is gone, and a later resource created under the same name gets a
-    /// genuinely fresh table instead of resurrecting these rows under its
-    /// own (possibly different) permission model.
+    /// Delete the registry row and drop the resource's physical data table in
+    /// one transaction: either both go or neither does, so a failed drop can
+    /// never leave an orphaned table for a later same-named resource to adopt
+    /// through `CREATE TABLE IF NOT EXISTS`.
     ///
-    /// The registry row goes first: if the table drop then fails, the worst
-    /// case is an orphaned table with no resource pointing at it, never a
-    /// live-looking resource whose data secretly belongs to someone else's
-    /// permission model.
+    /// Irreversible — every row in the data table goes with it.
     pub async fn delete(&self, id: Uuid) -> Result<bool> {
-        let Some(resource) = self.get(id).await? else {
-            return Ok(false);
-        };
-
-        let deleted = self
-            .db
-            .execute(
-                "DELETE FROM metadata_resources WHERE id = $1::uuid RETURNING to_jsonb(id)",
+        let mut tx = self.db.begin().await?;
+        let rows: Vec<ResourceRow> = tx
+            .query_as(
+                "DELETE FROM metadata_resources r WHERE r.id = $1::uuid RETURNING to_jsonb(r)",
                 &[json!(id)],
             )
             .await?;
-        if deleted.is_empty() {
-            // Raced with another delete of the same id; nothing left to drop.
+
+        let Some(resource) = rows.into_iter().next() else {
             return Ok(false);
-        }
+        };
 
-        let safe = safe_table_name(&resource.name);
-        self.db
-            .execute(&format!(r#"DROP TABLE IF EXISTS "{safe}""#), &[])
+        let safe = crate::manager::safe_resource_table(&resource.name)?;
+        tx.execute(&format!(r#"DROP TABLE IF EXISTS "{safe}""#), &[])
             .await?;
-
+        tx.commit().await?;
         Ok(true)
     }
+}
+
+/// Create the resource's data table and its GIN index inside `tx`, if they
+/// aren't there already. Postgres DDL is transactional, so a failure here
+/// takes the caller's registry write down with it.
+async fn ensure_data_table_in(tx: &mut dyn Transaction, name: &str) -> Result<()> {
+    let safe = crate::manager::safe_resource_table(name)?;
+    tx.execute(&crate::manager::create_table_sql(&safe), &[])
+        .await?;
+    let (_, gin_sql) = crate::manager::data_gin_index_sql(&safe);
+    tx.execute(&gin_sql, &[]).await?;
+    Ok(())
 }

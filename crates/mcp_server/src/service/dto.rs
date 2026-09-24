@@ -310,6 +310,10 @@ pub struct UpdateResourceResult {
 pub struct DeleteResourceParams {
     /// Resource to delete, by name or UUID.
     pub resource: String,
+    /// Must be `true`: deleting a resource drops its data table, destroying
+    /// every record in it. Required, with no default — a call that leaves it
+    /// out is rejected rather than treated as a yes.
+    pub confirm: bool,
 }
 
 /// Arguments for `create_field`.
@@ -418,6 +422,10 @@ pub struct UpdateFieldResult {
 pub struct DeleteFieldParams {
     /// UUID of the field to delete.
     pub field_id: Uuid,
+    /// Must be `true`: the definition and its type, labels, enum values, and
+    /// relation target are gone for good. Required, with no default — a call
+    /// that leaves it out is rejected rather than treated as a yes.
+    pub confirm: bool,
 }
 
 /// Arguments for `list_resource_fields`.
@@ -557,6 +565,10 @@ pub struct DetachFieldParams {
     pub resource: String,
     /// Field definition to detach, by name or UUID.
     pub field: String,
+    /// Must be `true`: this resource's rules for the field, and the field's
+    /// database index, are dropped. Required, with no default — a call that
+    /// leaves it out is rejected rather than treated as a yes.
+    pub confirm: bool,
 }
 
 /// Arguments for `grant_permission`.
@@ -649,6 +661,11 @@ pub struct UpdatePermissionResult {
 pub struct DeletePermissionParams {
     /// UUID of the permission to delete.
     pub permission_id: Uuid,
+    /// Must be `true`: the grant's field list, row filters, and checks are gone
+    /// for good, and callers holding the role lose that access. Required, with
+    /// no default — a call that leaves it out is rejected rather than treated as
+    /// a yes.
+    pub confirm: bool,
 }
 
 /// Result of `delete_resource`, `delete_field`, and `delete_permission`.
@@ -959,6 +976,11 @@ pub struct CreateWebhookParams {
 pub struct DeleteWebhookParams {
     /// UUID of the webhook to delete.
     pub webhook_id: Uuid,
+    /// Must be `true`: the subscription's URL, headers, retry policy, and field
+    /// filter are gone for good, and no further events are delivered to it.
+    /// Required, with no default — a call that leaves it out is rejected rather
+    /// than treated as a yes.
+    pub confirm: bool,
 }
 
 /// An auth user as returned by the user tools. Omits ban internals.
@@ -1037,7 +1059,10 @@ mod tests {
     use types::Patch;
     use uuid::Uuid;
 
-    use super::{CreateResourceParams, DeleteFieldParams, UpdateFieldParams};
+    use super::{
+        CreateResourceParams, DeleteFieldParams, DeletePermissionParams, DeleteResourceParams,
+        DeleteWebhookParams, DetachFieldParams, UpdateFieldParams,
+    };
 
     #[test]
     fn create_resource_params_convert_to_the_registry_input() {
@@ -1097,9 +1122,47 @@ mod tests {
     }
 
     #[test]
-    fn delete_field_params_carry_only_the_id() {
+    fn delete_field_params_carry_the_id_and_the_confirmation() {
         let id = Uuid::nil();
-        let params = DeleteFieldParams { field_id: id };
+        let params = DeleteFieldParams {
+            field_id: id,
+            confirm: true,
+        };
         assert_eq!(params.field_id, id);
+        assert!(params.confirm);
+    }
+
+    /// `confirm` deliberately has no `#[serde(default)]`, so a caller that omits
+    /// it gets a deserialization error instead of an unasked-for deletion.
+    #[test]
+    fn omitting_confirm_fails_to_deserialize_every_destructive_params_type() {
+        let id = Uuid::nil();
+        assert!(
+            serde_json::from_value::<DeleteResourceParams>(json!({ "resource": "widgets" }))
+                .is_err()
+        );
+        assert!(serde_json::from_value::<DeleteFieldParams>(json!({ "field_id": id })).is_err());
+        assert!(
+            serde_json::from_value::<DetachFieldParams>(
+                json!({ "resource": "widgets", "field": "name" })
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<DeletePermissionParams>(json!({ "permission_id": id }))
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<DeleteWebhookParams>(json!({ "webhook_id": id })).is_err()
+        );
+
+        // The same payloads with `confirm` present must parse, so the assertions
+        // above are about the missing field and nothing else.
+        assert!(
+            serde_json::from_value::<DeleteResourceParams>(
+                json!({ "resource": "widgets", "confirm": false })
+            )
+            .is_ok()
+        );
     }
 }

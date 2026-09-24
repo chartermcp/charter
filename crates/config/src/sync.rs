@@ -667,6 +667,10 @@ async fn upsert_webhook(
     w: &Webhook,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
+    // Same place as the resource/field/permission shape checks, so a webhook
+    // policy the delivery job would ignore rolls the whole import back.
+    w.validate_retry_config()?;
+
     let headers = match &w.headers {
         Some(h) => serde_json::to_value(h)?,
         None => Value::Null,
@@ -785,6 +789,10 @@ pub(crate) async fn prune(
     cfg: &Config,
     telemetry: &otel::Handle,
 ) -> Result<PruneReport> {
+    // Prune deletes on the strength of what the file says, so a file we would
+    // refuse to import must not decide what gets removed either.
+    cfg.validate_webhooks()?;
+
     let live = crate::export::export(pool, telemetry).await?;
     let plan = diff::diff(cfg, &live);
 

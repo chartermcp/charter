@@ -48,7 +48,7 @@ async fn step_get_properties_allows_user_and_agent_but_rejects_anonymous(
         .expect("public list properties");
     assert_eq!(anon.status(), 401);
     let body: Value = anon.json().await.expect("anon body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 
     for (label, client) in [("user", &roles.user), ("agent", &roles.agent)] {
         let response = client
@@ -103,7 +103,7 @@ async fn step_get_favorites_is_user_only(app: &TestApp, roles: &Roles) {
         .expect("agent list favorites");
     assert_eq!(agent_response.status(), 403);
     let body: Value = agent_response.json().await.expect("agent body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 
     let anon_response = roles
         .public
@@ -124,7 +124,7 @@ async fn step_get_unknown_resource_is_404(app: &TestApp, roles: &Roles) {
         .expect("request completes");
     assert_eq!(response.status(), 404);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("not_found"));
 }
 
 async fn step_post_properties_is_agent_only(app: &TestApp, roles: &Roles) {
@@ -149,7 +149,7 @@ async fn step_post_properties_is_agent_only(app: &TestApp, roles: &Roles) {
         .expect("user create property");
     assert_eq!(user_response.status(), 403, "user has no create perm");
     let body: Value = user_response.json().await.expect("user body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 
     let anon_response = roles
         .public
@@ -175,7 +175,7 @@ async fn step_post_type_mismatch_returns_409(app: &TestApp, roles: &Roles) {
         .expect("type-mismatch post");
     assert_eq!(response.status(), 409);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("TYPE_MISMATCH"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("type_mismatch"));
 }
 
 async fn step_post_properties_aggregates_multiple_field_errors(app: &TestApp, roles: &Roles) {
@@ -286,7 +286,7 @@ async fn step_post_favorites_is_user_only(app: &TestApp, roles: &Roles) {
         .expect("agent create favorite");
     assert_eq!(agent_response.status(), 403, "agent has no favorites perm");
     let body: Value = agent_response.json().await.expect("agent body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 /// Seed three properties with sort-distinct titles/prices for list-query tests.
@@ -835,7 +835,7 @@ async fn step_patch_property_type_mismatch_returns_409(app: &TestApp, roles: &Ro
         .await
         .expect("agent patch property");
     let body = assert_json_api_error(response, 409).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("TYPE_MISMATCH"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("type_mismatch"));
 }
 
 async fn step_patch_property_not_found_returns_404(app: &TestApp, roles: &Roles) {
@@ -872,7 +872,7 @@ async fn step_patch_property_forbids_user_role(app: &TestApp, roles: &Roles) {
         .await
         .expect("user patch property");
     let body = assert_json_api_error(response, 403).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 async fn step_patch_property_rejects_anonymous(app: &TestApp, roles: &Roles) {
@@ -892,7 +892,7 @@ async fn step_patch_property_rejects_anonymous(app: &TestApp, roles: &Roles) {
         .await
         .expect("anon patch property");
     let body = assert_json_api_error(response, 401).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_patch_property_other_agents_listing_returns_404(app: &TestApp, roles: &Roles) {
@@ -978,7 +978,7 @@ async fn step_put_property_forbids_user_role(app: &TestApp, roles: &Roles) {
         .await
         .expect("user put property");
     let body = assert_json_api_error(response, 403).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 async fn step_put_property_not_found_returns_404(app: &TestApp, roles: &Roles) {
@@ -1060,7 +1060,7 @@ async fn step_delete_property_forbids_user_role(app: &TestApp, roles: &Roles) {
         .await
         .expect("user delete property");
     let body = assert_json_api_error(response, 403).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 async fn step_delete_property_rejects_anonymous(app: &TestApp, roles: &Roles) {
@@ -1074,7 +1074,7 @@ async fn step_delete_property_rejects_anonymous(app: &TestApp, roles: &Roles) {
         .await
         .expect("anon delete property");
     let body = assert_json_api_error(response, 401).await;
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("UNAUTHENTICATED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_delete_property_other_agents_listing_returns_404(app: &TestApp, roles: &Roles) {

@@ -141,6 +141,36 @@ async fn call_tool_expect_error(
     );
 }
 
+/// Call `tool` expecting it to be refused either way the surface can refuse, and
+/// return the refusal text.
+///
+/// A rejected call arrives in one of two shapes: a schema violation (a missing
+/// required argument) fails before the tool body and comes back in-band as
+/// `Ok(CallToolResult { is_error: Some(true), .. })`, while an `ErrorData` the
+/// body itself returns surfaces as a JSON-RPC `Err`. A `confirm` gate produces
+/// one of each depending on whether the caller omitted the field or passed
+/// `false`, so asserting only one shape would miss half the gate.
+async fn call_tool_expect_refusal(
+    client: &RunningService<RoleClient, ClientInfo>,
+    tool: &'static str,
+    arguments: Value,
+) -> String {
+    let result = client
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(args(arguments)))
+        .await;
+    match result {
+        Err(err) => err.to_string(),
+        Ok(call) => {
+            assert_eq!(
+                call.is_error,
+                Some(true),
+                "{tool} should have been refused, got: {call:?}"
+            );
+            format!("{:?}", call.content)
+        }
+    }
+}
+
 /// Seed a resource with a `name` field and no permissions — the same shape
 /// `create_resource`/`create_field` build, minus the round trip, so tests that
 /// aren't specifically about those two tools can seed faster. `create` provisions
@@ -176,6 +206,19 @@ async fn seed_resource(app: &TestApp, name: &str) -> Uuid {
         .expect("attach name field");
 
     resource.id
+}
+
+/// Whether the physical data table backing `resource` is still there.
+///
+/// Answered from `pg_catalog` rather than the `resources` row, so a
+/// `DROP TABLE` the metadata no longer mentions is still visible.
+async fn physical_table_exists(app: &TestApp, resource: &str) -> bool {
+    sqlx::query_scalar::<_, Option<String>>("SELECT to_regclass($1)::text")
+        .bind(resource)
+        .fetch_one(&app.pool)
+        .await
+        .expect("to_regclass lookup succeeds")
+        .is_some()
 }
 
 /// Seed a user with `role` and mint a usable API key, mirroring
@@ -430,6 +473,132 @@ async fn step_a_resource_built_only_over_mcp_serves_traffic(
     );
 }
 
+/// Regression guard for launch finding A1: the tool's description promised
+/// "does not touch the resource's records", while `db::Resources::delete` runs a
+/// `DROP TABLE` — so an agent reading the description would wipe a table
+/// believing it was unexposing one. The gate is now a required `confirm`, and an
+/// unconfirmed call must leave the physical table and its rows exactly where
+/// they were.
+async fn step_delete_resource_without_confirm_is_rejected_and_the_table_survives(
+    app: &TestApp,
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("delete_resource_without_confirm_is_rejected_and_the_table_survives");
+
+    let resource_name = format!("keepme_{}", Uuid::new_v4().simple());
+    seed_resource(app, &resource_name).await;
+    app.db()
+        .insert(&resource_name, &json!({ "name": "Ada Lovelace" }))
+        .await
+        .expect("seed a row to be destroyed if the gate fails");
+
+    // Omitted entirely: `confirm` carries no serde default, so this is rejected
+    // as a schema violation without ever reaching the tool body.
+    let omitted = call_tool_expect_refusal(
+        client,
+        "delete_resource",
+        json!({ "resource": resource_name }),
+    )
+    .await;
+    assert!(
+        omitted.contains("confirm"),
+        "omitting confirm must be refused by name, got {omitted}"
+    );
+
+    // Explicitly declined: reaches the body and is refused there instead.
+    let declined = call_tool_expect_refusal(
+        client,
+        "delete_resource",
+        json!({ "resource": resource_name, "confirm": false }),
+    )
+    .await;
+    assert!(
+        declined.contains("confirm"),
+        "confirm: false must be refused by name, got {declined}"
+    );
+
+    assert!(
+        physical_table_exists(app, &resource_name).await,
+        "an unconfirmed delete_resource must not drop {resource_name:?}"
+    );
+    let rows = app
+        .db()
+        .list(&resource_name, &db::DbListQuery::default())
+        .await
+        .expect("the surviving table is still queryable");
+    assert_eq!(
+        rows.len(),
+        1,
+        "the seeded row must survive an unconfirmed delete_resource"
+    );
+}
+
+async fn step_delete_resource_with_confirm_drops_the_table(
+    app: &TestApp,
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("delete_resource_with_confirm_drops_the_table");
+
+    let resource_name = format!("dropme_{}", Uuid::new_v4().simple());
+    seed_resource(app, &resource_name).await;
+    app.db()
+        .insert(&resource_name, &json!({ "name": "Ada Lovelace" }))
+        .await
+        .expect("seed a row");
+    assert!(
+        physical_table_exists(app, &resource_name).await,
+        "the table must exist before the confirmed delete"
+    );
+
+    let structured = call_tool(
+        client,
+        "delete_resource",
+        json!({ "resource": resource_name, "confirm": true }),
+    )
+    .await;
+    assert_eq!(structured["deleted"].as_bool(), Some(true));
+
+    assert!(
+        !physical_table_exists(app, &resource_name).await,
+        "a confirmed delete_resource drops the data table, rows and all"
+    );
+}
+
+/// The gate has to be visible in `tools/list`, not just enforced on call: an
+/// agent plans from the advertised schema, so `confirm` being absent from
+/// `required` would leave it planning an unconfirmed call.
+async fn step_the_delete_resource_tool_schema_requires_confirm(
+    client: &RunningService<RoleClient, ClientInfo>,
+) {
+    step("the_delete_resource_tool_schema_requires_confirm");
+
+    let tools = client.list_all_tools().await.expect("tools/list succeeds");
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name == "delete_resource")
+        .expect("delete_resource is advertised");
+
+    let required: Vec<&str> = tool
+        .input_schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    assert!(
+        required.contains(&"confirm"),
+        "delete_resource's advertised schema must require confirm, got {required:?}"
+    );
+
+    let description = tool
+        .description
+        .as_deref()
+        .expect("delete_resource carries a description");
+    assert!(
+        description.contains("drop") && description.contains("record"),
+        "the description must say the data table and its records go: {description}"
+    );
+}
+
 /// Regression guard for audit finding H4: `get_record`/`list_records` used to
 /// read straight through the `db::Database` port with no permission lookup,
 /// field projection, or row filter at all — any admin-gated MCP caller could
@@ -636,6 +805,9 @@ async fn mcp_tool_surface() {
     step_create_resource_persists_a_resources_row(&app, &client).await;
     step_grant_permission_lets_a_previously_denied_caller_succeed(&app, &client).await;
     step_a_resource_built_only_over_mcp_serves_traffic(&app, &client).await;
+    step_the_delete_resource_tool_schema_requires_confirm(&client).await;
+    step_delete_resource_without_confirm_is_rejected_and_the_table_survives(&app, &client).await;
+    step_delete_resource_with_confirm_drops_the_table(&app, &client).await;
     step_list_records_and_get_record_refuse_without_a_configured_role(&app, &client).await;
 
     drop(client.cancel().await);

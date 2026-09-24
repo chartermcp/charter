@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use validation::{
-    Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors,
+    Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors, codes,
+    map_db_failure,
 };
 
 use crate::context::{Action, ResourceContext};
@@ -122,16 +123,17 @@ pub(crate) struct StoreData {
     pub type_name: Option<String>,
     #[serde(default)]
     pub attributes: Map<String, Value>,
-    // Accepted so they aren't flagged as unknown, but not consumed here yet.
-    #[expect(dead_code)]
+    /// Charter assigns record ids, so a client-chosen `id`/`lid` on `POST` is
+    /// refused rather than ignored (JSON:API's 403 for an unsupported
+    /// client-generated id).
     pub id: Option<Value>,
-    #[expect(dead_code)]
     pub lid: Option<Value>,
     pub relationships: Option<Value>,
-    #[expect(dead_code)]
-    pub links: Option<Value>,
-    #[expect(dead_code)]
-    pub meta: Option<Value>,
+    /// Accepted and ignored: the server builds its own `links`/`meta`.
+    #[serde(rename = "links")]
+    pub _links: Option<Value>,
+    #[serde(rename = "meta")]
+    pub _meta: Option<Value>,
     /// Catch-all for undefined envelope members; each surfaces as an
     /// `unknown_field` error.
     #[serde(flatten)]
@@ -167,6 +169,14 @@ pub(crate) async fn store(
     let scope = state
         .telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
+    if let Some(member) = client_generated_id(&body.data) {
+        scope.error_code(codes::CLIENT_GENERATED_ID_UNSUPPORTED);
+        scope.error(
+            codes::CLIENT_GENERATED_ID_UNSUPPORTED,
+            "the client supplied its own record id",
+        );
+        return client_generated_id_response(member);
+    }
     let envelope = WriteEnvelope {
         type_name: body.data.type_name,
         attributes: body.data.attributes,
@@ -179,6 +189,36 @@ pub(crate) async fn store(
         Ok(MutationResult { data }) => Document::new(data).into_response_with(StatusCode::CREATED),
         Err(err) => map_error(&scope, err),
     }
+}
+
+/// `"id"` or `"lid"` when the body supplies one, so `store` can name the
+/// offending member in the response pointer. A JSON `null` doesn't count.
+fn client_generated_id(data: &StoreData) -> Option<&'static str> {
+    let present = |member: &Option<Value>| member.as_ref().is_some_and(|v| !v.is_null());
+    if present(&data.id) {
+        Some("id")
+    } else if present(&data.lid) {
+        Some("lid")
+    } else {
+        None
+    }
+}
+
+fn client_generated_id_response(member: &'static str) -> Response {
+    let status = StatusCode::FORBIDDEN;
+    ErrorDocument {
+        errors: vec![JsonApiError {
+            status: status.as_u16().to_string(),
+            code: codes::CLIENT_GENERATED_ID_UNSUPPORTED,
+            title: "Forbidden",
+            detail: format!("`data.{member}` is not supported; Charter assigns record ids"),
+            source: Some(ErrorSource {
+                pointer: Some(format!("/data/{member}")),
+                parameter: None,
+            }),
+        }],
+    }
+    .into_response_with(status)
 }
 
 /// `PUT /v1/{resource}/{id}` — full replacement of a record's attributes,
@@ -322,11 +362,14 @@ pub(crate) async fn import(
 
     let action = match parse_import_action(query.action.as_deref()) {
         Ok(action) => action,
-        Err(detail) => return bad_request("INVALID_ACTION", detail),
+        Err(detail) => return bad_request(codes::INVALID_ACTION, detail),
     };
 
     if body.is_empty() {
-        return bad_request("MISSING_FILE", "request body must contain the CSV data");
+        return bad_request(
+            codes::MISSING_FILE,
+            "request body must contain the CSV data",
+        );
     }
 
     // CSV parsing is CPU-bound and non-yielding; run it on the blocking
@@ -336,7 +379,7 @@ pub(crate) async fn import(
         Ok(Err(err)) => {
             return ErrorDocument::single(
                 StatusCode::BAD_REQUEST,
-                "INVALID_CSV",
+                codes::INVALID_CSV,
                 "Bad Request",
                 err.to_string(),
             )
@@ -399,7 +442,7 @@ enum ImportAction {
 }
 
 /// Maps the raw `?action=` value to an [`ImportAction`], or the detail
-/// message for the caller's `INVALID_ACTION` 400 response when it's
+/// message for the caller's `invalid_action` 400 response when it's
 /// missing, blank, or unrecognized.
 fn parse_import_action(raw: Option<&str>) -> Result<ImportAction, String> {
     match raw.unwrap_or("").trim() {
@@ -415,17 +458,24 @@ fn parse_import_action(raw: Option<&str>) -> Result<ImportAction, String> {
 }
 
 /// Maps a [`ServiceError`] to its JSON:API response, tagging the handler's
-/// [`otel::Scope`] with a stable `charter.error.code` for each variant.
+/// [`otel::Scope`] with the same `charter.error.code` the body's first error
+/// object carries — a dashboard filtered on one must find the other.
 fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
     match err {
         ServiceError::BadParams(errors) => {
-            scope.error_code("BAD_PARAMS");
-            scope.error("BadParams", "request parameters failed validation");
+            tag(
+                scope,
+                first_param_code(&errors),
+                "request parameters failed validation",
+            );
             ErrorDocument::from_param_errors(errors).into_response_with(StatusCode::BAD_REQUEST)
         }
         ServiceError::Validation(errors) => {
-            scope.error_code("VALIDATION_FAILED");
-            scope.error("Validation", "request attributes failed validation");
+            tag(
+                scope,
+                first_field_code(&errors.errors),
+                "request attributes failed validation",
+            );
             for err in &errors.errors {
                 tracing::info!(
                     field = err.field.as_str(),
@@ -436,57 +486,83 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
             errors.into_response()
         }
         ServiceError::TypeMismatch { resource } => {
-            scope.error_code("TYPE_MISMATCH");
-            scope.error(
-                "TypeMismatch",
+            tag(
+                scope,
+                codes::TYPE_MISMATCH,
                 "`data.type` does not match the path resource",
             );
             ErrorDocument::single(
                 StatusCode::CONFLICT,
-                "TYPE_MISMATCH",
+                codes::TYPE_MISMATCH,
                 "Conflict",
                 format!("`data.type` must be `{resource}`"),
             )
             .into_response_with(StatusCode::CONFLICT)
         }
         ServiceError::NotFound => {
-            scope.error_code("NOT_FOUND");
-            scope.error("NotFound", "record not found");
+            tag(scope, codes::NOT_FOUND, "record not found");
             not_found_response()
         }
         ServiceError::RowValidation(errs) => {
-            scope.error_code("ROW_VALIDATION_FAILED");
-            scope.error("RowValidation", "one or more CSV rows failed validation");
+            tag(
+                scope,
+                first_row_code(&errs),
+                "one or more CSV rows failed validation",
+            );
             validation_failed_response(&errs)
         }
         ServiceError::EmptyCsv => {
-            scope.error_code("EMPTY_CSV");
-            scope.error("EmptyCsv", "CSV must contain at least one data row");
-            bad_request("EMPTY_CSV", "CSV must contain at least one data row")
+            tag(
+                scope,
+                codes::EMPTY_CSV,
+                "CSV must contain at least one data row",
+            );
+            bad_request(codes::EMPTY_CSV, "CSV must contain at least one data row")
         }
         ServiceError::TooManyRows => {
-            scope.error_code("TOO_MANY_ROWS");
-            scope.error("TooManyRows", "CSV exceeds maximum row count");
+            tag(scope, codes::TOO_MANY_ROWS, "CSV exceeds maximum row count");
             ErrorDocument::single(
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "TOO_MANY_ROWS",
+                codes::TOO_MANY_ROWS,
                 "Payload Too Large",
                 "CSV exceeds maximum row count",
             )
             .into_response_with(StatusCode::PAYLOAD_TOO_LARGE)
         }
-        ServiceError::Conflict { detail } => {
-            scope.error_code("CONFLICT");
-            scope.error("Conflict", &detail);
-            ErrorDocument::single(StatusCode::CONFLICT, "conflict", "Conflict", detail)
-                .into_response_with(StatusCode::CONFLICT)
+        ServiceError::Db(failure) => {
+            let (status, error) = map_db_failure(&failure.as_borrowed());
+            tag(scope, error.code, &error.detail);
+            ErrorDocument {
+                errors: vec![error],
+            }
+            .into_response_with(status)
         }
         ServiceError::Internal { detail } => {
-            scope.error_code("INTERNAL_ERROR");
-            scope.error("Internal", detail);
+            tag(scope, codes::INTERNAL_ERROR, detail);
             internal_error(detail)
         }
     }
+}
+
+/// Stamp the span with the wire code, used as both the error code and the
+/// `exception.type` so the two can't drift.
+fn tag(scope: &otel::Scope, code: &'static str, message: &str) {
+    scope.error_code(code);
+    scope.error(code, message);
+}
+
+fn first_param_code(errors: &[validation::ParamError]) -> &'static str {
+    errors.first().map_or(codes::BAD_REQUEST, |e| e.code)
+}
+
+fn first_field_code(errors: &[validation::FieldError]) -> &'static str {
+    errors.first().map_or(codes::VALIDATION_ERROR, |e| e.code)
+}
+
+fn first_row_code(errs: &RowErrors) -> &'static str {
+    errs.errors
+        .first()
+        .map_or(codes::VALIDATION_ERROR, |e| e.code)
 }
 
 fn finalize(data: Value, included: Vec<Value>, meta: Option<Value>) -> Document<Value> {
@@ -522,7 +598,7 @@ fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
 fn internal_error(detail: &'static str) -> Response {
     ErrorDocument::single(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "INTERNAL_ERROR",
+        codes::INTERNAL_ERROR,
         "Internal Server Error",
         detail,
     )
@@ -532,7 +608,7 @@ fn internal_error(detail: &'static str) -> Response {
 fn not_found_response() -> Response {
     ErrorDocument::single(
         StatusCode::NOT_FOUND,
-        "NOT_FOUND",
+        codes::NOT_FOUND,
         "Not Found",
         "record not found",
     )
@@ -800,12 +876,12 @@ mod tests {
     #[tokio::test]
     async fn missing_action_is_a_json_api_bad_request() {
         let detail = parse_import_action(None).expect_err("missing action must be rejected");
-        let response = bad_request("INVALID_ACTION", detail);
+        let response = bad_request(codes::INVALID_ACTION, detail);
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
         let body = body_json(response).await;
         assert_eq!(body["errors"][0]["status"], "400");
-        assert_eq!(body["errors"][0]["code"], "INVALID_ACTION");
+        assert_eq!(body["errors"][0]["code"], codes::INVALID_ACTION);
         assert_eq!(body["errors"][0]["title"], "Bad Request");
         let detail = body["errors"][0]["detail"].as_str().unwrap_or_default();
         assert!(

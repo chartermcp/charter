@@ -214,17 +214,27 @@ impl DatabaseService {
             return Err(forbidden(role, &params.table));
         }
 
+        // MCP carries no per-request identity, so a claim-based row filter
+        // (e.g. "rows you own") can never resolve — `MatchNone` reports the row
+        // as missing rather than leaking one it can't actually scope.
+        let scope = match authz::filters_to_db(permission.filters.as_ref(), None, &resource.fields)
+        {
+            authz::DbFilterOutcome::AllowAll => Vec::new(),
+            authz::DbFilterOutcome::MatchNone => {
+                return Ok(Json(GetRecordResult {
+                    table: params.table,
+                    found: false,
+                    record: None,
+                }));
+            }
+            authz::DbFilterOutcome::Filters(filters) => filters,
+        };
+
         let record = self
             .db
-            .get(&params.table, params.id)
+            .get(&params.table, params.id, &scope)
             .await
             .map_err(|err| db_error(&params.table, &err))?;
-
-        // MCP carries no per-request identity, so a claim-based row filter
-        // (e.g. "rows you own") can never resolve — `None` claims fails it
-        // closed rather than leaking a row it can't actually scope.
-        let record =
-            record.filter(|r| authz::row_matches_filters(r, permission.filters.as_ref(), None));
 
         Ok(Json(GetRecordResult {
             table: params.table,
@@ -283,7 +293,7 @@ impl DatabaseService {
         // (e.g. "rows you own") can never resolve — `MatchNone` short-circuits
         // to an empty page rather than issuing a query that would return the
         // same empty result anyway.
-        match authz::filters_to_db(permission.filters.as_ref(), None) {
+        match authz::filters_to_db(permission.filters.as_ref(), None, &resource.fields) {
             authz::DbFilterOutcome::AllowAll => {}
             authz::DbFilterOutcome::MatchNone => {
                 return Ok(Json(ListRecordsResult {
@@ -362,10 +372,11 @@ impl DatabaseService {
         }))
     }
 
-    /// Delete a resource, along with its fields and permissions.
+    /// Delete a resource and drop its data table, destroying every record in it.
     ///
-    /// Does not touch the resource's records — only removes it from the schema,
-    /// so the underlying table stops being exposed through the API.
+    /// This is irreversible: the resource's field bindings and permissions go,
+    /// and so does the physical table holding its rows — there is no soft delete
+    /// and no undo. Requires `confirm: true`.
     #[tool(
         name = "delete_resource",
         annotations(title = "Delete resource", destructive_hint = true)
@@ -374,6 +385,11 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<DeleteResourceParams>,
     ) -> Result<Json<DeleteResult>, ErrorData> {
+        require_confirm(
+            params.confirm,
+            "delete_resource",
+            "drops the resource's data table, destroying every record in it",
+        )?;
         let id = resolve_resource_id(&self.db, &params.resource).await?;
         let deleted = Resources::new(Arc::clone(&self.db))
             .delete(id)
@@ -430,10 +446,13 @@ impl DatabaseService {
         }))
     }
 
-    /// Delete a field definition.
+    /// Delete a field definition, discarding its type and settings for good.
     ///
     /// Refused while the field is still attached to any resource — detach it
-    /// from every resource first with `detach_field`.
+    /// from every resource first with `detach_field`. Records that already hold
+    /// a value under this key keep it: nothing strips it from their stored data,
+    /// it just stops being part of any resource's schema. Requires
+    /// `confirm: true`.
     #[tool(
         name = "delete_field",
         annotations(title = "Delete field", destructive_hint = true)
@@ -442,6 +461,12 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<DeleteFieldParams>,
     ) -> Result<Json<DeleteResult>, ErrorData> {
+        require_confirm(
+            params.confirm,
+            "delete_field",
+            "discards the field definition, including its type, labels, enum values, and relation \
+             target",
+        )?;
         let deleted = Fields::new(Arc::clone(&self.db))
             .delete(params.field_id)
             .await
@@ -522,12 +547,14 @@ impl DatabaseService {
         }))
     }
 
-    /// Detach a field from a resource.
+    /// Detach a field from a resource, dropping this resource's rules for it.
     ///
-    /// The field definition itself, and any other resource it's attached to,
-    /// are untouched. Existing records keep whatever data is already stored
-    /// under this key — this only stops it being part of the resource's
-    /// schema going forward.
+    /// The `required`, `sortable`, `searchable`, `unique`, default, and
+    /// validation settings this resource had for the field are gone — reattaching
+    /// starts from defaults. The field definition itself, any other resource it's
+    /// attached to, and the values already stored under this key in existing
+    /// records are all untouched; the key just stops being part of this
+    /// resource's schema. Requires `confirm: true`.
     #[tool(
         name = "detach_field",
         annotations(title = "Detach field", destructive_hint = true)
@@ -536,6 +563,11 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<DetachFieldParams>,
     ) -> Result<Json<DeleteResult>, ErrorData> {
+        require_confirm(
+            params.confirm,
+            "detach_field",
+            "drops this resource's rules for the field and the field's database index",
+        )?;
         let deleted = ResourceFields::new(Arc::clone(&self.db))
             .detach(&params.resource, &params.field)
             .await
@@ -587,7 +619,12 @@ impl DatabaseService {
         }))
     }
 
-    /// Revoke a permission grant.
+    /// Revoke a permission grant, taking the access away from everyone with that
+    /// role.
+    ///
+    /// The grant's field list, row filters, and checks are discarded, so
+    /// restoring it means rebuilding them with `grant_permission`. No records are
+    /// touched. Requires `confirm: true`.
     #[tool(
         name = "delete_permission",
         annotations(title = "Delete permission", destructive_hint = true)
@@ -596,6 +633,12 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<DeletePermissionParams>,
     ) -> Result<Json<DeleteResult>, ErrorData> {
+        require_confirm(
+            params.confirm,
+            "delete_permission",
+            "discards the grant's field list, row filters, and checks, and takes the access away \
+             from every caller holding the role",
+        )?;
         let deleted = Permissions::new(Arc::clone(&self.db))
             .delete(params.permission_id)
             .await
@@ -675,7 +718,11 @@ impl DatabaseService {
         Ok(Json(WebhookOut::from(row)))
     }
 
-    /// Delete a webhook subscription.
+    /// Delete a webhook subscription and stop delivering events to it.
+    ///
+    /// Its URL, headers, retry policy, and field filter are discarded, so
+    /// restoring it means rebuilding them with `create_webhook`. Deliveries
+    /// already queued for it are dropped when they run. Requires `confirm: true`.
     #[tool(
         name = "delete_webhook",
         annotations(title = "Delete webhook", destructive_hint = true)
@@ -684,6 +731,12 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<DeleteWebhookParams>,
     ) -> Result<Json<DeleteResult>, ErrorData> {
+        require_confirm(
+            params.confirm,
+            "delete_webhook",
+            "discards the subscription's URL, headers, retry policy, and field filter, and stops \
+             every future delivery to it",
+        )?;
         let deleted = db::Webhooks::new(Arc::clone(&self.db))
             .delete(params.webhook_id)
             .await
@@ -883,6 +936,22 @@ async fn require_enabled_resource(
     }
 }
 
+/// Refuse a destructive tool call that wasn't explicitly confirmed. `effect`
+/// completes "this tool ..." and is quoted back so the caller knows what it
+/// would be agreeing to.
+fn require_confirm(confirm: bool, tool: &str, effect: &str) -> Result<(), ErrorData> {
+    if confirm {
+        return Ok(());
+    }
+    Err(ErrorData::invalid_params(
+        format!(
+            "{tool} {effect}, and was called with `confirm: false`. Pass `confirm: true` to go \
+             ahead, or leave the call out."
+        ),
+        None,
+    ))
+}
+
 /// The refusal `get_record`/`list_records` return when `role` has no read
 /// permission on `table`, or that permission projects no visible fields.
 fn forbidden(role: &str, table: &str) -> ErrorData {
@@ -926,8 +995,8 @@ mod tests {
 
     use chrono::Utc;
     use db::{
-        Database, DatabaseError, DatabaseResult, DbListQuery, PermissionRow, Record, ResourceField,
-        ResourceRow, Transaction,
+        Database, DatabaseError, DatabaseResult, DbFilter, DbListQuery, PermissionRow, Record,
+        ResourceField, ResourceRow, Transaction,
     };
     use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::{ErrorCode, ProtocolVersion};
@@ -935,8 +1004,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        DatabaseService, FilterOp, FilterParam, GetRecordParams, ListRecordsParams, ToolGroup,
-        group_of, protocol_versions, require_enabled_resource, tools,
+        DatabaseService, DeleteResourceParams, FilterOp, FilterParam, GetRecordParams,
+        ListRecordsParams, ToolGroup, group_of, protocol_versions, require_enabled_resource, tools,
     };
 
     /// An in-memory [`Database`] standing in for Postgres, just enough to
@@ -1051,6 +1120,16 @@ mod tests {
         }
     }
 
+    fn unscoped(scope: &[DbFilter], method: &str) -> DatabaseResult<()> {
+        if scope.is_empty() {
+            Ok(())
+        } else {
+            Err(DatabaseError::Internal(format!(
+                "FakeDb: {method} cannot evaluate a row scope"
+            )))
+        }
+    }
+
     #[async_trait::async_trait]
     impl Database for FakeDb {
         async fn ping(&self) -> DatabaseResult<()> {
@@ -1063,7 +1142,15 @@ mod tests {
             ))
         }
 
-        async fn get(&self, _table: &str, id: Uuid) -> DatabaseResult<Option<Record>> {
+        async fn get(
+            &self,
+            _table: &str,
+            id: Uuid,
+            scope: &[DbFilter],
+        ) -> DatabaseResult<Option<Record>> {
+            // No SQL engine here, so a scope would be silently ignored — fail
+            // loudly instead of letting a test pass on unenforced scoping.
+            unscoped(scope, "get")?;
             Ok(self.records.iter().find(|r| r.id == id).cloned())
         }
 
@@ -1071,7 +1158,13 @@ mod tests {
             Ok(self.records.clone())
         }
 
-        async fn list_by_ids(&self, _table: &str, ids: &[Uuid]) -> DatabaseResult<Vec<Record>> {
+        async fn list_by_ids(
+            &self,
+            _table: &str,
+            ids: &[Uuid],
+            scope: &[DbFilter],
+        ) -> DatabaseResult<Vec<Record>> {
+            unscoped(scope, "list_by_ids")?;
             Ok(self
                 .records
                 .iter()
@@ -1089,15 +1182,31 @@ mod tests {
             _table: &str,
             _id: Uuid,
             _data: &Value,
+            _scope: &[DbFilter],
         ) -> DatabaseResult<Option<Record>> {
             Err(DatabaseError::Internal(
                 "FakeDb: update not supported".to_owned(),
             ))
         }
 
-        async fn delete(&self, _table: &str, _id: Uuid) -> DatabaseResult<bool> {
+        async fn delete(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<bool> {
             Err(DatabaseError::Internal(
                 "FakeDb: delete not supported".to_owned(),
+            ))
+        }
+
+        async fn scope_admits(
+            &self,
+            _candidate: &Value,
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<bool> {
+            Err(DatabaseError::Internal(
+                "FakeDb: scope_admits not supported".to_owned(),
             ))
         }
 
@@ -1626,6 +1735,83 @@ mod tests {
                 tool.name
             );
         }
+    }
+
+    /// The names a caller must pass `confirm: true` to reach. Every one of them
+    /// destroys something no other tool can rebuild from what's left.
+    const DESTRUCTIVE_TOOL_NAMES: &[&str] = &[
+        "delete_field",
+        "delete_permission",
+        "delete_resource",
+        "delete_webhook",
+        "detach_field",
+    ];
+
+    /// Ties the `destructive_hint` annotation to an actually-enforced `confirm`,
+    /// in both directions: a new destructive tool can't ship without the gate,
+    /// and a tool carrying the gate can't drop the hint that warns about it.
+    #[test]
+    fn every_destructive_tool_requires_confirm_in_its_schema() {
+        let tools = DatabaseService::tool_router().list_all();
+
+        let mut hinted: Vec<&str> = tools
+            .iter()
+            .filter(|tool| {
+                tool.annotations
+                    .as_ref()
+                    .and_then(|a| a.destructive_hint)
+                    .unwrap_or(false)
+            })
+            .map(|tool| tool.name.as_ref())
+            .collect();
+        hinted.sort_unstable();
+        assert_eq!(hinted, DESTRUCTIVE_TOOL_NAMES);
+
+        for tool in &tools {
+            let required: Vec<&str> = tool
+                .input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let gated = required.contains(&"confirm");
+            let destructive = DESTRUCTIVE_TOOL_NAMES.contains(&tool.name.as_ref());
+            assert_eq!(
+                gated, destructive,
+                "{} requires confirm: {gated}, but is destructive: {destructive}",
+                tool.name
+            );
+        }
+    }
+
+    /// `confirm: false` must be a refusal, not a slower yes. The resource here
+    /// exists and is resolvable, so a missing gate would get as far as
+    /// `FakeDb::begin` and fail with a different message.
+    #[tokio::test]
+    async fn delete_resource_refuses_an_unconfirmed_call() {
+        let service = service_over(FakeDb::with_resource(resource_row("widgets", true)));
+
+        let result = service
+            .delete_resource(Parameters(DeleteResourceParams {
+                resource: "widgets".to_owned(),
+                confirm: false,
+            }))
+            .await;
+        let Err(err) = result else {
+            panic!("confirm: false must be refused, not deleted");
+        };
+
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        assert!(
+            err.message.contains("confirm"),
+            "the refusal must name the field to set: {}",
+            err.message
+        );
+        assert!(
+            err.message.contains("data table"),
+            "the refusal must say what would be destroyed: {}",
+            err.message
+        );
     }
 
     /// `get_record`/`list_records` keep the `table` convention; schema tools

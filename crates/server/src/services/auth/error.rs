@@ -1,17 +1,16 @@
-//! JSON:API error type for the `/api/auth/*` handlers. Uses **uppercase**
-//! `code` values (`INVALID_CREDENTIALS`, `SESSION_EXPIRED`, ...), distinct
-//! from the registry plane's lowercase codes.
+//! JSON:API error type for the `/api/auth/*` handlers. Codes come from
+//! [`validation::codes`], the vocabulary every plane shares.
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use validation::{ErrorDocument, JsonApiError};
+use validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AuthError {
     #[error("{0}")]
     BadRequest(String),
 
-    /// Malformed JSON body, rendered as `400 INVALID_JSON` with a structured
+    /// Malformed JSON body, rendered as `400 invalid_json` with a structured
     /// JSON:API body instead of axum's default text/plain rejection.
     #[error("{0}")]
     InvalidJson(String),
@@ -52,15 +51,15 @@ impl crate::telemetry::HandlerErrorCode for AuthError {
     /// cause stays in the log line, not the dashboard.
     fn error_code(&self) -> &'static str {
         match self {
-            Self::BadRequest(_) => "BAD_REQUEST",
-            Self::InvalidJson(_) => "INVALID_JSON",
-            Self::Forbidden => "FORBIDDEN",
-            Self::InvalidCredentials => "INVALID_CREDENTIALS",
-            Self::SessionExpired => "SESSION_EXPIRED",
-            Self::Unauthenticated => "UNAUTHENTICATED",
-            Self::RateLimited { .. } => "RATE_LIMITED",
-            Self::Validation(_) => "VALIDATION_ERROR",
-            Self::Password | Self::Database(_) => "internal_error",
+            Self::BadRequest(_) => codes::BAD_REQUEST,
+            Self::InvalidJson(_) => codes::INVALID_JSON,
+            Self::Forbidden => codes::FORBIDDEN,
+            Self::InvalidCredentials => codes::INVALID_CREDENTIALS,
+            Self::SessionExpired => codes::SESSION_EXPIRED,
+            Self::Unauthenticated => codes::UNAUTHENTICATED,
+            Self::RateLimited { .. } => codes::RATE_LIMITED,
+            Self::Validation(_) => codes::VALIDATION_ERROR,
+            Self::Password | Self::Database(_) => codes::INTERNAL_ERROR,
         }
     }
 }
@@ -103,66 +102,62 @@ impl IntoResponse for AuthError {
 impl AuthError {
     fn into_jsonapi_error(self) -> (StatusCode, JsonApiError) {
         match self {
-            Self::BadRequest(msg) => {
-                simple(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Bad Request", msg)
-            }
-            Self::InvalidJson(msg) => {
-                simple(StatusCode::BAD_REQUEST, "INVALID_JSON", "Invalid JSON", msg)
-            }
+            Self::BadRequest(msg) => simple(
+                StatusCode::BAD_REQUEST,
+                codes::BAD_REQUEST,
+                "Bad Request",
+                msg,
+            ),
+            Self::InvalidJson(msg) => simple(
+                StatusCode::BAD_REQUEST,
+                codes::INVALID_JSON,
+                "Invalid JSON",
+                msg,
+            ),
             Self::Forbidden => simple(
                 StatusCode::FORBIDDEN,
-                "FORBIDDEN",
+                codes::FORBIDDEN,
                 "Forbidden",
                 self.to_string(),
             ),
             Self::InvalidCredentials => simple(
                 StatusCode::UNAUTHORIZED,
-                "INVALID_CREDENTIALS",
+                codes::INVALID_CREDENTIALS,
                 "Invalid Credentials",
                 self.to_string(),
             ),
             Self::SessionExpired => simple(
                 StatusCode::UNAUTHORIZED,
-                "SESSION_EXPIRED",
+                codes::SESSION_EXPIRED,
                 "Session Expired",
                 self.to_string(),
             ),
             Self::Unauthenticated => simple(
                 StatusCode::UNAUTHORIZED,
-                "UNAUTHENTICATED",
+                codes::UNAUTHENTICATED,
                 "Unauthenticated",
                 self.to_string(),
             ),
             Self::RateLimited { .. } => simple(
                 StatusCode::TOO_MANY_REQUESTS,
-                "RATE_LIMITED",
+                codes::RATE_LIMITED,
                 "Too Many Requests",
                 self.to_string(),
             ),
             // Rendered directly in `into_response`; kept only for exhaustiveness.
             Self::Validation(ref errors) => simple(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "VALIDATION_ERROR",
+                codes::VALIDATION_ERROR,
                 "Validation Error",
                 errors.to_string(),
             ),
             Self::Password => {
                 tracing::error!("auth handler internal error (password hashing)");
-                simple(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "Internal Server Error",
-                    "an internal error occurred".to_owned(),
-                )
+                map_db_failure(&DbFailure::Internal)
             }
             Self::Database(ref err) => {
                 tracing::error!(error = %err, "auth handler database error");
-                simple(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "Internal Server Error",
-                    "an internal error occurred".to_owned(),
-                )
+                map_db_failure(&DbFailure::Internal)
             }
         }
     }
@@ -197,4 +192,56 @@ pub(crate) fn email_rejected() -> AuthError {
             message: "must be a valid email address".to_owned(),
         }],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AuthError;
+    use crate::telemetry::HandlerErrorCode;
+    use validation::codes;
+
+    fn one_of_each_variant() -> Vec<AuthError> {
+        vec![
+            AuthError::BadRequest("bad".to_owned()),
+            AuthError::InvalidJson("bad json".to_owned()),
+            AuthError::Forbidden,
+            AuthError::InvalidCredentials,
+            AuthError::SessionExpired,
+            AuthError::Unauthenticated,
+            AuthError::RateLimited {
+                retry_after_secs: 30,
+            },
+            AuthError::Password,
+            AuthError::Database(db::Error::Internal("boom".to_owned())),
+        ]
+    }
+
+    #[test]
+    fn the_span_code_matches_the_rendered_code() {
+        for case in one_of_each_variant() {
+            let span_code = case.error_code();
+            let (_, error) = case.into_jsonapi_error();
+            assert_eq!(span_code, error.code);
+        }
+    }
+
+    #[test]
+    fn every_code_is_in_the_shared_vocabulary() {
+        for case in one_of_each_variant() {
+            let code = case.error_code();
+            assert!(
+                codes::ALL.contains(&code),
+                "{code} is not in `validation::codes`"
+            );
+        }
+    }
+
+    #[test]
+    fn an_internal_failure_reveals_nothing_about_the_cause() {
+        let err = AuthError::Database(db::Error::Internal("users table is gone".to_owned()));
+        let (status, error) = err.into_jsonapi_error();
+        assert_eq!(status, 500);
+        assert_eq!(error.code, codes::INTERNAL_ERROR);
+        assert_eq!(error.detail, "an internal error occurred");
+    }
 }

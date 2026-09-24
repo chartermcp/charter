@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
 use serde::Deserialize;
 use types::Patch;
+use types::limits::RetryPolicy;
 use validation::rules::{http_url, max_length, required_str};
 use validation::{Validate, ValidationErrors, Validator};
 
@@ -32,6 +33,18 @@ pub(crate) struct RetryConfigInput {
     pub backoff_multiplier: f64,
     pub initial_delay_ms: u64,
     pub max_delay_ms: u64,
+}
+
+impl RetryConfigInput {
+    /// This policy in the form the shared range check reads.
+    const fn policy(&self) -> RetryPolicy {
+        RetryPolicy {
+            max_attempts: self.max_attempts,
+            backoff_multiplier: self.backoff_multiplier,
+            initial_delay_ms: self.initial_delay_ms,
+            max_delay_ms: self.max_delay_ms,
+        }
+    }
 }
 
 impl Validate for CreateWebhookInput {
@@ -89,41 +102,12 @@ impl Validate for UpdateWebhookInput {
     }
 }
 
+/// Range-check a retry policy against [`types::limits`], the same ranges the
+/// config importer applies, so the attempt budget stored here is one the
+/// delivery job will actually run.
 fn validate_retry_config(v: &mut Validator, rc: &RetryConfigInput) {
-    if rc.max_attempts == 0 {
-        v.push(
-            "retry_config.max_attempts",
-            "out_of_range",
-            "must be at least 1",
-        );
-    }
-    if rc.max_attempts > 50 {
-        v.push(
-            "retry_config.max_attempts",
-            "out_of_range",
-            "must be at most 50",
-        );
-    }
-    if !(rc.backoff_multiplier >= 1.0 && rc.backoff_multiplier <= 10.0) {
-        v.push(
-            "retry_config.backoff_multiplier",
-            "out_of_range",
-            "must be between 1.0 and 10.0",
-        );
-    }
-    if rc.initial_delay_ms == 0 {
-        v.push(
-            "retry_config.initial_delay_ms",
-            "out_of_range",
-            "must be at least 1",
-        );
-    }
-    if rc.max_delay_ms < rc.initial_delay_ms {
-        v.push(
-            "retry_config.max_delay_ms",
-            "out_of_range",
-            "must be greater than or equal to initial_delay_ms",
-        );
+    for violation in rc.policy().violations() {
+        v.push(violation.field, "out_of_range", violation.message);
     }
 }
 
@@ -135,6 +119,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use axum::response::Response;
     use serde_json::Value;
+    use types::limits::MAX_WEBHOOK_ATTEMPTS;
     use types::{CreateFieldInput, CreatePermissionInput, CreateResourceInput};
     use validation::{Parsed, Validate};
 
@@ -193,6 +178,37 @@ mod tests {
             "expected out_of_range on max_attempts: {:?}",
             err.errors
         );
+    }
+
+    #[test]
+    fn rejects_max_attempts_above_the_delivery_cap() {
+        let mut input = base("notifier");
+        input.retry_config = Some(RetryConfigInput {
+            max_attempts: MAX_WEBHOOK_ATTEMPTS + 1,
+            ..valid_retry()
+        });
+        let err = input.validate().expect_err("over the delivery cap");
+        let error = err
+            .errors
+            .iter()
+            .find(|e| e.field == "retry_config.max_attempts")
+            .unwrap_or_else(|| panic!("expected a max_attempts error: {:?}", err.errors));
+        assert_eq!(error.code, "out_of_range");
+        assert!(
+            error.message.contains(&MAX_WEBHOOK_ATTEMPTS.to_string()),
+            "the message must name the cap: {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn accepts_max_attempts_at_the_delivery_cap() {
+        let mut input = base("notifier");
+        input.retry_config = Some(RetryConfigInput {
+            max_attempts: MAX_WEBHOOK_ATTEMPTS,
+            ..valid_retry()
+        });
+        assert!(input.validate().is_ok());
     }
 
     #[test]

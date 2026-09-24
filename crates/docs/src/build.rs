@@ -38,9 +38,41 @@ const OPERATIONS: &[(&str, &str, &str, &str, &str)] = &[
     ("import", "Import", "POST", "/v1/{r}/import", "post"),
 ];
 
-/// One documented auth operation: (anchor id, label, METHOD, spec path).
+/// The HTTP methods the auth and registry operation tables use. An enum rather
+/// than a `&str` so no table entry can name a verb the spec lookup can't map.
+#[derive(Debug, Clone, Copy)]
+enum Verb {
+    Get,
+    Post,
+    Patch,
+    Delete,
+}
+
+impl Verb {
+    /// The spec's lowercase key for this verb.
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Get => "get",
+            Self::Post => "post",
+            Self::Patch => "patch",
+            Self::Delete => "delete",
+        }
+    }
+
+    /// The uppercase method shown on the page.
+    const fn upper(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+/// One documented auth operation: (anchor id, label, method, spec path).
 /// Paths must match the keys emitted by `crates/openapi/src/auth.rs`.
-type AuthOp = (&'static str, &'static str, &'static str, &'static str);
+type AuthOp = (&'static str, &'static str, Verb, &'static str);
 
 /// The `/docs/auth/{slug}` pages: (slug, page label, lede, operations).
 /// Order is the sidebar/page/TOC order.
@@ -73,29 +105,35 @@ const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     ),
 ];
 
-const CONTROL_PLANE_OPS: &[AuthOp] = &[("admin-whoami", "Who am I", "GET", "/api/admin/whoami")];
+const CONTROL_PLANE_OPS: &[AuthOp] =
+    &[("admin-whoami", "Who am I", Verb::Get, "/api/admin/whoami")];
 
 const SESSION_OPS: &[AuthOp] = &[
-    ("sign-up", "Sign up", "POST", "/api/auth/sign-up/email"),
-    ("sign-in", "Sign in", "POST", "/api/auth/sign-in/email"),
-    ("sign-out", "Sign out", "POST", "/api/auth/sign-out"),
-    ("get-session", "Get session", "GET", "/api/auth/get-session"),
+    ("sign-up", "Sign up", Verb::Post, "/api/auth/sign-up/email"),
+    ("sign-in", "Sign in", Verb::Post, "/api/auth/sign-in/email"),
+    ("sign-out", "Sign out", Verb::Post, "/api/auth/sign-out"),
+    (
+        "get-session",
+        "Get session",
+        Verb::Get,
+        "/api/auth/get-session",
+    ),
     (
         "change-password",
         "Change password",
-        "POST",
+        Verb::Post,
         "/api/auth/change-password",
     ),
     (
         "oauth-authorize",
         "OAuth: authorize",
-        "GET",
+        Verb::Get,
         "/api/auth/oauth/{provider}/authorize",
     ),
     (
         "oauth-callback",
         "OAuth: callback",
-        "GET",
+        Verb::Get,
         "/api/auth/oauth/{provider}/callback",
     ),
 ];
@@ -104,18 +142,28 @@ const API_KEY_OPS: &[AuthOp] = &[
     (
         "api-key-create",
         "Create API key",
-        "POST",
+        Verb::Post,
         "/api/auth/api-key",
     ),
-    ("api-key-list", "List API keys", "GET", "/api/auth/api-key"),
+    (
+        "api-key-list",
+        "List API keys",
+        Verb::Get,
+        "/api/auth/api-key",
+    ),
     (
         "api-key-revoke",
         "Revoke API key",
-        "DELETE",
+        Verb::Delete,
         "/api/auth/api-key/{id}",
     ),
-    ("token", "Exchange credentials", "POST", "/api/auth/token"),
-    ("whoami", "Who am I", "GET", "/api/auth/whoami"),
+    (
+        "token",
+        "Exchange credentials",
+        Verb::Post,
+        "/api/auth/token",
+    ),
+    ("whoami", "Who am I", Verb::Get, "/api/auth/whoami"),
 ];
 
 /// The `/docs/metadata/{slug}` pages: (slug, page label, lede, operations).
@@ -158,11 +206,11 @@ const METADATA_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
 macro_rules! registry_ops {
     ($name:ident, $collection:literal, $item:literal) => {
         const $name: &[AuthOp] = &[
-            ("list", "List", "GET", $collection),
-            ("create", "Create", "POST", $collection),
-            ("fetch", "Fetch", "GET", $item),
-            ("update", "Update", "PATCH", $item),
-            ("delete", "Delete", "DELETE", $item),
+            ("list", "List", Verb::Get, $collection),
+            ("create", "Create", Verb::Post, $collection),
+            ("fetch", "Fetch", Verb::Get, $item),
+            ("update", "Update", Verb::Patch, $item),
+            ("delete", "Delete", Verb::Delete, $item),
         ];
     };
 }
@@ -691,12 +739,12 @@ pub(crate) fn auth_toc(page: &AuthPageDoc) -> Vec<TocItem> {
 /// Build one auth `OperationDoc` from the spec. Examples are embedded in the
 /// spec rather than synthesized; the errors table keeps only 4xx/5xx so
 /// OAuth `302`s stay out of it.
-fn auth_operation(paths: &Value, (id, label, method, path): &AuthOp) -> Option<OperationDoc> {
-    let op = paths.get(*path)?.get(verb_key(method))?;
+fn auth_operation(paths: &Value, (id, label, verb, path): &AuthOp) -> Option<OperationDoc> {
+    let op = paths.get(*path)?.get(verb.key())?;
     Some(OperationDoc {
         id: (*id).to_owned(),
         label: (*label).to_owned(),
-        method: (*method).to_owned(),
+        method: verb.upper().to_owned(),
         path: (*path).to_owned(),
         summary: op
             .get("summary")
@@ -711,18 +759,6 @@ fn auth_operation(paths: &Value, (id, label, method, path): &AuthOp) -> Option<O
         responses: embedded_response_examples(op),
         errors: client_server_errors(op),
     })
-}
-
-/// The spec's lowercase verb key for an `AuthOp`'s UPPERCASE `method`; avoids
-/// a `to_lowercase` allocation per operation per page render.
-fn verb_key(method: &str) -> &'static str {
-    match method {
-        "GET" => "get",
-        "POST" => "post",
-        "PATCH" => "patch",
-        "DELETE" => "delete",
-        _ => unreachable!("AUTH_GROUPS/METADATA_GROUPS only use GET/POST/PATCH/DELETE"),
-    }
 }
 
 /// The request body's embedded example, when the operation takes a body.

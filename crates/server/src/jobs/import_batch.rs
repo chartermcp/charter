@@ -18,6 +18,9 @@ use db::{
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use validation::map_db_failure;
+
+use crate::services::resource::db_failure;
 
 /// One job ↔ this many CSV rows.
 pub const ROWS_PER_JOB: usize = 10;
@@ -125,13 +128,17 @@ impl queue::Job for ImportBatchJob {
                             );
                         }
                         Err(err) => {
-                            let msg = err.to_string();
+                            // The driver message can quote the offending cell,
+                            // and `metadata_csv_import_rows.error` is readable
+                            // by anyone who can see the import — so only the
+                            // sanitized detail is stored or logged.
+                            let safe_detail = map_db_failure(&db_failure(&err)).1.detail;
                             if let Err(e) = import_rows
                                 .record_outcome(
                                     row.id,
                                     &CsvImportRowUpdate {
                                         status: CsvImportRowStatus::Failed,
-                                        error: Some(msg.clone()),
+                                        error: Some(safe_detail.clone()),
                                         inserted_record_id: None,
                                     },
                                 )
@@ -154,7 +161,8 @@ impl queue::Job for ImportBatchJob {
                             tracing::warn!(
                                 row_id = %row.id,
                                 import_id = %self.import_id,
-                                error = %msg,
+                                error_kind = classify_db_error(&err),
+                                detail = %safe_detail,
                                 "import row insert failed"
                             );
                         }
@@ -187,7 +195,7 @@ async fn insert_and_record_outcome(
 ) -> Result<(), DatabaseError> {
     let mut tx = db.begin().await?;
 
-    let table = safe_table_name(resource_name);
+    let table = safe_resource_table(resource_name)?;
     let sql = format!(
         r#"INSERT INTO "{table}" AS t (data) VALUES ($1::jsonb)
            RETURNING to_jsonb(t)"#
@@ -213,6 +221,17 @@ async fn insert_and_record_outcome(
         .await?;
 
     tx.commit().await
+}
+
+/// The data table for `name`, refusing Charter's own `metadata_` namespace —
+/// `INSERT INTO "metadata_users"` would otherwise write straight into the auth
+/// table. Mirrors the guard `db`'s DDL paths apply, which isn't exported.
+fn safe_resource_table(name: &str) -> Result<String, DatabaseError> {
+    let safe = safe_table_name(name);
+    if safe.starts_with(db::RESERVED_TABLE_PREFIX) {
+        return Err(DatabaseError::ReservedTableName(safe));
+    }
+    Ok(safe)
 }
 
 /// Coarse error bucket for the per-row `csv.import.rows.failed` counter.

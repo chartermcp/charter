@@ -13,13 +13,20 @@ const EXAMPLES: &str = "\
 Examples:
   charter dev
   charter dev --port 8080
-  charter dev --host 0.0.0.0   # container workflows only
+  charter dev --host 0.0.0.0   # container workflows; needs COOKIE_SIGNING_KEY
   charter dev --reseed   # rotate the dev admin's password and API key";
 
 /// Refusal message when `APP_ENV` names a production environment.
 const PRODUCTION_REFUSAL: &str = "\
 `charter dev` seeds an operator with a printed password and API key, and is \
 not safe to run in production; APP_ENV says this is production";
+
+/// Refusal message when `dev` is asked to bind an address other machines can
+/// reach without its own signing key.
+const PUBLIC_BIND_REFUSAL: &str = "\
+`charter dev` uses the development cookie signing key, which is published in \
+Charter's source, so on an address other machines can reach anyone who reads \
+it can forge a session cookie for any user";
 
 /// Refusal message when the target database has control-plane admins other
 /// than the dev admin, the signal a fresh dev database doesn't have.
@@ -40,7 +47,8 @@ usually means it's a real deployment rather than a dev database";
 /// key instead. It refuses to run when APP_ENV is production, and separately
 /// refuses when the database has control-plane admins other than the dev
 /// admin (a signal a fresh dev database doesn't have), unless --force is
-/// passed.
+/// passed. Binding anything but a loopback address needs COOKIE_SIGNING_KEY
+/// set, since the built-in development key is published in Charter's source.
 ///
 /// The database comes from DATABASE_URL, read from the environment or ./.env.
 /// Use `charter serve` when you need to size the connection pool or the worker
@@ -95,12 +103,18 @@ pub(crate) struct DevArgs {
 impl DevArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Catches running the wrong subcommand on a real host.
-        if server::is_production() {
+        if server::RuntimeProfile::from_env(self.host.is_loopback()).is_production() {
             return Err(crate::CliError::new(
                 crate::Code::RuntimeProductionRefused,
                 PRODUCTION_REFUSAL,
             )
             .with_step("Use `charter serve`, then `charter admin create` for an operator."));
+        }
+
+        if let Err(refusal) = public_bind_allowed(self.host, |key| std::env::var(key).ok()) {
+            return Err(crate::CliError::new(crate::Code::ConfigInvalidEnv, refusal)
+                .with_step("Set COOKIE_SIGNING_KEY (generate one with `openssl rand -base64 64`).")
+                .with_step("Or drop --host / CHARTER_HOST and stay on 127.0.0.1."));
         }
 
         let database_url = crate::settings::database_url()?;
@@ -175,11 +189,31 @@ impl DevArgs {
                 worker_enabled: true,
                 worker_concurrency: server::DEFAULT_WORKER_CONCURRENCY,
                 telemetry: ctx.telemetry(),
+                // This subcommand exists only for local work, so it says so
+                // outright rather than making the operator set APP_ENV to get
+                // the built-in dev signing key.
+                app_env: server::AppEnv::Development,
             },
         )
         .run()?;
 
         Ok(())
+    }
+}
+
+/// Refuse a non-loopback bind unless the operator brought a signing key of
+/// their own. Pure so it's unit-testable without mutating process env, which the
+/// test suite can't safely do (tests run in parallel).
+fn public_bind_allowed(
+    host: IpAddr,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<(), &'static str> {
+    if host.is_loopback() {
+        return Ok(());
+    }
+    match lookup("COOKIE_SIGNING_KEY") {
+        Some(key) if !key.trim().is_empty() => Ok(()),
+        Some(_) | None => Err(PUBLIC_BIND_REFUSAL),
     }
 }
 
@@ -452,6 +486,49 @@ mod tests {
             .expect("no required args");
         let host: &IpAddr = matches.get_one("host").expect("host has a default");
         assert_eq!(*host, IpAddr::from([127, 0, 0, 1]));
+    }
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + use<'a> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn a_loopback_bind_needs_no_signing_key() {
+        for host in ["127.0.0.1", "::1"] {
+            let host: IpAddr = host.parse().expect("valid address");
+            assert_eq!(public_bind_allowed(host, env(&[])), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_public_bind_without_a_signing_key_is_refused() {
+        for host in ["0.0.0.0", "192.168.1.10", "::"] {
+            let host: IpAddr = host.parse().expect("valid address");
+            assert_eq!(
+                public_bind_allowed(host, env(&[])),
+                Err(PUBLIC_BIND_REFUSAL),
+                "{host}"
+            );
+            assert_eq!(
+                public_bind_allowed(host, env(&[("COOKIE_SIGNING_KEY", "  ")])),
+                Err(PUBLIC_BIND_REFUSAL),
+                "{host}: an empty value is not a key"
+            );
+        }
+    }
+
+    #[test]
+    fn a_public_bind_with_a_signing_key_is_allowed() {
+        let host: IpAddr = "0.0.0.0".parse().expect("valid address");
+        assert_eq!(
+            public_bind_allowed(host, env(&[("COOKIE_SIGNING_KEY", &"k".repeat(64))])),
+            Ok(())
+        );
     }
 
     #[test]

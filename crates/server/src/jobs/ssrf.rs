@@ -149,12 +149,40 @@ fn vetted_literal(
     Ok(vec![SocketAddr::new(ip, port)])
 }
 
+/// Addresses the operator opt-in may reach: loopback and the RFC1918/ULA
+/// private ranges, and nothing else.
+///
+/// Link-local is deliberately left out. `169.254.169.254` (and its IPv6 and
+/// IPv4-mapped spellings) is the cloud metadata service, which hands out
+/// instance credentials to anything that asks — an operator wanting a webhook to
+/// reach their own internal service is not asking for that.
+fn is_opt_in_permitted(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => {
+            // Ahead of the v4 conversion, which reads `::1` as the
+            // IPv4-compatible `0.0.0.1` rather than as loopback.
+            if v6.is_loopback() {
+                return true;
+            }
+            if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+                return v4.is_loopback() || v4.is_private();
+            }
+            // fc00::/7, the IPv6 private range.
+            v6.segments()[0] & 0xfe00 == 0xfc00
+        }
+    }
+}
+
 /// Classify a single resolved/literal address for [`assert_public_url`].
 fn check_ip(ip: IpAddr, allow_internal: bool) -> Result<(), SsrfError> {
-    if !allow_internal && is_blocked_ip(ip) {
-        return Err(SsrfError::BlockedAddress(ip));
+    if !is_blocked_ip(ip) {
+        return Ok(());
     }
-    Ok(())
+    if allow_internal && is_opt_in_permitted(ip) {
+        return Ok(());
+    }
+    Err(SsrfError::BlockedAddress(ip))
 }
 
 /// Synchronous, no-DNS check used at create/update time for fast feedback:
@@ -315,11 +343,15 @@ mod tests {
     /// The operator opt-in is the only thing that lets a webhook reach the
     /// private network; without it these are the addresses that matter most.
     #[tokio::test]
-    async fn the_opt_in_allows_internal_targets_the_strict_policy_blocks() {
+    async fn the_opt_in_allows_loopback_and_private_targets_the_strict_policy_blocks() {
         for url in [
             "http://127.0.0.1/",
-            "http://169.254.169.254/",
+            "http://10.0.0.1/",
+            "http://192.168.1.1/",
+            "https://172.16.0.1/",
             "http://[::1]/",
+            "http://[fc00::1]/",
+            "http://[::ffff:10.0.0.1]/",
         ] {
             assert_url_allowed(url, false)
                 .await
@@ -327,6 +359,43 @@ mod tests {
             assert_url_allowed(url, true)
                 .await
                 .expect("the opt-in must allow");
+        }
+    }
+
+    /// Wanting a webhook to reach an internal service is not the same as wanting
+    /// it to read the instance's cloud credentials, so link-local stays blocked
+    /// with the opt-in on — in every spelling.
+    #[tokio::test]
+    async fn the_opt_in_never_reaches_link_local_or_metadata_addresses() {
+        for url in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://169.254.0.1/",
+            "http://[fe80::1]/",
+            "http://[::ffff:169.254.169.254]/",
+        ] {
+            for opt_in in [false, true] {
+                let err = assert_url_allowed(url, opt_in)
+                    .await
+                    .expect_err("link-local must be blocked either way");
+                assert!(matches!(err, SsrfError::BlockedAddress(_)), "{url}: {err}");
+            }
+        }
+    }
+
+    /// Nor does the opt-in open the other ranges that are not somebody's private
+    /// network: CGNAT, the unspecified address, broadcast, documentation.
+    #[tokio::test]
+    async fn the_opt_in_does_not_open_the_remaining_special_ranges() {
+        for url in [
+            "http://100.100.0.1/",
+            "http://0.0.0.0/",
+            "http://255.255.255.255/",
+            "http://192.0.2.1/",
+        ] {
+            let err = assert_url_allowed(url, true)
+                .await
+                .expect_err("the opt-in is for private networks only");
+            assert!(matches!(err, SsrfError::BlockedAddress(_)), "{url}: {err}");
         }
     }
 

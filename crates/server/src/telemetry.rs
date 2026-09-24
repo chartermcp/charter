@@ -8,7 +8,8 @@ use std::future::Future;
 /// `Err`. Must read off the same classification the error renders as its
 /// JSON:API `code`, so the span tag never disagrees with the wire response.
 pub(crate) trait HandlerErrorCode: std::fmt::Display {
-    /// The stable, low-cardinality code — same value as the JSON:API `code`.
+    /// The stable, low-cardinality code — the same value, from the same
+    /// [`validation::codes`] constant, as the response body's JSON:API `code`.
     fn error_code(&self) -> &'static str;
 }
 

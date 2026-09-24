@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use db::{Cardinality, Record, ResourceField, ResourceWithRelations};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
-use validation::ParamError;
+use validation::{ParamError, codes};
 
 use super::{ResourceService, filters, pick_permission, project_fields, to_resource_object};
 use crate::context::{Action, ResourceContext};
@@ -207,17 +207,26 @@ async fn process_relation<'a>(
         }
     }
 
-    let ids: Vec<Uuid> = id_set.iter().copied().collect();
+    // The target's own row scope is pushed into the query: a sideload must not
+    // widen what the role can read. `None` is a scope nothing satisfies, which
+    // fetches nothing while still emitting `{"data": null}` linkages below.
+    let target_scope =
+        match filters::filters_to_db(perm.filters.as_ref(), walk.principal, &target.fields) {
+            filters::DbFilterOutcome::AllowAll => Some(Vec::new()),
+            filters::DbFilterOutcome::MatchNone => None,
+            filters::DbFilterOutcome::Filters(filters) => Some(filters),
+        };
+
+    let ids: Vec<Uuid> = match &target_scope {
+        Some(_) => id_set.iter().copied().collect(),
+        None => Vec::new(),
+    };
     let loaded = service
         .db
-        .list_by_ids(target_type, &ids)
+        .list_by_ids(target_type, &ids, target_scope.as_deref().unwrap_or(&[]))
         .await
         .map_err(|e| StepError::Fatal(format!("list_by_ids {target_type:?}: {e}")))?;
-    let rows_by_id: HashMap<Uuid, Record> = loaded
-        .into_iter()
-        .filter(|r| filters::row_matches_filters(r, perm.filters.as_ref(), walk.principal))
-        .map(|r| (r.id, r))
-        .collect();
+    let rows_by_id: HashMap<Uuid, Record> = loaded.into_iter().map(|r| (r.id, r)).collect();
 
     // Root frame only — children don't re-emit relationships in v1.
     if frame.is_root {
@@ -287,7 +296,7 @@ fn extract_fk(raw: Option<&Value>, parent_id: Uuid, field: &str) -> Option<Uuid>
 fn bad(detail: String) -> ParamError {
     ParamError {
         parameter: "include".to_owned(),
-        code: "INVALID_INCLUDE",
+        code: codes::INVALID_INCLUDE,
         detail,
     }
 }

@@ -27,6 +27,7 @@ const fn error_kind(err: &Error) -> &'static str {
         Error::Db(_) => "db",
         Error::Sqlx(_) => "backend",
         Error::Validation { .. } => "validation",
+        Error::WebhookRetryConfig { .. } => "webhook_retry_config",
     }
 }
 

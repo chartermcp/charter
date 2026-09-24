@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post, put};
-use validation::ErrorDocument;
+use validation::{ErrorDocument, codes};
 
 use crate::handlers::{admin, auth, health, records};
 use crate::middleware::require_admin::require_admin;
@@ -64,7 +64,7 @@ pub fn router(state: AppState) -> Router {
 async fn not_found() -> impl IntoResponse {
     ErrorDocument::single(
         StatusCode::NOT_FOUND,
-        "NOT_FOUND",
+        codes::NOT_FOUND,
         "Not Found",
         "route not found",
     )
@@ -75,7 +75,7 @@ async fn not_found() -> impl IntoResponse {
 async fn method_not_allowed() -> impl IntoResponse {
     ErrorDocument::single(
         StatusCode::METHOD_NOT_ALLOWED,
-        "METHOD_NOT_ALLOWED",
+        codes::METHOD_NOT_ALLOWED,
         "Method Not Allowed",
         "method not allowed",
     )
@@ -98,6 +98,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use serde_json::Value;
     use tower::ServiceExt;
+    use validation::codes;
 
     use super::router;
     use crate::services::auth::AuthConfig;
@@ -158,7 +159,7 @@ mod tests {
             Some("application/vnd.api+json")
         );
         let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["code"].as_str(), Some("NOT_FOUND"));
+        assert_eq!(body["errors"][0]["code"].as_str(), Some(codes::NOT_FOUND));
     }
 
     #[tokio::test]
@@ -177,7 +178,7 @@ mod tests {
         let body = body_json(response).await;
         assert_eq!(
             body["errors"][0]["code"].as_str(),
-            Some("METHOD_NOT_ALLOWED")
+            Some(codes::METHOD_NOT_ALLOWED)
         );
     }
 

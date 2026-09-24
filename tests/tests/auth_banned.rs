@@ -64,7 +64,7 @@ async fn step_banned_user_cannot_sign_in(app: &TestApp) {
 
     assert_eq!(response.status(), 403, "an active ban must reject sign-in");
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
     assert_eq!(
         session_count(app, user_id).await,
         before,
@@ -101,7 +101,7 @@ async fn step_active_session_is_rejected_after_ban(app: &TestApp) {
         "a session must stop working once the user is banned"
     );
     let body: Value = after.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 async fn step_api_key_is_rejected_after_ban_even_when_cached(app: &TestApp) {
@@ -150,7 +150,7 @@ async fn step_api_key_is_rejected_after_ban_even_when_cached(app: &TestApp) {
         "a cached api key must stop authenticating once the owner is banned"
     );
     let body: Value = after.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 async fn step_expired_ban_does_not_block_sign_in(app: &TestApp) {
@@ -208,7 +208,7 @@ async fn step_future_ban_expiry_still_blocks_sign_in(app: &TestApp) {
 
     assert_eq!(response.status(), 403);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("forbidden"));
 }
 
 #[tokio::test]

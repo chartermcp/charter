@@ -65,7 +65,7 @@ async fn get_resources_with_key(app: &TestApp, key: &str) -> reqwest::Response {
 async fn assert_unauthorized(response: reqwest::Response) {
     assert_eq!(response.status(), 401);
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthorized"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("unauthenticated"));
 }
 
 async fn step_metadata_rejects_anonymous_with_401(app: &TestApp) {

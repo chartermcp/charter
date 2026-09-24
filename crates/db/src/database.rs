@@ -7,14 +7,18 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::DbListQuery;
-use crate::{DatabaseError, DatabaseResult, Record};
+use crate::{DatabaseError, DatabaseResult, DbFilter, DbListQuery, Record};
 
 /// DML surface over tables in the standard shape, agnostic to the backing store.
 ///
 /// Richer Postgres-only operations (jsonb containment search, restore, hard
 /// delete) stay off the port as inherent methods on the concrete client. All
 /// read/update/delete operations skip soft-deleted rows (`deleted_at IS NOT NULL`).
+///
+/// Every id-addressed method takes a `scope`: extra predicates added to the
+/// statement's `WHERE`, so a caller can only reach rows its permission already
+/// lets it read. Pass `&[]` to mean "no row-level restriction"; it is spelled
+/// out at each call site so skipping the scope is a visible decision.
 #[async_trait::async_trait]
 pub trait Database: Send + Sync {
     /// Round-trip a trivial connectivity check; backs the readiness probe.
@@ -23,25 +27,66 @@ pub trait Database: Send + Sync {
     /// Insert a row and return it. Validation happens above this layer.
     async fn insert(&self, table: &str, data: &Value) -> DatabaseResult<Record>;
 
-    /// Fetch a single live row by id.
-    async fn get(&self, table: &str, id: Uuid) -> DatabaseResult<Option<Record>>;
+    /// Fetch a single live row by id, or `None` if `scope` excludes it.
+    async fn get(
+        &self,
+        table: &str,
+        id: Uuid,
+        scope: &[DbFilter],
+    ) -> DatabaseResult<Option<Record>>;
 
     /// Filter, sort, and paginate (all carried in `query`).
     async fn list(&self, table: &str, query: &DbListQuery) -> DatabaseResult<Vec<Record>>;
 
     /// Bulk-fetch live rows by id. The returned `Vec` MAY be shorter than `ids`
-    /// — missing or soft-deleted rows are dropped.
-    async fn list_by_ids(&self, table: &str, ids: &[Uuid]) -> DatabaseResult<Vec<Record>>;
+    /// — missing, soft-deleted, and out-of-scope rows are dropped.
+    async fn list_by_ids(
+        &self,
+        table: &str,
+        ids: &[Uuid],
+        scope: &[DbFilter],
+    ) -> DatabaseResult<Vec<Record>>;
 
     /// Count rows: `None` counts every live row; `Some` counts rows matching the
     /// query's `filters` (ignoring its limit/offset/sort).
     async fn count(&self, table: &str, filter: Option<&DbListQuery>) -> DatabaseResult<i64>;
 
-    /// Replace a live row's `data` wholesale.
-    async fn update(&self, table: &str, id: Uuid, data: &Value) -> DatabaseResult<Option<Record>>;
+    /// Replace a live row's `data` wholesale. `None` when no live row in
+    /// `scope` has that id.
+    async fn update(
+        &self,
+        table: &str,
+        id: Uuid,
+        data: &Value,
+        scope: &[DbFilter],
+    ) -> DatabaseResult<Option<Record>>;
 
     /// Soft-delete a live row (sets `deleted_at`). Returns whether a row changed.
-    async fn delete(&self, table: &str, id: Uuid) -> DatabaseResult<bool>;
+    async fn delete(&self, table: &str, id: Uuid, scope: &[DbFilter]) -> DatabaseResult<bool>;
+
+    /// Whether a not-yet-stored `data` blob would satisfy `scope`, evaluated by
+    /// the same predicates the read path uses. Lets a write be refused before
+    /// it lands rather than written and undone.
+    async fn scope_admits(&self, candidate: &Value, scope: &[DbFilter]) -> DatabaseResult<bool>;
+
+    /// Index of the first candidate `scope` would exclude, or `None` when every
+    /// one is admitted — the bulk form of [`Database::scope_admits`], for a
+    /// staged import that must be refused whole.
+    ///
+    /// The default walks `scope_admits` one candidate at a time; a backend that
+    /// can check a batch in one statement should override it.
+    async fn scope_rejects_any(
+        &self,
+        candidates: &[Value],
+        scope: &[DbFilter],
+    ) -> DatabaseResult<Option<usize>> {
+        for (index, candidate) in candidates.iter().enumerate() {
+            if !self.scope_admits(candidate, scope).await? {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
 
     /// Run a parameterized statement, returning each result row as a JSON object.
     /// The statement MUST project exactly one `jsonb` column per row — e.g.

@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
 use ledger::{Actor, Entity};
-use validation::ErrorDocument;
+use validation::{ErrorDocument, codes};
 
 use crate::state::AppState;
 
@@ -59,7 +59,7 @@ pub(crate) async fn require_admin(
 pub(crate) fn unauthorized() -> Response {
     ErrorDocument::single(
         StatusCode::UNAUTHORIZED,
-        "unauthorized",
+        codes::UNAUTHENTICATED,
         "Unauthorized",
         "control-plane authentication required",
     )

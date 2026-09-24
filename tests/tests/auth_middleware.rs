@@ -50,7 +50,7 @@ async fn step_rejects_a_correctly_signed_cookie_for_a_token_with_no_session_row(
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("SESSION_EXPIRED"),
+        Some("session_expired"),
         "a signature that verifies but has no backing row reads as an absent/expired session"
     );
 }
@@ -81,7 +81,7 @@ async fn step_rejects_a_cookie_with_an_invalid_signature(app: &TestApp) {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS"),
+        Some("invalid_credentials"),
         "a present cookie whose signature fails to verify is invalid credentials, not missing"
     );
 }
@@ -105,7 +105,7 @@ async fn step_rejects_the_historical_hardcoded_stub_bearer_token(app: &TestApp) 
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
 }
 
@@ -208,7 +208,7 @@ async fn step_garbage_bearer_on_an_anonymous_resource_is_401(app: &TestApp) {
     let body = assert_json_api_error(response, 401).await;
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS"),
+        Some("invalid_credentials"),
         "a present-but-invalid bearer must 401, not continue as anonymous"
     );
 }
@@ -231,7 +231,7 @@ async fn step_invalid_cookie_on_an_anonymous_resource_is_401(app: &TestApp) {
     let body = assert_json_api_error(response, 401).await;
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS"),
+        Some("invalid_credentials"),
         "a present-but-invalid cookie must 401, not continue as anonymous"
     );
 }
@@ -250,7 +250,7 @@ async fn step_garbage_bearer_on_a_private_resource_is_still_401(app: &TestApp) {
     let body = assert_json_api_error(response, 401).await;
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS"),
+        Some("invalid_credentials"),
         "an invalid token on a private resource must still 401"
     );
 }

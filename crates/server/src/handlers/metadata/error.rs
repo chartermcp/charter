@@ -1,11 +1,12 @@
 //! JSON:API error type for the `/registry` registry handlers.
 //!
 //! Distinct from the records plane's `ServiceError`
-//! (`crate::services::resource`), which `handlers::records` maps separately.
+//! (`crate::services::resource`), which `handlers::records` maps separately —
+//! though both render database failures through [`validation::map_db_failure`].
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use validation::{ErrorDocument, ErrorSource, JsonApiError};
+use validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MetadataError {
@@ -62,27 +63,28 @@ impl MetadataError {
         match self {
             Self::NotFound => simple(
                 StatusCode::NOT_FOUND,
-                "not_found",
+                codes::NOT_FOUND,
                 "Not Found",
                 self.to_string(),
             ),
-            Self::Bound { .. } => {
-                simple(StatusCode::CONFLICT, "bound", "Conflict", self.to_string())
+            Self::Bound { .. } => simple(
+                StatusCode::CONFLICT,
+                codes::BOUND,
+                "Conflict",
+                self.to_string(),
+            ),
+            Self::Database(ref err) => {
+                log_database_error(err);
+                map_db_failure(&db_failure(err))
             }
-            Self::Database(err) => map_database_error(err),
             Self::Json(ref err) => {
                 tracing::error!(error = %err, "json serialization error");
-                simple(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "Internal Server Error",
-                    "an internal error occurred".to_owned(),
-                )
+                map_db_failure(&DbFailure::Internal)
             }
             // Handled above by the multi-error envelope; unreachable in practice.
             Self::Validation(errors) => simple(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "validation_error",
+                codes::VALIDATION_ERROR,
                 "Validation Error",
                 errors.to_string(),
             ),
@@ -108,148 +110,45 @@ fn simple(
     )
 }
 
-/// Classifies a [`db::Error`] so [`map_database_error`] and
-/// `HandlerErrorCode::error_code` can never disagree on the code.
-const fn database_error_code(err: &db::Error) -> &'static str {
+/// Describe a [`db::Error`] for the shared mapper. `db::Error` is the Postgres
+/// `kernel`'s error; the data plane converts its own `db::DatabaseError` the
+/// same way.
+fn db_failure(err: &db::Error) -> DbFailure<'_> {
     match err {
-        db::Error::UniqueViolation { .. } => "conflict",
-        db::Error::ForeignKeyViolation { .. } => "foreign_key_violation",
-        db::Error::NotNullViolation { .. } => "missing_field",
-        db::Error::CheckViolation { .. } => "check_violation",
-        db::Error::ReservedTableName(_) => "reserved_prefix",
+        db::Error::UniqueViolation { constraint, detail } => DbFailure::Unique {
+            constraint: constraint.as_deref(),
+            detail: detail.as_deref(),
+        },
+        db::Error::ForeignKeyViolation { constraint, detail } => DbFailure::ForeignKey {
+            constraint: constraint.as_deref(),
+            detail: detail.as_deref(),
+        },
+        db::Error::NotNullViolation { column } => DbFailure::NotNull {
+            column: column.as_deref(),
+        },
+        db::Error::CheckViolation { constraint } => DbFailure::Check {
+            constraint: constraint.as_deref(),
+        },
+        db::Error::ReservedTableName(name) => DbFailure::ReservedName(name),
         db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_) => {
-            "internal_error"
+            DbFailure::Internal
         }
     }
 }
 
-impl crate::telemetry::HandlerErrorCode for MetadataError {
-    fn error_code(&self) -> &'static str {
-        match self {
-            Self::NotFound => "not_found",
-            Self::Bound { .. } => "bound",
-            Self::Database(err) => database_error_code(err),
-            Self::Json(_) => "internal_error",
-            Self::Validation(_) => "validation_error",
-        }
+/// Only the unclassified failures are logged: a constraint violation is the
+/// caller's problem and is already reported to them.
+fn log_database_error(err: &db::Error) {
+    if !matches!(db_failure(err), DbFailure::Internal) {
+        return;
     }
-}
-
-fn map_database_error(err: db::Error) -> (StatusCode, JsonApiError) {
-    let code = database_error_code(&err);
-    match err {
-        db::Error::UniqueViolation { detail, .. } => {
-            let status = StatusCode::CONFLICT;
-            let (detail, source) = match detail.as_deref().and_then(parse_key_detail) {
-                Some(KeyDetail { columns, values }) if columns.len() == 1 => (
-                    format!(
-                        "the value `{}` for `{}` is already in use",
-                        values[0], columns[0]
-                    ),
-                    Some(ErrorSource {
-                        pointer: Some(format!("/data/attributes/{}", columns[0])),
-                        parameter: None,
-                    }),
-                ),
-                Some(KeyDetail { columns, values }) => (
-                    format!(
-                        "a record with the same {} already exists (values: {})",
-                        columns.join(", "),
-                        values.join(", ")
-                    ),
-                    None,
-                ),
-                None => (
-                    "a record with the same unique value already exists".to_owned(),
-                    None,
-                ),
-            };
-            (
-                status,
-                JsonApiError {
-                    status: status.as_u16().to_string(),
-                    code,
-                    title: "Conflict",
-                    detail,
-                    source,
-                },
-            )
-        }
-        db::Error::ForeignKeyViolation { detail, .. } => {
-            let status = StatusCode::BAD_REQUEST;
-            let (detail, source) = match detail.as_deref().and_then(parse_key_detail) {
-                Some(KeyDetail { columns, values }) if columns.len() == 1 => (
-                    format!(
-                        "referenced record for `{}`=`{}` does not exist",
-                        columns[0], values[0]
-                    ),
-                    Some(ErrorSource {
-                        pointer: Some(format!("/data/attributes/{}", columns[0])),
-                        parameter: None,
-                    }),
-                ),
-                _ => ("a referenced record does not exist".to_owned(), None),
-            };
-            (
-                status,
-                JsonApiError {
-                    status: status.as_u16().to_string(),
-                    code,
-                    title: "Bad Request",
-                    detail,
-                    source,
-                },
-            )
-        }
-        db::Error::NotNullViolation { column } => {
-            let status = StatusCode::UNPROCESSABLE_ENTITY;
-            let column = column.as_deref().unwrap_or("(unknown)");
-            (
-                status,
-                JsonApiError {
-                    status: status.as_u16().to_string(),
-                    code,
-                    title: "Validation Error",
-                    detail: format!("`{column}` is required"),
-                    source: Some(ErrorSource {
-                        pointer: Some(format!("/data/attributes/{column}")),
-                        parameter: None,
-                    }),
-                },
-            )
-        }
-        db::Error::CheckViolation { constraint } => {
-            let status = StatusCode::UNPROCESSABLE_ENTITY;
-            let constraint = constraint.as_deref().unwrap_or("(unknown)");
-            simple(
-                status,
-                code,
-                "Validation Error",
-                format!("value violates check constraint `{constraint}`"),
-            )
-        }
-        db::Error::ReservedTableName(name) => simple(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            code,
-            "Validation Error",
-            format!("`{name}` is reserved for Charter's own tables"),
-        ),
-        other @ (db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_)) => {
-            if undefined_table_code(&other) {
-                tracing::error!(
-                    error = %other,
-                    "undefined_table; schema may have been dropped — restart `charter serve` (without --no-schema-init) to re-run migrations"
-                );
-            } else {
-                tracing::error!(error = %other, "unhandled database error");
-            }
-            simple(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                code,
-                "Internal Server Error",
-                "an internal error occurred".to_owned(),
-            )
-        }
+    if undefined_table_code(err) {
+        tracing::error!(
+            error = %err,
+            "undefined_table; schema may have been dropped — restart `charter serve` (without --no-schema-init) to re-run migrations"
+        );
+    } else {
+        tracing::error!(error = %err, "unhandled database error");
     }
 }
 
@@ -264,58 +163,97 @@ fn undefined_table_code(err: &db::Error) -> bool {
         .is_some_and(|e| e.code().as_deref() == Some("42P01"))
 }
 
-struct KeyDetail {
-    columns: Vec<String>,
-    values: Vec<String>,
-}
-
-/// Parses a Postgres `DETAIL: Key (col1, col2)=(v1, v2) ...` line, e.g.
-/// `Key (resource_id, name)=(8c3e..., title) already exists.`. Returns `None`
-/// if the line doesn't match; callers fall back to a generic message.
-fn parse_key_detail(detail: &str) -> Option<KeyDetail> {
-    let after_key = detail.trim_start().strip_prefix("Key (")?;
-    let (cols, rest) = after_key.split_once(")=(")?;
-    // `) ` is the actual postgres terminator; a naive `rfind(')')` would
-    // over-eat if a value itself contains `)`.
-    let end = rest.find(") ")?;
-    #[expect(clippy::string_slice)] // invariant: `end` is a byte offset returned by str::find
-    let vals = &rest[..end];
-    let columns = cols.split(", ").map(|s| s.trim().to_owned()).collect();
-    let values = vals.split(", ").map(|s| s.trim().to_owned()).collect();
-    Some(KeyDetail { columns, values })
+impl crate::telemetry::HandlerErrorCode for MetadataError {
+    fn error_code(&self) -> &'static str {
+        match self {
+            Self::NotFound => codes::NOT_FOUND,
+            Self::Bound { .. } => codes::BOUND,
+            Self::Database(err) => db_failure(err).code(),
+            Self::Json(_) => codes::INTERNAL_ERROR,
+            Self::Validation(_) => codes::VALIDATION_ERROR,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_key_detail;
+    use super::{MetadataError, db_failure};
+    use crate::telemetry::HandlerErrorCode;
+    use validation::{DbFailure, codes, map_db_failure};
 
+    /// Every variant's span tag must be the code the caller sees, or a
+    /// dashboard filtered on one won't find the other.
     #[test]
-    fn parse_key_detail_extracts_a_single_column_key() {
-        let kd = parse_key_detail("Key (name)=(posts) already exists.").expect("parse");
-        assert_eq!(kd.columns, vec!["name"]);
-        assert_eq!(kd.values, vec!["posts"]);
+    fn the_span_code_matches_the_rendered_code() {
+        let cases = [
+            MetadataError::NotFound,
+            MetadataError::Bound { count: 2 },
+            MetadataError::Database(db::Error::UniqueViolation {
+                constraint: None,
+                detail: None,
+            }),
+            MetadataError::Database(db::Error::ForeignKeyViolation {
+                constraint: None,
+                detail: None,
+            }),
+            MetadataError::Database(db::Error::NotNullViolation { column: None }),
+            MetadataError::Database(db::Error::CheckViolation { constraint: None }),
+            MetadataError::Database(db::Error::ReservedTableName("metadata_x".to_owned())),
+            MetadataError::Database(db::Error::Internal("boom".to_owned())),
+        ];
+        for case in cases {
+            let span_code = case.error_code();
+            let (_, error) = case.into_jsonapi_error();
+            assert_eq!(span_code, error.code);
+        }
     }
 
     #[test]
-    fn parse_key_detail_extracts_a_compound_column_key() {
-        let kd = parse_key_detail("Key (resource_id, name)=(abc-123, title) already exists.")
-            .expect("parse");
-        assert_eq!(kd.columns, vec!["resource_id", "name"]);
-        assert_eq!(kd.values, vec!["abc-123", "title"]);
+    fn a_unique_violation_is_a_409_conflict() {
+        let err = MetadataError::Database(db::Error::UniqueViolation {
+            constraint: Some("metadata_resources_name_key".to_owned()),
+            detail: Some("Key (name)=(posts) already exists.".to_owned()),
+        });
+        let (status, error) = err.into_jsonapi_error();
+        assert_eq!(status, 409);
+        assert_eq!(error.code, codes::CONFLICT);
+        assert_eq!(error.detail, "the value for `name` is already in use");
+        assert!(
+            !error.detail.contains("posts"),
+            "the conflicting value must stay server-side: {}",
+            error.detail
+        );
     }
 
     #[test]
-    fn parse_key_detail_extracts_the_column_from_a_foreign_key_violation_message() {
-        let kd = parse_key_detail(
-            r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#,
-        )
-        .expect("parse");
-        assert_eq!(kd.columns, vec!["resource_id"]);
-        assert_eq!(kd.values, vec!["8c3e2f1a-0000-0000-0000-000000000000"]);
+    fn a_foreign_key_violation_is_a_422_not_a_400() {
+        let err = MetadataError::Database(db::Error::ForeignKeyViolation {
+            constraint: None,
+            detail: Some(
+                r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#
+                    .to_owned(),
+            ),
+        });
+        let (status, error) = err.into_jsonapi_error();
+        assert_eq!(status, 422);
+        assert_eq!(error.code, codes::FOREIGN_KEY_VIOLATION);
     }
 
     #[test]
-    fn non_matching_returns_none() {
-        assert!(parse_key_detail("something unrelated").is_none());
+    fn an_unclassified_failure_reveals_nothing() {
+        let err = MetadataError::Database(db::Error::Internal("table widgets is gone".to_owned()));
+        let (status, error) = err.into_jsonapi_error();
+        assert_eq!(status, 500);
+        assert_eq!(error.code, codes::INTERNAL_ERROR);
+        assert_eq!(error.detail, "an internal error occurred");
+    }
+
+    #[test]
+    fn the_registry_plane_and_the_shared_mapper_agree_on_reserved_names() {
+        let err = db::Error::ReservedTableName("metadata_users".to_owned());
+        let (_, direct) = map_db_failure(&DbFailure::ReservedName("metadata_users"));
+        let (_, via_plane) = map_db_failure(&db_failure(&err));
+        assert_eq!(direct.code, via_plane.code);
+        assert_eq!(direct.detail, via_plane.detail);
     }
 }

@@ -51,10 +51,22 @@ pub(super) fn render_compose(slug: &str) -> String {
     compose
 }
 
-/// Render `.env`: the database URL, display name, and observability settings.
+/// Render `.env`: the environment, secrets, database URL, display name, and
+/// observability settings. The signing key is generated per project, so no two
+/// `charter setup` runs share one.
 pub(super) fn render_env(name: &str, slug: &str) -> String {
+    let cookie_signing_key = server::generate_cookie_signing_key();
     format!(
         r#"# Charter environment settings. `charter` loads ./.env automatically.
+
+# What this deployment is. Anything other than development/test makes the
+# server refuse to start without its own COOKIE_SIGNING_KEY below.
+APP_ENV=development
+
+# Signs session cookies. Generated for this project; replace it with a fresh
+# one per deployment (`openssl rand -base64 64`) and keep it out of version
+# control. Changing it signs every existing session out.
+COOKIE_SIGNING_KEY={cookie_signing_key}
 
 # Matches the postgres service in compose.yaml.
 DATABASE_URL=postgres://{slug}:{slug}@localhost:5432/{slug}
@@ -123,6 +135,29 @@ mod tests {
             "{env}"
         );
         assert!(env.contains("CHARTER_MCP_ROLE=user"), "{env}");
+    }
+
+    #[test]
+    fn env_declares_the_development_environment() {
+        assert!(render_env("Acme", "acme").contains("\nAPP_ENV=development\n"));
+    }
+
+    /// The generated key must be one the server accepts, and must differ per
+    /// project — a shared default would be a credential every reader holds.
+    #[test]
+    fn env_carries_a_fresh_signing_key_long_enough_to_be_accepted() {
+        let key_of = |env: &str| {
+            env.lines()
+                .find_map(|line| line.strip_prefix("COOKIE_SIGNING_KEY="))
+                .expect("env sets COOKIE_SIGNING_KEY")
+                .to_owned()
+        };
+
+        let first = key_of(&render_env("Acme", "acme"));
+        let second = key_of(&render_env("Acme", "acme"));
+
+        assert!(first.len() >= 64, "key is {} bytes: {first}", first.len());
+        assert_ne!(first, second);
     }
 
     #[test]

@@ -141,7 +141,10 @@ mod tests {
             .await
             .expect("read body");
         let body: Value = serde_json::from_slice(&bytes).expect("json body");
-        assert_eq!(body["errors"][0]["code"].as_str(), Some("INVALID_JSON"));
+        assert_eq!(
+            body["errors"][0]["code"].as_str(),
+            Some(validation::codes::INVALID_JSON)
+        );
     }
 
     #[tokio::test]

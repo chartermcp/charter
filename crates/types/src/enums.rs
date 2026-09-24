@@ -55,6 +55,19 @@ impl FieldType {
         }
     }
 
+    /// How Postgres should compare a value of this type: the cast the filter
+    /// and sort SQL builders apply.
+    pub const fn sql_kind(self) -> SqlKind {
+        match self {
+            Self::Number => SqlKind::Number,
+            Self::Boolean => SqlKind::Boolean,
+            Self::Datetime | Self::Timestamp => SqlKind::Timestamp,
+            Self::String | Self::Text | Self::Uuid | Self::Enum | Self::Relation | Self::Json => {
+                SqlKind::Text
+            }
+        }
+    }
+
     /// Parse a wire representation from [`FieldType::ALL`]. Returns `None` for
     /// anything else.
     pub fn parse(s: &str) -> Option<Self> {
@@ -72,6 +85,18 @@ impl FieldType {
             _ => return None,
         })
     }
+}
+
+/// How a field's values are compared in SQL.
+///
+/// Lives here rather than in `db` so `types` stays free of internal
+/// dependencies; each consumer maps it onto its own column-kind type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlKind {
+    Text,
+    Number,
+    Boolean,
+    Timestamp,
 }
 
 /// The registry's permission-action vocabulary.
@@ -120,11 +145,32 @@ impl Action {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, FieldType};
+    use super::{Action, FieldType, SqlKind};
 
     #[test]
     fn field_type_all_has_ten_entries() {
         assert_eq!(FieldType::ALL.len(), 10);
+    }
+
+    /// The exhaustive match is what forces a new variant to be given a SQL
+    /// kind rather than silently inheriting one.
+    #[test]
+    fn every_field_type_has_a_sql_kind() {
+        for s in FieldType::ALL {
+            let variant = FieldType::parse(s).expect("parses");
+            let expected = match variant {
+                FieldType::Number => SqlKind::Number,
+                FieldType::Boolean => SqlKind::Boolean,
+                FieldType::Datetime | FieldType::Timestamp => SqlKind::Timestamp,
+                FieldType::String
+                | FieldType::Text
+                | FieldType::Uuid
+                | FieldType::Enum
+                | FieldType::Relation
+                | FieldType::Json => SqlKind::Text,
+            };
+            assert_eq!(variant.sql_kind(), expected, "{variant:?}");
+        }
     }
 
     #[test]

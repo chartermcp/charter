@@ -4,18 +4,20 @@
 //!
 //! Validation is field-aware: every referenced name must be in the caller's
 //! permitted read set (`ResourceContext.allowed_fields`), `_sort` requires
-//! `sortable: true`, `like`/`ilike` require `searchable: true`, and values
-//! are coerced against each field's declared type. Errors are aggregated so
-//! the client sees the full picture rather than the first failure.
+//! `sortable: true`, the pattern operators require `searchable: true` on a
+//! field that compares as text, and values are coerced against each field's
+//! declared type. Errors are aggregated so the client sees the full picture
+//! rather than the first failure.
 
 use std::collections::HashMap;
 
 use db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
-    ResourceField, escape_like_pattern, validate_like_pattern,
+    ResourceField, escape_like_pattern, is_timestamp_literal, validate_like_pattern,
 };
 use serde_json::Value;
-use validation::ParamError;
+use types::FieldType;
+use validation::{ParamError, codes};
 
 use crate::context::ResourceContext;
 use crate::http::include_query::{self, IncludeTree};
@@ -138,7 +140,7 @@ fn dispatch(
         k if k.contains("__") => parse_filter(state, key, value, allowed, resource),
         _ => state.push_err(
             key,
-            "INVALID_QUERY_PARAM",
+            codes::INVALID_QUERY_PARAM,
             format!("unknown query parameter {key:?}"),
         ),
     }
@@ -164,12 +166,12 @@ fn parse_limit(state: &mut ParseState, key: &str, value: &str) {
         Ok(n) if n >= 1 => state.limit = n.min(MAX_LIMIT),
         Ok(_) => state.push_err(
             key,
-            "LIMIT_OUT_OF_RANGE",
+            codes::LIMIT_OUT_OF_RANGE,
             format!("_limit must be at least 1 (got {value})"),
         ),
         Err(_) => state.push_err(
             key,
-            "INVALID_VALUE",
+            codes::INVALID_VALUE,
             format!("_limit must be an integer (got {value:?})"),
         ),
     }
@@ -180,12 +182,12 @@ fn parse_offset(state: &mut ParseState, key: &str, value: &str) {
         Ok(n) if (0..=MAX_OFFSET).contains(&n) => state.offset = n,
         Ok(n) if n > MAX_OFFSET => state.push_err(
             key,
-            "OFFSET_OUT_OF_RANGE",
+            codes::OFFSET_OUT_OF_RANGE,
             format!("_offset must be at most {MAX_OFFSET} (got {value})"),
         ),
         _ => state.push_err(
             key,
-            "INVALID_VALUE",
+            codes::INVALID_VALUE,
             format!("_offset must be a non-negative integer (got {value:?})"),
         ),
     }
@@ -204,27 +206,34 @@ fn parse_sort(
             (DbDirection::Desc, stripped)
         });
     if name.is_empty() {
-        state.push_err(key, "INVALID_VALUE", "_sort must name a field".to_owned());
+        state.push_err(
+            key,
+            codes::INVALID_VALUE,
+            "_sort must name a field".to_owned(),
+        );
         return;
     }
     match allowed.get(name) {
         None => state.push_err(
             key,
-            "UNKNOWN_FIELD",
+            codes::UNKNOWN_FIELD,
             format!("field {name:?} is not a readable attribute of {resource:?}"),
         ),
         Some(field) if !field.sortable => state.push_err(
             key,
-            "FIELD_NOT_SORTABLE",
+            codes::FIELD_NOT_SORTABLE,
             format!("field {name:?} is not sortable"),
         ),
-        Some(field) => {
-            state.sort = Some(DbSort {
-                field: field.name.clone(),
-                kind: kind_of(&field.field_type),
-                direction,
-            });
-        }
+        Some(field) => match kind_of(&field.field_type) {
+            Some(kind) => {
+                state.sort = Some(DbSort {
+                    field: field.name.clone(),
+                    kind,
+                    direction,
+                });
+            }
+            None => state.push_err(key, codes::UNKNOWN_FIELD_TYPE, unknown_field_type(field)),
+        },
     }
 }
 
@@ -246,7 +255,7 @@ fn parse_fields(
         } else {
             state.push_err(
                 key,
-                "UNKNOWN_FIELD",
+                codes::UNKNOWN_FIELD,
                 format!("field {name:?} is not a readable attribute of {resource:?}"),
             );
         }
@@ -269,7 +278,7 @@ fn parse_filter(
     let Some(field) = allowed.get(field_name) else {
         state.push_err(
             key,
-            "UNKNOWN_FIELD",
+            codes::UNKNOWN_FIELD,
             format!("field {field_name:?} is not a readable attribute of {resource:?}"),
         );
         return;
@@ -277,7 +286,7 @@ fn parse_filter(
     let Some(op) = parse_op(op_str) else {
         state.push_err(
             key,
-            "UNKNOWN_OPERATOR",
+            codes::UNKNOWN_OPERATOR,
             format!(
                 "operator {op_str:?} is not supported; valid: \
                 eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null, \
@@ -289,7 +298,7 @@ fn parse_filter(
     if is_text_search_op(op) && !field.searchable {
         state.push_err(
             key,
-            "FIELD_NOT_SEARCHABLE",
+            codes::FIELD_NOT_SEARCHABLE,
             format!(
                 "field {field_name:?} does not support text-search operators \
                 (like, ilike, contains, starts_with, ends_with) \
@@ -298,7 +307,22 @@ fn parse_filter(
         );
         return;
     }
-    let kind = kind_of(&field.field_type);
+    let Some(kind) = kind_of(&field.field_type) else {
+        state.push_err(key, codes::UNKNOWN_FIELD_TYPE, unknown_field_type(field));
+        return;
+    };
+    if is_text_search_op(op) && !matches!(kind, FieldKind::Text) {
+        state.push_err(
+            key,
+            codes::INVALID_QUERY_PARAM,
+            format!(
+                "operator {op_str:?} matches text patterns, and field {field_name:?} is \
+                declared {:?}; compare it with eq, neq, gt, gte, lt, lte, in or nin instead",
+                field.field_type
+            ),
+        );
+        return;
+    }
     match build_filter_value(op, kind, value) {
         Ok(v) => state.filters.push(DbFilter {
             field: field.name.clone(),
@@ -306,7 +330,7 @@ fn parse_filter(
             op,
             value: v,
         }),
-        Err(detail) => state.push_err(key, "INVALID_VALUE", detail),
+        Err(detail) => state.push_err(key, codes::INVALID_VALUE, detail),
     }
 }
 
@@ -345,15 +369,24 @@ const fn is_text_search_op(op: DbFilterOp) -> bool {
 }
 
 /// Map a `ResourceField.field_type` string (deserialized from the YAML `type:`)
-/// to the SQL cast kind. Unknown types fall back to text — the parser will
-/// still produce safe SQL, just without numeric/boolean operators.
-fn kind_of(field_type: &str) -> FieldKind {
-    match field_type {
-        "number" => FieldKind::Number,
-        "boolean" => FieldKind::Boolean,
-        "datetime" | "timestamp" => FieldKind::Timestamp,
-        _ => FieldKind::Text,
-    }
+/// to the SQL cast kind. `None` for a type outside the registry vocabulary:
+/// comparing it as text would silently order `10` before `9`, so the caller
+/// reports it instead of guessing.
+fn kind_of(field_type: &str) -> Option<FieldKind> {
+    FieldType::parse(field_type)
+        .map(FieldType::sql_kind)
+        .map(FieldKind::from)
+}
+
+/// Error for a field whose declared type this build doesn't know.
+fn unknown_field_type(field: &ResourceField) -> String {
+    format!(
+        "field {:?} declares type {:?}, which this server does not know how to \
+        compare; valid: {}",
+        field.name,
+        field.field_type,
+        FieldType::ALL.join(", ")
+    )
 }
 
 fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
@@ -400,7 +433,7 @@ fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFi
 
 fn parse_scalar(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
     match kind {
-        FieldKind::Text | FieldKind::Timestamp => Ok(DbFilterValue::Text(raw.to_owned())),
+        FieldKind::Text => Ok(DbFilterValue::Text(raw.to_owned())),
         FieldKind::Number => raw
             .parse::<f64>()
             .map(DbFilterValue::Number)
@@ -410,7 +443,18 @@ fn parse_scalar(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
             "false" | "0" => Ok(DbFilterValue::Bool(false)),
             _ => Err(format!("expected true|false, got {raw:?}")),
         },
+        FieldKind::Timestamp => {
+            if is_timestamp_literal(raw) {
+                Ok(DbFilterValue::Text(raw.to_owned()))
+            } else {
+                Err(timestamp_expected(raw))
+            }
+        }
     }
+}
+
+fn timestamp_expected(raw: &str) -> String {
+    format!("expected a date or timestamp, e.g. 2024-06-01 or 2024-06-01T09:30:00Z, got {raw:?}")
 }
 
 fn parse_list(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
@@ -421,12 +465,20 @@ fn parse_list(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
     };
     let mut out: Vec<String> = Vec::with_capacity(items.len());
     for (i, v) in items.into_iter().enumerate() {
+        // Every item is bound as text and cast to the field's type by the SQL
+        // layer, so one that cannot be that type has to be caught here: it would
+        // otherwise reach Postgres as a cast error, i.e. a 500 for a bad request.
         let s = match (kind, &v) {
-            (_, Value::String(s)) => s.clone(),
-            (FieldKind::Number | FieldKind::Text | FieldKind::Timestamp, Value::Number(n)) => {
-                n.to_string()
-            }
+            (FieldKind::Text, Value::String(s)) => s.clone(),
+            (FieldKind::Text | FieldKind::Number, Value::Number(n)) => n.to_string(),
+            (FieldKind::Number, Value::String(s)) if s.trim().parse::<f64>().is_ok() => s.clone(),
             (FieldKind::Boolean, Value::Bool(b)) => b.to_string(),
+            (FieldKind::Boolean, Value::String(s))
+                if matches!(s.as_str(), "true" | "false" | "1" | "0") =>
+            {
+                s.clone()
+            }
+            (FieldKind::Timestamp, Value::String(s)) if is_timestamp_literal(s) => s.clone(),
             _ => {
                 return Err(format!(
                     "in/nin item at index {i} is not compatible with the field type"
@@ -448,7 +500,9 @@ mod tests {
 
     use db::{DbFilterOp, ResourceRow};
 
-    use super::{HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, parse};
+    use super::{
+        FieldKind, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, codes, parse,
+    };
     use crate::context::Action;
 
     /// Bare `ResourceField` fixture; tests override `sortable`/`searchable`/
@@ -492,7 +546,7 @@ mod tests {
             action: Action::Read,
             role: "user".to_owned(),
             allowed_fields,
-            filters: None,
+            row_scope: crate::context::RowScope::AllowAll,
             checks: None,
         }
     }
@@ -511,7 +565,7 @@ mod tests {
 
         let errs = parse(&raw, &context).expect_err("unknown field in fields= must be rejected");
         assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].code, "UNKNOWN_FIELD");
+        assert_eq!(errs[0].code, codes::UNKNOWN_FIELD);
         assert_eq!(errs[0].parameter, "fields");
         assert!(
             errs[0].detail.contains("ssn"),
@@ -528,7 +582,7 @@ mod tests {
 
         let errs =
             parse(&raw, &context).expect_err("sorting a non-sortable field must be rejected");
-        assert_eq!(errs[0].code, "FIELD_NOT_SORTABLE");
+        assert_eq!(errs[0].code, codes::FIELD_NOT_SORTABLE);
         assert_eq!(errs[0].parameter, "_sort");
     }
 
@@ -538,7 +592,7 @@ mod tests {
         let raw = raw_params(&[("_sort", "nope")]);
 
         let errs = parse(&raw, &context).expect_err("sorting an unknown field must be rejected");
-        assert_eq!(errs[0].code, "UNKNOWN_FIELD");
+        assert_eq!(errs[0].code, codes::UNKNOWN_FIELD);
         assert_eq!(errs[0].parameter, "_sort");
     }
 
@@ -550,7 +604,7 @@ mod tests {
 
         let errs = parse(&raw, &context)
             .expect_err("text-search op on a non-searchable field must be rejected");
-        assert_eq!(errs[0].code, "FIELD_NOT_SEARCHABLE");
+        assert_eq!(errs[0].code, codes::FIELD_NOT_SEARCHABLE);
         assert_eq!(errs[0].parameter, "status__contains");
     }
 
@@ -561,7 +615,7 @@ mod tests {
 
         let errs = parse(&raw, &context)
             .expect_err("text-search op on a non-searchable field must be rejected");
-        assert_eq!(errs[0].code, "FIELD_NOT_SEARCHABLE");
+        assert_eq!(errs[0].code, codes::FIELD_NOT_SEARCHABLE);
         assert_eq!(errs[0].parameter, "status__ilike");
     }
 
@@ -571,7 +625,7 @@ mod tests {
         let raw = raw_params(&[("price__zzz", "1")]);
 
         let errs = parse(&raw, &context).expect_err("unknown filter operator must be rejected");
-        assert_eq!(errs[0].code, "UNKNOWN_OPERATOR");
+        assert_eq!(errs[0].code, codes::UNKNOWN_OPERATOR);
         assert_eq!(errs[0].parameter, "price__zzz");
     }
 
@@ -603,7 +657,7 @@ mod tests {
         // `false` must not silently run as `is_null`; the SQL is driven by the
         // operator alone, so this value can only mislead.
         let errs = parse(&raw, &context).expect_err("is_null=false must be rejected");
-        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].code, codes::INVALID_VALUE);
         assert_eq!(errs[0].parameter, "price__is_null");
     }
 
@@ -632,7 +686,7 @@ mod tests {
         let raw = raw_params(&[("_offset", &above)]);
 
         let errs = parse(&raw, &context).expect_err("offset above the max must be rejected");
-        assert_eq!(errs[0].code, "OFFSET_OUT_OF_RANGE");
+        assert_eq!(errs[0].code, codes::OFFSET_OUT_OF_RANGE);
         assert_eq!(errs[0].parameter, "_offset");
     }
 
@@ -642,7 +696,7 @@ mod tests {
         let raw = raw_params(&[("_offset", "-1")]);
 
         let errs = parse(&raw, &context).expect_err("negative offset must be rejected");
-        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].code, codes::INVALID_VALUE);
         assert_eq!(errs[0].parameter, "_offset");
     }
 
@@ -653,7 +707,7 @@ mod tests {
         let raw = raw_params(&[("title__like", &raw_pattern)]);
 
         let errs = parse(&raw, &context).expect_err("overlong like pattern must be rejected");
-        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].code, codes::INVALID_VALUE);
         assert_eq!(errs[0].parameter, "title__like");
     }
 
@@ -665,8 +719,92 @@ mod tests {
 
         let errs =
             parse(&raw, &context).expect_err("wildcard-dense ilike pattern must be rejected");
-        assert_eq!(errs[0].code, "INVALID_VALUE");
+        assert_eq!(errs[0].code, codes::INVALID_VALUE);
         assert_eq!(errs[0].parameter, "title__ilike");
+    }
+
+    #[test]
+    fn a_number_field_filter_binds_a_numeric_value() {
+        let context = ctx(vec![field("level", "number", true, false)]);
+        let raw = raw_params(&[("level__gte", "10")]);
+
+        let opts = parse(&raw, &context).expect("numeric filter must be accepted");
+        assert_eq!(opts.filters[0].kind, FieldKind::Number);
+        assert!(matches!(
+            opts.filters[0].value,
+            db::DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON
+        ));
+    }
+
+    #[test]
+    fn a_boolean_field_sort_is_typed_as_boolean() {
+        let context = ctx(vec![field("active", "boolean", true, false)]);
+        let raw = raw_params(&[("_sort", "-active")]);
+
+        let opts = parse(&raw, &context).expect("boolean sort must be accepted");
+        let sort = opts.sort.expect("sort parsed");
+        assert_eq!(sort.kind, FieldKind::Boolean);
+    }
+
+    #[test]
+    fn a_filter_on_a_field_with_an_unknown_declared_type_is_rejected() {
+        let context = ctx(vec![field("weird", "spaceship", true, false)]);
+        let raw = raw_params(&[("weird__eq", "1")]);
+
+        let errs = parse(&raw, &context).expect_err("an unknown declared type must be reported");
+        assert_eq!(errs[0].code, codes::UNKNOWN_FIELD_TYPE);
+        assert_eq!(errs[0].parameter, "weird__eq");
+    }
+
+    #[test]
+    fn a_sort_on_a_field_with_an_unknown_declared_type_is_rejected() {
+        let context = ctx(vec![field("weird", "spaceship", true, false)]);
+        let raw = raw_params(&[("_sort", "weird")]);
+
+        let errs = parse(&raw, &context).expect_err("an unknown declared type must be reported");
+        assert_eq!(errs[0].code, codes::UNKNOWN_FIELD_TYPE);
+        assert_eq!(errs[0].parameter, "_sort");
+    }
+
+    /// `ILIKE` against the numeric accessor is the shape of a 500, so the
+    /// grammar has to refuse it even where the field is marked searchable.
+    #[test]
+    fn filter_contains_on_a_searchable_number_field_returns_error() {
+        let context = ctx(vec![field("price", "number", true, true)]);
+        let raw = raw_params(&[("price__contains", "10")]);
+
+        let errs = parse(&raw, &context)
+            .expect_err("a pattern operator on a number field must be rejected");
+        assert_eq!(errs[0].code, codes::INVALID_QUERY_PARAM);
+        assert_eq!(errs[0].parameter, "price__contains");
+        assert!(
+            errs[0].detail.contains("contains") && errs[0].detail.contains("number"),
+            "detail names the operator and the field type: {}",
+            errs[0].detail
+        );
+    }
+
+    #[test]
+    fn filter_ilike_on_a_searchable_datetime_field_returns_error() {
+        let context = ctx(vec![field("listed_at", "datetime", true, true)]);
+        let raw = raw_params(&[("listed_at__ilike", "2024%")]);
+
+        let errs = parse(&raw, &context)
+            .expect_err("a pattern operator on a datetime field must be rejected");
+        assert_eq!(errs[0].code, codes::INVALID_QUERY_PARAM);
+        assert_eq!(errs[0].parameter, "listed_at__ilike");
+    }
+
+    /// Every type that compares as text takes the pattern operators, not just
+    /// `string` and `text`.
+    #[test]
+    fn filter_contains_on_a_searchable_enum_field_is_accepted() {
+        let context = ctx(vec![field("status", "enum", true, true)]);
+        let raw = raw_params(&[("status__contains", "activ")]);
+
+        let opts = parse(&raw, &context).expect("a text-kind field takes pattern operators");
+        assert_eq!(opts.filters[0].op, DbFilterOp::Contains);
+        assert_eq!(opts.filters[0].kind, FieldKind::Text);
     }
 
     #[test]

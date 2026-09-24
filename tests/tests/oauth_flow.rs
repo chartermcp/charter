@@ -320,7 +320,7 @@ async fn step_callback_token_endpoint_failure_returns_401(app: &TestApp, mock: &
     assert_eq!(status, 401);
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
 }
 

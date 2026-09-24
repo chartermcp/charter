@@ -79,6 +79,16 @@ pub enum Error {
         #[source]
         source: validation::ValidationErrors,
     },
+    /// A `webhooks[].retryConfig` value is out of the range the delivery job
+    /// honours, checked against [`types::limits`] by
+    /// [`Config::validate_webhooks`]. Names the webhook, since a file may
+    /// carry several.
+    #[error("webhook `{webhook}` retry config is invalid: {field} {message}")]
+    WebhookRetryConfig {
+        webhook: String,
+        field: &'static str,
+        message: String,
+    },
 }
 
 impl Error {
@@ -124,7 +134,8 @@ impl Error {
             | Self::UnknownFieldType(_)
             | Self::UnknownAction(_)
             | Self::DanglingForeignKey { .. }
-            | Self::Validation { .. } => false,
+            | Self::Validation { .. }
+            | Self::WebhookRetryConfig { .. } => false,
         }
     }
 }

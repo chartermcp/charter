@@ -148,6 +148,25 @@ impl Default for SpawnOptions {
     }
 }
 
+/// What [`TestApp::register_scoped_resource`] should build: a resource, its data
+/// table, the fields attached to it, and one permission per action.
+#[derive(Debug, Clone)]
+pub struct ScopedResource<'a> {
+    /// Resource name, which is also its data table's name.
+    pub name: &'a str,
+    /// Role every permission is granted to.
+    pub role: &'a str,
+    /// Actions to grant, e.g. `["read", "delete"]`.
+    pub actions: &'a [&'a str],
+    /// `(name, type)` pairs to create and attach. Every one is also listed in each
+    /// permission's granted `fields`, so a field left out here is invisible.
+    pub fields: &'a [(&'a str, &'a str)],
+    /// Raw `filters` JSON shared by every permission, or `None` for unfiltered.
+    pub filters: Option<Value>,
+    /// Raw `checks` JSON shared by every permission, or `None` for unchecked.
+    pub checks: Option<Value>,
+}
+
 impl TestApp {
     pub async fn spawn() -> Self {
         Self::spawn_with(|_| {}).await
@@ -587,11 +606,35 @@ impl TestApp {
         claim: &str,
         owner_id: Uuid,
     ) -> Uuid {
+        // `read` and `delete` both carry the filter, so callers can assert
+        // ownership scoping through whichever of index/show/delete suits the
+        // scenario — all three enforce the row scope the same way.
+        self.register_scoped_resource(ScopedResource {
+            name,
+            role,
+            actions: &["read", "delete"],
+            fields: &[("owner_id", "string")],
+            filters: Some(json!([{
+                "field": "owner_id", "operator": "eq", "claim": claim
+            }])),
+            checks: None,
+        })
+        .await;
+
+        // Seeded directly rather than over HTTP: the point of the test is the
+        // filter, and writing through the API would itself be subject to it.
+        self.seed_row(name, json!({ "owner_id": owner_id.to_string() }))
+            .await
+    }
+
+    /// Create a resource, its data table, every field in `spec`, and one permission
+    /// per action in `spec.actions`. Returns the new resource's id.
+    pub async fn register_scoped_resource(&self, spec: ScopedResource<'_>) -> Uuid {
         let db = self.db();
 
         let resource = db::Resources::new(Arc::clone(&db))
             .create(db::CreateResource {
-                name: name.to_owned(),
+                name: spec.name.to_owned(),
                 enabled: Some(true),
                 allow_anonymous_access: Some(false),
                 ..Default::default()
@@ -600,55 +643,58 @@ impl TestApp {
             .expect("create resource");
 
         db::Manager::new(self.pool.clone())
-            .ensure_table(name)
+            .ensure_table(spec.name)
             .await
             .expect("create data table");
 
-        let field = db::Fields::new(Arc::clone(&db))
-            .create(db::CreateField {
-                name: "owner_id".to_owned(),
-                field_type: "string".to_owned(),
-                ..Default::default()
-            })
-            .await
-            .expect("create owner_id field");
-        db::ResourceFields::new(Arc::clone(&db))
-            .attach(db::AttachField {
-                resource_id: resource.id,
-                field_id: field.id,
-                ..Default::default()
-            })
-            .await
-            .expect("attach owner_id field");
+        let fields = db::Fields::new(Arc::clone(&db));
+        let resource_fields = db::ResourceFields::new(Arc::clone(&db));
+        for (field_name, field_type) in spec.fields {
+            let field = fields
+                .create(db::CreateField {
+                    name: (*field_name).to_owned(),
+                    field_type: (*field_type).to_owned(),
+                    ..Default::default()
+                })
+                .await
+                .expect("create field");
+            resource_fields
+                .attach(db::AttachField {
+                    resource_id: resource.id,
+                    field_id: field.id,
+                    ..Default::default()
+                })
+                .await
+                .expect("attach field");
+        }
 
-        // `read` and `delete` both carry the filter, so callers can assert
-        // ownership scoping through whichever of index/show/delete suits the
-        // scenario — all three enforce `ctx.filters` the same way.
+        let granted: Vec<&str> = spec.fields.iter().map(|(name, _)| *name).collect();
         let permissions = db::Permissions::new(Arc::clone(&db));
-        for action in ["read", "delete"] {
+        for action in spec.actions {
             permissions
                 .create(db::CreatePermission {
                     resource_id: resource.id,
-                    role: role.to_owned(),
-                    action: action.to_owned(),
-                    fields: json!(["owner_id"]),
-                    filters: Some(json!([{
-                        "field": "owner_id", "operator": "eq", "claim": claim
-                    }])),
-                    checks: None,
+                    role: spec.role.to_owned(),
+                    action: (*action).to_owned(),
+                    fields: json!(granted),
+                    filters: spec.filters.clone(),
+                    checks: spec.checks.clone(),
                 })
                 .await
                 .expect("create permission");
         }
 
-        // Seeded directly rather than over HTTP: the point of the test is the
-        // filter, and writing through the API would itself be subject to it.
-        let table = db::safe_table_name(name);
+        resource.id
+    }
+
+    /// Insert one row straight into a resource's data table, bypassing the API, and
+    /// return its id. `data` becomes the row's `data` jsonb column verbatim.
+    pub async fn seed_row(&self, table: &str, data: Value) -> Uuid {
+        let table = db::safe_table_name(table);
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO \"{table}\" (data) \
-             VALUES (jsonb_build_object('owner_id', $1::text)) RETURNING id"
+            "INSERT INTO \"{table}\" (data) VALUES ($1::jsonb) RETURNING id"
         )))
-        .bind(owner_id.to_string())
+        .bind(data.to_string())
         .fetch_one(&self.pool)
         .await
         .expect("seed row")

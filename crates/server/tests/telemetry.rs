@@ -30,6 +30,13 @@ use common::{
     FieldSpec, PermSpec, mint_api_key, register_resource, seed_admin_key, seed_user, start_db,
 };
 
+/// These tests serve on an ephemeral loopback port, so the built-in development
+/// signing key is available without `COOKIE_SIGNING_KEY` in the environment.
+const LOCAL_PROFILE: server::RuntimeProfile = server::RuntimeProfile {
+    app_env: server::AppEnv::Test,
+    loopback_bind: true,
+};
+
 /// Boot `state`'s router wrapped with `otel::instrument` (the layer `Server::run` applies
 /// outermost) on an ephemeral port, and return its base URL. Plain `server::router(state)` —
 /// what `TestApp` spawns — never runs the otel HTTP middleware.
@@ -99,7 +106,7 @@ async fn a_record_read_emits_one_http_request_metric() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -144,7 +151,7 @@ async fn a_handler_span_carries_the_charter_attributes() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -198,7 +205,7 @@ async fn a_missing_record_sets_record_found_false_and_the_error_code() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -216,7 +223,7 @@ async fn a_missing_record_sets_record_found_false_and_the_error_code() {
         .span_named("charter.handler.read")
         .expect("resource-handler span recorded");
     assert_eq!(span.attr("charter.record.found"), Some("false"));
-    assert_eq!(span.attr("charter.error.code"), Some("NOT_FOUND"));
+    assert_eq!(span.attr("charter.error.code"), Some("not_found"));
 }
 
 #[tokio::test]
@@ -235,7 +242,7 @@ async fn a_list_records_the_response_record_count() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -288,7 +295,7 @@ async fn a_mutation_stamps_trace_context_on_the_dispatched_webhook_job() {
         .expect("create webhook");
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -334,7 +341,7 @@ async fn db_queries_are_counted() {
     let recorder = Recorder::new();
     // `with_telemetry` rebuilds both `db` and `ledger` ports, so storage (not just HTTP)
     // reports `db.*` spans/metrics too.
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -373,7 +380,7 @@ async fn an_audited_mutation_emits_a_ledger_db_span() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -438,7 +445,7 @@ async fn a_registry_create_opens_a_handler_span_tagged_resources() {
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;
@@ -470,7 +477,7 @@ async fn a_registry_not_found_tags_the_wire_error_code_on_the_span() {
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;
@@ -504,7 +511,7 @@ async fn a_failed_sign_in_tags_the_auth_span_with_its_error_code() {
     let pool = &test_db.pool;
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -517,11 +524,96 @@ async fn a_failed_sign_in_tags_the_auth_span_with_its_error_code() {
         .expect("POST /api/auth/sign-in/email completes");
     assert_eq!(response.status(), 401);
 
+    let body: Value = response.json().await.expect("json body");
+    let wire_code = body["errors"][0]["code"]
+        .as_str()
+        .expect("error code in body");
+    assert_eq!(wire_code, "invalid_credentials");
+
     let span = recorder
         .span_named("charter.handler.sign_in")
         .expect("sign_in opened a handler span");
     assert_eq!(span.attr("charter.resource"), Some("auth"));
-    assert_eq!(span.attr("charter.error.code"), Some("INVALID_CREDENTIALS"));
+    assert_eq!(span.attr("charter.error.code"), Some(wire_code));
+    assert_eq!(span.attr("exception.type"), Some(wire_code));
+}
+
+/// `handlers::records` tags its spans by hand rather than through
+/// `HandlerErrorCode`, so the same wire-code invariant needs its own guard on
+/// the data plane — here over a `409` the shared database mapper produces.
+#[tokio::test]
+async fn a_data_plane_conflict_tags_the_wire_error_code_on_the_span() {
+    drop(tracing_subscriber::fmt().with_test_writer().try_init());
+
+    let test_db = start_db().await;
+    let pool = &test_db.pool;
+    register_resource(
+        pool,
+        "widgets",
+        false,
+        &[FieldSpec::new("name", "string")],
+        &[PermSpec::new("user", "create", &["name"])],
+    )
+    .await;
+    // A unique index on the jsonb key, so a second POST of the same name is a
+    // constraint violation rather than a second row.
+    sqlx::query(sqlx::AssertSqlSafe(
+        r#"CREATE UNIQUE INDEX widgets_name_uniq ON "widgets" ((data->>'name'))"#.to_owned(),
+    ))
+    .execute(pool)
+    .await
+    .expect("create unique index");
+
+    let user_id = seed_user(pool).await;
+    let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
+
+    let recorder = Recorder::new();
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
+        .expect("auth config from env")
+        .with_telemetry(recorder.handle());
+    let base_url = spawn(state).await;
+
+    let body = json!({ "data": { "type": "widgets", "attributes": { "name": "Only One" } } });
+    let client = reqwest::Client::new();
+    let first = client
+        .post(format!("{base_url}/v1/widgets"))
+        .header("Authorization", &bearer)
+        .json(&body)
+        .send()
+        .await
+        .expect("first create");
+    assert_eq!(first.status(), 201);
+
+    let second = client
+        .post(format!("{base_url}/v1/widgets"))
+        .header("Authorization", &bearer)
+        .json(&body)
+        .send()
+        .await
+        .expect("duplicate create");
+    assert_eq!(second.status(), 409);
+
+    let resp_body: Value = second.json().await.expect("json body");
+    let wire_code = resp_body["errors"][0]["code"]
+        .as_str()
+        .expect("error code in body");
+    assert_eq!(wire_code, "conflict");
+    let detail = resp_body["errors"][0]["detail"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        detail.contains("name") && !detail.contains("Only One"),
+        "column named, value omitted: {detail}"
+    );
+
+    let span = recorder
+        .spans()
+        .into_iter()
+        .rev()
+        .find(|s| s.name() == "charter.handler.create")
+        .expect("create opened a handler span");
+    assert_eq!(span.attr("charter.error.code"), Some(wire_code));
+    assert_eq!(span.attr("exception.type"), Some(wire_code));
 }
 
 #[tokio::test]
@@ -533,7 +625,7 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;
@@ -572,7 +664,7 @@ async fn a_non_admin_rejection_opens_no_handler_span() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(pool.clone())
+    let state = server::AppState::new(pool.clone(), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;

@@ -1,6 +1,9 @@
+use ::types::limits::RetryPolicy;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::{Error, Result};
 
 /// Top-level config matching the Charter registry YAML format.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -236,6 +239,143 @@ pub struct RetryConfig {
     pub max_delay_ms: u64,
 }
 
+impl Config {
+    /// Range-check every webhook's `retryConfig`, returning the first value out
+    /// of range as [`Error::WebhookRetryConfig`].
+    ///
+    /// `charter import config` calls this before writing, so a file asking for
+    /// more attempts than the delivery job makes fails the import instead of
+    /// being stored and silently clamped at run time.
+    pub fn validate_webhooks(&self) -> Result<()> {
+        self.webhooks
+            .iter()
+            .try_for_each(Webhook::validate_retry_config)
+    }
+}
+
+impl Webhook {
+    /// Range-check this webhook's `retryConfig` against `types::limits`. A
+    /// webhook with no `retryConfig` uses the delivery job's defaults and
+    /// always passes.
+    pub fn validate_retry_config(&self) -> Result<()> {
+        let Some(retry_config) = &self.retry_config else {
+            return Ok(());
+        };
+        match retry_config.policy().violations().into_iter().next() {
+            Some(violation) => Err(Error::WebhookRetryConfig {
+                webhook: self.name.clone(),
+                field: violation.field,
+                message: violation.message,
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+impl RetryConfig {
+    /// This policy in the form the shared range check reads.
+    #[must_use]
+    pub const fn policy(&self) -> RetryPolicy {
+        RetryPolicy {
+            max_attempts: self.max_attempts,
+            backoff_multiplier: self.backoff_multiplier,
+            initial_delay_ms: self.initial_delay_ms,
+            max_delay_ms: self.max_delay_ms,
+        }
+    }
+}
+
 const fn default_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use ::types::limits::MAX_WEBHOOK_ATTEMPTS;
+
+    use super::{Config, RetryConfig, Webhook};
+
+    fn webhook(retry_config: Option<RetryConfig>) -> Webhook {
+        Webhook {
+            name: "posts-to-slack".to_owned(),
+            url: "https://hooks.example.com/posts".to_owned(),
+            event_pattern: "posts.*".to_owned(),
+            enabled: true,
+            headers: None,
+            retry_config,
+            field_ids: None,
+        }
+    }
+
+    fn config_with(retry_config: Option<RetryConfig>) -> Config {
+        Config {
+            webhooks: vec![webhook(retry_config)],
+            ..Config::default()
+        }
+    }
+
+    fn valid_retry_config() -> RetryConfig {
+        RetryConfig {
+            max_attempts: 5,
+            backoff_multiplier: 2.0,
+            initial_delay_ms: 1_000,
+            max_delay_ms: 300_000,
+        }
+    }
+
+    #[test]
+    fn a_webhook_without_a_retry_config_is_accepted() {
+        config_with(None).validate_webhooks().expect("no policy");
+    }
+
+    #[test]
+    fn a_retry_config_inside_every_range_is_accepted() {
+        config_with(Some(valid_retry_config()))
+            .validate_webhooks()
+            .expect("valid policy");
+    }
+
+    #[test]
+    fn max_attempts_above_the_shared_cap_names_the_webhook_and_the_cap() {
+        let err = config_with(Some(RetryConfig {
+            max_attempts: MAX_WEBHOOK_ATTEMPTS + 1,
+            ..valid_retry_config()
+        }))
+        .validate_webhooks()
+        .expect_err("over the cap");
+
+        let message = err.to_string();
+        assert!(message.contains("posts-to-slack"), "{message}");
+        assert!(message.contains("retry_config.max_attempts"), "{message}");
+        assert!(
+            message.contains(&MAX_WEBHOOK_ATTEMPTS.to_string()),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn max_attempts_at_the_shared_cap_is_accepted() {
+        config_with(Some(RetryConfig {
+            max_attempts: MAX_WEBHOOK_ATTEMPTS,
+            ..valid_retry_config()
+        }))
+        .validate_webhooks()
+        .expect("the cap itself");
+    }
+
+    #[test]
+    fn an_inverted_delay_range_is_refused() {
+        let err = config_with(Some(RetryConfig {
+            initial_delay_ms: 5_000,
+            max_delay_ms: 1_000,
+            ..valid_retry_config()
+        }))
+        .validate_webhooks()
+        .expect_err("inverted delays");
+
+        assert!(
+            err.to_string().contains("retry_config.max_delay_ms"),
+            "{err}"
+        );
+    }
 }

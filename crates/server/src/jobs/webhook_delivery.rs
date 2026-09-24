@@ -20,6 +20,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use types::limits::MAX_WEBHOOK_ATTEMPTS;
+use types::limits::MAX_WEBHOOK_ATTEMPTS_BUDGET;
+
+/// Attempts allowed when the row carries no `retry_config`.
+const DEFAULT_MAX_ATTEMPTS: u32 = 5;
+
 /// Payload for `webhooks.deliver` jobs.
 ///
 /// Carries only the webhook id plus the event envelope; URL/headers/secret are
@@ -39,7 +45,7 @@ pub struct WebhookDeliveryJob {
 impl queue::Job for WebhookDeliveryJob {
     const JOB_TYPE: &'static str = "webhooks.deliver";
     const QUEUE: &'static str = "webhooks";
-    const MAX_ATTEMPTS: i32 = 20;
+    const MAX_ATTEMPTS: i32 = MAX_WEBHOOK_ATTEMPTS_BUDGET;
 
     async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
         let webhook = match Webhooks::new(Arc::clone(&ctx.db))
@@ -165,6 +171,9 @@ impl queue::Job for WebhookDeliveryJob {
     }
 }
 
+/// The row's attempt budget, capped at [`MAX_WEBHOOK_ATTEMPTS`]. Validation
+/// refuses a larger budget at the door, so the cap only catches rows stored
+/// before that check or edited in the database by hand.
 fn retry_max_attempts(config: Option<&Value>) -> u32 {
     config
         .and_then(Value::as_object)
@@ -172,7 +181,7 @@ fn retry_max_attempts(config: Option<&Value>) -> u32 {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n >= 1)
-        .unwrap_or(5)
+        .map_or(DEFAULT_MAX_ATTEMPTS, |n| n.min(MAX_WEBHOOK_ATTEMPTS))
 }
 
 /// Client that can only dial `host` at the SSRF-vetted `addrs`. Built per

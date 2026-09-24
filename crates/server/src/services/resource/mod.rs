@@ -8,16 +8,16 @@ use std::sync::Arc;
 
 use csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
 use db::{
-    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, Entity, Record,
+    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, Entity, Record,
     ResourceField, Resources,
 };
 use ledger::Ledger;
 use queue::{Queue, QueueExt};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
-use validation::{ParamError, ValidationErrors};
+use validation::{DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes};
 
-use crate::context::ResourceContext;
+use crate::context::{ResourceContext, RowScope};
 use crate::handlers::auth::principal::Principal;
 use crate::http::list_query::ListOptions;
 use crate::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
@@ -31,10 +31,50 @@ mod sideload;
 mod validate;
 
 pub(crate) use csv_staging::row_error_limit;
-pub(crate) use filters::{pick_permission, project_fields};
+pub(crate) use filters::{DbFilterOutcome, filters_to_db, pick_permission, project_fields};
 
 const fn exceeds_max_import_rows(count: usize) -> bool {
     count > MAX_IMPORT_ROWS
+}
+
+/// The SQL predicates bounding what this caller may touch, or `None` when the
+/// scope can never be satisfied and no row qualifies.
+fn scope_of(ctx: &ResourceContext) -> Option<&[DbFilter]> {
+    match &ctx.row_scope {
+        RowScope::AllowAll => Some(&[]),
+        RowScope::MatchNone => None,
+        RowScope::Filters(filters) => Some(filters.as_slice()),
+    }
+}
+
+/// The 422 a write earns when the row it would leave behind falls outside the
+/// caller's own scope — i.e. it would immediately become invisible to them.
+///
+/// `row` is the 1-based position in a multi-row upload, so an operator can find
+/// the offending line without bisecting the file; `None` for a single-row write,
+/// where there is nothing to point at.
+fn scope_violation_in(role: &str, row: Option<usize>) -> ServiceError {
+    let message = row.map_or_else(
+        || {
+            format!(
+                "the resulting record would not be visible to role `{role}`, \
+                 which may only write records inside its own row scope"
+            )
+        },
+        |row| {
+            format!(
+                "row {row} would not be visible to role `{role}`, which may only write \
+                 records inside its own row scope"
+            )
+        },
+    );
+    ServiceError::Validation(ValidationErrors {
+        errors: vec![FieldError {
+            field: "/data/attributes".to_owned(),
+            code: codes::SCOPE_VIOLATION,
+            message,
+        }],
+    })
 }
 
 /// Generic service backing `/v1/{resource}` CRUD + `/import`.
@@ -59,7 +99,7 @@ pub(crate) enum ServiceError {
     BadParams(Vec<ParamError>),
     #[error(transparent)]
     Validation(#[from] ValidationErrors),
-    /// `data.type` disagreed with the path resource → 409 `TYPE_MISMATCH`.
+    /// `data.type` disagreed with the path resource → 409 `type_mismatch`.
     #[error("`data.type` must be `{resource}`")]
     TypeMismatch { resource: String },
     /// Row missing, soft-deleted, or filtered out by the permission's
@@ -72,9 +112,10 @@ pub(crate) enum ServiceError {
     EmptyCsv,
     #[error("CSV exceeds maximum row count")]
     TooManyRows,
-    /// Unique index on a jsonb key — 409, not 500.
-    #[error("{detail}")]
-    Conflict { detail: String },
+    /// A constraint on the resource's table refused the write. Already stripped
+    /// of the raw Postgres detail, which names the conflicting column values.
+    #[error("the write violated a database constraint")]
+    Db(OwnedDbFailure),
     #[error("{detail}")]
     Internal { detail: &'static str },
 }
@@ -144,22 +185,18 @@ impl ResourceService {
         let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
 
         let mut db_opts = opts.to_db();
-        match filters::filters_to_db(ctx.filters.as_ref(), principal) {
-            filters::DbFilterOutcome::AllowAll => {}
-            // The filter set can never be satisfied (e.g. an unresolvable
-            // claim) — short-circuit rather than issue a query that would
-            // return the same empty result anyway.
-            filters::DbFilterOutcome::MatchNone => {
-                return Ok(ListResult {
-                    data: vec![],
-                    included: vec![],
-                    limit: opts.limit,
-                    offset: opts.offset,
-                    total: 0,
-                });
-            }
-            filters::DbFilterOutcome::Filters(row_filters) => db_opts.filters.extend(row_filters),
-        }
+        // A scope nothing can satisfy short-circuits rather than issuing a
+        // query that would return the same empty result anyway.
+        let Some(scope) = scope_of(ctx) else {
+            return Ok(ListResult {
+                data: vec![],
+                included: vec![],
+                limit: opts.limit,
+                offset: opts.offset,
+                total: 0,
+            });
+        };
+        db_opts.filters.extend_from_slice(scope);
 
         // Independent reads — run concurrently instead of two round-trips.
         let list = async {
@@ -210,7 +247,12 @@ impl ResourceService {
         id: Uuid,
     ) -> Result<ShowResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
-        let row = match self.db.get(resource_name, id).await {
+        // Out of scope and absent are the same 404 here, so a caller can't
+        // probe which ids exist outside their scope.
+        let Some(scope) = scope_of(ctx) else {
+            return Err(ServiceError::NotFound);
+        };
+        let row = match self.db.get(resource_name, id, scope).await {
             Ok(Some(row)) => row,
             Ok(None) => return Err(ServiceError::NotFound),
             Err(err) => {
@@ -220,15 +262,6 @@ impl ResourceService {
                 });
             }
         };
-        if !filters::row_matches_filters(&row, ctx.filters.as_ref(), principal) {
-            tracing::debug!(
-                resource = %resource_name,
-                %id,
-                role = %ctx.role,
-                "row-filter rejected read",
-            );
-            return Err(ServiceError::NotFound);
-        }
 
         let sideload = self
             .resolve_includes(ctx, principal, opts, std::slice::from_ref(&row))
@@ -295,11 +328,11 @@ impl ResourceService {
             .await
             .map_err(ServiceError::Validation)?;
 
-        match self
-            .db
-            .insert(resource_name, &Value::Object(projected))
-            .await
-        {
+        let candidate = Value::Object(projected);
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
+            .await?;
+
+        match self.db.insert(resource_name, &candidate).await {
             Ok(record) => {
                 self.record_mutation(
                     "created",
@@ -316,7 +349,7 @@ impl ResourceService {
                 let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
                 Ok(MutationResult { data })
             }
-            Err(err) => Err(map_write_error(err, "failed to create record")),
+            Err(err) => Err(map_write_error(&err, "failed to create record")),
         }
     }
 
@@ -341,7 +374,7 @@ impl ResourceService {
         check_type(type_name.as_deref(), resource_name)?;
 
         // Check row-ownership before spending validation cycles on the body.
-        let existing = self.load_writable_row(ctx, principal, id).await?;
+        let existing = self.load_writable_row(ctx, id).await?;
 
         let projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
@@ -363,9 +396,16 @@ impl ResourceService {
             .await
             .map_err(ServiceError::Validation)?;
 
+        // The pre-image was already in scope (`load_writable_row`); this stops
+        // the write moving the row *out* of it.
+        let candidate = Value::Object(merged);
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
+            .await?;
+        let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
+
         match self
             .db
-            .update(resource_name, existing.id, &Value::Object(merged))
+            .update(resource_name, existing.id, &candidate, scope)
             .await
         {
             Ok(Some(record)) => {
@@ -385,7 +425,7 @@ impl ResourceService {
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => Err(map_write_error(err, "failed to replace record")),
+            Err(err) => Err(map_write_error(&err, "failed to replace record")),
         }
     }
 
@@ -407,7 +447,7 @@ impl ResourceService {
 
         check_type(type_name.as_deref(), resource_name)?;
 
-        let existing = self.load_writable_row(ctx, principal, id).await?;
+        let existing = self.load_writable_row(ctx, id).await?;
 
         let projected =
             validate::project_partial(attributes, &envelope_extras, &ctx.allowed_fields)
@@ -428,9 +468,15 @@ impl ResourceService {
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
             .map_err(ServiceError::Validation)?;
+
+        let candidate = Value::Object(merged);
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
+            .await?;
+        let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
+
         match self
             .db
-            .update(resource_name, existing.id, &Value::Object(merged))
+            .update(resource_name, existing.id, &candidate, scope)
             .await
         {
             Ok(Some(record)) => {
@@ -450,7 +496,7 @@ impl ResourceService {
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => Err(map_write_error(err, "failed to update record")),
+            Err(err) => Err(map_write_error(&err, "failed to update record")),
         }
     }
 
@@ -464,9 +510,10 @@ impl ResourceService {
     ) -> Result<(), ServiceError> {
         let resource_name = ctx.resource.name.as_str();
 
-        let existing = self.load_writable_row(ctx, principal, id).await?;
+        let existing = self.load_writable_row(ctx, id).await?;
+        let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
 
-        match self.db.delete(resource_name, existing.id).await {
+        match self.db.delete(resource_name, existing.id, scope).await {
             Ok(true) => {
                 self.record_mutation(
                     "deleted",
@@ -494,37 +541,65 @@ impl ResourceService {
         }
     }
 
-    /// Load the row, then evaluate the permission's row-level `filters`
-    /// against it. Missing and not-owned both yield 404 so a caller can't
-    /// probe which ids exist outside their scope.
+    /// Load the row the caller's own row scope lets it reach. Missing and
+    /// out-of-scope are both 404 — "exists but you can't touch it" is an info
+    /// leak — so a caller can't probe which ids exist outside their scope.
     async fn load_writable_row(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
         id: Uuid,
     ) -> Result<Record, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
-        let row = match self.db.get(resource_name, id).await {
-            Ok(Some(row)) => row,
-            Ok(None) => return Err(ServiceError::NotFound),
+        let Some(scope) = scope_of(ctx) else {
+            return Err(ServiceError::NotFound);
+        };
+        match self.db.get(resource_name, id, scope).await {
+            Ok(Some(row)) => Ok(row),
+            Ok(None) => Err(ServiceError::NotFound),
             Err(err) => {
                 tracing::error!(error = %err, resource = %resource_name, %id, "load failed");
-                return Err(ServiceError::Internal {
+                Err(ServiceError::Internal {
                     detail: "failed to load record",
-                });
+                })
             }
-        };
-        if !filters::row_matches_filters(&row, ctx.filters.as_ref(), principal) {
-            // 404, not 403: "exists but you can't touch it" is an info leak.
-            tracing::debug!(
-                resource = %resource_name,
-                %id,
-                role = %ctx.role,
-                "row-filter rejected write",
-            );
-            return Err(ServiceError::NotFound);
         }
-        Ok(row)
+    }
+
+    /// Refuse the whole write unless every candidate blob would still be inside
+    /// the caller's row scope once stored. Checked before anything is written,
+    /// so a rejected write leaves no trace.
+    ///
+    /// One statement for the whole batch, because an import may carry fifty
+    /// thousand rows and a round trip each would dominate the request.
+    async fn reject_out_of_scope(
+        &self,
+        ctx: &ResourceContext,
+        candidates: &[Value],
+    ) -> Result<(), ServiceError> {
+        let Some(scope) = scope_of(ctx) else {
+            return Err(scope_violation_in(&ctx.role, None));
+        };
+        if scope.is_empty() {
+            return Ok(());
+        }
+        let rejected = self
+            .db
+            .scope_rejects_any(candidates, scope)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, role = %ctx.role, "scope pre-check failed");
+                ServiceError::Internal {
+                    detail: "failed to check record scope",
+                }
+            })?;
+        match rejected {
+            // A single-row write has no row number worth quoting back.
+            Some(index) if candidates.len() > 1 => {
+                Err(scope_violation_in(&ctx.role, Some(index + 1)))
+            }
+            Some(_) => Err(scope_violation_in(&ctx.role, None)),
+            None => Ok(()),
+        }
     }
 
     /// Append a best-effort audit record; ledger failures are logged and
@@ -635,6 +710,14 @@ impl ResourceService {
                 .await
                 .map_err(ServiceError::Validation)?;
         }
+
+        // One row outside the caller's scope rejects the whole upload, before
+        // anything is staged or dispatched.
+        let candidates: Vec<Value> = validated
+            .iter()
+            .map(|row| Value::Object(row.attributes.clone()))
+            .collect();
+        self.reject_out_of_scope(ctx, &candidates).await?;
 
         let Ok(total_rows) = i32::try_from(validated.len()) else {
             return Err(ServiceError::TooManyRows);
@@ -771,27 +854,43 @@ fn user_subject(principal: &Principal) -> Entity {
     }
 }
 
-fn map_write_error(err: DatabaseError, fallback: &'static str) -> ServiceError {
+/// Describe a [`DatabaseError`] for [`validation::map_db_failure`], the mapping
+/// the registry plane and the import job also render through.
+pub(crate) fn db_failure(err: &DatabaseError) -> DbFailure<'_> {
     match err {
-        DatabaseError::UniqueViolation { detail, constraint } => ServiceError::Conflict {
-            detail: detail.unwrap_or_else(|| {
-                constraint.map_or_else(
-                    || "a unique field already has this value".to_owned(),
-                    |c| format!("unique constraint `{c}` violated"),
-                )
-            }),
+        DatabaseError::UniqueViolation { constraint, detail } => DbFailure::Unique {
+            constraint: constraint.as_deref(),
+            detail: detail.as_deref(),
         },
-        other @ (DatabaseError::InvalidJsonKey(_)
-        | DatabaseError::ForeignKeyViolation { .. }
-        | DatabaseError::NotNullViolation { .. }
-        | DatabaseError::CheckViolation { .. }
+        DatabaseError::ForeignKeyViolation { constraint, detail } => DbFailure::ForeignKey {
+            constraint: constraint.as_deref(),
+            detail: detail.as_deref(),
+        },
+        DatabaseError::NotNullViolation { column } => DbFailure::NotNull {
+            column: column.as_deref(),
+        },
+        DatabaseError::CheckViolation { constraint } => DbFailure::Check {
+            constraint: constraint.as_deref(),
+        },
+        DatabaseError::ReservedTableName(name) => DbFailure::ReservedName(name),
+        DatabaseError::InvalidJsonKey(_)
         | DatabaseError::Backend(_)
-        | DatabaseError::ReservedTableName(_)
-        | DatabaseError::Internal(_)) => {
-            tracing::error!(error = %other, "{fallback}");
-            ServiceError::Internal { detail: fallback }
-        }
+        | DatabaseError::Internal(_) => DbFailure::Internal,
     }
+}
+
+/// Classify a failed write, logging the driver error here so the Postgres
+/// `DETAIL` — which spells out the conflicting column values — never travels
+/// any further towards the caller.
+fn map_write_error(err: &DatabaseError, context: &'static str) -> ServiceError {
+    let failure = db_failure(err);
+    let code = failure.code();
+    if matches!(failure, DbFailure::Internal) {
+        tracing::error!(error = %err, code, "{context}");
+    } else {
+        tracing::warn!(error = %err, code, "{context}");
+    }
+    ServiceError::Db(failure.into_owned())
 }
 
 /// Type-check the `data.type` envelope against the path resource name.

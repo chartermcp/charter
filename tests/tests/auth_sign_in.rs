@@ -177,7 +177,7 @@ async fn step_rejects_wrong_password(app: &TestApp) {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
     assert_eq!(
         session_count(app, user_id).await,
@@ -203,7 +203,7 @@ async fn step_rejects_unknown_email_without_enumeration(app: &TestApp) {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
     let lower = serde_json::to_string(&body).unwrap().to_lowercase();
     assert!(
@@ -258,7 +258,7 @@ async fn step_throttles_after_repeated_failures(app: &TestApp) {
         .expect("request completes");
     assert_eq!(response.status(), 429, "expected 429 Too Many Requests");
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("RATE_LIMITED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("rate_limited"));
 
     // A second source IP does NOT get a fresh budget: the per-email global
     // bucket already used its 5 attempts, so this is still throttled.

@@ -143,7 +143,6 @@ strip = true
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
 
 # Full debug info (the default) makes dev/test object files large enough that
 # the linker's memory/disk footprint can exceed what CI runners have, causing

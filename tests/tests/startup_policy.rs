@@ -1,0 +1,470 @@
+//! What the server refuses to do at startup, and what it survives once running:
+//! the signing-key policy `charter serve`/`charter dev` enforce, and a panicking
+//! handler becoming a 500 rather than taking the process (and the embedded
+//! worker's job leases) with it.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::disallowed_macros,
+    clippy::str_to_string
+)]
+
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use axum::routing::get;
+use db::Pool;
+use serde_json::Value;
+use server::{AuthConfig, OAuthProviders};
+use sqlx::postgres::PgPoolOptions;
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, ImageExt};
+use testcontainers_modules::postgres::Postgres;
+
+/// How long a child `charter` process gets to exit, or to start listening.
+const CHILD_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A signing key of the operator's own, long enough for `AuthConfig` to accept.
+const OPERATOR_KEY_LEN: usize = 64;
+
+/// Absolute path to the debug `charter` binary, built on first use.
+///
+/// `CARGO_BIN_EXE_charter` is out of reach — the binary is in the root package, not
+/// this one — and `cargo nextest run` only builds test harnesses. Building on demand
+/// suits nextest's process-per-test model: cargo's target-directory lock serializes
+/// the racing invocations, and all but the first find the unit already fresh. Taking
+/// the path from cargo's artifact message also keeps `CARGO_TARGET_DIR` working.
+fn charter_binary() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let output = Command::new(cargo)
+            .current_dir(&workspace)
+            .args([
+                "build",
+                "-p",
+                "charter",
+                "--locked",
+                "--message-format",
+                "json-render-diagnostics",
+            ])
+            .output()
+            .expect("run `cargo build -p charter`");
+        assert!(
+            output.status.success(),
+            "`cargo build -p charter --locked` failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let messages = String::from_utf8_lossy(&output.stdout);
+        charter_executable(&messages).expect("cargo reported no `charter` binary artifact")
+    })
+    .as_path()
+}
+
+/// Pick the `charter` binary out of cargo's `--message-format json` stream.
+fn charter_executable(messages: &str) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|msg| msg["reason"] == "compiler-artifact" && msg["target"]["name"] == "charter")
+        .and_then(|msg| msg["executable"].as_str().map(PathBuf::from))
+}
+
+/// A private Postgres with the schema applied, plus the URL a child process can
+/// reach it on. The container must outlive both the pool and any child.
+async fn postgres() -> (Pool, String, ContainerAsync<Postgres>) {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("start postgres container");
+
+    let host = container.get_host().await.expect("container host");
+    let port = container
+        .get_host_port_ipv4(5432)
+        .await
+        .expect("container port");
+    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&url)
+        .await
+        .expect("connect to test postgres");
+
+    db::migrate(&pool).await.expect("apply schema");
+
+    (pool, url, container)
+}
+
+/// A `charter` invocation against `database_url` with nothing inherited from the
+/// developer's shell, so a stray `APP_ENV` or `.env` can't decide the outcome.
+fn charter(database_url: &str) -> Command {
+    let mut cmd = Command::new(charter_binary());
+    cmd.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    cmd.env("DATABASE_URL", database_url)
+        .env("CHARTER_ENV_FILE", "/dev/null");
+    cmd
+}
+
+/// Run `command` to completion, failing the test rather than hanging forever if
+/// it keeps running — a `serve` that wrongly started would otherwise never
+/// return.
+async fn run_until_exit(mut command: Command) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn charter");
+
+    let deadline = Instant::now() + CHILD_TIMEOUT;
+    while child.try_wait().expect("poll charter").is_none() {
+        assert!(Instant::now() < deadline, "charter never exited");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    child.wait_with_output().expect("collect charter output")
+}
+
+/// The port out of a `listening on http://HOST:PORT` log line.
+fn listening_port(line: &str) -> Option<u16> {
+    let address = line.split("listening on http://").nth(1)?;
+    let address = address.split_whitespace().next()?;
+    address.rsplit_once(':')?.1.parse().ok()
+}
+
+/// Start `command` (which must pass `--port 0`) and report the port it bound,
+/// read out of its own startup log. Picking the port here instead would race
+/// every other test for it between the probe closing the socket and the child
+/// opening it.
+///
+/// Its stderr is drained on a thread, so a chatty child can't fill the pipe and
+/// block, and so a failure can quote what it printed.
+async fn spawn_serving(mut command: Command) -> (std::process::Child, u16, Arc<Mutex<String>>) {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn charter");
+
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let log = Arc::new(Mutex::new(String::new()));
+    let (found, port_rx) = std::sync::mpsc::channel();
+    let sink = Arc::clone(&log);
+    std::thread::spawn(move || {
+        let mut found = Some(found);
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if let Some(port) = listening_port(&line)
+                && let Some(sender) = found.take()
+            {
+                let _ = sender.send(port);
+            }
+            if let Ok(mut sink) = sink.lock() {
+                sink.push_str(&line);
+                sink.push('\n');
+            }
+        }
+    });
+
+    let deadline = Instant::now() + CHILD_TIMEOUT;
+    let port = loop {
+        if let Ok(port) = port_rx.try_recv() {
+            break port;
+        }
+        if let Some(exited) = child.try_wait().expect("poll charter") {
+            panic!("charter exited with {exited}; stderr: {}", stderr_of(&log));
+        }
+        assert!(
+            Instant::now() < deadline,
+            "charter never logged a listening port; stderr: {}",
+            stderr_of(&log)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    (child, port, log)
+}
+
+fn stderr_of(log: &Arc<Mutex<String>>) -> String {
+    log.lock().map_or_else(|_| String::new(), |log| log.clone())
+}
+
+/// Start `command` and return its first `/healthz` response, killing the child
+/// before returning so a failed assertion can't leave a server running.
+async fn healthz_of_child(command: Command) -> reqwest::Response {
+    let (mut child, port, log) = spawn_serving(command).await;
+
+    let healthz = format!("http://127.0.0.1:{port}/healthz");
+    let client = reqwest::Client::new();
+    let deadline = Instant::now() + CHILD_TIMEOUT;
+
+    let response = loop {
+        if let Some(exited) = child.try_wait().expect("poll charter") {
+            panic!("charter exited with {exited}; stderr: {}", stderr_of(&log));
+        }
+        if let Ok(response) = client.get(&healthz).send().await {
+            break response;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "charter never started serving; stderr: {}",
+            stderr_of(&log)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+
+    drop(child.kill());
+    drop(child.wait());
+    response
+}
+
+fn hsts_of(response: &reqwest::Response) -> Option<&str> {
+    response
+        .headers()
+        .get("strict-transport-security")
+        .and_then(|value| value.to_str().ok())
+}
+
+#[tokio::test]
+async fn serve_refuses_to_start_on_a_public_bind_without_a_signing_key_when_app_env_is_unset() {
+    let (_pool, url, _container) = postgres().await;
+
+    let mut command = charter(&url);
+    // The whole point: an operator who set neither, on an address the world can
+    // reach, must not silently get the signing key published in this repo.
+    // Port 0 so this never collides with another test's listener.
+    command.args(["serve", "--host", "0.0.0.0", "--port", "0"]);
+
+    let output = run_until_exit(command).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        !output.status.success(),
+        "serve should have refused to start; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("COOKIE_SIGNING_KEY"),
+        "stderr should name the variable to set: {stderr}"
+    );
+    assert!(
+        stderr.contains("APP_ENV=development"),
+        "stderr should offer the local-machine escape hatch: {stderr}"
+    );
+    // Configuration is validated before the bind is announced, so a refused
+    // startup never prints a line an operator could read as "it came up".
+    assert!(
+        !stderr.contains("listening"),
+        "a refused startup must not say it is listening: {stderr}"
+    );
+}
+
+/// `APP_ENV=test` is no licence either: the harness always binds loopback, so a
+/// public bind under a test label is the published key on a reachable port.
+#[tokio::test]
+async fn a_test_environment_on_a_public_bind_still_needs_a_signing_key() {
+    let (_pool, url, _container) = postgres().await;
+
+    let mut command = charter(&url);
+    command
+        .env("APP_ENV", "ci")
+        .args(["serve", "--host", "0.0.0.0", "--port", "0"]);
+
+    let output = run_until_exit(command).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        !output.status.success(),
+        "serve should have refused to start; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("COOKIE_SIGNING_KEY"),
+        "stderr should name the variable to set: {stderr}"
+    );
+    assert!(
+        !stderr.contains("listening"),
+        "a refused startup must not say it is listening: {stderr}"
+    );
+}
+
+/// `charter dev` always uses the published development signing key, so on an
+/// address other machines can reach it must refuse rather than hand anyone who
+/// reads this repository the ability to forge a session cookie.
+#[tokio::test]
+async fn dev_refuses_a_public_bind_without_a_signing_key() {
+    let (_pool, url, _container) = postgres().await;
+
+    let mut command = charter(&url);
+    command.args(["dev", "--host", "0.0.0.0", "--port", "0"]);
+
+    let output = run_until_exit(command).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        !output.status.success(),
+        "dev should have refused a public bind; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("COOKIE_SIGNING_KEY"),
+        "stderr should name the variable to set: {stderr}"
+    );
+    assert!(
+        !stderr.contains("listening"),
+        "a refused startup must not say it is listening: {stderr}"
+    );
+}
+
+/// The same bind with a key of its own is fine: what is refused is the built-in
+/// key on a public address, not the address.
+#[tokio::test]
+async fn dev_starts_on_a_public_bind_once_a_signing_key_is_set() {
+    let (_pool, url, _container) = postgres().await;
+
+    let mut command = charter(&url);
+    command
+        .env("COOKIE_SIGNING_KEY", "s".repeat(OPERATOR_KEY_LEN))
+        .args(["dev", "--host", "0.0.0.0", "--port", "0"]);
+
+    let response = healthz_of_child(command).await;
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
+async fn dev_starts_on_loopback_without_a_signing_key() {
+    let (_pool, url, _container) = postgres().await;
+
+    // `charter dev` declares itself a development run, so on loopback it needs
+    // no key even with APP_ENV unset.
+    let mut command = charter(&url);
+    command.args(["dev", "--host", "127.0.0.1", "--port", "0"]);
+
+    let response = healthz_of_child(command).await;
+    assert_eq!(response.status(), 200);
+    assert!(
+        hsts_of(&response).is_none(),
+        "a development server must not pin the developer's browser to HTTPS"
+    );
+}
+
+/// The other half of the signing-key policy: an operator who supplies a key is
+/// served on a public address, `APP_ENV` or no `APP_ENV` — and gets `Secure`
+/// cookies and HSTS along with it.
+#[tokio::test]
+async fn serve_starts_on_a_public_bind_with_a_signing_key_and_sets_hsts() {
+    let (_pool, url, _container) = postgres().await;
+
+    let mut command = charter(&url);
+    command
+        .env("COOKIE_SIGNING_KEY", "s".repeat(OPERATOR_KEY_LEN))
+        .args(["serve", "--host", "0.0.0.0", "--port", "0"]);
+
+    let response = healthz_of_child(command).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        hsts_of(&response),
+        Some("max-age=31536000; includeSubDomains")
+    );
+}
+
+/// `charter setup` writes a template saying `APP_ENV=development`, and that
+/// template is routinely put behind TLS with a real key. The cookie can cross a
+/// network there, so `Secure` and HSTS have to follow the bind, not the label.
+#[tokio::test]
+async fn a_public_bind_sets_hsts_even_when_app_env_says_development() {
+    let (_pool, url, _container) = postgres().await;
+
+    let mut command = charter(&url);
+    command
+        .env("APP_ENV", "development")
+        .env("COOKIE_SIGNING_KEY", "s".repeat(OPERATOR_KEY_LEN))
+        .args(["serve", "--host", "0.0.0.0", "--port", "0"]);
+
+    let response = healthz_of_child(command).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        hsts_of(&response),
+        Some("max-age=31536000; includeSubDomains"),
+        "a development label on a public bind must not switch HSTS off"
+    );
+}
+
+/// The built-in development key with `Secure` off, the shape a loopback
+/// `charter dev` process runs with.
+fn local_development_config() -> AuthConfig {
+    AuthConfig {
+        cookie_signing_key: vec![b'd'; OPERATOR_KEY_LEN],
+        session_ttl: Duration::from_secs(7 * 24 * 60 * 60),
+        cookie_secure: false,
+        email_password_enabled: true,
+        require_email_verification: false,
+        default_role: "user".to_owned(),
+        base_url: "http://localhost:3000".to_owned(),
+        trusted_origins: Vec::new(),
+        password_policy: credentials::PasswordPolicy::default(),
+        providers: OAuthProviders::default(),
+        trusted_proxies: Vec::new(),
+    }
+}
+
+/// The panicking route is mounted on the real router, wrapped the way
+/// `Server::run` wraps it, so the 500 comes from the deployed layer stack.
+async fn panicking_handler() -> &'static str {
+    panic!("a handler panicked on purpose");
+}
+
+#[tokio::test]
+async fn a_panicking_handler_returns_500_and_the_server_keeps_serving() {
+    let (pool, _url, _container) = postgres().await;
+    let state = server::AppState::with_auth_config(pool, local_development_config());
+    let app = server::harden(
+        server::router(state).route("/boom", get(panicking_handler)),
+        &[],
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let address = listener.local_addr().expect("local_addr");
+    let _server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .expect("axum::serve");
+    });
+
+    let client = reqwest::Client::new();
+    let response = client
+        .get(format!("http://{address}/boom"))
+        .send()
+        .await
+        .expect("panicking route answers");
+
+    assert_eq!(response.status(), 500);
+    assert_eq!(
+        response.headers()["content-type"]
+            .to_str()
+            .expect("content-type"),
+        "application/vnd.api+json"
+    );
+    let body: Value = response.json().await.expect("json:api error document");
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("internal_error"));
+
+    let after = client
+        .get(format!("http://{address}/healthz"))
+        .send()
+        .await
+        .expect("server still listening after the panic");
+    assert_eq!(after.status(), 200);
+}

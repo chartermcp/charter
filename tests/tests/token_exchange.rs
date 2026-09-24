@@ -85,7 +85,7 @@ async fn step_rejects_wrong_password(app: &TestApp) {
     let body: Value = response.json().await.expect("json body");
     assert_eq!(
         body["errors"][0]["code"].as_str(),
-        Some("INVALID_CREDENTIALS")
+        Some("invalid_credentials")
     );
 }
 
@@ -126,7 +126,7 @@ async fn step_throttles_after_repeated_failures(app: &TestApp) {
 
     let retry_after = response.headers().get("retry-after").cloned();
     let body: Value = response.json().await.expect("json body");
-    assert_eq!(body["errors"][0]["code"].as_str(), Some("RATE_LIMITED"));
+    assert_eq!(body["errors"][0]["code"].as_str(), Some("rate_limited"));
     let retry_after = retry_after.expect("Retry-After header present");
     let secs: u64 = retry_after
         .to_str()

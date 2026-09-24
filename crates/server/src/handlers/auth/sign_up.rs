@@ -170,7 +170,7 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["code"], "INVALID_JSON");
+        assert_eq!(body["errors"][0]["code"], validation::codes::INVALID_JSON);
         assert!(
             body["errors"][0]["detail"]
                 .as_str()
@@ -189,6 +189,6 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["code"], "INVALID_JSON");
+        assert_eq!(body["errors"][0]["code"], validation::codes::INVALID_JSON);
     }
 }

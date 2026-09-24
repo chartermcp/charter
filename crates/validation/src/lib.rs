@@ -19,10 +19,13 @@
     )
 )]
 
+pub mod codes;
+mod db_error;
 mod error;
 mod extractor;
 pub mod rules;
 
+pub use db_error::{DbFailure, OwnedDbFailure, map_db_failure, parse_key_columns};
 pub use error::{
     Document, ErrorDocument, ErrorSource, FieldError, JSONAPI_CONTENT_TYPE, JsonApiError,
     ParamError, ValidationErrors, resource,
