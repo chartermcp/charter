@@ -69,18 +69,20 @@ impl McpArgs {
         let database_url = crate::settings::database_url()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             } else {
-                db::migrate(&pool).await.map_err(crate::CliError::from)?;
+                kernel::db::migrate(&pool)
+                    .await
+                    .map_err(crate::CliError::from)?;
             }
 
-            let db = db::database_for_pool(&pool, Arc::clone(&telemetry));
+            let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
 
             // Waits until the pool is open and the schema is in place so
             // the connection banner can't lie; goes to stderr (not stdout,

@@ -70,12 +70,14 @@ impl WorkArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            db::migrate(&pool).await.map_err(crate::CliError::from)?;
+            kernel::db::migrate(&pool)
+                .await
+                .map_err(crate::CliError::from)?;
 
             // The shared allow-list unless `--queue` narrowed it.
             let queues = if self.queues.is_empty() {

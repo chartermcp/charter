@@ -18,10 +18,13 @@ pub(crate) enum ExportFormat {
 
 impl ExportFormat {
     /// Serialize `cfg` in this format.
-    fn serialize(self, cfg: &config::Config) -> config::Result<String> {
+    fn serialize(
+        self,
+        cfg: &kernel::registry_config::Config,
+    ) -> kernel::registry_config::Result<String> {
         match self {
-            Self::Yaml => config::to_yaml(cfg),
-            Self::Toml => config::to_toml(cfg),
+            Self::Yaml => kernel::registry_config::to_yaml(cfg),
+            Self::Toml => kernel::registry_config::to_toml(cfg),
         }
     }
 }
@@ -79,12 +82,12 @@ impl ExportArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            let store = kernel::registry_config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
             let cfg = match store.export().await {
                 Ok(cfg) => cfg,
                 Err(e) => {
@@ -170,12 +173,12 @@ mod tests {
 
     #[test]
     fn serializes_in_the_requested_format() {
-        let cfg = config::from_yaml("resources:\n  - name: posts\n").unwrap();
+        let cfg = kernel::registry_config::from_yaml("resources:\n  - name: posts\n").unwrap();
 
         let yaml = ExportFormat::Yaml.serialize(&cfg).unwrap();
-        assert_eq!(config::from_yaml(&yaml).unwrap(), cfg);
+        assert_eq!(kernel::registry_config::from_yaml(&yaml).unwrap(), cfg);
 
         let toml = ExportFormat::Toml.serialize(&cfg).unwrap();
-        assert_eq!(config::from_toml(&toml).unwrap(), cfg);
+        assert_eq!(kernel::registry_config::from_toml(&toml).unwrap(), cfg);
     }
 }

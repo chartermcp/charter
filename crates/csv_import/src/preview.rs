@@ -1,4 +1,4 @@
-use db::ResourceField;
+use kernel::db::ResourceField;
 use serde_json::Value;
 
 use crate::coerce::{Coerced, coerce};
@@ -184,7 +184,7 @@ pub fn preview_with(parsed: &ParsedCsv, writable_fields: &[FieldSpec<'_>]) -> Pr
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::ResourceField;
+    use kernel::db::ResourceField;
     use serde_json::json;
     use uuid::Uuid;
 

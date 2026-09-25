@@ -6,7 +6,7 @@
 //! the attempt budget.
 
 use chrono::{DateTime, Utc};
-use db::auth::TokenThrottles;
+use kernel::db::auth::TokenThrottles;
 
 use super::error::AuthError;
 

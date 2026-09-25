@@ -9,9 +9,9 @@ use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use db::Resources;
+use kernel::db::Resources;
+use kernel::validation::{ErrorDocument, codes};
 use otel::AuthMethod;
-use validation::{ErrorDocument, codes};
 
 use crate::context::{Action, ResourceContext, RowScope, action_from_method};
 use crate::handlers::auth::principal::Principal;
@@ -206,7 +206,7 @@ pub(crate) async fn resource_context(
 fn resolve_row_scope(
     filters: Option<&serde_json::Value>,
     principal: Option<&Principal>,
-    fields: &[db::ResourceField],
+    fields: &[kernel::db::ResourceField],
 ) -> RowScope {
     match filters_to_db(filters, principal, fields) {
         DbFilterOutcome::AllowAll => RowScope::AllowAll,
@@ -225,13 +225,13 @@ fn forbidden(detail: impl Into<String>) -> Response {
 #[derive(Clone)]
 pub(crate) struct MiddlewarePrincipal(pub Option<Principal>);
 
-/// Read-through cache lookup in front of `db::Resources::find`, deduping
+/// Read-through cache lookup in front of `kernel::db::Resources::find`, deduping
 /// concurrent misses on the same key — see `middleware::resource_cache`.
 /// `Ok(None)` is deliberately never cached.
 async fn load_resource(
     state: &AppState,
     resource_param: &str,
-) -> Result<Option<db::ResourceWithRelations>, Arc<LookupError>> {
+) -> Result<Option<kernel::db::ResourceWithRelations>, Arc<LookupError>> {
     let db = state.db();
     let key = resource_param.to_owned();
     match state
@@ -281,7 +281,7 @@ pub(crate) const fn auth_method_of(principal: Option<&Principal>) -> AuthMethod 
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::auth::{SessionRow, UserRow};
+    use kernel::db::auth::{SessionRow, UserRow};
     use otel::AuthMethod;
     use uuid::Uuid;
 

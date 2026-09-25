@@ -18,8 +18,8 @@
     clippy::str_to_string
 )]
 
-use db::Manager;
 use integration_tests::{TestApp, attach_field, create_field, step, unique_email};
+use kernel::db::Manager;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -48,7 +48,7 @@ async fn create_resource_with_table(app: &TestApp, admin_token: &str, name: &str
         .and_then(|s| Uuid::parse_str(s).ok())
         .expect("resource id in response");
 
-    let manager = db::schema_manager(&app.pool);
+    let manager = kernel::db::schema_manager(&app.pool);
     manager
         .ensure_table(name)
         .await

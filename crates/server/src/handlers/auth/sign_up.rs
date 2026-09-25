@@ -8,9 +8,9 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
+use kernel::db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
+use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
-use validation::{Document, resource};
 
 use crate::handlers::auth::inputs::{JsonBody, SignUpRequest};
 use crate::handlers::auth::session_duration;
@@ -58,7 +58,7 @@ pub(crate) async fn handler(
         {
             Ok(user) => user,
             // The unique-index race past the pre-check collapses into the same generic error.
-            Err(db::Error::UniqueViolation { constraint, .. })
+            Err(kernel::db::Error::UniqueViolation { constraint, .. })
                 if constraint.as_deref() == Some("metadata_idx_users_email") =>
             {
                 return Err(email_rejected());
@@ -170,7 +170,10 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["code"], validation::codes::INVALID_JSON);
+        assert_eq!(
+            body["errors"][0]["code"],
+            kernel::validation::codes::INVALID_JSON
+        );
         assert!(
             body["errors"][0]["detail"]
                 .as_str()
@@ -189,6 +192,9 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["code"], validation::codes::INVALID_JSON);
+        assert_eq!(
+            body["errors"][0]["code"],
+            kernel::validation::codes::INVALID_JSON
+        );
     }
 }

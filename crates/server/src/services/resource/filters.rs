@@ -1,17 +1,17 @@
-//! Thin `Principal`-aware adapter over `registry::authz`, the shared home for
+//! Thin `Principal`-aware adapter over `kernel::registry::authz`, the shared home for
 //! the `(role, action)` → `PermissionRow` lookup, field projection, and
 //! translating row-level `filters` into SQL. Keeps the call sites in [`super`],
 //! [`super::checks`], and [`crate::middleware::resource_context`] free of the
 //! `&dyn Claims` cast while the actual logic lives where the MCP tool surface
 //! can reuse it too.
 
-use db::ResourceField;
-use registry::authz;
+use kernel::db::ResourceField;
+use kernel::registry::authz;
 use serde_json::Value;
 
 use crate::handlers::auth::principal::Principal;
 
-pub(crate) use registry::authz::{DbFilterOutcome, pick_permission, project_fields};
+pub(crate) use kernel::registry::authz::{DbFilterOutcome, pick_permission, project_fields};
 
 /// Look up what a `claim:` in a permission filter/check refers to, as a UUID
 /// string, via [`Principal`]'s [`authz::Claims`] impl.

@@ -1,7 +1,7 @@
 //! Pins the DB-layer sequence `charter resources create`/`delete` calls into:
-//! `registry::Resources::create` (metadata) paired with
-//! `db::Manager::ensure_table`/`ensure_data_gin_index` (the physical
-//! `_<name>` jsonb table), and `registry::Resources::delete`, which as of
+//! `kernel::registry::Resources::create` (metadata) paired with
+//! `kernel::db::Manager::ensure_table`/`ensure_data_gin_index` (the physical
+//! `_<name>` jsonb table), and `kernel::registry::Resources::delete`, which as of
 //! the M8 security fix drops that physical table itself — deleting a
 //! resource is irreversible. This is not an end-to-end CLI test — the
 //! `tests` crate does not depend on `cli`, and everything under
@@ -21,12 +21,12 @@
 
 use std::sync::Arc;
 
-use db::{Database, Manager, Pool};
 use integration_tests::{raw_postgres, step};
+use kernel::db::{Database, Manager, Pool};
+use kernel::types::CreateResourceInput;
 use sqlx::AssertSqlSafe;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;
-use types::CreateResourceInput;
 
 struct DbHarness {
     pool: Pool,
@@ -34,11 +34,11 @@ struct DbHarness {
 }
 
 impl DbHarness {
-    /// A fresh `registry::Resources` handle over this harness's pool. Cheap:
+    /// A fresh `kernel::registry::Resources` handle over this harness's pool. Cheap:
     /// `PgPool` clones share the underlying connection pool.
-    fn registry(&self) -> registry::Resources {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::Resources::new(db)
+    fn registry(&self) -> kernel::registry::Resources {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::Resources::new(db)
     }
 
     fn manager(&self) -> Manager {
@@ -48,7 +48,7 @@ impl DbHarness {
 
 /// `raw_postgres` with no extra modules — the `resources` table (and its
 /// `fields`/`permissions` siblings) are created unconditionally by
-/// `db::ensure_schema`, the same way `mcp_tools.rs` relies on it.
+/// `kernel::db::ensure_schema`, the same way `mcp_tools.rs` relies on it.
 async fn fresh_db() -> DbHarness {
     let (pool, container) = raw_postgres().await;
     DbHarness {
@@ -209,7 +209,7 @@ async fn step_purge_after_delete_is_a_harmless_noop(harness: &DbHarness) {
         .expect("delete resource metadata");
 
     // The CLI's `--purge` flag still calls `drop_table` explicitly after
-    // `registry::Resources::delete`; since delete already dropped the table,
+    // `kernel::registry::Resources::delete`; since delete already dropped the table,
     // this must stay a harmless no-op rather than start erroring.
     manager
         .drop_table(&row.name)
@@ -469,7 +469,7 @@ async fn step_a_metadata_prefixed_name_is_refused(harness: &DbHarness) {
         .await
         .expect_err("db refuses DDL in its own namespace");
     assert!(
-        matches!(err, db::Error::ReservedTableName(_)),
+        matches!(err, kernel::db::Error::ReservedTableName(_)),
         "expected ReservedTableName, got {err:?}"
     );
 }
@@ -480,7 +480,7 @@ async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
     let registry = harness.registry();
     let manager = harness.manager();
 
-    // No `ensure_table` call: `registry::Resources::create` must leave a
+    // No `ensure_table` call: `kernel::registry::Resources::create` must leave a
     // usable table behind on its own. Front doors that aren't the CLI or the
     // config importer — MCP `create_resource`, `POST /registry/resources`
     // — have no `Manager`, and used to leave a resource whose every read
@@ -569,7 +569,7 @@ async fn step_enabling_an_unprovisioned_resource_creates_its_table(harness: &DbH
     let updated = registry
         .update(
             row.id,
-            types::UpdateResourceInput {
+            kernel::types::UpdateResourceInput {
                 enabled: Some(true),
                 ..Default::default()
             },

@@ -3,7 +3,7 @@
 //! `csv_imports.batch_id` once the queue accepts the batch.
 
 use csv_import::ValidatedRow;
-use db::{CreateCsvImport, CreateCsvImportRow};
+use kernel::db::{CreateCsvImport, CreateCsvImportRow};
 use serde_json::Value;
 use uuid::Uuid;
 

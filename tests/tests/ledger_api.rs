@@ -20,7 +20,7 @@
 )]
 
 use integration_tests::{TestApp, step, unique_email};
-use ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
+use kernel::ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
 use serde_json::{Value, json};
 use uuid::Uuid;
 

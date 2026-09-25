@@ -652,14 +652,11 @@ dependencies = [
  "chrono",
  "clap",
  "comfy-table",
- "config",
  "crossterm",
  "csv_import",
- "db",
+ "kernel",
  "mcp_server",
  "otel",
- "queue",
- "registry",
  "serde",
  "serde_json",
  "server",
@@ -667,9 +664,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "types",
  "uuid",
- "validation",
 ]
 
 [[package]]
@@ -702,27 +697,6 @@ dependencies = [
  "crossterm",
  "unicode-segmentation",
  "unicode-width",
-]
-
-[[package]]
-name = "config"
-version = "1.0.0"
-dependencies = [
- "chrono",
- "db",
- "indexmap 2.14.2",
- "otel",
- "registry",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sqlx",
- "thiserror",
- "toml 1.1.5+spec-1.1.0",
- "tracing",
- "types",
- "uuid",
- "validation",
 ]
 
 [[package]]
@@ -946,13 +920,11 @@ version = "1.0.0"
 dependencies = [
  "chrono",
  "csv",
- "db",
- "registry",
+ "kernel",
  "serde",
  "serde_json",
  "thiserror",
  "uuid",
- "validation",
 ]
 
 [[package]]
@@ -1019,24 +991,6 @@ dependencies = [
  "lock_api",
  "once_cell",
  "parking_lot_core",
-]
-
-[[package]]
-name = "db"
-version = "1.0.0"
-dependencies = [
- "async-trait",
- "chrono",
- "kernel",
- "ledger",
- "otel",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "sqlx",
- "thiserror",
- "types",
- "uuid",
 ]
 
 [[package]]
@@ -1177,7 +1131,7 @@ dependencies = [
  "askama",
  "axum",
  "chrono",
- "db",
+ "kernel",
  "openapi",
  "serde_json",
  "tracing",
@@ -1951,15 +1905,12 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
- "config",
  "cookie",
  "csv_import",
- "db",
  "docs",
- "ledger",
+ "http-body-util",
+ "kernel",
  "otel",
- "queue",
- "registry",
  "reqwest 0.12.28",
  "ring",
  "rmcp",
@@ -1972,10 +1923,9 @@ dependencies = [
  "testcontainers",
  "testcontainers-modules",
  "tokio",
- "types",
+ "tower",
  "url",
  "uuid",
- "validation",
  "wiremock",
 ]
 
@@ -2074,8 +2024,32 @@ dependencies = [
 name = "kernel"
 version = "1.0.0"
 dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "indexmap 2.14.2",
+ "otel",
+ "regex",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_yaml_ng",
+ "sha2 0.11.0",
  "sqlx",
  "thiserror",
+ "tokio",
+ "toml 1.1.5+spec-1.1.0",
+ "tower",
+ "tower-service",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2083,24 +2057,6 @@ name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
-
-[[package]]
-name = "ledger"
-version = "1.0.0"
-dependencies = [
- "async-trait",
- "axum",
- "chrono",
- "kernel",
- "otel",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror",
- "tracing",
- "uuid",
- "validation",
-]
 
 [[package]]
 name = "libc"
@@ -2180,16 +2136,13 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
- "db",
- "registry",
+ "kernel",
  "rmcp",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "tokio",
- "types",
  "uuid",
- "validation",
 ]
 
 [[package]]
@@ -2394,7 +2347,7 @@ name = "openapi"
 version = "1.0.0"
 dependencies = [
  "chrono",
- "db",
+ "kernel",
  "serde_json",
  "serde_yaml_ng",
  "uuid",
@@ -2724,24 +2677,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "queue"
-version = "1.0.0"
-dependencies = [
- "async-trait",
- "chrono",
- "db",
- "futures",
- "otel",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "quick-xml"
 version = "0.39.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2972,20 +2907,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "registry"
-version = "1.0.0"
-dependencies = [
- "chrono",
- "db",
- "serde_json",
- "thiserror",
- "tracing",
- "types",
- "uuid",
- "validation",
-]
-
-[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3117,21 +3038,6 @@ dependencies = [
  "quote",
  "serde_json",
  "syn 3.0.5",
-]
-
-[[package]]
-name = "runtime"
-version = "1.0.0"
-dependencies = [
- "bytes",
- "http",
- "http-body",
- "http-body-util",
- "kernel",
- "sqlx",
- "tokio",
- "tower",
- "tower-service",
 ]
 
 [[package]]
@@ -3469,21 +3375,17 @@ dependencies = [
  "chrono",
  "cookie",
  "csv_import",
- "db",
  "docs",
  "hmac 0.12.1",
  "indexmap 2.14.2",
- "ledger",
+ "kernel",
  "mcp_server",
  "moka",
  "openapi",
  "otel",
- "queue",
  "rand 0.10.2",
- "registry",
  "reqwest 0.12.28",
  "ring",
- "runtime",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3498,11 +3400,9 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
- "types",
  "url",
  "urlencoding",
  "uuid",
- "validation",
  "wiremock",
 ]
 
@@ -4410,16 +4310,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "types"
-version = "1.0.0"
-dependencies = [
- "schemars 1.2.2",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
 name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4554,20 +4444,6 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "validation"
-version = "1.0.0"
-dependencies = [
- "axum",
- "http",
- "regex",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "thiserror",
- "tokio",
 ]
 
 [[package]]

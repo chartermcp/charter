@@ -12,9 +12,9 @@
     clippy::str_to_string
 )]
 
-use db::Pool;
 use integration_tests::{raw_postgres, step};
-use ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
+use kernel::db::Pool;
+use kernel::ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
 use serde_json::json;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;

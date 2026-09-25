@@ -34,15 +34,15 @@ impl Origin {
 /// "unique" — while `field` is the reusable definition it's attached to.
 #[derive(Debug, Clone)]
 pub(super) struct InferredField {
-    pub field: config::Field,
-    pub binding: config::FieldBinding,
+    pub field: kernel::registry_config::Field,
+    pub binding: kernel::registry_config::FieldBinding,
     pub source_column: String,
 }
 
 /// One resource inferred from a sheet or a CSV file.
 #[derive(Debug, Clone)]
 pub(super) struct Inferred {
-    pub resource: config::Resource,
+    pub resource: kernel::registry_config::Resource,
     pub fields: Vec<InferredField>,
     pub origin: Origin,
 }
@@ -115,9 +115,9 @@ pub(super) fn field_spec(field: &InferredField) -> FieldSpec<'_> {
 }
 
 /// Collect every inferred resource and field into one config, ready for
-/// `config::Store::import`.
-pub(super) fn to_config(inferred: &[Inferred]) -> config::Config {
-    config::Config {
+/// `kernel::registry_config::Store::import`.
+pub(super) fn to_config(inferred: &[Inferred]) -> kernel::registry_config::Config {
+    kernel::registry_config::Config {
         resources: inferred.iter().map(|i| i.resource.clone()).collect(),
         fields: inferred
             .iter()
@@ -212,14 +212,14 @@ pub(super) fn from_csv(path: &Path, resource: Option<&str>) -> crate::Result<Vec
     let columns = parsed
         .headers
         .into_iter()
-        .map(|h| (h, config::FieldType::String));
+        .map(|h| (h, kernel::registry_config::FieldType::String));
 
     Ok(vec![build(name, columns, origin)?])
 }
 
 fn build(
     name: String,
-    columns: impl Iterator<Item = (String, config::FieldType)>,
+    columns: impl Iterator<Item = (String, kernel::registry_config::FieldType)>,
     origin: Origin,
 ) -> crate::Result<Inferred> {
     let mut fields: Vec<InferredField> = Vec::new();
@@ -234,7 +234,7 @@ fn build(
             )
             .with_step("Rename the column in the file to something with letters or digits.")
         })?;
-        if registry::rules::is_standard_column(&field_name) {
+        if kernel::registry::rules::is_standard_column(&field_name) {
             return Err(crate::CliError::new(
                 crate::Code::ImportUnusableColumn,
                 format!(
@@ -275,7 +275,7 @@ fn build(
     }
 
     Ok(Inferred {
-        resource: config::Resource {
+        resource: kernel::registry_config::Resource {
             name,
             description: None,
             enabled: true,
@@ -289,8 +289,12 @@ fn build(
 }
 
 /// The reusable field definition inferred for one column.
-fn field_definition(name: String, ty: config::FieldType, header: &str) -> config::Field {
-    config::Field {
+fn field_definition(
+    name: String,
+    ty: kernel::registry_config::FieldType,
+    header: &str,
+) -> kernel::registry_config::Field {
+    kernel::registry_config::Field {
         // The header is worth keeping only when it isn't already the name.
         display_name: (name != header).then(|| header.to_owned()),
         name,
@@ -304,8 +308,8 @@ fn field_definition(name: String, ty: config::FieldType, header: &str) -> config
 
 /// The trivial (all-default) per-resource binding inference always produces —
 /// a spreadsheet header carries no rule information beyond its name and type.
-const fn field_binding(name: String) -> config::FieldBinding {
-    config::FieldBinding {
+const fn field_binding(name: String) -> kernel::registry_config::FieldBinding {
+    kernel::registry_config::FieldBinding {
         field: name,
         required: false,
         sortable: false,
@@ -319,13 +323,15 @@ const fn field_binding(name: String) -> config::FieldBinding {
 
 /// A spreadsheet's number columns are all `number`; `Duration` and `Empty`
 /// have no closer target than `string`.
-const fn field_type(ty: excel::ColumnType) -> config::FieldType {
+const fn field_type(ty: excel::ColumnType) -> kernel::registry_config::FieldType {
     match ty {
-        excel::ColumnType::Integer | excel::ColumnType::Float => config::FieldType::Number,
-        excel::ColumnType::Boolean => config::FieldType::Boolean,
-        excel::ColumnType::DateTime => config::FieldType::Datetime,
+        excel::ColumnType::Integer | excel::ColumnType::Float => {
+            kernel::registry_config::FieldType::Number
+        }
+        excel::ColumnType::Boolean => kernel::registry_config::FieldType::Boolean,
+        excel::ColumnType::DateTime => kernel::registry_config::FieldType::Datetime,
         excel::ColumnType::String | excel::ColumnType::Duration | excel::ColumnType::Empty => {
-            config::FieldType::String
+            kernel::registry_config::FieldType::String
         }
     }
 }
@@ -405,7 +411,7 @@ mod tests {
     #[test]
     fn every_column_type_maps_to_a_field_type() {
         use crate::excel::ColumnType;
-        use config::FieldType;
+        use kernel::registry_config::FieldType;
 
         assert_eq!(field_type(ColumnType::Integer), FieldType::Number);
         assert_eq!(field_type(ColumnType::Float), FieldType::Number);
@@ -419,8 +425,14 @@ mod tests {
     #[test]
     fn display_name_is_set_only_when_the_header_was_rewritten() {
         let columns = [
-            ("Full Name".to_owned(), config::FieldType::String),
-            ("email".to_owned(), config::FieldType::String),
+            (
+                "Full Name".to_owned(),
+                kernel::registry_config::FieldType::String,
+            ),
+            (
+                "email".to_owned(),
+                kernel::registry_config::FieldType::String,
+            ),
         ];
         let inferred = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap();
 
@@ -436,8 +448,14 @@ mod tests {
     #[test]
     fn rejects_columns_that_collide_after_slugification() {
         let columns = [
-            ("First Name".to_owned(), config::FieldType::String),
-            ("first name".to_owned(), config::FieldType::String),
+            (
+                "First Name".to_owned(),
+                kernel::registry_config::FieldType::String,
+            ),
+            (
+                "first name".to_owned(),
+                kernel::registry_config::FieldType::String,
+            ),
         ];
         let err = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap_err();
         assert!(
@@ -451,7 +469,7 @@ mod tests {
     /// `--preview` can still report it.
     #[test]
     fn rejects_a_column_named_after_a_record_column() {
-        let columns = [("ID".to_owned(), config::FieldType::Number)];
+        let columns = [("ID".to_owned(), kernel::registry_config::FieldType::Number)];
         let err = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap_err();
 
         assert_eq!(err.code(), crate::Code::ImportUnusableColumn);
@@ -466,14 +484,17 @@ mod tests {
 
     #[test]
     fn rejects_a_column_with_no_usable_name() {
-        let columns = [("!!".to_owned(), config::FieldType::String)];
+        let columns = [("!!".to_owned(), kernel::registry_config::FieldType::String)];
         let err = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap_err();
         assert!(err.to_string().contains("`!!`"), "{err}");
     }
 
     #[test]
     fn to_config_flattens_every_resource_and_field() {
-        let columns = [("email".to_owned(), config::FieldType::String)];
+        let columns = [(
+            "email".to_owned(),
+            kernel::registry_config::FieldType::String,
+        )];
         let inferred = vec![build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap()];
 
         let cfg = to_config(&inferred);

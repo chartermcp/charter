@@ -1,4 +1,4 @@
-//! MCP server exposing the [`db::Database`] port as tools.
+//! MCP server exposing the [`kernel::db::Database`] port as tools.
 //!
 //! Both transports live on [`DatabaseService`] itself — [`DatabaseService::as_stdio`]
 //! for a client that spawns `charter mcp` as a child process, and

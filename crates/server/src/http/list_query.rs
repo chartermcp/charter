@@ -11,13 +11,13 @@
 
 use std::collections::HashMap;
 
-use db::{
+use kernel::db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
     ResourceField, escape_like_pattern, is_timestamp_literal, validate_like_pattern,
 };
+use kernel::types::FieldType;
+use kernel::validation::{ParamError, codes};
 use serde_json::Value;
-use types::FieldType;
-use validation::{ParamError, codes};
 
 use crate::context::ResourceContext;
 use crate::http::include_query::{self, IncludeTree};
@@ -392,7 +392,7 @@ fn unknown_field_type(field: &ResourceField) -> String {
 fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
     match op {
         // Only an affirmative value is accepted: the SQL emitted for `is_null`
-        // is driven by `filter.op` alone (see `db::query::push_filter`), so
+        // is driven by `filter.op` alone (see `kernel::db::query::push_filter`), so
         // `false`/`0` here would silently run as `is_null` instead of negating
         // it — the caller wants `is_not_null` for that.
         DbFilterOp::IsNull | DbFilterOp::IsNotNull => match raw {
@@ -498,7 +498,7 @@ mod tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    use db::{DbFilterOp, ResourceRow};
+    use kernel::db::{DbFilterOp, ResourceRow};
 
     use super::{
         FieldKind, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, codes, parse,
@@ -732,7 +732,7 @@ mod tests {
         assert_eq!(opts.filters[0].kind, FieldKind::Number);
         assert!(matches!(
             opts.filters[0].value,
-            db::DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON
+            kernel::db::DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON
         ));
     }
 

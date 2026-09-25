@@ -1,7 +1,7 @@
 //! Thin HTTP handlers for the `/api/auth/*` surface. No service layer: each
-//! handler extracts the request, drives the `db::auth::*` repositories on
+//! handler extracts the request, drives the `kernel::db::auth::*` repositories on
 //! [`AuthState`](crate::services::auth::AuthState) directly, and renders a
-//! `validation::Document` + cookies + status.
+//! `kernel::validation::Document` + cookies + status.
 
 pub(crate) mod api_key;
 pub(crate) mod change_password;
@@ -18,7 +18,7 @@ pub(crate) mod whoami;
 use axum::Router;
 use axum::http::HeaderMap;
 use axum::routing::{delete, get, post};
-use db::auth::UserRow;
+use kernel::db::auth::UserRow;
 
 use crate::state::AppState;
 

@@ -41,7 +41,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::routing::get;
-use db::Database;
+use kernel::db::Database;
 
 use crate::state::DocsState;
 

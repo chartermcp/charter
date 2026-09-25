@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use db::auth::UserRow;
+use kernel::db::auth::UserRow;
 use moka::future::Cache;
 use uuid::Uuid;
 

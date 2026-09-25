@@ -1,4 +1,4 @@
-//! Telemetry coverage for `config::Store`. `config` talks to sqlx directly
+//! Telemetry coverage for `kernel::registry_config::Store`. `config` talks to sqlx directly
 //! rather than through `db`'s instrumented `Database` port, so without its own
 //! `db.*` spans the registry import/export path would go untraced. Tests
 //! inject a `Recorder` into `Store::with_telemetry` directly, using `TestApp` only for its Postgres pool.
@@ -19,8 +19,8 @@ use otel::testing::Recorder;
 /// Tables touched by both an import (write) and an export (read).
 const IMPORTED_TABLES: [&str; 4] = ["resources", "fields", "permissions", "webhooks"];
 
-fn minimal_config() -> config::Config {
-    config::from_yaml(
+fn minimal_config() -> kernel::registry_config::Config {
+    kernel::registry_config::from_yaml(
         r"
 resources:
   - name: widgets
@@ -49,7 +49,8 @@ webhooks:
 async fn an_import_spans_every_registry_table_it_writes() {
     let app = TestApp::spawn().await;
     let recorder = Recorder::new();
-    let store = config::Store::new(app.pool.clone()).with_telemetry(recorder.handle());
+    let store =
+        kernel::registry_config::Store::new(app.pool.clone()).with_telemetry(recorder.handle());
 
     store
         .import(&minimal_config())
@@ -71,7 +72,7 @@ async fn an_import_spans_every_registry_table_it_writes() {
     }
 
     // The upserts also feed the shared `charter.db.*` pair, indistinguishable
-    // from a `db::Postgres` write by shape.
+    // from a `kernel::db::Postgres` write by shape.
     assert!(recorder.counter_total("charter.db.queries") >= 4);
     assert_eq!(
         recorder.histogram_values("charter.db.query.duration").len() as u64,
@@ -84,7 +85,8 @@ async fn an_import_spans_every_registry_table_it_writes() {
 async fn an_export_spans_every_registry_table_it_reads() {
     let app = TestApp::spawn().await;
     let recorder = Recorder::new();
-    let store = config::Store::new(app.pool.clone()).with_telemetry(recorder.handle());
+    let store =
+        kernel::registry_config::Store::new(app.pool.clone()).with_telemetry(recorder.handle());
 
     store.export().await.expect("export registry");
 
@@ -106,7 +108,7 @@ async fn a_store_without_a_handle_records_nothing() {
     let app = TestApp::spawn().await;
     let recorder = Recorder::new();
 
-    config::Store::new(app.pool.clone())
+    kernel::registry_config::Store::new(app.pool.clone())
         .export()
         .await
         .expect("export registry");

@@ -1,8 +1,8 @@
-//! Pins the exact `registry::Permissions` sequence a forthcoming `charter
+//! Pins the exact `kernel::registry::Permissions` sequence a forthcoming `charter
 //! permissions` CLI will call into: `create`/`get`/`list`/`update`/`delete`
-//! over `db::Permissions`. Unlike fields (`fields_provisioning.rs`),
+//! over `kernel::db::Permissions`. Unlike fields (`fields_provisioning.rs`),
 //! permissions have zero physical footprint — no index, no DDL, nothing to
-//! provision or drop — so this harness carries no `db::Manager` at all.
+//! provision or drop — so this harness carries no `kernel::db::Manager` at all.
 //! This is not an end-to-end CLI test — the `tests` crate does not depend
 //! on `cli`, and everything under `crates/cli` is `pub(crate)` — it only
 //! covers the sequence the CLI's handlers call into.
@@ -19,15 +19,15 @@
 
 use std::sync::Arc;
 
-use db::{Database, PermissionsFilter, Pool, ResourceRow};
 use integration_tests::{raw_postgres, step};
-use serde_json::json;
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
-use types::{
+use kernel::db::{Database, PermissionsFilter, Pool, ResourceRow};
+use kernel::types::{
     AttachFieldInput, CreateFieldInput, CreatePermissionInput, CreateResourceInput, Patch,
     UpdatePermissionInput,
 };
+use serde_json::json;
+use testcontainers::ContainerAsync;
+use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 
 struct DbHarness {
@@ -36,33 +36,33 @@ struct DbHarness {
 }
 
 impl DbHarness {
-    /// A fresh `registry::Resources` handle over this harness's pool. Cheap:
+    /// A fresh `kernel::registry::Resources` handle over this harness's pool. Cheap:
     /// `PgPool` clones share the underlying connection pool.
-    fn resources(&self) -> registry::Resources {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::Resources::new(db)
+    fn resources(&self) -> kernel::registry::Resources {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::Resources::new(db)
     }
 
-    /// A fresh `registry::Permissions` handle, same cheap-clone rationale as
+    /// A fresh `kernel::registry::Permissions` handle, same cheap-clone rationale as
     /// `resources()`.
-    fn permissions(&self) -> registry::Permissions {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::Permissions::new(db)
+    fn permissions(&self) -> kernel::registry::Permissions {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::Permissions::new(db)
     }
 
-    fn fields(&self) -> registry::Fields {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::Fields::new(db)
+    fn fields(&self) -> kernel::registry::Fields {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::Fields::new(db)
     }
 
-    fn resource_fields(&self) -> registry::ResourceFields {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::ResourceFields::new(db)
+    fn resource_fields(&self) -> kernel::registry::ResourceFields {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::ResourceFields::new(db)
     }
 }
 
 /// `raw_postgres` with no extra modules — the `resources`/`permissions`
-/// tables are created unconditionally by `db::ensure_schema`, the same way
+/// tables are created unconditionally by `kernel::db::ensure_schema`, the same way
 /// `fields_provisioning.rs` relies on it.
 async fn fresh_db() -> DbHarness {
     let (pool, container) = raw_postgres().await;
@@ -158,7 +158,7 @@ fn create_permission_input(resource_id: Uuid, role: &str, action: &str) -> Creat
     }
 }
 
-fn ids(rows: &[db::PermissionRow]) -> Vec<Uuid> {
+fn ids(rows: &[kernel::db::PermissionRow]) -> Vec<Uuid> {
     rows.iter().map(|r| r.id).collect()
 }
 
@@ -166,7 +166,7 @@ fn ids(rows: &[db::PermissionRow]) -> Vec<Uuid> {
 /// order. Lets a list assertion pin relative ordering among ids this step
 /// seeded without being thrown off by permissions other chained steps left
 /// behind in the shared database.
-fn subset_ids(rows: &[db::PermissionRow], expected: &[Uuid]) -> Vec<Uuid> {
+fn subset_ids(rows: &[kernel::db::PermissionRow], expected: &[Uuid]) -> Vec<Uuid> {
     rows.iter()
         .map(|r| r.id)
         .filter(|id| expected.contains(id))
@@ -209,7 +209,7 @@ async fn step_create_then_get_round_trips_fields_filters_and_checks(harness: &Db
 }
 
 /// Seeds permissions across two resources and two roles so each of
-/// `db::PermissionsFilter`'s four hand-written SQL branches — each with a
+/// `kernel::db::PermissionsFilter`'s four hand-written SQL branches — each with a
 /// different `ORDER BY` — returns a genuinely different subset. The
 /// `(resource_id, role)` and `(resource_id, None)` branches never order by
 /// `resource_id`, so they're scoped to this step's own resource ids and
@@ -356,7 +356,10 @@ async fn step_duplicate_resource_role_action_is_a_unique_violation(harness: &DbH
         .expect_err("duplicate (resource_id, role, action) must be rejected");
 
     match err {
-        registry::RegistryError::Database(db::Error::UniqueViolation { constraint, .. }) => {
+        kernel::registry::RegistryError::Database(kernel::db::Error::UniqueViolation {
+            constraint,
+            ..
+        }) => {
             // Observed by actually running this test against Postgres 17 —
             // this is the default `UNIQUE (resource_id, role, action)`
             // constraint name Postgres generates for the `permissions` table.
@@ -366,11 +369,11 @@ async fn step_duplicate_resource_role_action_is_a_unique_violation(harness: &DbH
                 "Postgres' generated constraint name for the compound unique key"
             );
         }
-        other @ (registry::RegistryError::NotFound
-        | registry::RegistryError::Bound { .. }
-        | registry::RegistryError::Validation(_)
-        | registry::RegistryError::Database(_)
-        | registry::RegistryError::Json(_)) => {
+        other @ (kernel::registry::RegistryError::NotFound
+        | kernel::registry::RegistryError::Bound { .. }
+        | kernel::registry::RegistryError::Validation(_)
+        | kernel::registry::RegistryError::Database(_)
+        | kernel::registry::RegistryError::Json(_)) => {
             panic!("expected a unique-violation database error, got: {other:?}")
         }
     }

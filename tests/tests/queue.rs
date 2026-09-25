@@ -21,9 +21,9 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use db::Pool;
 use integration_tests::{raw_postgres, step};
-use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
+use kernel::db::Pool;
+use kernel::jobs::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use testcontainers::ContainerAsync;
@@ -53,7 +53,7 @@ async fn fresh_db() -> DbHarness {
 }
 
 async fn wait_until_drained(pool: &Pool, timeout: Duration) {
-    let jobs = db::Jobs::new(pool.as_postgres().expect("pg").clone());
+    let jobs = kernel::db::Jobs::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
         let pending = jobs.pending_count().await.expect("count");

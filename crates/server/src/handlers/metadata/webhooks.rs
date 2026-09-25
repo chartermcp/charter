@@ -1,4 +1,4 @@
-//! `/registry/webhooks` CRUD, straight over the [`db::Webhooks`] repository.
+//! `/registry/webhooks` CRUD, straight over the [`kernel::db::Webhooks`] repository.
 //! Event dispatch is driven separately by
 //! [`ResourceService`](crate::services::resource::ResourceService).
 //!
@@ -8,11 +8,11 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
+use kernel::db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
+use kernel::types::Patch;
+use kernel::validation::Valid;
 use serde_json::{Value, json};
-use types::Patch;
 use uuid::Uuid;
-use validation::Valid;
 
 use crate::handlers::metadata::error::MetadataError;
 use crate::handlers::metadata::inputs::{CreateWebhookInput, RetryConfigInput, UpdateWebhookInput};
@@ -28,13 +28,16 @@ pub(crate) const TYPE_NAME: &str = "webhooks";
 /// delivery time in [`crate::jobs::ssrf::assert_public_url`]).
 fn reject_internal_url(url: &str) -> Result<(), MetadataError> {
     if crate::jobs::ssrf::is_obviously_internal_host(url) {
-        return Err(MetadataError::Validation(validation::ValidationErrors {
-            errors: vec![validation::FieldError {
-                field: "url".to_owned(),
-                code: "invalid_url",
-                message: "webhook url must not target an internal or loopback address".to_owned(),
-            }],
-        }));
+        return Err(MetadataError::Validation(
+            kernel::validation::ValidationErrors {
+                errors: vec![kernel::validation::FieldError {
+                    field: "url".to_owned(),
+                    code: "invalid_url",
+                    message: "webhook url must not target an internal or loopback address"
+                        .to_owned(),
+                }],
+            },
+        ));
     }
     Ok(())
 }

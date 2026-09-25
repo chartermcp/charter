@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use db::ResourceField;
-use validation::ParamError;
-use validation::codes;
+use kernel::db::ResourceField;
+use kernel::validation::ParamError;
+use kernel::validation::codes;
 
 /// Tree of include paths. An empty child map marks a leaf. Newtype wrapper
 /// because Rust forbids recursive type aliases.

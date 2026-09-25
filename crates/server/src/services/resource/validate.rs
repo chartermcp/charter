@@ -3,10 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use db::ResourceField;
-use registry::values::{self, validate_field_value};
+use kernel::db::ResourceField;
+use kernel::registry::values::{self, validate_field_value};
+use kernel::validation::{ValidationErrors, Validator};
 use serde_json::{Map, Value};
-use validation::{ValidationErrors, Validator};
 
 /// Validate the JSON:API envelope and resource attributes together,
 /// aggregating every failure into one `ValidationErrors`. Unknown envelope

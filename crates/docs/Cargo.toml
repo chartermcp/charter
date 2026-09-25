@@ -7,9 +7,9 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+kernel = { path = "../kernel" }
 askama = "0.16"
 axum = "0.8.9"
-db = { path = "../db" }
 openapi = { path = "../openapi" }
 serde_json = "1"
 tracing = "0.1"

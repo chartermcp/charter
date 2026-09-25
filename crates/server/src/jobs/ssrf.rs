@@ -1,6 +1,6 @@
 //! Runtime SSRF guard for webhook delivery.
 //!
-//! [`validation::rules::http_url`] only checks the scheme; it cannot know
+//! [`kernel::validation::rules::http_url`] only checks the scheme; it cannot know
 //! where a hostname resolves. This module does the part that requires a
 //! live DNS lookup (or an IP literal to classify directly) and rejects
 //! anything that resolves inside the trusted network. Callers must pin the

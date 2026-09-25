@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use csv_import::ParsedCsv;
-use db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources};
-use queue::QueueExt;
+use kernel::db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources};
+use kernel::jobs::QueueExt;
 use serde_json::{Value, json};
 use server::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 use uuid::Uuid;
@@ -30,12 +30,12 @@ pub(super) struct Staged {
 /// All or nothing: a row that fails validation fails the whole call, before
 /// anything is written.
 pub(super) async fn stage(
-    pool: &db::Pool,
+    pool: &kernel::db::Pool,
     telemetry: &otel::Handle,
     resource_name: &str,
     parsed: &ParsedCsv,
 ) -> crate::Result<Staged> {
-    let db = db::database_for_pool(pool, otel::noop());
+    let db = kernel::db::database_for_pool(pool, otel::noop());
 
     let resource = Resources::new(Arc::clone(&db))
         .find(resource_name)
@@ -116,9 +116,9 @@ pub(super) async fn stage(
         .collect();
     let batch_count = jobs.len();
 
-    let queue: Arc<dyn queue::Queue> = match pool {
-        db::Pool::Postgres(pg) => Arc::new(queue::PostgresQueue::new(pg.clone())),
-        db::Pool::Sqlite(sq) => Arc::new(queue::SqliteQueue::new(sq.clone())),
+    let queue: Arc<dyn kernel::jobs::Queue> = match pool {
+        kernel::db::Pool::Postgres(pg) => Arc::new(kernel::jobs::PostgresQueue::new(pg.clone())),
+        kernel::db::Pool::Sqlite(sq) => Arc::new(kernel::jobs::SqliteQueue::new(sq.clone())),
     };
     let dispatched = queue
         .dispatch_batch(

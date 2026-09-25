@@ -2,11 +2,11 @@
 //!
 //! Distinct from the records plane's `ServiceError`
 //! (`crate::services::resource`), which `handlers::records` maps separately —
-//! though both render database failures through [`validation::map_db_failure`].
+//! though both render database failures through [`kernel::validation::map_db_failure`].
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
+use kernel::validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MetadataError {
@@ -19,7 +19,7 @@ pub(crate) enum MetadataError {
     Bound { count: u64 },
 
     #[error("database error: {0}")]
-    Database(#[from] db::Error),
+    Database(#[from] kernel::db::Error),
 
     /// jsonb translation failure building a repository input. Logged, not returned.
     #[error("serialization error: {0}")]
@@ -27,19 +27,19 @@ pub(crate) enum MetadataError {
 
     /// Rendered as a `422` multi-error envelope, one `source.pointer` per rule.
     #[error(transparent)]
-    Validation(#[from] validation::ValidationErrors),
+    Validation(#[from] kernel::validation::ValidationErrors),
 }
 
-/// Lossless mapping from `registry::RegistryError`, which is shaped 1:1 with
+/// Lossless mapping from `kernel::registry::RegistryError`, which is shaped 1:1 with
 /// this type so JSON:API rendering stays identical either way.
-impl From<registry::RegistryError> for MetadataError {
-    fn from(err: registry::RegistryError) -> Self {
+impl From<kernel::registry::RegistryError> for MetadataError {
+    fn from(err: kernel::registry::RegistryError) -> Self {
         match err {
-            registry::RegistryError::NotFound => Self::NotFound,
-            registry::RegistryError::Bound { count } => Self::Bound { count },
-            registry::RegistryError::Validation(errors) => Self::Validation(errors),
-            registry::RegistryError::Database(err) => Self::Database(err),
-            registry::RegistryError::Json(err) => Self::Json(err),
+            kernel::registry::RegistryError::NotFound => Self::NotFound,
+            kernel::registry::RegistryError::Bound { count } => Self::Bound { count },
+            kernel::registry::RegistryError::Validation(errors) => Self::Validation(errors),
+            kernel::registry::RegistryError::Database(err) => Self::Database(err),
+            kernel::registry::RegistryError::Json(err) => Self::Json(err),
         }
     }
 }
@@ -110,36 +110,36 @@ fn simple(
     )
 }
 
-/// Describe a [`db::Error`] for the shared mapper. `db::Error` is the Postgres
-/// `kernel`'s error; the data plane converts its own `db::DatabaseError` the
+/// Describe a [`kernel::db::Error`] for the shared mapper. `kernel::db::Error` is the Postgres
+/// `kernel`'s error; the data plane converts its own `kernel::db::DatabaseError` the
 /// same way.
-fn db_failure(err: &db::Error) -> DbFailure<'_> {
+fn db_failure(err: &kernel::db::Error) -> DbFailure<'_> {
     match err {
-        db::Error::UniqueViolation { constraint, detail } => DbFailure::Unique {
+        kernel::db::Error::UniqueViolation { constraint, detail } => DbFailure::Unique {
             constraint: constraint.as_deref(),
             detail: detail.as_deref(),
         },
-        db::Error::ForeignKeyViolation { constraint, detail } => DbFailure::ForeignKey {
+        kernel::db::Error::ForeignKeyViolation { constraint, detail } => DbFailure::ForeignKey {
             constraint: constraint.as_deref(),
             detail: detail.as_deref(),
         },
-        db::Error::NotNullViolation { column } => DbFailure::NotNull {
+        kernel::db::Error::NotNullViolation { column } => DbFailure::NotNull {
             column: column.as_deref(),
         },
-        db::Error::CheckViolation { constraint } => DbFailure::Check {
+        kernel::db::Error::CheckViolation { constraint } => DbFailure::Check {
             constraint: constraint.as_deref(),
         },
-        db::Error::ReservedTableName(name) => DbFailure::ReservedName(name),
-        db::Error::UnsupportedScheme(_) => DbFailure::Internal,
-        db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_) => {
-            DbFailure::Internal
-        }
+        kernel::db::Error::ReservedTableName(name) => DbFailure::ReservedName(name),
+        kernel::db::Error::UnsupportedScheme(_)
+        | kernel::db::Error::InvalidJsonKey(_)
+        | kernel::db::Error::Sqlx(_)
+        | kernel::db::Error::Internal(_) => DbFailure::Internal,
     }
 }
 
 /// Only the unclassified failures are logged: a constraint violation is the
 /// caller's problem and is already reported to them.
-fn log_database_error(err: &db::Error) {
+fn log_database_error(err: &kernel::db::Error) {
     if !matches!(db_failure(err), DbFailure::Internal) {
         return;
     }
@@ -155,8 +155,8 @@ fn log_database_error(err: &db::Error) {
 
 /// True iff `err` wraps a Postgres `42P01 undefined_table` error — the raw
 /// SQLSTATE code, since `db`'s classifier doesn't lift this into a variant.
-fn undefined_table_code(err: &db::Error) -> bool {
-    let db::Error::Sqlx(sqlx_err) = err else {
+fn undefined_table_code(err: &kernel::db::Error) -> bool {
+    let kernel::db::Error::Sqlx(sqlx_err) = err else {
         return false;
     };
     sqlx_err
@@ -180,7 +180,7 @@ impl crate::telemetry::HandlerErrorCode for MetadataError {
 mod tests {
     use super::{MetadataError, db_failure};
     use crate::telemetry::HandlerErrorCode;
-    use validation::{DbFailure, codes, map_db_failure};
+    use kernel::validation::{DbFailure, codes, map_db_failure};
 
     /// Every variant's span tag must be the code the caller sees, or a
     /// dashboard filtered on one won't find the other.
@@ -189,18 +189,20 @@ mod tests {
         let cases = [
             MetadataError::NotFound,
             MetadataError::Bound { count: 2 },
-            MetadataError::Database(db::Error::UniqueViolation {
+            MetadataError::Database(kernel::db::Error::UniqueViolation {
                 constraint: None,
                 detail: None,
             }),
-            MetadataError::Database(db::Error::ForeignKeyViolation {
+            MetadataError::Database(kernel::db::Error::ForeignKeyViolation {
                 constraint: None,
                 detail: None,
             }),
-            MetadataError::Database(db::Error::NotNullViolation { column: None }),
-            MetadataError::Database(db::Error::CheckViolation { constraint: None }),
-            MetadataError::Database(db::Error::ReservedTableName("metadata_x".to_owned())),
-            MetadataError::Database(db::Error::Internal("boom".to_owned())),
+            MetadataError::Database(kernel::db::Error::NotNullViolation { column: None }),
+            MetadataError::Database(kernel::db::Error::CheckViolation { constraint: None }),
+            MetadataError::Database(kernel::db::Error::ReservedTableName(
+                "metadata_x".to_owned(),
+            )),
+            MetadataError::Database(kernel::db::Error::Internal("boom".to_owned())),
         ];
         for case in cases {
             let span_code = case.error_code();
@@ -211,7 +213,7 @@ mod tests {
 
     #[test]
     fn a_unique_violation_is_a_409_conflict() {
-        let err = MetadataError::Database(db::Error::UniqueViolation {
+        let err = MetadataError::Database(kernel::db::Error::UniqueViolation {
             constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         });
@@ -228,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_foreign_key_violation_is_a_422_not_a_400() {
-        let err = MetadataError::Database(db::Error::ForeignKeyViolation {
+        let err = MetadataError::Database(kernel::db::Error::ForeignKeyViolation {
             constraint: None,
             detail: Some(
                 r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#
@@ -242,7 +244,9 @@ mod tests {
 
     #[test]
     fn an_unclassified_failure_reveals_nothing() {
-        let err = MetadataError::Database(db::Error::Internal("table widgets is gone".to_owned()));
+        let err = MetadataError::Database(kernel::db::Error::Internal(
+            "table widgets is gone".to_owned(),
+        ));
         let (status, error) = err.into_jsonapi_error();
         assert_eq!(status, 500);
         assert_eq!(error.code, codes::INTERNAL_ERROR);
@@ -251,7 +255,7 @@ mod tests {
 
     #[test]
     fn the_registry_plane_and_the_shared_mapper_agree_on_reserved_names() {
-        let err = db::Error::ReservedTableName("metadata_users".to_owned());
+        let err = kernel::db::Error::ReservedTableName("metadata_users".to_owned());
         let (_, direct) = map_db_failure(&DbFailure::ReservedName("metadata_users"));
         let (_, via_plane) = map_db_failure(&db_failure(&err));
         assert_eq!(direct.code, via_plane.code);

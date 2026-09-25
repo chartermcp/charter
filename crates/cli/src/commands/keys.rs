@@ -2,7 +2,7 @@
 //! owns keys, so a key is minted and printed the same way whoever holds it.
 
 use chrono::{DateTime, Utc};
-use db::auth::{ApiKeys, CreateApiKey, UserRow, Users};
+use kernel::db::auth::{ApiKeys, CreateApiKey, UserRow, Users};
 use serde::Serialize;
 use server::tokens;
 use uuid::Uuid;

@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use db::{Database, ResourceField, ResourceRow};
+use kernel::db::{Database, ResourceField, ResourceRow};
 use serde_json::Value;
 
 use crate::build;
@@ -436,7 +436,7 @@ fn abs(base: &str, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::{PermissionRow, ResourceField, ResourceRow};
+    use kernel::db::{PermissionRow, ResourceField, ResourceRow};
     use serde_json::{Value, json};
     use uuid::Uuid;
 

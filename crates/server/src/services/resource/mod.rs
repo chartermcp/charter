@@ -7,15 +7,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
-use db::{
+use kernel::db::{
     AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, Entity, Record,
     ResourceField, Resources,
 };
-use ledger::Ledger;
-use queue::{Queue, QueueExt};
+use kernel::jobs::{Queue, QueueExt};
+use kernel::ledger::Ledger;
+use kernel::validation::{
+    DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes,
+};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
-use validation::{DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes};
 
 use crate::context::{ResourceContext, RowScope};
 use crate::handlers::auth::principal::Principal;
@@ -389,7 +391,7 @@ impl ResourceService {
             merged.remove(&field.name);
         }
         merged.extend(projected);
-        registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
+        kernel::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
         checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
@@ -459,7 +461,7 @@ impl ResourceService {
             Map::new()
         };
         merged.extend(projected);
-        registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
+        kernel::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
         // Re-stamp ownership on every patch, not just on create: a partial
         // update must not be a way to drift a checked field off its
         // server-injected value.
@@ -703,7 +705,7 @@ impl ResourceService {
         // otherwise `checks` (e.g. `author_id: claim:id`) would be enforced on
         // every write path except the bulk one.
         for row in &mut validated {
-            registry::values::apply_generated(&ctx.allowed_fields, &mut row.attributes);
+            kernel::registry::values::apply_generated(&ctx.allowed_fields, &mut row.attributes);
             checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), principal)
                 .map_err(ServiceError::Validation)?;
             relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &row.attributes)
@@ -854,7 +856,7 @@ fn user_subject(principal: &Principal) -> Entity {
     }
 }
 
-/// Describe a [`DatabaseError`] for [`validation::map_db_failure`], the mapping
+/// Describe a [`DatabaseError`] for [`kernel::validation::map_db_failure`], the mapping
 /// the registry plane and the import job also render through.
 pub(crate) fn db_failure(err: &DatabaseError) -> DbFailure<'_> {
     match err {

@@ -1,9 +1,9 @@
 //! JSON:API error type for the `/api/auth/*` handlers. Codes come from
-//! [`validation::codes`], the vocabulary every plane shares.
+//! [`kernel::validation::codes`], the vocabulary every plane shares.
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
+use kernel::validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AuthError {
@@ -35,13 +35,13 @@ pub(crate) enum AuthError {
     /// Aggregated business-rule violations, rendered as `422` via the shared
     /// multi-error envelope so each failed rule carries its own `source.pointer`.
     #[error(transparent)]
-    Validation(#[from] validation::ValidationErrors),
+    Validation(#[from] kernel::validation::ValidationErrors),
 
     #[error("password hashing failed")]
     Password,
 
     #[error("database error: {0}")]
-    Database(#[from] db::Error),
+    Database(#[from] kernel::db::Error),
 }
 
 impl crate::telemetry::HandlerErrorCode for AuthError {
@@ -185,8 +185,8 @@ fn simple(
 /// invalid-format address and an already-registered one are byte-identical,
 /// so callers can't probe which accounts exist.
 pub(crate) fn email_rejected() -> AuthError {
-    AuthError::Validation(validation::ValidationErrors {
-        errors: vec![validation::FieldError {
+    AuthError::Validation(kernel::validation::ValidationErrors {
+        errors: vec![kernel::validation::FieldError {
             field: "email".to_owned(),
             code: "invalid_email",
             message: "must be a valid email address".to_owned(),
@@ -198,7 +198,7 @@ pub(crate) fn email_rejected() -> AuthError {
 mod tests {
     use super::AuthError;
     use crate::telemetry::HandlerErrorCode;
-    use validation::codes;
+    use kernel::validation::codes;
 
     fn one_of_each_variant() -> Vec<AuthError> {
         vec![
@@ -212,7 +212,7 @@ mod tests {
                 retry_after_secs: 30,
             },
             AuthError::Password,
-            AuthError::Database(db::Error::Internal("boom".to_owned())),
+            AuthError::Database(kernel::db::Error::Internal("boom".to_owned())),
         ]
     }
 
@@ -231,14 +231,16 @@ mod tests {
             let code = case.error_code();
             assert!(
                 codes::ALL.contains(&code),
-                "{code} is not in `validation::codes`"
+                "{code} is not in `kernel::validation::codes`"
             );
         }
     }
 
     #[test]
     fn an_internal_failure_reveals_nothing_about_the_cause() {
-        let err = AuthError::Database(db::Error::Internal("users table is gone".to_owned()));
+        let err = AuthError::Database(kernel::db::Error::Internal(
+            "users table is gone".to_owned(),
+        ));
         let (status, error) = err.into_jsonapi_error();
         assert_eq!(status, 500);
         assert_eq!(error.code, codes::INTERNAL_ERROR);

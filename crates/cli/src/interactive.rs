@@ -79,28 +79,29 @@ impl Menus {
 /// and [`field_name`] for the two that carry extra rules.
 pub(crate) fn identifier(message: &str) -> Ask<String> {
     Ask::text(message).validate(|value: &String| {
-        if value.len() > registry::rules::NAME_MAX {
+        if value.len() > kernel::registry::rules::NAME_MAX {
             return Err(format!(
                 "must be {} characters or fewer",
-                registry::rules::NAME_MAX
+                kernel::registry::rules::NAME_MAX
             ));
         }
-        validation::rules::identifier(value).map_err(|(_, why)| why)
+        kernel::validation::rules::identifier(value).map_err(|(_, why)| why)
     })
 }
 
 /// Ask for a resource name, which must also be lowercase: the data table's
 /// name is lowercased, so `Posts` and `posts` would share one table.
 pub(crate) fn resource_name(message: &str) -> Ask<String> {
-    identifier(message)
-        .validate(|value: &String| validation::rules::lowercase(value).map_err(|(_, why)| why))
+    identifier(message).validate(|value: &String| {
+        kernel::validation::rules::lowercase(value).map_err(|(_, why)| why)
+    })
 }
 
 /// Ask for a field name, which must not be one of the row's own columns — a
 /// field named `created_at` is stored but never read back.
 pub(crate) fn field_name(message: &str) -> Ask<String> {
     identifier(message).validate(|value: &String| {
-        if registry::rules::is_standard_column(value) {
+        if kernel::registry::rules::is_standard_column(value) {
             Err(format!(
                 "`{value}` is one of the row's own columns; pick another name"
             ))
@@ -248,7 +249,7 @@ mod tests {
 
     #[test]
     fn identifier_rejects_a_name_past_the_length_limit() {
-        let long = "a".repeat(registry::rules::NAME_MAX + 1);
+        let long = "a".repeat(kernel::registry::rules::NAME_MAX + 1);
         let mut out = Vec::new();
 
         let got = ask(

@@ -11,7 +11,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use db::ResourceWithRelations;
+use kernel::db::ResourceWithRelations;
 use moka::future::Cache;
 
 /// Matches `AuthCache`'s TTL.
@@ -21,7 +21,7 @@ const TTL: Duration = Duration::from_secs(60);
 /// operator defines, nowhere near `AuthCache`'s API-key cardinality.
 const MAX_CAPACITY: u64 = 1_000;
 
-/// In-process cache of `resource_context`'s `db::Resources::find` result,
+/// In-process cache of `resource_context`'s `kernel::db::Resources::find` result,
 /// keyed by the `{resource}` path segment (see module doc). Cheap to clone.
 #[derive(Clone)]
 pub(crate) struct ResourceCache {
@@ -43,7 +43,7 @@ pub(crate) enum LookupError {
     #[error("resource not found")]
     NotFound,
     #[error(transparent)]
-    Db(#[from] db::Error),
+    Db(#[from] kernel::db::Error),
 }
 
 impl ResourceCache {
@@ -72,7 +72,7 @@ impl ResourceCache {
         find: F,
     ) -> Result<ResourceWithRelations, Arc<LookupError>>
     where
-        F: Future<Output = db::Result<Option<ResourceWithRelations>>>,
+        F: Future<Output = kernel::db::Result<Option<ResourceWithRelations>>>,
     {
         self.inner
             .by_key

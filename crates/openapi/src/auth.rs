@@ -605,7 +605,7 @@ fn null_data_success_schema() -> Value {
     })
 }
 
-/// JSON:API resource object for a full user row (`db::auth::UserRow`
+/// JSON:API resource object for a full user row (`kernel::db::auth::UserRow`
 /// serialization — camelCase keys, `id` repeated inside attributes).
 fn user_resource_schema() -> Value {
     json!({
@@ -654,7 +654,7 @@ fn user_resource_example() -> Value {
     })
 }
 
-/// Attribute object for a session row (`db::auth::SessionRow` serialization).
+/// Attribute object for a session row (`kernel::db::auth::SessionRow` serialization).
 /// The session token is cookie-only and is never serialized on the row.
 fn session_attributes_schema() -> Value {
     json!({

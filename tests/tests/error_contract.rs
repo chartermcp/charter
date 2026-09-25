@@ -1,5 +1,5 @@
 //! The wire error contract: the `(status, errors[0].code)` pair each entry in
-//! [`validation::codes::ALL`] produces over HTTP, and the rule that a database
+//! [`kernel::validation::codes::ALL`] produces over HTTP, and the rule that a database
 //! constraint failure names the column it was raised on but never the value.
 //!
 //! Four scenarios, one Postgres testcontainer each: the data plane over the
@@ -21,9 +21,9 @@ use std::fmt::Write as _;
 use integration_tests::{
     Roles, ScopedResource, TestApp, assert_json_api_error, signup_homes_roles, step, unique_email,
 };
+use kernel::validation::codes;
 use serde_json::{Value, json};
 use uuid::Uuid;
-use validation::codes;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
 
@@ -289,7 +289,7 @@ async fn step_absent_data_member_is_422_missing_field(app: &TestApp, roles: &Rol
 async fn step_unreadable_include_target_is_400_invalid_include(app: &TestApp) {
     step("unreadable_include_target_is_400_invalid_include");
 
-    let properties = db::Resources::new(app.db())
+    let properties = kernel::db::Resources::new(app.db())
         .find("properties")
         .await
         .expect("find properties")

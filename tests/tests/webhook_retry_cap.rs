@@ -13,9 +13,9 @@
 )]
 
 use integration_tests::{TestApp, assert_json_api_error};
+use kernel::types::limits::{MAX_WEBHOOK_ATTEMPTS, RetryPolicy};
 use serde_json::json;
 use server::jobs::webhook_delivery::MAX_WEBHOOK_ATTEMPTS as DELIVERY_JOB_CAP;
-use types::limits::{MAX_WEBHOOK_ATTEMPTS, RetryPolicy};
 use uuid::Uuid;
 
 fn webhook_body(max_attempts: u32) -> serde_json::Value {
@@ -102,7 +102,7 @@ fn the_config_and_http_validators_share_one_attempt_cap() {
         "one attempt over the delivery ceiling must be refused"
     );
 
-    let cfg = config::from_yaml(&format!(
+    let cfg = kernel::registry_config::from_yaml(&format!(
         "webhooks:\n  \
            - name: posts-to-slack\n    \
              url: https://hooks.example.test/charter\n    \

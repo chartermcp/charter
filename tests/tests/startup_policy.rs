@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::routing::get;
-use db::Pool;
+use kernel::db::Pool;
 use serde_json::Value;
 use server::{AuthConfig, OAuthProviders};
 use sqlx::postgres::PgPoolOptions;
@@ -102,7 +102,7 @@ async fn postgres() -> (Pool, String, ContainerAsync<Postgres>) {
         .expect("connect to test postgres");
 
     let pool = Pool::Postgres(pg);
-    db::migrate(&pool).await.expect("apply schema");
+    kernel::db::migrate(&pool).await.expect("apply schema");
 
     (pool, url, container)
 }

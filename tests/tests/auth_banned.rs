@@ -16,8 +16,8 @@
     clippy::str_to_string
 )]
 
-use db::auth::{UpdateUser, Users};
 use integration_tests::{TestApp, step, unique_email};
+use kernel::db::auth::{UpdateUser, Users};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -28,7 +28,7 @@ async fn set_banned(app: &TestApp, user_id: Uuid, banned: bool) {
         .update(
             user_id,
             UpdateUser {
-                banned: types::Patch::Set(banned),
+                banned: kernel::types::Patch::Set(banned),
                 ..Default::default()
             },
         )

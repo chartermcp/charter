@@ -14,8 +14,8 @@ pub(super) struct AdminListItem<'a> {
     pub admin_since: Value,
 }
 
-impl<'a> From<&'a db::auth::UserRow> for AdminListItem<'a> {
-    fn from(row: &'a db::auth::UserRow) -> Self {
+impl<'a> From<&'a kernel::db::auth::UserRow> for AdminListItem<'a> {
+    fn from(row: &'a kernel::db::auth::UserRow) -> Self {
         Self {
             id: row.id,
             email: &row.email,
@@ -46,7 +46,7 @@ mod tests {
 
     // Built via `from_value` rather than a struct literal: this crate has no
     // direct `chrono` dependency, and `UserRow` derives `Deserialize`.
-    fn admin_row(admin_since: &Value) -> db::auth::UserRow {
+    fn admin_row(admin_since: &Value) -> kernel::db::auth::UserRow {
         serde_json::from_value(json!({
             "id": NIL_ID,
             "name": "Jane Doe",

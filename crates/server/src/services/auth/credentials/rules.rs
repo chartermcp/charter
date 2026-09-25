@@ -1,8 +1,8 @@
 //! Reusable password character-class checks.
 //!
 //! Each returns `Ok(())` on success and `Err((code, message))` on failure,
-//! matching the signature used by [`validation::rules`] so they slot directly
-//! into [`validation::Validator::check`].
+//! matching the signature used by [`kernel::validation::rules`] so they slot directly
+//! into [`kernel::validation::Validator::check`].
 
 /// Require at least one uppercase letter (`A`-`Z` and Unicode uppercase).
 pub(crate) fn has_uppercase(value: &str) -> Result<(), (&'static str, String)> {

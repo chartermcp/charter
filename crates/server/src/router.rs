@@ -19,7 +19,7 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post, put};
-use validation::{ErrorDocument, codes};
+use kernel::validation::{ErrorDocument, codes};
 
 use crate::handlers::{admin, auth, health, records};
 use crate::middleware::require_admin::require_admin;
@@ -90,12 +90,12 @@ async fn method_not_allowed() -> impl IntoResponse {
 /// The admin-gated read-only `ledger` routes under `/registry`; registry
 /// CRUD lives in [`crate::registry_router`].
 fn metadata_subtree(state: AppState) -> Router {
-    ledger::routes::<AppState>()
+    kernel::ledger::routes::<AppState>()
         .layer(from_fn_with_state(state.clone(), require_admin))
         .with_state(state)
 }
 
-/// Mount the scaffold [`runtime::Runtime`] Tower service at `/v1`.
+/// Mount [`kernel::v1::Runtime`] at `/v1`.
 ///
 /// Not used by [`router`] yet — live `/v1` traffic still uses the axum
 /// handlers. This is the cutover target once the one-SQL path lands.
@@ -109,9 +109,9 @@ mod tests {
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
+    use kernel::validation::codes;
     use serde_json::Value;
     use tower::ServiceExt;
-    use validation::codes;
 
     use super::{router, v1_runtime_router};
     use crate::services::auth::AuthConfig;
@@ -143,7 +143,7 @@ mod tests {
         let pg = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://u:p@127.0.0.1:1/never")
             .expect("connect_lazy never performs I/O");
-        AppState::with_auth_config(db::Pool::Postgres(pg), test_auth_config())
+        AppState::with_auth_config(kernel::db::Pool::Postgres(pg), test_auth_config())
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
@@ -234,8 +234,8 @@ mod tests {
         }
     }
 
-    /// The scaffold Tower service mounts under `/v1` and answers 501; the
-    /// production [`router`] still owns live `/v1` traffic.
+    /// The Tower service mounts under `/v1` and rejects a request with no
+    /// bearer token. The production [`router`] still owns live `/v1` traffic.
     #[tokio::test]
     async fn v1_runtime_router_mounts_the_scaffold_service() {
         let app = v1_runtime_router(&test_state());
@@ -247,7 +247,7 @@ mod tests {
             .expect("build request");
         let response = app.oneshot(request).await.expect("request completes");
 
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             response
                 .headers()

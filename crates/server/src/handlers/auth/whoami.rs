@@ -5,8 +5,8 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
-use validation::{Document, resource};
 
 use crate::handlers::auth::principal::Principal;
 use crate::handlers::auth::roles_of;
@@ -42,7 +42,7 @@ fn whoami_document(principal: &Principal) -> Document<Value> {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::auth::UserRow;
+    use kernel::db::auth::UserRow;
     use uuid::Uuid;
 
     use super::*;

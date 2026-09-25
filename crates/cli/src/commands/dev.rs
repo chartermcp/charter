@@ -1,7 +1,9 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use db::auth::{Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
+use kernel::db::auth::{
+    Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UserRow, Users,
+};
 use server::{Server, ServerOptions, password, tokens};
 use uuid::Uuid;
 
@@ -176,7 +178,7 @@ impl DevArgs {
 
         Server::new(
             SocketAddr::new(self.host, self.port),
-            db::ConnectOptions::new(database_url),
+            kernel::db::ConnectOptions::new(database_url),
             Some(4),
             env!("CARGO_PKG_VERSION"),
             ServerOptions {
@@ -291,15 +293,15 @@ fn bootstrap_dev_admin(
         .build()?;
 
     rt.block_on(async {
-        let options = db::ConnectOptions::new(database_url.to_owned());
-        let pool = db::connect(&options)
+        let options = kernel::db::ConnectOptions::new(database_url.to_owned());
+        let pool = kernel::db::connect(&options)
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
         // The server does this too, but seeding needs the tables now.
-        db::migrate(&pool).await.map_err(crate::CliError::from)?;
+        kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
-        let db = db::database_for_pool(&pool, otel::noop());
+        let db = kernel::db::database_for_pool(&pool, otel::noop());
         let users = Users::new(Arc::clone(&db));
 
         let dev_user = users
@@ -347,7 +349,10 @@ fn bootstrap_dev_admin(
 }
 
 /// Create `dev@local.host` on a database with no such user yet.
-async fn seed_dev_admin(db: &Arc<dyn db::Database>, users: &Users) -> crate::Result<SeededAdmin> {
+async fn seed_dev_admin(
+    db: &Arc<dyn kernel::db::Database>,
+    users: &Users,
+) -> crate::Result<SeededAdmin> {
     let user = users
         .create(CreateUser {
             name: "Dev Admin".to_owned(),
@@ -394,7 +399,7 @@ async fn seed_dev_admin(db: &Arc<dyn db::Database>, users: &Users) -> crate::Res
 /// is deleted: older keys and the account row (if one already exists) stay
 /// valid alongside the new ones.
 async fn rotate_dev_admin(
-    db: &Arc<dyn db::Database>,
+    db: &Arc<dyn kernel::db::Database>,
     users: &Users,
     user: &UserRow,
 ) -> crate::Result<SeededAdmin> {
@@ -442,7 +447,10 @@ async fn rotate_dev_admin(
 
 /// Mint and store a fresh "Dev key" API key for `user_id`, returning the raw
 /// key (only the hash is kept, so this is the only time it's visible).
-async fn mint_dev_api_key(db: &Arc<dyn db::Database>, user_id: Uuid) -> crate::Result<String> {
+async fn mint_dev_api_key(
+    db: &Arc<dyn kernel::db::Database>,
+    user_id: Uuid,
+) -> crate::Result<String> {
     let api_key = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
     ApiKeys::new(Arc::clone(db))
         .create(CreateApiKey {

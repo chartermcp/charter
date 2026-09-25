@@ -15,7 +15,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
-use db::{Permissions, PermissionsFilter, ResourceFields, ResourceFieldsFilter, Resources};
+use kernel::db::{Permissions, PermissionsFilter, ResourceFields, ResourceFieldsFilter, Resources};
 use serde_json::Value;
 
 use crate::middleware::require_admin::unauthorized;

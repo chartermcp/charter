@@ -4,10 +4,10 @@
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use kernel::validation::JSONAPI_CONTENT_TYPE;
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
-use validation::JSONAPI_CONTENT_TYPE;
 
 /// JSON:API resource object.
 #[derive(Debug, Serialize)]

@@ -8,10 +8,10 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::Utc;
-use db::auth::CreateApiKey;
+use kernel::db::auth::CreateApiKey;
+use kernel::validation::{Document, Valid, resource};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use validation::{Document, Valid, resource};
 
 use crate::handlers::auth::inputs::TokenRequest;
 use crate::handlers::auth::{client_ip, roles_of};
@@ -143,7 +143,7 @@ mod tests {
         let body: Value = serde_json::from_slice(&bytes).expect("json body");
         assert_eq!(
             body["errors"][0]["code"].as_str(),
-            Some(validation::codes::INVALID_JSON)
+            Some(kernel::validation::codes::INVALID_JSON)
         );
     }
 

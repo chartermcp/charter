@@ -12,13 +12,13 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use db::{
+use kernel::db::{
     CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database,
     DatabaseError, Record, Resources, TransactionExt, safe_table_name,
 };
+use kernel::validation::map_db_failure;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use validation::map_db_failure;
 
 use crate::services::resource::db_failure;
 
@@ -44,12 +44,12 @@ pub struct ImportBatchJob {
     pub trace: Option<otel::TraceContext>,
 }
 
-impl queue::Job for ImportBatchJob {
+impl kernel::jobs::Job for ImportBatchJob {
     const JOB_TYPE: &'static str = "csv.import.batch";
     const QUEUE: &'static str = "imports";
     const MAX_ATTEMPTS: i32 = 3;
 
-    async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
+    async fn handle(self, ctx: kernel::jobs::JobContext) -> Result<(), kernel::jobs::JobError> {
         let import = match CsvImports::new(Arc::clone(&ctx.db))
             .find(self.import_id)
             .await
@@ -61,7 +61,7 @@ impl queue::Job for ImportBatchJob {
                 return Ok(());
             }
             Err(err) => {
-                return Err(queue::JobError::msg(format!(
+                return Err(kernel::jobs::JobError::msg(format!(
                     "load csv_imports({}): {err}",
                     self.import_id
                 )));
@@ -79,7 +79,7 @@ impl queue::Job for ImportBatchJob {
                 return Ok(());
             }
             Err(err) => {
-                return Err(queue::JobError::msg(format!(
+                return Err(kernel::jobs::JobError::msg(format!(
                     "load resource({}): {err}",
                     import.resource_id
                 )));
@@ -88,7 +88,7 @@ impl queue::Job for ImportBatchJob {
         let resource_name = resource.resource.name;
 
         let rows = match CsvImportRows::new(Arc::clone(&ctx.db))
-            .list(db::CsvImportRowsFilter {
+            .list(kernel::db::CsvImportRowsFilter {
                 import_id: Some(self.import_id),
                 ids: Some(self.row_ids.clone()),
                 status: Some(CsvImportRowStatus::Pending),
@@ -97,7 +97,9 @@ impl queue::Job for ImportBatchJob {
         {
             Ok(rs) => rs,
             Err(err) => {
-                return Err(queue::JobError::msg(format!("load csv_import_rows: {err}")));
+                return Err(kernel::jobs::JobError::msg(format!(
+                    "load csv_import_rows: {err}"
+                )));
             }
         };
 
@@ -228,7 +230,7 @@ async fn insert_and_record_outcome(
 /// table. Mirrors the guard `db`'s DDL paths apply, which isn't exported.
 fn safe_resource_table(name: &str) -> Result<String, DatabaseError> {
     let safe = safe_table_name(name);
-    if safe.starts_with(db::RESERVED_TABLE_PREFIX) {
+    if safe.starts_with(kernel::db::RESERVED_TABLE_PREFIX) {
         return Err(DatabaseError::ReservedTableName(safe));
     }
     Ok(safe)

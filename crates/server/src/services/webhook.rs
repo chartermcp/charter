@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use db::{Database, Webhooks};
-use queue::{Queue, QueueExt};
+use kernel::db::{Database, Webhooks};
+use kernel::jobs::{Queue, QueueExt};
 use serde_json::Value;
 
 use crate::jobs::WebhookDeliveryJob;

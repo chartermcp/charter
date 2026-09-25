@@ -1,5 +1,5 @@
 //! `/registry/resources/{resource}/fields[/{field}]` CRUD, over the
-//! [`registry::ResourceFields`] validate-then-persist wrapper.
+//! [`kernel::registry::ResourceFields`] validate-then-persist wrapper.
 //!
 //! A binding carries the per-resource rules (`required`, `sortable`, …)
 //! layered onto a shared field definition, so each row relates to both its
@@ -8,10 +8,10 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::ResourceField;
+use kernel::db::ResourceField;
+use kernel::types::{AttachFieldInput, UpdateResourceFieldInput};
+use kernel::validation::Parsed;
 use serde_json::json;
-use types::{AttachFieldInput, UpdateResourceFieldInput};
-use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
 use crate::handlers::metadata::fields::TYPE_NAME as FIELD_TYPE;
@@ -61,7 +61,7 @@ pub(crate) async fn list(
 ) -> Result<Collection, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "resource_fields", async {
-        let rows = registry::ResourceFields::new(state.db())
+        let rows = kernel::registry::ResourceFields::new(state.db())
             .list(&resource)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -78,7 +78,7 @@ pub(crate) async fn get(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "resource_fields", async {
-        let row = registry::ResourceFields::new(state.db())
+        let row = kernel::registry::ResourceFields::new(state.db())
             .get(&resource, &field)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -96,7 +96,7 @@ pub(crate) async fn attach(
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "resource_fields", async {
-        let row = registry::ResourceFields::new(state.db())
+        let row = kernel::registry::ResourceFields::new(state.db())
             .attach(&resource, body)
             .await?;
         state.resource_cache().invalidate_all();
@@ -114,7 +114,7 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "resource_fields", async {
-        let row = registry::ResourceFields::new(state.db())
+        let row = kernel::registry::ResourceFields::new(state.db())
             .update(&resource, &field, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -132,7 +132,7 @@ pub(crate) async fn detach(
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "resource_fields", async {
-        if registry::ResourceFields::new(state.db())
+        if kernel::registry::ResourceFields::new(state.db())
             .detach(&resource, &field)
             .await?
         {

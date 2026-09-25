@@ -13,8 +13,8 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use crate::prompt::{Confirm, Select};
+use kernel::types::Patch;
 use serde_json::Value;
-use types::Patch;
 use uuid::Uuid;
 
 use super::field_index;
@@ -338,18 +338,18 @@ impl ResourcesArgs {
     /// The connected part of `run`, split out so clippy's line-count limit
     /// counts the pre-flight guards and the dispatch separately.
     async fn dispatch(&self, ctx: &crate::Ctx, database_url: String) -> crate::Result<()> {
-        let options = db::ConnectOptions::new(database_url);
-        let pool = db::connect(&options)
+        let options = kernel::db::ConnectOptions::new(database_url);
+        let pool = kernel::db::connect(&options)
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-        let manager = db::schema_manager(&pool);
-        let db = db::database_for_pool(&pool, otel::noop());
-        let registry = registry::Resources::new(Arc::clone(&db));
-        let bindings = registry::ResourceFields::new(Arc::clone(&db));
-        let fields_finder = db::Fields::new(Arc::clone(&db));
-        // `db::Resources` has `find()`, which accepts a UUID or a name;
-        // `registry::Resources` doesn't expose it.
-        let finder = db::Resources::new(db);
+        let manager = kernel::db::schema_manager(&pool);
+        let db = kernel::db::database_for_pool(&pool, otel::noop());
+        let registry = kernel::registry::Resources::new(Arc::clone(&db));
+        let bindings = kernel::registry::ResourceFields::new(Arc::clone(&db));
+        let fields_finder = kernel::db::Fields::new(Arc::clone(&db));
+        // `kernel::db::Resources` has `find()`, which accepts a UUID or a name;
+        // `kernel::registry::Resources` doesn't expose it.
+        let finder = kernel::db::Resources::new(db);
 
         match &self.command {
             ResourcesCommand::List => handle_list(&registry, ctx.json).await,
@@ -415,7 +415,7 @@ impl ResourcesArgs {
                 let (resource_row, field_value) =
                     resolve_attach_target(resource.clone(), field.clone(), &finder, &fields_finder)
                         .await?;
-                let input = types::AttachFieldInput {
+                let input = kernel::types::AttachFieldInput {
                     field: field_value,
                     required: field_index::optional_bool(*required, *optional),
                     sortable: field_index::optional_bool(*sortable, *not_sortable),
@@ -447,7 +447,7 @@ impl ResourcesArgs {
                 let (found, field_value) =
                     resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
                 let target = match_binding(&found, &field_value)?;
-                let input = types::UpdateResourceFieldInput {
+                let input = kernel::types::UpdateResourceFieldInput {
                     required: field_index::optional_bool(*required, *optional),
                     sortable: field_index::optional_bool(*sortable, *not_sortable),
                     searchable: field_index::optional_bool(*searchable, *not_searchable),
@@ -507,7 +507,7 @@ impl ResourcesCommand {
     }
 }
 
-async fn handle_list(registry: &registry::Resources, json: bool) -> crate::Result<()> {
+async fn handle_list(registry: &kernel::registry::Resources, json: bool) -> crate::Result<()> {
     let rows = registry
         .list()
         .await
@@ -535,7 +535,7 @@ async fn handle_list(registry: &registry::Resources, json: bool) -> crate::Resul
     crate::table::render(&["ID", "NAME", "STATE", "ACCESS", "AUDIENCE"], &table_rows)
 }
 
-async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> crate::Result<()> {
+async fn handle_view(finder: &kernel::db::Resources, json: bool, name: &str) -> crate::Result<()> {
     let found = require_resource_with_relations(finder, name).await?;
 
     if json {
@@ -579,7 +579,11 @@ async fn handle_view(finder: &db::Resources, json: bool, name: &str) -> crate::R
     Ok(())
 }
 
-async fn handle_fields(finder: &db::Resources, json: bool, resource: &str) -> crate::Result<()> {
+async fn handle_fields(
+    finder: &kernel::db::Resources,
+    json: bool,
+    resource: &str,
+) -> crate::Result<()> {
     let found = require_resource_with_relations(finder, resource).await?;
 
     if json {
@@ -605,7 +609,7 @@ async fn handle_fields(finder: &db::Resources, json: bool, resource: &str) -> cr
 
 /// `resources fields`/`resources view`'s field-table row, shared so the two
 /// listings read identically.
-fn binding_row_cells(row: &db::ResourceField) -> Vec<String> {
+fn binding_row_cells(row: &kernel::db::ResourceField) -> Vec<String> {
     vec![
         row.name.clone(),
         row.field_type.clone(),
@@ -626,8 +630,8 @@ struct CreateFlags<'a> {
 }
 
 impl CreateFlags<'_> {
-    fn into_input(self, name: String) -> types::CreateResourceInput {
-        types::CreateResourceInput {
+    fn into_input(self, name: String) -> kernel::types::CreateResourceInput {
+        kernel::types::CreateResourceInput {
             name,
             description: self.description.map(str::to_owned),
             enabled: self.enabled,
@@ -657,7 +661,7 @@ fn prompt_create(
     flags: &CreateFlags<'_>,
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
-) -> crate::Result<types::CreateResourceInput> {
+) -> crate::Result<kernel::types::CreateResourceInput> {
     let name = interactive::ask(interactive::resource_name("Resource name"), reader, writer)?;
 
     let description = match flags.description {
@@ -688,7 +692,7 @@ fn prompt_create(
             writer,
         )?;
 
-    Ok(types::CreateResourceInput {
+    Ok(kernel::types::CreateResourceInput {
         name,
         description,
         enabled: Some(enabled),
@@ -698,10 +702,10 @@ fn prompt_create(
 }
 
 async fn handle_create(
-    registry: &registry::Resources,
-    manager: &dyn db::SchemaManager,
+    registry: &kernel::registry::Resources,
+    manager: &dyn kernel::db::SchemaManager,
     json: bool,
-    input: types::CreateResourceInput,
+    input: kernel::types::CreateResourceInput,
 ) -> crate::Result<()> {
     let row = registry
         .create(input)
@@ -736,8 +740,8 @@ async fn handle_create(
 }
 
 async fn handle_set_enabled(
-    registry: &registry::Resources,
-    finder: &db::Resources,
+    registry: &kernel::registry::Resources,
+    finder: &kernel::db::Resources,
     json: bool,
     name: &str,
     enabled: bool,
@@ -746,7 +750,7 @@ async fn handle_set_enabled(
     let updated = registry
         .update(
             row.id,
-            types::UpdateResourceInput {
+            kernel::types::UpdateResourceInput {
                 description: Patch::Unchanged,
                 enabled: Some(enabled),
                 read_only: None,
@@ -779,8 +783,8 @@ async fn handle_set_enabled(
 }
 
 async fn handle_delete(
-    registry: &registry::Resources,
-    finder: &db::Resources,
+    registry: &kernel::registry::Resources,
+    finder: &kernel::db::Resources,
     json: bool,
     name: &str,
 ) -> crate::Result<()> {
@@ -809,10 +813,10 @@ async fn handle_delete(
 }
 
 async fn handle_attach(
-    bindings: &registry::ResourceFields,
+    bindings: &kernel::registry::ResourceFields,
     json: bool,
-    resource_row: db::ResourceRow,
-    input: types::AttachFieldInput,
+    resource_row: kernel::db::ResourceRow,
+    input: kernel::types::AttachFieldInput,
 ) -> crate::Result<()> {
     let row = bindings
         .attach(&resource_row.id.to_string(), input)
@@ -820,7 +824,7 @@ async fn handle_attach(
         .map_err(|e| errors::render_binding_error(e, &resource_row.name))?;
 
     let index = field_index::needs_index(row.sortable, row.is_unique, &row.field_type)
-        .then(|| db::Manager::data_key_index_name(&resource_row.name, &row.name));
+        .then(|| kernel::db::Manager::data_key_index_name(&resource_row.name, &row.name));
 
     note(
         json,
@@ -845,11 +849,11 @@ async fn handle_attach(
 }
 
 async fn handle_update_field(
-    bindings: &registry::ResourceFields,
+    bindings: &kernel::registry::ResourceFields,
     json: bool,
-    found: db::ResourceWithRelations,
-    target: db::ResourceField,
-    input: types::UpdateResourceFieldInput,
+    found: kernel::db::ResourceWithRelations,
+    target: kernel::db::ResourceField,
+    input: kernel::types::UpdateResourceFieldInput,
 ) -> crate::Result<()> {
     let resource_name = found.resource.name;
     let updated = bindings
@@ -902,10 +906,10 @@ async fn handle_update_field(
 }
 
 async fn handle_detach(
-    bindings: &registry::ResourceFields,
+    bindings: &kernel::registry::ResourceFields,
     json: bool,
-    found: db::ResourceWithRelations,
-    target: db::ResourceField,
+    found: kernel::db::ResourceWithRelations,
+    target: kernel::db::ResourceField,
 ) -> crate::Result<()> {
     let resource_name = found.resource.name;
     let detached = bindings
@@ -954,7 +958,10 @@ async fn handle_detach(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors `keys.rs`'s
 /// `require_user`.
-async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
+async fn require_resource(
+    finder: &kernel::db::Resources,
+    name: &str,
+) -> crate::Result<kernel::db::ResourceRow> {
     Ok(require_resource_with_relations(finder, name)
         .await?
         .resource)
@@ -962,9 +969,9 @@ async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<d
 
 /// Resolve `name` to its row together with its bindings and permissions.
 async fn require_resource_with_relations(
-    finder: &db::Resources,
+    finder: &kernel::db::Resources,
     name: &str,
-) -> crate::Result<db::ResourceWithRelations> {
+) -> crate::Result<kernel::db::ResourceWithRelations> {
     finder
         .find(name)
         .await
@@ -980,7 +987,7 @@ async fn require_resource_with_relations(
 /// Existing resource names, for a wizard's resource menu. A lookup failure is
 /// not fatal: fall back to typing a name and let the resolve step report the
 /// real problem.
-async fn resource_names(finder: &db::Resources) -> crate::Result<Vec<String>> {
+async fn resource_names(finder: &kernel::db::Resources) -> crate::Result<Vec<String>> {
     Ok(finder
         .list()
         .await
@@ -1016,9 +1023,9 @@ fn prompt_pick(
 async fn resolve_attach_target(
     resource: Option<String>,
     field: Option<String>,
-    finder: &db::Resources,
-    fields_finder: &db::Fields,
-) -> crate::Result<(db::ResourceRow, String)> {
+    finder: &kernel::db::Resources,
+    fields_finder: &kernel::db::Fields,
+) -> crate::Result<(kernel::db::ResourceRow, String)> {
     let menus = interactive::Menus::detect();
 
     let resource_name = if let Some(r) = resource {
@@ -1054,8 +1061,8 @@ async fn resolve_attach_target(
 async fn resolve_bound_target(
     resource: Option<String>,
     field: Option<String>,
-    finder: &db::Resources,
-) -> crate::Result<(db::ResourceWithRelations, String)> {
+    finder: &kernel::db::Resources,
+) -> crate::Result<(kernel::db::ResourceWithRelations, String)> {
     let menus = interactive::Menus::detect();
 
     let resource_name = if let Some(r) = resource {
@@ -1083,9 +1090,9 @@ async fn resolve_bound_target(
 /// Match `field` (a definition id or name) against `found`'s current
 /// bindings, turning "not bound here" into a clear CLI error.
 fn match_binding(
-    found: &db::ResourceWithRelations,
+    found: &kernel::db::ResourceWithRelations,
     field: &str,
-) -> crate::Result<db::ResourceField> {
+) -> crate::Result<kernel::db::ResourceField> {
     let matched = Uuid::parse_str(field).map_or_else(
         |_| found.fields.iter().find(|f| f.name == field),
         |id| found.fields.iter().find(|f| f.field_id == id),
@@ -1111,9 +1118,9 @@ fn array_items(value: Option<&Value>) -> Option<Vec<Value>> {
 /// Build the "created but not provisioned" error for a `create` step
 /// (`ensure_table` or `ensure_data_gin_index`) that fails after the metadata
 /// row already committed. Not transactional, on purpose, mirroring
-/// `config::sync`: a retry of the same command hits the name's unique
+/// `kernel::registry_config::sync`: a retry of the same command hits the name's unique
 /// constraint, so the message names the two ways out instead.
-fn create_provisioning_error(name: &str, step: &str, err: &db::Error) -> crate::CliError {
+fn create_provisioning_error(name: &str, step: &str, err: &kernel::db::Error) -> crate::CliError {
     crate::CliError::new(
         crate::Code::RegistryProvisioningIncomplete,
         format!("created resource `{name}` but failed to create its {step}"),
@@ -1140,7 +1147,7 @@ fn note(json: bool, args: std::fmt::Arguments<'_>) -> crate::Result<()> {
 
 /// The label/value pairs describing a resource, shared by every subcommand
 /// that renders one.
-fn identity(row: &db::ResourceRow) -> Vec<(&'static str, String)> {
+fn identity(row: &kernel::db::ResourceRow) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("id", row.id.to_string()),
         ("name", row.name.clone()),
@@ -1161,7 +1168,10 @@ fn identity(row: &db::ResourceRow) -> Vec<(&'static str, String)> {
 /// subcommand that renders one. `resource_name` is the caller's
 /// already-resolved resource name, shown in place of the row's raw
 /// `resource_id` uuid.
-fn binding_identity(row: &db::ResourceField, resource_name: &str) -> Vec<(&'static str, String)> {
+fn binding_identity(
+    row: &kernel::db::ResourceField,
+    resource_name: &str,
+) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("id", row.id.to_string()),
         ("resource", resource_name.to_owned()),
@@ -1621,7 +1631,7 @@ mod tests {
     // value: this crate has no direct `chrono` dependency (only `db` does),
     // and `ResourceRow` already derives `Deserialize`, so a JSON fixture
     // round-trips through the real type. Mirrors `json.rs`'s test module.
-    fn sample_resource(description: Option<&str>) -> db::ResourceRow {
+    fn sample_resource(description: Option<&str>) -> kernel::db::ResourceRow {
         serde_json::from_value(serde_json::json!({
             "id": "00000000-0000-0000-0000-000000000000",
             "name": "posts",
@@ -1635,7 +1645,7 @@ mod tests {
         .unwrap()
     }
 
-    fn sample_binding(name: &str, field_id: &str) -> db::ResourceField {
+    fn sample_binding(name: &str, field_id: &str) -> kernel::db::ResourceField {
         serde_json::from_value(serde_json::json!({
             "id": "00000000-0000-0000-0000-000000000000",
             "field_id": field_id,
@@ -1715,7 +1725,7 @@ mod tests {
 
     #[test]
     fn match_binding_matches_by_field_id_or_name() {
-        let found = db::ResourceWithRelations {
+        let found = kernel::db::ResourceWithRelations {
             resource: sample_resource(None),
             fields: vec![sample_binding(
                 "slug",

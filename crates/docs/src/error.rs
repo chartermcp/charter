@@ -10,14 +10,14 @@ use axum::response::{IntoResponse, Response};
 #[derive(Debug)]
 pub(crate) enum DocsError {
     /// Failed to load registry rows.
-    Database(db::Error),
+    Database(kernel::db::Error),
     /// An askama template failed to render (effectively impossible at runtime
     /// since templates are compile-checked, but the API is fallible).
     Render(askama::Error),
 }
 
-impl From<db::Error> for DocsError {
-    fn from(err: db::Error) -> Self {
+impl From<kernel::db::Error> for DocsError {
+    fn from(err: kernel::db::Error) -> Self {
         Self::Database(err)
     }
 }

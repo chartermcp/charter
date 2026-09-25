@@ -1,19 +1,19 @@
 //! Wire-level input types for the `/registry/webhooks` POST/PATCH
-//! endpoints, validated inline via [`Valid`](validation::Valid).
+//! endpoints, validated inline via [`Valid`](kernel::validation::Valid).
 //!
 //! Resources/fields/permissions DTOs moved to `crates/types`/`crates/registry`
 //! so the MCP and config-import surfaces share validation; webhooks have no
 //! such surface, so they stay HTTP-only and live here.
 
 use indexmap::IndexMap;
-use registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
+use kernel::registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
+use kernel::types::Patch;
+use kernel::types::limits::RetryPolicy;
+use kernel::validation::rules::{http_url, max_length, required_str};
+use kernel::validation::{Validate, ValidationErrors, Validator};
 use serde::Deserialize;
-use types::Patch;
-use types::limits::RetryPolicy;
-use validation::rules::{http_url, max_length, required_str};
-use validation::{Validate, ValidationErrors, Validator};
 
-// Local constant, not `registry::rules`: webhooks aren't a registry entity.
+// Local constant, not `kernel::registry::rules`: webhooks aren't a registry entity.
 const URL_MAX: usize = 2048;
 
 #[derive(Debug, Deserialize)]
@@ -102,7 +102,7 @@ impl Validate for UpdateWebhookInput {
     }
 }
 
-/// Range-check a retry policy against [`types::limits`], the same ranges the
+/// Range-check a retry policy against [`kernel::types::limits`], the same ranges the
 /// config importer applies, so the attempt budget stored here is one the
 /// delivery job will actually run.
 fn validate_retry_config(v: &mut Validator, rc: &RetryConfigInput) {
@@ -118,10 +118,10 @@ mod tests {
     use axum::extract::FromRequest;
     use axum::http::{Request, StatusCode, header};
     use axum::response::Response;
+    use kernel::types::limits::MAX_WEBHOOK_ATTEMPTS;
+    use kernel::types::{CreateFieldInput, CreatePermissionInput, CreateResourceInput};
+    use kernel::validation::{Parsed, Validate};
     use serde_json::Value;
-    use types::limits::MAX_WEBHOOK_ATTEMPTS;
-    use types::{CreateFieldInput, CreatePermissionInput, CreateResourceInput};
-    use validation::{Parsed, Validate};
 
     fn valid_retry() -> RetryConfigInput {
         RetryConfigInput {

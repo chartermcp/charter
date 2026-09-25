@@ -1,4 +1,4 @@
-//! `/registry/permissions` CRUD, over the [`registry::Permissions`]
+//! `/registry/permissions` CRUD, over the [`kernel::registry::Permissions`]
 //! validate-then-persist wrapper.
 //!
 //! Like `fields`, a permission is a child of a resource and carries a
@@ -7,12 +7,12 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::{PermissionRow, PermissionsFilter};
+use kernel::db::{PermissionRow, PermissionsFilter};
+use kernel::types::{CreatePermissionInput, UpdatePermissionInput};
+use kernel::validation::Parsed;
 use serde::Deserialize;
 use serde_json::json;
-use types::{CreatePermissionInput, UpdatePermissionInput};
 use uuid::Uuid;
-use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
 use crate::handlers::metadata::jsonapi::{
@@ -61,7 +61,7 @@ pub(crate) async fn list(
 ) -> Result<Collection, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "permissions", async {
-        let rows = registry::Permissions::new(state.db())
+        let rows = kernel::registry::Permissions::new(state.db())
             .list(PermissionsFilter {
                 resource_id: q.resource_id,
                 role: q.role,
@@ -80,7 +80,7 @@ pub(crate) async fn get(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "permissions", async {
-        let row = registry::Permissions::new(state.db())
+        let row = kernel::registry::Permissions::new(state.db())
             .get(id)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -97,7 +97,9 @@ pub(crate) async fn create(
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "permissions", async {
-        let row = registry::Permissions::new(state.db()).create(body).await?;
+        let row = kernel::registry::Permissions::new(state.db())
+            .create(body)
+            .await?;
         // Same rationale as `fields::create`: no cache-keying resource name
         // on the row, and mutations are rare — whole-cache wipe.
         state.resource_cache().invalidate_all();
@@ -115,7 +117,7 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "permissions", async {
-        let row = registry::Permissions::new(state.db())
+        let row = kernel::registry::Permissions::new(state.db())
             .update(id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -133,7 +135,10 @@ pub(crate) async fn delete(
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "permissions", async {
-        if registry::Permissions::new(state.db()).delete(id).await? {
+        if kernel::registry::Permissions::new(state.db())
+            .delete(id)
+            .await?
+        {
             state.resource_cache().invalidate_all();
             Ok(StatusCode::NO_CONTENT)
         } else {

@@ -18,7 +18,7 @@ mod common;
 
 use std::sync::Arc;
 
-use db::{Database, Webhooks};
+use kernel::db::{Database, Webhooks};
 use otel::testing::Recorder;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -88,7 +88,7 @@ async fn seed_widget(pool: &PgPool) -> Uuid {
     )
     .await;
 
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
     db.insert("widgets", &json!({"name": "Widget One"}))
         .await
         .expect("insert widget row")
@@ -106,7 +106,7 @@ async fn a_record_read_emits_one_http_request_metric() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -151,7 +151,7 @@ async fn a_handler_span_carries_the_charter_attributes() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -205,7 +205,7 @@ async fn a_missing_record_sets_record_found_false_and_the_error_code() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -234,7 +234,7 @@ async fn a_list_records_the_response_record_count() {
     let pool = &test_db.pool;
     seed_widget(pool).await;
     // Second row, so the count exercises more than the trivial single-row case.
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
     db.insert("widgets", &json!({"name": "Widget Two"}))
         .await
         .expect("insert second widget row");
@@ -242,7 +242,7 @@ async fn a_list_records_the_response_record_count() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -280,9 +280,9 @@ async fn a_mutation_stamps_trace_context_on_the_dispatched_webhook_job() {
 
     // Webhook matching every event, so the POST below dispatches exactly one
     // `WebhookDeliveryJob` (delivery itself is never drained here).
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
     Webhooks::new(db)
-        .create(db::CreateWebhook {
+        .create(kernel::db::CreateWebhook {
             name: "catch-all".to_owned(),
             url: "http://127.0.0.1:1/unused".to_owned(),
             event_pattern: "*".to_owned(),
@@ -295,7 +295,7 @@ async fn a_mutation_stamps_trace_context_on_the_dispatched_webhook_job() {
         .expect("create webhook");
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -341,7 +341,7 @@ async fn db_queries_are_counted() {
     let recorder = Recorder::new();
     // `with_telemetry` rebuilds both `db` and `ledger` ports, so storage (not just HTTP)
     // reports `db.*` spans/metrics too.
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -380,7 +380,7 @@ async fn an_audited_mutation_emits_a_ledger_db_span() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -395,7 +395,7 @@ async fn an_audited_mutation_emits_a_ledger_db_span() {
         .expect("POST /v1/widgets completes");
     assert_eq!(response.status(), 201);
 
-    // Both `db::Postgres` and `ledger::PostgresLedger` emit `db.insert` spans, so key
+    // Both `kernel::db::Postgres` and `kernel::ledger::PostgresLedger` emit `db.insert` spans, so key
     // off `db.sql.table` rather than the span name.
     let ledger_span = recorder
         .spans()
@@ -445,7 +445,7 @@ async fn a_registry_create_opens_a_handler_span_tagged_resources() {
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;
@@ -477,7 +477,7 @@ async fn a_registry_not_found_tags_the_wire_error_code_on_the_span() {
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;
@@ -511,7 +511,7 @@ async fn a_failed_sign_in_tags_the_auth_span_with_its_error_code() {
     let pool = &test_db.pool;
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -568,7 +568,7 @@ async fn a_data_plane_conflict_tags_the_wire_error_code_on_the_span() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn(state).await;
@@ -625,7 +625,7 @@ async fn require_admin_tags_the_http_span_with_the_credential_and_role() {
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;
@@ -664,7 +664,7 @@ async fn a_non_admin_rejection_opens_no_handler_span() {
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
     let recorder = Recorder::new();
-    let state = server::AppState::new(db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env")
         .with_telemetry(recorder.handle());
     let base_url = spawn_with_registry(state).await;

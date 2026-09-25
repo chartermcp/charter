@@ -55,13 +55,13 @@ impl MigrateArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
-                .await
-                .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
+            let options = kernel::ConnectOptions::new(database_url);
 
             if self.reset {
-                db::reset_schema(&pool)
+                let pool = kernel::connect(&options)
+                    .await
+                    .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
+                kernel::db::reset_schema(&pool)
                     .await
                     .map_err(crate::CliError::from)?;
 
@@ -69,7 +69,10 @@ impl MigrateArgs {
                 return Ok(());
             }
 
-            db::migrate(&pool).await.map_err(crate::CliError::from)?;
+            let url = options.url.clone();
+            kernel::Kernel::boot(options)
+                .await
+                .map_err(|e| crate::settings::connect_failed(&url, e))?;
 
             // Status, not result: migrate produces nothing pipeable, just a
             // confirmation that the schema is in place.

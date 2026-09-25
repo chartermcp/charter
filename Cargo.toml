@@ -1,43 +1,27 @@
 [workspace]
 members = [
     ".",
-    "crates/config",
     "crates/csv_import",
-    "crates/db",
     "crates/docs",
     "crates/kernel",
-    "crates/ledger",
     "crates/openapi",
     "crates/otel",
-    "crates/queue",
-    "crates/validation",
     "tests",
     "crates/server",
     "crates/mcp_server",
-    "crates/types",
     "crates/cli",
-    "crates/registry",
-    "crates/runtime",
 ]
 default-members = [
     ".",
-    "crates/config",
     "crates/csv_import",
-    "crates/db",
     "crates/docs",
     "crates/kernel",
-    "crates/ledger",
     "crates/openapi",
     "crates/otel",
-    "crates/queue",
-    "crates/validation",
     "tests",
     "crates/server",
     "crates/mcp_server",
-    "crates/types",
     "crates/cli",
-    "crates/registry",
-    "crates/runtime",
 ]
 resolver = "3"
 

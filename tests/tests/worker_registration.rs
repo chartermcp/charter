@@ -16,9 +16,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use db::{CreateWebhook, Database, Pool, Webhooks};
 use integration_tests::raw_postgres;
-use queue::{PostgresQueue, QueueExt};
+use kernel::db::{CreateWebhook, Database, Pool, Webhooks};
+use kernel::jobs::{PostgresQueue, QueueExt};
 use serde_json::json;
 use server::jobs::{ImportBatchJob, WebhookDeliveryJob};
 use testcontainers::ContainerAsync;
@@ -41,7 +41,7 @@ async fn fresh_db() -> DbHarness {
 }
 
 async fn wait_until_drained(pool: &Pool, timeout: Duration) {
-    let jobs = db::Jobs::new(pool.as_postgres().expect("pg").clone());
+    let jobs = kernel::db::Jobs::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
         let pending = jobs.pending_count().await.expect("pending count");
@@ -84,7 +84,7 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
         .mount(&sink)
         .await;
 
-    let port: Arc<dyn Database> = Arc::new(db::Postgres::new(
+    let port: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(
         db.pool.as_postgres().expect("pg").clone(),
     ));
     let webhook = Webhooks::new(port)

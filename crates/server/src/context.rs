@@ -3,14 +3,14 @@
 //! `axum::Extension<ResourceContext>`.
 
 use axum::http::Method;
-use db::{DbFilter, ResourceField, ResourceRow};
+use kernel::db::{DbFilter, ResourceField, ResourceRow};
 use serde_json::Value;
 
 /// `(role, action)` → `PermissionRow` matching, shared with the MCP tool
-/// surface via `registry::authz` so the two front doors can't drift on what
+/// surface via `kernel::registry::authz` so the two front doors can't drift on what
 /// a role is allowed to do. Re-exported here so the rest of `server` names it
 /// as `context::Action`, same as before the move.
-pub(crate) use registry::authz::Action;
+pub(crate) use kernel::registry::authz::Action;
 
 /// Map an HTTP verb to the [`Action`] it authorizes, or `None` for verbs with
 /// no CRUD mapping (HEAD, OPTIONS, …) — the middleware turns that into a 405.

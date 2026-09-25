@@ -1,4 +1,4 @@
-//! `/registry/resources` CRUD, over the [`registry::Resources`]
+//! `/registry/resources` CRUD, over the [`kernel::registry::Resources`]
 //! validate-then-persist wrapper. Validation and repository-input
 //! construction live in `crates/registry`, shared with the MCP tool surface
 //! and the config importer.
@@ -6,11 +6,11 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::ResourceRow;
+use kernel::db::ResourceRow;
+use kernel::types::{CreateResourceInput, UpdateResourceInput};
+use kernel::validation::Parsed;
 use serde_json::json;
-use types::{CreateResourceInput, UpdateResourceInput};
 use uuid::Uuid;
-use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
 use crate::handlers::metadata::jsonapi::{AsResource, Collection, Created, Document, Resource};
@@ -41,7 +41,7 @@ impl AsResource for ResourceRow {
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "resources", async {
-        let rows = registry::Resources::new(state.db()).list().await?;
+        let rows = kernel::registry::Resources::new(state.db()).list().await?;
         Ok(Collection {
             data: rows.iter().map(AsResource::as_resource).collect(),
         })
@@ -55,7 +55,7 @@ pub(crate) async fn get(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "resources", async {
-        let row = registry::Resources::new(state.db())
+        let row = kernel::registry::Resources::new(state.db())
             .get(id)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -72,7 +72,9 @@ pub(crate) async fn create(
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "resources", async {
-        let row = registry::Resources::new(state.db()).create(body).await?;
+        let row = kernel::registry::Resources::new(state.db())
+            .create(body)
+            .await?;
         // Guards the delete-then-recreate-within-TTL race, where a stale
         // entry may sit under the old resource's UUID key, not the name.
         state.resource_cache().invalidate_all();
@@ -90,7 +92,7 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "resources", async {
-        let row = registry::Resources::new(state.db())
+        let row = kernel::registry::Resources::new(state.db())
             .update(id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -110,7 +112,10 @@ pub(crate) async fn delete(
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "resources", async {
-        if registry::Resources::new(state.db()).delete(id).await? {
+        if kernel::registry::Resources::new(state.db())
+            .delete(id)
+            .await?
+        {
             // Only the id is in hand — resolving it to a name would need an
             // extra lookup, so wipe the whole cache instead.
             state.resource_cache().invalidate_all();

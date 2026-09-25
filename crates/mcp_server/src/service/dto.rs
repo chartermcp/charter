@@ -1,20 +1,20 @@
 //! Wire-format DTOs for the MCP tool surface, and their conversions to/from
-//! the registry's `types::*Input` DTOs and the port's `db::*Row` types.
+//! the registry's `kernel::types::*Input` DTOs and the port's `kernel::db::*Row` types.
 //!
 //! No filter/sort coercion logic lives here (that's [`super::query`]) and no
 //! error mapping (that's [`super::errors`]).
 
 use chrono::{DateTime, Utc};
-use db::Record;
+use kernel::db::Record;
+use kernel::types::Patch;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use types::Patch;
 use uuid::Uuid;
 
 /// A record as returned by the tools.
 ///
-/// Mirrors [`db::Record`] minus `deleted_at`, which is always null here: the read
+/// Mirrors [`kernel::db::Record`] minus `deleted_at`, which is always null here: the read
 /// paths on the port skip soft-deleted rows entirely.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct RecordOut {
@@ -215,7 +215,7 @@ pub struct RelationParam {
 }
 
 impl RelationParam {
-    /// Shape into the jsonb object `registry::Fields` expects under `relations`.
+    /// Shape into the jsonb object `kernel::registry::Fields` expects under `relations`.
     fn into_value(self) -> Value {
         json!({
             "resource": self.resource,
@@ -249,7 +249,7 @@ pub struct CreateResourceParams {
     pub allow_anonymous_access: Option<bool>,
 }
 
-impl From<CreateResourceParams> for types::CreateResourceInput {
+impl From<CreateResourceParams> for kernel::types::CreateResourceInput {
     fn from(params: CreateResourceParams) -> Self {
         Self {
             name: params.name,
@@ -283,7 +283,7 @@ pub struct UpdateResourceParams {
     pub allow_anonymous_access: Option<bool>,
 }
 
-impl From<UpdateResourceParams> for types::UpdateResourceInput {
+impl From<UpdateResourceParams> for kernel::types::UpdateResourceInput {
     fn from(params: UpdateResourceParams) -> Self {
         Self {
             description: params.description,
@@ -352,8 +352,8 @@ pub struct CreateFieldParams {
 
 impl CreateFieldParams {
     /// Shape into the registry's create DTO.
-    pub(crate) fn into_input(self) -> types::CreateFieldInput {
-        types::CreateFieldInput {
+    pub(crate) fn into_input(self) -> kernel::types::CreateFieldInput {
+        kernel::types::CreateFieldInput {
             name: self.name,
             field_type: self.field_type,
             display_name: self.display_name,
@@ -395,7 +395,7 @@ pub struct UpdateFieldParams {
     pub relations: Patch<RelationParam>,
 }
 
-impl From<UpdateFieldParams> for types::UpdateFieldInput {
+impl From<UpdateFieldParams> for kernel::types::UpdateFieldInput {
     fn from(params: UpdateFieldParams) -> Self {
         Self {
             field_type: params.field_type,
@@ -485,9 +485,9 @@ pub struct AttachFieldParams {
 impl AttachFieldParams {
     /// Shape into the registry's attach DTO. `resource` is dropped here
     /// because it's consumed separately to address
-    /// `registry::ResourceFields::attach`.
-    pub(crate) fn into_input(self) -> types::AttachFieldInput {
-        types::AttachFieldInput {
+    /// `kernel::registry::ResourceFields::attach`.
+    pub(crate) fn into_input(self) -> kernel::types::AttachFieldInput {
+        kernel::types::AttachFieldInput {
             field: self.field,
             required: self.required,
             sortable: self.sortable,
@@ -535,9 +535,9 @@ pub struct UpdateResourceFieldParams {
 impl UpdateResourceFieldParams {
     /// Shape into the registry's update DTO. `resource`/`field` are dropped
     /// here because they're consumed separately to address
-    /// `registry::ResourceFields::update`.
-    pub(crate) fn into_input(self) -> types::UpdateResourceFieldInput {
-        types::UpdateResourceFieldInput {
+    /// `kernel::registry::ResourceFields::update`.
+    pub(crate) fn into_input(self) -> kernel::types::UpdateResourceFieldInput {
+        kernel::types::UpdateResourceFieldInput {
             required: self.required,
             sortable: self.sortable,
             searchable: self.searchable,
@@ -599,8 +599,8 @@ pub struct GrantPermissionParams {
 
 impl GrantPermissionParams {
     /// Shape into the registry's create DTO once `resource` is resolved to an id.
-    pub(crate) fn into_input(self, resource_id: Uuid) -> types::CreatePermissionInput {
-        types::CreatePermissionInput {
+    pub(crate) fn into_input(self, resource_id: Uuid) -> kernel::types::CreatePermissionInput {
+        kernel::types::CreatePermissionInput {
             resource_id,
             role: self.role,
             action: self.action,
@@ -635,7 +635,7 @@ pub struct UpdatePermissionParams {
     pub checks: Patch<Vec<Value>>,
 }
 
-impl From<UpdatePermissionParams> for types::UpdatePermissionInput {
+impl From<UpdatePermissionParams> for kernel::types::UpdatePermissionInput {
     fn from(params: UpdatePermissionParams) -> Self {
         Self {
             role: params.role,
@@ -679,7 +679,7 @@ pub struct DeleteResult {
 
 /// A resource as returned by the schema tools.
 ///
-/// Mirrors [`db::ResourceRow`] field-for-field.
+/// Mirrors [`kernel::db::ResourceRow`] field-for-field.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ResourceOut {
     /// Primary key of the resource.
@@ -701,8 +701,8 @@ pub struct ResourceOut {
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::ResourceRow> for ResourceOut {
-    fn from(row: db::ResourceRow) -> Self {
+impl From<kernel::db::ResourceRow> for ResourceOut {
+    fn from(row: kernel::db::ResourceRow) -> Self {
         Self {
             id: row.id,
             name: row.name,
@@ -718,7 +718,7 @@ impl From<db::ResourceRow> for ResourceOut {
 
 /// A field definition as returned by the schema tools.
 ///
-/// Mirrors [`db::FieldRow`] field-for-field. Per-resource rules
+/// Mirrors [`kernel::db::FieldRow`] field-for-field. Per-resource rules
 /// (`required`, `sortable`, …) aren't here — see [`ResourceFieldOut`].
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct FieldOut {
@@ -746,8 +746,8 @@ pub struct FieldOut {
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::FieldRow> for FieldOut {
-    fn from(row: db::FieldRow) -> Self {
+impl From<kernel::db::FieldRow> for FieldOut {
+    fn from(row: kernel::db::FieldRow) -> Self {
         Self {
             id: row.id,
             name: row.name,
@@ -765,7 +765,7 @@ impl From<db::FieldRow> for FieldOut {
 
 /// A resource↔field binding as returned by the schema tools.
 ///
-/// Mirrors [`db::ResourceField`] field-for-field: the effective,
+/// Mirrors [`kernel::db::ResourceField`] field-for-field: the effective,
 /// per-resource view of a field definition joined with its binding's rules.
 #[expect(clippy::struct_excessive_bools)] // mirrors the effective-field columns 1:1
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -814,8 +814,8 @@ pub struct ResourceFieldOut {
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::ResourceField> for ResourceFieldOut {
-    fn from(row: db::ResourceField) -> Self {
+impl From<kernel::db::ResourceField> for ResourceFieldOut {
+    fn from(row: kernel::db::ResourceField) -> Self {
         Self {
             id: row.id,
             field_id: row.field_id,
@@ -842,7 +842,7 @@ impl From<db::ResourceField> for ResourceFieldOut {
 
 /// A permission as returned by the schema tools.
 ///
-/// Mirrors [`db::PermissionRow`] field-for-field.
+/// Mirrors [`kernel::db::PermissionRow`] field-for-field.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct PermissionOut {
     /// Primary key of the permission.
@@ -866,8 +866,8 @@ pub struct PermissionOut {
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::PermissionRow> for PermissionOut {
-    fn from(row: db::PermissionRow) -> Self {
+impl From<kernel::db::PermissionRow> for PermissionOut {
+    fn from(row: kernel::db::PermissionRow) -> Self {
         Self {
             id: row.id,
             resource_id: row.resource_id,
@@ -907,8 +907,8 @@ pub struct WebhookOut {
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::WebhookRow> for WebhookOut {
-    fn from(row: db::WebhookRow) -> Self {
+impl From<kernel::db::WebhookRow> for WebhookOut {
+    fn from(row: kernel::db::WebhookRow) -> Self {
         Self {
             id: row.id,
             name: row.name,
@@ -1004,8 +1004,8 @@ pub struct UserOut {
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<db::auth::UserRow> for UserOut {
-    fn from(row: db::auth::UserRow) -> Self {
+impl From<kernel::db::auth::UserRow> for UserOut {
+    fn from(row: kernel::db::auth::UserRow) -> Self {
         let admin = row.is_admin();
         Self {
             id: row.id,
@@ -1055,8 +1055,8 @@ pub struct ListUsersResult {
 
 #[cfg(test)]
 mod tests {
+    use kernel::types::Patch;
     use serde_json::json;
-    use types::Patch;
     use uuid::Uuid;
 
     use super::{
@@ -1073,7 +1073,7 @@ mod tests {
             read_only: None,
             allow_anonymous_access: None,
         };
-        let input = types::CreateResourceInput::from(params);
+        let input = kernel::types::CreateResourceInput::from(params);
         assert_eq!(input.name, "posts");
         assert_eq!(input.description.as_deref(), Some("Blog posts"));
         assert_eq!(input.enabled, Some(true));
@@ -1095,7 +1095,7 @@ mod tests {
                 cardinality: "many-to-one".to_owned(),
             }),
         };
-        let input = types::UpdateFieldInput::from(params);
+        let input = kernel::types::UpdateFieldInput::from(params);
         assert_eq!(
             input.relations,
             Patch::Set(json!({
@@ -1117,7 +1117,7 @@ mod tests {
             enum_values: None,
             relations: Patch::Clear,
         };
-        let input = types::UpdateFieldInput::from(params);
+        let input = kernel::types::UpdateFieldInput::from(params);
         assert_eq!(input.relations, Patch::Clear);
     }
 

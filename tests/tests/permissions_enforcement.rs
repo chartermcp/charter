@@ -3,7 +3,7 @@
 //! HTTP request cycle: a matching `(role, action)` permission grants access,
 //! anything else 403s.
 //!
-//! Permissions here are always seeded directly via `db::Permissions` before
+//! Permissions here are always seeded directly via `kernel::db::Permissions` before
 //! any request touches the resource, so nothing is cached yet — safe under
 //! the 60s resource-metadata cache (`server::middleware::resource_cache`).
 //! The case where a permission is mutated *between* two requests on the same
@@ -27,11 +27,11 @@
 
 use std::sync::Arc;
 
-use db::{
+use integration_tests::{TestApp, assert_json_api_error, ensure_field, step, unique_email};
+use kernel::db::{
     AttachField, CreateField, CreatePermission, CreateResource, Permissions, ResourceFields,
     Resources,
 };
-use integration_tests::{TestApp, assert_json_api_error, ensure_field, step, unique_email};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -57,7 +57,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
         .await
         .expect("create resource");
 
-    let manager = db::schema_manager(&app.pool);
+    let manager = kernel::db::schema_manager(&app.pool);
     manager
         .ensure_table(name)
         .await
@@ -85,7 +85,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
         .await
         .expect("attach title field");
 
-    let table = db::safe_table_name(name);
+    let table = kernel::db::safe_table_name(name);
     let _row_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" (data) VALUES (jsonb_build_object('title', 'Sample')) \
          RETURNING id"
@@ -97,7 +97,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
     resource.id
 }
 
-/// Grant a permission by writing straight to `db::Permissions`, deliberately
+/// Grant a permission by writing straight to `kernel::db::Permissions`, deliberately
 /// bypassing the admin HTTP endpoint (and its `invalidate_all()` call) — the
 /// point is to prove this is safe as long as it happens before any request
 /// warms the resource cache.

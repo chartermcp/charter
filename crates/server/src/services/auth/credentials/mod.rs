@@ -3,13 +3,13 @@
 //! A [`PasswordPolicy`] is loaded once at startup from environment variables
 //! ([`PasswordPolicy::from_env`]) and carried in the auth config.
 //! [`validate`](PasswordPolicy::validate) accumulates every rule failure
-//! into one [`validation::ValidationErrors`] so the caller can return a
+//! into one [`kernel::validation::ValidationErrors`] so the caller can return a
 //! single complete `422` response.
 
 mod rules;
 
-use validation::rules::min_length;
-use validation::{ValidationErrors, Validator};
+use kernel::validation::rules::min_length;
+use kernel::validation::{ValidationErrors, Validator};
 
 /// Default minimum password length when `PASSWORD_MIN_LENGTH` is unset.
 pub(crate) const DEFAULT_MIN_LENGTH: usize = 12;

@@ -2,14 +2,14 @@
 //! the "resource" noun and the `resources_name_key` unique-constraint
 //! message.
 
-use registry::RegistryError;
+use kernel::registry::RegistryError;
 
 /// Render a [`RegistryError`] as a CLI-facing error for `charter resources`.
 pub(super) fn render_registry_error(err: RegistryError) -> crate::CliError {
     crate::registry_errors::render_registry_error(err, "resource", Some(&resource_unique_message))
 }
 
-/// Render a [`RegistryError`] from a `registry::ResourceFields` call
+/// Render a [`RegistryError`] from a `kernel::registry::ResourceFields` call
 /// (`attach`/`update-field`/`detach`) as a CLI-facing error. `resource` names
 /// the resource the binding belongs to, for the unique-constraint message.
 pub(super) fn render_binding_error(err: RegistryError, resource: &str) -> crate::CliError {
@@ -21,7 +21,7 @@ pub(super) fn render_binding_error(err: RegistryError, resource: &str) -> crate:
 /// `metadata_resource_fields_resource_id_field_id_key` is the auto-generated
 /// Postgres name for `metadata_resource_fields`' `UNIQUE (resource_id,
 /// field_id)` (`crates/db/src/schema.rs`) — also synthesized by
-/// `registry::ResourceFields::attach`'s pre-flight duplicate-binding check
+/// `kernel::registry::ResourceFields::attach`'s pre-flight duplicate-binding check
 /// (`crates/registry/src/resource_fields.rs`).
 fn binding_unique_message(constraint: &str, resource: &str) -> Option<String> {
     if constraint != "metadata_resource_fields_resource_id_field_id_key" {
@@ -33,7 +33,7 @@ fn binding_unique_message(constraint: &str, resource: &str) -> Option<String> {
 }
 
 /// `resources_name_key` gets a name-shaped message because
-/// `registry::Resources::create` synthesizes this exact constraint/detail
+/// `kernel::registry::Resources::create` synthesizes this exact constraint/detail
 /// shape for its pre-flight name-conflict check
 /// (`crates/registry/src/resources.rs:50-55`), so that pre-flight rejection
 /// and a real Postgres race read identically. Any other constraint declines,
@@ -57,7 +57,7 @@ mod tests {
     // scenario through the public entry point instead.
     #[test]
     fn unique_violation_message_names_the_resource_for_resources_name_key() {
-        let err = db::Error::UniqueViolation {
+        let err = kernel::db::Error::UniqueViolation {
             constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         };
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn render_db_error_unique_violation() {
-        let err = db::Error::UniqueViolation {
+        let err = kernel::db::Error::UniqueViolation {
             constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         };
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn binding_unique_violation_names_the_resource() {
-        let err = db::Error::UniqueViolation {
+        let err = kernel::db::Error::UniqueViolation {
             constraint: Some("metadata_resource_fields_resource_id_field_id_key".to_owned()),
             detail: Some("Key (resource_id, field_id)=(a, b) already exists.".to_owned()),
         };
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn render_registry_error_database() {
-        let err = db::Error::UniqueViolation {
+        let err = kernel::db::Error::UniqueViolation {
             constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         };

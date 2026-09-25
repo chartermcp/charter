@@ -18,20 +18,20 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use db::{
+use integration_tests::{TestApp, create_property_with, raw_sqlite, signup_homes_roles, step};
+use kernel::db::{
     CreateResource, Database, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery,
     DbSort, EnqueueJob, FieldKind, JobStore, Pool, Record, Resources, SqliteJobs, schema_manager,
 };
-use integration_tests::{TestApp, create_property_with, raw_sqlite, signup_homes_roles, step};
 use serde_json::json;
 use uuid::Uuid;
 
 #[tokio::test]
 async fn migrate_schema_crud_queue_and_complete_query() {
     let pool = raw_sqlite().await;
-    assert_eq!(pool.dialect(), db::Dialect::Sqlite);
+    assert_eq!(pool.dialect(), kernel::db::Dialect::Sqlite);
 
-    let db: Arc<dyn Database> = db::database_for_pool(&pool, otel::noop());
+    let db: Arc<dyn Database> = kernel::db::database_for_pool(&pool, otel::noop());
     create_widgets_table(&pool, &db).await;
     let (alpha, gamma) = seed_widgets(&db).await;
     assert_filter_sort_count(&db, alpha.id, gamma.id).await;
@@ -305,14 +305,14 @@ async fn assert_queue_claim(pool: &Pool) {
 #[tokio::test]
 async fn auth_signup_stack_on_sqlite() {
     let pool = raw_sqlite().await;
-    let db = db::database_for_pool(&pool, otel::noop());
-    let users = db::auth::Users::new(Arc::clone(&db));
-    let accounts = db::auth::Accounts::new(Arc::clone(&db));
-    let sessions = db::auth::Sessions::new(Arc::clone(&db));
-    let keys = db::auth::ApiKeys::new(Arc::clone(&db));
+    let db = kernel::db::database_for_pool(&pool, otel::noop());
+    let users = kernel::db::auth::Users::new(Arc::clone(&db));
+    let accounts = kernel::db::auth::Accounts::new(Arc::clone(&db));
+    let sessions = kernel::db::auth::Sessions::new(Arc::clone(&db));
+    let keys = kernel::db::auth::ApiKeys::new(Arc::clone(&db));
 
     let user = users
-        .create(db::auth::CreateUser {
+        .create(kernel::db::auth::CreateUser {
             name: "Ada".into(),
             email: "ada@example.test".into(),
             email_verified: Some(false),
@@ -331,7 +331,7 @@ async fn auth_signup_stack_on_sqlite() {
     );
 
     accounts
-        .create(db::auth::CreateAccount {
+        .create(kernel::db::auth::CreateAccount {
             user_id: user.id,
             account_id: user.id.to_string(),
             provider_id: "credential".into(),
@@ -347,7 +347,7 @@ async fn auth_signup_stack_on_sqlite() {
         .expect("create account");
 
     sessions
-        .create(db::auth::CreateSession {
+        .create(kernel::db::auth::CreateSession {
             user_id: user.id,
             token: "tok".into(),
             expires_at: Utc::now() + chrono::Duration::hours(1),
@@ -357,7 +357,7 @@ async fn auth_signup_stack_on_sqlite() {
         .await
         .expect("create session");
 
-    keys.create(db::auth::CreateApiKey {
+    keys.create(kernel::db::auth::CreateApiKey {
         user_id: user.id,
         name: Some("Initial key".into()),
         token_prefix: "chk_".into(),
@@ -371,13 +371,14 @@ async fn auth_signup_stack_on_sqlite() {
 #[tokio::test]
 async fn import_homes_registry_loads_resource_graph_on_sqlite() {
     let pool = raw_sqlite().await;
-    let cfg = config::from_path(integration_tests::homes_yaml_path()).expect("parse");
-    config::Store::new(pool.clone())
+    let cfg =
+        kernel::registry_config::from_path(integration_tests::homes_yaml_path()).expect("parse");
+    kernel::registry_config::Store::new(pool.clone())
         .import(&cfg)
         .await
         .expect("import");
 
-    let loaded = Resources::new(db::database_for_pool(&pool, otel::noop()))
+    let loaded = Resources::new(kernel::db::database_for_pool(&pool, otel::noop()))
         .find("properties")
         .await
         .expect("find")

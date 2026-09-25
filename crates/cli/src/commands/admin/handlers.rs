@@ -1,5 +1,5 @@
 use crate::prompt::Select;
-use db::auth::{
+use kernel::db::auth::{
     Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UpdateUser, UserRow, Users,
 };
 use server::{password, tokens};

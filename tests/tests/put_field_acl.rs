@@ -15,11 +15,11 @@
 
 use std::sync::Arc;
 
-use db::{
+use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
+use kernel::db::{
     AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
     ResourceFields, Resources,
 };
-use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ async fn seed_notes_put_acl(app: &TestApp) -> Uuid {
         .await
         .expect("create resource");
 
-    let manager = db::schema_manager(&app.pool);
+    let manager = kernel::db::schema_manager(&app.pool);
     manager
         .ensure_table(RESOURCE)
         .await
@@ -108,7 +108,7 @@ async fn seed_notes_put_acl(app: &TestApp) -> Uuid {
         .await
         .expect("seed reader read");
 
-    let table = db::safe_table_name(RESOURCE);
+    let table = kernel::db::safe_table_name(RESOURCE);
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" (data) VALUES (\
          jsonb_build_object('title', 'hello', 'body', 'keep-me', 'secret', 'classified')) \
@@ -120,7 +120,7 @@ async fn seed_notes_put_acl(app: &TestApp) -> Uuid {
 }
 
 async fn load_data(app: &TestApp, id: Uuid) -> Value {
-    let table = db::safe_table_name(RESOURCE);
+    let table = kernel::db::safe_table_name(RESOURCE);
     let raw: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT data::text FROM \"{table}\" WHERE id = $1"
     )))
@@ -184,7 +184,7 @@ async fn put_preserves_unwritable_fields() {
     );
 
     step("editor_patch_preserves_omitted_writable_and_unwritable_keys");
-    let table = db::safe_table_name(RESOURCE);
+    let table = kernel::db::safe_table_name(RESOURCE);
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE \"{table}\" SET data = data || jsonb_build_object('body', 'keep-me') WHERE id = $1"
     )))

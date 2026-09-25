@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use db::ResourceField;
+use kernel::db::ResourceField;
 use serde_json::{Map, Value};
 
 use crate::coerce::{Coerced, coerce};
@@ -115,10 +115,10 @@ pub fn validate_rows_with(
             }
         }
 
-        let mut v = validation::Validator::new();
+        let mut v = kernel::validation::Validator::new();
         for field in writable_fields {
             if let Some(value) = attributes.get(field.name) {
-                registry::values::validate_named_value(
+                kernel::registry::values::validate_named_value(
                     &mut v,
                     field.name,
                     field.field_type,
@@ -154,7 +154,7 @@ pub fn validate_rows_with(
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::ResourceField;
+    use kernel::db::ResourceField;
     use serde_json::json;
     use uuid::Uuid;
 

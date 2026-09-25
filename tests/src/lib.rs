@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cookie::{Cookie, CookieJar, Key};
-use db::Pool;
-use db::auth::{ApiKeys, CreateApiKey, CreateUser, UpdateUser, Users};
+use kernel::db::Pool;
+use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, UpdateUser, Users};
 use serde_json::{Value, json};
 use server::{AuthConfig, OAuthProviders, tokens};
 use sqlx::postgres::PgPoolOptions;
@@ -67,7 +67,7 @@ pub async fn raw_postgres() -> (Pool, ContainerAsync<Postgres>) {
         .expect("connect to test postgres");
     let pool = Pool::Postgres(pg);
 
-    db::migrate(&pool).await.expect("apply schema");
+    kernel::db::migrate(&pool).await.expect("apply schema");
 
     (pool, container)
 }
@@ -246,7 +246,7 @@ impl TestApp {
             .expect("connect to test postgres");
         let pool = Pool::Postgres(pg);
 
-        db::migrate(&pool).await.expect("apply schema");
+        kernel::db::migrate(&pool).await.expect("apply schema");
 
         Self::serve_pool(
             pool,
@@ -299,11 +299,11 @@ impl TestApp {
         mutate(&mut config);
 
         // Same storage-port wiring as `charter serve` / `charter dev`.
-        let db = db::database_for_pool(&pool, otel::noop());
-        let app_ledger = db::ledger_for_pool(&pool, otel::noop());
-        let queue: Arc<dyn queue::Queue> = match &pool {
-            Pool::Postgres(pg) => Arc::new(queue::PostgresQueue::new(pg.clone())),
-            Pool::Sqlite(sq) => Arc::new(queue::SqliteQueue::new(sq.clone())),
+        let db = kernel::db::database_for_pool(&pool, otel::noop());
+        let app_ledger = kernel::db::ledger_for_pool(&pool, otel::noop());
+        let queue: Arc<dyn kernel::jobs::Queue> = match &pool {
+            Pool::Postgres(pg) => Arc::new(kernel::jobs::PostgresQueue::new(pg.clone())),
+            Pool::Sqlite(sq) => Arc::new(kernel::jobs::SqliteQueue::new(sq.clone())),
         };
         let backends = server::Backends {
             db: Arc::clone(&db),
@@ -386,8 +386,8 @@ impl TestApp {
 
     /// A `Database` port over this app's pool, for tests that drive the registry stores
     /// directly.
-    pub fn db(&self) -> Arc<dyn db::Database> {
-        db::database_for_pool(&self.pool, otel::noop())
+    pub fn db(&self) -> Arc<dyn kernel::db::Database> {
+        kernel::db::database_for_pool(&self.pool, otel::noop())
     }
 
     /// Borrow the Postgres pool. Panics when this app is SQLite-backed —
@@ -426,11 +426,11 @@ impl TestApp {
         (client, id)
     }
 
-    /// Parse a registry YAML file and apply it using the same `config::from_path` +
-    /// `config::Store::import` pair the production `charter import config` CLI uses.
+    /// Parse a registry YAML file and apply it using the same `kernel::registry_config::from_path` +
+    /// `kernel::registry_config::Store::import` pair the production `charter import config` CLI uses.
     pub async fn import_registry(&self, yaml_path: &Path) {
-        let cfg = config::from_path(yaml_path).expect("parse registry yaml");
-        config::Store::new(self.pool.clone())
+        let cfg = kernel::registry_config::from_path(yaml_path).expect("parse registry yaml");
+        kernel::registry_config::Store::new(self.pool.clone())
             .import(&cfg)
             .await
             .expect("import registry");
@@ -462,12 +462,12 @@ impl TestApp {
         };
         if let Err(err) = result {
             let missing_table = match self.pool.dialect() {
-                db::Dialect::Postgres => err
+                kernel::db::Dialect::Postgres => err
                     .as_database_error()
                     .and_then(sqlx::error::DatabaseError::code)
                     .is_some_and(|code| code == "42P01"),
                 // SQLite "no such table"
-                db::Dialect::Sqlite => err
+                kernel::db::Dialect::Sqlite => err
                     .as_database_error()
                     .is_some_and(|e| e.message().contains("no such table")),
             };
@@ -504,11 +504,11 @@ impl TestApp {
         };
         if let Err(err) = result {
             let missing_table = match self.pool.dialect() {
-                db::Dialect::Postgres => err
+                kernel::db::Dialect::Postgres => err
                     .as_database_error()
                     .and_then(sqlx::error::DatabaseError::code)
                     .is_some_and(|code| code == "42P01"),
-                db::Dialect::Sqlite => err
+                kernel::db::Dialect::Sqlite => err
                     .as_database_error()
                     .is_some_and(|e| e.message().contains("no such table")),
             };
@@ -549,7 +549,7 @@ impl TestApp {
             .update(
                 user_id,
                 UpdateUser {
-                    role: types::Patch::Set(role.to_owned()),
+                    role: kernel::types::Patch::Set(role.to_owned()),
                     ..Default::default()
                 },
             )
@@ -681,7 +681,7 @@ impl TestApp {
             .update(
                 user_id,
                 UpdateUser {
-                    banned: types::Patch::Set(banned),
+                    banned: kernel::types::Patch::Set(banned),
                     ..Default::default()
                 },
             )
@@ -729,8 +729,8 @@ impl TestApp {
     pub async fn register_scoped_resource(&self, spec: ScopedResource<'_>) -> Uuid {
         let db = self.db();
 
-        let resource = db::Resources::new(Arc::clone(&db))
-            .create(db::CreateResource {
+        let resource = kernel::db::Resources::new(Arc::clone(&db))
+            .create(kernel::db::CreateResource {
                 name: spec.name.to_owned(),
                 enabled: Some(true),
                 allow_anonymous_access: Some(false),
@@ -739,16 +739,16 @@ impl TestApp {
             .await
             .expect("create resource");
 
-        db::schema_manager(&self.pool)
+        kernel::db::schema_manager(&self.pool)
             .ensure_table(spec.name)
             .await
             .expect("create data table");
 
-        let fields = db::Fields::new(Arc::clone(&db));
-        let resource_fields = db::ResourceFields::new(Arc::clone(&db));
+        let fields = kernel::db::Fields::new(Arc::clone(&db));
+        let resource_fields = kernel::db::ResourceFields::new(Arc::clone(&db));
         for (field_name, field_type) in spec.fields {
             let field = fields
-                .create(db::CreateField {
+                .create(kernel::db::CreateField {
                     name: (*field_name).to_owned(),
                     field_type: (*field_type).to_owned(),
                     ..Default::default()
@@ -756,7 +756,7 @@ impl TestApp {
                 .await
                 .expect("create field");
             resource_fields
-                .attach(db::AttachField {
+                .attach(kernel::db::AttachField {
                     resource_id: resource.id,
                     field_id: field.id,
                     ..Default::default()
@@ -766,10 +766,10 @@ impl TestApp {
         }
 
         let granted: Vec<&str> = spec.fields.iter().map(|(name, _)| *name).collect();
-        let permissions = db::Permissions::new(Arc::clone(&db));
+        let permissions = kernel::db::Permissions::new(Arc::clone(&db));
         for action in spec.actions {
             permissions
-                .create(db::CreatePermission {
+                .create(kernel::db::CreatePermission {
                     resource_id: resource.id,
                     role: spec.role.to_owned(),
                     action: (*action).to_owned(),
@@ -972,8 +972,11 @@ pub async fn attach_field(app: &TestApp, admin_token: &str, resource: &str, body
 /// field, e.g. `title`, on a different resource) must share one definition
 /// rather than each trying to insert their own and colliding on `UNIQUE
 /// (name)`.
-pub async fn ensure_field(db: &Arc<dyn db::Database>, input: db::CreateField) -> db::FieldRow {
-    let fields = db::Fields::new(Arc::clone(db));
+pub async fn ensure_field(
+    db: &Arc<dyn kernel::db::Database>,
+    input: kernel::db::CreateField,
+) -> kernel::db::FieldRow {
+    let fields = kernel::db::Fields::new(Arc::clone(db));
     if let Some(existing) = fields
         .get_by_name(&input.name)
         .await

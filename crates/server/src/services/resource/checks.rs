@@ -2,8 +2,8 @@
 //! body, overwriting whatever the client sent, so a caller can't forge
 //! ownership fields (`author_id`, `owner_id`, …) through create/update/import.
 
+use kernel::validation::{ValidationErrors, Validator};
 use serde_json::{Map, Value};
-use validation::{ValidationErrors, Validator};
 
 use super::filters;
 use crate::handlers::auth::principal::Principal;
@@ -89,7 +89,7 @@ fn apply_eq_check(
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use db::auth::UserRow;
+    use kernel::db::auth::UserRow;
     use serde_json::{Map, Value, json};
     use uuid::Uuid;
 

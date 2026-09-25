@@ -13,8 +13,8 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use crate::prompt::{Ask, Confirm, Select};
+use kernel::types::Patch;
 use serde_json::Value;
-use types::Patch;
 use uuid::Uuid;
 
 use crate::{interactive, output};
@@ -233,16 +233,16 @@ impl PermissionsArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            let db = db::database_for_pool(&pool, otel::noop());
-            let registry = registry::Permissions::new(Arc::clone(&db));
-            // `db::Resources` has `find()`, which accepts a UUID or a name
-            // and also returns a resource's permissions; `registry::Permissions`
+            let db = kernel::db::database_for_pool(&pool, otel::noop());
+            let registry = kernel::registry::Permissions::new(Arc::clone(&db));
+            // `kernel::db::Resources` has `find()`, which accepts a UUID or a name
+            // and also returns a resource's permissions; `kernel::registry::Permissions`
             // doesn't expose either.
-            let finder = db::Resources::new(db);
+            let finder = kernel::db::Resources::new(db);
 
             match &self.command {
                 PermissionsCommand::List { resource, role } => {
@@ -296,7 +296,7 @@ impl PermissionsArgs {
                     // Resolved first so a bad resource fails with a clear
                     // message, not a raw FK violation from the insert.
                     let resource_row = require_resource(&finder, &answers.resource).await?;
-                    let input = types::CreatePermissionInput {
+                    let input = kernel::types::CreatePermissionInput {
                         resource_id: resource_row.id,
                         role: answers.role,
                         action: answers.action,
@@ -322,7 +322,7 @@ impl PermissionsArgs {
                     // limit.
                     let (resource_row, target) =
                         require_permission(&finder, resource, role, action).await?;
-                    let input = types::UpdatePermissionInput {
+                    let input = kernel::types::UpdatePermissionInput {
                         role: None,
                         action: None,
                         fields: (!fields.is_empty()).then(|| fields.clone()),
@@ -437,7 +437,11 @@ impl Partial {
             Some(given) => given,
             None => interactive::select(
                 // Defaulting to `read`, the grant least likely to surprise.
-                Select::new("Action", registry::rules::HTTP_ACTIONS.iter().copied()).default(1),
+                Select::new(
+                    "Action",
+                    kernel::registry::rules::HTTP_ACTIONS.iter().copied(),
+                )
+                .default(1),
                 menus,
                 reader,
                 writer,
@@ -495,7 +499,7 @@ fn prompt_fields(reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Res
 /// Existing resource names, for the wizard's resource menu. A lookup failure
 /// is not fatal: fall back to typing a name and let `require_resource` report
 /// the real problem.
-async fn resource_names(finder: &db::Resources) -> crate::Result<Vec<String>> {
+async fn resource_names(finder: &kernel::db::Resources) -> crate::Result<Vec<String>> {
     Ok(finder
         .list()
         .await
@@ -504,8 +508,8 @@ async fn resource_names(finder: &db::Resources) -> crate::Result<Vec<String>> {
 }
 
 async fn handle_list(
-    registry: &registry::Permissions,
-    finder: &db::Resources,
+    registry: &kernel::registry::Permissions,
+    finder: &kernel::db::Resources,
     json: bool,
     resource: Option<&str>,
     role: Option<&str>,
@@ -516,7 +520,7 @@ async fn handle_list(
     };
 
     let rows = registry
-        .list(db::PermissionsFilter {
+        .list(kernel::db::PermissionsFilter {
             resource_id,
             role: role.map(str::to_owned),
         })
@@ -570,7 +574,7 @@ async fn handle_list(
 /// 80-column terminal, and every subcommand addresses a permission as
 /// `RESOURCE ROLE ACTION` anyway. `permissions view` and `--json` still
 /// carry the id.
-fn permission_row_cells(row: &db::PermissionRow) -> Vec<String> {
+fn permission_row_cells(row: &kernel::db::PermissionRow) -> Vec<String> {
     vec![
         row.role.clone(),
         row.action.clone(),
@@ -581,7 +585,7 @@ fn permission_row_cells(row: &db::PermissionRow) -> Vec<String> {
 }
 
 async fn handle_view(
-    finder: &db::Resources,
+    finder: &kernel::db::Resources,
     json: bool,
     resource: &str,
     role: &str,
@@ -596,10 +600,10 @@ async fn handle_view(
 }
 
 async fn handle_create(
-    registry: &registry::Permissions,
+    registry: &kernel::registry::Permissions,
     json: bool,
-    resource: db::ResourceRow,
-    input: types::CreatePermissionInput,
+    resource: kernel::db::ResourceRow,
+    input: kernel::types::CreatePermissionInput,
 ) -> crate::Result<()> {
     let row = registry
         .create(input)
@@ -621,11 +625,11 @@ async fn handle_create(
 }
 
 async fn handle_update(
-    registry: &registry::Permissions,
+    registry: &kernel::registry::Permissions,
     json: bool,
-    resource_row: db::ResourceRow,
-    target: db::PermissionRow,
-    input: types::UpdatePermissionInput,
+    resource_row: kernel::db::ResourceRow,
+    target: kernel::db::PermissionRow,
+    input: kernel::types::UpdatePermissionInput,
 ) -> crate::Result<()> {
     let updated = registry
         .update(target.id, input)
@@ -659,10 +663,10 @@ async fn handle_update(
 }
 
 async fn handle_delete(
-    registry: &registry::Permissions,
+    registry: &kernel::registry::Permissions,
     json: bool,
-    resource_row: db::ResourceRow,
-    target: db::PermissionRow,
+    resource_row: kernel::db::ResourceRow,
+    target: kernel::db::PermissionRow,
 ) -> crate::Result<()> {
     let deleted = registry
         .delete(target.id)
@@ -683,7 +687,7 @@ async fn handle_delete(
     // One query against `permissions` alone — cheaper than re-`find`ing,
     // which would re-read the resource and its fields too.
     let remaining = registry
-        .list(db::PermissionsFilter {
+        .list(kernel::db::PermissionsFilter {
             resource_id: Some(resource_row.id),
             role: None,
         })
@@ -723,7 +727,10 @@ async fn handle_delete(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors
 /// `fields/mod.rs`'s `require_resource`.
-async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<db::ResourceRow> {
+async fn require_resource(
+    finder: &kernel::db::Resources,
+    name: &str,
+) -> crate::Result<kernel::db::ResourceRow> {
     finder
         .find(name)
         .await
@@ -742,11 +749,11 @@ async fn require_resource(finder: &db::Resources, name: &str) -> crate::Result<d
 /// resource's permissions alongside it. The `role`/`action` match mirrors
 /// the predicate `pick_permission` uses at request time.
 async fn require_permission(
-    finder: &db::Resources,
+    finder: &kernel::db::Resources,
     resource: &str,
     role: &str,
     action: &str,
-) -> crate::Result<(db::ResourceRow, db::PermissionRow)> {
+) -> crate::Result<(kernel::db::ResourceRow, kernel::db::PermissionRow)> {
     let found = finder
         .find(resource)
         .await
@@ -800,7 +807,7 @@ fn patch_array(value: Option<&Value>, clear: bool) -> Patch<Vec<Value>> {
 }
 
 /// Whether a `filters`/`checks` column restricts anything. `None` and
-/// `Some([])` are equivalent "no restriction" states — `registry::authz`'s
+/// `Some([])` are equivalent "no restriction" states — `kernel::registry::authz`'s
 /// `filters_to_db` resolves both to `AllowAll` — so only a non-empty array
 /// counts.
 fn has_restriction(value: Option<&Value>) -> bool {
@@ -849,7 +856,7 @@ fn render_field_list(value: &Value) -> String {
 /// subcommand that renders one. `resource_name` is the caller's
 /// already-resolved resource name, shown in place of the row's raw
 /// `resource_id` uuid.
-fn identity(row: &db::PermissionRow, resource_name: &str) -> Vec<(&'static str, String)> {
+fn identity(row: &kernel::db::PermissionRow, resource_name: &str) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("id", row.id.to_string()),
         ("resource", resource_name.to_owned()),
@@ -1334,7 +1341,7 @@ mod tests {
     const TIMESTAMP: &str = "2026-08-12T03:04:05Z";
     const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-    fn sample_permission(extra: &Value) -> db::PermissionRow {
+    fn sample_permission(extra: &Value) -> kernel::db::PermissionRow {
         let mut base = serde_json::json!({
             "id": NIL_ID,
             "resource_id": NIL_ID,

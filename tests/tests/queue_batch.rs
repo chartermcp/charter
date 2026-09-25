@@ -16,9 +16,9 @@
 
 use std::time::{Duration, Instant};
 
-use db::{Batches, Pool};
 use integration_tests::{raw_postgres, step};
-use queue::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
+use kernel::db::{Batches, Pool};
+use kernel::jobs::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use testcontainers::ContainerAsync;

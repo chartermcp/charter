@@ -10,6 +10,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+kernel = { path = "../kernel" }
 calamine = { version = "0.35.0", features = ["dates"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -19,20 +20,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # detection so `ContentArrangement::Dynamic` wraps against the actual
 # terminal instead of a guessed width.
 comfy-table = { version = "8", features = ["tty"] }
-config = { path = "../config" }
 crossterm = "0.29"
 csv_import = { path = "../csv_import" }
-db = { path = "../db" }
 mcp_server = { path = "../mcp_server" }
 otel = { path = "../otel" }
-queue = { path = "../queue" }
-registry = { path = "../registry" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 server = { path = "../server" }
 thiserror = "2"
-types = { path = "../types" }
-validation = { path = "../validation" }
 # `migrate`, `import` and `mcp` each build a current-thread runtime; `serve` and
 # `dev` hand a `ConnectOptions` to `server`, which builds its own multi-thread
 # one. Feature list carried over from the root manifest unchanged.

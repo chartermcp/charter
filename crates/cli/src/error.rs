@@ -273,7 +273,7 @@ struct Inner {
     summary: String,
     /// The underlying message, a path, or a constraint name.
     detail: Option<String>,
-    fields: Vec<validation::FieldError>,
+    fields: Vec<kernel::validation::FieldError>,
     /// Concrete remedies, in the order worth trying them.
     next_steps: Vec<String>,
 }
@@ -306,7 +306,7 @@ impl CliError {
 
     /// Attach the per-field failures behind a validation error.
     #[must_use]
-    pub fn with_fields(mut self, fields: Vec<validation::FieldError>) -> Self {
+    pub fn with_fields(mut self, fields: Vec<kernel::validation::FieldError>) -> Self {
         self.0.fields = fields;
         self
     }
@@ -337,7 +337,7 @@ impl CliError {
         self.0.detail.as_deref()
     }
 
-    pub fn fields(&self) -> &[validation::FieldError] {
+    pub fn fields(&self) -> &[kernel::validation::FieldError] {
         &self.0.fields
     }
 
@@ -486,8 +486,8 @@ impl From<serde_json::Error> for CliError {
 mod tests {
     use super::*;
 
-    fn field(name: &str, code: &'static str, message: &str) -> validation::FieldError {
-        validation::FieldError {
+    fn field(name: &str, code: &'static str, message: &str) -> kernel::validation::FieldError {
+        kernel::validation::FieldError {
             field: name.to_owned(),
             code,
             message: message.to_owned(),

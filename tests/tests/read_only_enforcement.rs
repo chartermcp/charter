@@ -2,7 +2,7 @@
 //! even when matching create/update/delete permissions exist, while GET still
 //! works for a role that has `read`.
 //!
-//! Permissions are seeded directly via `db::Permissions` before any request
+//! Permissions are seeded directly via `kernel::db::Permissions` before any request
 //! touches the resource, so nothing is cached yet — same setup as
 //! `permissions_enforcement.rs`.
 
@@ -18,11 +18,11 @@
 
 use std::sync::Arc;
 
-use db::{
+use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
+use kernel::db::{
     AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
     ResourceFields, Resources,
 };
-use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -47,7 +47,7 @@ async fn seed_read_only_resource(app: &TestApp) -> Uuid {
         .await
         .expect("create resource");
 
-    let manager = db::schema_manager(&app.pool);
+    let manager = kernel::db::schema_manager(&app.pool);
     manager
         .ensure_table(RESOURCE)
         .await
@@ -89,7 +89,7 @@ async fn seed_read_only_resource(app: &TestApp) -> Uuid {
             .expect("seed permission");
     }
 
-    let table = db::safe_table_name(RESOURCE);
+    let table = kernel::db::safe_table_name(RESOURCE);
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" (data) VALUES (jsonb_build_object('title', 'Sample')) \
          RETURNING id"

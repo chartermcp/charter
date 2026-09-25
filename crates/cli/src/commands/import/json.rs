@@ -27,7 +27,7 @@ pub(super) struct KindDiff {
 }
 
 impl KindDiff {
-    pub(super) const fn from_counts(counts: config::Counts) -> Self {
+    pub(super) const fn from_counts(counts: kernel::registry_config::Counts) -> Self {
         Self {
             created: counts.created,
             updated: counts.updated,
@@ -51,7 +51,7 @@ pub(super) struct ConfigPreview<'a> {
     pub bindings: KindDiff,
     pub permissions: KindDiff,
     pub webhooks: KindDiff,
-    pub config: &'a config::Config,
+    pub config: &'a kernel::registry_config::Config,
 }
 
 /// `--json` shape for `import excel|csv` without `--apply`: the config the run
@@ -59,7 +59,7 @@ pub(super) struct ConfigPreview<'a> {
 #[derive(Serialize)]
 pub(super) struct Preview<'a> {
     pub path: String,
-    pub config: &'a config::Config,
+    pub config: &'a kernel::registry_config::Config,
     pub resources: Vec<ResourcePreview<'a>>,
 }
 

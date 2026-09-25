@@ -15,13 +15,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use db::Webhooks;
+use kernel::db::Webhooks;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-pub use types::limits::MAX_WEBHOOK_ATTEMPTS;
-use types::limits::MAX_WEBHOOK_ATTEMPTS_BUDGET;
+pub use kernel::types::limits::MAX_WEBHOOK_ATTEMPTS;
+use kernel::types::limits::MAX_WEBHOOK_ATTEMPTS_BUDGET;
 
 /// Attempts allowed when the row carries no `retry_config`.
 const DEFAULT_MAX_ATTEMPTS: u32 = 5;
@@ -42,12 +42,12 @@ pub struct WebhookDeliveryJob {
     pub trace: Option<otel::TraceContext>,
 }
 
-impl queue::Job for WebhookDeliveryJob {
+impl kernel::jobs::Job for WebhookDeliveryJob {
     const JOB_TYPE: &'static str = "webhooks.deliver";
     const QUEUE: &'static str = "webhooks";
     const MAX_ATTEMPTS: i32 = MAX_WEBHOOK_ATTEMPTS_BUDGET;
 
-    async fn handle(self, ctx: queue::JobContext) -> Result<(), queue::JobError> {
+    async fn handle(self, ctx: kernel::jobs::JobContext) -> Result<(), kernel::jobs::JobError> {
         let webhook = match Webhooks::new(Arc::clone(&ctx.db))
             .get(self.webhook_id)
             .await
@@ -58,7 +58,7 @@ impl queue::Job for WebhookDeliveryJob {
                 return Ok(());
             }
             Err(err) => {
-                return Err(queue::JobError::msg(format!(
+                return Err(kernel::jobs::JobError::msg(format!(
                     "load webhook({}): {err}",
                     self.webhook_id
                 )));
@@ -122,7 +122,7 @@ impl queue::Job for WebhookDeliveryJob {
         scope.resource(&self.event);
 
         let body = serde_json::to_vec(&self.payload)
-            .map_err(|e| queue::JobError::msg(format!("serialize payload: {e}")))?;
+            .map_err(|e| kernel::jobs::JobError::msg(format!("serialize payload: {e}")))?;
 
         let mut req = client
             .post(&webhook.url)
@@ -149,7 +149,7 @@ impl queue::Job for WebhookDeliveryJob {
         let response = scope
             .run(req.body(body).send())
             .await
-            .map_err(|e| queue::JobError::msg(format!("POST {}: {e}", webhook.url)))?;
+            .map_err(|e| kernel::jobs::JobError::msg(format!("POST {}: {e}", webhook.url)))?;
 
         let status = response.status();
         if status.is_success() {
@@ -162,7 +162,7 @@ impl queue::Job for WebhookDeliveryJob {
             Ok(())
         } else {
             // Non-2xx is retryable.
-            Err(queue::JobError::msg(format!(
+            Err(kernel::jobs::JobError::msg(format!(
                 "webhook {} returned status {}",
                 webhook.url,
                 status.as_u16()
@@ -186,9 +186,12 @@ fn retry_max_attempts(config: Option<&Value>) -> u32 {
 
 /// Client that can only dial `host` at the SSRF-vetted `addrs`. Built per
 /// delivery because `resolve` is a builder option, not a per-request one.
-fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, queue::JobError> {
+fn pinned_client(
+    host: &str,
+    addrs: &[SocketAddr],
+) -> Result<reqwest::Client, kernel::jobs::JobError> {
     let Some((first, rest)) = addrs.split_first() else {
-        return Err(queue::JobError::msg("no vetted addresses to pin"));
+        return Err(kernel::jobs::JobError::msg("no vetted addresses to pin"));
     };
 
     let mut builder = reqwest::Client::builder()
@@ -204,18 +207,18 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, qu
 
     builder
         .build()
-        .map_err(|e| queue::JobError::msg(format!("http client: {e}")))
+        .map_err(|e| kernel::jobs::JobError::msg(format!("http client: {e}")))
 }
 
 /// HMAC-SHA256 of `body` keyed by `secret`, lowercase hex. Kept fallible to
 /// avoid an `unwrap`/`expect`, though `new_from_slice` accepts any key length
 /// so this never errors in practice.
-fn sign(secret: &[u8], body: &[u8]) -> Result<String, queue::JobError> {
+fn sign(secret: &[u8], body: &[u8]) -> Result<String, kernel::jobs::JobError> {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
 
     let mut mac = <Hmac<Sha256>>::new_from_slice(secret)
-        .map_err(|e| queue::JobError::msg(format!("invalid hmac key: {e}")))?;
+        .map_err(|e| kernel::jobs::JobError::msg(format!("invalid hmac key: {e}")))?;
     mac.update(body);
     let bytes = mac.finalize().into_bytes();
     let mut out = String::with_capacity(bytes.len() * 2);

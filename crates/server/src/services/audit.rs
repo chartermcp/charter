@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use ledger::{AppendRecord, Ledger};
+use kernel::ledger::{AppendRecord, Ledger};
 
 /// Append a fully-built audit record, logging (but not propagating) failures.
 /// Used by the dynamic [`resource`](super::resource) service, which builds

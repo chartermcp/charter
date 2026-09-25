@@ -6,8 +6,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequestParts, Query as AxumQuery};
 use axum::http::request::Parts;
 use axum::response::Response;
+use kernel::validation::{ErrorDocument, ErrorSource, JsonApiError};
 use serde::de::DeserializeOwned;
-use validation::{ErrorDocument, ErrorSource, JsonApiError};
 
 /// Drop-in replacement for `axum::extract::Query<T>`; same `Query(value)`
 /// destructuring, but a failed parse rejects with an `ErrorDocument` instead
@@ -137,7 +137,7 @@ mod tests {
             err.headers()
                 .get(axum::http::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok()),
-            Some(validation::JSONAPI_CONTENT_TYPE)
+            Some(kernel::validation::JSONAPI_CONTENT_TYPE)
         );
     }
 }

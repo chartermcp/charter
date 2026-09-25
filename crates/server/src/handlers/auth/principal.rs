@@ -10,7 +10,7 @@ use axum::http::header::COOKIE;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::{Key, SignedCookieJar};
 use chrono::Utc;
-use db::auth::{SessionRow, UserRow};
+use kernel::db::auth::{SessionRow, UserRow};
 use uuid::Uuid;
 
 use crate::http::bearer_token;
@@ -68,7 +68,7 @@ impl Principal {
     }
 }
 
-impl registry::authz::Claims for Principal {
+impl kernel::registry::authz::Claims for Principal {
     /// `id` is the acting user; anything else is unknown and fails closed.
     fn resolve(&self, claim: &str) -> Option<serde_json::Value> {
         match claim {

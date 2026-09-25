@@ -1,23 +1,23 @@
-//! The MCP tool surface over the [`db::Database`] port and the [`registry`]
+//! The MCP tool surface over the [`kernel::db::Database`] port and the [`registry`]
 //! validate-then-persist layer: `get_record`/`list_records` wrap the port
 //! (gated on the addressed resource existing and being enabled, and on the
 //! configured [`DatabaseService::mcp_role`]'s read permission — see
-//! [`registry::authz`]), the schema-mutation tools wrap
-//! `registry::{Resources, Fields, ResourceFields, Permissions}`.
+//! [`kernel::registry::authz`]), the schema-mutation tools wrap
+//! `kernel::registry::{Resources, Fields, ResourceFields, Permissions}`.
 //!
 //! Filter, sort, and paging semantics must stay in sync with the HTTP query
 //! grammar in `crates/server/src/http/list_query.rs`. Authorization semantics
 //! (permission lookup, field projection, row filters) must stay in sync with
 //! the HTTP data plane in `crates/server/src/services/resource/mod.rs`, both
-//! built on the shared [`registry::authz`].
+//! built on the shared [`kernel::registry::authz`].
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::Router;
-use db::{Database, Record, ResourceField};
-use registry::authz::{self, Action};
-use registry::{Fields, Permissions, RegistryError, ResourceFields, Resources};
+use kernel::db::{Database, Record, ResourceField};
+use kernel::registry::authz::{self, Action};
+use kernel::registry::{Fields, Permissions, RegistryError, ResourceFields, Resources};
 use rmcp::{
     ErrorData, Json, ServerHandler,
     handler::server::wrapper::Parameters,
@@ -653,7 +653,7 @@ impl DatabaseService {
         annotations(title = "List webhooks", read_only_hint = true, idempotent_hint = true)
     )]
     async fn list_webhooks(&self) -> Result<Json<ListWebhooksResult>, ErrorData> {
-        let webhooks = db::Webhooks::new(Arc::clone(&self.db))
+        let webhooks = kernel::db::Webhooks::new(Arc::clone(&self.db))
             .list()
             .await
             .map_err(|err| {
@@ -673,7 +673,7 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<GetWebhookParams>,
     ) -> Result<Json<GetWebhookResult>, ErrorData> {
-        let row = db::Webhooks::new(Arc::clone(&self.db))
+        let row = kernel::db::Webhooks::new(Arc::clone(&self.db))
             .get(params.webhook_id)
             .await
             .map_err(|err| {
@@ -701,8 +701,8 @@ impl DatabaseService {
                 None,
             ));
         }
-        let row = db::Webhooks::new(Arc::clone(&self.db))
-            .create(db::CreateWebhook {
+        let row = kernel::db::Webhooks::new(Arc::clone(&self.db))
+            .create(kernel::db::CreateWebhook {
                 name: params.name,
                 url: params.url,
                 event_pattern: params.event_pattern,
@@ -737,7 +737,7 @@ impl DatabaseService {
             "discards the subscription's URL, headers, retry policy, and field filter, and stops \
              every future delivery to it",
         )?;
-        let deleted = db::Webhooks::new(Arc::clone(&self.db))
+        let deleted = kernel::db::Webhooks::new(Arc::clone(&self.db))
             .delete(params.webhook_id)
             .await
             .map_err(|err| {
@@ -758,7 +758,7 @@ impl DatabaseService {
     ) -> Result<Json<ListUsersResult>, ErrorData> {
         let limit = params.limit.unwrap_or(100).clamp(1, 1000);
         let offset = params.offset.unwrap_or(0).max(0);
-        let users = db::auth::Users::new(Arc::clone(&self.db))
+        let users = kernel::db::auth::Users::new(Arc::clone(&self.db))
             .list(limit, offset)
             .await
             .map_err(|err| {
@@ -778,7 +778,7 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<GetUserParams>,
     ) -> Result<Json<GetUserResult>, ErrorData> {
-        let row = db::auth::Users::new(Arc::clone(&self.db))
+        let row = kernel::db::auth::Users::new(Arc::clone(&self.db))
             .get(params.user_id)
             .await
             .map_err(|err| {
@@ -921,8 +921,8 @@ fn group_of(name: &str) -> ToolGroup {
 async fn require_enabled_resource(
     db: &Arc<dyn Database>,
     table: &str,
-) -> Result<db::ResourceWithRelations, ErrorData> {
-    let found = db::Resources::new(Arc::clone(db))
+) -> Result<kernel::db::ResourceWithRelations, ErrorData> {
+    let found = kernel::db::Resources::new(Arc::clone(db))
         .find(table)
         .await
         .map_err(|err| registry_error(RegistryError::from(err)))?;
@@ -976,10 +976,10 @@ fn project_record_data(mut record: Record, visible: &[ResourceField]) -> Record 
     record
 }
 
-/// Resolve a resource name-or-UUID into its id via [`db::Resources::find`],
+/// Resolve a resource name-or-UUID into its id via [`kernel::db::Resources::find`],
 /// which accepts either form.
 async fn resolve_resource_id(db: &Arc<dyn Database>, id_or_name: &str) -> Result<Uuid, ErrorData> {
-    let found = db::Resources::new(Arc::clone(db))
+    let found = kernel::db::Resources::new(Arc::clone(db))
         .find(id_or_name)
         .await
         .map_err(|err| registry_error(RegistryError::from(err)))?;
@@ -994,7 +994,7 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::Utc;
-    use db::{
+    use kernel::db::{
         Database, DatabaseError, DatabaseResult, DbFilter, DbListQuery, PermissionRow, Record,
         ResourceField, ResourceRow, Transaction,
     };
@@ -1009,7 +1009,7 @@ mod tests {
     };
 
     /// An in-memory [`Database`] standing in for Postgres, just enough to
-    /// drive `db::Resources::find`'s fixed queries and the direct
+    /// drive `kernel::db::Resources::find`'s fixed queries and the direct
     /// `get`/`list` calls `get_record`/`list_records` make.
     #[derive(Clone, Default)]
     struct FakeDb {
@@ -1132,8 +1132,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Database for FakeDb {
-        fn dialect(&self) -> db::Dialect {
-            db::Dialect::Postgres
+        fn dialect(&self) -> kernel::db::Dialect {
+            kernel::db::Dialect::Postgres
         }
 
         async fn ping(&self) -> DatabaseResult<()> {
@@ -1214,7 +1214,7 @@ mod tests {
             ))
         }
 
-        // Mirrors the fixed SQL `db::Resources::find` issues, just enough to
+        // Mirrors the fixed SQL `kernel::db::Resources::find` issues, just enough to
         // resolve a resource by name or id plus its fields and permissions.
         async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
             if sql.contains("FROM metadata_resource_fields rf") {

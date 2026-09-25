@@ -221,8 +221,8 @@ mod tests {
             "charter",
             "cli::telemetry",
             "server::handlers::records",
-            "db::postgres",
-            "queue::worker",
+            "kernel::db::postgres",
+            "kernel::jobs::worker",
             "sqlx::query",
             "axum::routing",
         ] {

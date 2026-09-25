@@ -1,5 +1,5 @@
 //! Handler-facing application state: the infrastructure backends later
-//! subsystems build on ([`db::Database`] port, native [`Pool`], [`Ledger`] and
+//! subsystems build on ([`kernel::db::Database`] port, native [`Pool`], [`Ledger`] and
 //! [`Queue`]) plus the [`AuthState`] auth-dependency bundle used by the
 //! authentication middleware.
 
@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use axum::extract::FromRef;
 use axum_extra::extract::cookie::Key;
-use db::{Database, Ledger, Pool};
-use queue::Queue;
-use runtime::Runtime;
+use kernel::db::{Database, Ledger, Pool};
+use kernel::jobs::Queue;
+use kernel::v1::Runtime;
 
 use crate::middleware::resource_cache::ResourceCache;
 use crate::services::auth::config::RuntimeProfile;
@@ -20,12 +20,12 @@ use crate::services::control_plane::{ControlPlaneAuth, LocalAdminAuth};
 ///
 /// Assembled by the binary's startup code and handed to
 /// [`AppState::from_backends`]; bare-pool constructors derive them from a
-/// single `db::Pool` instead.
+/// single `kernel::db::Pool` instead.
 pub struct Backends {
     /// Backend-agnostic record/registry data port; also backs the typed
-    /// `db::auth::*` repositories via [`AuthState`].
+    /// `kernel::db::auth::*` repositories via [`AuthState`].
     pub db: Arc<dyn Database>,
-    /// Native sqlx pool, for the schema [`db::Manager`] and ledger/queue.
+    /// Native sqlx pool, for the schema [`kernel::db::Manager`] and ledger/queue.
     pub pool: Pool,
     /// Audit-trail port.
     pub ledger: Arc<dyn Ledger>,
@@ -56,7 +56,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Construct from a raw `db::Pool`, deriving `db`/`ledger`/`queue` from it
+    /// Construct from a raw `kernel::db::Pool`, deriving `db`/`ledger`/`queue` from it
     /// and auth config from the environment. Use [`AppState::with_telemetry`]
     /// for real telemetry.
     ///
@@ -152,11 +152,11 @@ impl AppState {
     /// handle. Callers wanting real telemetry chain [`AppState::with_telemetry`].
     fn from_pool(pool: Pool, config: AuthConfig) -> Self {
         let telemetry = otel::noop();
-        let db = db::database_for_pool(&pool, Arc::clone(&telemetry));
-        let ledger = ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
+        let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
+        let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
         let queue: Arc<dyn Queue> = match &pool {
-            Pool::Postgres(pg) => Arc::new(queue::PostgresQueue::new(pg.clone())),
-            Pool::Sqlite(sqlite) => Arc::new(queue::SqliteQueue::new(sqlite.clone())),
+            Pool::Postgres(pg) => Arc::new(kernel::jobs::PostgresQueue::new(pg.clone())),
+            Pool::Sqlite(sqlite) => Arc::new(kernel::jobs::SqliteQueue::new(sqlite.clone())),
         };
         let auth = AuthState::new(Arc::clone(&db), config);
         Self {
@@ -176,26 +176,26 @@ impl AppState {
     ///
     /// # Errors
     /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
-    pub async fn from_url(url: &str, profile: RuntimeProfile) -> db::DatabaseResult<Self> {
-        let pool = db::connect(&db::ConnectOptions::new(url))
+    pub async fn from_url(url: &str, profile: RuntimeProfile) -> kernel::db::DatabaseResult<Self> {
+        let pool = kernel::db::connect(&kernel::db::ConnectOptions::new(url))
             .await
-            .map_err(db::DatabaseError::from)?;
+            .map_err(kernel::db::DatabaseError::from)?;
         let config = auth_config_from_env(profile)?;
         Ok(Self::from_pool(pool, config))
     }
 
-    /// Construct from explicit [`db::ConnectOptions`], for callers that need
+    /// Construct from explicit [`kernel::db::ConnectOptions`], for callers that need
     /// to size the pool.
     ///
     /// # Errors
     /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
     pub async fn connect(
-        options: &db::ConnectOptions,
+        options: &kernel::db::ConnectOptions,
         profile: RuntimeProfile,
-    ) -> db::DatabaseResult<Self> {
-        let pool = db::connect(options)
+    ) -> kernel::db::DatabaseResult<Self> {
+        let pool = kernel::db::connect(options)
             .await
-            .map_err(db::DatabaseError::from)?;
+            .map_err(kernel::db::DatabaseError::from)?;
         let config = auth_config_from_env(profile)?;
         Ok(Self::from_pool(pool, config))
     }
@@ -217,7 +217,7 @@ impl AppState {
         Arc::clone(&self.db)
     }
 
-    /// The native sqlx pool, for the schema [`db::Manager`] and the
+    /// The native sqlx pool, for the schema [`kernel::db::Manager`] and the
     /// ledger/queue backends.
     pub fn pool(&self) -> Pool {
         self.pool.clone()
@@ -249,8 +249,8 @@ impl AppState {
     /// [`Backends`] should set telemetry when constructing instead.
     #[must_use]
     pub fn with_telemetry(mut self, telemetry: otel::Handle) -> Self {
-        self.db = db::database_for_pool(&self.pool, Arc::clone(&telemetry));
-        self.ledger = ledger::ledger_for_pool(&self.pool, Arc::clone(&telemetry));
+        self.db = kernel::db::database_for_pool(&self.pool, Arc::clone(&telemetry));
+        self.ledger = kernel::ledger::ledger_for_pool(&self.pool, Arc::clone(&telemetry));
         // Propagate the newly-instrumented `db` port into `AuthState` too, or
         // its repositories keep querying through the stale no-telemetry `Arc`.
         self.auth.set_db(Arc::clone(&self.db));
@@ -286,11 +286,12 @@ impl AppState {
 }
 
 /// Load [`AuthConfig`] from the environment, translating a validation
-/// failure into a [`db::DatabaseError`] so `from_url`/`connect` keep their
-/// existing `db::DatabaseResult` return type instead of gaining a second
+/// failure into a [`kernel::db::DatabaseError`] so `from_url`/`connect` keep their
+/// existing `kernel::db::DatabaseResult` return type instead of gaining a second
 /// public error type.
-fn auth_config_from_env(profile: RuntimeProfile) -> db::DatabaseResult<AuthConfig> {
-    AuthConfig::from_env(profile).map_err(|err| db::DatabaseError::Internal(err.to_string()))
+fn auth_config_from_env(profile: RuntimeProfile) -> kernel::db::DatabaseResult<AuthConfig> {
+    AuthConfig::from_env(profile)
+        .map_err(|err| kernel::db::DatabaseError::Internal(err.to_string()))
 }
 
 // Lets `SignedCookieJar` resolve its signing `Key` under `AppState`.

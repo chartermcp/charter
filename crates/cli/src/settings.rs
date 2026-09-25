@@ -29,11 +29,13 @@ pub(crate) fn database_url() -> crate::Result<String> {
 }
 
 /// Like [`database_url`], but for `charter dev`: an unset or empty
-/// `DATABASE_URL` falls back to [`db::DEFAULT_DEV_SQLITE_URL`].
+/// `DATABASE_URL` falls back to [`kernel::db::DEFAULT_DEV_SQLITE_URL`].
 pub(crate) fn database_url_or_dev_default() -> crate::Result<String> {
     match std::env::var("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => Ok(url),
-        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(db::DEFAULT_DEV_SQLITE_URL.to_owned()),
+        Ok(_) | Err(std::env::VarError::NotPresent) => {
+            Ok(kernel::db::DEFAULT_DEV_SQLITE_URL.to_owned())
+        }
         Err(std::env::VarError::NotUnicode(_)) => {
             required("DATABASE_URL", |key| std::env::var(key))
         }

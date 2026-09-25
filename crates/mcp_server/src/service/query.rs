@@ -1,6 +1,6 @@
 //! Filter-value coercion and query assembly: turns a [`super::dto::FilterParam`]/
 //! [`super::dto::SortParam`] list plus paging arguments into the port's
-//! [`db::DbListQuery`]. The MCP-surface analogue of the HTTP query grammar's
+//! [`kernel::db::DbListQuery`]. The MCP-surface analogue of the HTTP query grammar's
 //! `build_filter_value` in `crates/server/src/http/list_query.rs`.
 //!
 //! Field authorization (visible / `sortable` / `searchable`) is a separate
@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use db::{
+use kernel::db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
     ResourceField, escape_like_pattern, validate_like_pattern,
 };
@@ -338,7 +338,7 @@ fn scalar_to_string(value: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use db::{DbFilterOp, DbFilterValue, ResourceField};
+    use kernel::db::{DbFilterOp, DbFilterValue, ResourceField};
     use serde_json::{Value, json};
 
     use super::{
@@ -346,7 +346,7 @@ mod tests {
         authorize_list_params, build_query,
     };
 
-    /// `FilterOp` isn't a re-export of [`db::DbFilterOp`], so nothing forces
+    /// `FilterOp` isn't a re-export of [`kernel::db::DbFilterOp`], so nothing forces
     /// its wire vocabulary to track the canonical one — this walks every
     /// variant and checks its wire name against what it maps to.
     #[test]
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn like_pattern_over_max_length_is_rejected() {
-        let raw_pattern = "a".repeat(db::MAX_LIKE_PATTERN_LEN + 1);
+        let raw_pattern = "a".repeat(kernel::db::MAX_LIKE_PATTERN_LEN + 1);
         assert!(
             filter("title", FilterOp::Like, Some(json!(raw_pattern)))
                 .into_db()
@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn ilike_wildcard_dense_pattern_is_rejected() {
-        let raw_pattern = "%".repeat(db::MAX_LIKE_WILDCARDS + 1);
+        let raw_pattern = "%".repeat(kernel::db::MAX_LIKE_WILDCARDS + 1);
         assert!(
             filter("title", FilterOp::Ilike, Some(json!(raw_pattern)))
                 .into_db()

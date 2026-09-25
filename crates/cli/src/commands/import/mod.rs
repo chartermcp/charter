@@ -224,7 +224,7 @@ impl ImportArgs {
             ));
         };
 
-        let cfg = config::from_path(path_str).map_err(|e| {
+        let cfg = kernel::registry_config::from_path(path_str).map_err(|e| {
             crate::CliError::new(
                 crate::Code::ConfigInvalidFile,
                 format!("could not load the config at {path_str}"),
@@ -251,17 +251,20 @@ impl ImportArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            let store = config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            let store =
+                kernel::registry_config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
 
             if !apply {
                 let live = match store.export().await {
                     Ok(live) => live,
-                    Err(err) if err.is_undefined_table() => config::Config::default(),
+                    Err(err) if err.is_undefined_table() => {
+                        kernel::registry_config::Config::default()
+                    }
                     Err(err) => {
                         return Err(crate::CliError::new(
                             crate::Code::DbQueryFailed,
@@ -273,7 +276,9 @@ impl ImportArgs {
                 return Self::render_config_preview(ctx, path_str, &cfg, &live);
             }
 
-            db::migrate(&pool).await.map_err(crate::CliError::from)?;
+            kernel::db::migrate(&pool)
+                .await
+                .map_err(crate::CliError::from)?;
 
             // Status, not result: confirms a precondition, not the thing
             // `import` was invoked to produce.
@@ -305,10 +310,10 @@ impl ImportArgs {
     fn render_config_preview(
         ctx: &crate::Ctx,
         path: &str,
-        cfg: &config::Config,
-        live: &config::Config,
+        cfg: &kernel::registry_config::Config,
+        live: &kernel::registry_config::Config,
     ) -> crate::Result<()> {
-        let plan = config::diff(cfg, live);
+        let plan = kernel::registry_config::diff(cfg, live);
         let totals = plan.totals();
 
         if ctx.json {
@@ -339,7 +344,7 @@ impl ImportArgs {
             .resources
             .iter()
             .map(|entry| {
-                let source = if entry.change == config::Change::WouldRemain {
+                let source = if entry.change == kernel::registry_config::Change::WouldRemain {
                     live
                 } else {
                     cfg
@@ -400,7 +405,7 @@ impl ImportArgs {
             .webhooks
             .iter()
             .map(|entry| {
-                let source = if entry.change == config::Change::WouldRemain {
+                let source = if entry.change == kernel::registry_config::Change::WouldRemain {
                     live
                 } else {
                     cfg
@@ -425,30 +430,30 @@ impl ImportArgs {
         let orphans: Vec<Vec<String>> = plan
             .resources
             .iter()
-            .filter(|e| e.change == config::Change::WouldRemain)
+            .filter(|e| e.change == kernel::registry_config::Change::WouldRemain)
             .map(|e| vec!["resource".to_owned(), e.name.clone()])
             .chain(
                 plan.fields
                     .iter()
-                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .filter(|e| e.change == kernel::registry_config::Change::WouldRemain)
                     .map(|e| vec!["field".to_owned(), e.name.clone()]),
             )
             .chain(
                 plan.bindings
                     .iter()
-                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .filter(|e| e.change == kernel::registry_config::Change::WouldRemain)
                     .map(|e| vec!["binding".to_owned(), e.label()]),
             )
             .chain(
                 plan.permissions
                     .iter()
-                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .filter(|e| e.change == kernel::registry_config::Change::WouldRemain)
                     .map(|e| vec!["permission".to_owned(), e.label()]),
             )
             .chain(
                 plan.webhooks
                     .iter()
-                    .filter(|e| e.change == config::Change::WouldRemain)
+                    .filter(|e| e.change == kernel::registry_config::Change::WouldRemain)
                     .map(|e| vec!["webhook".to_owned(), e.name.clone()]),
             )
             .collect();
@@ -462,8 +467,8 @@ impl ImportArgs {
     fn render_config_applied(
         ctx: &crate::Ctx,
         path: &str,
-        imported: &config::ImportReport,
-        deleted: Option<&config::PruneReport>,
+        imported: &kernel::registry_config::ImportReport,
+        deleted: Option<&kernel::registry_config::PruneReport>,
     ) -> crate::Result<()> {
         let totals = imported.totals();
         if ctx.json {
@@ -472,7 +477,7 @@ impl ImportArgs {
                 created: totals.created,
                 updated: totals.updated,
                 unchanged: totals.unchanged,
-                deleted: deleted.map(config::PruneReport::total),
+                deleted: deleted.map(kernel::registry_config::PruneReport::total),
             });
         }
 
@@ -506,16 +511,18 @@ impl ImportArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            db::migrate(&pool).await.map_err(crate::CliError::from)?;
+            kernel::db::migrate(&pool)
+                .await
+                .map_err(crate::CliError::from)?;
             output::status(format_args!("Database schema initialized"))?;
 
             let cfg = infer::to_config(inferred);
-            config::Store::new(pool.clone())
+            kernel::registry_config::Store::new(pool.clone())
                 .with_telemetry(ctx.telemetry())
                 .import(&cfg)
                 .await
@@ -546,7 +553,7 @@ impl ImportArgs {
         ctx: &crate::Ctx,
         path: &Path,
         inferred: &[Inferred],
-        cfg: &config::Config,
+        cfg: &kernel::registry_config::Config,
         staged: &[(&str, load::Staged)],
     ) -> crate::Result<()> {
         if ctx.json {
@@ -667,12 +674,12 @@ impl ImportArgs {
 }
 
 /// Every permission has to name a resource, and every resource↔field binding
-/// has to name a field, that the same file declares: `config::Store::import`
+/// has to name a field, that the same file declares: `kernel::registry_config::Store::import`
 /// resolves those names against the file's own `resources`/`fields` lists
 /// only, never against what the database already has, so an undeclared name
 /// fails the whole import. Caught here to name every offender at once, and to
 /// catch them with no database at all.
-fn check_resource_references(cfg: &config::Config) -> crate::Result<()> {
+fn check_resource_references(cfg: &kernel::registry_config::Config) -> crate::Result<()> {
     let declared_resources: std::collections::HashSet<&str> =
         cfg.resources.iter().map(|r| r.name.as_str()).collect();
     let declared_fields: std::collections::HashSet<&str> =
@@ -899,7 +906,7 @@ mod tests {
 
     #[test]
     fn a_config_that_declares_every_resource_and_field_it_references_passes() {
-        let cfg = config::from_yaml(
+        let cfg = kernel::registry_config::from_yaml(
             "resources:\n  - name: posts\n    fields:\n      - field: title\nfields:\n  - name: \
              title\n    type: string\npermissions:\n  - resourceName: posts\n    role: public\n    \
              action: read\n",
@@ -913,7 +920,7 @@ mod tests {
     /// database is even reached.
     #[test]
     fn a_config_referencing_an_undeclared_resource_or_field_is_rejected() {
-        let cfg = config::from_yaml(
+        let cfg = kernel::registry_config::from_yaml(
             "resources:\n  - name: posts\n    fields:\n      - field: bio\npermissions:\n  - \
              resourceName: tags\n    role: public\n    action: read\n",
         )

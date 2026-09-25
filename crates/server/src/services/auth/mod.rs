@@ -17,10 +17,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum_extra::extract::cookie::Key;
-use db::Database;
-use db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users};
+use kernel::db::Database;
+use kernel::db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users};
 
-pub(crate) use config::AuthConfig;
+pub(crate) use self::config::AuthConfig;
 pub use credentials::PasswordPolicy;
 
 use cache::AuthCache;

@@ -3,10 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use db::{Database, ResourceField};
+use kernel::db::{Database, ResourceField};
+use kernel::validation::{ValidationErrors, Validator};
 use serde_json::{Map, Value};
 use uuid::Uuid;
-use validation::{ValidationErrors, Validator};
 
 /// Reject any relation value whose target row is missing or soft-deleted.
 pub(super) async fn ensure_relations(

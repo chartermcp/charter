@@ -20,8 +20,8 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use crate::prompt::Select;
+use kernel::types::Patch;
 use serde_json::Value;
-use types::Patch;
 use uuid::Uuid;
 
 use crate::{interactive, output};
@@ -204,16 +204,16 @@ impl FieldsArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            let db = db::database_for_pool(&pool, otel::noop());
-            let registry = registry::Fields::new(Arc::clone(&db));
-            // `db::Fields` has `get_by_name()`, which `registry::Fields`
+            let db = kernel::db::database_for_pool(&pool, otel::noop());
+            let registry = kernel::registry::Fields::new(Arc::clone(&db));
+            // `kernel::db::Fields` has `get_by_name()`, which `kernel::registry::Fields`
             // doesn't expose; used to resolve a field given as a name rather
             // than a uuid.
-            let finder = db::Fields::new(db);
+            let finder = kernel::db::Fields::new(db);
 
             match &self.command {
                 FieldsCommand::List => handle_list(&registry, ctx.json).await,
@@ -236,7 +236,7 @@ impl FieldsArgs {
                     };
                     let answers = resolve_answers(given, ctx.json, relations.is_some())?;
 
-                    let input = types::CreateFieldInput {
+                    let input = kernel::types::CreateFieldInput {
                         name: answers.name,
                         field_type: answers.field_type,
                         display_name: display_name.clone(),
@@ -262,7 +262,7 @@ impl FieldsArgs {
                     clear_relations,
                 } => {
                     let target = require_field(&finder, field).await?;
-                    let input = types::UpdateFieldInput {
+                    let input = kernel::types::UpdateFieldInput {
                         field_type: r#type.clone(),
                         display_name: patch_string(display_name.clone(), *clear_display_name),
                         description: patch_string(description.clone(), *clear_description),
@@ -356,7 +356,7 @@ impl Partial {
         let field_type = match self.field_type {
             Some(given) => given,
             None => interactive::select(
-                Select::new("Field type", types::FieldType::ALL.iter().copied()).default(0),
+                Select::new("Field type", kernel::types::FieldType::ALL.iter().copied()).default(0),
                 menus,
                 reader,
                 writer,
@@ -430,7 +430,7 @@ fn prompt_enum_values(
     Ok(interactive::split_list(&answer))
 }
 
-async fn handle_list(registry: &registry::Fields, json: bool) -> crate::Result<()> {
+async fn handle_list(registry: &kernel::registry::Fields, json: bool) -> crate::Result<()> {
     let rows = registry
         .list()
         .await
@@ -451,7 +451,7 @@ async fn handle_list(registry: &registry::Fields, json: bool) -> crate::Result<(
     crate::table::render(&["NAME", "TYPE"], &table_rows)
 }
 
-async fn handle_view(finder: &db::Fields, json: bool, field: &str) -> crate::Result<()> {
+async fn handle_view(finder: &kernel::db::Fields, json: bool, field: &str) -> crate::Result<()> {
     let target = require_field(finder, field).await?;
 
     if json {
@@ -461,9 +461,9 @@ async fn handle_view(finder: &db::Fields, json: bool, field: &str) -> crate::Res
 }
 
 async fn handle_create(
-    registry: &registry::Fields,
+    registry: &kernel::registry::Fields,
     json: bool,
-    input: types::CreateFieldInput,
+    input: kernel::types::CreateFieldInput,
 ) -> crate::Result<()> {
     let row = registry
         .create(input)
@@ -486,10 +486,10 @@ async fn handle_create(
 }
 
 async fn handle_update(
-    registry: &registry::Fields,
+    registry: &kernel::registry::Fields,
     json: bool,
-    target: db::FieldRow,
-    input: types::UpdateFieldInput,
+    target: kernel::db::FieldRow,
+    input: kernel::types::UpdateFieldInput,
 ) -> crate::Result<()> {
     let updated = registry
         .update(target.id, input)
@@ -516,9 +516,9 @@ async fn handle_update(
 }
 
 async fn handle_delete(
-    registry: &registry::Fields,
+    registry: &kernel::registry::Fields,
     json: bool,
-    target: db::FieldRow,
+    target: kernel::db::FieldRow,
 ) -> crate::Result<()> {
     let deleted = registry
         .delete(target.id)
@@ -554,7 +554,10 @@ async fn handle_delete(
 
 /// Resolve `field` (a UUID or a field name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op.
-async fn require_field(finder: &db::Fields, field: &str) -> crate::Result<db::FieldRow> {
+async fn require_field(
+    finder: &kernel::db::Fields,
+    field: &str,
+) -> crate::Result<kernel::db::FieldRow> {
     let found = if let Ok(id) = Uuid::parse_str(field) {
         finder.get(id).await.map_err(crate::CliError::from)?
     } else {
@@ -600,7 +603,7 @@ fn patch_value(value: Option<Value>, clear: bool) -> Patch<Value> {
 
 /// The label/value pairs describing a field definition, shared by every
 /// subcommand that renders one.
-fn identity(row: &db::FieldRow) -> Vec<(&'static str, String)> {
+fn identity(row: &kernel::db::FieldRow) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("id", row.id.to_string()),
         ("name", row.name.clone()),
@@ -962,7 +965,7 @@ mod tests {
     const TIMESTAMP: &str = "2026-08-12T03:04:05Z";
     const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-    fn sample_field(extra: &Value) -> db::FieldRow {
+    fn sample_field(extra: &Value) -> kernel::db::FieldRow {
         let mut base = serde_json::json!({
             "id": NIL_ID,
             "name": "title",

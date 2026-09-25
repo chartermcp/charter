@@ -42,10 +42,10 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::from_fn_with_state;
+use kernel::validation::ErrorDocument;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
-use validation::ErrorDocument;
 
 /// The `/registry` registry routes, already behind `require_admin`.
 ///
@@ -121,11 +121,11 @@ pub struct ServerOptions {
     pub registry_enabled: bool,
     /// Mounts the `/mcp` mcp server. Cleared by `--no-mcp`.
     pub mcp_enabled: bool,
-    /// Runs [`db::migrate`] once after connecting. Cleared by
+    /// Runs [`kernel::db::migrate`] once after connecting. Cleared by
     /// `--no-schema-init` / `CHARTER_DISABLE_SCHEMA_INIT` for deployments
     /// that migrate out-of-band and want a missing table to fail loudly.
     pub schema_init_enabled: bool,
-    /// Runs an embedded [`queue::Worker`] over [`jobs::QUEUES`] alongside the
+    /// Runs an embedded [`kernel::jobs::Worker`] over [`jobs::QUEUES`] alongside the
     /// HTTP server. On by default under `serve` (cleared by `--no-worker`);
     /// always on under `charter dev`.
     pub worker_enabled: bool,
@@ -159,7 +159,7 @@ impl Default for ServerOptions {
 }
 
 /// In-flight job cap for the embedded worker when nothing says otherwise.
-/// Matches `queue::Worker`'s own default.
+/// Matches `kernel::jobs::Worker`'s own default.
 pub const DEFAULT_WORKER_CONCURRENCY: usize = 4;
 
 /// Request body cap applied to every route that doesn't ask for a larger one.
@@ -266,7 +266,7 @@ pub struct Server {
     addr: SocketAddr,
     /// Postgres connection settings, resolved by the caller and passed in so
     /// this crate stays free of environment lookups.
-    db: db::ConnectOptions,
+    db: kernel::db::ConnectOptions,
     workers: Option<usize>,
     /// Binary's `CARGO_PKG_VERSION`, shown in the docs header.
     version: &'static str,
@@ -278,7 +278,7 @@ impl Server {
     /// runtime to the host's available parallelism.
     pub const fn new(
         addr: SocketAddr,
-        db: db::ConnectOptions,
+        db: kernel::db::ConnectOptions,
         workers: Option<usize>,
         version: &'static str,
         options: ServerOptions,
@@ -326,7 +326,7 @@ impl Server {
             // sqlx skips already-applied versions, so this is a no-op on an
             // already-migrated database.
             if self.options.schema_init_enabled {
-                db::migrate(&state.pool())
+                kernel::db::migrate(&state.pool())
                     .await
                     .map_err(std::io::Error::other)?;
             } else {

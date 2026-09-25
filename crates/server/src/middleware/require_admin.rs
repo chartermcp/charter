@@ -5,15 +5,15 @@
 //! Being an operator is the entire decision, so there is no "allowed in but not
 //! permitted" case and no `403` — every failure is the same `401`.
 //!
-//! On success the operator is stashed as a [`ledger::Actor`], which is how
+//! On success the operator is stashed as a [`kernel::ledger::Actor`], which is how
 //! write handlers record who made a change without depending on this module.
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
-use ledger::{Actor, Entity};
-use validation::{ErrorDocument, codes};
+use kernel::ledger::{Actor, Entity};
+use kernel::validation::{ErrorDocument, codes};
 
 use crate::state::AppState;
 

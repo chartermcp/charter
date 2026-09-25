@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use db::{
+use kernel::db::{
     Database, Permissions, PermissionsFilter, ResourceField, ResourceFields, ResourceFieldsFilter,
     ResourceRow, Resources,
 };

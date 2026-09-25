@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
-use db::{
+use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
+use kernel::db::{
     AttachField, CreateField, CreatePermission, CreateResource, Database, Fields, Manager,
     Permissions, ResourceFields, Resources,
 };
@@ -65,7 +65,7 @@ pub async fn start_db() -> TestDb {
         .await
         .expect("connect to test postgres");
 
-    db::migrate(&db::Pool::Postgres(pool.clone()))
+    kernel::db::migrate(&kernel::db::Pool::Postgres(pool.clone()))
         .await
         .expect("apply schema");
 
@@ -90,7 +90,7 @@ pub async fn seed_user(pool: &PgPool) -> Uuid {
 
 /// Seed a user with an explicit `role` (`"admin"` is what passes `require_admin`).
 pub async fn seed_user_with_role(pool: &PgPool, role: &str) -> Uuid {
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
     Users::new(db)
         .create(CreateUser {
             name: "Test User".to_owned(),
@@ -107,7 +107,7 @@ pub async fn seed_user_with_role(pool: &PgPool, role: &str) -> Uuid {
 /// Mint an API key for `user_id` and return the plaintext bearer token.
 pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
     let plaintext = format!("crt_{}", Uuid::new_v4().simple());
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
     ApiKeys::new(db)
         .create(CreateApiKey {
             user_id,
@@ -123,7 +123,7 @@ pub async fn mint_api_key(pool: &PgPool, user_id: Uuid) -> String {
 
 /// Seed a control-plane operator and return a plaintext API key they own.
 pub async fn seed_admin_key(pool: &PgPool) -> String {
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
     let users = Users::new(db);
     let user = users
         .create(CreateUser {
@@ -227,7 +227,7 @@ pub async fn register_resource(
     fields: &[FieldSpec],
     perms: &[PermSpec],
 ) -> Uuid {
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db: Arc<dyn Database> = Arc::new(kernel::db::Postgres::new(pool.clone()));
 
     let resource = Resources::new(Arc::clone(&db))
         .create(CreateResource {

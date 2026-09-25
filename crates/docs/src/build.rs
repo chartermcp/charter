@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use db::{ResourceField, ResourceRow};
+use kernel::db::{ResourceField, ResourceRow};
 use serde_json::{Map, Value};
 
 use crate::example;
@@ -20,8 +20,8 @@ use crate::model::{
 const JSONAPI: &str = "application/vnd.api+json";
 
 /// Canonical operator order for a tidy filter list, sourced from
-/// `db::DbFilterOp::ALL` (also consumed by `operators_for` in openapi/spec.rs).
-const OP_ORDER: &[&str] = db::DbFilterOp::ALL;
+/// `kernel::db::DbFilterOp::ALL` (also consumed by `operators_for` in openapi/spec.rs).
+const OP_ORDER: &[&str] = kernel::db::DbFilterOp::ALL;
 
 /// Structural (non-filter) list query parameters, in display order.
 const STRUCTURAL: &[&str] = &["_limit", "_offset", "_sort", "fields", "include"];
@@ -402,10 +402,10 @@ fn property_doc(
     if let Some(rel) = field.and_then(ResourceField::relation) {
         "relation".clone_into(&mut type_label);
         let cardinality = match &rel.cardinality {
-            db::Cardinality::ManyToOne => "many-to-one",
-            db::Cardinality::OneToMany => "one-to-many",
-            db::Cardinality::ManyToMany => "many-to-many",
-            db::Cardinality::Unknown(other) => other.as_str(),
+            kernel::db::Cardinality::ManyToOne => "many-to-one",
+            kernel::db::Cardinality::OneToMany => "one-to-many",
+            kernel::db::Cardinality::ManyToMany => "many-to-many",
+            kernel::db::Cardinality::Unknown(other) => other.as_str(),
         };
         constraints.push(format!("\u{2192} {} ({cardinality})", rel.resource));
         let include_as = rel.name.as_deref().unwrap_or(name);
@@ -991,7 +991,7 @@ fn capitalize(word: &str) -> String {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use db::{PermissionRow, ResourceRow};
+    use kernel::db::{PermissionRow, ResourceRow};
     use serde_json::json;
     use uuid::Uuid;
 

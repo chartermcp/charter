@@ -4,10 +4,10 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::auth::CreateApiKey;
+use kernel::db::auth::CreateApiKey;
+use kernel::validation::{Document, Valid, resource};
 use serde_json::{Value, json};
 use uuid::Uuid;
-use validation::{Document, Valid, resource};
 
 use crate::handlers::auth::inputs::{ApiKeySummary, CreateApiKeyRequest};
 use crate::handlers::auth::principal::Principal;

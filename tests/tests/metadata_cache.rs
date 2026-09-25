@@ -359,7 +359,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
 
     // The admin API only writes registry metadata; the physical table still
     // needs direct provisioning (there's no HTTP endpoint for that).
-    let manager = db::schema_manager(&app.pool);
+    let manager = kernel::db::schema_manager(&app.pool);
     manager
         .ensure_table("widgets_cache_delete")
         .await

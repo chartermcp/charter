@@ -10,13 +10,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use csv_import::{PreviewReport, RowErrors, parse_csv};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use uuid::Uuid;
-use validation::{
+use kernel::validation::{
     Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors, codes,
     map_db_failure,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use crate::context::{Action, ResourceContext};
 use crate::handlers::auth::principal::Principal;
@@ -142,7 +142,7 @@ pub(crate) struct StoreData {
 
 impl Validate for StoreRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
-        let mut v = validation::Validator::new();
+        let mut v = kernel::validation::Validator::new();
         if let Some(rel) = &self.data.relationships
             && !rel.is_null()
             && rel.as_object().is_none_or(|o| !o.is_empty())
@@ -551,11 +551,11 @@ fn tag(scope: &otel::Scope, code: &'static str, message: &str) {
     scope.error(code, message);
 }
 
-fn first_param_code(errors: &[validation::ParamError]) -> &'static str {
+fn first_param_code(errors: &[kernel::validation::ParamError]) -> &'static str {
     errors.first().map_or(codes::BAD_REQUEST, |e| e.code)
 }
 
-fn first_field_code(errors: &[validation::FieldError]) -> &'static str {
+fn first_field_code(errors: &[kernel::validation::FieldError]) -> &'static str {
     errors.first().map_or(codes::VALIDATION_ERROR, |e| e.code)
 }
 

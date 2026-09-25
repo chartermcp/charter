@@ -4,7 +4,7 @@
 
 use axum::http::header;
 use chrono::{DateTime, Utc};
-use db::auth::{CreateAccount, CreateSession, CreateUser};
+use kernel::db::auth::{CreateAccount, CreateSession, CreateUser};
 use serde::Deserialize;
 use serde_json::Value;
 use subtle::ConstantTimeEq;
@@ -451,7 +451,7 @@ async fn upsert_user_and_account(
             // between the lookup above and here. Adopt that row rather than
             // failing the login, but through the same verified-email gate the
             // non-racing path uses.
-            Err(db::Error::UniqueViolation { constraint, .. })
+            Err(kernel::db::Error::UniqueViolation { constraint, .. })
                 if constraint.as_deref() == Some("metadata_idx_users_email") =>
             {
                 let existing = users
@@ -735,16 +735,20 @@ mod tests {
     struct UnreachableDb;
 
     #[async_trait::async_trait]
-    impl db::Database for UnreachableDb {
-        fn dialect(&self) -> db::Dialect {
-            db::Dialect::Postgres
+    impl kernel::db::Database for UnreachableDb {
+        fn dialect(&self) -> kernel::db::Dialect {
+            kernel::db::Dialect::Postgres
         }
 
-        async fn ping(&self) -> db::DatabaseResult<()> {
+        async fn ping(&self) -> kernel::db::DatabaseResult<()> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn insert(&self, _table: &str, _data: &Value) -> db::DatabaseResult<db::Record> {
+        async fn insert(
+            &self,
+            _table: &str,
+            _data: &Value,
+        ) -> kernel::db::DatabaseResult<kernel::db::Record> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
@@ -752,16 +756,16 @@ mod tests {
             &self,
             _table: &str,
             _id: Uuid,
-            _scope: &[db::DbFilter],
-        ) -> db::DatabaseResult<Option<db::Record>> {
+            _scope: &[kernel::db::DbFilter],
+        ) -> kernel::db::DatabaseResult<Option<kernel::db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
         async fn list(
             &self,
             _table: &str,
-            _query: &db::DbListQuery,
-        ) -> db::DatabaseResult<Vec<db::Record>> {
+            _query: &kernel::db::DbListQuery,
+        ) -> kernel::db::DatabaseResult<Vec<kernel::db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
@@ -769,16 +773,16 @@ mod tests {
             &self,
             _table: &str,
             _ids: &[Uuid],
-            _scope: &[db::DbFilter],
-        ) -> db::DatabaseResult<Vec<db::Record>> {
+            _scope: &[kernel::db::DbFilter],
+        ) -> kernel::db::DatabaseResult<Vec<kernel::db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
         async fn count(
             &self,
             _table: &str,
-            _filter: Option<&db::DbListQuery>,
-        ) -> db::DatabaseResult<i64> {
+            _filter: Option<&kernel::db::DbListQuery>,
+        ) -> kernel::db::DatabaseResult<i64> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
@@ -787,8 +791,8 @@ mod tests {
             _table: &str,
             _id: Uuid,
             _data: &Value,
-            _scope: &[db::DbFilter],
-        ) -> db::DatabaseResult<Option<db::Record>> {
+            _scope: &[kernel::db::DbFilter],
+        ) -> kernel::db::DatabaseResult<Option<kernel::db::Record>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
@@ -796,24 +800,28 @@ mod tests {
             &self,
             _table: &str,
             _id: Uuid,
-            _scope: &[db::DbFilter],
-        ) -> db::DatabaseResult<bool> {
+            _scope: &[kernel::db::DbFilter],
+        ) -> kernel::db::DatabaseResult<bool> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
         async fn scope_admits(
             &self,
             _candidate: &Value,
-            _scope: &[db::DbFilter],
-        ) -> db::DatabaseResult<bool> {
+            _scope: &[kernel::db::DbFilter],
+        ) -> kernel::db::DatabaseResult<bool> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn execute(&self, _sql: &str, _params: &[Value]) -> db::DatabaseResult<Vec<Value>> {
+        async fn execute(
+            &self,
+            _sql: &str,
+            _params: &[Value],
+        ) -> kernel::db::DatabaseResult<Vec<Value>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn begin(&self) -> db::DatabaseResult<Box<dyn db::Transaction>> {
+        async fn begin(&self) -> kernel::db::DatabaseResult<Box<dyn kernel::db::Transaction>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
     }

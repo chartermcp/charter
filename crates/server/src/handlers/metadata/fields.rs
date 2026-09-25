@@ -1,4 +1,4 @@
-//! `/registry/fields` CRUD, over the [`registry::Fields`]
+//! `/registry/fields` CRUD, over the [`kernel::registry::Fields`]
 //! validate-then-persist wrapper.
 //!
 //! Fields are reusable definitions with no resource of their own; the
@@ -8,11 +8,11 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use db::FieldRow;
+use kernel::db::FieldRow;
+use kernel::types::{CreateFieldInput, UpdateFieldInput};
+use kernel::validation::Parsed;
 use serde_json::json;
-use types::{CreateFieldInput, UpdateFieldInput};
 use uuid::Uuid;
-use validation::Parsed;
 
 use crate::handlers::metadata::error::MetadataError;
 use crate::handlers::metadata::jsonapi::{AsResource, Collection, Created, Document, Resource};
@@ -45,7 +45,7 @@ impl AsResource for FieldRow {
 pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "fields", async {
-        let rows = registry::Fields::new(state.db()).list().await?;
+        let rows = kernel::registry::Fields::new(state.db()).list().await?;
         Ok(Collection {
             data: rows.iter().map(AsResource::as_resource).collect(),
         })
@@ -59,7 +59,7 @@ pub(crate) async fn get(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "fields", async {
-        let row = registry::Fields::new(state.db())
+        let row = kernel::registry::Fields::new(state.db())
             .get(id)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -76,7 +76,9 @@ pub(crate) async fn create(
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "fields", async {
-        let row = registry::Fields::new(state.db()).create(body).await?;
+        let row = kernel::registry::Fields::new(state.db())
+            .create(body)
+            .await?;
         // A fresh definition isn't bound to any resource yet, so nothing in
         // the cache can be stale — invalidated anyway since mutations here
         // are rare and this keeps the three handlers symmetric.
@@ -95,7 +97,7 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "fields", async {
-        let row = registry::Fields::new(state.db())
+        let row = kernel::registry::Fields::new(state.db())
             .update(id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -113,7 +115,7 @@ pub(crate) async fn delete(
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "fields", async {
-        if registry::Fields::new(state.db()).delete(id).await? {
+        if kernel::registry::Fields::new(state.db()).delete(id).await? {
             state.resource_cache().invalidate_all();
             Ok(StatusCode::NO_CONTENT)
         } else {

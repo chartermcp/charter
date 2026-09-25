@@ -12,7 +12,7 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use crate::prompt::Ask;
-use db::auth::{ApiKeys, CreateUser, Users};
+use kernel::db::auth::{ApiKeys, CreateUser, Users};
 
 use crate::interactive;
 use handlers::{handle_create, handle_delete, handle_key, handle_list, handle_set_banned};
@@ -184,11 +184,11 @@ impl ServiceAccountArgs {
             .build()?;
 
         rt.block_on(async {
-            let options = db::ConnectOptions::new(database_url);
-            let pool = db::connect(&options)
+            let options = kernel::db::ConnectOptions::new(database_url);
+            let pool = kernel::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            let db = db::database_for_pool(&pool, otel::noop());
+            let db = kernel::db::database_for_pool(&pool, otel::noop());
             let users = Users::new(Arc::clone(&db));
             let keys = ApiKeys::new(db);
 
@@ -284,7 +284,7 @@ impl Partial {
             Some(given) => given,
             None => interactive::ask(
                 Ask::text("Email").validate(|value: &String| {
-                    validation::rules::email(value).map_err(|(_, why)| why)
+                    kernel::validation::rules::email(value).map_err(|(_, why)| why)
                 }),
                 reader,
                 writer,

@@ -19,10 +19,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use db::{Permissions, PermissionsFilter, Resources, UpdatePermission};
 use integration_tests::{ScopedResource, TestApp, signup_homes_roles, step, unique_email};
+use kernel::db::{Permissions, PermissionsFilter, Resources, UpdatePermission};
+use kernel::types::Patch;
 use serde_json::{Value, json};
-use types::Patch;
 use uuid::Uuid;
 
 const PASSWORD: &str = "correct-horse-battery-staple";

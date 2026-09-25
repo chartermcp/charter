@@ -15,16 +15,16 @@
     clippy::str_to_string
 )]
 
-use db::{
-    AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
-    PermissionsFilter, ResourceFields, Resources, UpdatePermission, schema_manager,
-};
 use integration_tests::{
     Roles, TestApp, create_property_with, signup_homes_roles, step, unique_email,
 };
+use kernel::db::{
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
+    PermissionsFilter, ResourceFields, Resources, UpdatePermission, schema_manager,
+};
+use kernel::types::Patch;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use types::Patch;
 use uuid::Uuid;
 
 /// Sign up a `user`-role client and an `agent`-role client, then stamp

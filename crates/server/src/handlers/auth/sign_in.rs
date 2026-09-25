@@ -7,10 +7,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use db::auth::CreateSession;
+use kernel::db::auth::CreateSession;
+use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use validation::{Document, resource};
 
 use crate::handlers::auth::inputs::{JsonBody, SignInRequest};
 use crate::handlers::auth::{client_ip, session_duration};
@@ -160,7 +160,10 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["code"], validation::codes::INVALID_JSON);
+        assert_eq!(
+            body["errors"][0]["code"],
+            kernel::validation::codes::INVALID_JSON
+        );
         assert!(
             body["errors"][0]["detail"]
                 .as_str()

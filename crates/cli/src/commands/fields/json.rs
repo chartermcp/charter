@@ -1,4 +1,4 @@
-//! `--json` output shapes for `charter fields`. `db::FieldRow` already
+//! `--json` output shapes for `charter fields`. `kernel::db::FieldRow` already
 //! derives `Serialize`, so `list`, `view`, `create`, and `update` print it
 //! directly; the wrapper here exists only for `delete`, whose wire shape
 //! isn't a `FieldRow` at all. There is no local `print` helper — callers use

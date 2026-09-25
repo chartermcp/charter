@@ -4,7 +4,7 @@
 //! the queue.
 //!
 //! The CLI has no process-level harness, so this drives the same crates the
-//! `import` subcommands do — `config::Store`, `csv_import`, `db::CsvImports`,
+//! `import` subcommands do — `kernel::registry_config::Store`, `csv_import`, `kernel::db::CsvImports`,
 //! and `server::jobs::ImportBatchJob` — against a real Postgres.
 
 #![allow(
@@ -20,26 +20,30 @@
 use std::time::{Duration, Instant};
 
 use csv_import::{ParsedCsv, validate_rows};
-use db::{Batches, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources};
 use integration_tests::{TestApp, step};
-use queue::{QueueExt, Worker};
+use kernel::db::{
+    Batches, CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources,
+};
+use kernel::jobs::{QueueExt, Worker};
 use serde_json::{Value, json};
 use server::jobs::{ImportBatchJob, ROWS_PER_JOB};
 use uuid::Uuid;
 
 /// The config `import excel` infers from a sheet whose columns are
 /// `Name` (string), `Score` (float), and `Active` (boolean).
-fn inferred_config() -> config::Config {
-    let field = |name: &str, ty: config::FieldType, display: Option<&str>| config::Field {
-        name: name.to_owned(),
-        ty,
-        display_name: display.map(str::to_owned),
-        description: None,
-        content_type: None,
-        enum_values: Vec::new(),
-        relations: None,
+fn inferred_config() -> kernel::registry_config::Config {
+    let field = |name: &str, ty: kernel::registry_config::FieldType, display: Option<&str>| {
+        kernel::registry_config::Field {
+            name: name.to_owned(),
+            ty,
+            display_name: display.map(str::to_owned),
+            description: None,
+            content_type: None,
+            enum_values: Vec::new(),
+            relations: None,
+        }
     };
-    let binding = |name: &str| config::FieldBinding {
+    let binding = |name: &str| kernel::registry_config::FieldBinding {
         field: name.to_owned(),
         required: false,
         sortable: false,
@@ -50,8 +54,8 @@ fn inferred_config() -> config::Config {
         generated_from: None,
     };
 
-    config::Config {
-        resources: vec![config::Resource {
+    kernel::registry_config::Config {
+        resources: vec![kernel::registry_config::Resource {
             name: "people".to_owned(),
             description: None,
             enabled: true,
@@ -60,9 +64,21 @@ fn inferred_config() -> config::Config {
             fields: vec![binding("name"), binding("score"), binding("active")],
         }],
         fields: vec![
-            field("name", config::FieldType::String, Some("Name")),
-            field("score", config::FieldType::Number, Some("Score")),
-            field("active", config::FieldType::Boolean, Some("Active")),
+            field(
+                "name",
+                kernel::registry_config::FieldType::String,
+                Some("Name"),
+            ),
+            field(
+                "score",
+                kernel::registry_config::FieldType::Number,
+                Some("Score"),
+            ),
+            field(
+                "active",
+                kernel::registry_config::FieldType::Boolean,
+                Some("Active"),
+            ),
         ],
         permissions: Vec::new(),
         webhooks: Vec::new(),
@@ -86,7 +102,7 @@ fn parsed_rows(count: usize) -> ParsedCsv {
     }
 }
 
-async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duration) {
+async fn wait_for_batch_finish(pool: &kernel::db::Pool, batch_id: Uuid, timeout: Duration) {
     let batches = Batches::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
@@ -109,7 +125,7 @@ async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table(
 
     step("inferred_config_creates_resource_fields_and_data_table");
     let cfg = inferred_config();
-    config::Store::new(app.pool.clone())
+    kernel::registry_config::Store::new(app.pool.clone())
         .import(&cfg)
         .await
         .expect("import inferred config");
@@ -185,7 +201,7 @@ async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table(
         .collect();
     assert_eq!(jobs.len(), 3);
 
-    let dispatched = queue::PostgresQueue::new(app.pg().clone())
+    let dispatched = kernel::jobs::PostgresQueue::new(app.pg().clone())
         .dispatch_batch(
             "import:people",
             jobs,

@@ -1,16 +1,16 @@
 //! Request/response DTOs for the `/api/auth/*` surface. Bodies are extracted
-//! with [`validation::Valid`], so each request DTO implements
-//! [`validation::Validate`] for static field checks; dynamic, config-driven
+//! with [`kernel::validation::Valid`], so each request DTO implements
+//! [`kernel::validation::Validate`] for static field checks; dynamic, config-driven
 //! checks stay in the handlers.
 
 use axum::Json;
 use axum::extract::{FromRequest, Request};
 use chrono::{DateTime, Utc};
+use kernel::validation::rules::{email as email_rule, required_str};
+use kernel::validation::{Validate, ValidationErrors, Validator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use validation::rules::{email as email_rule, required_str};
-use validation::{Validate, ValidationErrors, Validator};
 
 use crate::services::auth::error::AuthError;
 
@@ -145,8 +145,8 @@ pub(crate) struct ApiKeySummary {
     pub(crate) updated_at: DateTime<Utc>,
 }
 
-impl From<db::auth::ApiKeyRow> for ApiKeySummary {
-    fn from(row: db::auth::ApiKeyRow) -> Self {
+impl From<kernel::db::auth::ApiKeyRow> for ApiKeySummary {
+    fn from(row: kernel::db::auth::ApiKeyRow) -> Self {
         Self {
             id: row.id,
             name: row.name,
@@ -174,7 +174,7 @@ pub(crate) struct AuthorizeQuery {
 #[cfg(test)]
 mod tests {
     use super::{EMAIL_REJECTED_CODE, SignUpRequest};
-    use validation::Validate;
+    use kernel::validation::Validate;
 
     fn req(name: &str, email: &str, password: &str) -> SignUpRequest {
         SignUpRequest {

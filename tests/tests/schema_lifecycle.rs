@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use db::Pool;
+use kernel::db::Pool;
 use sqlx::postgres::PgPoolOptions;
 use testcontainers::ContainerAsync;
 use testcontainers::ImageExt;
@@ -60,14 +60,16 @@ async fn empty_db() -> DbHarness {
 /// Number of migrations embedded in the binary, as an `i64` for comparing
 /// against `count(*)` query results.
 fn migration_count() -> i64 {
-    i64::try_from(db::MIGRATOR.iter().count()).expect("migration count fits in i64")
+    i64::try_from(kernel::db::MIGRATOR.iter().count()).expect("migration count fits in i64")
 }
 
 #[tokio::test]
 async fn migrate_creates_a_usable_schema_and_is_idempotent() {
     let harness = empty_db().await;
 
-    db::migrate(&harness.pool).await.expect("first migrate");
+    kernel::db::migrate(&harness.pool)
+        .await
+        .expect("first migrate");
 
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_users")
         .fetch_one(pg(&harness.pool))
@@ -83,7 +85,9 @@ async fn migrate_creates_a_usable_schema_and_is_idempotent() {
 
     // sqlx skips versions already recorded in `metadata_migrations`, so a
     // re-run must be a no-op rather than an error.
-    db::migrate(&harness.pool).await.expect("second migrate");
+    kernel::db::migrate(&harness.pool)
+        .await
+        .expect("second migrate");
 
     let applied_again: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
         .fetch_one(pg(&harness.pool))
@@ -143,7 +147,7 @@ async fn migrate_adopts_a_database_created_before_migrations_existed() {
         .await
         .expect("seed a pre-existing row");
 
-    db::migrate(&harness.pool)
+    kernel::db::migrate(&harness.pool)
         .await
         .expect("migrate adopts the pre-existing tables");
 
@@ -173,14 +177,16 @@ async fn migrate_adopts_a_database_created_before_migrations_existed() {
 #[tokio::test]
 async fn reset_schema_rebuilds_the_schema_and_drops_its_data() {
     let harness = empty_db().await;
-    db::migrate(&harness.pool).await.expect("migrate");
+    kernel::db::migrate(&harness.pool).await.expect("migrate");
 
     sqlx::query("INSERT INTO metadata_users (name, email) VALUES ('Ada', 'ada@example.com')")
         .execute(pg(&harness.pool))
         .await
         .expect("seed a row");
 
-    db::reset_schema(&harness.pool).await.expect("reset_schema");
+    kernel::db::reset_schema(&harness.pool)
+        .await
+        .expect("reset_schema");
 
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_users")
         .fetch_one(pg(&harness.pool))
@@ -201,7 +207,7 @@ async fn reset_schema_rebuilds_the_schema_and_drops_its_data() {
 #[tokio::test]
 async fn reset_schema_clears_tables_charter_no_longer_creates() {
     let harness = empty_db().await;
-    db::migrate(&harness.pool).await.expect("migrate");
+    kernel::db::migrate(&harness.pool).await.expect("migrate");
 
     // Stand in for the dormant Better-Auth tables an older Charter created,
     // plus the separate admin and service-account tables it created before
@@ -225,7 +231,9 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
             .expect("create legacy table");
     }
 
-    db::reset_schema(&harness.pool).await.expect("reset_schema");
+    kernel::db::reset_schema(&harness.pool)
+        .await
+        .expect("reset_schema");
 
     for table in [
         "verifications",
@@ -248,16 +256,18 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
 #[tokio::test]
 async fn reset_schema_keeps_resource_data_tables() {
     let harness = empty_db().await;
-    db::migrate(&harness.pool).await.expect("migrate");
+    kernel::db::migrate(&harness.pool).await.expect("migrate");
 
-    let manager = db::schema_manager(&harness.pool);
+    let manager = kernel::db::schema_manager(&harness.pool);
     manager.ensure_table("users").await.expect("ensure_table");
     sqlx::query(r#"INSERT INTO "users" (data) VALUES ('{"name":"ada"}'::jsonb)"#)
         .execute(pg(&harness.pool))
         .await
         .expect("seed the resource table");
 
-    db::reset_schema(&harness.pool).await.expect("reset_schema");
+    kernel::db::reset_schema(&harness.pool)
+        .await
+        .expect("reset_schema");
 
     let rows: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "users""#)
         .fetch_one(pg(&harness.pool))
@@ -270,14 +280,17 @@ async fn reset_schema_keeps_resource_data_tables() {
 async fn migration_status_reports_everything_pending_on_an_empty_database() {
     let harness = empty_db().await;
 
-    let status = db::migration_status(&harness.pool)
+    let status = kernel::db::migration_status(&harness.pool)
         .await
         .expect("migration_status");
 
     assert!(status.applied.is_empty());
     assert_eq!(
         status.pending,
-        db::MIGRATOR.iter().map(|m| m.version).collect::<Vec<_>>()
+        kernel::db::MIGRATOR
+            .iter()
+            .map(|m| m.version)
+            .collect::<Vec<_>>()
     );
     assert_eq!(status.dirty, None);
     assert!(!status.is_current());
@@ -292,13 +305,13 @@ async fn migration_status_reports_everything_pending_on_an_empty_database() {
 #[tokio::test]
 async fn migration_status_is_current_once_migrate_has_run() {
     let harness = empty_db().await;
-    db::migrate(&harness.pool).await.expect("migrate");
+    kernel::db::migrate(&harness.pool).await.expect("migrate");
 
-    let status = db::migration_status(&harness.pool)
+    let status = kernel::db::migration_status(&harness.pool)
         .await
         .expect("migration_status");
 
-    assert_eq!(status.applied.len(), db::MIGRATOR.iter().count());
+    assert_eq!(status.applied.len(), kernel::db::MIGRATOR.iter().count());
     assert!(status.pending.is_empty());
     assert_eq!(status.dirty, None);
     assert!(status.is_current());
@@ -307,9 +320,9 @@ async fn migration_status_is_current_once_migrate_has_run() {
 #[tokio::test]
 async fn migration_status_reports_a_partially_applied_database() {
     let harness = empty_db().await;
-    db::migrate(&harness.pool).await.expect("migrate");
+    kernel::db::migrate(&harness.pool).await.expect("migrate");
 
-    let latest = db::MIGRATOR
+    let latest = kernel::db::MIGRATOR
         .iter()
         .map(|m| m.version)
         .max()
@@ -320,7 +333,7 @@ async fn migration_status_reports_a_partially_applied_database() {
         .await
         .expect("forget the latest migration");
 
-    let status = db::migration_status(&harness.pool)
+    let status = kernel::db::migration_status(&harness.pool)
         .await
         .expect("migration_status");
 
@@ -331,9 +344,9 @@ async fn migration_status_reports_a_partially_applied_database() {
 #[tokio::test]
 async fn migration_status_surfaces_a_migration_that_failed_partway() {
     let harness = empty_db().await;
-    db::migrate(&harness.pool).await.expect("migrate");
+    kernel::db::migrate(&harness.pool).await.expect("migrate");
 
-    let latest = db::MIGRATOR
+    let latest = kernel::db::MIGRATOR
         .iter()
         .map(|m| m.version)
         .max()
@@ -346,7 +359,7 @@ async fn migration_status_surfaces_a_migration_that_failed_partway() {
         .await
         .expect("mark the latest migration dirty");
 
-    let status = db::migration_status(&harness.pool)
+    let status = kernel::db::migration_status(&harness.pool)
         .await
         .expect("migration_status");
 

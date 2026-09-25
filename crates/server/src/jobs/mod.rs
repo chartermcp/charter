@@ -17,14 +17,14 @@ pub use webhook_delivery::WebhookDeliveryJob;
 /// `queues_cover_every_registered_job` below is there to catch.
 pub const QUEUES: &[&str] = &[
     "default",
-    <ImportBatchJob as queue::Job>::QUEUE,
-    <WebhookDeliveryJob as queue::Job>::QUEUE,
+    <ImportBatchJob as kernel::jobs::Job>::QUEUE,
+    <WebhookDeliveryJob as kernel::jobs::Job>::QUEUE,
 ];
 
 /// Build a worker that knows how to run every job. The caller still sizes it.
 #[must_use]
-pub fn worker(pool: db::Pool, telemetry: otel::Handle) -> queue::Worker {
-    queue::Worker::new(pool)
+pub fn worker(pool: kernel::db::Pool, telemetry: otel::Handle) -> kernel::jobs::Worker {
+    kernel::jobs::Worker::new(pool)
         .queues(QUEUES.iter().map(|q| (*q).to_owned()).collect())
         .register::<ImportBatchJob>()
         .register::<WebhookDeliveryJob>()
@@ -38,7 +38,7 @@ mod tests {
     /// A registered job's queue must be one [`super::worker`] actually polls.
     #[test]
     fn queues_cover_every_registered_job() {
-        assert!(QUEUES.contains(&<ImportBatchJob as queue::Job>::QUEUE));
-        assert!(QUEUES.contains(&<WebhookDeliveryJob as queue::Job>::QUEUE));
+        assert!(QUEUES.contains(&<ImportBatchJob as kernel::jobs::Job>::QUEUE));
+        assert!(QUEUES.contains(&<WebhookDeliveryJob as kernel::jobs::Job>::QUEUE));
     }
 }

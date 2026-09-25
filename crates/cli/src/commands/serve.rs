@@ -113,14 +113,14 @@ impl ServeArgs {
         let database_url = crate::settings::database_url()?;
         let max_connections =
             crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
-                .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
+                .unwrap_or(kernel::db::DEFAULT_MAX_CONNECTIONS);
         let workers =
             crate::settings::env_number("CHARTER_HTTP_WORKERS", |key| std::env::var(key))?;
         let statement_timeout_ms: Option<u64> =
             crate::settings::env_number("CHARTER_STATEMENT_TIMEOUT_MS", |key| std::env::var(key))?;
 
         let mut db_options =
-            db::ConnectOptions::new(database_url).with_max_connections(max_connections);
+            kernel::db::ConnectOptions::new(database_url).with_max_connections(max_connections);
         if let Some(timeout_ms) = statement_timeout_ms {
             db_options = db_options.with_statement_timeout_ms(timeout_ms);
         }

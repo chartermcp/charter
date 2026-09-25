@@ -1,0 +1,1044 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::db::{AppendRecord, Entity, Pool, ledger_for_pool, schema_manager};
+use chrono::Utc;
+use otel::DbOperation;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::registry_config::diff::{self, ImportReport, OutcomeCounts, PruneReport};
+use crate::registry_config::pool_sql::{pool_execute, pool_query_as_optional};
+use crate::registry_config::telemetry::{exactly_one, one_if_some, traced};
+use crate::registry_config::types::{Config, Field, FieldBinding, Permission, Resource, Webhook};
+use crate::registry_config::{Error, Result};
+
+const SELECT_RESOURCE_SQL: &str = r"SELECT id, description, enabled, read_only, allow_anonymous_access
+       FROM metadata_resources WHERE name = $1";
+
+const INSERT_RESOURCE_SQL: &str = r"INSERT INTO metadata_resources
+         (id, name, description, enabled, read_only, allow_anonymous_access, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)";
+
+const UPDATE_RESOURCE_SQL: &str = r"UPDATE metadata_resources SET
+         description = $2, enabled = $3, read_only = $4,
+         allow_anonymous_access = $5, updated_at = $6
+       WHERE id = $1";
+
+const SELECT_FIELD_SQL: &str = r"SELECT id, field_type, display_name, description, content_type,
+              enum_values, relations
+       FROM metadata_fields WHERE name = $1";
+
+const INSERT_FIELD_SQL: &str = r"INSERT INTO metadata_fields
+         (id, name, field_type, display_name, description, content_type, enum_values, relations, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+
+const UPDATE_FIELD_SQL: &str = r"UPDATE metadata_fields SET
+         field_type = $2, display_name = $3, description = $4, content_type = $5,
+         enum_values = $6, relations = $7, updated_at = $8
+       WHERE id = $1";
+
+const SELECT_BINDING_SQL: &str = r"SELECT id, required, sortable, searchable, is_unique,
+              default_value, validations, generated_from
+       FROM metadata_resource_fields WHERE resource_id = $1 AND field_id = $2";
+
+const INSERT_BINDING_SQL: &str = r"INSERT INTO metadata_resource_fields
+         (id, resource_id, field_id, required, sortable, searchable, is_unique,
+          default_value, validations, generated_from, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
+
+const UPDATE_BINDING_SQL: &str = r"UPDATE metadata_resource_fields SET
+         required = $2, sortable = $3, searchable = $4, is_unique = $5,
+         default_value = $6, validations = $7, generated_from = $8, updated_at = $9
+       WHERE id = $1";
+
+const SELECT_PERMISSION_SQL: &str = "SELECT id, fields, filters, checks FROM metadata_permissions
+       WHERE resource_id = $1 AND role = $2 AND action = $3";
+
+const INSERT_PERMISSION_SQL: &str = r"INSERT INTO metadata_permissions
+         (id, resource_id, role, action, fields, filters, checks, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+
+const UPDATE_PERMISSION_SQL: &str = r"UPDATE metadata_permissions SET
+         fields = $2, filters = $3, checks = $4, updated_at = $5
+       WHERE id = $1";
+
+const SELECT_WEBHOOK_SQL: &str = r"SELECT id, url, event_pattern, enabled, headers, retry_config, field_ids
+       FROM metadata_webhooks WHERE name = $1";
+
+const INSERT_WEBHOOK_SQL: &str = r"INSERT INTO metadata_webhooks
+         (id, name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+
+const UPDATE_WEBHOOK_SQL: &str = r"UPDATE metadata_webhooks SET
+         url = $2, event_pattern = $3, enabled = $4, headers = $5,
+         retry_config = $6, field_ids = $7, updated_at = $8
+       WHERE id = $1";
+
+const DELETE_RESOURCE_SQL: &str = "DELETE FROM metadata_resources WHERE name = $1";
+const DELETE_WEBHOOK_SQL: &str = "DELETE FROM metadata_webhooks WHERE name = $1";
+const DELETE_BINDING_SQL: &str = "DELETE FROM metadata_resource_fields
+       WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
+         AND field_id = (SELECT id FROM metadata_fields WHERE name = $2)";
+const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
+       WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
+         AND role = $2
+         AND action = $3";
+
+type ExistingField = (
+    Uuid,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<Value>,
+    Option<Value>,
+);
+type ExistingBinding = (
+    Uuid,
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+);
+type ExistingPermission = (Uuid, Value, Option<Value>, Option<Value>);
+type ExistingWebhook = (
+    Uuid,
+    String,
+    String,
+    bool,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+);
+
+/// Apply `cfg` to the database. See [`crate::registry_config::Store::import`] for the public
+/// entry point and the full contract.
+///
+/// Upsert order is fields → resources → bindings → permissions → webhooks.
+/// Outcomes use a portable read-then-write (no Postgres `xmax`).
+pub(crate) async fn import(
+    pool: &Pool,
+    cfg: &Config,
+    telemetry: &otel::Handle,
+) -> Result<ImportReport> {
+    let mut field_ids: HashMap<String, Uuid> = HashMap::new();
+    let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
+    let mut changes: Vec<Change> = Vec::new();
+    let mut report = ImportReport::default();
+    let resource_names: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
+
+    for f in &cfg.fields {
+        let (id, outcome) = upsert_field(pool, f, &resource_names, telemetry).await?;
+        field_ids.insert(f.name.clone(), id);
+        record(&mut report.fields, outcome);
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("field.{verb}"),
+                object: entity("field", id, Some(f.name.clone())),
+                after: serde_json::to_value(f)?,
+            });
+        }
+    }
+
+    for r in &cfg.resources {
+        let (id, outcome) = upsert_resource(pool, r, telemetry).await?;
+        resource_ids.insert(r.name.clone(), id);
+        record(&mut report.resources, outcome);
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("resource.{verb}"),
+                object: entity("resource", id, Some(r.name.clone())),
+                after: serde_json::to_value(r)?,
+            });
+        }
+    }
+
+    for r in &cfg.resources {
+        let resource_id = *resource_ids
+            .get(&r.name)
+            .ok_or_else(|| Error::UnknownResource(r.name.clone()))?;
+        let sibling_names: Vec<&str> = r.fields.iter().map(|b| b.field.as_str()).collect();
+        for b in &r.fields {
+            let field_id = *field_ids
+                .get(&b.field)
+                .ok_or_else(|| Error::UnknownField(b.field.clone()))?;
+            let siblings: Vec<&str> = sibling_names
+                .iter()
+                .copied()
+                .filter(|name| *name != b.field)
+                .collect();
+            let target = BindingTarget {
+                resource_id,
+                field_id,
+                resource_name: &r.name,
+                siblings: &siblings,
+            };
+            let (id, outcome) = upsert_binding(pool, &target, b, telemetry).await?;
+            record(&mut report.bindings, outcome);
+            if let Some(verb) = outcome.verb() {
+                changes.push(Change {
+                    action: format!("binding.{verb}"),
+                    object: entity("binding", id, Some(format!("{}.{}", r.name, b.field))),
+                    after: serde_json::to_value(b)?,
+                });
+            }
+        }
+    }
+
+    for p in &cfg.permissions {
+        let resource_id = *resource_ids
+            .get(&p.resource_name)
+            .ok_or_else(|| Error::UnknownResource(p.resource_name.clone()))?;
+        let known_fields: Vec<&str> = cfg
+            .resources
+            .iter()
+            .find(|r| r.name == p.resource_name)
+            .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
+            .unwrap_or_default();
+        let (id, outcome) =
+            upsert_permission(pool, resource_id, p, &known_fields, telemetry).await?;
+        record(&mut report.permissions, outcome);
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("permission.{verb}"),
+                object: entity(
+                    "permission",
+                    id,
+                    Some(format!("{} {}", p.role, p.action.as_str())),
+                ),
+                after: serde_json::to_value(p)?,
+            });
+        }
+    }
+
+    for w in &cfg.webhooks {
+        let (id, outcome) = upsert_webhook(pool, w, telemetry).await?;
+        record(&mut report.webhooks, outcome);
+        if let Some(verb) = outcome.verb() {
+            changes.push(Change {
+                action: format!("webhook.{verb}"),
+                object: entity("webhook", id, Some(w.name.clone())),
+                after: serde_json::to_value(w)?,
+            });
+        }
+    }
+
+    record_changes(pool, changes, telemetry).await;
+
+    let manager = schema_manager(pool);
+    let field_defs: HashMap<&str, &Field> =
+        cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
+    for r in &cfg.resources {
+        if !r.enabled {
+            continue;
+        }
+        manager.ensure_table(&r.name).await?;
+        manager.ensure_data_gin_index(&r.name).await?;
+        for b in &r.fields {
+            let Some(field) = field_defs.get(b.field.as_str()) else {
+                continue;
+            };
+            if needs_jsonb_key_index(b, field) {
+                manager
+                    .ensure_data_key_index(&r.name, &b.field, b.unique)
+                    .await?;
+            }
+        }
+    }
+
+    Ok(report)
+}
+
+const fn record(counts: &mut OutcomeCounts, outcome: Outcome) {
+    match outcome {
+        Outcome::Created => counts.created += 1,
+        Outcome::Updated => counts.updated += 1,
+        Outcome::Unchanged => counts.unchanged += 1,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Outcome {
+    Created,
+    Updated,
+    Unchanged,
+}
+
+impl Outcome {
+    const fn verb(self) -> Option<&'static str> {
+        match self {
+            Self::Created => Some("created"),
+            Self::Updated => Some("updated"),
+            Self::Unchanged => None,
+        }
+    }
+}
+
+struct Change {
+    action: String,
+    object: Entity,
+    after: Value,
+}
+
+fn entity(kind: &str, id: Uuid, label: Option<String>) -> Entity {
+    Entity {
+        kind: kind.to_owned(),
+        id: id.to_string(),
+        label,
+    }
+}
+
+async fn record_changes(pool: &Pool, changes: Vec<Change>, telemetry: &otel::Handle) {
+    if changes.is_empty() {
+        return;
+    }
+    let ledger = ledger_for_pool(pool, std::sync::Arc::clone(telemetry));
+    let subject = Entity {
+        kind: "system".to_owned(),
+        id: "config-import".to_owned(),
+        label: None,
+    };
+    for change in changes {
+        let result = ledger
+            .append(AppendRecord {
+                action: change.action,
+                subject: Some(subject.clone()),
+                object: Some(change.object),
+                data: Some(json!({ "after": change.after })),
+                context: Some(json!({ "source": "config.import" })),
+                ..Default::default()
+            })
+            .await;
+        if let Err(err) = result {
+            tracing::warn!(error = %err, "config import: ledger append failed");
+        }
+    }
+}
+
+const fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
+    crate::db::needs_data_key_index(b.sortable, b.unique, field.ty.as_str())
+}
+
+fn json_eq(stored: Option<&Value>, desired: &Value) -> bool {
+    match stored {
+        None | Some(Value::Null) => desired.is_null(),
+        Some(v) => v == desired,
+    }
+}
+
+async fn upsert_resource(
+    pool: &Pool,
+    r: &Resource,
+    telemetry: &otel::Handle,
+) -> Result<(Uuid, Outcome)> {
+    crate::registry::Resources::validate_shape(&crate::types::CreateResourceInput::from(r))
+        .map_err(|e| Error::validation("resource", r.name.clone(), e))?;
+
+    #[expect(clippy::type_complexity)]
+    let existing: Option<(Uuid, Option<String>, bool, bool, bool)> = traced(
+        telemetry,
+        DbOperation::Select,
+        "resources",
+        SELECT_RESOURCE_SQL,
+        one_if_some,
+        async {
+            let row = pool_query_as_optional!(pool, SELECT_RESOURCE_SQL, &r.name).await?;
+            Ok(row)
+        },
+    )
+    .await?;
+
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "resources",
+                INSERT_RESOURCE_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_RESOURCE_SQL,
+                        id,
+                        &r.name,
+                        &r.description,
+                        r.enabled,
+                        r.read_only,
+                        r.allow_anonymous_access,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, description, enabled, read_only, allow_anonymous_access)) => {
+            let unchanged = description == r.description
+                && enabled == r.enabled
+                && read_only == r.read_only
+                && allow_anonymous_access == r.allow_anonymous_access;
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "resources",
+                UPDATE_RESOURCE_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_RESOURCE_SQL,
+                        id,
+                        &r.description,
+                        r.enabled,
+                        r.read_only,
+                        r.allow_anonymous_access,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
+    }
+}
+
+async fn upsert_field(
+    pool: &Pool,
+    f: &Field,
+    resource_names: &HashSet<&str>,
+    telemetry: &otel::Handle,
+) -> Result<(Uuid, Outcome)> {
+    crate::registry::Fields::validate_shape(&crate::registry_config::convert::field_input(f))
+        .map_err(|e| Error::validation("field", f.name.clone(), e))?;
+    if let Some(rel) = &f.relations
+        && !resource_names.contains(rel.resource.as_str())
+    {
+        return Err(Error::validation(
+            "field",
+            f.name.clone(),
+            crate::validation::ValidationErrors {
+                errors: vec![crate::validation::FieldError {
+                    field: "relations.resource".to_owned(),
+                    code: "not_found",
+                    message: format!("resource `{}` is not declared in this file", rel.resource),
+                }],
+            },
+        ));
+    }
+
+    let enum_values = if f.enum_values.is_empty() {
+        Value::Null
+    } else {
+        serde_json::to_value(&f.enum_values)?
+    };
+    let relations = match &f.relations {
+        Some(r) => serde_json::to_value(r)?,
+        None => Value::Null,
+    };
+
+    let existing: Option<ExistingField> = traced(
+        telemetry,
+        DbOperation::Select,
+        "fields",
+        SELECT_FIELD_SQL,
+        one_if_some,
+        async {
+            let row = pool_query_as_optional!(pool, SELECT_FIELD_SQL, &f.name).await?;
+            Ok(row)
+        },
+    )
+    .await?;
+
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "fields",
+                INSERT_FIELD_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_FIELD_SQL,
+                        id,
+                        &f.name,
+                        f.ty.as_str(),
+                        &f.display_name,
+                        &f.description,
+                        &f.content_type,
+                        &enum_values,
+                        &relations,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, field_type, display_name, description, content_type, db_enum, db_relations)) => {
+            let unchanged = field_type == f.ty.as_str()
+                && display_name == f.display_name
+                && description == f.description
+                && content_type == f.content_type
+                && json_eq(db_enum.as_ref(), &enum_values)
+                && json_eq(db_relations.as_ref(), &relations);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "fields",
+                UPDATE_FIELD_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_FIELD_SQL,
+                        id,
+                        f.ty.as_str(),
+                        &f.display_name,
+                        &f.description,
+                        &f.content_type,
+                        &enum_values,
+                        &relations,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
+    }
+}
+
+struct BindingTarget<'a> {
+    resource_id: Uuid,
+    field_id: Uuid,
+    resource_name: &'a str,
+    siblings: &'a [&'a str],
+}
+
+async fn upsert_binding(
+    pool: &Pool,
+    target: &BindingTarget<'_>,
+    b: &FieldBinding,
+    telemetry: &otel::Handle,
+) -> Result<(Uuid, Outcome)> {
+    crate::registry::ResourceFields::validate_shape(
+        &crate::registry_config::convert::binding_input(b),
+        target.siblings,
+    )
+    .map_err(|e| {
+        Error::validation(
+            "binding",
+            format!("{}.{}", target.resource_name, b.field),
+            e,
+        )
+    })?;
+
+    let validations = if b.validations.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(b.validations.clone())
+    };
+    let generated_from = b.generated_from.as_ref().map_or(
+        Value::Null,
+        crate::registry_config::convert::generated_from_value,
+    );
+
+    let existing: Option<ExistingBinding> = traced(
+        telemetry,
+        DbOperation::Select,
+        "resource_fields",
+        SELECT_BINDING_SQL,
+        one_if_some,
+        async {
+            let row = pool_query_as_optional!(
+                pool,
+                SELECT_BINDING_SQL,
+                target.resource_id,
+                target.field_id
+            )
+            .await?;
+            Ok(row)
+        },
+    )
+    .await?;
+
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "resource_fields",
+                INSERT_BINDING_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_BINDING_SQL,
+                        id,
+                        target.resource_id,
+                        target.field_id,
+                        b.required,
+                        b.sortable,
+                        b.searchable,
+                        b.unique,
+                        &b.default_value,
+                        &validations,
+                        &generated_from,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((
+            id,
+            required,
+            sortable,
+            searchable,
+            is_unique,
+            default_value,
+            db_validations,
+            db_generated,
+        )) => {
+            let unchanged = required == b.required
+                && sortable == b.sortable
+                && searchable == b.searchable
+                && is_unique == b.unique
+                && json_eq(default_value.as_ref(), &b.default_value)
+                && json_eq(db_validations.as_ref(), &validations)
+                && json_eq(db_generated.as_ref(), &generated_from);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "resource_fields",
+                UPDATE_BINDING_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_BINDING_SQL,
+                        id,
+                        b.required,
+                        b.sortable,
+                        b.searchable,
+                        b.unique,
+                        &b.default_value,
+                        &validations,
+                        &generated_from,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
+    }
+}
+
+async fn upsert_permission(
+    pool: &Pool,
+    resource_id: Uuid,
+    p: &Permission,
+    known_fields: &[&str],
+    telemetry: &otel::Handle,
+) -> Result<(Uuid, Outcome)> {
+    crate::registry::Permissions::validate_shape_with_fields(
+        &crate::registry_config::convert::permission_input(p, resource_id),
+        known_fields,
+    )
+    .map_err(|e| {
+        Error::validation(
+            "permission",
+            format!("{} {} {}", p.resource_name, p.role, p.action.as_str()),
+            e,
+        )
+    })?;
+
+    let fields = serde_json::to_value(&p.fields)?;
+    let filters = if p.filters.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(p.filters.clone())
+    };
+    let checks = if p.checks.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(p.checks.clone())
+    };
+
+    let existing: Option<ExistingPermission> = traced(
+        telemetry,
+        DbOperation::Select,
+        "permissions",
+        SELECT_PERMISSION_SQL,
+        one_if_some,
+        async {
+            let row = pool_query_as_optional!(
+                pool,
+                SELECT_PERMISSION_SQL,
+                resource_id,
+                &p.role,
+                p.action.as_str()
+            )
+            .await?;
+            Ok(row)
+        },
+    )
+    .await?;
+
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "permissions",
+                INSERT_PERMISSION_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_PERMISSION_SQL,
+                        id,
+                        resource_id,
+                        &p.role,
+                        p.action.as_str(),
+                        &fields,
+                        &filters,
+                        &checks,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, db_fields, db_filters, db_checks)) => {
+            let unchanged = db_fields == fields
+                && json_eq(db_filters.as_ref(), &filters)
+                && json_eq(db_checks.as_ref(), &checks);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "permissions",
+                UPDATE_PERMISSION_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_PERMISSION_SQL,
+                        id,
+                        &fields,
+                        &filters,
+                        &checks,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
+    }
+}
+
+async fn upsert_webhook(
+    pool: &Pool,
+    w: &Webhook,
+    telemetry: &otel::Handle,
+) -> Result<(Uuid, Outcome)> {
+    w.validate_retry_config()?;
+
+    let headers = match &w.headers {
+        Some(h) => serde_json::to_value(h)?,
+        None => Value::Null,
+    };
+    let retry_config = match &w.retry_config {
+        Some(r) => serde_json::to_value(r)?,
+        None => Value::Null,
+    };
+    let field_ids = match &w.field_ids {
+        Some(ids) => serde_json::to_value(ids)?,
+        None => Value::Null,
+    };
+
+    let existing: Option<ExistingWebhook> = traced(
+        telemetry,
+        DbOperation::Select,
+        "webhooks",
+        SELECT_WEBHOOK_SQL,
+        one_if_some,
+        async {
+            let row = pool_query_as_optional!(pool, SELECT_WEBHOOK_SQL, &w.name).await?;
+            Ok(row)
+        },
+    )
+    .await?;
+
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "webhooks",
+                INSERT_WEBHOOK_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_WEBHOOK_SQL,
+                        id,
+                        &w.name,
+                        &w.url,
+                        &w.event_pattern,
+                        w.enabled,
+                        &headers,
+                        &retry_config,
+                        &field_ids,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, url, event_pattern, enabled, db_headers, db_retry, db_fields)) => {
+            let unchanged = url == w.url
+                && event_pattern == w.event_pattern
+                && enabled == w.enabled
+                && json_eq(db_headers.as_ref(), &headers)
+                && json_eq(db_retry.as_ref(), &retry_config)
+                && json_eq(db_fields.as_ref(), &field_ids);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "webhooks",
+                UPDATE_WEBHOOK_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_WEBHOOK_SQL,
+                        id,
+                        &w.url,
+                        &w.event_pattern,
+                        w.enabled,
+                        &headers,
+                        &retry_config,
+                        &field_ids,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
+    }
+}
+
+pub(crate) async fn delete_resource(
+    pool: &Pool,
+    name: &str,
+    telemetry: &otel::Handle,
+) -> Result<bool> {
+    let removed = traced(
+        telemetry,
+        DbOperation::Delete,
+        "resources",
+        DELETE_RESOURCE_SQL,
+        |removed: &bool| u64::from(*removed),
+        async {
+            let n = pool_execute!(pool, DELETE_RESOURCE_SQL, name).await?;
+            Ok(n > 0)
+        },
+    )
+    .await?;
+
+    if removed {
+        schema_manager(pool).drop_table(name).await?;
+    }
+    Ok(removed)
+}
+
+pub(crate) async fn delete_webhook(
+    pool: &Pool,
+    name: &str,
+    telemetry: &otel::Handle,
+) -> Result<bool> {
+    traced(
+        telemetry,
+        DbOperation::Delete,
+        "webhooks",
+        DELETE_WEBHOOK_SQL,
+        |removed: &bool| u64::from(*removed),
+        async {
+            let n = pool_execute!(pool, DELETE_WEBHOOK_SQL, name).await?;
+            Ok(n > 0)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn prune(
+    pool: &Pool,
+    cfg: &Config,
+    telemetry: &otel::Handle,
+) -> Result<PruneReport> {
+    cfg.validate_webhooks()?;
+    let live = crate::registry_config::export::export(pool, telemetry).await?;
+    let plan = diff::diff(cfg, &live);
+    let orphan_resources: HashSet<&str> = plan
+        .resources
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+        .map(|e| e.name.as_str())
+        .collect();
+
+    let mut report = PruneReport::default();
+    let manager = schema_manager(pool);
+
+    for binding in plan
+        .bindings
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        report.bindings += 1;
+        if orphan_resources.contains(binding.resource_name.as_str()) {
+            continue;
+        }
+        delete_binding(pool, &binding.resource_name, &binding.field, telemetry).await?;
+        manager
+            .drop_data_key_index(&binding.resource_name, &binding.field)
+            .await?;
+    }
+
+    for permission in plan
+        .permissions
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        report.permissions += 1;
+        if orphan_resources.contains(permission.resource_name.as_str()) {
+            continue;
+        }
+        delete_permission(
+            pool,
+            &permission.resource_name,
+            &permission.role,
+            &permission.action,
+            telemetry,
+        )
+        .await?;
+    }
+
+    for resource in plan
+        .resources
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        delete_resource(pool, &resource.name, telemetry).await?;
+        report.resources += 1;
+    }
+
+    for webhook in plan
+        .webhooks
+        .iter()
+        .filter(|e| e.change == diff::Change::WouldRemain)
+    {
+        delete_webhook(pool, &webhook.name, telemetry).await?;
+        report.webhooks += 1;
+    }
+
+    Ok(report)
+}
+
+async fn delete_binding(
+    pool: &Pool,
+    resource_name: &str,
+    field_name: &str,
+    telemetry: &otel::Handle,
+) -> Result<bool> {
+    traced(
+        telemetry,
+        DbOperation::Delete,
+        "resource_fields",
+        DELETE_BINDING_SQL,
+        |removed: &bool| u64::from(*removed),
+        async {
+            let n = pool_execute!(pool, DELETE_BINDING_SQL, resource_name, field_name).await?;
+            Ok(n > 0)
+        },
+    )
+    .await
+}
+
+async fn delete_permission(
+    pool: &Pool,
+    resource_name: &str,
+    role: &str,
+    action: &str,
+    telemetry: &otel::Handle,
+) -> Result<bool> {
+    traced(
+        telemetry,
+        DbOperation::Delete,
+        "permissions",
+        DELETE_PERMISSION_SQL,
+        |removed: &bool| u64::from(*removed),
+        async {
+            let n = pool_execute!(pool, DELETE_PERMISSION_SQL, resource_name, role, action).await?;
+            Ok(n > 0)
+        },
+    )
+    .await
+}

@@ -19,11 +19,11 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use db::{
+use integration_tests::{Roles, TestApp, signup_homes_roles, step};
+use kernel::db::{
     Batches, CreatePermission, Permissions, PermissionsFilter, ResourceWithRelations, Resources,
 };
-use integration_tests::{Roles, TestApp, signup_homes_roles, step};
-use queue::Worker;
+use kernel::jobs::Worker;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -77,7 +77,7 @@ async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
         .expect("create import permission");
 }
 
-async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duration) {
+async fn wait_for_batch_finish(pool: &kernel::db::Pool, batch_id: Uuid, timeout: Duration) {
     let batches = Batches::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {

@@ -7,6 +7,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+kernel = { path = "../kernel" }
 argon2 = "0.5"
 async-trait = "0.1"
 axum = "0.8.9"
@@ -18,20 +19,14 @@ axum-extra = { version = "0.12.6", default-features = false, features = [
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 csv_import = { path = "../csv_import" }
-db = { path = "../db" }
 docs = { path = "../docs" }
-types = { path = "../types" }
 hmac = "0.12"
-ledger = { path = "../ledger" }
-queue = { path = "../queue" }
 mcp_server = { path = "../mcp_server" }
 otel = { path = "../otel" }
 indexmap = { version = "2", features = ["serde"] }
 moka = { version = "0.12", features = ["future"] }
 openapi = { path = "../openapi" }
 rand = "0.10.1"
-registry = { path = "../registry" }
-runtime = { path = "../runtime" }
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
@@ -49,7 +44,6 @@ thiserror = "2"
 time = "0.3"
 url = "2"
 urlencoding = "2"
-validation = { path = "../validation" }
 tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal"] }
 tower-http = { version = "0.6.11", default-features = false, features = ["catch-panic", "cors", "set-header"] }
 tracing = "0.1"

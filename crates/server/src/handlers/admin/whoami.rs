@@ -3,8 +3,8 @@
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
-use validation::{Document, resource};
 
 use crate::services::control_plane::Operator;
 use crate::state::AppState;

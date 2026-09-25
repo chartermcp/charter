@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use db::Database;
+use kernel::db::Database;
 
 /// Router state: the shared connection pool plus the Charter application
 /// version. Handlers load the registry rows per request and regenerate the

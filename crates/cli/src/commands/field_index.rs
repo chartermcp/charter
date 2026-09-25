@@ -1,16 +1,16 @@
 //! Shared rendering helpers for `charter resources attach`/`update-field`/
 //! `detach`.
 //!
-//! Provisioning itself happens inside `db::ResourceFields`
+//! Provisioning itself happens inside `kernel::db::ResourceFields`
 //! (`crates/db/src/resource_fields.rs`), which creates, reconciles, or drops
 //! a binding's physical jsonb data-key index as part of the same call — this
 //! module only describes, for the command's own output, what changed.
 
+use kernel::types::Patch;
 use serde_json::Value;
-use types::Patch;
 
 /// What a binding's physical jsonb index looked like before an update versus
-/// after. `db::ResourceFields::update` already reconciled the index itself;
+/// after. `kernel::db::ResourceFields::update` already reconciled the index itself;
 /// this only distinguishes the three outcomes worth telling the operator
 /// about.
 pub(super) enum IndexChange {
@@ -30,7 +30,7 @@ impl IndexChange {
         before: (bool, bool),
         after: (bool, bool),
     ) -> Self {
-        let name = db::Manager::data_key_index_name(resource, field);
+        let name = kernel::db::Manager::data_key_index_name(resource, field);
         if before == after {
             return Self::Unchanged(after.0.then_some(name));
         }
@@ -68,10 +68,10 @@ pub(super) fn index_note(index: Option<&str>) -> String {
 }
 
 /// Whether a binding needs a physical per-field jsonb index. Mirrors
-/// `config::sync`'s `needs_jsonb_key_index` rule, which provisions the same
+/// `kernel::registry_config::sync`'s `needs_jsonb_key_index` rule, which provisions the same
 /// index during `charter import config`.
 pub(super) const fn needs_index(sortable: bool, unique: bool, field_type: &str) -> bool {
-    db::needs_data_key_index(sortable, unique, field_type)
+    kernel::db::needs_data_key_index(sortable, unique, field_type)
 }
 
 /// Collapse a `--x`/`--not-x` (or `--x`/`--optional`) flag pair: `no` wins if

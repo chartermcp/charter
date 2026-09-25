@@ -1,7 +1,7 @@
 //! Pins the DB-layer sequence a `charter fields`/`charter resources
-//! attach|update-field|detach` CLI calls into: `registry::Fields::create`
+//! attach|update-field|detach` CLI calls into: `kernel::registry::Fields::create`
 //! (a reusable, resource-agnostic definition, which provisions nothing) paired
-//! with `registry::ResourceFields::attach`/`update`/`detach` (the per-resource
+//! with `kernel::registry::ResourceFields::attach`/`update`/`detach` (the per-resource
 //! binding, which is what actually provisions/syncs/drops the physical
 //! per-field jsonb btree index `crates/config/src/sync.rs`'s
 //! `needs_data_key_index` also gates during `charter import config`). This is
@@ -21,12 +21,14 @@
 
 use std::sync::Arc;
 
-use db::{Database, FieldRow, Manager, Pool};
 use integration_tests::{raw_postgres, step};
+use kernel::db::{Database, FieldRow, Manager, Pool};
+use kernel::types::{
+    AttachFieldInput, CreateFieldInput, CreateResourceInput, UpdateResourceFieldInput,
+};
 use sqlx::AssertSqlSafe;
 use testcontainers::ContainerAsync;
 use testcontainers_modules::postgres::Postgres;
-use types::{AttachFieldInput, CreateFieldInput, CreateResourceInput, UpdateResourceFieldInput};
 
 struct DbHarness {
     pool: Pool,
@@ -34,25 +36,25 @@ struct DbHarness {
 }
 
 impl DbHarness {
-    /// A fresh `registry::Resources` handle over this harness's pool. Cheap:
+    /// A fresh `kernel::registry::Resources` handle over this harness's pool. Cheap:
     /// `PgPool` clones share the underlying connection pool.
-    fn resources(&self) -> registry::Resources {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::Resources::new(db)
+    fn resources(&self) -> kernel::registry::Resources {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::Resources::new(db)
     }
 
-    /// A fresh `registry::Fields` handle (definitions only), same cheap-clone
+    /// A fresh `kernel::registry::Fields` handle (definitions only), same cheap-clone
     /// rationale as `resources()`.
-    fn fields(&self) -> registry::Fields {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::Fields::new(db)
+    fn fields(&self) -> kernel::registry::Fields {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::Fields::new(db)
     }
 
-    /// A fresh `registry::ResourceFields` handle (bindings), same cheap-clone
+    /// A fresh `kernel::registry::ResourceFields` handle (bindings), same cheap-clone
     /// rationale as `resources()`.
-    fn resource_fields(&self) -> registry::ResourceFields {
-        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
-        registry::ResourceFields::new(db)
+    fn resource_fields(&self) -> kernel::registry::ResourceFields {
+        let db: Arc<dyn Database> = kernel::db::database_for_pool(&self.pool, otel::noop());
+        kernel::registry::ResourceFields::new(db)
     }
 
     fn manager(&self) -> Manager {
@@ -62,7 +64,7 @@ impl DbHarness {
 
 /// `raw_postgres` with no extra modules — the `resources`/`fields`/
 /// `resource_fields` tables are created unconditionally by
-/// `db::ensure_schema`, the same way `resources_provisioning.rs` relies on it.
+/// `kernel::db::ensure_schema`, the same way `resources_provisioning.rs` relies on it.
 async fn fresh_db() -> DbHarness {
     let (pool, container) = raw_postgres().await;
     DbHarness {
@@ -84,7 +86,7 @@ fn create_resource_input(name: &str) -> CreateResourceInput {
 /// Fields need a parent resource with a provisioned physical table before any
 /// per-field index can be created against it — mirrors what `charter import`
 /// does via `upsert_resource` before it ever looks at a field.
-async fn seed_resource(harness: &DbHarness, name: &str) -> db::ResourceRow {
+async fn seed_resource(harness: &DbHarness, name: &str) -> kernel::db::ResourceRow {
     let resources = harness.resources();
     let manager = harness.manager();
 
@@ -317,7 +319,7 @@ async fn step_turning_unique_on_actually_upgrades_a_non_unique_index(harness: &D
     let resource = seed_resource(harness, "listings").await;
     let fields = harness.fields();
     let resource_fields = harness.resource_fields();
-    let table = db::safe_table_name(&resource.name);
+    let table = kernel::db::safe_table_name(&resource.name);
 
     let field = fields
         .create(create_field_input("sku", "string"))

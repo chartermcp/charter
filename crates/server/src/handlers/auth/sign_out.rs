@@ -5,8 +5,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
+use kernel::validation::Document;
 use serde_json::{Value, json};
-use validation::Document;
 
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;

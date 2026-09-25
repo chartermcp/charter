@@ -21,11 +21,11 @@
 
 use std::sync::Arc;
 
-use db::{
+use integration_tests::{TestApp, assert_json_api_error, ensure_field, step};
+use kernel::db::{
     AttachField, CreateField, CreatePermission, CreateResource, Permissions, ResourceFields,
     Resources,
 };
-use integration_tests::{TestApp, assert_json_api_error, ensure_field, step};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -125,7 +125,7 @@ async fn seed_resource(app: &TestApp, name: &str, allow_anonymous: bool) {
         .await
         .expect("create resource");
 
-    let manager = db::schema_manager(&app.pool);
+    let manager = kernel::db::schema_manager(&app.pool);
     manager
         .ensure_table(name)
         .await
@@ -167,7 +167,7 @@ async fn seed_resource(app: &TestApp, name: &str, allow_anonymous: bool) {
             .expect("seed anonymous read permission");
     }
 
-    let table = db::safe_table_name(name);
+    let table = kernel::db::safe_table_name(name);
     let _row_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" (data) VALUES (jsonb_build_object('title', 'Sample')) \
          RETURNING id"

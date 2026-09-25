@@ -1,14 +1,14 @@
-//! Maps [`db::DatabaseError`] and [`registry::RegistryError`] onto the
+//! Maps [`kernel::db::DatabaseError`] and [`kernel::registry::RegistryError`] onto the
 //! [`ErrorData`] shape an MCP client sees.
 
-use db::DatabaseError;
-use registry::RegistryError;
+use kernel::db::DatabaseError;
+use kernel::registry::RegistryError;
 use rmcp::ErrorData;
 use serde_json::{Value, json};
 
 /// Map a port error onto the error the MCP client sees.
 ///
-/// [`db::safe_table_name`] never fails on a typo'd `table`, so a bad name
+/// [`kernel::db::safe_table_name`] never fails on a typo'd `table`, so a bad name
 /// surfaces as a raw Postgres `Backend` message; passing it through lets the
 /// model correct itself.
 pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
@@ -35,7 +35,7 @@ pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
     }
 }
 
-/// Map a [`registry::RegistryError`] onto the error the MCP client sees.
+/// Map a [`kernel::registry::RegistryError`] onto the error the MCP client sees.
 ///
 /// Caller mistakes (`NotFound`, `Bound`, `Validation`, and constraint
 /// violations) map to `invalid_params`; `Validation` also carries the full
@@ -57,10 +57,10 @@ pub(crate) fn registry_error(err: RegistryError) -> ErrorData {
         }
         RegistryError::NotFound
         | RegistryError::Database(
-            db::Error::UniqueViolation { .. }
-            | db::Error::ForeignKeyViolation { .. }
-            | db::Error::NotNullViolation { .. }
-            | db::Error::CheckViolation { .. },
+            kernel::db::Error::UniqueViolation { .. }
+            | kernel::db::Error::ForeignKeyViolation { .. }
+            | kernel::db::Error::NotNullViolation { .. }
+            | kernel::db::Error::CheckViolation { .. },
         ) => ErrorData::invalid_params(message, None),
         RegistryError::Database(_) | RegistryError::Json(_) => {
             ErrorData::internal_error(message, None)
@@ -92,14 +92,14 @@ mod tests {
 
     #[test]
     fn registry_validation_is_invalid_params_with_the_full_error_list_in_data() {
-        let errors = validation::ValidationErrors {
+        let errors = kernel::validation::ValidationErrors {
             errors: vec![
-                validation::FieldError {
+                kernel::validation::FieldError {
                     field: "name".to_owned(),
                     code: "required",
                     message: "name is required".to_owned(),
                 },
-                validation::FieldError {
+                kernel::validation::FieldError {
                     field: "description".to_owned(),
                     code: "max_length",
                     message: "description is too long".to_owned(),
@@ -119,16 +119,16 @@ mod tests {
     #[test]
     fn registry_constraint_violations_are_invalid_params() {
         for db_err in [
-            db::Error::UniqueViolation {
+            kernel::db::Error::UniqueViolation {
                 constraint: Some("metadata_resources_name_key".to_owned()),
                 detail: None,
             },
-            db::Error::ForeignKeyViolation {
+            kernel::db::Error::ForeignKeyViolation {
                 constraint: None,
                 detail: None,
             },
-            db::Error::NotNullViolation { column: None },
-            db::Error::CheckViolation { constraint: None },
+            kernel::db::Error::NotNullViolation { column: None },
+            kernel::db::Error::CheckViolation { constraint: None },
         ] {
             let err = registry_error(RegistryError::Database(db_err));
             assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn registry_unclassified_database_errors_are_internal() {
-        let err = registry_error(RegistryError::Database(db::Error::InvalidJsonKey(
+        let err = registry_error(RegistryError::Database(kernel::db::Error::InvalidJsonKey(
             "bad key".to_owned(),
         )));
         assert_eq!(err.code, ErrorCode::INTERNAL_ERROR);

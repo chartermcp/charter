@@ -9,7 +9,7 @@ use std::future::Future;
 /// JSON:API `code`, so the span tag never disagrees with the wire response.
 pub(crate) trait HandlerErrorCode: std::fmt::Display {
     /// The stable, low-cardinality code — the same value, from the same
-    /// [`validation::codes`] constant, as the response body's JSON:API `code`.
+    /// [`kernel::validation::codes`] constant, as the response body's JSON:API `code`.
     fn error_code(&self) -> &'static str;
 }
 

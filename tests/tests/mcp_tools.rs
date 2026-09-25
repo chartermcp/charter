@@ -37,9 +37,9 @@
 
 use std::sync::Arc;
 
-use db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
-use db::{AttachField, CreateField, CreateResource, Fields, ResourceFields, Resources};
 use integration_tests::{SpawnOptions, TestApp, ensure_field, step, unique_email};
+use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
+use kernel::db::{AttachField, CreateField, CreateResource, Fields, ResourceFields, Resources};
 use rmcp::model::{
     CallToolRequestParams, ClientInfo, JsonObject, ProtocolVersion, RequestMetaObject,
 };
@@ -398,7 +398,7 @@ async fn step_grant_permission_lets_a_previously_denied_caller_succeed(
 /// nothing else, leaving no physical data table, so the first read of a
 /// freshly agent-built resource came back 500 ("failed to list records") —
 /// every field and permission correct, and still broken. Provisioning now
-/// happens inside `db::Resources::create`, so no front door can skip it.
+/// happens inside `kernel::db::Resources::create`, so no front door can skip it.
 async fn step_a_resource_built_only_over_mcp_serves_traffic(
     app: &TestApp,
     client: &RunningService<RoleClient, ClientInfo>,
@@ -474,7 +474,7 @@ async fn step_a_resource_built_only_over_mcp_serves_traffic(
 }
 
 /// Regression guard for launch finding A1: the tool's description promised
-/// "does not touch the resource's records", while `db::Resources::delete` runs a
+/// "does not touch the resource's records", while `kernel::db::Resources::delete` runs a
 /// `DROP TABLE` — so an agent reading the description would wipe a table
 /// believing it was unexposing one. The gate is now a required `confirm`, and an
 /// unconfirmed call must leave the physical table and its rows exactly where
@@ -523,7 +523,7 @@ async fn step_delete_resource_without_confirm_is_rejected_and_the_table_survives
     );
     let rows = app
         .db()
-        .list(&resource_name, &db::DbListQuery::default())
+        .list(&resource_name, &kernel::db::DbListQuery::default())
         .await
         .expect("the surviving table is still queryable");
     assert_eq!(
@@ -600,7 +600,7 @@ async fn step_the_delete_resource_tool_schema_requires_confirm(
 }
 
 /// Regression guard for audit finding H4: `get_record`/`list_records` used to
-/// read straight through the `db::Database` port with no permission lookup,
+/// read straight through the `kernel::db::Database` port with no permission lookup,
 /// field projection, or row filter at all — any admin-gated MCP caller could
 /// read every field of every row of any enabled resource. Now they act as the
 /// role set by `CHARTER_MCP_ROLE`, and this harness's router wiring
@@ -714,8 +714,8 @@ async fn mcp_read_tools_enforce_the_configured_role_permission() {
         })
         .await
         .expect("attach secret field");
-    db::Permissions::new(Arc::clone(&db))
-        .create(db::CreatePermission {
+    kernel::db::Permissions::new(Arc::clone(&db))
+        .create(kernel::db::CreatePermission {
             resource_id,
             role: "user".to_owned(),
             action: "read".to_owned(),
