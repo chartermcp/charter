@@ -32,7 +32,7 @@ struct DbHarness {
 async fn fresh_db() -> DbHarness {
     let (pool, container) = raw_postgres().await;
     sqlx::query("CREATE TABLE cancel_runs (id bigserial PRIMARY KEY)")
-        .execute(&pool)
+        .execute(pool.as_postgres().expect("pg"))
         .await
         .expect("create cancel_runs");
     DbHarness {
@@ -90,8 +90,8 @@ impl Job for BatchedJob {
 
 async fn step_dispatch_batch_finalizes_counters(db: &DbHarness) {
     step("dispatch_batch_finalizes_counters");
-    let queue = PostgresQueue::new(db.pool.clone());
-    let batches = Batches::new(db.pool.clone());
+    let queue = PostgresQueue::new(db.pool.as_postgres().expect("pg").clone());
+    let batches = Batches::new(db.pool.as_postgres().expect("pg").clone());
 
     // 25 jobs, every 7th fails → 4 failures, 21 successes.
     let jobs: Vec<BatchedJob> = (0..25_i64)
@@ -170,8 +170,8 @@ impl Job for CancellableJob {
 
 async fn step_cancelled_batch_skips_remaining_jobs(db: &DbHarness) {
     step("cancelled_batch_skips_remaining_jobs");
-    let queue = PostgresQueue::new(db.pool.clone());
-    let batches = Batches::new(db.pool.clone());
+    let queue = PostgresQueue::new(db.pool.as_postgres().expect("pg").clone());
+    let batches = Batches::new(db.pool.as_postgres().expect("pg").clone());
 
     let jobs: Vec<CancellableJob> = (0..10).map(|_| CancellableJob).collect();
     let dispatched = queue
@@ -205,7 +205,7 @@ async fn step_cancelled_batch_skips_remaining_jobs(db: &DbHarness) {
         let (pending,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_jobs WHERE batch_id = $1")
                 .bind(dispatched.batch_id)
-                .fetch_one(&db.pool)
+                .fetch_one(db.pool.as_postgres().expect("pg"))
                 .await
                 .unwrap();
         if pending == 0 {
@@ -219,7 +219,7 @@ async fn step_cancelled_batch_skips_remaining_jobs(db: &DbHarness) {
     }
 
     let (runs,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM cancel_runs")
-        .fetch_one(&db.pool)
+        .fetch_one(db.pool.as_postgres().expect("pg"))
         .await
         .unwrap();
     assert_eq!(runs, 0, "no job in a cancelled batch should run");

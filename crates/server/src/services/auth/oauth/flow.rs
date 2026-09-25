@@ -736,6 +736,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl db::Database for UnreachableDb {
+        fn dialect(&self) -> db::Dialect {
+            db::Dialect::Postgres
+        }
+
         async fn ping(&self) -> db::DatabaseResult<()> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }

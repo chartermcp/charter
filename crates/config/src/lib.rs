@@ -25,6 +25,7 @@ use uuid::Uuid;
 mod convert;
 mod diff;
 mod export;
+mod pool_sql;
 mod store;
 mod sync;
 mod telemetry;

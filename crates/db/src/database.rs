@@ -1,7 +1,7 @@
 //! The backend-agnostic [`Database`] port: the DML surface HTTP handlers depend
 //! on instead of a concrete client.
 //!
-//! Implemented by [`crate::Postgres`] (sqlx, native).
+//! Implemented by [`crate::Postgres`] and [`crate::Sqlite`].
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -21,6 +21,9 @@ use crate::{DatabaseError, DatabaseResult, DbFilter, DbListQuery, Record};
 /// out at each call site so skipping the scope is a visible decision.
 #[async_trait::async_trait]
 pub trait Database: Send + Sync {
+    /// Which SQL dialect this backend speaks.
+    fn dialect(&self) -> kernel::Dialect;
+
     /// Round-trip a trivial connectivity check; backs the readiness probe.
     async fn ping(&self) -> DatabaseResult<()>;
 
@@ -88,9 +91,10 @@ pub trait Database: Send + Sync {
         Ok(None)
     }
 
-    /// Run a parameterized statement, returning each result row as a JSON object.
-    /// The statement MUST project exactly one `jsonb` column per row — e.g.
-    /// `SELECT to_jsonb(t) …` or `… RETURNING to_jsonb(t)`; deserialize via
+    /// Run a parameterized statement, returning each result row as one JSON
+    /// value (object or scalar). On Postgres, statements typically project a
+    /// single `jsonb` column (`SELECT to_jsonb(t) …`); on SQLite the backend
+    /// rewrites that shape and builds the value in Rust. Deserialize via
     /// [`DatabaseExt::query_as`]. `params` bind positionally, never
     /// interpolated; identifiers from user input must go through
     /// [`crate::safe_table_name`].
@@ -105,6 +109,9 @@ pub trait Database: Send + Sync {
 /// [`Database::execute`], and is `Send` (held across `.await`) but not `Sync`.
 #[async_trait::async_trait]
 pub trait Transaction: Send {
+    /// Which SQL dialect this transaction's backend speaks.
+    fn dialect(&self) -> kernel::Dialect;
+
     /// Same contract as [`Database::execute`], but inside this transaction.
     async fn execute(&mut self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 

@@ -41,7 +41,7 @@ async fn fresh_db() -> DbHarness {
 }
 
 async fn wait_until_drained(pool: &Pool, timeout: Duration) {
-    let jobs = db::Jobs::new(pool.clone());
+    let jobs = db::Jobs::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
         let pending = jobs.pending_count().await.expect("pending count");
@@ -84,7 +84,9 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
         .mount(&sink)
         .await;
 
-    let port: Arc<dyn Database> = Arc::new(db::Postgres::new(db.pool.clone()));
+    let port: Arc<dyn Database> = Arc::new(db::Postgres::new(
+        db.pool.as_postgres().expect("pg").clone(),
+    ));
     let webhook = Webhooks::new(port)
         .create(CreateWebhook {
             name: "sink".to_owned(),
@@ -98,7 +100,7 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
         .await
         .expect("create webhook");
 
-    let queue = PostgresQueue::new(db.pool.clone());
+    let queue = PostgresQueue::new(db.pool.as_postgres().expect("pg").clone());
     queue
         .dispatch(WebhookDeliveryJob {
             webhook_id: webhook.id,
@@ -139,12 +141,12 @@ async fn the_shared_allow_list_runs_every_first_party_job() {
     // empty dead-letter table is what proves registration (draining alone
     // would also be satisfied by two `UnknownJobType` failures).
     let (failed,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_failed_jobs")
-        .fetch_one(&db.pool)
+        .fetch_one(db.pool.as_postgres().expect("pg"))
         .await
         .unwrap();
     let errors: Vec<(String, String)> =
         sqlx::query_as("SELECT job_type, last_error FROM metadata_queue_failed_jobs")
-            .fetch_all(&db.pool)
+            .fetch_all(db.pool.as_postgres().expect("pg"))
             .await
             .unwrap();
     assert_eq!(

@@ -27,7 +27,7 @@ const PASSWORD: &str = "correct-horse-battery-staple";
 async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
         .bind(user_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count sessions")
 }
@@ -39,7 +39,7 @@ async fn latest_session_expires_soon(app: &TestApp, user_id: Uuid) -> bool {
          ORDER BY created_at DESC LIMIT 1",
     )
     .bind(user_id)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("latest session ttl check")
 }
@@ -52,7 +52,7 @@ async fn latest_session_expires_in_about_a_day(app: &TestApp, user_id: Uuid) -> 
          ORDER BY created_at DESC LIMIT 1",
     )
     .bind(user_id)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("latest session ttl check")
 }
@@ -104,7 +104,7 @@ async fn step_succeeds_and_creates_session_row(app: &TestApp) {
          WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
     )
     .bind(user_id)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("session row for the issued token");
     assert_eq!(row.0, user_id, "session belongs to the signed-in user");
@@ -214,7 +214,7 @@ async fn step_rejects_unknown_email_without_enumeration(app: &TestApp) {
     // DB: the account genuinely does not exist.
     let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count users");
     assert_eq!(users, 0, "no user row should exist for the unknown email");

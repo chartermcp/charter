@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
+use db::Pool;
 use indexmap::IndexMap;
 use otel::DbOperation;
 use serde_json::Value;
-use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::pool_sql::pool_query_as;
 use crate::telemetry::{len_of, traced};
 use crate::types::{
     Action, Config, Field, FieldBinding, FieldType, GeneratedFrom, Permission, Relation, Resource,
@@ -34,7 +35,7 @@ const WEBHOOKS_SQL: &str = r"SELECT name, url, event_pattern, enabled, headers, 
 /// Read the registry tables and reconstruct a `Config`. See
 /// [`crate::Store::export`] for the public entry point.
 #[expect(clippy::too_many_lines)] // straight-line query + collect per registry table; splitting would just shuffle SQL
-pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Config> {
+pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Config> {
     #[expect(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
     let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = traced(
         telemetry,
@@ -43,7 +44,7 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
         RESOURCES_SQL,
         len_of,
         async {
-            let rows = sqlx::query_as(RESOURCES_SQL).fetch_all(pool).await?;
+            let rows = pool_query_as!(pool, RESOURCES_SQL).await?;
             Ok(rows)
         },
     )
@@ -74,7 +75,7 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
         FIELDS_SQL,
         len_of,
         async {
-            let rows = sqlx::query_as(FIELDS_SQL).fetch_all(pool).await?;
+            let rows = pool_query_as!(pool, FIELDS_SQL).await?;
             Ok(rows)
         },
     )
@@ -114,7 +115,7 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
         RESOURCE_FIELDS_SQL,
         len_of,
         async {
-            let rows = sqlx::query_as(RESOURCE_FIELDS_SQL).fetch_all(pool).await?;
+            let rows = pool_query_as!(pool, RESOURCE_FIELDS_SQL).await?;
             Ok(rows)
         },
     )
@@ -159,7 +160,7 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
         PERMISSIONS_SQL,
         len_of,
         async {
-            let rows = sqlx::query_as(PERMISSIONS_SQL).fetch_all(pool).await?;
+            let rows = pool_query_as!(pool, PERMISSIONS_SQL).await?;
             Ok(rows)
         },
     )
@@ -203,7 +204,7 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
         WEBHOOKS_SQL,
         len_of,
         async {
-            let rows = sqlx::query_as(WEBHOOKS_SQL).fetch_all(pool).await?;
+            let rows = pool_query_as!(pool, WEBHOOKS_SQL).await?;
             Ok(rows)
         },
     )
@@ -248,7 +249,7 @@ pub(crate) async fn export(pool: &PgPool, telemetry: &otel::Handle) -> Result<Co
 
 /// Convenience: export and serialize directly to a YAML string. See
 /// [`crate::Store::export_yaml`] for the public entry point.
-pub(crate) async fn export_yaml(pool: &PgPool, telemetry: &otel::Handle) -> Result<String> {
+pub(crate) async fn export_yaml(pool: &Pool, telemetry: &otel::Handle) -> Result<String> {
     let cfg = export(pool, telemetry).await?;
     Ok(serde_yaml_ng::to_string(&cfg)?)
 }

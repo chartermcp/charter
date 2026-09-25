@@ -87,7 +87,7 @@ fn parsed_rows(count: usize) -> ParsedCsv {
 }
 
 async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duration) {
-    let batches = Batches::new(pool.clone());
+    let batches = Batches::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(row) = batches.find(batch_id).await.expect("find batch")
@@ -133,7 +133,7 @@ async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table(
     assert_eq!(score.display_name.as_deref(), Some("Score"));
 
     let (table,): (Option<String>,) = sqlx::query_as("SELECT to_regclass('public.people')::text")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(
@@ -185,7 +185,7 @@ async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table(
         .collect();
     assert_eq!(jobs.len(), 3);
 
-    let dispatched = queue::PostgresQueue::new(app.pool.clone())
+    let dispatched = queue::PostgresQueue::new(app.pg().clone())
         .dispatch_batch(
             "import:people",
             jobs,
@@ -202,7 +202,7 @@ async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table(
     tx.commit().await.expect("commit batch id");
 
     let (tx_stop, rx_stop) = tokio::sync::oneshot::channel::<()>();
-    let worker_pool = app.pool.clone();
+    let worker_pool = app.pool.clone(); // Pool enum
     let handle = tokio::spawn(async move {
         Worker::new(worker_pool)
             .concurrency(2)
@@ -219,20 +219,20 @@ async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table(
 
     let (inserted,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_import_rows WHERE status = 'inserted'")
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(inserted, 25, "every staged row should be inserted");
 
     let (people,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM people")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(people, 25, "every imported row lands in the data table");
 
     let (name,): (String,) =
         sqlx::query_as("SELECT data->>'name' FROM people ORDER BY data->>'name' LIMIT 1")
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(name, "Person 0");

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use csv_import::ParsedCsv;
-use db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Database, Resources};
+use db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources};
 use queue::QueueExt;
 use serde_json::{Value, json};
 use server::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
@@ -35,7 +35,7 @@ pub(super) async fn stage(
     resource_name: &str,
     parsed: &ParsedCsv,
 ) -> crate::Result<Staged> {
-    let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool.clone()));
+    let db = db::database_for_pool(pool, otel::noop());
 
     let resource = Resources::new(Arc::clone(&db))
         .find(resource_name)
@@ -116,7 +116,11 @@ pub(super) async fn stage(
         .collect();
     let batch_count = jobs.len();
 
-    let dispatched = queue::PostgresQueue::new(pool.clone())
+    let queue: Arc<dyn queue::Queue> = match pool {
+        db::Pool::Postgres(pg) => Arc::new(queue::PostgresQueue::new(pg.clone())),
+        db::Pool::Sqlite(sq) => Arc::new(queue::SqliteQueue::new(sq.clone())),
+    };
+    let dispatched = queue
         .dispatch_batch(
             &format!("import:{resource_name}"),
             jobs,

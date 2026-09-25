@@ -17,13 +17,27 @@ fn required(
     })
 }
 
-/// The Postgres connection URL that every database-backed subcommand needs.
+/// The database connection URL that every database-backed subcommand needs.
+///
+/// Accepts `postgres://…` / `postgresql://…` / `sqlite:…`.
 ///
 /// # Errors
 ///
 /// Returns an error when `DATABASE_URL` is unset.
 pub(crate) fn database_url() -> crate::Result<String> {
     required("DATABASE_URL", |key| std::env::var(key))
+}
+
+/// Like [`database_url`], but for `charter dev`: an unset or empty
+/// `DATABASE_URL` falls back to [`db::DEFAULT_DEV_SQLITE_URL`].
+pub(crate) fn database_url_or_dev_default() -> crate::Result<String> {
+    match std::env::var("DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => Ok(url),
+        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(db::DEFAULT_DEV_SQLITE_URL.to_owned()),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            required("DATABASE_URL", |key| std::env::var(key))
+        }
+    }
 }
 
 /// Read an optional numeric setting from the environment.
@@ -58,12 +72,20 @@ pub(crate) fn env_number<T: std::str::FromStr>(
 
 const DEFAULT_PG_PORT: u16 = 5432;
 
-/// A `host/database` label for a connection URL.
+/// A short label for a connection URL (host/db or sqlite file path).
 ///
-/// Hand-parsed rather than using `PgConnectOptions`, so the label reflects
-/// the URL given rather than filled-in defaults; userinfo is dropped so a
+/// Hand-parsed rather than using driver options, so the label reflects the
+/// URL given rather than filled-in defaults; userinfo is dropped so a
 /// password in `DATABASE_URL` never reaches the terminal.
 pub(crate) fn connection_label(url: &str) -> String {
+    let scheme = url
+        .split_once(':')
+        .map_or("", |(scheme, _)| scheme)
+        .to_ascii_lowercase();
+    if scheme == "sqlite" {
+        return sqlite_path_label(url);
+    }
+
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
     let (authority, database) = rest.split_once('/').unwrap_or((rest, ""));
@@ -79,6 +101,18 @@ pub(crate) fn connection_label(url: &str) -> String {
     match port {
         Some(port) if port != DEFAULT_PG_PORT => format!("{host}:{port}/{database}"),
         _ => format!("{host}/{database}"),
+    }
+}
+
+/// File path portion of a `sqlite:` / `sqlite://` URL for display.
+fn sqlite_path_label(url: &str) -> String {
+    let rest = url.split_once(':').map_or(url, |(_, rest)| rest);
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
+    if rest.is_empty() {
+        "sqlite".to_owned()
+    } else {
+        rest.to_owned()
     }
 }
 
@@ -222,5 +256,12 @@ mod tests {
             "localhost/postgres"
         );
         assert_eq!(connection_label("nonsense"), "nonsense/postgres");
+    }
+
+    #[test]
+    fn connection_label_shows_sqlite_file_paths() {
+        assert_eq!(connection_label("sqlite:./charter.db"), "./charter.db");
+        assert_eq!(connection_label("sqlite:charter.db"), "charter.db");
+        assert_eq!(connection_label("sqlite::memory:"), ":memory:");
     }
 }

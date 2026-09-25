@@ -449,7 +449,7 @@ async fn step_callback_creates_user_and_session(app: &TestApp, mock: &MockServer
     let user_row: (Uuid, bool, Option<String>) =
         sqlx::query_as(r"SELECT id, email_verified, role FROM metadata_users WHERE email = $1")
             .bind(&email)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     let (user_id, verified, role) = user_row;
@@ -459,7 +459,7 @@ async fn step_callback_creates_user_and_session(app: &TestApp, mock: &MockServer
     let account_row: (String, String) =
         sqlx::query_as(r"SELECT provider_id, account_id FROM metadata_accounts WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(account_row.0, "google");
@@ -490,7 +490,7 @@ async fn step_callback_returning_user_keeps_same_account_id(app: &TestApp, mock:
 
     let user_id_1: Uuid = sqlx::query_scalar(r"SELECT id FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
 
@@ -511,7 +511,7 @@ async fn step_callback_returning_user_keeps_same_account_id(app: &TestApp, mock:
 
     let user_id_2: Uuid = sqlx::query_scalar(r"SELECT id FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(
@@ -522,14 +522,14 @@ async fn step_callback_returning_user_keeps_same_account_id(app: &TestApp, mock:
     let user_count: i64 =
         sqlx::query_scalar(r"SELECT COUNT(*) FROM metadata_users WHERE email = $1")
             .bind(&email)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(user_count, 1);
     let account_count: i64 = sqlx::query_scalar(
         r"SELECT COUNT(*) FROM metadata_accounts WHERE provider_id = 'google' AND account_id = 'google-uid-42'",
     )
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .unwrap();
     assert_eq!(account_count, 1);
@@ -585,7 +585,7 @@ async fn step_callback_refuses_to_link_unverified_email_to_existing_user(
     let linked_count: i64 = sqlx::query_scalar(
         r"SELECT COUNT(*) FROM metadata_accounts WHERE provider_id = 'google' AND account_id = 'attacker-uid'",
     )
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .unwrap();
     assert_eq!(linked_count, 0);
@@ -612,7 +612,7 @@ async fn step_callback_links_verified_oauth_email_to_existing_user(
         .unwrap();
     let existing_id: Uuid = sqlx::query_scalar(r"SELECT id FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
 
@@ -636,7 +636,7 @@ async fn step_callback_links_verified_oauth_email_to_existing_user(
     let user_count: i64 =
         sqlx::query_scalar(r"SELECT COUNT(*) FROM metadata_users WHERE email = $1")
             .bind(&email)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(user_count, 1, "no duplicate user");
@@ -644,7 +644,7 @@ async fn step_callback_links_verified_oauth_email_to_existing_user(
     let linked_user: Uuid = sqlx::query_scalar(
         r"SELECT user_id FROM metadata_accounts WHERE provider_id = 'google' AND account_id = 'google-verified-uid'",
     )
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .unwrap();
     assert_eq!(linked_user, existing_id);
@@ -820,7 +820,7 @@ async fn concurrent_identical_callbacks_create_exactly_one_account() {
         .unwrap();
     let existing_id: Uuid = sqlx::query_scalar(r"SELECT id FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
 
@@ -857,7 +857,7 @@ async fn concurrent_identical_callbacks_create_exactly_one_account() {
         "SELECT count(*) FROM metadata_accounts WHERE provider_id = 'google' AND account_id = $1",
     )
     .bind(sub)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .unwrap();
     assert_eq!(
@@ -869,7 +869,7 @@ async fn concurrent_identical_callbacks_create_exactly_one_account() {
         "SELECT user_id FROM metadata_accounts WHERE provider_id = 'google' AND account_id = $1",
     )
     .bind(sub)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .unwrap();
     assert_eq!(

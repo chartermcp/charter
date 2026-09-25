@@ -50,9 +50,11 @@ usually means it's a real deployment rather than a dev database";
 /// passed. Binding anything but a loopback address needs COOKIE_SIGNING_KEY
 /// set, since the built-in development key is published in Charter's source.
 ///
-/// The database comes from DATABASE_URL, read from the environment or ./.env.
-/// Use `charter serve` when you need to size the connection pool or the worker
-/// threads from the environment, or to turn surfaces off.
+/// The database comes from DATABASE_URL when set; otherwise
+/// `sqlite:./charter.db`. Use `charter serve` when you need to size the
+/// connection pool or the worker threads from the environment, or to turn
+/// surfaces off. `serve` / `migrate` / `work` still require an explicit
+/// DATABASE_URL.
 // clap prints these doc comments as help text, so no backticks.
 #[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
@@ -117,7 +119,7 @@ impl DevArgs {
                 .with_step("Or drop --host / CHARTER_HOST and stay on 127.0.0.1."));
         }
 
-        let database_url = crate::settings::database_url()?;
+        let database_url = crate::settings::database_url_or_dev_default()?;
 
         // Before the banner, so the credentials print with the startup output.
         let outcome = bootstrap_dev_admin(&database_url, self.reseed, self.force)?;
@@ -297,7 +299,7 @@ fn bootstrap_dev_admin(
         // The server does this too, but seeding needs the tables now.
         db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
-        let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool));
+        let db = db::database_for_pool(&pool, otel::noop());
         let users = Users::new(Arc::clone(&db));
 
         let dev_user = users

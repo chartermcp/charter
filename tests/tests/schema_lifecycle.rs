@@ -27,6 +27,10 @@ struct DbHarness {
     _container: ContainerAsync<Postgres>,
 }
 
+const fn pg(pool: &Pool) -> &sqlx::PgPool {
+    pool.as_postgres().expect("postgres harness")
+}
+
 /// A container with **no** schema applied, unlike the other suites' `fresh_db`
 /// helpers — these tests drive `migrate` themselves.
 async fn empty_db() -> DbHarness {
@@ -41,14 +45,14 @@ async fn empty_db() -> DbHarness {
         .await
         .expect("container port");
     let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-    let pool = PgPoolOptions::new()
+    let pg = PgPoolOptions::new()
         .max_connections(5)
         .acquire_timeout(Duration::from_secs(10))
         .connect(&url)
         .await
         .expect("connect pg");
     DbHarness {
-        pool,
+        pool: Pool::Postgres(pg),
         _container: container,
     }
 }
@@ -66,13 +70,13 @@ async fn migrate_creates_a_usable_schema_and_is_idempotent() {
     db::migrate(&harness.pool).await.expect("first migrate");
 
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_users")
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("query the users table");
     assert_eq!(users, 0);
 
     let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("query metadata_migrations");
     assert_eq!(applied, migration_count());
@@ -82,7 +86,7 @@ async fn migrate_creates_a_usable_schema_and_is_idempotent() {
     db::migrate(&harness.pool).await.expect("second migrate");
 
     let applied_again: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("query metadata_migrations again");
     assert_eq!(applied_again, migration_count());
@@ -110,7 +114,7 @@ async fn migrate_adopts_a_database_created_before_migrations_existed() {
             created_at timestamptz NOT NULL DEFAULT now()
         )",
     )
-    .execute(&harness.pool)
+    .execute(pg(&harness.pool))
     .await
     .expect("create legacy metadata_queue_jobs");
 
@@ -130,12 +134,12 @@ async fn migrate_adopts_a_database_created_before_migrations_existed() {
             admin_since timestamptz
         )",
     )
-    .execute(&harness.pool)
+    .execute(pg(&harness.pool))
     .await
     .expect("create legacy metadata_users");
 
     sqlx::query("INSERT INTO metadata_users (name, email) VALUES ('Ada', 'ada@example.com')")
-        .execute(&harness.pool)
+        .execute(pg(&harness.pool))
         .await
         .expect("seed a pre-existing row");
 
@@ -145,7 +149,7 @@ async fn migrate_adopts_a_database_created_before_migrations_existed() {
 
     let seeded: i64 =
         sqlx::query_scalar("SELECT count(*) FROM metadata_users WHERE email = 'ada@example.com'")
-            .fetch_one(&harness.pool)
+            .fetch_one(pg(&harness.pool))
             .await
             .expect("query the adopted users table");
     assert_eq!(seeded, 1, "the pre-existing row must survive adoption");
@@ -154,13 +158,13 @@ async fn migrate_adopts_a_database_created_before_migrations_existed() {
         "SELECT count(*) FROM information_schema.columns \
          WHERE table_name = 'metadata_queue_jobs' AND column_name = 'batch_id'",
     )
-    .fetch_one(&harness.pool)
+    .fetch_one(pg(&harness.pool))
     .await
     .expect("query information_schema for batch_id");
     assert_eq!(has_batch_id, 1, "migrate must add the batch_id column");
 
     let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("query metadata_migrations");
     assert_eq!(applied, migration_count());
@@ -172,14 +176,14 @@ async fn reset_schema_rebuilds_the_schema_and_drops_its_data() {
     db::migrate(&harness.pool).await.expect("migrate");
 
     sqlx::query("INSERT INTO metadata_users (name, email) VALUES ('Ada', 'ada@example.com')")
-        .execute(&harness.pool)
+        .execute(pg(&harness.pool))
         .await
         .expect("seed a row");
 
     db::reset_schema(&harness.pool).await.expect("reset_schema");
 
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_users")
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("query the rebuilt users table");
     assert_eq!(users, 0, "reset rebuilds the table empty");
@@ -188,7 +192,7 @@ async fn reset_schema_rebuilds_the_schema_and_drops_its_data() {
     // migrator would think the baseline was already applied and reset_schema
     // would leave an empty database.
     let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM metadata_migrations")
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("query metadata_migrations after reset");
     assert_eq!(applied, migration_count());
@@ -216,7 +220,7 @@ async fn reset_schema_clears_tables_charter_no_longer_creates() {
         "CREATE TABLE metadata_service_accounts (id uuid PRIMARY KEY)",
     ] {
         sqlx::query(sql)
-            .execute(&harness.pool)
+            .execute(pg(&harness.pool))
             .await
             .expect("create legacy table");
     }
@@ -246,17 +250,17 @@ async fn reset_schema_keeps_resource_data_tables() {
     let harness = empty_db().await;
     db::migrate(&harness.pool).await.expect("migrate");
 
-    let manager = db::Manager::new(harness.pool.clone());
+    let manager = db::schema_manager(&harness.pool);
     manager.ensure_table("users").await.expect("ensure_table");
     sqlx::query(r#"INSERT INTO "users" (data) VALUES ('{"name":"ada"}'::jsonb)"#)
-        .execute(&harness.pool)
+        .execute(pg(&harness.pool))
         .await
         .expect("seed the resource table");
 
     db::reset_schema(&harness.pool).await.expect("reset_schema");
 
     let rows: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "users""#)
-        .fetch_one(&harness.pool)
+        .fetch_one(pg(&harness.pool))
         .await
         .expect("the resource table survives a reset");
     assert_eq!(rows, 1, "reset must not touch user resource tables");
@@ -312,7 +316,7 @@ async fn migration_status_reports_a_partially_applied_database() {
         .expect("at least one migration");
     sqlx::query("DELETE FROM metadata_migrations WHERE version = $1")
         .bind(latest)
-        .execute(&harness.pool)
+        .execute(pg(&harness.pool))
         .await
         .expect("forget the latest migration");
 
@@ -338,7 +342,7 @@ async fn migration_status_surfaces_a_migration_that_failed_partway() {
     // before running it; a crash mid-way leaves that row behind.
     sqlx::query("UPDATE metadata_migrations SET success = false WHERE version = $1")
         .bind(latest)
-        .execute(&harness.pool)
+        .execute(pg(&harness.pool))
         .await
         .expect("mark the latest migration dirty");
 
@@ -353,7 +357,7 @@ async fn migration_status_surfaces_a_migration_that_failed_partway() {
 async fn table_exists(pool: &Pool, name: &str) -> bool {
     sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
         .bind(format!("public.{name}"))
-        .fetch_one(pool)
+        .fetch_one(pg(pool))
         .await
         .expect("check table")
 }

@@ -130,6 +130,7 @@ fn db_failure(err: &db::Error) -> DbFailure<'_> {
             constraint: constraint.as_deref(),
         },
         db::Error::ReservedTableName(name) => DbFailure::ReservedName(name),
+        db::Error::UnsupportedScheme(_) => DbFailure::Internal,
         db::Error::InvalidJsonKey(_) | db::Error::Sqlx(_) | db::Error::Internal(_) => {
             DbFailure::Internal
         }

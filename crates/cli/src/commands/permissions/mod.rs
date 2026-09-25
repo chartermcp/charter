@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use db::Database;
 use prompt::{Ask, Confirm, Select};
 use serde_json::Value;
 use types::Patch;
@@ -238,7 +237,7 @@ impl PermissionsArgs {
             let pool = db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
+            let db = db::database_for_pool(&pool, otel::noop());
             let registry = registry::Permissions::new(Arc::clone(&db));
             // `db::Resources` has `find()`, which accepts a UUID or a name
             // and also returns a resource's permissions; `registry::Permissions`

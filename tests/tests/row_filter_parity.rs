@@ -526,7 +526,7 @@ async fn import_is_rejected_when_rows_would_land_outside_the_callers_scope() {
     );
 
     let (staged,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count staged imports");
     assert_eq!(staged, 0, "a refused import must not stage anything");
@@ -566,7 +566,7 @@ async fn an_authenticated_user_with_no_role_gets_403_not_the_anonymous_grant() {
         .await;
     sqlx::query("UPDATE metadata_users SET role = NULL WHERE id = $1")
         .bind(user_id)
-        .execute(&app.pool)
+        .execute(app.pg())
         .await
         .expect("clear the user's role");
 
@@ -662,7 +662,7 @@ async fn mirror_user(app: &TestApp, id: Uuid, primary_role: &str) {
         "image": null,
         "primary_role": primary_role,
     }))
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("mirror user into the users resource");
 }
@@ -1025,7 +1025,7 @@ async fn a_large_import_is_rejected_by_row_number_without_a_round_trip_each() {
     );
 
     let (staged,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count staged imports");
     assert_eq!(staged, 0, "a refused import must not stage anything");

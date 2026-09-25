@@ -247,14 +247,23 @@ impl Resources {
     }
 }
 
-/// Create the resource's data table and its GIN index inside `tx`, if they
-/// aren't there already. Postgres DDL is transactional, so a failure here
-/// takes the caller's registry write down with it.
+/// Create the resource's data table (and on Postgres, its GIN index) inside
+/// `tx`, if they aren't there already. DDL is transactional on both backends
+/// when run through this handle, so a failure here takes the caller's registry
+/// write down with it.
 async fn ensure_data_table_in(tx: &mut dyn Transaction, name: &str) -> Result<()> {
     let safe = crate::manager::safe_resource_table(name)?;
-    tx.execute(&crate::manager::create_table_sql(&safe), &[])
-        .await?;
-    let (_, gin_sql) = crate::manager::data_gin_index_sql(&safe);
-    tx.execute(&gin_sql, &[]).await?;
+    match tx.dialect() {
+        kernel::Dialect::Postgres => {
+            tx.execute(&crate::manager::create_table_sql(&safe), &[])
+                .await?;
+            let (_, gin_sql) = crate::manager::data_gin_index_sql(&safe);
+            tx.execute(&gin_sql, &[]).await?;
+        }
+        kernel::Dialect::Sqlite => {
+            tx.execute(&crate::manager::create_table_sql_sqlite(&safe), &[])
+                .await?;
+        }
+    }
     Ok(())
 }

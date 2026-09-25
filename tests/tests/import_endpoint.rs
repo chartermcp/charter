@@ -78,7 +78,7 @@ async fn add_import_permission(app: &TestApp, resource_name: &str, role: &str) {
 }
 
 async fn wait_for_batch_finish(pool: &db::Pool, batch_id: Uuid, timeout: Duration) {
-    let batches = Batches::new(pool.clone());
+    let batches = Batches::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(row) = batches.find(batch_id).await.expect("find batch") {
@@ -136,12 +136,12 @@ async fn step_import_dispatches_batch_and_worker_inserts_rows(app: &TestApp, rol
         Uuid::parse_str(attrs["batch_id"].as_str().unwrap()).expect("parse batch_id");
 
     let (stage_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(stage_count, 1);
     let (row_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_import_rows")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(row_count, 25);
@@ -149,13 +149,13 @@ async fn step_import_dispatches_batch_and_worker_inserts_rows(app: &TestApp, rol
     let (job_count,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_jobs WHERE batch_id = $1")
             .bind(batch_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(job_count, 3);
 
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let worker_pool = app.pool.clone();
+    let worker_pool = app.pool.clone(); // Pool enum
     let handle = tokio::spawn(async move {
         Worker::new(worker_pool)
             .concurrency(2)
@@ -172,13 +172,13 @@ async fn step_import_dispatches_batch_and_worker_inserts_rows(app: &TestApp, rol
 
     let (inserted,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_import_rows WHERE status = 'inserted'")
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .unwrap();
     assert_eq!(inserted, 25, "every staged row should be inserted");
 
     let (props,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM properties")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(
@@ -220,11 +220,11 @@ async fn step_validation_failure_returns_422_with_row_pointers(app: &TestApp, ro
     // onto the same DB, so "unchanged since this request" is the only valid
     // invariant.
     let (stage_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     let (job_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_jobs")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
 
@@ -254,7 +254,7 @@ async fn step_validation_failure_returns_422_with_row_pointers(app: &TestApp, ro
     );
 
     let (stage_after,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(
@@ -262,7 +262,7 @@ async fn step_validation_failure_returns_422_with_row_pointers(app: &TestApp, ro
         "nothing should be staged on validation failure"
     );
     let (job_after,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_jobs")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(job_after, job_before);
@@ -280,7 +280,7 @@ async fn step_preview_returns_flattened_mapping_and_stages_nothing(app: &TestApp
     // Same before/after pattern as the validation-failure step above, and
     // for the same reason.
     let (stage_before,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
 
@@ -338,7 +338,7 @@ async fn step_preview_returns_flattened_mapping_and_stages_nothing(app: &TestApp
     assert!(attrs["type_mismatches"].as_array().is_some());
 
     let (stage_after,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_csv_imports")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .unwrap();
     assert_eq!(stage_after, stage_before, "preview must not stage rows");

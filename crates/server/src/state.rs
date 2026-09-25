@@ -146,12 +146,12 @@ impl AppState {
     /// handle. Callers wanting real telemetry chain [`AppState::with_telemetry`].
     fn from_pool(pool: Pool, config: AuthConfig) -> Self {
         let telemetry = otel::noop();
-        let db: Arc<dyn Database> =
-            Arc::new(db::Postgres::new(pool.clone()).with_telemetry(Arc::clone(&telemetry)));
-        let ledger: Arc<dyn Ledger> = Arc::new(
-            ledger::PostgresLedger::new(pool.clone()).with_telemetry(Arc::clone(&telemetry)),
-        );
-        let queue: Arc<dyn Queue> = Arc::new(queue::PostgresQueue::new(pool.clone()));
+        let db = db::database_for_pool(&pool, Arc::clone(&telemetry));
+        let ledger = ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
+        let queue: Arc<dyn Queue> = match &pool {
+            Pool::Postgres(pg) => Arc::new(queue::PostgresQueue::new(pg.clone())),
+            Pool::Sqlite(sqlite) => Arc::new(queue::SqliteQueue::new(sqlite.clone())),
+        };
         let auth = AuthState::new(Arc::clone(&db), config);
         Self {
             db,
@@ -170,9 +170,11 @@ impl AppState {
     /// # Errors
     /// Also fails if `AuthConfig::from_env` does; see [`AppState::new`].
     pub async fn from_url(url: &str, profile: RuntimeProfile) -> db::DatabaseResult<Self> {
-        let pg = db::Postgres::from_url(url).await?;
+        let pool = db::connect(&db::ConnectOptions::new(url))
+            .await
+            .map_err(db::DatabaseError::from)?;
         let config = auth_config_from_env(profile)?;
-        Ok(Self::from_pool(pg.pool().clone(), config))
+        Ok(Self::from_pool(pool, config))
     }
 
     /// Construct from explicit [`db::ConnectOptions`], for callers that need
@@ -184,9 +186,11 @@ impl AppState {
         options: &db::ConnectOptions,
         profile: RuntimeProfile,
     ) -> db::DatabaseResult<Self> {
-        let pg = db::Postgres::connect(options).await?;
+        let pool = db::connect(options)
+            .await
+            .map_err(db::DatabaseError::from)?;
         let config = auth_config_from_env(profile)?;
-        Ok(Self::from_pool(pg.pool().clone(), config))
+        Ok(Self::from_pool(pool, config))
     }
 
     /// Replace control-plane auth wholesale, e.g. with an add-on's provider.
@@ -238,11 +242,8 @@ impl AppState {
     /// [`Backends`] should set telemetry when constructing instead.
     #[must_use]
     pub fn with_telemetry(mut self, telemetry: otel::Handle) -> Self {
-        self.db =
-            Arc::new(db::Postgres::new(self.pool.clone()).with_telemetry(Arc::clone(&telemetry)));
-        self.ledger = Arc::new(
-            ledger::PostgresLedger::new(self.pool.clone()).with_telemetry(Arc::clone(&telemetry)),
-        );
+        self.db = db::database_for_pool(&self.pool, Arc::clone(&telemetry));
+        self.ledger = ledger::ledger_for_pool(&self.pool, Arc::clone(&telemetry));
         // Propagate the newly-instrumented `db` port into `AuthState` too, or
         // its repositories keep querying through the stale no-telemetry `Arc`.
         self.auth.set_db(Arc::clone(&self.db));

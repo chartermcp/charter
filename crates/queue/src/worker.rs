@@ -2,7 +2,10 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use db::{Batches, Database, Jobs, Pool, Postgres};
+use db::{
+    Batches, BatchesStore, Database, Dialect, JobStore, Jobs, Pool, Postgres, Sqlite,
+    SqliteBatches, SqliteJobs,
+};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -12,7 +15,9 @@ use uuid::Uuid;
 use crate::error::Result;
 use crate::job::{Job, JobContext};
 use crate::postgres::PostgresQueue;
+use crate::queue::Queue;
 use crate::registry::Registry;
+use crate::sqlite::SqliteQueue;
 
 /// Hard upper bound on how long a single attempt may take before it becomes
 /// claimable again by another worker.
@@ -79,7 +84,7 @@ impl Worker {
     }
 
     /// Register `J`'s runner. An unregistered job type fails fast on claim
-    /// with [`Error::UnknownJobType`].
+    /// with [`Error::UnknownJobType`](crate::error::Error::UnknownJobType).
     #[must_use]
     pub fn register<J: Job>(mut self) -> Self {
         self.registry.insert::<J>();
@@ -99,153 +104,216 @@ impl Worker {
             telemetry,
         } = self;
 
-        let jobs = Jobs::new(pool.clone());
-        let batches = Batches::new(pool.clone());
-        let queue_handle = PostgresQueue::new(pool.clone());
-        // Wrapped once; each job context takes a cheap `Arc` clone.
-        let db: Arc<dyn Database> = Arc::new(Postgres::new(pool.clone()));
-        let semaphore = Arc::new(Semaphore::new(concurrency));
-        let mut in_flight: JoinSet<()> = JoinSet::new();
-        let mut idle_backoff = IDLE_INITIAL_BACKOFF;
+        match pool.dialect() {
+            Dialect::Postgres => {
+                let pg = pool
+                    .as_postgres()
+                    .cloned()
+                    .ok_or_else(|| db::Error::Internal("expected postgres pool".into()))?;
+                let jobs: Arc<dyn JobStore> = Arc::new(Jobs::new(pg.clone()));
+                let batches: Arc<dyn BatchesStore> = Arc::new(Batches::new(pg.clone()));
+                let queue_handle: Arc<dyn Queue> = Arc::new(PostgresQueue::new(pg.clone()));
+                let db: Arc<dyn Database> =
+                    Arc::new(Postgres::new(pg).with_telemetry(Arc::clone(&telemetry)));
+                run_loop(
+                    jobs,
+                    batches,
+                    queue_handle,
+                    db,
+                    queues,
+                    concurrency,
+                    visibility_secs,
+                    worker_id,
+                    registry,
+                    telemetry,
+                    shutdown,
+                )
+                .await
+            }
+            Dialect::Sqlite => {
+                let sqlite = pool
+                    .as_sqlite()
+                    .cloned()
+                    .ok_or_else(|| db::Error::Internal("expected sqlite pool".into()))?;
+                let jobs: Arc<dyn JobStore> = Arc::new(SqliteJobs::new(sqlite.clone()));
+                let batches: Arc<dyn BatchesStore> = Arc::new(SqliteBatches::new(sqlite.clone()));
+                let queue_handle: Arc<dyn Queue> = Arc::new(SqliteQueue::new(sqlite.clone()));
+                let db: Arc<dyn Database> =
+                    Arc::new(Sqlite::new(sqlite).with_telemetry(Arc::clone(&telemetry)));
+                run_loop(
+                    jobs,
+                    batches,
+                    queue_handle,
+                    db,
+                    queues,
+                    concurrency,
+                    visibility_secs,
+                    worker_id,
+                    registry,
+                    telemetry,
+                    shutdown,
+                )
+                .await
+            }
+        }
+    }
+}
 
-        tracing::info!(
-            worker_id = %worker_id,
-            queues = ?queues,
-            concurrency,
-            "queue.worker: started"
-        );
+#[expect(clippy::too_many_arguments)] // mirrors the former inline Worker::run body
+async fn run_loop<F: Future<Output = ()> + Send>(
+    jobs: Arc<dyn JobStore>,
+    batches: Arc<dyn BatchesStore>,
+    queue_handle: Arc<dyn Queue>,
+    db: Arc<dyn Database>,
+    queues: Vec<String>,
+    concurrency: usize,
+    visibility_secs: f64,
+    worker_id: String,
+    registry: Registry,
+    telemetry: otel::Handle,
+    shutdown: F,
+) -> Result<()> {
+    let semaphore = Arc::new(Semaphore::new(concurrency));
+    let mut in_flight: JoinSet<()> = JoinSet::new();
+    let mut idle_backoff = IDLE_INITIAL_BACKOFF;
 
-        tokio::pin!(shutdown);
+    tracing::info!(
+        worker_id = %worker_id,
+        queues = ?queues,
+        concurrency,
+        "queue.worker: started"
+    );
 
-        loop {
-            // Acquire a slot before claiming so we never pull a job we can't
-            // immediately spawn. Permit drops with the spawned task.
-            let permit = tokio::select! {
-                biased;
-                () = &mut shutdown => break,
-                p = Arc::clone(&semaphore).acquire_owned() => match p {
-                    Ok(p) => p,
-                    Err(_) => break, // semaphore closed — treat as shutdown
-                },
-            };
+    tokio::pin!(shutdown);
 
-            let claimed = tokio::select! {
-                biased;
-                () = &mut shutdown => break,
-                res = jobs.claim(visibility_secs, &worker_id, &queues) => res,
-            };
+    loop {
+        // Acquire a slot before claiming so we never pull a job we can't
+        // immediately spawn. Permit drops with the spawned task.
+        let permit = tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            p = Arc::clone(&semaphore).acquire_owned() => match p {
+                Ok(p) => p,
+                Err(_) => break, // semaphore closed — treat as shutdown
+            },
+        };
 
-            let claimed = match claimed {
-                Ok(Some(c)) => c,
-                Ok(None) => {
-                    drop(permit);
-                    tokio::select! {
-                        biased;
-                        () = &mut shutdown => break,
-                        () = sleep(idle_backoff) => {}
+        let claimed = tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            res = jobs.claim(visibility_secs, &worker_id, &queues) => res,
+        };
+
+        let claimed = match claimed {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                drop(permit);
+                tokio::select! {
+                    biased;
+                    () = &mut shutdown => break,
+                    () = sleep(idle_backoff) => {}
+                }
+                idle_backoff = (idle_backoff * 2).min(IDLE_MAX_BACKOFF);
+                continue;
+            }
+            Err(e) => {
+                drop(permit);
+                tracing::error!(error = %e, "queue.worker: claim failed");
+                tokio::select! {
+                    biased;
+                    () = &mut shutdown => break,
+                    () = sleep(idle_backoff) => {}
+                }
+                idle_backoff = (idle_backoff * 2).min(IDLE_MAX_BACKOFF);
+                continue;
+            }
+        };
+
+        idle_backoff = IDLE_INITIAL_BACKOFF;
+
+        // Drop jobs whose batch was cancelled while waiting; `complete`
+        // deletes the row without invoking the handler (counters are
+        // already settled by cancellation).
+        if let Some(batch_id) = claimed.batch_id {
+            match batches.is_cancelled(batch_id).await {
+                Ok(true) => {
+                    tracing::info!(
+                        job_id = %claimed.id,
+                        %batch_id,
+                        "queue.worker: skipping job — batch cancelled"
+                    );
+                    if let Err(e) = jobs.complete(claimed.id).await {
+                        tracing::error!(error = %e, "queue.worker: complete failed");
                     }
-                    idle_backoff = (idle_backoff * 2).min(IDLE_MAX_BACKOFF);
+                    drop(permit);
                     continue;
                 }
+                Ok(false) => {}
                 Err(e) => {
-                    drop(permit);
-                    tracing::error!(error = %e, "queue.worker: claim failed");
-                    tokio::select! {
-                        biased;
-                        () = &mut shutdown => break,
-                        () = sleep(idle_backoff) => {}
-                    }
-                    idle_backoff = (idle_backoff * 2).min(IDLE_MAX_BACKOFF);
-                    continue;
-                }
-            };
-
-            idle_backoff = IDLE_INITIAL_BACKOFF;
-
-            // Drop jobs whose batch was cancelled while waiting; `complete`
-            // deletes the row without invoking the handler (counters are
-            // already settled by cancellation).
-            if let Some(batch_id) = claimed.batch_id {
-                match batches.is_cancelled(batch_id).await {
-                    Ok(true) => {
-                        tracing::info!(
-                            job_id = %claimed.id,
-                            %batch_id,
-                            "queue.worker: skipping job — batch cancelled"
-                        );
-                        if let Err(e) = jobs.complete(claimed.id).await {
-                            tracing::error!(error = %e, "queue.worker: complete failed");
-                        }
-                        drop(permit);
-                        continue;
-                    }
-                    Ok(false) => {}
-                    Err(e) => {
-                        tracing::warn!(error = %e, %batch_id,
-                            "queue.worker: batch cancellation check failed; running job anyway");
-                    }
+                    tracing::warn!(error = %e, %batch_id,
+                        "queue.worker: batch cancellation check failed; running job anyway");
                 }
             }
-
-            let Some(runner) = registry.get(&claimed.job_type).cloned() else {
-                let msg = format!("no handler registered for `{}`", claimed.job_type);
-                tracing::error!(job_id = %claimed.id, job_type = %claimed.job_type,
-                    "queue.worker: unknown job_type, failing job");
-                // Non-retryable: lands in queue_failed_jobs immediately.
-                let batch_id_for_unknown = claimed.batch_id;
-                let id = claimed.id;
-                if let Err(e) = jobs.fail(id, &msg, None).await {
-                    tracing::error!(error = %e, "queue.worker: fail update failed");
-                }
-                if let Some(batch_id) = batch_id_for_unknown {
-                    if let Err(e) = batches.record_failure(batch_id, id).await {
-                        tracing::error!(error = %e, %batch_id,
-                            "queue.worker: batch record_failure failed");
-                    }
-                }
-                drop(permit);
-                continue;
-            };
-
-            let ctx = JobContext {
-                job_id: claimed.id,
-                queue: claimed.queue.clone(),
-                attempt: u32::try_from(claimed.attempts).unwrap_or(u32::MAX),
-                max_attempts: u32::try_from(claimed.max_attempts).unwrap_or(u32::MAX),
-                batch_id: claimed.batch_id,
-                db: Arc::clone(&db),
-                queue_handle: queue_handle.clone(),
-                telemetry: Arc::clone(&telemetry),
-            };
-            let span = tracing::info_span!(
-                "queue.job",
-                job_id = %claimed.id,
-                job_type = %claimed.job_type,
-                queue = %claimed.queue,
-                attempt = claimed.attempts,
-                batch_id = ?claimed.batch_id,
-            );
-            let jobs_for_task = jobs.clone();
-            let batches_for_task = batches.clone();
-            let runner = Arc::clone(&runner);
-
-            in_flight.spawn(
-                async move {
-                    let _permit = permit; // released on task completion
-                    runner(claimed, ctx, jobs_for_task, batches_for_task).await;
-                }
-                .instrument(span),
-            );
-
-            // Reap completed tasks opportunistically so JoinSet doesn't grow.
-            while in_flight.try_join_next().is_some() {}
         }
 
-        tracing::info!(worker_id = %worker_id, in_flight = in_flight.len(),
-            "queue.worker: draining");
-        while in_flight.join_next().await.is_some() {}
-        tracing::info!(worker_id = %worker_id, "queue.worker: stopped");
+        let Some(runner) = registry.get(&claimed.job_type).cloned() else {
+            let msg = format!("no handler registered for `{}`", claimed.job_type);
+            tracing::error!(job_id = %claimed.id, job_type = %claimed.job_type,
+                "queue.worker: unknown job_type, failing job");
+            // Non-retryable: lands in queue_failed_jobs immediately.
+            let batch_id_for_unknown = claimed.batch_id;
+            let id = claimed.id;
+            if let Err(e) = jobs.fail(id, &msg, None).await {
+                tracing::error!(error = %e, "queue.worker: fail update failed");
+            }
+            if let Some(batch_id) = batch_id_for_unknown {
+                if let Err(e) = batches.record_failure(batch_id, id).await {
+                    tracing::error!(error = %e, %batch_id,
+                        "queue.worker: batch record_failure failed");
+                }
+            }
+            drop(permit);
+            continue;
+        };
 
-        Ok(())
+        let ctx = JobContext {
+            job_id: claimed.id,
+            queue: claimed.queue.clone(),
+            attempt: u32::try_from(claimed.attempts).unwrap_or(u32::MAX),
+            max_attempts: u32::try_from(claimed.max_attempts).unwrap_or(u32::MAX),
+            batch_id: claimed.batch_id,
+            db: Arc::clone(&db),
+            queue_handle: Arc::clone(&queue_handle),
+            telemetry: Arc::clone(&telemetry),
+        };
+        let span = tracing::info_span!(
+            "queue.job",
+            job_id = %claimed.id,
+            job_type = %claimed.job_type,
+            queue = %claimed.queue,
+            attempt = claimed.attempts,
+            batch_id = ?claimed.batch_id,
+        );
+        let jobs_for_task = Arc::clone(&jobs);
+        let batches_for_task = Arc::clone(&batches);
+        let runner = Arc::clone(&runner);
+
+        in_flight.spawn(
+            async move {
+                let _permit = permit; // released on task completion
+                runner(claimed, ctx, jobs_for_task, batches_for_task).await;
+            }
+            .instrument(span),
+        );
+
+        // Reap completed tasks opportunistically so JoinSet doesn't grow.
+        while in_flight.try_join_next().is_some() {}
     }
+
+    tracing::info!(worker_id = %worker_id, in_flight = in_flight.len(),
+        "queue.worker: draining");
+    while in_flight.join_next().await.is_some() {}
+    tracing::info!(worker_id = %worker_id, "queue.worker: stopped");
+
+    Ok(())
 }

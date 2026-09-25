@@ -57,7 +57,7 @@ async fn step_returns_session_and_included_user(app: &TestApp) {
     let session_id = Uuid::parse_str(body["data"]["id"].as_str().expect("data.id")).unwrap();
     let owner: Uuid = sqlx::query_scalar("SELECT user_id FROM metadata_sessions WHERE id = $1")
         .bind(session_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("session row exists");
     assert_eq!(owner, user_id);
@@ -69,7 +69,7 @@ async fn step_without_cookie_returns_null(app: &TestApp) {
     // Relative delta rather than an absolute total, since earlier steps in
     // this chain have already created sessions of their own.
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count sessions");
 
@@ -84,7 +84,7 @@ async fn step_without_cookie_returns_null(app: &TestApp) {
     assert!(body["data"].is_null(), "anonymous get-session is data:null");
 
     let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count sessions");
     assert_eq!(after, before, "no session row should be implicitly created");
@@ -101,7 +101,7 @@ async fn step_expired_returns_null_and_purges_row(app: &TestApp) {
         "UPDATE metadata_sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1",
     )
     .bind(user_id)
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("expire the session");
 
@@ -118,7 +118,7 @@ async fn step_expired_returns_null_and_purges_row(app: &TestApp) {
     let remaining: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count sessions");
     assert_eq!(remaining, 0, "expired session should be purged");

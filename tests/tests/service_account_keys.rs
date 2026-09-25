@@ -122,21 +122,21 @@ async fn step_deleting_a_service_account_cascades_to_its_keys(app: &TestApp) {
     let before: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count keys");
     assert_eq!(before, 1);
 
     sqlx::query("DELETE FROM metadata_users WHERE id = $1")
         .bind(user_id)
-        .execute(&app.pool)
+        .execute(app.pg())
         .await
         .expect("delete account");
 
     let after: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count keys");
     assert_eq!(after, 0, "keys should cascade with their owner");
@@ -151,7 +151,7 @@ async fn step_rejects_a_key_with_no_owner(app: &TestApp) {
         sqlx::query("INSERT INTO metadata_api_keys (token_prefix, token_hash) VALUES ($1, $2)")
             .bind("crt_aa")
             .bind(Uuid::new_v4().to_string())
-            .execute(&app.pool)
+            .execute(app.pg())
             .await;
 
     assert!(orphan.is_err(), "a key with no owner must be rejected");
@@ -221,7 +221,7 @@ async fn step_rejects_a_permission_filter_naming_the_removed_service_account_cla
 
     let still_there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_scoped_a WHERE id = $1")
         .bind(row_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count rows");
     assert_eq!(still_there, 1, "the row must survive the rejected delete");

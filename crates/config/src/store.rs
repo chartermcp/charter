@@ -1,17 +1,17 @@
 //! The database-facing entry point for registry config.
 
-use sqlx::PgPool;
+use db::Pool;
 
 use crate::types::Config;
 use crate::{ImportReport, PruneReport, Result, export, sync};
 
-/// Reads and writes registry config against Postgres. The only part of this
-/// crate that touches a database; parsing is all free functions.
+/// Reads and writes registry config against Postgres or SQLite. The only part
+/// of this crate that touches a database; parsing is all free functions.
 ///
 /// Telemetry does nothing until [`Store::with_telemetry`] supplies a handle.
 ///
 /// ```no_run
-/// # async fn run(pool: sqlx::PgPool, telemetry: otel::Handle) -> Result<(), config::Error> {
+/// # async fn run(pool: db::Pool, telemetry: otel::Handle) -> Result<(), config::Error> {
 /// let store = config::Store::new(pool).with_telemetry(telemetry);
 /// let cfg = store.export().await?;
 /// store.import(&cfg).await?;
@@ -19,14 +19,14 @@ use crate::{ImportReport, PruneReport, Result, export, sync};
 /// ```
 #[derive(Debug, Clone)]
 pub struct Store {
-    pool: PgPool,
+    pool: Pool,
     telemetry: otel::Handle,
 }
 
 impl Store {
     /// Wrap a pool with a no-op telemetry handle.
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
+    pub fn new(pool: Pool) -> Self {
         Self {
             pool,
             telemetry: otel::noop(),

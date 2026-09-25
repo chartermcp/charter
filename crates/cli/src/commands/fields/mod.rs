@@ -19,7 +19,6 @@ mod json;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use db::Database;
 use prompt::Select;
 use serde_json::Value;
 use types::Patch;
@@ -209,7 +208,7 @@ impl FieldsArgs {
             let pool = db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
+            let db = db::database_for_pool(&pool, otel::noop());
             let registry = registry::Fields::new(Arc::clone(&db));
             // `db::Fields` has `get_by_name()`, which `registry::Fields`
             // doesn't expose; used to resolve a field given as a name rather

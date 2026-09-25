@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use db::{Batches, ClaimedJob, Jobs};
+use db::{BatchesStore, ClaimedJob, JobStore};
 use futures::future::BoxFuture;
 
 use crate::error::JobError;
@@ -10,8 +10,16 @@ use crate::job::{Job, JobContext};
 /// One per registered `Job` impl: deserializes the payload, invokes the
 /// handler, and finalizes via `complete`/`fail`, so the worker loop only
 /// has to look up the runner by `job_type` and spawn it.
-pub(crate) type Runner =
-    Arc<dyn Fn(ClaimedJob, JobContext, Jobs, Batches) -> BoxFuture<'static, ()> + Send + Sync>;
+pub(crate) type Runner = Arc<
+    dyn Fn(
+            ClaimedJob,
+            JobContext,
+            Arc<dyn JobStore>,
+            Arc<dyn BatchesStore>,
+        ) -> BoxFuture<'static, ()>
+        + Send
+        + Sync,
+>;
 
 #[derive(Default, Clone)]
 pub(crate) struct Registry {
@@ -32,7 +40,10 @@ impl Registry {
     /// decrements `pending_jobs`.
     fn make_runner<J: Job>() -> Runner {
         Arc::new(
-            move |claimed: ClaimedJob, ctx: JobContext, jobs: Jobs, batches: Batches| {
+            move |claimed: ClaimedJob,
+                  ctx: JobContext,
+                  jobs: Arc<dyn JobStore>,
+                  batches: Arc<dyn BatchesStore>| {
                 Box::pin(async move {
                     let id = claimed.id;
                     let batch_id = claimed.batch_id;

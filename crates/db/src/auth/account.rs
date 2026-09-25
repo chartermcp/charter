@@ -118,16 +118,17 @@ impl Accounts {
     /// `user_id` and `password` are left alone so a race can never reassign
     /// an existing credential to a different owner.
     pub async fn create(&self, input: CreateAccount) -> Result<AccountRow> {
+        let id = Uuid::new_v4();
         let rows = self
             .db
             .query_as::<AccountRow>(
                 "WITH upserted AS (
                      INSERT INTO metadata_accounts
-                         (account_id, provider_id, user_id, password,
+                         (id, account_id, provider_id, user_id, password,
                           access_token, refresh_token, id_token,
                           access_token_expires_at, refresh_token_expires_at, scope)
-                     VALUES ($1, $2, $3::uuid, $4, $5, $6, $7,
-                             $8::timestamptz, $9::timestamptz, $10)
+                     VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8,
+                             $9::timestamptz, $10::timestamptz, $11)
                      ON CONFLICT (provider_id, account_id) DO UPDATE SET
                          access_token             = EXCLUDED.access_token,
                          refresh_token            = EXCLUDED.refresh_token,
@@ -140,6 +141,7 @@ impl Accounts {
                  )
                  SELECT to_jsonb(upserted) FROM upserted",
                 &[
+                    json!(id),
                     json!(input.account_id),
                     json!(input.provider_id),
                     json!(input.user_id),

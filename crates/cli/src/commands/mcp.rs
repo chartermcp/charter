@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use db::Database;
 use mcp_server::{DatabaseService, ToolGroup, ToolInfo};
 
 /// The stanza a user pastes into `claude_desktop_config.json`.
@@ -71,11 +70,9 @@ impl McpArgs {
 
         rt.block_on(async {
             let options = db::ConnectOptions::new(database_url);
-            let pg = db::Postgres::connect(&options)
+            let pool = db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            // Taken before `pg` moves into the trait object below.
-            let pool = pg.pool().clone();
 
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
@@ -83,10 +80,10 @@ impl McpArgs {
                 db::migrate(&pool).await.map_err(crate::CliError::from)?;
             }
 
-            let db: Arc<dyn Database> = Arc::new(pg);
+            let db = db::database_for_pool(&pool, Arc::clone(&telemetry));
 
             // Waits until the pool is open and the schema is in place so
-            // `✓ postgres connected` can't lie; goes to stderr (not stdout,
+            // the connection banner can't lie; goes to stderr (not stdout,
             // the JSON-RPC channel) and only when a human is attached.
             let banner = banner(
                 &crate::settings::connection_label(&options.url),
@@ -155,7 +152,7 @@ fn banner(target: &str, tools: &[ToolInfo], queues: &[&str]) -> String {
          \n  Listening on stdio — add to Claude Desktop:\n\n\
          {config}\n",
         version = env!("CARGO_PKG_VERSION"),
-        status = "postgres connected",
+        status = "database connected",
         count = tools.len(),
         plural = if tools.len() == 1 { "" } else { "s" },
         worker = "worker running",
@@ -248,7 +245,7 @@ mod tests {
 
         let expected = format!(
             "\n  Charter v{} (stdio)\n\
-             \n  ✓ postgres connected          localhost/charter\n\
+             \n  ✓ database connected          localhost/charter\n\
              \x20 ✓ 2 tools registered\n\
              \x20   data     get_record, list_records\n\
              \x20 ✓ worker running              default, imports, webhooks\n\

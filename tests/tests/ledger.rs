@@ -34,7 +34,7 @@ async fn fresh_db() -> DbHarness {
 
 async fn step_append_round_trips_and_merges_enrich(db: &DbHarness) {
     step("append_round_trips_and_merges_enrich");
-    let ledger = PostgresLedger::new(db.pool.clone())
+    let ledger = PostgresLedger::new(db.pool.as_postgres().expect("pg").clone())
         .with_enrich(json!({ "service": "billing-api", "env": "prod" }));
 
     let record = ledger
@@ -78,7 +78,7 @@ async fn step_append_round_trips_and_merges_enrich(db: &DbHarness) {
 
 async fn step_idempotency_key_dedupes(db: &DbHarness) {
     step("idempotency_key_dedupes");
-    let ledger = PostgresLedger::new(db.pool.clone());
+    let ledger = PostgresLedger::new(db.pool.as_postgres().expect("pg").clone());
 
     let make = || AppendRecord {
         action: "order.paid".to_owned(),
@@ -98,7 +98,7 @@ async fn step_idempotency_key_dedupes(db: &DbHarness) {
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM metadata_ledger WHERE idempotency_key = $1")
             .bind("evt_123")
-            .fetch_one(&db.pool)
+            .fetch_one(db.pool.as_postgres().expect("pg"))
             .await
             .expect("count rows");
     assert_eq!(count, 1, "no duplicate row written");

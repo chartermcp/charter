@@ -199,7 +199,14 @@ impl ResourceFields {
 
         if crate::needs_data_key_index(row.sortable, row.is_unique, &row.field_type) {
             let table = self.resource_name(row.resource_id).await?;
-            let (_, sql) = crate::manager::data_key_index_sql(&table, &row.name, row.is_unique)?;
+            let (_, sql) = match self.db.dialect() {
+                kernel::Dialect::Postgres => {
+                    crate::manager::data_key_index_sql(&table, &row.name, row.is_unique)?
+                }
+                kernel::Dialect::Sqlite => {
+                    crate::manager::data_key_index_sql_sqlite(&table, &row.name, row.is_unique)?
+                }
+            };
             self.db.execute(&sql, &[]).await?;
         }
         Ok(row)
@@ -301,8 +308,14 @@ impl ResourceFields {
             )
             .await?;
         if wanted_after {
-            let (_, sql) =
-                crate::manager::data_key_index_sql(&table, &after.name, after.is_unique)?;
+            let (_, sql) = match self.db.dialect() {
+                kernel::Dialect::Postgres => {
+                    crate::manager::data_key_index_sql(&table, &after.name, after.is_unique)?
+                }
+                kernel::Dialect::Sqlite => {
+                    crate::manager::data_key_index_sql_sqlite(&table, &after.name, after.is_unique)?
+                }
+            };
             self.db.execute(&sql, &[]).await?;
         }
         Ok(())

@@ -1,21 +1,22 @@
 use chrono::Utc;
-use db::{Batches, CreateBatch, EnqueueJob, Jobs, Pool};
+use db::{Batches, CreateBatch, EnqueueJob, Jobs};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::queue::{BatchSpec, DispatchedBatch, EnqueueSpec, Queue};
 
-/// Postgres-backed [`Queue`]. Cheap to clone (wraps a [`Pool`]); typically lives
+/// Postgres-backed [`Queue`]. Cheap to clone (wraps a [`PgPool`]); typically lives
 /// on the HTTP application state so handlers can `state.queue.dispatch(job)`.
 #[derive(Debug, Clone)]
 pub struct PostgresQueue {
     jobs: Jobs,
     batches: Batches,
-    pool: Pool,
+    pool: PgPool,
 }
 
 impl PostgresQueue {
-    pub fn new(pool: Pool) -> Self {
+    pub fn new(pool: PgPool) -> Self {
         Self {
             jobs: Jobs::new(pool.clone()),
             batches: Batches::new(pool.clone()),
@@ -34,14 +35,14 @@ impl PostgresQueue {
         &self.batches
     }
 
-    pub const fn pool(&self) -> &Pool {
+    pub const fn pool(&self) -> &PgPool {
         &self.pool
     }
 }
 
 /// Translate a backend-agnostic [`EnqueueSpec`] into the `db` row input,
 /// resolving the relative `delay` against the current time.
-fn to_db_job(spec: EnqueueSpec, batch_id: Option<Uuid>) -> EnqueueJob {
+pub(crate) fn to_db_job(spec: EnqueueSpec, batch_id: Option<Uuid>) -> EnqueueJob {
     let available_at = Utc::now()
         + chrono::Duration::from_std(spec.delay).unwrap_or_else(|_| chrono::Duration::zero());
     EnqueueJob {

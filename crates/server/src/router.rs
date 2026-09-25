@@ -127,9 +127,10 @@ mod tests {
     /// A lazily-connecting pool performs no I/O until a query runs, so this
     /// never touches a real database.
     fn test_state() -> AppState {
-        let pool = db::Pool::connect_lazy("postgres://u:p@127.0.0.1:1/never")
+        let pg = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://u:p@127.0.0.1:1/never")
             .expect("connect_lazy never performs I/O");
-        AppState::with_auth_config(pool, test_auth_config())
+        AppState::with_auth_config(db::Pool::Postgres(pg), test_auth_config())
     }
 
     async fn body_json(response: axum::response::Response) -> Value {

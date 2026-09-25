@@ -48,7 +48,7 @@ async fn create_resource_with_table(app: &TestApp, admin_token: &str, name: &str
         .and_then(|s| Uuid::parse_str(s).ok())
         .expect("resource id in response");
 
-    let manager = Manager::new(app.pool.clone());
+    let manager = db::schema_manager(&app.pool);
     manager
         .ensure_table(name)
         .await
@@ -417,7 +417,7 @@ async fn step_attach_provisions_and_detach_drops_the_index(app: &TestApp, admin_
     let tablenames: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT tablename FROM pg_indexes WHERE indexname = '{index_name}'"
     )))
-    .fetch_all(&app.pool)
+    .fetch_all(app.pg())
     .await
     .expect("pg_indexes query succeeds");
     assert_eq!(
@@ -437,7 +437,7 @@ async fn step_attach_provisions_and_detach_drops_the_index(app: &TestApp, admin_
     let tablenames: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT tablename FROM pg_indexes WHERE indexname = '{index_name}'"
     )))
-    .fetch_all(&app.pool)
+    .fetch_all(app.pg())
     .await
     .expect("pg_indexes query succeeds");
     assert!(tablenames.is_empty(), "detach must drop the physical index");

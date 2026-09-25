@@ -105,6 +105,11 @@ fn render_db_error(err: db::Error, unique: Option<UniqueMessage<'_>>) -> CliErro
         .with_step("Choose a name that does not start with Charter's reserved prefix."),
         db::Error::Sqlx(err) => CliError::new(Code::DbQueryFailed, err.to_string()),
         db::Error::Internal(message) => CliError::new(Code::DbQueryFailed, message),
+        db::Error::UnsupportedScheme(scheme) => CliError::new(
+            Code::ConfigInvalidEnv,
+            format!("unsupported DATABASE_URL scheme `{scheme}`"),
+        )
+        .with_step("Use a postgres://, postgresql://, or sqlite: URL."),
     }
 }
 
@@ -338,20 +343,19 @@ mod tests {
 
     #[tokio::test]
     async fn render_db_error_sqlx_relays_the_underlying_message() {
-        // A malformed connection URL fails at parse time, before any socket
-        // I/O, so this reliably produces a real `db::Error::Sqlx` without a
-        // database.
+        // An unsupported scheme fails before any socket I/O.
         let result = db::connect(&db::ConnectOptions::new("not-postgres://nope")).await;
-        let db::Error::Sqlx(sqlx_err) = result.expect_err("malformed url must fail to connect")
+        let db::Error::UnsupportedScheme(scheme) =
+            result.expect_err("unsupported scheme must fail to connect")
         else {
-            panic!("expected a Sqlx-classified error for a malformed connection url");
+            panic!("expected UnsupportedScheme for a non-postgres/sqlite url");
         };
-        let expected = sqlx_err.to_string();
+        assert_eq!(scheme, "not-postgres");
 
-        let rendered = render_db_error(db::Error::Sqlx(sqlx_err), None);
+        let rendered = render_db_error(db::Error::UnsupportedScheme(scheme), None);
 
-        assert_eq!(rendered.code(), Code::DbQueryFailed);
-        assert_eq!(rendered.summary(), expected);
+        assert_eq!(rendered.code(), Code::ConfigInvalidEnv);
+        assert!(rendered.summary().contains("not-postgres"), "{rendered}");
     }
 
     #[test]

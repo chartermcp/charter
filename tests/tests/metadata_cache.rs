@@ -20,7 +20,6 @@
     clippy::str_to_string
 )]
 
-use db::Manager;
 use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -360,7 +359,7 @@ async fn step_deleting_the_permission_makes_the_identical_request_403(
 
     // The admin API only writes registry metadata; the physical table still
     // needs direct provisioning (there's no HTTP endpoint for that).
-    let manager = Manager::new(app.pool.clone());
+    let manager = db::schema_manager(&app.pool);
     manager
         .ensure_table("widgets_cache_delete")
         .await

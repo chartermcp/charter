@@ -39,24 +39,24 @@ impl DbHarness {
     /// A fresh `registry::Resources` handle over this harness's pool. Cheap:
     /// `PgPool` clones share the underlying connection pool.
     fn resources(&self) -> registry::Resources {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::Resources::new(db)
     }
 
     /// A fresh `registry::Permissions` handle, same cheap-clone rationale as
     /// `resources()`.
     fn permissions(&self) -> registry::Permissions {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::Permissions::new(db)
     }
 
     fn fields(&self) -> registry::Fields {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::Fields::new(db)
     }
 
     fn resource_fields(&self) -> registry::ResourceFields {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::ResourceFields::new(db)
     }
 }

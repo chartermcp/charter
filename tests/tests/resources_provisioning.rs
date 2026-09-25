@@ -37,12 +37,12 @@ impl DbHarness {
     /// A fresh `registry::Resources` handle over this harness's pool. Cheap:
     /// `PgPool` clones share the underlying connection pool.
     fn registry(&self) -> registry::Resources {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::Resources::new(db)
     }
 
     fn manager(&self) -> Manager {
-        Manager::new(self.pool.clone())
+        Manager::new(self.pool.as_postgres().expect("pg").clone())
     }
 }
 
@@ -101,7 +101,7 @@ async fn step_create_then_provision_makes_the_data_table_queryable(harness: &DbH
     // actually usable, not merely listed in information_schema.
     let count: i64 =
         sqlx::query_scalar(AssertSqlSafe(format!(r#"SELECT count(*) FROM "{table}""#)))
-            .fetch_one(&harness.pool)
+            .fetch_one(harness.pool.as_postgres().expect("pg"))
             .await
             .expect("select against the provisioned table succeeds");
     assert_eq!(count, 0);
@@ -243,7 +243,7 @@ async fn step_delete_then_recreate_does_not_resurrect_old_rows(harness: &DbHarne
     sqlx::query(AssertSqlSafe(format!(
         r#"INSERT INTO "{table}" (data) VALUES ('{{"secret": "old-permission-model"}}'::jsonb)"#
     )))
-    .execute(&harness.pool)
+    .execute(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("seed a row into the physical table");
 
@@ -272,7 +272,7 @@ async fn step_delete_then_recreate_does_not_resurrect_old_rows(harness: &DbHarne
     let rows: Vec<(uuid::Uuid,)> = sqlx::query_as(AssertSqlSafe(format!(
         r#"SELECT id FROM "{recreated_table}""#
     )))
-    .fetch_all(&harness.pool)
+    .fetch_all(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("select against the recreated table succeeds");
     assert!(
@@ -340,7 +340,7 @@ async fn step_a_returned_table_name_can_be_fed_back_in(harness: &DbHarness) {
     let tables: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
         "SELECT tablename FROM pg_indexes WHERE indexname = 'idx_events_data_gin'".to_owned(),
     ))
-    .fetch_all(&harness.pool)
+    .fetch_all(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("pg_indexes query succeeds");
     assert_eq!(tables, vec!["events".to_owned()]);
@@ -372,7 +372,7 @@ async fn step_provisioning_creates_the_gin_index_on_the_real_table(harness: &DbH
     let tablenames: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
         "SELECT tablename FROM pg_indexes WHERE indexname = 'idx_profiles_data_gin'".to_owned(),
     ))
-    .fetch_all(&harness.pool)
+    .fetch_all(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("pg_indexes query succeeds");
 
@@ -414,7 +414,7 @@ async fn step_a_composed_index_name_is_truncated_not_rejected(harness: &DbHarnes
         "SELECT tablename FROM pg_indexes WHERE indexname = $1".to_owned(),
     ))
     .bind(&index)
-    .fetch_all(&harness.pool)
+    .fetch_all(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("pg_indexes query succeeds");
     assert_eq!(tables, vec![table]);
@@ -501,7 +501,7 @@ async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
     let count: i64 = sqlx::query_scalar(AssertSqlSafe(
         r#"SELECT count(*) FROM "invoices""#.to_owned(),
     ))
-    .fetch_one(&harness.pool)
+    .fetch_one(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("select against the table create provisioned succeeds");
     assert_eq!(count, 0);
@@ -509,7 +509,7 @@ async fn step_create_alone_provisions_the_data_table(harness: &DbHarness) {
     let tablenames: Vec<String> = sqlx::query_scalar(AssertSqlSafe(
         "SELECT tablename FROM pg_indexes WHERE indexname = 'idx_invoices_data_gin'".to_owned(),
     ))
-    .fetch_all(&harness.pool)
+    .fetch_all(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("pg_indexes query succeeds");
     assert_eq!(

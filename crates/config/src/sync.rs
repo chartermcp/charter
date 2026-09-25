@@ -1,151 +1,137 @@
 use std::collections::{HashMap, HashSet};
 
-use db::{AppendRecord, Entity, Ledger, Manager, PostgresLedger};
+use chrono::Utc;
+use db::{AppendRecord, Entity, Pool, ledger_for_pool, schema_manager};
 use otel::DbOperation;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::diff::{self, ImportReport, OutcomeCounts, PruneReport};
+use crate::pool_sql::{pool_execute, pool_query_as_optional};
 use crate::telemetry::{exactly_one, one_if_some, traced};
 use crate::types::{Config, Field, FieldBinding, Permission, Resource, Webhook};
 use crate::{Error, Result};
 
-const RESOURCE_ID_SQL: &str = "SELECT id FROM metadata_resources WHERE name = $1";
+const SELECT_RESOURCE_SQL: &str = r"SELECT id, description, enabled, read_only, allow_anonymous_access
+       FROM metadata_resources WHERE name = $1";
 
-const UPSERT_RESOURCE_SQL: &str = r"INSERT INTO metadata_resources
-         (name, description, enabled, read_only, allow_anonymous_access, updated_at)
-       VALUES ($1, $2, $3, $4, $5, now())
-       ON CONFLICT (name) DO UPDATE SET
-         description            = EXCLUDED.description,
-         enabled                = EXCLUDED.enabled,
-         read_only              = EXCLUDED.read_only,
-         allow_anonymous_access = EXCLUDED.allow_anonymous_access,
-         updated_at             = now()
-       WHERE metadata_resources.description            IS DISTINCT FROM EXCLUDED.description
-          OR metadata_resources.enabled                IS DISTINCT FROM EXCLUDED.enabled
-          OR metadata_resources.read_only              IS DISTINCT FROM EXCLUDED.read_only
-          OR metadata_resources.allow_anonymous_access IS DISTINCT FROM EXCLUDED.allow_anonymous_access
-       RETURNING id, (xmax::text::bigint = 0)";
+const INSERT_RESOURCE_SQL: &str = r"INSERT INTO metadata_resources
+         (id, name, description, enabled, read_only, allow_anonymous_access, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)";
 
-const FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE name = $1";
+const UPDATE_RESOURCE_SQL: &str = r"UPDATE metadata_resources SET
+         description = $2, enabled = $3, read_only = $4,
+         allow_anonymous_access = $5, updated_at = $6
+       WHERE id = $1";
 
-const UPSERT_FIELD_SQL: &str = r"INSERT INTO metadata_fields
-         (name, field_type, display_name, description, content_type, enum_values, relations, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-       ON CONFLICT (name) DO UPDATE SET
-         field_type     = EXCLUDED.field_type,
-         display_name   = EXCLUDED.display_name,
-         description    = EXCLUDED.description,
-         content_type   = EXCLUDED.content_type,
-         enum_values    = EXCLUDED.enum_values,
-         relations      = EXCLUDED.relations,
-         updated_at     = now()
-       WHERE metadata_fields.field_type   IS DISTINCT FROM EXCLUDED.field_type
-          OR metadata_fields.display_name IS DISTINCT FROM EXCLUDED.display_name
-          OR metadata_fields.description  IS DISTINCT FROM EXCLUDED.description
-          OR metadata_fields.content_type IS DISTINCT FROM EXCLUDED.content_type
-          OR metadata_fields.enum_values  IS DISTINCT FROM EXCLUDED.enum_values
-          OR metadata_fields.relations    IS DISTINCT FROM EXCLUDED.relations
-       RETURNING id, (xmax::text::bigint = 0)";
+const SELECT_FIELD_SQL: &str = r"SELECT id, field_type, display_name, description, content_type,
+              enum_values, relations
+       FROM metadata_fields WHERE name = $1";
 
-const RESOURCE_FIELD_ID_SQL: &str =
-    "SELECT id FROM metadata_resource_fields WHERE resource_id = $1 AND field_id = $2";
+const INSERT_FIELD_SQL: &str = r"INSERT INTO metadata_fields
+         (id, name, field_type, display_name, description, content_type, enum_values, relations, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
-const UPSERT_RESOURCE_FIELD_SQL: &str = r"INSERT INTO metadata_resource_fields
-         (resource_id, field_id, required, sortable, searchable, is_unique,
+const UPDATE_FIELD_SQL: &str = r"UPDATE metadata_fields SET
+         field_type = $2, display_name = $3, description = $4, content_type = $5,
+         enum_values = $6, relations = $7, updated_at = $8
+       WHERE id = $1";
+
+const SELECT_BINDING_SQL: &str = r"SELECT id, required, sortable, searchable, is_unique,
+              default_value, validations, generated_from
+       FROM metadata_resource_fields WHERE resource_id = $1 AND field_id = $2";
+
+const INSERT_BINDING_SQL: &str = r"INSERT INTO metadata_resource_fields
+         (id, resource_id, field_id, required, sortable, searchable, is_unique,
           default_value, validations, generated_from, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
-       ON CONFLICT (resource_id, field_id) DO UPDATE SET
-         required       = EXCLUDED.required,
-         sortable       = EXCLUDED.sortable,
-         searchable     = EXCLUDED.searchable,
-         is_unique      = EXCLUDED.is_unique,
-         default_value  = EXCLUDED.default_value,
-         validations    = EXCLUDED.validations,
-         generated_from = EXCLUDED.generated_from,
-         updated_at     = now()
-       WHERE metadata_resource_fields.required       IS DISTINCT FROM EXCLUDED.required
-          OR metadata_resource_fields.sortable       IS DISTINCT FROM EXCLUDED.sortable
-          OR metadata_resource_fields.searchable     IS DISTINCT FROM EXCLUDED.searchable
-          OR metadata_resource_fields.is_unique      IS DISTINCT FROM EXCLUDED.is_unique
-          OR metadata_resource_fields.default_value  IS DISTINCT FROM EXCLUDED.default_value
-          OR metadata_resource_fields.validations    IS DISTINCT FROM EXCLUDED.validations
-          OR metadata_resource_fields.generated_from IS DISTINCT FROM EXCLUDED.generated_from
-       RETURNING id, (xmax::text::bigint = 0)";
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
 
-const PERMISSION_ID_SQL: &str =
-    "SELECT id FROM metadata_permissions WHERE resource_id = $1 AND role = $2 AND action = $3";
+const UPDATE_BINDING_SQL: &str = r"UPDATE metadata_resource_fields SET
+         required = $2, sortable = $3, searchable = $4, is_unique = $5,
+         default_value = $6, validations = $7, generated_from = $8, updated_at = $9
+       WHERE id = $1";
 
-const UPSERT_PERMISSION_SQL: &str = r"INSERT INTO metadata_permissions
-         (resource_id, role, action, fields, filters, checks, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, now())
-       ON CONFLICT (resource_id, role, action) DO UPDATE SET
-         fields     = EXCLUDED.fields,
-         filters    = EXCLUDED.filters,
-         checks     = EXCLUDED.checks,
-         updated_at = now()
-       WHERE metadata_permissions.fields  IS DISTINCT FROM EXCLUDED.fields
-          OR metadata_permissions.filters IS DISTINCT FROM EXCLUDED.filters
-          OR metadata_permissions.checks  IS DISTINCT FROM EXCLUDED.checks
-       RETURNING id, (xmax::text::bigint = 0)";
+const SELECT_PERMISSION_SQL: &str = "SELECT id, fields, filters, checks FROM metadata_permissions
+       WHERE resource_id = $1 AND role = $2 AND action = $3";
 
-const WEBHOOK_ID_SQL: &str = "SELECT id FROM metadata_webhooks WHERE name = $1";
+const INSERT_PERMISSION_SQL: &str = r"INSERT INTO metadata_permissions
+         (id, resource_id, role, action, fields, filters, checks, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
 
-const UPSERT_WEBHOOK_SQL: &str = r"INSERT INTO metadata_webhooks
-         (name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-       ON CONFLICT (name) DO UPDATE SET
-         url           = EXCLUDED.url,
-         event_pattern = EXCLUDED.event_pattern,
-         enabled       = EXCLUDED.enabled,
-         headers       = EXCLUDED.headers,
-         retry_config  = EXCLUDED.retry_config,
-         field_ids     = EXCLUDED.field_ids,
-         updated_at    = now()
-       WHERE metadata_webhooks.url           IS DISTINCT FROM EXCLUDED.url
-          OR metadata_webhooks.event_pattern IS DISTINCT FROM EXCLUDED.event_pattern
-          OR metadata_webhooks.enabled       IS DISTINCT FROM EXCLUDED.enabled
-          OR metadata_webhooks.headers       IS DISTINCT FROM EXCLUDED.headers
-          OR metadata_webhooks.retry_config  IS DISTINCT FROM EXCLUDED.retry_config
-          OR metadata_webhooks.field_ids     IS DISTINCT FROM EXCLUDED.field_ids
-       RETURNING id, (xmax::text::bigint = 0)";
+const UPDATE_PERMISSION_SQL: &str = r"UPDATE metadata_permissions SET
+         fields = $2, filters = $3, checks = $4, updated_at = $5
+       WHERE id = $1";
+
+const SELECT_WEBHOOK_SQL: &str = r"SELECT id, url, event_pattern, enabled, headers, retry_config, field_ids
+       FROM metadata_webhooks WHERE name = $1";
+
+const INSERT_WEBHOOK_SQL: &str = r"INSERT INTO metadata_webhooks
+         (id, name, url, event_pattern, enabled, headers, retry_config, field_ids, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+
+const UPDATE_WEBHOOK_SQL: &str = r"UPDATE metadata_webhooks SET
+         url = $2, event_pattern = $3, enabled = $4, headers = $5,
+         retry_config = $6, field_ids = $7, updated_at = $8
+       WHERE id = $1";
 
 const DELETE_RESOURCE_SQL: &str = "DELETE FROM metadata_resources WHERE name = $1";
-
 const DELETE_WEBHOOK_SQL: &str = "DELETE FROM metadata_webhooks WHERE name = $1";
-
 const DELETE_BINDING_SQL: &str = "DELETE FROM metadata_resource_fields
        WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
          AND field_id = (SELECT id FROM metadata_fields WHERE name = $2)";
-
 const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
        WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
          AND role = $2
          AND action = $3";
 
+type ExistingField = (
+    Uuid,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<Value>,
+    Option<Value>,
+);
+type ExistingBinding = (
+    Uuid,
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+);
+type ExistingPermission = (Uuid, Value, Option<Value>, Option<Value>);
+type ExistingWebhook = (
+    Uuid,
+    String,
+    String,
+    bool,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+);
+
 /// Apply `cfg` to the database. See [`crate::Store::import`] for the public
 /// entry point and the full contract.
 ///
-/// Upsert order is fields (definitions) → resources → bindings →
-/// permissions → webhooks: bindings need both a `field_id` and a
-/// `resource_id` resolved first.
+/// Upsert order is fields → resources → bindings → permissions → webhooks.
+/// Outcomes use a portable read-then-write (no Postgres `xmax`).
 pub(crate) async fn import(
-    pool: &PgPool,
+    pool: &Pool,
     cfg: &Config,
     telemetry: &otel::Handle,
 ) -> Result<ImportReport> {
-    let mut tx = pool.begin().await?;
-
     let mut field_ids: HashMap<String, Uuid> = HashMap::new();
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
     let mut changes: Vec<Change> = Vec::new();
     let mut report = ImportReport::default();
-
     let resource_names: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
 
     for f in &cfg.fields {
-        let (id, outcome) = upsert_field(&mut tx, f, &resource_names, telemetry).await?;
+        let (id, outcome) = upsert_field(pool, f, &resource_names, telemetry).await?;
         field_ids.insert(f.name.clone(), id);
         record(&mut report.fields, outcome);
         if let Some(verb) = outcome.verb() {
@@ -158,7 +144,7 @@ pub(crate) async fn import(
     }
 
     for r in &cfg.resources {
-        let (id, outcome) = upsert_resource(&mut tx, r, telemetry).await?;
+        let (id, outcome) = upsert_resource(pool, r, telemetry).await?;
         resource_ids.insert(r.name.clone(), id);
         record(&mut report.resources, outcome);
         if let Some(verb) = outcome.verb() {
@@ -175,7 +161,6 @@ pub(crate) async fn import(
             .get(&r.name)
             .ok_or_else(|| Error::UnknownResource(r.name.clone()))?;
         let sibling_names: Vec<&str> = r.fields.iter().map(|b| b.field.as_str()).collect();
-
         for b in &r.fields {
             let field_id = *field_ids
                 .get(&b.field)
@@ -191,8 +176,7 @@ pub(crate) async fn import(
                 resource_name: &r.name,
                 siblings: &siblings,
             };
-
-            let (id, outcome) = upsert_binding(&mut tx, &target, b, telemetry).await?;
+            let (id, outcome) = upsert_binding(pool, &target, b, telemetry).await?;
             record(&mut report.bindings, outcome);
             if let Some(verb) = outcome.verb() {
                 changes.push(Change {
@@ -215,7 +199,7 @@ pub(crate) async fn import(
             .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
             .unwrap_or_default();
         let (id, outcome) =
-            upsert_permission(&mut tx, resource_id, p, &known_fields, telemetry).await?;
+            upsert_permission(pool, resource_id, p, &known_fields, telemetry).await?;
         record(&mut report.permissions, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
@@ -231,7 +215,7 @@ pub(crate) async fn import(
     }
 
     for w in &cfg.webhooks {
-        let (id, outcome) = upsert_webhook(&mut tx, w, telemetry).await?;
+        let (id, outcome) = upsert_webhook(pool, w, telemetry).await?;
         record(&mut report.webhooks, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
@@ -242,13 +226,9 @@ pub(crate) async fn import(
         }
     }
 
-    tx.commit().await?;
-
     record_changes(pool, changes, telemetry).await;
 
-    // Data tables are created separately so a partial failure here doesn't
-    // roll back metadata that was correctly stored.
-    let manager = Manager::new(pool.clone());
+    let manager = schema_manager(pool);
     let field_defs: HashMap<&str, &Field> =
         cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
     for r in &cfg.resources {
@@ -257,9 +237,7 @@ pub(crate) async fn import(
         }
         manager.ensure_table(&r.name).await?;
         manager.ensure_data_gin_index(&r.name).await?;
-
         for b in &r.fields {
-            // Already validated to exist during the binding upsert pass above.
             let Some(field) = field_defs.get(b.field.as_str()) else {
                 continue;
             };
@@ -282,8 +260,6 @@ const fn record(counts: &mut OutcomeCounts, outcome: Outcome) {
     }
 }
 
-/// Outcome of an upsert, derived from the `DO UPDATE ... WHERE` guard and
-/// `RETURNING ... (xmax::text::bigint = 0)`.
 #[derive(Clone, Copy)]
 enum Outcome {
     Created,
@@ -292,16 +268,6 @@ enum Outcome {
 }
 
 impl Outcome {
-    /// `inserted` is `xmax = 0`: true for a fresh insert, false for an update.
-    const fn from_insert(inserted: bool) -> Self {
-        if inserted {
-            Self::Created
-        } else {
-            Self::Updated
-        }
-    }
-
-    /// The ledger action verb for this outcome, or `None` for a no-op.
     const fn verb(self) -> Option<&'static str> {
         match self {
             Self::Created => Some("created"),
@@ -311,14 +277,12 @@ impl Outcome {
     }
 }
 
-/// One audited registry change captured during [`import`].
 struct Change {
     action: String,
     object: Entity,
     after: Value,
 }
 
-/// The affected-row [`Entity`] for an audit record.
 fn entity(kind: &str, id: Uuid, label: Option<String>) -> Entity {
     Entity {
         kind: kind.to_owned(),
@@ -327,16 +291,11 @@ fn entity(kind: &str, id: Uuid, label: Option<String>) -> Entity {
     }
 }
 
-/// Append the captured registry changes to the audit ledger, attributed to a
-/// synthetic `system`/`config-import` actor.
-///
-/// Best-effort: the registry rows are already committed, so a ledger failure
-/// is logged and swallowed rather than failing the import.
-async fn record_changes(pool: &PgPool, changes: Vec<Change>, telemetry: &otel::Handle) {
+async fn record_changes(pool: &Pool, changes: Vec<Change>, telemetry: &otel::Handle) {
     if changes.is_empty() {
         return;
     }
-    let ledger = PostgresLedger::new(pool.clone()).with_telemetry(std::sync::Arc::clone(telemetry));
+    let ledger = ledger_for_pool(pool, std::sync::Arc::clone(telemetry));
     let subject = Entity {
         kind: "system".to_owned(),
         id: "config-import".to_owned(),
@@ -363,71 +322,105 @@ const fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
     db::needs_data_key_index(b.sortable, b.unique, field.ty.as_str())
 }
 
+fn json_eq(stored: Option<&Value>, desired: &Value) -> bool {
+    match stored {
+        None | Some(Value::Null) => desired.is_null(),
+        Some(v) => v == desired,
+    }
+}
+
 async fn upsert_resource(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pool: &Pool,
     r: &Resource,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
-    // Validate before writing anything, so a malformed name/description fails
-    // the whole import atomically (the transaction rolls back on drop when
-    // `import`'s `?` bails before `tx.commit()`).
     registry::Resources::validate_shape(&types::CreateResourceInput::from(r))
         .map_err(|e| Error::validation("resource", r.name.clone(), e))?;
 
-    // `WHERE` gates the `DO UPDATE` on a real difference, so an unchanged
-    // re-import writes no row. `(xmax = 0)` is true for a fresh insert.
-    let upserted: Option<(Uuid, bool)> = traced(
+    #[expect(clippy::type_complexity)]
+    let existing: Option<(Uuid, Option<String>, bool, bool, bool)> = traced(
         telemetry,
-        DbOperation::Insert,
+        DbOperation::Select,
         "resources",
-        UPSERT_RESOURCE_SQL,
+        SELECT_RESOURCE_SQL,
         one_if_some,
         async {
-            let row = sqlx::query_as(UPSERT_RESOURCE_SQL)
-                .bind(&r.name)
-                .bind(&r.description)
-                .bind(r.enabled)
-                .bind(r.read_only)
-                .bind(r.allow_anonymous_access)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let row = pool_query_as_optional!(pool, SELECT_RESOURCE_SQL, &r.name).await?;
             Ok(row)
         },
     )
     .await?;
 
-    if let Some((id, inserted)) = upserted {
-        Ok((id, Outcome::from_insert(inserted)))
-    } else {
-        // Matched exactly — fetch its id for FK resolution.
-        let id: Uuid = traced(
-            telemetry,
-            DbOperation::Select,
-            "resources",
-            RESOURCE_ID_SQL,
-            exactly_one,
-            async {
-                let id = sqlx::query_scalar(RESOURCE_ID_SQL)
-                    .bind(&r.name)
-                    .fetch_one(&mut **tx)
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "resources",
+                INSERT_RESOURCE_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_RESOURCE_SQL,
+                        id,
+                        &r.name,
+                        &r.description,
+                        r.enabled,
+                        r.read_only,
+                        r.allow_anonymous_access,
+                        now
+                    )
                     .await?;
-                Ok(id)
-            },
-        )
-        .await?;
-        Ok((id, Outcome::Unchanged))
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, description, enabled, read_only, allow_anonymous_access)) => {
+            let unchanged = description == r.description
+                && enabled == r.enabled
+                && read_only == r.read_only
+                && allow_anonymous_access == r.allow_anonymous_access;
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "resources",
+                UPDATE_RESOURCE_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_RESOURCE_SQL,
+                        id,
+                        &r.description,
+                        r.enabled,
+                        r.read_only,
+                        r.allow_anonymous_access,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
     }
 }
 
 async fn upsert_field(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pool: &Pool,
     f: &Field,
     resource_names: &HashSet<&str>,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
-    // Same reasoning as `upsert_resource`. `Fields::validate_shape` skips the
-    // `type` one_of check (redundant since `f.ty` is already a closed enum)
-    // but still runs the `enum_values`/`relations` shape checks.
     registry::Fields::validate_shape(&crate::convert::field_input(f))
         .map_err(|e| Error::validation("field", f.name.clone(), e))?;
     if let Some(rel) = &f.relations
@@ -456,52 +449,89 @@ async fn upsert_field(
         None => Value::Null,
     };
 
-    let upserted: Option<(Uuid, bool)> = traced(
+    let existing: Option<ExistingField> = traced(
         telemetry,
-        DbOperation::Insert,
+        DbOperation::Select,
         "fields",
-        UPSERT_FIELD_SQL,
+        SELECT_FIELD_SQL,
         one_if_some,
         async {
-            let row = sqlx::query_as(UPSERT_FIELD_SQL)
-                .bind(&f.name)
-                .bind(f.ty.as_str())
-                .bind(&f.display_name)
-                .bind(&f.description)
-                .bind(&f.content_type)
-                .bind(&enum_values)
-                .bind(&relations)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let row = pool_query_as_optional!(pool, SELECT_FIELD_SQL, &f.name).await?;
             Ok(row)
         },
     )
     .await?;
 
-    if let Some((id, inserted)) = upserted {
-        Ok((id, Outcome::from_insert(inserted)))
-    } else {
-        let id: Uuid = traced(
-            telemetry,
-            DbOperation::Select,
-            "fields",
-            FIELD_ID_SQL,
-            exactly_one,
-            async {
-                let id = sqlx::query_scalar(FIELD_ID_SQL)
-                    .bind(&f.name)
-                    .fetch_one(&mut **tx)
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "fields",
+                INSERT_FIELD_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_FIELD_SQL,
+                        id,
+                        &f.name,
+                        f.ty.as_str(),
+                        &f.display_name,
+                        &f.description,
+                        &f.content_type,
+                        &enum_values,
+                        &relations,
+                        now
+                    )
                     .await?;
-                Ok(id)
-            },
-        )
-        .await?;
-        Ok((id, Outcome::Unchanged))
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, field_type, display_name, description, content_type, db_enum, db_relations)) => {
+            let unchanged = field_type == f.ty.as_str()
+                && display_name == f.display_name
+                && description == f.description
+                && content_type == f.content_type
+                && json_eq(db_enum.as_ref(), &enum_values)
+                && json_eq(db_relations.as_ref(), &relations);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "fields",
+                UPDATE_FIELD_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_FIELD_SQL,
+                        id,
+                        f.ty.as_str(),
+                        &f.display_name,
+                        &f.description,
+                        &f.content_type,
+                        &enum_values,
+                        &relations,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
     }
 }
 
-/// The resolved identity of one `resources[].fields[]` entry, bundled so
-/// `upsert_binding` stays under the argument-count lint.
 struct BindingTarget<'a> {
     resource_id: Uuid,
     field_id: Uuid,
@@ -510,12 +540,11 @@ struct BindingTarget<'a> {
 }
 
 async fn upsert_binding(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pool: &Pool,
     target: &BindingTarget<'_>,
     b: &FieldBinding,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
-    // Same reasoning as `upsert_resource`/`upsert_field`.
     registry::ResourceFields::validate_shape(&crate::convert::binding_input(b), target.siblings)
         .map_err(|e| {
             Error::validation(
@@ -535,64 +564,115 @@ async fn upsert_binding(
         .as_ref()
         .map_or(Value::Null, crate::convert::generated_from_value);
 
-    let upserted: Option<(Uuid, bool)> = traced(
+    let existing: Option<ExistingBinding> = traced(
         telemetry,
-        DbOperation::Insert,
+        DbOperation::Select,
         "resource_fields",
-        UPSERT_RESOURCE_FIELD_SQL,
+        SELECT_BINDING_SQL,
         one_if_some,
         async {
-            let row = sqlx::query_as(UPSERT_RESOURCE_FIELD_SQL)
-                .bind(target.resource_id)
-                .bind(target.field_id)
-                .bind(b.required)
-                .bind(b.sortable)
-                .bind(b.searchable)
-                .bind(b.unique)
-                .bind(&b.default_value)
-                .bind(&validations)
-                .bind(&generated_from)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let row = pool_query_as_optional!(
+                pool,
+                SELECT_BINDING_SQL,
+                target.resource_id,
+                target.field_id
+            )
+            .await?;
             Ok(row)
         },
     )
     .await?;
 
-    if let Some((id, inserted)) = upserted {
-        Ok((id, Outcome::from_insert(inserted)))
-    } else {
-        let id: Uuid = traced(
-            telemetry,
-            DbOperation::Select,
-            "resource_fields",
-            RESOURCE_FIELD_ID_SQL,
-            exactly_one,
-            async {
-                let id = sqlx::query_scalar(RESOURCE_FIELD_ID_SQL)
-                    .bind(target.resource_id)
-                    .bind(target.field_id)
-                    .fetch_one(&mut **tx)
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "resource_fields",
+                INSERT_BINDING_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_BINDING_SQL,
+                        id,
+                        target.resource_id,
+                        target.field_id,
+                        b.required,
+                        b.sortable,
+                        b.searchable,
+                        b.unique,
+                        &b.default_value,
+                        &validations,
+                        &generated_from,
+                        now
+                    )
                     .await?;
-                Ok(id)
-            },
-        )
-        .await?;
-        Ok((id, Outcome::Unchanged))
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((
+            id,
+            required,
+            sortable,
+            searchable,
+            is_unique,
+            default_value,
+            db_validations,
+            db_generated,
+        )) => {
+            let unchanged = required == b.required
+                && sortable == b.sortable
+                && searchable == b.searchable
+                && is_unique == b.unique
+                && json_eq(default_value.as_ref(), &b.default_value)
+                && json_eq(db_validations.as_ref(), &validations)
+                && json_eq(db_generated.as_ref(), &generated_from);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "resource_fields",
+                UPDATE_BINDING_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_BINDING_SQL,
+                        id,
+                        b.required,
+                        b.sortable,
+                        b.searchable,
+                        b.unique,
+                        &b.default_value,
+                        &validations,
+                        &generated_from,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
     }
 }
 
 async fn upsert_permission(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pool: &Pool,
     resource_id: Uuid,
     p: &Permission,
     known_fields: &[&str],
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
-    // Same reasoning as `upsert_resource`/`upsert_field`. `Permissions::
-    // validate_shape` skips the `action` one_of check against the HTTP
-    // 4-verb allow-list — config's `Action` enum has a fifth variant,
-    // `import`, that HTTP/MCP don't accept but config does.
     registry::Permissions::validate_shape_with_fields(
         &crate::convert::permission_input(p, resource_id),
         known_fields,
@@ -617,58 +697,94 @@ async fn upsert_permission(
         Value::Array(p.checks.clone())
     };
 
-    let upserted: Option<(Uuid, bool)> = traced(
+    let existing: Option<ExistingPermission> = traced(
         telemetry,
-        DbOperation::Insert,
+        DbOperation::Select,
         "permissions",
-        UPSERT_PERMISSION_SQL,
+        SELECT_PERMISSION_SQL,
         one_if_some,
         async {
-            let row = sqlx::query_as(UPSERT_PERMISSION_SQL)
-                .bind(resource_id)
-                .bind(&p.role)
-                .bind(p.action.as_str())
-                .bind(&fields)
-                .bind(&filters)
-                .bind(&checks)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let row = pool_query_as_optional!(
+                pool,
+                SELECT_PERMISSION_SQL,
+                resource_id,
+                &p.role,
+                p.action.as_str()
+            )
+            .await?;
             Ok(row)
         },
     )
     .await?;
 
-    if let Some((id, inserted)) = upserted {
-        Ok((id, Outcome::from_insert(inserted)))
-    } else {
-        let id: Uuid = traced(
-            telemetry,
-            DbOperation::Select,
-            "permissions",
-            PERMISSION_ID_SQL,
-            exactly_one,
-            async {
-                let id = sqlx::query_scalar(PERMISSION_ID_SQL)
-                    .bind(resource_id)
-                    .bind(&p.role)
-                    .bind(p.action.as_str())
-                    .fetch_one(&mut **tx)
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "permissions",
+                INSERT_PERMISSION_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_PERMISSION_SQL,
+                        id,
+                        resource_id,
+                        &p.role,
+                        p.action.as_str(),
+                        &fields,
+                        &filters,
+                        &checks,
+                        now
+                    )
                     .await?;
-                Ok(id)
-            },
-        )
-        .await?;
-        Ok((id, Outcome::Unchanged))
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, db_fields, db_filters, db_checks)) => {
+            let unchanged = db_fields == fields
+                && json_eq(db_filters.as_ref(), &filters)
+                && json_eq(db_checks.as_ref(), &checks);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "permissions",
+                UPDATE_PERMISSION_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_PERMISSION_SQL,
+                        id,
+                        &fields,
+                        &filters,
+                        &checks,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
     }
 }
 
 async fn upsert_webhook(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pool: &Pool,
     w: &Webhook,
     telemetry: &otel::Handle,
 ) -> Result<(Uuid, Outcome)> {
-    // Same place as the resource/field/permission shape checks, so a webhook
-    // policy the delivery job would ignore rolls the whole import back.
     w.validate_retry_config()?;
 
     let headers = match &w.headers {
@@ -684,54 +800,91 @@ async fn upsert_webhook(
         None => Value::Null,
     };
 
-    let upserted: Option<(Uuid, bool)> = traced(
+    let existing: Option<ExistingWebhook> = traced(
         telemetry,
-        DbOperation::Insert,
+        DbOperation::Select,
         "webhooks",
-        UPSERT_WEBHOOK_SQL,
+        SELECT_WEBHOOK_SQL,
         one_if_some,
         async {
-            let row = sqlx::query_as(UPSERT_WEBHOOK_SQL)
-                .bind(&w.name)
-                .bind(&w.url)
-                .bind(&w.event_pattern)
-                .bind(w.enabled)
-                .bind(&headers)
-                .bind(&retry_config)
-                .bind(&field_ids)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let row = pool_query_as_optional!(pool, SELECT_WEBHOOK_SQL, &w.name).await?;
             Ok(row)
         },
     )
     .await?;
 
-    if let Some((id, inserted)) = upserted {
-        Ok((id, Outcome::from_insert(inserted)))
-    } else {
-        let id: Uuid = traced(
-            telemetry,
-            DbOperation::Select,
-            "webhooks",
-            WEBHOOK_ID_SQL,
-            exactly_one,
-            async {
-                let id = sqlx::query_scalar(WEBHOOK_ID_SQL)
-                    .bind(&w.name)
-                    .fetch_one(&mut **tx)
+    let now = Utc::now();
+    match existing {
+        None => {
+            let id = Uuid::new_v4();
+            traced(
+                telemetry,
+                DbOperation::Insert,
+                "webhooks",
+                INSERT_WEBHOOK_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        INSERT_WEBHOOK_SQL,
+                        id,
+                        &w.name,
+                        &w.url,
+                        &w.event_pattern,
+                        w.enabled,
+                        &headers,
+                        &retry_config,
+                        &field_ids,
+                        now
+                    )
                     .await?;
-                Ok(id)
-            },
-        )
-        .await?;
-        Ok((id, Outcome::Unchanged))
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Created))
+        }
+        Some((id, url, event_pattern, enabled, db_headers, db_retry, db_fields)) => {
+            let unchanged = url == w.url
+                && event_pattern == w.event_pattern
+                && enabled == w.enabled
+                && json_eq(db_headers.as_ref(), &headers)
+                && json_eq(db_retry.as_ref(), &retry_config)
+                && json_eq(db_fields.as_ref(), &field_ids);
+            if unchanged {
+                return Ok((id, Outcome::Unchanged));
+            }
+            traced(
+                telemetry,
+                DbOperation::Update,
+                "webhooks",
+                UPDATE_WEBHOOK_SQL,
+                exactly_one,
+                async {
+                    pool_execute!(
+                        pool,
+                        UPDATE_WEBHOOK_SQL,
+                        id,
+                        &w.url,
+                        &w.event_pattern,
+                        w.enabled,
+                        &headers,
+                        &retry_config,
+                        &field_ids,
+                        now
+                    )
+                    .await?;
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok((id, Outcome::Updated))
+        }
     }
 }
 
-/// Remove a resource (cascades to its bindings and permissions) and drop the
-/// underlying data table. See [`crate::Store::delete_resource`].
 pub(crate) async fn delete_resource(
-    pool: &PgPool,
+    pool: &Pool,
     name: &str,
     telemetry: &otel::Handle,
 ) -> Result<bool> {
@@ -742,24 +895,20 @@ pub(crate) async fn delete_resource(
         DELETE_RESOURCE_SQL,
         |removed: &bool| u64::from(*removed),
         async {
-            let result = sqlx::query(DELETE_RESOURCE_SQL)
-                .bind(name)
-                .execute(pool)
-                .await?;
-            Ok(result.rows_affected() > 0)
+            let n = pool_execute!(pool, DELETE_RESOURCE_SQL, name).await?;
+            Ok(n > 0)
         },
     )
     .await?;
 
     if removed {
-        Manager::new(pool.clone()).drop_table(name).await?;
+        schema_manager(pool).drop_table(name).await?;
     }
     Ok(removed)
 }
 
-/// Remove a webhook by name. See [`crate::Store::delete_webhook`].
 pub(crate) async fn delete_webhook(
-    pool: &PgPool,
+    pool: &Pool,
     name: &str,
     telemetry: &otel::Handle,
 ) -> Result<bool> {
@@ -770,32 +919,21 @@ pub(crate) async fn delete_webhook(
         DELETE_WEBHOOK_SQL,
         |removed: &bool| u64::from(*removed),
         async {
-            let result = sqlx::query(DELETE_WEBHOOK_SQL)
-                .bind(name)
-                .execute(pool)
-                .await?;
-            Ok(result.rows_affected() > 0)
+            let n = pool_execute!(pool, DELETE_WEBHOOK_SQL, name).await?;
+            Ok(n > 0)
         },
     )
     .await
 }
 
-/// Delete registry rows present in the database but missing from `cfg`.
-/// Bindings are pruned; field *definitions* never are — remove those via
-/// `charter fields delete` once nothing binds them. See
-/// [`crate::Store::prune`].
 pub(crate) async fn prune(
-    pool: &PgPool,
+    pool: &Pool,
     cfg: &Config,
     telemetry: &otel::Handle,
 ) -> Result<PruneReport> {
-    // Prune deletes on the strength of what the file says, so a file we would
-    // refuse to import must not decide what gets removed either.
     cfg.validate_webhooks()?;
-
     let live = crate::export::export(pool, telemetry).await?;
     let plan = diff::diff(cfg, &live);
-
     let orphan_resources: HashSet<&str> = plan
         .resources
         .iter()
@@ -804,7 +942,7 @@ pub(crate) async fn prune(
         .collect();
 
     let mut report = PruneReport::default();
-    let manager = Manager::new(pool.clone());
+    let manager = schema_manager(pool);
 
     for binding in plan
         .bindings
@@ -862,7 +1000,7 @@ pub(crate) async fn prune(
 }
 
 async fn delete_binding(
-    pool: &PgPool,
+    pool: &Pool,
     resource_name: &str,
     field_name: &str,
     telemetry: &otel::Handle,
@@ -874,19 +1012,15 @@ async fn delete_binding(
         DELETE_BINDING_SQL,
         |removed: &bool| u64::from(*removed),
         async {
-            let result = sqlx::query(DELETE_BINDING_SQL)
-                .bind(resource_name)
-                .bind(field_name)
-                .execute(pool)
-                .await?;
-            Ok(result.rows_affected() > 0)
+            let n = pool_execute!(pool, DELETE_BINDING_SQL, resource_name, field_name).await?;
+            Ok(n > 0)
         },
     )
     .await
 }
 
 async fn delete_permission(
-    pool: &PgPool,
+    pool: &Pool,
     resource_name: &str,
     role: &str,
     action: &str,
@@ -899,13 +1033,8 @@ async fn delete_permission(
         DELETE_PERMISSION_SQL,
         |removed: &bool| u64::from(*removed),
         async {
-            let result = sqlx::query(DELETE_PERMISSION_SQL)
-                .bind(resource_name)
-                .bind(role)
-                .bind(action)
-                .execute(pool)
-                .await?;
-            Ok(result.rows_affected() > 0)
+            let n = pool_execute!(pool, DELETE_PERMISSION_SQL, resource_name, role, action).await?;
+            Ok(n > 0)
         },
     )
     .await

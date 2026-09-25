@@ -133,6 +133,9 @@ impl Postgres {
     /// Creates a `Postgres` instance from explicit [`ConnectOptions`].
     pub async fn connect(options: &ConnectOptions) -> Result<Self> {
         let pool = connect(options).await?;
+        let pool = pool.as_postgres().cloned().ok_or_else(|| {
+            DatabaseError::Internal("expected a postgres DATABASE_URL".to_owned())
+        })?;
         Ok(Self::new(pool))
     }
 
@@ -185,6 +188,10 @@ impl Postgres {
 
 #[async_trait]
 impl Database for Postgres {
+    fn dialect(&self) -> kernel::Dialect {
+        kernel::Dialect::Postgres
+    }
+
     /// Touches no tables, so it works before any schema exists.
     async fn ping(&self) -> Result<()> {
         let scope = self.telemetry.db_span(DbOperation::Ping, None);
@@ -510,6 +517,10 @@ struct PgTransaction {
 
 #[async_trait]
 impl Transaction for PgTransaction {
+    fn dialect(&self) -> kernel::Dialect {
+        kernel::Dialect::Postgres
+    }
+
     async fn execute(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Value>> {
         let conn = self
             .tx

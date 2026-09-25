@@ -215,7 +215,7 @@ async fn seed_resource(app: &TestApp, name: &str) -> Uuid {
 async fn physical_table_exists(app: &TestApp, resource: &str) -> bool {
     sqlx::query_scalar::<_, Option<String>>("SELECT to_regclass($1)::text")
         .bind(resource)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("to_regclass lookup succeeds")
         .is_some()

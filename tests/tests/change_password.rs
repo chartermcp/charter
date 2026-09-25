@@ -30,7 +30,7 @@ async fn credential_hash(app: &TestApp, user_id: Uuid) -> String {
         "SELECT password FROM metadata_accounts WHERE user_id = $1 AND provider_id = 'credential'",
     )
     .bind(user_id)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("credential row exists")
 }
@@ -38,7 +38,7 @@ async fn credential_hash(app: &TestApp, user_id: Uuid) -> String {
 async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
         .bind(user_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count sessions")
 }
@@ -147,7 +147,7 @@ async fn step_revokes_other_sessions(app: &TestApp) {
         Uuid::parse_str(surviving_body["data"]["id"].as_str().expect("data.id")).unwrap();
     let db_id: Uuid = sqlx::query_scalar("SELECT id FROM metadata_sessions WHERE user_id = $1")
         .bind(user_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("the surviving session");
     assert_eq!(
@@ -315,7 +315,7 @@ async fn step_rejects_expired_session(app: &TestApp) {
         "UPDATE metadata_sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1",
     )
     .bind(user_id)
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("expire the session");
 

@@ -117,6 +117,9 @@ impl From<kernel::Error> for DatabaseError {
             kernel::Error::CheckViolation { constraint } => Self::CheckViolation { constraint },
             kernel::Error::Sqlx(err) => Self::Backend(err),
             kernel::Error::Internal(msg) => Self::Internal(msg),
+            kernel::Error::UnsupportedScheme(scheme) => {
+                Self::Internal(format!("unsupported DATABASE_URL scheme `{scheme}`"))
+            }
         }
     }
 }

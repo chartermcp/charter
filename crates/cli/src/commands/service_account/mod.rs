@@ -11,7 +11,6 @@ mod json;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use db::Database;
 use db::auth::{ApiKeys, CreateUser, Users};
 use prompt::Ask;
 
@@ -189,7 +188,7 @@ impl ServiceAccountArgs {
             let pool = db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-            let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
+            let db = db::database_for_pool(&pool, otel::noop());
             let users = Users::new(Arc::clone(&db));
             let keys = ApiKeys::new(db);
 

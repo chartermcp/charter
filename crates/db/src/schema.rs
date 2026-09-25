@@ -1,22 +1,33 @@
-//! Schema migrations for every Charter-managed table, embedded from
-//! `crates/db/migrations/` and tracked in `metadata_migrations`.
+//! Schema migrations for every Charter-managed table.
 //!
-//! To add a migration, create `crates/db/migrations/NNNN_description.sql`
-//! with the next number. Never edit a file that has already been applied —
-//! sqlx checks its checksum and refuses to run if it's changed.
+//! Postgres migrations live in `crates/db/migrations/`; SQLite mirrors them in
+//! `crates/db/migrations_sqlite/`. Both track applied versions in
+//! `metadata_migrations`.
+//!
+//! To add a migration, create the next `NNNN_description.sql` in the matching
+//! folder. Never edit a file that has already been applied — sqlx checks its
+//! checksum and refuses to run if it's changed.
 
-use sqlx::PgPool;
 use sqlx::migrate::Migrate;
 
-use crate::Result;
+use crate::{Dialect, Pool, Result};
 
-/// Every schema migration, embedded from `crates/db/migrations/`.
+/// Every Postgres schema migration, embedded from `crates/db/migrations/`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
-/// Apply any pending migrations. Safe to run repeatedly and from several
-/// processes at once (sqlx takes an advisory lock).
-pub async fn migrate(pool: &PgPool) -> Result<()> {
-    MIGRATOR.run(pool).await.map_err(sqlx::Error::from)?;
+/// Every SQLite schema migration, embedded from `crates/db/migrations_sqlite/`.
+pub static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations_sqlite");
+
+/// Apply any pending migrations for this pool's dialect. Safe to run repeatedly
+/// and from several processes at once (sqlx takes a lock).
+pub async fn migrate(pool: &Pool) -> Result<()> {
+    match pool {
+        Pool::Postgres(pg) => MIGRATOR.run(pg).await.map_err(sqlx::Error::from)?,
+        Pool::Sqlite(sqlite) => SQLITE_MIGRATOR
+            .run(sqlite)
+            .await
+            .map_err(sqlx::Error::from)?,
+    }
     Ok(())
 }
 
@@ -41,19 +52,54 @@ impl MigrationStatus {
     }
 }
 
+fn migrator_for(dialect: Dialect) -> &'static sqlx::migrate::Migrator {
+    match dialect {
+        Dialect::Postgres => &MIGRATOR,
+        Dialect::Sqlite => &SQLITE_MIGRATOR,
+    }
+}
+
 /// Compare the migrations table against the embedded set, read-only.
 ///
 /// A database that has never been migrated reports every migration as
 /// pending rather than getting a migrations table created.
-pub async fn migration_status(pool: &PgPool) -> Result<MigrationStatus> {
-    let mut conn = pool.acquire().await?;
-    let table_name = MIGRATOR.table_name.as_ref();
+pub async fn migration_status(pool: &Pool) -> Result<MigrationStatus> {
+    let migrator = migrator_for(pool.dialect());
+    let table_name = migrator.table_name.as_ref();
 
-    let table_exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
-        .bind(table_name)
-        .fetch_one(&mut *conn)
-        .await?;
+    match pool {
+        Pool::Postgres(pg) => {
+            let mut conn = pg.acquire().await?;
+            let table_exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+                .bind(table_name)
+                .fetch_one(&mut *conn)
+                .await?;
+            status_from_conn(&mut *conn, migrator, table_name, table_exists).await
+        }
+        Pool::Sqlite(sqlite) => {
+            let mut conn = sqlite.acquire().await?;
+            let table_exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(
+                     SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?
+                 )",
+            )
+            .bind(table_name)
+            .fetch_one(&mut *conn)
+            .await?;
+            status_from_conn(&mut *conn, migrator, table_name, table_exists).await
+        }
+    }
+}
 
+async fn status_from_conn<C>(
+    conn: &mut C,
+    migrator: &sqlx::migrate::Migrator,
+    table_name: &str,
+    table_exists: bool,
+) -> Result<MigrationStatus>
+where
+    C: Migrate,
+{
     let (applied, dirty) = if table_exists {
         let dirty = conn
             .dirty_version(table_name)
@@ -71,7 +117,7 @@ pub async fn migration_status(pool: &PgPool) -> Result<MigrationStatus> {
         (Vec::new(), None)
     };
 
-    let pending = MIGRATOR
+    let pending = migrator
         .iter()
         .filter(|m| !m.migration_type.is_down_migration())
         .map(|m| m.version)
@@ -88,75 +134,89 @@ pub async fn migration_status(pool: &PgPool) -> Result<MigrationStatus> {
 /// Drop every Charter-managed table and apply every migration again.
 ///
 /// **Destructive** — all data in those tables is lost.
-pub async fn reset_schema(pool: &PgPool) -> Result<()> {
+pub async fn reset_schema(pool: &Pool) -> Result<()> {
     drop_schema(pool).await?;
     migrate(pool).await
 }
 
 /// Drop every Charter-managed table, plus tables older Charter versions
 /// created. Used by tests and `charter migrate --reset`.
-pub async fn drop_schema(pool: &PgPool) -> Result<()> {
-    sqlx::query("DROP TABLE IF EXISTS metadata_ledger CASCADE")
-        .execute(pool)
-        .await?;
-
-    // Queue tables, children before parents: csv_import_rows → csv_imports →
-    // resources/queue_job_batches, queue_jobs → queue_job_batches.
-    for sql in [
-        "DROP TABLE IF EXISTS metadata_csv_import_rows CASCADE",
-        "DROP TABLE IF EXISTS metadata_csv_imports CASCADE",
-        "DROP TABLE IF EXISTS metadata_queue_failed_jobs CASCADE",
-        "DROP TABLE IF EXISTS metadata_queue_jobs CASCADE",
-        "DROP TABLE IF EXISTS metadata_queue_job_batches CASCADE",
-    ] {
-        sqlx::query(sql).execute(pool).await?;
+pub async fn drop_schema(pool: &Pool) -> Result<()> {
+    match pool {
+        Pool::Postgres(pg) => drop_schema_postgres(pg).await,
+        Pool::Sqlite(sqlite) => drop_schema_sqlite(sqlite).await,
     }
+}
 
-    // Tables Charter used to create and no longer does. Dropped here too, so
-    // a reset doesn't strand them. Children first, so each drop finds its
-    // parent still present.
-    for sql in [
-        "DROP TABLE IF EXISTS invitations CASCADE",
-        "DROP TABLE IF EXISTS oauth_consents CASCADE",
-        "DROP TABLE IF EXISTS oauth_access_tokens CASCADE",
-        "DROP TABLE IF EXISTS oauth_applications CASCADE",
-        "DROP TABLE IF EXISTS verifications CASCADE",
-        "DROP TABLE IF EXISTS metadata_admin_identities CASCADE",
-        "DROP TABLE IF EXISTS metadata_service_accounts CASCADE",
-        "DROP TABLE IF EXISTS metadata_admins CASCADE",
-    ] {
-        sqlx::query(sql).execute(pool).await?;
+async fn drop_schema_postgres(pool: &sqlx::PgPool) -> Result<()> {
+    for sql in DROP_TABLES_PG {
+        sqlx::query(*sql).execute(pool).await?;
     }
-
-    // Auth tables, children before parents.
-    for sql in [
-        "DROP TABLE IF EXISTS metadata_token_throttles CASCADE",
-        "DROP TABLE IF EXISTS metadata_api_keys CASCADE",
-        "DROP TABLE IF EXISTS metadata_accounts CASCADE",
-        "DROP TABLE IF EXISTS metadata_sessions CASCADE",
-        "DROP TABLE IF EXISTS metadata_users CASCADE",
-    ] {
-        sqlx::query(sql).execute(pool).await?;
-    }
-
-    sqlx::query("DROP TABLE IF EXISTS metadata_webhooks CASCADE")
-        .execute(pool)
-        .await?;
-
-    for sql in [
-        "DROP TABLE IF EXISTS metadata_resource_fields CASCADE",
-        "DROP TABLE IF EXISTS metadata_fields CASCADE",
-        "DROP TABLE IF EXISTS metadata_permissions CASCADE",
-        "DROP TABLE IF EXISTS metadata_resources CASCADE",
-    ] {
-        sqlx::query(sql).execute(pool).await?;
-    }
-
-    // Without this, sqlx thinks the baseline migrations are still applied and
-    // `reset_schema` would leave the database empty instead of rebuilt.
-    sqlx::query("DROP TABLE IF EXISTS metadata_migrations")
-        .execute(pool)
-        .await?;
-
     Ok(())
 }
+
+async fn drop_schema_sqlite(pool: &sqlx::SqlitePool) -> Result<()> {
+    // No CASCADE on SQLite; children are listed before parents.
+    for sql in DROP_TABLES_SQLITE {
+        sqlx::query(*sql).execute(pool).await?;
+    }
+    Ok(())
+}
+
+/// Postgres drop list (CASCADE so leftover FKs from older schemas don't block).
+const DROP_TABLES_PG: &[&str] = &[
+    "DROP TABLE IF EXISTS metadata_ledger CASCADE",
+    "DROP TABLE IF EXISTS metadata_csv_import_rows CASCADE",
+    "DROP TABLE IF EXISTS metadata_csv_imports CASCADE",
+    "DROP TABLE IF EXISTS metadata_queue_failed_jobs CASCADE",
+    "DROP TABLE IF EXISTS metadata_queue_jobs CASCADE",
+    "DROP TABLE IF EXISTS metadata_queue_job_batches CASCADE",
+    "DROP TABLE IF EXISTS invitations CASCADE",
+    "DROP TABLE IF EXISTS oauth_consents CASCADE",
+    "DROP TABLE IF EXISTS oauth_access_tokens CASCADE",
+    "DROP TABLE IF EXISTS oauth_applications CASCADE",
+    "DROP TABLE IF EXISTS verifications CASCADE",
+    "DROP TABLE IF EXISTS metadata_admin_identities CASCADE",
+    "DROP TABLE IF EXISTS metadata_service_accounts CASCADE",
+    "DROP TABLE IF EXISTS metadata_admins CASCADE",
+    "DROP TABLE IF EXISTS metadata_token_throttles CASCADE",
+    "DROP TABLE IF EXISTS metadata_api_keys CASCADE",
+    "DROP TABLE IF EXISTS metadata_accounts CASCADE",
+    "DROP TABLE IF EXISTS metadata_sessions CASCADE",
+    "DROP TABLE IF EXISTS metadata_users CASCADE",
+    "DROP TABLE IF EXISTS metadata_webhooks CASCADE",
+    "DROP TABLE IF EXISTS metadata_resource_fields CASCADE",
+    "DROP TABLE IF EXISTS metadata_fields CASCADE",
+    "DROP TABLE IF EXISTS metadata_permissions CASCADE",
+    "DROP TABLE IF EXISTS metadata_resources CASCADE",
+    "DROP TABLE IF EXISTS metadata_migrations",
+];
+
+/// SQLite drop list — same order, no CASCADE.
+const DROP_TABLES_SQLITE: &[&str] = &[
+    "DROP TABLE IF EXISTS metadata_ledger",
+    "DROP TABLE IF EXISTS metadata_csv_import_rows",
+    "DROP TABLE IF EXISTS metadata_csv_imports",
+    "DROP TABLE IF EXISTS metadata_queue_failed_jobs",
+    "DROP TABLE IF EXISTS metadata_queue_jobs",
+    "DROP TABLE IF EXISTS metadata_queue_job_batches",
+    "DROP TABLE IF EXISTS invitations",
+    "DROP TABLE IF EXISTS oauth_consents",
+    "DROP TABLE IF EXISTS oauth_access_tokens",
+    "DROP TABLE IF EXISTS oauth_applications",
+    "DROP TABLE IF EXISTS verifications",
+    "DROP TABLE IF EXISTS metadata_admin_identities",
+    "DROP TABLE IF EXISTS metadata_service_accounts",
+    "DROP TABLE IF EXISTS metadata_admins",
+    "DROP TABLE IF EXISTS metadata_token_throttles",
+    "DROP TABLE IF EXISTS metadata_api_keys",
+    "DROP TABLE IF EXISTS metadata_accounts",
+    "DROP TABLE IF EXISTS metadata_sessions",
+    "DROP TABLE IF EXISTS metadata_users",
+    "DROP TABLE IF EXISTS metadata_webhooks",
+    "DROP TABLE IF EXISTS metadata_resource_fields",
+    "DROP TABLE IF EXISTS metadata_fields",
+    "DROP TABLE IF EXISTS metadata_permissions",
+    "DROP TABLE IF EXISTS metadata_resources",
+    "DROP TABLE IF EXISTS metadata_migrations",
+];

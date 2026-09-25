@@ -180,7 +180,7 @@ async fn step_records_and_clears_throttle_rows(app: &TestApp) {
     )
     .bind(&scope)
     .bind(ip)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("throttle row recorded");
     assert_eq!(count, 3, "each failure increments the throttle counter");
@@ -198,7 +198,7 @@ async fn step_records_and_clears_throttle_rows(app: &TestApp) {
     )
     .bind(&scope)
     .bind(ip)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("count throttle rows");
     assert_eq!(remaining, 0, "successful exchange clears the throttle row");

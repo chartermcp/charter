@@ -89,16 +89,18 @@ impl Sessions {
     }
 
     pub async fn create(&self, input: CreateSession) -> Result<SessionRow> {
+        let id = Uuid::new_v4();
         let rows = self
             .db
             .query_as::<SessionRow>(
                 "WITH inserted AS (
-                     INSERT INTO metadata_sessions (token, expires_at, user_id, ip_address, user_agent)
-                     VALUES ($1, $2::timestamptz, $3::uuid, $4, $5)
+                     INSERT INTO metadata_sessions (id, token, expires_at, user_id, ip_address, user_agent)
+                     VALUES ($1::uuid, $2, $3::timestamptz, $4::uuid, $5, $6)
                      RETURNING *
                  )
                  SELECT to_jsonb(inserted) FROM inserted",
                 &[
+                    json!(id),
                     json!(input.token),
                     json!(input.expires_at),
                     json!(input.user_id),
@@ -107,7 +109,6 @@ impl Sessions {
                 ],
             )
             .await?;
-
         rows.into_iter().next().ok_or_else(|| {
             DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
         })

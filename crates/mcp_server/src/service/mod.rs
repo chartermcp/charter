@@ -1132,6 +1132,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Database for FakeDb {
+        fn dialect(&self) -> db::Dialect {
+            db::Dialect::Postgres
+        }
+
         async fn ping(&self) -> DatabaseResult<()> {
             Ok(())
         }

@@ -508,7 +508,7 @@ async fn step_unique_violation_is_409_naming_the_column_not_the_value(
         r#"CREATE UNIQUE INDEX contacts_email_uniq ON "contacts" ((data->>'contact_email'))"#
             .to_owned(),
     ))
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("create unique index");
 
@@ -711,7 +711,7 @@ async fn step_expired_session_is_401_session_expired(app: &TestApp) {
         "UPDATE metadata_sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1",
     )
     .bind(user_id)
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("expire the session");
 

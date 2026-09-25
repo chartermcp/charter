@@ -25,6 +25,7 @@ otel = { path = "../otel", default-features = false }
 sqlx = { version = "0.9.0", default-features = false, features = [
     "runtime-tokio",
     "postgres",
+    "sqlite",
     "uuid",
     "chrono",
     "json",

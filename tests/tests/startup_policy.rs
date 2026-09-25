@@ -94,13 +94,14 @@ async fn postgres() -> (Pool, String, ContainerAsync<Postgres>) {
         .expect("container port");
     let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
 
-    let pool = PgPoolOptions::new()
+    let pg = PgPoolOptions::new()
         .max_connections(8)
         .acquire_timeout(Duration::from_secs(10))
         .connect(&url)
         .await
         .expect("connect to test postgres");
 
+    let pool = Pool::Postgres(pg);
     db::migrate(&pool).await.expect("apply schema");
 
     (pool, url, container)

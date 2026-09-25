@@ -1,7 +1,8 @@
 # Environment variable reference
 
 Every setting Charter reads from the environment, where it reads it, and what happens when it is
-missing or wrong. Nothing here is required except `DATABASE_URL`.
+Nothing here is required except `DATABASE_URL` (and even that is optional for
+`charter dev`, which defaults to SQLite).
 
 `charter` loads an env file before it parses arguments, then reads `std::env` as usual. A variable
 already set in the real environment wins over the same key in the file, so exporting in your shell
@@ -36,13 +37,15 @@ only applies when the flag is absent. Each row lists its flag so the two stay co
 
 ## Database
 
-Read by every subcommand that touches Postgres.
+Read by every subcommand that touches the database. Postgres (`postgres://` /
+`postgresql://`) and SQLite (`sqlite:`) are both supported; Postgres is the
+production path, SQLite is fine for `charter dev` and single-process local work.
 
 | Variable | Default | Controls |
 | --- | --- | --- |
-| `DATABASE_URL` | none, **required** | Postgres connection URL, e.g. `postgres://user:pass@host:5432/db`. It has no flag, because a URL carries credentials and those should not land in shell history or `ps`. Unset is `config.missing_env`, exit 5. |
+| `DATABASE_URL` | none, **required** (except `charter dev`) | Connection URL, e.g. `postgres://user:pass@host:5432/db` or `sqlite:./charter.db`. It has no flag, because a URL may carry credentials and those should not land in shell history or `ps`. Unset is `config.missing_env`, exit 5 — except `charter dev`, which falls back to `sqlite:./charter.db`. |
 | `DATABASE_MAX_CONNECTIONS` | `10` | Pool size. `charter serve` only. |
-| `CHARTER_STATEMENT_TIMEOUT_MS` | unset | Postgres `statement_timeout` applied to pooled connections. `charter serve` only. |
+| `CHARTER_STATEMENT_TIMEOUT_MS` | unset | Postgres `statement_timeout` applied to pooled connections. Ignored for SQLite. `charter serve` only. |
 
 ## Server
 

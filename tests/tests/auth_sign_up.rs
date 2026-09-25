@@ -82,7 +82,7 @@ async fn step_creates_user_and_sets_session_cookie(app: &TestApp) {
     let row: (String, bool) =
         sqlx::query_as(r"SELECT email, email_verified FROM metadata_users WHERE email = $1")
             .bind(&email)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("user row exists");
     assert_eq!(row.0, email);
@@ -233,7 +233,7 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
         "SELECT password FROM metadata_accounts WHERE user_id = $1 AND provider_id = 'credential'",
     )
     .bind(user_id)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("credential account row exists");
     assert!(!hash.is_empty(), "credential password hash is stored");
@@ -241,14 +241,14 @@ async fn step_creates_credential_session_and_initial_key(app: &TestApp) {
     let sessions: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count sessions");
     assert_eq!(sessions, 1, "exactly one session on signup");
 
     let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE user_id = $1")
         .bind(user_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count api keys");
     assert_eq!(keys, 1, "signup mints one initial api-key");
@@ -289,7 +289,7 @@ async fn step_concurrent_duplicate_signups_both_end_in_a_422(app: &TestApp) {
 
     let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count users");
     assert_eq!(users, 1, "the unique index leaves exactly one user");

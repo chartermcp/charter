@@ -268,14 +268,14 @@ async fn step_create_and_revoke_db_state(app: &TestApp) {
     let key_uuid = Uuid::parse_str(&key_id).unwrap();
     let user_id: Uuid = sqlx::query_scalar("SELECT id FROM metadata_users WHERE email = $1")
         .bind(&email)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("user row");
 
     let row: (Uuid, Option<String>, bool) =
         sqlx::query_as("SELECT user_id, name, enabled FROM metadata_api_keys WHERE id = $1")
             .bind(key_uuid)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("api-key row exists");
     assert_eq!(row.0, user_id, "key is owned by the caller");
@@ -291,7 +291,7 @@ async fn step_create_and_revoke_db_state(app: &TestApp) {
     assert_eq!(revoke.status(), 200);
     let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM metadata_api_keys WHERE id = $1")
         .bind(key_uuid)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count api keys");
     assert_eq!(remaining, 0, "revoke hard-deletes the api-key row");

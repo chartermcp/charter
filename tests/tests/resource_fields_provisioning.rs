@@ -37,26 +37,26 @@ impl DbHarness {
     /// A fresh `registry::Resources` handle over this harness's pool. Cheap:
     /// `PgPool` clones share the underlying connection pool.
     fn resources(&self) -> registry::Resources {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::Resources::new(db)
     }
 
     /// A fresh `registry::Fields` handle (definitions only), same cheap-clone
     /// rationale as `resources()`.
     fn fields(&self) -> registry::Fields {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::Fields::new(db)
     }
 
     /// A fresh `registry::ResourceFields` handle (bindings), same cheap-clone
     /// rationale as `resources()`.
     fn resource_fields(&self) -> registry::ResourceFields {
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(self.pool.clone()));
+        let db: Arc<dyn Database> = db::database_for_pool(&self.pool, otel::noop());
         registry::ResourceFields::new(db)
     }
 
     fn manager(&self) -> Manager {
-        Manager::new(self.pool.clone())
+        Manager::new(self.pool.as_postgres().expect("pg").clone())
     }
 }
 
@@ -169,7 +169,7 @@ async fn step_definition_create_provisions_nothing(harness: &DbHarness) {
 
     // A definition has no resource, so there's nothing `needs_data_key_index`
     // could even target yet — no index of any name should exist for it.
-    let indexes = index_names_ending_in(&harness.pool, &field.name).await;
+    let indexes = index_names_ending_in(harness.pool.as_postgres().expect("pg"), &field.name).await;
     assert!(
         indexes.is_empty(),
         "a bare definition must not provision any physical index"
@@ -196,14 +196,14 @@ async fn step_unique_field_provisions_a_btree_index_on_the_real_table(harness: &
     let index_name = Manager::data_key_index_name(&resource.name, &field.name);
     assert_eq!(index_name, "idx_posts_data_slug");
 
-    let tablenames = index_tablenames(&harness.pool, &index_name).await;
+    let tablenames = index_tablenames(harness.pool.as_postgres().expect("pg"), &index_name).await;
     assert_eq!(
         tablenames,
         vec!["posts".to_owned()],
         "the btree index must exist on the real `posts` table"
     );
     assert!(
-        index_is_unique(&harness.pool, &index_name).await,
+        index_is_unique(harness.pool.as_postgres().expect("pg"), &index_name).await,
         "attach with unique: true must provision a UNIQUE index"
     );
 }
@@ -227,7 +227,11 @@ async fn step_plain_binding_provisions_nothing(harness: &DbHarness) {
         .await
         .expect("attach binding");
 
-    let tablenames = index_tablenames(&harness.pool, "idx_comments_data_body").await;
+    let tablenames = index_tablenames(
+        harness.pool.as_postgres().expect("pg"),
+        "idx_comments_data_body",
+    )
+    .await;
     assert!(
         tablenames.is_empty(),
         "a plain binding must not get a physical index"
@@ -252,7 +256,7 @@ async fn step_detach_drops_the_index(harness: &DbHarness) {
 
     let index_name = Manager::data_key_index_name(&resource.name, &field.name);
     assert_eq!(
-        index_tablenames(&harness.pool, &index_name).await,
+        index_tablenames(harness.pool.as_postgres().expect("pg"), &index_name).await,
         vec!["notes".to_owned()],
         "the index must exist right after attach"
     );
@@ -263,7 +267,7 @@ async fn step_detach_drops_the_index(harness: &DbHarness) {
         .expect("detach binding");
     assert!(detached, "detach should report the binding was found");
 
-    let tablenames = index_tablenames(&harness.pool, &index_name).await;
+    let tablenames = index_tablenames(harness.pool.as_postgres().expect("pg"), &index_name).await;
     assert!(
         tablenames.is_empty(),
         "detach must unconditionally drop the physical index"
@@ -300,7 +304,7 @@ async fn step_turning_unique_off_removes_the_index(harness: &DbHarness) {
         .expect("binding exists");
 
     let index_name = Manager::data_key_index_name(&resource.name, &field.name);
-    let tablenames = index_tablenames(&harness.pool, &index_name).await;
+    let tablenames = index_tablenames(harness.pool.as_postgres().expect("pg"), &index_name).await;
     assert!(
         tablenames.is_empty(),
         "turning uniqueness off (with sortable also false) must drop the index"
@@ -328,7 +332,7 @@ async fn step_turning_unique_on_actually_upgrades_a_non_unique_index(harness: &D
 
     let index_name = Manager::data_key_index_name(&resource.name, &field.name);
     assert!(
-        !index_is_unique(&harness.pool, &index_name).await,
+        !index_is_unique(harness.pool.as_postgres().expect("pg"), &index_name).await,
         "a sortable-only binding must provision a non-unique index"
     );
 
@@ -337,13 +341,13 @@ async fn step_turning_unique_on_actually_upgrades_a_non_unique_index(harness: &D
         "INSERT INTO \"{table}\" (data) VALUES ('{{\"sku\": \"same\"}}'::jsonb), ('{{\"sku\": \"same\"}}'::jsonb)"
     );
     sqlx::query(AssertSqlSafe(insert_dup))
-        .execute(&harness.pool)
+        .execute(harness.pool.as_postgres().expect("pg"))
         .await
         .expect("duplicate insert succeeds against a non-unique index");
 
     let delete_rows = format!("DELETE FROM \"{table}\"");
     sqlx::query(AssertSqlSafe(delete_rows))
-        .execute(&harness.pool)
+        .execute(harness.pool.as_postgres().expect("pg"))
         .await
         .expect("clear rows before upgrading the index");
 
@@ -365,19 +369,19 @@ async fn step_turning_unique_on_actually_upgrades_a_non_unique_index(harness: &D
         .expect("binding exists");
 
     assert!(
-        index_is_unique(&harness.pool, &index_name).await,
+        index_is_unique(harness.pool.as_postgres().expect("pg"), &index_name).await,
         "pg_index.indisunique must reflect the upgraded uniqueness"
     );
 
     let insert_one =
         format!("INSERT INTO \"{table}\" (data) VALUES ('{{\"sku\": \"same\"}}'::jsonb)");
     sqlx::query(AssertSqlSafe(insert_one.clone()))
-        .execute(&harness.pool)
+        .execute(harness.pool.as_postgres().expect("pg"))
         .await
         .expect("first insert succeeds");
 
     let dup_err = sqlx::query(AssertSqlSafe(insert_one))
-        .execute(&harness.pool)
+        .execute(harness.pool.as_postgres().expect("pg"))
         .await
         .expect_err("a duplicate insert must now be rejected by the unique index");
     let message = dup_err.to_string();
@@ -406,7 +410,11 @@ async fn step_drop_data_key_index_is_idempotent_and_safe_when_never_created(harn
         .await
         .expect("drop_data_key_index succeeds a second time");
 
-    let tablenames = index_tablenames(&harness.pool, "idx_events_data_slug").await;
+    let tablenames = index_tablenames(
+        harness.pool.as_postgres().expect("pg"),
+        "idx_events_data_slug",
+    )
+    .await;
     assert!(tablenames.is_empty());
 }
 

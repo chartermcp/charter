@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use db::{
-    AttachField, CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions,
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
     ResourceFields, Resources,
 };
 use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
@@ -42,7 +42,7 @@ async fn seed_notes_put_acl(app: &TestApp) -> Uuid {
         .await
         .expect("create resource");
 
-    let manager = Manager::new(app.pool.clone());
+    let manager = db::schema_manager(&app.pool);
     manager
         .ensure_table(RESOURCE)
         .await
@@ -114,7 +114,7 @@ async fn seed_notes_put_acl(app: &TestApp) -> Uuid {
          jsonb_build_object('title', 'hello', 'body', 'keep-me', 'secret', 'classified')) \
          RETURNING id"
     )))
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("seed row")
 }
@@ -125,7 +125,7 @@ async fn load_data(app: &TestApp, id: Uuid) -> Value {
         "SELECT data::text FROM \"{table}\" WHERE id = $1"
     )))
     .bind(id)
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("select data");
     serde_json::from_str(&raw).expect("parse data jsonb")
@@ -189,7 +189,7 @@ async fn put_preserves_unwritable_fields() {
         "UPDATE \"{table}\" SET data = data || jsonb_build_object('body', 'keep-me') WHERE id = $1"
     )))
     .bind(row_id)
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("restore body");
 

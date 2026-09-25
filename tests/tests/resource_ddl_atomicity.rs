@@ -29,7 +29,9 @@ struct Harness {
 
 async fn fresh_db() -> Harness {
     let (pool, container) = raw_postgres().await;
-    let resources = Resources::new(Arc::new(db::Postgres::new(pool.clone())));
+    let resources = Resources::new(Arc::new(db::Postgres::new(
+        pool.as_postgres().expect("pg").clone(),
+    )));
     Harness {
         pool,
         resources,
@@ -45,13 +47,16 @@ fn named(name: &str) -> CreateResource {
 }
 
 async fn exec(pool: &Pool, sql: &'static str) {
-    sqlx::query(sql).execute(pool).await.expect("run setup sql");
+    sqlx::query(sql)
+        .execute(pool.as_postgres().expect("pg"))
+        .await
+        .expect("run setup sql");
 }
 
 async fn registry_rows_named(pool: &Pool, name: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM metadata_resources WHERE name = $1")
         .bind(name)
-        .fetch_one(pool)
+        .fetch_one(pool.as_postgres().expect("pg"))
         .await
         .expect("count registry rows")
 }
@@ -59,7 +64,7 @@ async fn registry_rows_named(pool: &Pool, name: &str) -> i64 {
 async fn relation_exists(pool: &Pool, name: &str) -> bool {
     sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
         .bind(format!("public.{name}"))
-        .fetch_one(pool)
+        .fetch_one(pool.as_postgres().expect("pg"))
         .await
         .expect("check relation")
 }
@@ -67,14 +72,14 @@ async fn relation_exists(pool: &Pool, name: &str) -> bool {
 async fn index_names(pool: &Pool, table: &str) -> Vec<String> {
     sqlx::query_scalar("SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname")
         .bind(table)
-        .fetch_all(pool)
+        .fetch_all(pool.as_postgres().expect("pg"))
         .await
         .expect("list indexes")
 }
 
 async fn count_posts(pool: &Pool) -> i64 {
     sqlx::query_scalar(r#"SELECT count(*) FROM "posts""#)
-        .fetch_one(pool)
+        .fetch_one(pool.as_postgres().expect("pg"))
         .await
         .expect("count posts")
 }
@@ -210,7 +215,7 @@ async fn a_resource_named_like_a_metadata_table_is_refused_on_delete_too() {
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO metadata_resources (name) VALUES ('metadata_users') RETURNING id",
     )
-    .fetch_one(&harness.pool)
+    .fetch_one(harness.pool.as_postgres().expect("pg"))
     .await
     .expect("seed a registry row");
 

@@ -2,8 +2,11 @@
 //!
 //! High-level dispatch / worker semantics live in the `queue` crate; this
 //! module exposes the primitive queries (`enqueue`, `claim`, `complete`,
-//! `fail`) the worker loop builds on. `claim` uses `FOR UPDATE SKIP LOCKED`
-//! so concurrent workers never collide.
+//! `fail`) the worker loop builds on. Postgres `claim` uses
+//! `FOR UPDATE SKIP LOCKED`; SQLite uses `BEGIN IMMEDIATE` (see [`sqlite`]).
+
+#![allow(clippy::same_name_method)] // JobStore/BatchesStore mirror inherent Postgres APIs
+#![allow(clippy::use_self)] // inherent UFCS from trait impls must name the type
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -11,6 +14,41 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::Result;
+
+mod sqlite;
+pub use sqlite::{SqliteBatches, SqliteJobs};
+
+/// Worker-facing job claim / complete / fail surface, shared by Postgres and
+/// SQLite backends so the `queue` crate worker can stay dialect-agnostic.
+#[async_trait::async_trait]
+pub trait JobStore: Send + Sync {
+    /// Atomically reserve the next runnable job from any of `queues`.
+    async fn claim(
+        &self,
+        visibility_secs: f64,
+        worker_id: &str,
+        queues: &[String],
+    ) -> Result<Option<ClaimedJob>>;
+
+    /// Delete a successfully handled job.
+    async fn complete(&self, id: Uuid) -> Result<()>;
+
+    /// Retry after `retry_in_secs`, or move to `queue_failed_jobs` when `None`.
+    async fn fail(&self, id: Uuid, error: &str, retry_in_secs: Option<f64>) -> Result<()>;
+}
+
+/// Worker-facing batch counter / cancellation surface.
+#[async_trait::async_trait]
+pub trait BatchesStore: Send + Sync {
+    /// Decrement `pending_jobs`; stamp `finished_at` when it hits zero.
+    async fn record_success(&self, batch_id: Uuid) -> Result<Option<BatchRow>>;
+
+    /// Record a terminal job failure against the batch.
+    async fn record_failure(&self, batch_id: Uuid, job_id: Uuid) -> Result<Option<BatchRow>>;
+
+    /// Whether this batch has been cancelled.
+    async fn is_cancelled(&self, batch_id: Uuid) -> Result<bool>;
+}
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct JobRow {
@@ -221,6 +259,26 @@ impl Jobs {
     }
 }
 
+#[async_trait::async_trait]
+impl JobStore for Jobs {
+    async fn claim(
+        &self,
+        visibility_secs: f64,
+        worker_id: &str,
+        queues: &[String],
+    ) -> Result<Option<ClaimedJob>> {
+        Jobs::claim(self, visibility_secs, worker_id, queues).await
+    }
+
+    async fn complete(&self, id: Uuid) -> Result<()> {
+        Jobs::complete(self, id).await
+    }
+
+    async fn fail(&self, id: Uuid, error: &str, retry_in_secs: Option<f64>) -> Result<()> {
+        Jobs::fail(self, id, error, retry_in_secs).await
+    }
+}
+
 async fn enqueue_one(pool: &PgPool, input: &EnqueueJob) -> Result<Uuid> {
     let (id,): (Uuid,) = sqlx::query_as(
         r"INSERT INTO metadata_queue_jobs (queue, job_type, payload, max_attempts, available_at, batch_id)
@@ -393,5 +451,20 @@ impl Batches {
                 .fetch_optional(&self.pool)
                 .await?;
         Ok(row.is_some_and(|(c,)| c.is_some()))
+    }
+}
+
+#[async_trait::async_trait]
+impl BatchesStore for Batches {
+    async fn record_success(&self, batch_id: Uuid) -> Result<Option<BatchRow>> {
+        Batches::record_success(self, batch_id).await
+    }
+
+    async fn record_failure(&self, batch_id: Uuid, job_id: Uuid) -> Result<Option<BatchRow>> {
+        Batches::record_failure(self, batch_id, job_id).await
+    }
+
+    async fn is_cancelled(&self, batch_id: Uuid) -> Result<bool> {
+        Batches::is_cancelled(self, batch_id).await
     }
 }

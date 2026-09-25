@@ -4,14 +4,20 @@ Charter is a CLI-first API runtime. One binary runs local development and produc
 
 ## Getting started
 
-You need a recent Rust toolchain, Docker, and Postgres (via Compose).
+You need a recent Rust toolchain. For local work, either Postgres (via Docker /
+Compose) **or** SQLite is enough — `charter dev` defaults to
+`sqlite:./charter.db` when `DATABASE_URL` is unset.
 
 ```sh
 cargo install --path . --locked   # or: just install
-charter setup --yes               # compose.yaml, .env, .gitignore
+charter setup --yes               # compose.yaml, .env, .gitignore (optional for SQLite)
+# optional Postgres:
 docker compose up -d
 charter dev                       # seeds a local admin and prints a curl
 ```
+
+`charter serve`, `charter migrate`, and `charter work` still require an
+explicit `DATABASE_URL` (`postgres://…` or `sqlite:…`).
 
 `charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API — or skip MCP and use the CLI / config import instead:
 
@@ -82,7 +88,7 @@ Charter has OpenTelemetry support built in. Endpoints, resources, errors, slow q
 
 ## Deployment
 
-Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the only external dependency. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
+Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the production database; SQLite works for local `charter dev`. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
 
 ## Further reading
 

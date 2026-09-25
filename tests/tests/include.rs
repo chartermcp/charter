@@ -16,14 +16,13 @@
 )]
 
 use db::{
-    AttachField, CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions,
-    PermissionsFilter, ResourceFields, Resources, UpdatePermission,
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
+    PermissionsFilter, ResourceFields, Resources, UpdatePermission, schema_manager,
 };
 use integration_tests::{
     Roles, TestApp, create_property_with, signup_homes_roles, step, unique_email,
 };
 use serde_json::{Value, json};
-use sqlx::Executor;
 use std::sync::Arc;
 use types::Patch;
 use uuid::Uuid;
@@ -68,7 +67,7 @@ async fn mirror_user_to_registry(
     sqlx::query(r#"INSERT INTO "users" (id, data) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data"#)
         .bind(id)
         .bind(&data)
-        .execute(&app.pool)
+        .execute(app.pg())
         .await
         .expect("mirror user into registry");
 }
@@ -283,7 +282,7 @@ async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
     let row: (Uuid,) =
         sqlx::query_as(r#"INSERT INTO "properties" (data) VALUES ($1) RETURNING id"#)
             .bind(&data)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("raw insert property");
     row.0
@@ -291,8 +290,9 @@ async fn insert_property_raw(app: &TestApp, data: Value) -> Uuid {
 
 /// Soft-delete a registry `users` row (the `_users` table, not auth's `users`).
 async fn soft_delete_registry_user(app: &TestApp, id: Uuid) {
-    app.pool
-        .execute(sqlx::query(r#"UPDATE "users" SET deleted_at = now() WHERE id = $1"#).bind(id))
+    sqlx::query(r#"UPDATE "users" SET deleted_at = now() WHERE id = $1"#)
+        .bind(id)
+        .execute(app.pg())
         .await
         .expect("soft-delete registry user");
 }
@@ -595,7 +595,7 @@ async fn step_include_self_referential_cycle_terminates(app: &TestApp, roles: &R
     // Make the agent their own manager (creates a self-cycle).
     sqlx::query(r#"UPDATE "users" SET data = data || jsonb_build_object('manager_id', $1::text) WHERE id = $1"#)
         .bind(roles.agent_id)
-        .execute(&app.pool)
+        .execute(app.pg())
         .await
         .expect("set manager_id");
 
@@ -824,7 +824,7 @@ async fn setup_county_state_registry(app: &TestApp) {
     let fields = Fields::new(Arc::clone(&db));
     let resource_fields = ResourceFields::new(Arc::clone(&db));
     let permissions = Permissions::new(Arc::clone(&db));
-    let manager = Manager::new(app.pool.clone());
+    let manager = schema_manager(&app.pool);
 
     let counties = resources
         .create(CreateResource {

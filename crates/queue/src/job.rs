@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::backoff;
 use crate::error::JobError;
-use crate::postgres::PostgresQueue;
+use crate::queue::Queue;
 
 /// User-defined background work: a `Serialize + DeserializeOwned` struct stored
 /// in `metadata_queue_jobs.payload`.
@@ -58,6 +58,6 @@ pub struct JobContext {
     pub max_attempts: u32,
     pub batch_id: Option<Uuid>,
     pub db: Arc<dyn Database>,
-    pub queue_handle: PostgresQueue,
+    pub queue_handle: Arc<dyn Queue>,
     pub telemetry: otel::Handle,
 }

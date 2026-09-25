@@ -43,7 +43,7 @@ async fn fresh_db() -> DbHarness {
             seen_at timestamptz NOT NULL DEFAULT now()
         )",
     )
-    .execute(&pool)
+    .execute(pool.as_postgres().expect("pg"))
     .await
     .expect("create job_runs");
     DbHarness {
@@ -53,7 +53,7 @@ async fn fresh_db() -> DbHarness {
 }
 
 async fn wait_until_drained(pool: &Pool, timeout: Duration) {
-    let jobs = db::Jobs::new(pool.clone());
+    let jobs = db::Jobs::new(pool.as_postgres().expect("pg").clone());
     let deadline = Instant::now() + timeout;
     loop {
         let pending = jobs.pending_count().await.expect("count");
@@ -75,7 +75,7 @@ async fn count_job_runs_in_range(pool: &Pool, lo: i64, hi: i64) -> i64 {
         sqlx::query_as("SELECT COUNT(*) FROM job_runs WHERE value >= $1 AND value < $2")
             .bind(lo)
             .bind(hi)
-            .fetch_one(pool)
+            .fetch_one(pool.as_postgres().expect("pg"))
             .await
             .unwrap();
     n
@@ -87,7 +87,7 @@ async fn count_distinct_job_runs_in_range(pool: &Pool, lo: i64, hi: i64) -> i64 
     )
     .bind(lo)
     .bind(hi)
-    .fetch_one(pool)
+    .fetch_one(pool.as_postgres().expect("pg"))
     .await
     .unwrap();
     n
@@ -149,7 +149,7 @@ impl Job for FlakyJob {
 
 async fn step_dispatches_and_runs_jobs(db: &DbHarness) {
     step("dispatches_and_runs_jobs");
-    let queue = PostgresQueue::new(db.pool.clone());
+    let queue = PostgresQueue::new(db.pool.as_postgres().expect("pg").clone());
 
     for v in 1000..1010 {
         queue
@@ -184,7 +184,7 @@ async fn step_retries_with_backoff_then_succeeds(db: &DbHarness) {
     step("retries_with_backoff_then_succeeds");
     FLAKY_ATTEMPTS.store(0, Ordering::SeqCst);
 
-    let queue = PostgresQueue::new(db.pool.clone());
+    let queue = PostgresQueue::new(db.pool.as_postgres().expect("pg").clone());
     queue.dispatch(FlakyJob).await.expect("dispatch");
 
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
@@ -213,7 +213,7 @@ async fn step_retries_with_backoff_then_succeeds(db: &DbHarness) {
     let (failed,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM metadata_queue_failed_jobs WHERE job_type = $1")
             .bind(FlakyJob::JOB_TYPE)
-            .fetch_one(&db.pool)
+            .fetch_one(db.pool.as_postgres().expect("pg"))
             .await
             .unwrap();
     assert_eq!(failed, 0, "should not have landed in queue_failed_jobs");
@@ -226,7 +226,7 @@ const N_FOR_TWO_WORKERS: i64 = 100;
 
 async fn step_two_workers_never_double_process(db: &DbHarness) {
     step("two_workers_never_double_process");
-    let queue = PostgresQueue::new(db.pool.clone());
+    let queue = PostgresQueue::new(db.pool.as_postgres().expect("pg").clone());
 
     for v in 3000..3000 + N_FOR_TWO_WORKERS {
         queue

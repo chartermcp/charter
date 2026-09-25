@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use db::{
-    AttachField, CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions,
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Permissions,
     ResourceFields, Resources,
 };
 use integration_tests::{TestApp, assert_json_api_error, step, unique_email};
@@ -47,7 +47,7 @@ async fn seed_read_only_resource(app: &TestApp) -> Uuid {
         .await
         .expect("create resource");
 
-    let manager = Manager::new(app.pool.clone());
+    let manager = db::schema_manager(&app.pool);
     manager
         .ensure_table(RESOURCE)
         .await
@@ -94,7 +94,7 @@ async fn seed_read_only_resource(app: &TestApp) -> Uuid {
         "INSERT INTO \"{table}\" (data) VALUES (jsonb_build_object('title', 'Sample')) \
          RETURNING id"
     )))
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("seed row")
 }

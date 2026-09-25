@@ -12,7 +12,6 @@ mod json;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use db::Database;
 use prompt::{Confirm, Select};
 use serde_json::Value;
 use types::Patch;
@@ -343,9 +342,8 @@ impl ResourcesArgs {
         let pool = db::connect(&options)
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-        // `PgPool` is cheap to clone; `Postgres::new` consumes its copy.
-        let manager = db::Manager::new(pool.clone());
-        let db: Arc<dyn Database> = Arc::new(db::Postgres::new(pool));
+        let manager = db::schema_manager(&pool);
+        let db = db::database_for_pool(&pool, otel::noop());
         let registry = registry::Resources::new(Arc::clone(&db));
         let bindings = registry::ResourceFields::new(Arc::clone(&db));
         let fields_finder = db::Fields::new(Arc::clone(&db));
@@ -380,7 +378,7 @@ impl ResourcesArgs {
                     }
                     None => return Err(interactive::missing("NAME", ctx.json)),
                 };
-                handle_create(&registry, &manager, ctx.json, input).await
+                handle_create(&registry, manager.as_ref(), ctx.json, input).await
             }
 
             ResourcesCommand::Enable { name } => {
@@ -701,7 +699,7 @@ fn prompt_create(
 
 async fn handle_create(
     registry: &registry::Resources,
-    manager: &db::Manager,
+    manager: &dyn db::SchemaManager,
     json: bool,
     input: types::CreateResourceInput,
 ) -> crate::Result<()> {

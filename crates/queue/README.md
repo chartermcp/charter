@@ -1,19 +1,24 @@
 # queue
 
-Postgres-backed background jobs for charter. Laravel-style `dispatch(Job)` API;
-workers pull from `metadata_queue_jobs` using `SELECT … FOR UPDATE SKIP LOCKED` so
-multiple processes can consume the same queue with no double-processing and
-no external broker.
+Postgres- and SQLite-backed background jobs for charter. Laravel-style
+`dispatch(Job)` API; workers pull from `metadata_queue_jobs` with
+dialect-specific locking (`FOR UPDATE SKIP LOCKED` on Postgres,
+`BEGIN IMMEDIATE` on SQLite) so multiple worker processes pulling from the
+same queue never collide.
 
-## Why Postgres
+## Why a SQL backend
 
 | Need                                | This crate                                              |
 |-------------------------------------|---------------------------------------------------------|
 | Durability                          | Rows survive worker restarts                            |
-| Multi-worker concurrency            | `FOR UPDATE SKIP LOCKED` — native, no locks library     |
+| Multi-worker concurrency            | Postgres: `FOR UPDATE SKIP LOCKED`; SQLite: `BEGIN IMMEDIATE` |
 | Crash recovery                      | `reserved_until` doubles as visibility timeout          |
-| Retries with backoff                | `available_at = now() + backoff` after each failure     |
+| Retries with backoff                | `available_at` advanced after each failure              |
 | Dead-letter inspection              | `metadata_queue_failed_jobs` table                               |
+
+SQLite is intended for single-process / `charter dev` use: writers serialize on
+the database lock (`BEGIN IMMEDIATE` on claim), which is enough for a local
+worker but not a multi-host fleet. Postgres remains the production path.
 
 Tables (`metadata_queue_jobs`, `metadata_queue_failed_jobs`) live in the `db` crate and are
 created by `db::migrate`, which `charter serve`, `charter dev`,
@@ -102,7 +107,7 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 | `max_attempts`  | What `J::MAX_ATTEMPTS` was at dispatch time          |
 | `batch_id`      | `Option<Uuid>` — set when dispatched via `dispatch_batch` |
 | `db`            | `Arc<dyn Database>` — for the job's own DB work       |
-| `queue_handle`  | `PostgresQueue` — dispatch follow-up jobs (`use queue::QueueExt`) |
+| `queue_handle`  | `Arc<dyn Queue>` — dispatch follow-up jobs (`use queue::QueueExt`) |
 | `otel`          | `Option<otel::Otel>` — metrics handle, `None` unless the worker was built `.with_otel(..)` |
 
 ## Dispatching

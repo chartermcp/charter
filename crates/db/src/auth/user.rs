@@ -117,16 +117,18 @@ impl Users {
     }
 
     pub async fn create(&self, input: CreateUser) -> Result<UserRow> {
+        let id = Uuid::new_v4();
         let rows = self
             .db
             .query_as::<UserRow>(
                 "WITH inserted AS (
-                     INSERT INTO metadata_users (name, email, email_verified, image, role)
-                     VALUES ($1, $2, COALESCE($3::boolean, false), $4, $5)
+                     INSERT INTO metadata_users (id, name, email, email_verified, image, role)
+                     VALUES ($1::uuid, $2, $3, COALESCE($4::boolean, false), $5, $6)
                      RETURNING *
                  )
                  SELECT to_jsonb(inserted) FROM inserted",
                 &[
+                    json!(id),
                     json!(input.name),
                     json!(input.email),
                     json!(input.email_verified),

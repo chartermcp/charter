@@ -23,7 +23,7 @@ const PASSWORD: &str = "correct-horse-battery-staple";
 
 async fn total_session_count(app: &TestApp) -> i64 {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions")
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count sessions")
 }
@@ -37,7 +37,7 @@ async fn step_deletes_session_row_and_clears_cookie(app: &TestApp) {
     let token: String =
         sqlx::query_scalar("SELECT token FROM metadata_sessions WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("session row exists pre-signout");
 
@@ -60,7 +60,7 @@ async fn step_deletes_session_row_and_clears_cookie(app: &TestApp) {
     let remaining: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE token = $1")
             .bind(&token)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count sessions");
     assert_eq!(remaining, 0, "the signed-out session row must be deleted");
@@ -112,14 +112,14 @@ async fn step_only_deletes_callers_session(app: &TestApp) {
     let a_sessions: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
             .bind(user_a)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count A sessions");
     assert_eq!(a_sessions, 0, "A's session should be deleted");
     let b_sessions: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
             .bind(user_b)
-            .fetch_one(&app.pool)
+            .fetch_one(app.pg())
             .await
             .expect("count B sessions");
     assert_eq!(b_sessions, 1, "B's session must remain intact");

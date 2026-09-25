@@ -28,8 +28,8 @@
 use std::sync::Arc;
 
 use db::{
-    AttachField, CreateField, CreatePermission, CreateResource, Manager, Permissions,
-    ResourceFields, Resources,
+    AttachField, CreateField, CreatePermission, CreateResource, Permissions, ResourceFields,
+    Resources,
 };
 use integration_tests::{TestApp, assert_json_api_error, ensure_field, step, unique_email};
 use serde_json::json;
@@ -57,7 +57,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
         .await
         .expect("create resource");
 
-    let manager = Manager::new(app.pool.clone());
+    let manager = db::schema_manager(&app.pool);
     manager
         .ensure_table(name)
         .await
@@ -90,7 +90,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
         "INSERT INTO \"{table}\" (data) VALUES (jsonb_build_object('title', 'Sample')) \
          RETURNING id"
     )))
-    .fetch_one(&app.pool)
+    .fetch_one(app.pg())
     .await
     .expect("seed row");
 

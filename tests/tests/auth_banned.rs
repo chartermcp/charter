@@ -40,7 +40,7 @@ async fn set_banned(app: &TestApp, user_id: Uuid, banned: bool) {
 async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM metadata_sessions WHERE user_id = $1")
         .bind(user_id)
-        .fetch_one(&app.pool)
+        .fetch_one(app.pg())
         .await
         .expect("count sessions")
 }
@@ -166,7 +166,7 @@ async fn step_expired_ban_does_not_block_sign_in(app: &TestApp) {
          WHERE id = $1",
     )
     .bind(user_id)
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("set expired ban");
 
@@ -195,7 +195,7 @@ async fn step_future_ban_expiry_still_blocks_sign_in(app: &TestApp) {
          WHERE id = $1",
     )
     .bind(user_id)
-    .execute(&app.pool)
+    .execute(app.pg())
     .await
     .expect("set timed ban");
 

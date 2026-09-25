@@ -59,14 +59,15 @@ impl HealthArgs {
             let options = db::ConnectOptions::new(database_url)
                 .with_max_connections(1)
                 .with_connect_timeout(CONNECT_TIMEOUT);
-            // `Postgres` rather than the bare pool from `db::connect`: `ping`
-            // lives on the `Database` port, and it touches no tables, so this
-            // answers before `charter migrate` has ever run.
-            let database = db::Postgres::connect(&options)
-                .await
-                .map_err(|e| connect_failed(&options.url, &e))?;
+            // `database_for_pool` rather than a dialect-specific backend:
+            // `ping` lives on the `Database` port, and it touches no tables,
+            // so this answers before `charter migrate` has ever run.
+            let pool = db::connect(&options).await.map_err(|e| {
+                crate::settings::connect_failed_with_detail(&options.url, e.to_string())
+            })?;
+            let database = db::database_for_pool(&pool, otel::noop());
 
-            db::Database::ping(&database)
+            db::Database::ping(database.as_ref())
                 .await
                 .map_err(|e| connect_failed(&options.url, &e))?;
 
@@ -75,7 +76,7 @@ impl HealthArgs {
             ))?;
 
             if self.migrations {
-                let status = db::migration_status(database.pool())
+                let status = db::migration_status(&pool)
                     .await
                     .map_err(crate::CliError::from)?;
                 report_migrations(&status)?;

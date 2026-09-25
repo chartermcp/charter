@@ -94,17 +94,19 @@ impl ApiKeys {
     }
 
     pub async fn create(&self, input: CreateApiKey) -> Result<ApiKeyRow> {
+        let id = Uuid::new_v4();
         let rows = self
             .db
             .query_as::<ApiKeyRow>(
                 "WITH inserted AS (
                      INSERT INTO metadata_api_keys
-                         (name, token_prefix, token_hash, user_id, expires_at)
-                     VALUES ($1, $2, $3, $4::uuid, $5::timestamptz)
+                         (id, name, token_prefix, token_hash, user_id, expires_at)
+                     VALUES ($1::uuid, $2, $3, $4, $5::uuid, $6::timestamptz)
                      RETURNING *
                  )
                  SELECT to_jsonb(inserted) FROM inserted",
                 &[
+                    json!(id),
                     json!(input.name),
                     json!(input.token_prefix),
                     json!(input.token_hash),

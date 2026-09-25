@@ -30,6 +30,9 @@ use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+mod sqlite;
+pub use sqlite::{raw_sqlite, raw_sqlite_file};
+
 /// Start a fresh Postgres testcontainer, connect a pool, and apply every migration.
 ///
 /// Replaces the bootstrap `ledger.rs`, `queue.rs`, `queue_batch.rs`, and
@@ -56,12 +59,13 @@ pub async fn raw_postgres() -> (Pool, ContainerAsync<Postgres>) {
         .expect("container port");
     let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
 
-    let pool = PgPoolOptions::new()
+    let pg = PgPoolOptions::new()
         .max_connections(8)
         .acquire_timeout(Duration::from_secs(10))
         .connect(&url)
         .await
         .expect("connect to test postgres");
+    let pool = Pool::Postgres(pg);
 
     db::migrate(&pool).await.expect("apply schema");
 
@@ -100,13 +104,21 @@ pub fn step(name: &str) {
     println!("--- step: {name} ---");
 }
 
+/// Keeps the backing store alive for the life of a [`TestApp`].
+#[allow(dead_code)] // fields exist so Drop keeps the container / tempfile alive
+enum TestDbHold {
+    Postgres(Box<ContainerAsync<Postgres>>),
+    /// File-backed SQLite; the tempdir owns the `.db` path.
+    Sqlite(tempfile::TempDir),
+}
+
 pub struct TestApp {
     pub address: SocketAddr,
     pub base_url: String,
     pub client: reqwest::Client,
     pub pool: Pool,
     pub config: AuthConfig,
-    _container: ContainerAsync<Postgres>,
+    _hold: TestDbHold,
     _server: tokio::task::JoinHandle<()>,
 }
 
@@ -200,6 +212,18 @@ impl TestApp {
         app
     }
 
+    /// File-backed SQLite server (no Docker). Same HTTP wiring as [`Self::spawn`].
+    pub async fn spawn_sqlite() -> Self {
+        Self::spawn_sqlite_full(|_| {}, SpawnOptions::default()).await
+    }
+
+    /// [`Self::spawn_sqlite`] plus the homes registry fixture.
+    pub async fn spawn_sqlite_with_homes_registry() -> Self {
+        let app = Self::spawn_sqlite().await;
+        app.import_registry(&homes_yaml_path()).await;
+        app
+    }
+
     async fn spawn_full<F: FnOnce(&mut AuthConfig)>(mutate: F, options: SpawnOptions) -> Self {
         let container = Postgres::default()
             .with_tag("17-alpine")
@@ -214,15 +238,39 @@ impl TestApp {
             .expect("container port");
         let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
 
-        let pool = PgPoolOptions::new()
+        let pg = PgPoolOptions::new()
             .max_connections(5)
             .acquire_timeout(Duration::from_secs(10))
             .connect(&url)
             .await
             .expect("connect to test postgres");
+        let pool = Pool::Postgres(pg);
 
         db::migrate(&pool).await.expect("apply schema");
 
+        Self::serve_pool(
+            pool,
+            TestDbHold::Postgres(Box::new(container)),
+            mutate,
+            options,
+        )
+        .await
+    }
+
+    async fn spawn_sqlite_full<F: FnOnce(&mut AuthConfig)>(
+        mutate: F,
+        options: SpawnOptions,
+    ) -> Self {
+        let (pool, dir) = raw_sqlite_file().await;
+        Self::serve_pool(pool, TestDbHold::Sqlite(dir), mutate, options).await
+    }
+
+    async fn serve_pool<F: FnOnce(&mut AuthConfig)>(
+        pool: Pool,
+        hold: TestDbHold,
+        mutate: F,
+        options: SpawnOptions,
+    ) -> Self {
         // Bind first so `base_url` matches the OAuth provider's `callbackURL` allow-list.
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -250,11 +298,13 @@ impl TestApp {
         };
         mutate(&mut config);
 
-        // Same storage-port wiring as `charter serve`, backed here by the per-test
-        // Postgres container.
-        let db: Arc<dyn db::Database> = Arc::new(db::Postgres::new(pool.clone()));
-        let app_ledger = Arc::new(db::PostgresLedger::new(pool.clone()));
-        let queue = Arc::new(queue::PostgresQueue::new(pool.clone()));
+        // Same storage-port wiring as `charter serve` / `charter dev`.
+        let db = db::database_for_pool(&pool, otel::noop());
+        let app_ledger = db::ledger_for_pool(&pool, otel::noop());
+        let queue: Arc<dyn queue::Queue> = match &pool {
+            Pool::Postgres(pg) => Arc::new(queue::PostgresQueue::new(pg.clone())),
+            Pool::Sqlite(sq) => Arc::new(queue::SqliteQueue::new(sq.clone())),
+        };
         let backends = server::Backends {
             db: Arc::clone(&db),
             pool: pool.clone(),
@@ -325,7 +375,7 @@ impl TestApp {
             client,
             pool,
             config,
-            _container: container,
+            _hold: hold,
             _server: server,
         }
     }
@@ -337,7 +387,15 @@ impl TestApp {
     /// A `Database` port over this app's pool, for tests that drive the registry stores
     /// directly.
     pub fn db(&self) -> Arc<dyn db::Database> {
-        Arc::new(db::Postgres::new(self.pool.clone()))
+        db::database_for_pool(&self.pool, otel::noop())
+    }
+
+    /// Borrow the Postgres pool. Panics when this app is SQLite-backed —
+    /// prefer [`Self::db`] / dialect-aware helpers for portable setup.
+    pub const fn pg(&self) -> &sqlx::PgPool {
+        self.pool
+            .as_postgres()
+            .expect("TestApp is backed by Postgres")
     }
 
     /// A fresh `reqwest` client that keeps cookies (so a session set by `signup` sticks)
@@ -383,40 +441,78 @@ impl TestApp {
     /// resource exists, so relation fields that target `users` can resolve
     /// auth identities.
     async fn backfill_users_resource(&self) {
-        let result = sqlx::query(
-            r#"INSERT INTO "users" (id, data)
-               SELECT id, jsonb_build_object('name', name, 'email', email)
-               FROM metadata_users
-               ON CONFLICT (id) DO NOTHING"#,
-        )
-        .execute(&self.pool)
-        .await;
+        let result: Result<(), sqlx::Error> = match &self.pool {
+            Pool::Postgres(pg) => sqlx::query(
+                r#"INSERT INTO "users" (id, data)
+                   SELECT id, jsonb_build_object('name', name, 'email', email)
+                   FROM metadata_users
+                   ON CONFLICT (id) DO NOTHING"#,
+            )
+            .execute(pg)
+            .await
+            .map(|_| ()),
+            Pool::Sqlite(sq) => sqlx::query(
+                r#"INSERT OR IGNORE INTO "users" (id, data)
+                   SELECT id, json_object('name', name, 'email', email)
+                   FROM metadata_users"#,
+            )
+            .execute(sq)
+            .await
+            .map(|_| ()),
+        };
         if let Err(err) = result {
-            let undefined_table = err
-                .as_database_error()
-                .and_then(sqlx::error::DatabaseError::code)
-                .is_some_and(|code| code == "42P01");
-            assert!(undefined_table, "backfill users resource: {err}");
+            let missing_table = match self.pool.dialect() {
+                db::Dialect::Postgres => err
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code)
+                    .is_some_and(|code| code == "42P01"),
+                // SQLite "no such table"
+                db::Dialect::Sqlite => err
+                    .as_database_error()
+                    .is_some_and(|e| e.message().contains("no such table")),
+            };
+            assert!(missing_table, "backfill users resource: {err}");
         }
     }
 
     /// Insert a matching `users` resource row for an auth user, when the
     /// resource table exists.
     async fn mirror_user_profile(&self, id: Uuid, name: &str, email: &str) {
-        let result = sqlx::query(
-            r#"INSERT INTO "users" (id, data) VALUES ($1, $2)
-               ON CONFLICT (id) DO NOTHING"#,
-        )
-        .bind(id)
-        .bind(json!({ "name": name, "email": email }))
-        .execute(&self.pool)
-        .await;
+        let data = json!({ "name": name, "email": email });
+        let result: Result<(), sqlx::Error> = match &self.pool {
+            Pool::Postgres(pg) => sqlx::query(
+                r#"INSERT INTO "users" (id, data) VALUES ($1, $2)
+                   ON CONFLICT (id) DO NOTHING"#,
+            )
+            .bind(id)
+            .bind(&data)
+            .execute(pg)
+            .await
+            .map(|_| ()),
+            Pool::Sqlite(sq) => {
+                let text = serde_json::to_string(&data).expect("serialize profile");
+                sqlx::query(
+                    r#"INSERT INTO "users" (id, data) VALUES ($1, $2)
+                       ON CONFLICT (id) DO NOTHING"#,
+                )
+                .bind(id)
+                .bind(text)
+                .execute(sq)
+                .await
+                .map(|_| ())
+            }
+        };
         if let Err(err) = result {
-            let undefined_table = err
-                .as_database_error()
-                .and_then(sqlx::error::DatabaseError::code)
-                .is_some_and(|code| code == "42P01");
-            assert!(undefined_table, "mirror user profile: {err}");
+            let missing_table = match self.pool.dialect() {
+                db::Dialect::Postgres => err
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code)
+                    .is_some_and(|code| code == "42P01"),
+                db::Dialect::Sqlite => err
+                    .as_database_error()
+                    .is_some_and(|e| e.message().contains("no such table")),
+            };
+            assert!(missing_table, "mirror user profile: {err}");
         }
     }
 
@@ -435,8 +531,9 @@ impl TestApp {
             .send()
             .await
             .expect("signup request completes");
-        assert_eq!(response.status(), 200, "signup should succeed for {email}");
+        let status = response.status();
         let body: Value = response.json().await.expect("signup json");
+        assert_eq!(status, 200, "signup should succeed for {email}: {body}");
         let id = body["data"]["id"]
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok())
@@ -642,7 +739,7 @@ impl TestApp {
             .await
             .expect("create resource");
 
-        db::Manager::new(self.pool.clone())
+        db::schema_manager(&self.pool)
             .ensure_table(spec.name)
             .await
             .expect("create data table");
@@ -688,16 +785,10 @@ impl TestApp {
     }
 
     /// Insert one row straight into a resource's data table, bypassing the API, and
-    /// return its id. `data` becomes the row's `data` jsonb column verbatim.
+    /// return its id. `data` becomes the row's `data` JSON column verbatim.
     pub async fn seed_row(&self, table: &str, data: Value) -> Uuid {
-        let table = db::safe_table_name(table);
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO \"{table}\" (data) VALUES ($1::jsonb) RETURNING id"
-        )))
-        .bind(data.to_string())
-        .fetch_one(&self.pool)
-        .await
-        .expect("seed row")
+        let record = self.db().insert(table, &data).await.expect("seed row");
+        record.id
     }
 
     /// Hand-sign a `Cookie:` header for `token`, bypassing the sign-in handler entirely —

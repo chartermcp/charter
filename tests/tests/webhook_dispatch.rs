@@ -89,7 +89,7 @@ async fn delivery_jobs_for(app: &TestApp, webhook_id: &str) -> Vec<Value> {
          WHERE job_type = 'webhooks.deliver' AND payload->>'webhook_id' = $1",
     )
     .bind(webhook_id)
-    .fetch_all(&app.pool)
+    .fetch_all(app.pg())
     .await
     .expect("query queue_jobs");
     rows.into_iter()

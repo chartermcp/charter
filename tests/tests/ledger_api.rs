@@ -52,7 +52,7 @@ struct Seeded {
 ///   `subscription.created` actions: backs the action+subject filter
 ///   combinations, which need overlapping actions across two subjects.
 async fn seed(app: &TestApp) -> Seeded {
-    let ledger = PostgresLedger::new(app.pool.clone());
+    let ledger = PostgresLedger::new(app.pg().clone());
 
     ledger
         .append(AppendRecord {

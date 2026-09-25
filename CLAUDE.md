@@ -74,6 +74,7 @@ Do not report a task as done if any of these fail.
 ### Integration tests (primary)
 
 - This workspace's integration suite lives in the dedicated `tests` workspace member, not in a per-crate `/tests` directory: scenarios are standalone files under `tests/tests/*.rs`, each driving the app through the `TestApp` harness (`tests/src/lib.rs`) — a real Postgres testcontainer plus a real HTTP server on an ephemeral port, no DB mocking. Add new scenarios there.
+- Postgres `TestApp` remains the primary end-to-end suite. A focused SQLite smoke harness (`tests/src/sqlite.rs`, `tests/tests/sqlite_smoke.rs`) covers migrate / CRUD / queue claim / schema manager without rewriting the full suite.
 - Cover end-to-end flows, cross-module interactions, public API contracts, error propagation across boundaries, and async task behavior under a real `tokio` runtime.
 - Shared setup and fixtures go in `tests/src/lib.rs` (compositional `TestApp` helpers like `signup_with_role`, `import_registry`) rather than duplicating them per scenario file.
 - `crates/*/tests/` directories are reserved for tests that genuinely need crate-internal access unreachable from outside the crate (e.g. injecting a test-only telemetry recorder). If something can only be tested by reaching into private internals, that is usually a signal the public API needs adjusting — reconsider the design before reaching for one of these, or a unit test.
