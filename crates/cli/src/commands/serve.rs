@@ -88,16 +88,15 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "CHARTER_DISABLE_SCHEMA_INIT", value_parser = crate::flags::truthy)]
     no_schema_init: bool,
 
-    /// Run a background job worker alongside the HTTP server
+    /// Disable the in-process background job worker
     ///
-    /// Consumes the same queues `charter work` does. On by default: running
-    /// `charter work` as its own process lets job throughput scale
-    /// independently of HTTP throughput. Turn it on for a single-process
-    /// deployment, where nothing else would ever claim a queued job.
+    /// On by default: `serve` consumes the same queues `charter work` does.
+    /// Pass this when you run `charter work` as its own process so job
+    /// throughput can scale independently of HTTP throughput.
     #[arg(long, env = "CHARTER_DISABLE_WORKER", value_parser = crate::flags::truthy, default_value_t = false)]
     no_worker: bool,
 
-    /// Max in-flight jobs for the embedded worker; only used with --worker
+    /// Max in-flight jobs for the embedded worker; ignored with --no-worker
     #[arg(
         long,
         value_name = "N",

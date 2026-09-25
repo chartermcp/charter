@@ -125,7 +125,8 @@ pub struct ServerOptions {
     /// that migrate out-of-band and want a missing table to fail loudly.
     pub schema_init_enabled: bool,
     /// Runs an embedded [`queue::Worker`] over [`jobs::QUEUES`] alongside the
-    /// HTTP server. Set by `--worker` on `serve`; always on under `charter dev`.
+    /// HTTP server. On by default under `serve` (cleared by `--no-worker`);
+    /// always on under `charter dev`.
     pub worker_enabled: bool,
     /// In-flight job cap for the embedded worker. Ignored when
     /// `worker_enabled` is false.

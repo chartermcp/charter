@@ -2,6 +2,25 @@
 
 Charter is a CLI-first API runtime. One binary runs local development and production. You define your resources, their fields, and your validation rules, and Charter generates the REST API, an OpenAPI spec, human-readable docs, roles, and permissions from that one definition. There are no hand-written controllers and no endpoint boilerplate, so the schema and the docs can't drift apart. It works the same whether a person or an AI agent is driving it.
 
+## Getting started
+
+You need a recent Rust toolchain, Docker, and Postgres (via Compose).
+
+```sh
+cargo install --path . --locked   # or: just install
+charter setup --yes               # compose.yaml, .env, .gitignore
+docker compose up -d
+charter dev                       # seeds a local admin and prints a curl
+```
+
+`charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API — or skip MCP and use the CLI / config import instead:
+
+```sh
+charter import config --path examples/config.yaml --apply
+```
+
+Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files written by `charter setup` (Postgres user, password, and database named after the project) are for local development only. Do not reuse them outside a laptop or CI sandbox.
+
 ## Features
 
 ### Automatic API
@@ -64,3 +83,11 @@ Charter has OpenTelemetry support built in. Endpoints, resources, errors, slow q
 ## Deployment
 
 Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the only external dependency. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
+
+## Further reading
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — DCO sign-off and the local `just ok` gate
+- [SECURITY.md](SECURITY.md) — how to report vulnerabilities
+- [docs/env-vars.md](docs/env-vars.md) — environment variables
+- [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
+- [docs/RELEASING.md](docs/RELEASING.md) — cutting a release

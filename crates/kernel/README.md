@@ -7,24 +7,11 @@ it.
 
 ## Why it exists
 
-`db` started as a monolith. It bundled three unrelated concerns in one crate:
-
-1. the **shared kernel** — `Pool`, `Error`, `Result`, `connect`;
-2. the **generic record engine** — `Client`, `Manager`, the query DSL;
-3. three **coupled domains** — `resources → fields → permissions`, wired
-   together by `Resources::find()` building
-   `ResourceWithRelations { fields: Vec<FieldRow>, … }`.
-
-That bundling is what blocked the DDD refactor. A bounded-context crate that
-owns its own storage (like `fields`) needs `Pool`/`Error`/`Result` — but those
-lived in `db`, and `db`'s `resources` need `fields`. So `fields → db` plus
-`db → fields` is a **dependency cycle**.
-
-Pulling the kernel out breaks the cycle: the thing a context depends on
-(`kernel`) is no longer the thing that depends on the context (`db`). Now
-`fields → kernel` and `db → {kernel, fields}`, acyclic. `db` re-exports
-`kernel`'s items (`pub use kernel::{Pool, Error, …}`), so existing `db::Pool` /
-`db::Error` consumers are unchanged.
+Database-backed crates need a shared `Pool`, `Error`, and `connect` without
+depending on the rest of the data layer. Pulling those into `kernel` keeps the
+graph acyclic: higher crates depend on `kernel`, and `db` re-exports the same
+items (`pub use kernel::{Pool, Error, …}`) so existing `db::Pool` / `db::Error`
+call sites stay unchanged.
 
 ## What it exposes
 
@@ -48,29 +35,26 @@ The kernel parses no environment variables. It has no `connect_from_env`, and
 `Error` has no `EnvMissing` variant — a pool is opened only from a
 `ConnectOptions` value the caller built.
 
-Resolving where those settings come from belongs to the composition root, which
-is the only layer that knows whether a value arrived from a flag, a config file,
-or the environment. Today both connection settings are environment-only — there
-is no `--db` flag — and `charter serve` reads them directly in
-`src/commands/serve.rs`:
+Resolving where those settings come from belongs to the composition root. The
+CLI reads them in [`crates/cli/src/settings.rs`](../cli/src/settings.rs)
+(`database_url()`, `env_number`) and wires them in commands such as
+[`crates/cli/src/commands/serve.rs`](../cli/src/commands/serve.rs):
 
 ```rust
-// src/commands/serve.rs
-let Ok(database_url) = std::env::var("DATABASE_URL") else {
-    return Err(/* "DATABASE_URL not set — put it in .env or the environment" */);
-};
+// crates/cli/src/commands/serve.rs (via settings::)
+let database_url = crate::settings::database_url()?;
 let max_connections =
-    env_number("DATABASE_MAX_CONNECTIONS")?.unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
+    crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
+        .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
 
 let options = db::ConnectOptions::new(database_url).with_max_connections(max_connections);
 ```
 
 A URL carrying credentials stays out of shell history and `ps` that way, and the
-pool size follows it so deployment config lives in one place. The missing-value
-message and the "that isn't a number" message are both written there, next to
-the reads. What reaches the kernel is only the finished `ConnectOptions`, so
-library code stays a pure function of its arguments — which is also what makes
-it testable without mutating process-global state.
+pool size follows it so deployment config lives in one place. What reaches the
+kernel is only the finished `ConnectOptions`, so library code stays a pure
+function of its arguments — which is also what makes it testable without
+mutating process-global state.
 
 ## Usage
 

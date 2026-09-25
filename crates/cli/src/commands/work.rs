@@ -13,11 +13,11 @@ Examples:
 /// first-party job type is registered, so one worker with no flags handles
 /// everything the API dispatches: webhook deliveries and CSV import batches.
 ///
-/// Run this as its own process alongside `charter serve` when job throughput
-/// should scale independently of HTTP throughput; several workers can share the
-/// same queues without ever processing a job twice. `charter serve --worker` and
-/// `charter dev` run the same worker in-process instead, which is enough for a
-/// single-process deployment.
+/// Run this as its own process alongside `charter serve --no-worker` when job
+/// throughput should scale independently of HTTP throughput; several workers
+/// can share the same queues without ever processing a job twice. `charter
+/// serve` (worker on by default) and `charter dev` run the same worker
+/// in-process instead, which is enough for a single-process deployment.
 ///
 /// Applies the database schema first, the same way `charter serve` does (safe to
 /// re-run). The database comes from DATABASE_URL, read from the environment or

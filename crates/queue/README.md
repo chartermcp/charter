@@ -252,7 +252,8 @@ Two other commands run the same worker in-process, for deployments that don't
 want a second process:
 
 ```sh
-charter serve --worker      # opt-in; off by default so jobs can scale separately
+charter serve               # worker on by default; pass --no-worker to disable
+charter serve --no-worker   # HTTP only; run `charter work` separately to scale jobs
 charter dev                 # always on
 charter mcp                 # always on — nothing else would drain the queue
 ```

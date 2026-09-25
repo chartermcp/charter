@@ -68,27 +68,30 @@ By making a contribution to this project, I certify that:
 
 ## Building and testing
 
-Charter is a Cargo workspace. You need a recent stable Rust toolchain and a running
-Docker daemon — the integration suite starts real Postgres containers rather than
-mocking the database.
+Charter is a Cargo workspace. You need a recent stable Rust toolchain (see
+`rust-toolchain.toml`), [just](https://github.com/casey/just),
+[cargo-nextest](https://nexte.st/) (`cargo install cargo-nextest`), and a
+running Docker daemon — the integration suite starts real Postgres containers
+rather than mocking the database.
+
+Run the same gate CI runs:
 
 ```sh
-just build       # cargo build
+just ok          # lint + test (what every PR must pass)
+```
+
+The pieces, if you want them separately:
+
+```sh
+just build       # cargo build --release --locked
+just lint        # cargo fmt --all --check
+                 # cargo clippy --workspace --all-targets --locked -- -D warnings
 just test        # cargo nextest run --workspace --locked
-just lint        # cargo fmt --check + cargo clippy -- -D warnings
-just ok          # everything CI runs
 ```
 
-Before opening a pull request, run these four in order and make sure each passes:
+`cargo test` without nextest is not what CI runs. Prefer `just test` / `just ok`.
 
-```sh
-cargo check
-cargo test
-cargo clippy -- -D warnings
-cargo fmt --check
-```
-
-CI runs `just lint` and `just test` on every pull request, so a failure here is a
+CI runs `just lint` then `just test` on every pull request, so a failure here is a
 failure there.
 
 ## Code conventions
