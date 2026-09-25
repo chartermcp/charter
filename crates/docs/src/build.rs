@@ -362,6 +362,7 @@ fn build_properties(
                 schema,
                 label,
                 required.contains(&field.name),
+                Some(field),
             ));
             seen.insert(field.name.clone());
         }
@@ -374,13 +375,14 @@ fn build_properties(
             continue;
         }
         if name == "created_at" || name == "updated_at" {
-            system.push(property_doc(name, schema, humanize(name), false));
+            system.push(property_doc(name, schema, humanize(name), false, None));
         } else {
             properties.push(property_doc(
                 name,
                 schema,
                 humanize(name),
                 required.contains(name),
+                None,
             ));
         }
     }
@@ -388,17 +390,39 @@ fn build_properties(
     (properties, system)
 }
 
-fn property_doc(name: &str, schema: &Value, label: String, required: bool) -> PropertyDoc {
+fn property_doc(
+    name: &str,
+    schema: &Value,
+    label: String,
+    required: bool,
+    field: Option<&ResourceField>,
+) -> PropertyDoc {
+    let mut type_label = type_label(schema);
+    let mut constraints = constraints(schema);
+    if let Some(rel) = field.and_then(ResourceField::relation) {
+        "relation".clone_into(&mut type_label);
+        let cardinality = match &rel.cardinality {
+            db::Cardinality::ManyToOne => "many-to-one",
+            db::Cardinality::OneToMany => "one-to-many",
+            db::Cardinality::ManyToMany => "many-to-many",
+            db::Cardinality::Unknown(other) => other.as_str(),
+        };
+        constraints.push(format!("\u{2192} {} ({cardinality})", rel.resource));
+        let include_as = rel.name.as_deref().unwrap_or(name);
+        constraints.push(format!("include as {include_as}"));
+    } else if schema.get("x-charter-relation").is_some() {
+        "relation".clone_into(&mut type_label);
+    }
     PropertyDoc {
         name: name.to_owned(),
         label,
-        type_label: type_label(schema),
+        type_label,
         required,
         default: schema
             .get("default")
             .filter(|v| !v.is_null())
             .map(render_value),
-        constraints: constraints(schema),
+        constraints,
         enum_values: enum_values(schema),
         description: schema
             .get("description")
@@ -408,6 +432,9 @@ fn property_doc(name: &str, schema: &Value, label: String, required: bool) -> Pr
 }
 
 fn type_label(schema: &Value) -> String {
+    if schema.get("x-charter-relation").is_some() {
+        return "relation".to_owned();
+    }
     if schema.get("enum").is_some() {
         return "enum".to_owned();
     }
@@ -1095,6 +1122,58 @@ mod tests {
             .map(|p| p.name.as_str())
             .collect();
         assert_eq!(sys, vec!["created_at", "updated_at"]);
+    }
+
+    #[test]
+    fn relation_property_documents_target_and_include_path() {
+        let id = Uuid::new_v4();
+        let r = resource(id, "states", false);
+        let mut name = field(id, "name", "string");
+        name.required = true;
+        let mut county_id = field(id, "county_id", "relation");
+        county_id.required = true;
+        county_id.relations = Some(json!({
+            "resource": "counties",
+            "field": "id",
+            "type": "many-to-one",
+            "name": "county",
+        }));
+        let resources = vec![r];
+        let fields = vec![name, county_id];
+        let perms = vec![
+            permission(id, "create"),
+            permission(id, "update"),
+            permission(id, "delete"),
+            permission(id, "import"),
+            permission(id, "read"),
+        ];
+        let spec = openapi::build_spec(&resources, &fields, &perms, false);
+        let doc = resource_doc(&spec, &resources, &fields, "states").unwrap();
+        let prop = doc
+            .properties
+            .iter()
+            .find(|p| p.name == "county_id")
+            .expect("county_id property");
+        assert_eq!(prop.type_label, "relation");
+        assert!(
+            prop.constraints
+                .iter()
+                .any(|c| c.contains("counties") && c.contains("many-to-one")),
+            "constraints should name the target: {:?}",
+            prop.constraints
+        );
+        assert!(
+            prop.constraints.iter().any(|c| c == "include as county"),
+            "constraints should name the include alias: {:?}",
+            prop.constraints
+        );
+        assert!(
+            prop.description
+                .as_deref()
+                .is_some_and(|d| d.contains("counties") && d.contains("?include=county")),
+            "description should explain sideload: {:?}",
+            prop.description
+        );
     }
 
     #[test]

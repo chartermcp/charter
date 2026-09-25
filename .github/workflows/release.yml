@@ -499,9 +499,8 @@ jobs:
         with:
           subject-path: dist/*.tar.gz
 
-      # `gh release create` rather than a third-party action, for the same
-      # reason ci.yml hand-rolls its DCO check: one fewer link in the trust
-      # chain for something the CLI already does in one command.
+      # `gh release create` rather than a third-party action: one fewer link
+      # in the trust chain for something the CLI already does in one command.
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

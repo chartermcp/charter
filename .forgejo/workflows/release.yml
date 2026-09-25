@@ -145,10 +145,9 @@ jobs:
 
           cd dist && sha256sum ./*.tar.gz ./*.cdx.json > SHA256SUMS && cat SHA256SUMS
 
-      # Hand-rolled against the Forgejo API rather than via a release action,
-      # for the same reason ci.yml hand-rolls its DCO check: it is a dozen lines
-      # of curl, and it keeps the pinned-third-party-code surface at exactly the
-      # one checkout action above.
+      # Hand-rolled against the Forgejo API rather than via a release action:
+      # a dozen lines of curl, and it keeps the pinned-third-party-code surface
+      # at exactly the one checkout action above.
       - name: Create the release
         env:
           TAG: ${{ github.ref_name }}

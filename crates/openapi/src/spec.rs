@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use db::{PermissionRow, ResourceField, ResourceRow};
+use db::{Cardinality, PermissionRow, ResourceField, ResourceRow};
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
@@ -643,10 +643,15 @@ fn sort_schema(fields: &[&ResourceField]) -> Value {
 }
 
 fn include_parameter(fields: &[&ResourceField]) -> Value {
-    let relations: BTreeSet<&str> = fields
+    // Prefer `relations.name` when set — that's the canonical `?include=` path.
+    let relations: BTreeSet<String> = fields
         .iter()
         .filter(|f| f.field_type == "relation")
-        .map(|f| f.name.as_str())
+        .map(|f| {
+            f.relation()
+                .and_then(|rel| rel.name)
+                .unwrap_or_else(|| f.name.clone())
+        })
         .collect();
     let schema = json!({
         "type": "string",
@@ -659,7 +664,7 @@ fn include_parameter(fields: &[&ResourceField]) -> Value {
         "schema": schema,
     });
     if !relations.is_empty() {
-        let example_value = relations.iter().copied().collect::<Vec<_>>().join(",");
+        let example_value = relations.into_iter().collect::<Vec<_>>().join(",");
         if let Value::Object(map) = &mut param {
             map.insert(
                 "examples".to_owned(),
@@ -867,6 +872,7 @@ fn attribute_schema(field: &ResourceField, context: AttributeContext) -> Value {
                 map.insert("description".to_owned(), Value::String(desc.clone()));
             }
         }
+        apply_relation_metadata(&mut schema, field);
     }
     schema
 }
@@ -890,6 +896,42 @@ fn base_schema_for_type(field: &ResourceField) -> Value {
         }
         "json" => json!({}),
         other => json!({ "type": "string", "x-charter-unknown-type": other }),
+    }
+}
+
+/// Attach `x-charter-relation` and a default description when the field is a
+/// parsed relation. A caller-supplied `description` is left alone.
+fn apply_relation_metadata(schema: &mut Value, field: &ResourceField) {
+    let Some(rel) = field.relation() else {
+        return;
+    };
+    let cardinality = cardinality_label(&rel.cardinality);
+    let include_as = rel.name.as_deref().unwrap_or(field.name.as_str());
+    let mut extension = Map::new();
+    extension.insert("resource".to_owned(), Value::String(rel.resource.clone()));
+    extension.insert("field".to_owned(), Value::String(rel.field.clone()));
+    extension.insert("type".to_owned(), Value::String(cardinality.to_owned()));
+    if let Some(name) = &rel.name {
+        extension.insert("name".to_owned(), Value::String(name.clone()));
+    }
+    let Value::Object(map) = schema else {
+        return;
+    };
+    map.insert("x-charter-relation".to_owned(), Value::Object(extension));
+    map.entry("description".to_owned()).or_insert_with(|| {
+        Value::String(format!(
+            "UUID of related `{}` row ({cardinality}). Sideload with `?include={include_as}`",
+            rel.resource
+        ))
+    });
+}
+
+fn cardinality_label(cardinality: &Cardinality) -> &str {
+    match cardinality {
+        Cardinality::ManyToOne => "many-to-one",
+        Cardinality::OneToMany => "one-to-many",
+        Cardinality::ManyToMany => "many-to-many",
+        Cardinality::Unknown(other) => other.as_str(),
     }
 }
 
@@ -1350,6 +1392,12 @@ mod tests {
         let r = resource("properties", true, false);
         let mut listed_by = field(r.id, "listed_by", "relation");
         listed_by.required = true;
+        listed_by.relations = Some(json!({
+            "resource": "users",
+            "field": "id",
+            "type": "many-to-one",
+            "name": "lister",
+        }));
 
         let fields = vec![listed_by];
         let perms = [permission(r.id, "agent", "create")];
@@ -1363,6 +1411,47 @@ mod tests {
         assert_eq!(
             attrs["properties"]["listed_by"]["format"].as_str(),
             Some("uuid")
+        );
+        assert_eq!(
+            attrs["properties"]["listed_by"]["x-charter-relation"]["resource"].as_str(),
+            Some("users")
+        );
+        assert_eq!(
+            attrs["properties"]["listed_by"]["x-charter-relation"]["name"].as_str(),
+            Some("lister")
+        );
+        let desc = attrs["properties"]["listed_by"]["description"]
+            .as_str()
+            .expect("relation description");
+        assert!(
+            desc.contains("users") && desc.contains("?include=lister"),
+            "description should name the target and include path: {desc}"
+        );
+    }
+
+    #[test]
+    fn include_parameter_prefers_relation_alias() {
+        let r = resource("posts", true, false);
+        let mut author_id = field(r.id, "author_id", "relation");
+        author_id.relations = Some(json!({
+            "resource": "users",
+            "field": "id",
+            "type": "many-to-one",
+            "name": "author",
+        }));
+        let fields = vec![author_id];
+        let perms = [permission(r.id, "agent", "read")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+        let params = &spec["paths"]["/v1/posts"]["get"]["parameters"];
+        let include = params
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "include")
+            .expect("include param");
+        assert_eq!(
+            include["examples"]["default"]["value"].as_str(),
+            Some("author")
         );
     }
 

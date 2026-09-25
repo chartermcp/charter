@@ -196,11 +196,16 @@ async fn process_relation<'a>(
     })?;
     let allowed = project_fields(&target.fields, &perm.fields);
 
+    // Always read the FK from the attribute key (`field.name`), not the
+    // include path segment. Top-level aliases are remapped to field names when
+    // the include tree is built, but nested segments keep their alias form
+    // until resolved here.
+    let attr_key = field.name.as_str();
     let mut back_pointers: Vec<(Uuid, Option<Uuid>)> = Vec::with_capacity(frame.records.len());
     let mut id_set: HashSet<Uuid> = HashSet::new();
     for record in frame.records.iter() {
-        let raw = record.data.as_object().and_then(|m| m.get(relation_name));
-        let fk = extract_fk(raw, record.id, relation_name);
+        let raw = record.data.as_object().and_then(|m| m.get(attr_key));
+        let fk = extract_fk(raw, record.id, attr_key);
         back_pointers.push((record.id, fk));
         if let Some(id) = fk {
             id_set.insert(id);

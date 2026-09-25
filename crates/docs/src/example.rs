@@ -10,6 +10,9 @@ const SAMPLE_UUID: &str = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 /// A second stable sample UUID for the import `batch_id`, distinct from
 /// [`SAMPLE_UUID`] so the import id and batch id read as different resources.
 const SAMPLE_BATCH_UUID: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+/// UUID used for related-resource examples (`relationships` / `included`),
+/// distinct from the primary row's [`SAMPLE_UUID`].
+const SAMPLE_RELATED_UUID: &str = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
 /// A stable sample timestamp for `date-time` fields.
 const SAMPLE_DATETIME: &str = "2024-01-01T00:00:00Z";
 
@@ -31,6 +34,10 @@ pub(crate) fn scalar(name: &str, schema: &Value) -> Value {
 
     match schema.get("type").and_then(Value::as_str) {
         Some("string") => match schema.get("format").and_then(Value::as_str) {
+            // Relation FKs share `format: uuid` but point at another row.
+            Some("uuid") if schema.get("x-charter-relation").is_some() => {
+                json!(SAMPLE_RELATED_UUID)
+            }
             Some("uuid") => json!(SAMPLE_UUID),
             Some("date-time") => json!(SAMPLE_DATETIME),
             _ => json!(format!("example {name}")),
@@ -62,28 +69,33 @@ pub(crate) fn request_envelope(type_name: &str, props: &Map<String, Value>) -> V
 }
 
 /// `{ "data": { "type", "id", "attributes", "relationships" } }` — a single
-/// resource response.
+/// resource response (as returned when related rows are sideloaded).
 pub(crate) fn single_envelope(type_name: &str, props: &Map<String, Value>) -> Value {
+    let (relationships, included) = relations_and_included(props);
     json!({
         "data": {
             "type": type_name,
             "id": SAMPLE_UUID,
             "attributes": attributes(props),
-            "relationships": {},
-        }
+            "relationships": relationships,
+        },
+        "included": included,
     })
 }
 
-/// `{ "data": [obj], "meta": {…}, "included": [] }` — a list response. The
-/// `meta` keys match `openapi::spec::collection_meta_schema`.
+/// `{ "data": [obj], "meta": {…}, "included": […] }` — a list response. The
+/// `meta` keys match `openapi::spec::collection_meta_schema`. When the
+/// resource has relation fields, `relationships` / `included` illustrate a
+/// `?include=` response.
 pub(crate) fn collection_envelope(type_name: &str, props: &Map<String, Value>) -> Value {
+    let (relationships, included) = relations_and_included(props);
     json!({
         "data": [
             {
                 "type": type_name,
                 "id": SAMPLE_UUID,
                 "attributes": attributes(props),
-                "relationships": {},
+                "relationships": relationships,
             }
         ],
         "meta": {
@@ -93,8 +105,47 @@ pub(crate) fn collection_envelope(type_name: &str, props: &Map<String, Value>) -
             "pages": 1,
             "currentPage": 1,
         },
-        "included": [],
+        "included": included,
     })
+}
+
+/// JSON:API `relationships` linkages and flat `included` resources for every
+/// attribute schema that carries `x-charter-relation`.
+fn relations_and_included(props: &Map<String, Value>) -> (Value, Value) {
+    let mut relationships = Map::new();
+    let mut included = Vec::new();
+    let mut seen_types = std::collections::BTreeSet::new();
+
+    for (name, schema) in props {
+        let Some(rel) = schema.get("x-charter-relation").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(target) = rel.get("resource").and_then(Value::as_str) else {
+            continue;
+        };
+        relationships.insert(
+            name.clone(),
+            json!({
+                "data": {
+                    "type": target,
+                    "id": SAMPLE_RELATED_UUID,
+                }
+            }),
+        );
+        if seen_types.insert(target.to_owned()) {
+            included.push(json!({
+                "type": target,
+                "id": SAMPLE_RELATED_UUID,
+                "attributes": {
+                    "created_at": SAMPLE_DATETIME,
+                    "name": format!("example {target}"),
+                    "updated_at": SAMPLE_DATETIME,
+                },
+            }));
+        }
+    }
+
+    (Value::Object(relationships), Value::Array(included))
 }
 
 /// The `csv_import_preview` (200) body for `?action=preview`. Mirrors
@@ -183,6 +234,9 @@ pub(crate) fn import_accepted_envelope() -> Value {
 /// Best-effort resource field-type label for a request-property schema, used
 /// in the synthetic preview `mapping`.
 fn field_type_label(schema: &Value) -> &'static str {
+    if schema.get("x-charter-relation").is_some() {
+        return "relation";
+    }
     if schema.get("enum").is_some() {
         return "enum";
     }
@@ -293,6 +347,85 @@ mod tests {
     }
 
     #[test]
+    fn collection_envelope_populates_relationships_and_included() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), json!({ "type": "string" }));
+        props.insert(
+            "state_id".to_owned(),
+            json!({
+                "type": "string",
+                "format": "uuid",
+                "x-charter-relation": {
+                    "resource": "states",
+                    "field": "id",
+                    "type": "many-to-one",
+                }
+            }),
+        );
+        let env = collection_envelope("counties", &props);
+
+        assert_eq!(
+            env["data"][0]["attributes"]["state_id"],
+            json!(SAMPLE_RELATED_UUID)
+        );
+        assert_eq!(
+            env["data"][0]["relationships"]["state_id"]["data"],
+            json!({ "type": "states", "id": SAMPLE_RELATED_UUID })
+        );
+        let included = env["included"].as_array().expect("included array");
+        assert_eq!(included.len(), 1);
+        assert_eq!(included[0]["type"], json!("states"));
+        assert_eq!(included[0]["id"], json!(SAMPLE_RELATED_UUID));
+    }
+
+    #[test]
+    fn single_envelope_populates_relationships_and_included() {
+        let mut props = Map::new();
+        props.insert(
+            "listed_by".to_owned(),
+            json!({
+                "type": "string",
+                "format": "uuid",
+                "x-charter-relation": {
+                    "resource": "users",
+                    "field": "id",
+                    "type": "many-to-one",
+                    "name": "lister",
+                }
+            }),
+        );
+        let env = single_envelope("properties", &props);
+        assert_eq!(
+            env["data"]["relationships"]["listed_by"]["data"]["type"],
+            json!("users")
+        );
+        assert_eq!(env["included"][0]["type"], json!("users"));
+    }
+
+    #[test]
+    fn field_type_label_maps_schema_to_resource_type() {
+        assert_eq!(field_type_label(&json!({ "type": "string" })), "string");
+        assert_eq!(field_type_label(&json!({ "type": "number" })), "number");
+        assert_eq!(
+            field_type_label(&json!({ "type": "string", "format": "uuid" })),
+            "uuid"
+        );
+        assert_eq!(
+            field_type_label(&json!({
+                "type": "string",
+                "format": "uuid",
+                "x-charter-relation": { "resource": "users", "field": "id", "type": "many-to-one" }
+            })),
+            "relation"
+        );
+        assert_eq!(
+            field_type_label(&json!({ "type": "string", "enum": ["a"] })),
+            "enum"
+        );
+        assert_eq!(field_type_label(&json!({})), "json");
+    }
+
+    #[test]
     fn import_preview_envelope_shape() {
         let mut props = Map::new();
         props.insert("title".to_owned(), json!({ "type": "string" }));
@@ -346,21 +479,6 @@ mod tests {
             env["data"].get("links").is_none(),
             "import response carries no links block"
         );
-    }
-
-    #[test]
-    fn field_type_label_maps_schema_to_resource_type() {
-        assert_eq!(field_type_label(&json!({ "type": "string" })), "string");
-        assert_eq!(field_type_label(&json!({ "type": "number" })), "number");
-        assert_eq!(
-            field_type_label(&json!({ "type": "string", "format": "uuid" })),
-            "uuid"
-        );
-        assert_eq!(
-            field_type_label(&json!({ "type": "string", "enum": ["a"] })),
-            "enum"
-        );
-        assert_eq!(field_type_label(&json!({})), "json");
     }
 
     #[test]

@@ -16,14 +16,15 @@
 )]
 
 use db::{
-    AttachField, CreateField, Fields, Permissions, PermissionsFilter, ResourceFields, Resources,
-    UpdatePermission,
+    AttachField, CreateField, CreatePermission, CreateResource, Fields, Manager, Permissions,
+    PermissionsFilter, ResourceFields, Resources, UpdatePermission,
 };
 use integration_tests::{
     Roles, TestApp, create_property_with, signup_homes_roles, step, unique_email,
 };
 use serde_json::{Value, json};
 use sqlx::Executor;
+use std::sync::Arc;
 use types::Patch;
 use uuid::Uuid;
 
@@ -174,16 +175,34 @@ async fn add_relation_field(
     target_resource: &str,
     target_field: &str,
 ) {
+    add_relation_field_with_alias(app, resource, name, target_resource, target_field, None).await;
+}
+
+async fn add_relation_field_with_alias(
+    app: &TestApp,
+    resource: &str,
+    name: &str,
+    target_resource: &str,
+    target_field: &str,
+    alias: Option<&str>,
+) {
     let rid = resource_id(app, resource).await;
+    let mut relations = json!({
+        "resource": target_resource,
+        "field": target_field,
+        "type": "many-to-one",
+    });
+    if let Some(alias) = alias {
+        relations
+            .as_object_mut()
+            .expect("object")
+            .insert("name".to_owned(), json!(alias));
+    }
     let field = Fields::new(app.db())
         .create(CreateField {
             name: name.to_owned(),
             field_type: "relation".to_owned(),
-            relations: Some(json!({
-                "resource": target_resource,
-                "field": target_field,
-                "type": "many-to-one",
-            })),
+            relations: Some(relations),
             ..Default::default()
         })
         .await
@@ -196,6 +215,36 @@ async fn add_relation_field(
         })
         .await
         .expect("attach relation field");
+}
+
+/// Stamp an include alias onto an existing relation field definition.
+async fn set_relation_alias(app: &TestApp, field_name: &str, alias: &str) {
+    let row = Fields::new(app.db())
+        .get_by_name(field_name)
+        .await
+        .expect("lookup field")
+        .expect("field exists");
+    let mut relations = row.relations.expect("relation field has relations");
+    relations
+        .as_object_mut()
+        .expect("object")
+        .insert("name".to_owned(), json!(alias));
+    // Prefer the admin registry API so the resource cache is invalidated —
+    // nested includes load targets fresh from the DB, but top-level contexts
+    // are cached.
+    let admin = app.admin_client().await;
+    let response = admin
+        .patch(app.url(&format!("/registry/fields/{}", row.id)))
+        .json(&json!({ "relations": relations }))
+        .send()
+        .await
+        .expect("patch field");
+    assert_eq!(
+        response.status(),
+        200,
+        "alias patch should succeed: {:?}",
+        response.text().await.ok()
+    );
 }
 
 /// Append a field name to a role's `permission.fields` array so a new
@@ -274,6 +323,7 @@ async fn include_resolves_relations_across_shapes() {
     step_include_top_level_many_to_one(&app, &roles).await;
     step_include_works_on_show_endpoint(&app, &roles).await;
     step_include_nested_two_levels(&app, &roles).await;
+    step_include_nested_via_alias(&app, &roles).await;
     step_include_dedupes_by_type_and_id(&app, &roles).await;
     step_include_duplicate_paths_merge(&app, &roles).await;
     step_include_fk_null_emits_null_linkage(&app, &roles).await;
@@ -379,6 +429,36 @@ async fn step_include_nested_two_levels(app: &TestApp, roles: &Roles) {
     assert!(
         users.contains(&roles.agent_id.to_string().as_str()),
         "transitively-included user in included: {body}"
+    );
+}
+
+/// Nested include segments keep their alias form in the tree; sideload must
+/// resolve the FK via the attribute key (`listed_by`), not the alias.
+async fn step_include_nested_via_alias(app: &TestApp, roles: &Roles) {
+    step("include_nested_via_alias");
+    set_relation_alias(app, "listed_by", "lister").await;
+
+    let property_id = create_property_with(app, roles, json!({})).await;
+    let _ = create_favorite(app, roles, property_id).await;
+
+    let response = roles
+        .user
+        .get(app.url("/v1/favorites?include=property_id.lister"))
+        .send()
+        .await
+        .expect("user list favorites");
+    assert_eq!(response.status(), 200, "nested alias include should 200");
+    let body: Value = response.json().await.expect("list json");
+
+    let props = collect_included_ids(&body, "properties");
+    assert!(
+        props.contains(&property_id.to_string().as_str()),
+        "property in included via nested alias: {body}"
+    );
+    let users = collect_included_ids(&body, "users");
+    assert!(
+        users.contains(&roles.agent_id.to_string().as_str()),
+        "user sideloaded via nested alias: {body}"
     );
 }
 
@@ -668,4 +748,194 @@ async fn step_include_with_sparse_fieldset_on_parent(app: &TestApp, roles: &Role
         user_attrs.contains_key("name"),
         "included user retains name: {user_attrs:?}"
     );
+}
+
+/// `states.county_id → counties`: many-to-one relation with write + `?include=`.
+#[tokio::test]
+async fn county_state_relation_include_works() {
+    let app = TestApp::spawn().await;
+    setup_county_state_registry(&app).await;
+
+    let (client, _) = app
+        .signup_with_role(
+            "Clerk",
+            &unique_email("clerk"),
+            "correct-horse-battery-staple",
+            None,
+        )
+        .await;
+
+    let county_id = create_named_row(&client, &app, "counties", json!({ "name": "Travis" })).await;
+    let state_id = create_named_row(
+        &client,
+        &app,
+        "states",
+        json!({
+            "name": "Texas",
+            "county_id": county_id.to_string(),
+        }),
+    )
+    .await;
+
+    let response = client
+        .get(app.url("/v1/states?include=county_id"))
+        .send()
+        .await
+        .expect("list states");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("list json");
+
+    let item = &body["data"][0];
+    assert_eq!(item["id"].as_str(), Some(state_id.to_string().as_str()));
+    assert_eq!(
+        item["relationships"]["county_id"]["data"]["type"],
+        json!("counties")
+    );
+    assert_eq!(
+        item["relationships"]["county_id"]["data"]["id"].as_str(),
+        Some(county_id.to_string().as_str()),
+        "linkage points at county: {body}"
+    );
+    let counties = collect_included_ids(&body, "counties");
+    assert!(
+        counties.contains(&county_id.to_string().as_str()),
+        "county in included: {body}"
+    );
+
+    let response = client
+        .get(app.url(&format!("/v1/states/{state_id}?include=county")))
+        .send()
+        .await
+        .expect("show state with alias");
+    assert_eq!(response.status(), 200, "include alias should resolve");
+    let body: Value = response.json().await.expect("show json");
+    assert_eq!(
+        body["data"]["relationships"]["county_id"]["data"]["id"].as_str(),
+        Some(county_id.to_string().as_str()),
+        "alias remaps to field name in relationships: {body}"
+    );
+    let counties = collect_included_ids(&body, "counties");
+    assert_eq!(counties.len(), 1, "county sideloaded via alias: {body}");
+}
+
+async fn setup_county_state_registry(app: &TestApp) {
+    let db = app.db();
+    let resources = Resources::new(Arc::clone(&db));
+    let fields = Fields::new(Arc::clone(&db));
+    let resource_fields = ResourceFields::new(Arc::clone(&db));
+    let permissions = Permissions::new(Arc::clone(&db));
+    let manager = Manager::new(app.pool.clone());
+
+    let counties = resources
+        .create(CreateResource {
+            name: "counties".to_owned(),
+            enabled: Some(true),
+            allow_anonymous_access: Some(false),
+            ..Default::default()
+        })
+        .await
+        .expect("create counties");
+    manager
+        .ensure_table("counties")
+        .await
+        .expect("counties table");
+
+    let states = resources
+        .create(CreateResource {
+            name: "states".to_owned(),
+            enabled: Some(true),
+            allow_anonymous_access: Some(false),
+            ..Default::default()
+        })
+        .await
+        .expect("create states");
+    manager.ensure_table("states").await.expect("states table");
+
+    let name = fields
+        .create(CreateField {
+            name: "name".to_owned(),
+            field_type: "string".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("create name field");
+    let county_id = fields
+        .create(CreateField {
+            name: "county_id".to_owned(),
+            field_type: "relation".to_owned(),
+            relations: Some(json!({
+                "resource": "counties",
+                "field": "id",
+                "type": "many-to-one",
+                "name": "county",
+            })),
+            ..Default::default()
+        })
+        .await
+        .expect("create county_id relation");
+
+    for (resource_id, field_id, required) in [
+        (counties.id, name.id, true),
+        (states.id, name.id, true),
+        (states.id, county_id.id, true),
+    ] {
+        resource_fields
+            .attach(AttachField {
+                resource_id,
+                field_id,
+                required: Some(required),
+                ..Default::default()
+            })
+            .await
+            .expect("attach field");
+    }
+
+    for (resource_id, granted) in [
+        (counties.id, json!(["name"])),
+        (states.id, json!(["name", "county_id"])),
+    ] {
+        for action in ["create", "read"] {
+            permissions
+                .create(CreatePermission {
+                    resource_id,
+                    role: "user".to_owned(),
+                    action: action.to_owned(),
+                    fields: granted.clone(),
+                    filters: None,
+                    checks: None,
+                })
+                .await
+                .expect("create permission");
+        }
+    }
+}
+
+async fn create_named_row(
+    client: &reqwest::Client,
+    app: &TestApp,
+    resource: &str,
+    attributes: Value,
+) -> Uuid {
+    let response = client
+        .post(app.url(&format!("/v1/{resource}")))
+        .json(&json!({
+            "data": {
+                "type": resource,
+                "attributes": attributes,
+            }
+        }))
+        .send()
+        .await
+        .expect("create row");
+    assert_eq!(
+        response.status(),
+        201,
+        "create {resource} should be 201: {:?}",
+        response.text().await.ok()
+    );
+    let body: Value = response.json().await.expect("create json");
+    body["data"]["id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .expect("response carries id")
 }
