@@ -32,6 +32,7 @@ moka = { version = "0.12", features = ["future"] }
 openapi = { path = "../openapi" }
 rand = "0.10.1"
 registry = { path = "../registry" }
+runtime = { path = "../runtime" }
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",

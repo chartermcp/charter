@@ -9,6 +9,7 @@ use axum::extract::FromRef;
 use axum_extra::extract::cookie::Key;
 use db::{Database, Ledger, Pool};
 use queue::Queue;
+use runtime::Runtime;
 
 use crate::middleware::resource_cache::ResourceCache;
 use crate::services::auth::config::RuntimeProfile;
@@ -49,6 +50,9 @@ pub struct AppState {
     resources: ResourceCache,
     /// Defaults to `otel::noop()`.
     telemetry: otel::Handle,
+    /// Scaffold `/v1` Tower service. Live routes still use axum handlers;
+    /// cutover will nest this under `/v1` instead.
+    runtime: Runtime,
 }
 
 impl AppState {
@@ -103,13 +107,14 @@ impl AppState {
         let auth = AuthState::new(Arc::clone(&db), auth_config);
         Self {
             db,
-            pool,
+            pool: pool.clone(),
             ledger,
             queue,
             auth,
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
+            runtime: Runtime::new(pool),
         }
     }
 
@@ -132,13 +137,14 @@ impl AppState {
         let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env(profile)?);
         Ok(Self {
             db,
-            pool,
+            pool: pool.clone(),
             ledger,
             queue,
             auth,
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
+            runtime: Runtime::new(pool),
         })
     }
 
@@ -155,13 +161,14 @@ impl AppState {
         let auth = AuthState::new(Arc::clone(&db), config);
         Self {
             db,
-            pool,
+            pool: pool.clone(),
             ledger,
             queue,
             auth,
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
+            runtime: Runtime::new(pool),
         }
     }
 
@@ -269,6 +276,12 @@ impl AppState {
             self.queue(),
             self.webhooks(),
         )
+    }
+
+    /// The scaffold `/v1` Tower service. Not yet serving live traffic.
+    #[must_use]
+    pub fn runtime(&self) -> Runtime {
+        self.runtime.clone()
     }
 }
 

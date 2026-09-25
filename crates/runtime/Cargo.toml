@@ -1,0 +1,27 @@
+[package]
+name = "runtime"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Tower service for the /v1 data plane: auth, registry, permissions, and one SQL query"
+
+[dependencies]
+bytes = "1"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+kernel = { path = "../kernel" }
+tower-service = "0.3"
+
+[dev-dependencies]
+sqlx = { version = "0.9.0", default-features = false, features = [
+    "runtime-tokio",
+    "postgres",
+] }
+tokio = { version = "1.52.3", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

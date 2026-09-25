@@ -5,8 +5,13 @@
 //! Registry CRUD is not mounted here — `server::metadata_router` ships ungated
 //! so callers can add their own gate, which [`crate::registry_router`] does.
 //!
+//! The `runtime` crate's Tower service is constructed on [`AppState`] and will
+//! replace the `/v1` axum handlers once the one-SQL path is ready. Until then,
+//! live traffic stays on the handlers below; see [`crate::v1_runtime_router`].
+//!
 //! [`resource_context`]: crate::middleware::resource_context::resource_context
 //! [`require_admin`]: crate::middleware::require_admin::require_admin
+//! [`AppState`]: crate::state::AppState
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -90,6 +95,14 @@ fn metadata_subtree(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Mount the scaffold [`runtime::Runtime`] Tower service at `/v1`.
+///
+/// Not used by [`router`] yet — live `/v1` traffic still uses the axum
+/// handlers. This is the cutover target once the one-SQL path lands.
+pub fn v1_runtime_router(state: &AppState) -> Router {
+    Router::new().nest_service("/v1", state.runtime())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -100,7 +113,7 @@ mod tests {
     use tower::ServiceExt;
     use validation::codes;
 
-    use super::router;
+    use super::{router, v1_runtime_router};
     use crate::services::auth::AuthConfig;
     use crate::services::auth::oauth::OAuthProviders;
     use crate::state::AppState;
@@ -219,5 +232,28 @@ mod tests {
                 response.status()
             );
         }
+    }
+
+    /// The scaffold Tower service mounts under `/v1` and answers 501; the
+    /// production [`router`] still owns live `/v1` traffic.
+    #[tokio::test]
+    async fn v1_runtime_router_mounts_the_scaffold_service() {
+        let app = v1_runtime_router(&test_state());
+
+        let request = Request::builder()
+            .method("GET")
+            .uri("/v1/widgets")
+            .body(Body::empty())
+            .expect("build request");
+        let response = app.oneshot(request).await.expect("request completes");
+
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/vnd.api+json")
+        );
     }
 }
