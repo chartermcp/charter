@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use prompt::{Ask, Confirm, Error, Select};
+use super::{Ask, Confirm, Error, Select};
 
 fn input(s: &str) -> Cursor<Vec<u8>> {
     Cursor::new(s.as_bytes().to_vec())

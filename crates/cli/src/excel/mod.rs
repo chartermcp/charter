@@ -22,7 +22,7 @@ use calamine::{Data, DataType, Range, Reader, open_workbook_auto};
 
 /// Failure opening the workbook file or reading one of its sheets.
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error(transparent)]
     Calamine(#[from] calamine::Error),
     #[error("workbook has no sheet named `{0}`")]
@@ -30,33 +30,33 @@ pub enum Error {
 }
 
 /// Shorthand for a result carrying an [`Error`].
-pub type Result<T> = std::result::Result<T, Error>;
+pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 /// Every sheet found in the workbook.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Workbook {
-    pub sheets: Vec<Sheet>,
+pub(crate) struct Workbook {
+    pub(crate) sheets: Vec<Sheet>,
 }
 
 /// One worksheet: its name and the columns inferred from its header and data rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Sheet {
-    pub name: String,
-    pub columns: Vec<Column>,
+pub(crate) struct Sheet {
+    pub(crate) name: String,
+    pub(crate) columns: Vec<Column>,
 }
 
 /// A column's header name and its inferred [`ColumnType`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Column {
-    pub name: String,
-    pub ty: ColumnType,
+pub(crate) struct Column {
+    pub(crate) name: String,
+    pub(crate) ty: ColumnType,
 }
 
 /// A column's data type, inferred by scanning every row below the header.
 ///
 /// `Empty` covers both "no data rows" and "every value in this column was blank".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColumnType {
+pub(crate) enum ColumnType {
     String,
     Integer,
     Float,
@@ -71,15 +71,15 @@ pub enum ColumnType {
 /// Headers are named the same way [`parse`] names columns, so a schema built
 /// from [`Sheet`] and the data read here agree on column names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SheetData {
-    pub name: String,
-    pub headers: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+pub(crate) struct SheetData {
+    pub(crate) name: String,
+    pub(crate) headers: Vec<String>,
+    pub(crate) rows: Vec<Vec<String>>,
 }
 
 /// Open the workbook at `path` (xlsx/xls/xlsb/ods auto-detected) and return
 /// every sheet with its inferred column schema.
-pub fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
+pub(crate) fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
     let mut wb = open_workbook_auto(path.as_ref())?;
     let names: Vec<String> = wb.sheet_names();
     let mut sheets = Vec::with_capacity(names.len());
@@ -95,7 +95,7 @@ pub fn parse<P: AsRef<Path>>(path: P) -> Result<Workbook> {
 /// Short rows are padded with empty strings to the header width and long rows
 /// are truncated to it. Errors with [`Error::MissingSheet`] when the workbook
 /// has no such sheet.
-pub fn read_sheet<P: AsRef<Path>>(path: P, sheet: &str) -> Result<SheetData> {
+pub(crate) fn read_sheet<P: AsRef<Path>>(path: P, sheet: &str) -> Result<SheetData> {
     let mut wb = open_workbook_auto(path.as_ref())?;
     if !wb.sheet_names().iter().any(|n| n == sheet) {
         return Err(Error::MissingSheet(sheet.to_owned()));
@@ -228,6 +228,8 @@ fn merge(current: Option<ColumnType>, new: ColumnType) -> ColumnType {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use calamine::Data;
 
@@ -405,5 +407,115 @@ mod tests {
         );
         let sheet = sheet_from_range("S".into(), &range);
         assert_eq!(sheet.columns[0].ty, ColumnType::String);
+    }
+
+    fn fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sample.xlsx")
+    }
+
+    #[test]
+    fn parses_sample_xlsx_into_expected_shape() {
+        let wb = parse(fixture()).expect("parse sample.xlsx");
+        let names: Vec<_> = wb.sheets.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["Users", "Mixed"]);
+
+        let users = wb.sheets.iter().find(|s| s.name == "Users").unwrap();
+        let users_cols: Vec<_> = users
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.ty))
+            .collect();
+        assert_eq!(
+            users_cols,
+            vec![
+                ("id", ColumnType::Float),
+                ("email", ColumnType::String),
+                ("name", ColumnType::String),
+                ("score", ColumnType::Float),
+                ("active", ColumnType::Boolean),
+                ("signup", ColumnType::DateTime),
+            ],
+            "xlsx stores all numbers as f64, so even integer-valued columns surface as Float"
+        );
+
+        let mixed = wb.sheets.iter().find(|s| s.name == "Mixed").unwrap();
+        let mixed_cols: Vec<_> = mixed
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.ty))
+            .collect();
+        assert_eq!(
+            mixed_cols,
+            vec![
+                ("label", ColumnType::String),
+                ("value", ColumnType::Float),
+                ("notes", ColumnType::Empty),
+                ("mixed", ColumnType::String),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_users_sheet_values_as_strings() {
+        let data = read_sheet(fixture(), "Users").expect("read Users");
+        assert_eq!(data.name, "Users");
+        assert_eq!(
+            data.headers,
+            vec!["id", "email", "name", "score", "active", "signup"]
+        );
+        assert_eq!(
+            data.rows,
+            vec![
+                vec![
+                    "1",
+                    "alice@example.com",
+                    "Alice",
+                    "9.5",
+                    "true",
+                    "2024-01-15 00:00:00"
+                ],
+                vec![
+                    "2",
+                    "bob@example.com",
+                    "Bob",
+                    "8",
+                    "false",
+                    "2024-02-20 00:00:00"
+                ],
+                vec![
+                    "3",
+                    "carol@example.com",
+                    "Carol",
+                    "7.25",
+                    "true",
+                    "2024-03-10 00:00:00"
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn pads_cells_the_sheet_leaves_blank() {
+        let data = read_sheet(fixture(), "Mixed").expect("read Mixed");
+        assert_eq!(data.headers, vec!["label", "value", "notes", "mixed"]);
+        assert!(
+            data.rows.iter().all(|row| row.len() == 4),
+            "every row is padded to the header width: {:?}",
+            data.rows
+        );
+        assert_eq!(data.rows[0], vec!["alpha", "1", "", "yes"]);
+        assert_eq!(data.rows[1], vec!["beta", "2.5", "", "true"]);
+    }
+
+    #[test]
+    fn unknown_sheet_name_is_an_error() {
+        let err = read_sheet(fixture(), "Nope").expect_err("no sheet named Nope");
+        assert!(
+            matches!(&err, Error::MissingSheet(name) if name == "Nope"),
+            "expected MissingSheet, got {err:?}"
+        );
     }
 }

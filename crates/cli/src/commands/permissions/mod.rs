@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use prompt::{Ask, Confirm, Select};
+use crate::prompt::{Ask, Confirm, Select};
 use serde_json::Value;
 use types::Patch;
 use uuid::Uuid;
@@ -366,7 +366,7 @@ struct Answers {
     fields: Vec<String>,
 }
 
-/// Matches the prompt crate's own retry budget.
+/// Matches the prompt module's retry budget.
 const MAX_ATTEMPTS: usize = 3;
 
 impl Partial {

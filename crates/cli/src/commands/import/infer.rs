@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use csv_import::{FieldSpec, ParsedCsv};
 
+use crate::excel;
+
 /// Where a resource's rows come from, so `--data` can re-read the file once
 /// the schema exists.
 #[derive(Debug, Clone)]
@@ -402,8 +404,8 @@ mod tests {
 
     #[test]
     fn every_column_type_maps_to_a_field_type() {
+        use crate::excel::ColumnType;
         use config::FieldType;
-        use excel::ColumnType;
 
         assert_eq!(field_type(ColumnType::Integer), FieldType::Number);
         assert_eq!(field_type(ColumnType::Float), FieldType::Number);

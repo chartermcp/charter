@@ -28,6 +28,7 @@ pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
 pub use router::{router, v1_runtime_router};
+pub use services::auth::PasswordPolicy;
 pub use services::auth::config::{AppEnv, AuthConfig, RuntimeProfile, generate_cookie_signing_key};
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};

@@ -4,10 +4,10 @@ use std::fmt;
 ///
 /// The defaulted `E` parameter means this also works as `Result<(), String>`
 /// in validator closures, so importing it never collides with `std::result::Result`.
-pub type Result<T, E = Error> = std::result::Result<T, E>;
+pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug)]
-pub enum Error {
+pub(crate) enum Error {
     /// Reading or writing the terminal failed.
     Io(std::io::Error),
 
@@ -18,7 +18,7 @@ pub enum Error {
     /// The user was rejected `max_attempts` times. Carries the last complaint.
     Rejected(String),
 
-    /// The user backed out of a picker with Esc or Ctrl-C. Only [`crate::Select`]
+    /// The user backed out of a picker with Esc or Ctrl-C. Only [`crate::prompt::Select`]
     /// produces this, and only in its arrow-key mode.
     Cancelled,
 
@@ -30,11 +30,11 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Io(e) => write!(f, "terminal i/o failed: {e}"),
-            Error::Eof => write!(f, "no input provided"),
-            Error::Rejected(msg) => write!(f, "invalid input: {msg}"),
-            Error::Cancelled => write!(f, "cancelled"),
-            Error::Config(msg) => write!(f, "misconfigured prompt: {msg}"),
+            Self::Io(e) => write!(f, "terminal i/o failed: {e}"),
+            Self::Eof => write!(f, "no input provided"),
+            Self::Rejected(msg) => write!(f, "invalid input: {msg}"),
+            Self::Cancelled => write!(f, "cancelled"),
+            Self::Config(msg) => write!(f, "misconfigured prompt: {msg}"),
         }
     }
 }
@@ -42,14 +42,14 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Error::Io(e) => Some(e),
-            _ => None,
+            Self::Io(e) => Some(e),
+            Self::Eof | Self::Rejected(_) | Self::Cancelled | Self::Config(_) => None,
         }
     }
 }
 
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
-        Error::Io(e)
+        Self::Io(e)
     }
 }

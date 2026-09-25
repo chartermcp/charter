@@ -131,7 +131,7 @@ mod tests {
             default_role: "user".into(),
             base_url: "http://localhost:3000".into(),
             trusted_origins: Vec::new(),
-            password_policy: credentials::PasswordPolicy::default(),
+            password_policy: crate::services::auth::credentials::PasswordPolicy::default(),
             providers: OAuthProviders::default(),
             trusted_proxies: Vec::new(),
         }

@@ -8,7 +8,7 @@
 //! Three builders, each ending in `.interact()`:
 //!
 //! ```no_run
-//! use prompt::{Ask, Confirm, Select};
+//! use crate::prompt::{Ask, Confirm, Select};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let name = Ask::text("Project name").default("charter").interact()?;
@@ -41,7 +41,10 @@ mod io;
 mod picker;
 mod select;
 
-pub use ask::Ask;
-pub use confirm::Confirm;
-pub use error::{Error, Result};
-pub use select::Select;
+pub(crate) use ask::Ask;
+pub(crate) use confirm::Confirm;
+pub(crate) use error::Error;
+pub(crate) use select::Select;
+
+#[cfg(test)]
+mod tests;

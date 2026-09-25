@@ -288,7 +288,7 @@ impl TestApp {
             base_url: base_url.clone(),
             trusted_origins: vec![],
             providers: OAuthProviders::default(),
-            password_policy: credentials::PasswordPolicy::default(),
+            password_policy: server::PasswordPolicy::default(),
             // Every request the test suite sends arrives from the loopback
             // address the listener bound above, so trust it the way a real
             // deployment would trust its reverse proxy — otherwise every

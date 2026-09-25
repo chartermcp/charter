@@ -6,6 +6,7 @@
 pub(crate) mod cache;
 pub(crate) mod config;
 pub(crate) mod cookies;
+pub(crate) mod credentials;
 pub(crate) mod error;
 pub(crate) mod oauth;
 pub mod password;
@@ -20,6 +21,7 @@ use db::Database;
 use db::auth::{Accounts, ApiKeys, Sessions, TokenThrottles, Users};
 
 pub(crate) use config::AuthConfig;
+pub use credentials::PasswordPolicy;
 
 use cache::AuthCache;
 

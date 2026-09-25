@@ -411,7 +411,7 @@ fn local_development_config() -> AuthConfig {
         default_role: "user".to_owned(),
         base_url: "http://localhost:3000".to_owned(),
         trusted_origins: Vec::new(),
-        password_policy: credentials::PasswordPolicy::default(),
+        password_policy: server::PasswordPolicy::default(),
         providers: OAuthProviders::default(),
         trusted_proxies: Vec::new(),
     }

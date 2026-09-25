@@ -6,26 +6,13 @@
 //! into one [`validation::ValidationErrors`] so the caller can return a
 //! single complete `422` response.
 
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::print_stdout,
-        clippy::print_stderr,
-        clippy::disallowed_macros,
-        clippy::str_to_string,
-    )
-)]
-
-pub mod rules;
+mod rules;
 
 use validation::rules::min_length;
 use validation::{ValidationErrors, Validator};
 
 /// Default minimum password length when `PASSWORD_MIN_LENGTH` is unset.
-pub const DEFAULT_MIN_LENGTH: usize = 12;
+pub(crate) const DEFAULT_MIN_LENGTH: usize = 12;
 
 /// Password requirements plus the password-signup toggle, sourced from the
 /// environment. Cheap to clone; held inside the auth config.

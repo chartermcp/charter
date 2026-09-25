@@ -35,7 +35,7 @@ pub struct AuthConfig {
     pub trusted_origins: Vec<String>,
     /// Password requirements + the password-signup toggle. `signup_enabled`
     /// gates only sign-up, whereas `email_password_enabled` gates both.
-    pub password_policy: credentials::PasswordPolicy,
+    pub password_policy: super::credentials::PasswordPolicy,
     /// Per-provider OAuth client config (Google, GitHub, ...).
     pub providers: OAuthProviders,
     /// Peer IPs whose `X-Forwarded-For`/`X-Real-Ip` headers are honored;
@@ -289,7 +289,7 @@ impl AuthConfig {
             default_role,
             base_url,
             trusted_origins,
-            password_policy: credentials::PasswordPolicy::from_env(),
+            password_policy: super::credentials::PasswordPolicy::from_env(),
             providers: OAuthProviders::from_env(),
             trusted_proxies,
         })
@@ -555,7 +555,7 @@ mod tests {
             default_role: "user".into(),
             base_url: base.into(),
             trusted_origins: trusted.into_iter().map(String::from).collect(),
-            password_policy: credentials::PasswordPolicy::default(),
+            password_policy: super::super::credentials::PasswordPolicy::default(),
             providers: OAuthProviders::default(),
             trusted_proxies: Vec::new(),
         }

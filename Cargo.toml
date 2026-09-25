@@ -2,11 +2,9 @@
 members = [
     ".",
     "crates/config",
-    "crates/credentials",
     "crates/csv_import",
     "crates/db",
     "crates/docs",
-    "crates/excel",
     "crates/kernel",
     "crates/ledger",
     "crates/openapi",
@@ -20,16 +18,13 @@ members = [
     "crates/cli",
     "crates/registry",
     "crates/runtime",
-    "crates/prompt",
 ]
 default-members = [
     ".",
     "crates/config",
-    "crates/credentials",
     "crates/csv_import",
     "crates/db",
     "crates/docs",
-    "crates/excel",
     "crates/kernel",
     "crates/ledger",
     "crates/openapi",
@@ -43,7 +38,6 @@ default-members = [
     "crates/cli",
     "crates/registry",
     "crates/runtime",
-    "crates/prompt",
 ]
 resolver = "3"
 

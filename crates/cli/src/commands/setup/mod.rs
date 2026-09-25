@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-use prompt::{Ask, Confirm};
+use crate::prompt::{Ask, Confirm};
 
 use crate::{interactive, output};
 

@@ -1,6 +1,6 @@
 use std::io::{BufRead, Write};
 
-use crate::error::{Error, Result};
+use super::error::{Error, Result};
 
 /// Write the prompt, flush it, and read one trimmed line.
 ///

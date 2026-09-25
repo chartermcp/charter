@@ -11,8 +11,8 @@ mod json;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
+use crate::prompt::Ask;
 use db::auth::{ApiKeys, CreateUser, Users};
-use prompt::Ask;
 
 use crate::interactive;
 use handlers::{handle_create, handle_delete, handle_key, handle_list, handle_set_banned};

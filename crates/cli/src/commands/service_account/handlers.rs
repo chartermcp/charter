@@ -1,5 +1,5 @@
+use crate::prompt::Select;
 use db::auth::{ApiKeys, UpdateUser, UserRow, Users};
-use prompt::Select;
 use types::Patch;
 
 use super::json::{AccountDeleted, AccountJson};

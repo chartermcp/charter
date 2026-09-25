@@ -1,7 +1,7 @@
+use crate::prompt::Select;
 use db::auth::{
     Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UpdateUser, UserRow, Users,
 };
-use prompt::Select;
 use server::{password, tokens};
 
 use super::json::{AdminCreated, AdminListItem};

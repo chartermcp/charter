@@ -1,9 +1,9 @@
 use std::fmt::Display;
 use std::io::{self, BufRead, IsTerminal, Write};
 
-use crate::error::{Error, Result};
-use crate::io::{complain, read_line};
-use crate::picker;
+use super::error::{Error, Result};
+use super::io::{complain, read_line};
+use super::picker;
 
 /// Pick one item from a list.
 ///
@@ -17,7 +17,7 @@ use crate::picker;
 /// knows whether stdin is a terminal it owns.
 ///
 /// ```no_run
-/// # use prompt::Select;
+/// # use crate::prompt::Select;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mode = Select::new("Select a mode", ["fast", "thorough"])
 ///     .default(0)
@@ -25,7 +25,7 @@ use crate::picker;
 /// # Ok(())
 /// # }
 /// ```
-pub struct Select<T> {
+pub(crate) struct Select<T> {
     message: String,
     items: Vec<T>,
     default: Option<usize>,
@@ -34,7 +34,7 @@ pub struct Select<T> {
 }
 
 impl<T: Display> Select<T> {
-    pub fn new(message: impl Into<String>, items: impl IntoIterator<Item = T>) -> Self {
+    pub(crate) fn new(message: impl Into<String>, items: impl IntoIterator<Item = T>) -> Self {
         Self {
             message: message.into(),
             items: items.into_iter().collect(),
@@ -50,28 +50,31 @@ impl<T: Display> Select<T> {
     /// mode and reads key events, which would hang against a pipe. Ignored by
     /// [`Select::interact_indexed_on`]'s numbered path when `false`.
     #[must_use]
-    pub fn keys(mut self, yes: bool) -> Self {
+    pub(crate) const fn keys(mut self, yes: bool) -> Self {
         self.keys = yes;
         self
     }
 
     /// Zero-based index of the item used when the user presses enter. The
     /// prompt displays it one-based, matching the list.
-    pub fn default(mut self, index: usize) -> Self {
+    pub(crate) const fn default(mut self, index: usize) -> Self {
         self.default = Some(index);
         self
     }
 
-    pub fn max_attempts(mut self, n: usize) -> Self {
+    #[allow(dead_code)] // builder surface; commands call `interact_on`
+    pub(crate) fn max_attempts(mut self, n: usize) -> Self {
         self.max_attempts = n.max(1);
         self
     }
 
-    pub fn interact(self) -> Result<T> {
+    #[allow(dead_code)] // builder surface; commands call `interact_on`
+    pub(crate) fn interact(self) -> Result<T> {
         Ok(self.interact_indexed()?.1)
     }
 
-    pub fn interact_indexed(self) -> Result<(usize, T)> {
+    #[allow(dead_code)] // builder surface; commands call `interact_on`
+    pub(crate) fn interact_indexed(self) -> Result<(usize, T)> {
         let keys = io::stdin().is_terminal();
         let stdin = io::stdin();
         let stdout = io::stdout();
@@ -79,11 +82,11 @@ impl<T: Display> Select<T> {
             .interact_indexed_on(&mut stdin.lock(), &mut stdout.lock())
     }
 
-    pub fn interact_on(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<T> {
+    pub(crate) fn interact_on(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<T> {
         Ok(self.interact_indexed_on(reader, writer)?.1)
     }
 
-    pub fn interact_indexed_on(
+    pub(crate) fn interact_indexed_on(
         mut self,
         reader: &mut dyn BufRead,
         writer: &mut dyn Write,

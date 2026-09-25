@@ -12,7 +12,7 @@ mod json;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use prompt::{Confirm, Select};
+use crate::prompt::{Confirm, Select};
 use serde_json::Value;
 use types::Patch;
 use uuid::Uuid;

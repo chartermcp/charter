@@ -1,7 +1,7 @@
 use std::io::{self, BufRead, Write};
 
-use crate::error::{Error, Result};
-use crate::io::{complain, read_line};
+use super::error::{Error, Result};
+use super::io::{complain, read_line};
 
 /// Ask a yes/no question.
 ///
@@ -11,7 +11,7 @@ use crate::io::{complain, read_line};
 /// step the user meant to take.
 ///
 /// ```no_run
-/// # use prompt::Confirm;
+/// # use crate::prompt::Confirm;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// if Confirm::new("Overwrite charter.toml").default(false).interact()? {
 ///     // ...
@@ -19,14 +19,14 @@ use crate::io::{complain, read_line};
 /// # Ok(())
 /// # }
 /// ```
-pub struct Confirm {
+pub(crate) struct Confirm {
     message: String,
     default: Option<bool>,
     max_attempts: usize,
 }
 
 impl Confirm {
-    pub fn new(message: impl Into<String>) -> Self {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             default: None,
@@ -36,23 +36,29 @@ impl Confirm {
 
     /// Answer used when the user presses enter. Shown as the capitalised
     /// option in the `[y/N]` hint.
-    pub fn default(mut self, value: bool) -> Self {
+    pub(crate) const fn default(mut self, value: bool) -> Self {
         self.default = Some(value);
         self
     }
 
-    pub fn max_attempts(mut self, n: usize) -> Self {
+    #[allow(dead_code)] // builder surface; commands call `interact_on`
+    pub(crate) fn max_attempts(mut self, n: usize) -> Self {
         self.max_attempts = n.max(1);
         self
     }
 
-    pub fn interact(self) -> Result<bool> {
+    #[allow(dead_code)] // builder surface; commands call `interact_on`
+    pub(crate) fn interact(self) -> Result<bool> {
         let stdin = io::stdin();
         let stdout = io::stdout();
         self.interact_on(&mut stdin.lock(), &mut stdout.lock())
     }
 
-    pub fn interact_on(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<bool> {
+    pub(crate) fn interact_on(
+        self,
+        reader: &mut dyn BufRead,
+        writer: &mut dyn Write,
+    ) -> Result<bool> {
         let hint = match self.default {
             Some(true) => "[Y/n]",
             Some(false) => "[y/N]",

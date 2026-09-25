@@ -10,7 +10,7 @@
 use std::fmt::Display;
 use std::io::{self, BufRead, IsTerminal, Write};
 
-use prompt::{Ask, Confirm, Select};
+use crate::prompt::{Ask, Confirm, Select};
 
 /// Whether there is a person to ask: stdin and stderr are both terminals and
 /// stdout is not carrying JSON.
@@ -166,16 +166,18 @@ pub(crate) fn split_list(answer: &str) -> Vec<String> {
         .collect()
 }
 
-fn render(err: prompt::Error) -> crate::CliError {
+fn render(err: crate::prompt::Error) -> crate::CliError {
     match err {
-        prompt::Error::Io(e) => crate::CliError::from(e),
-        prompt::Error::Eof => crate::CliError::new(
+        crate::prompt::Error::Io(e) => crate::CliError::from(e),
+        crate::prompt::Error::Eof => crate::CliError::new(
             crate::Code::PromptInputEnded,
             "input ended before every question was answered",
         )
         .with_step("Pass every required argument on the command line instead."),
-        prompt::Error::Cancelled => crate::CliError::new(crate::Code::PromptCancelled, "cancelled"),
-        other @ (prompt::Error::Rejected(_) | prompt::Error::Config(_)) => {
+        crate::prompt::Error::Cancelled => {
+            crate::CliError::new(crate::Code::PromptCancelled, "cancelled")
+        }
+        other @ (crate::prompt::Error::Rejected(_) | crate::prompt::Error::Config(_)) => {
             crate::CliError::new(crate::Code::PromptFailed, other.to_string())
         }
     }

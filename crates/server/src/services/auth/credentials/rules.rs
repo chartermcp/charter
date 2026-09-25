@@ -5,7 +5,7 @@
 //! into [`validation::Validator::check`].
 
 /// Require at least one uppercase letter (`A`-`Z` and Unicode uppercase).
-pub fn has_uppercase(value: &str) -> Result<(), (&'static str, String)> {
+pub(crate) fn has_uppercase(value: &str) -> Result<(), (&'static str, String)> {
     if value.chars().any(char::is_uppercase) {
         Ok(())
     } else {
@@ -17,7 +17,7 @@ pub fn has_uppercase(value: &str) -> Result<(), (&'static str, String)> {
 }
 
 /// Require at least one lowercase letter (`a`-`z` and Unicode lowercase).
-pub fn has_lowercase(value: &str) -> Result<(), (&'static str, String)> {
+pub(crate) fn has_lowercase(value: &str) -> Result<(), (&'static str, String)> {
     if value.chars().any(char::is_lowercase) {
         Ok(())
     } else {
@@ -29,7 +29,7 @@ pub fn has_lowercase(value: &str) -> Result<(), (&'static str, String)> {
 }
 
 /// Require at least one digit.
-pub fn has_number(value: &str) -> Result<(), (&'static str, String)> {
+pub(crate) fn has_number(value: &str) -> Result<(), (&'static str, String)> {
     if value.chars().any(char::is_numeric) {
         Ok(())
     } else {
@@ -39,7 +39,7 @@ pub fn has_number(value: &str) -> Result<(), (&'static str, String)> {
 
 /// Require at least one special character: not a letter, digit, or
 /// whitespace.
-pub fn has_special(value: &str) -> Result<(), (&'static str, String)> {
+pub(crate) fn has_special(value: &str) -> Result<(), (&'static str, String)> {
     if value
         .chars()
         .any(|c| !c.is_alphanumeric() && !c.is_whitespace())

@@ -19,7 +19,7 @@ mod json;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use prompt::Select;
+use crate::prompt::Select;
 use serde_json::Value;
 use types::Patch;
 use uuid::Uuid;
@@ -417,7 +417,7 @@ fn prompt_enum_values(
     writer: &mut dyn Write,
 ) -> crate::Result<Vec<String>> {
     let answer = interactive::ask(
-        prompt::Ask::text("Allowed values, comma-separated").validate(|value: &String| {
+        crate::prompt::Ask::text("Allowed values, comma-separated").validate(|value: &String| {
             if interactive::split_list(value).is_empty() {
                 Err("an enum field needs at least one value".to_owned())
             } else {

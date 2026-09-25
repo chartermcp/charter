@@ -70,7 +70,7 @@ fn inferred_config() -> config::Config {
 }
 
 /// The sheet's rows, headed by the field names the columns map to — what
-/// `Inferred::rows` builds out of `excel::read_sheet`.
+/// `Inferred::rows` builds out of the spreadsheet reader's `read_sheet`.
 fn parsed_rows(count: usize) -> ParsedCsv {
     ParsedCsv {
         headers: vec!["name".to_owned(), "score".to_owned(), "active".to_owned()],

@@ -1,4 +1,4 @@
-//! The arrow-key list picker behind [`crate::Select`]'s `keys` mode.
+//! The arrow-key list picker behind [`crate::prompt::Select`]'s `keys` mode.
 //!
 //! Raw mode is confined to this module: every other prompt stays
 //! "write a line, read a line".
@@ -8,7 +8,7 @@ use std::io::Write;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::{cursor, execute, queue, style, terminal};
 
-use crate::error::{Error, Result};
+use super::error::{Error, Result};
 
 /// Rows left for the message line and the shell prompt below.
 const CHROME_ROWS: u16 = 2;
@@ -94,7 +94,29 @@ fn run<W: Write>(message: &str, labels: &[String], start: usize, writer: &mut W)
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return cancelled(drawn, writer);
             }
-            _ => {}
+            KeyCode::Backspace
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Tab
+            | KeyCode::BackTab
+            | KeyCode::Delete
+            | KeyCode::Insert
+            | KeyCode::F(_)
+            | KeyCode::Char(_)
+            | KeyCode::Null
+            | KeyCode::CapsLock
+            | KeyCode::ScrollLock
+            | KeyCode::NumLock
+            | KeyCode::PrintScreen
+            | KeyCode::Pause
+            | KeyCode::Menu
+            | KeyCode::KeypadBegin
+            | KeyCode::Media(_)
+            | KeyCode::Modifier(_) => {}
         }
     }
 }
