@@ -918,13 +918,7 @@ dependencies = [
 name = "csv_import"
 version = "1.0.0"
 dependencies = [
- "chrono",
- "csv",
  "kernel",
- "serde",
- "serde_json",
- "thiserror",
- "uuid",
 ]
 
 [[package]]
@@ -2029,6 +2023,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "csv",
  "futures",
  "http",
  "http-body",

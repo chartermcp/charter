@@ -10,13 +10,13 @@
 
 use std::collections::HashMap;
 
-use kernel::db::ResourceField;
+use crate::db::ResourceField;
 use serde_json::{Map, Value};
 
-use crate::coerce::{Coerced, coerce};
-use crate::error::{RowError, RowErrors};
-use crate::parse::ParsedCsv;
-use crate::preview::FieldSpec;
+use super::coerce::{Coerced, coerce};
+use super::error::{RowError, RowErrors};
+use super::parse::ParsedCsv;
+use super::preview::FieldSpec;
 
 /// One validated row, ordered as the CSV presented it. `row_index` is
 /// zero-based (excludes the header) so the API handler can stamp it on
@@ -30,7 +30,7 @@ pub struct ValidatedRow {
 /// Validate every CSV row against `writable_fields`, aggregating per-cell
 /// failures so the caller can decide how many to surface.
 ///
-/// Unmapped headers are silently dropped; call [`crate::preview`] first to
+/// Unmapped headers are silently dropped; call [`super::preview`] first to
 /// catch them as `unknown_headers`.
 pub fn validate_rows(
     parsed: &ParsedCsv,
@@ -115,10 +115,10 @@ pub fn validate_rows_with(
             }
         }
 
-        let mut v = kernel::validation::Validator::new();
+        let mut v = crate::validation::Validator::new();
         for field in writable_fields {
             if let Some(value) = attributes.get(field.name) {
-                kernel::registry::values::validate_named_value(
+                crate::registry::values::validate_named_value(
                     &mut v,
                     field.name,
                     field.field_type,
@@ -153,8 +153,8 @@ pub fn validate_rows_with(
 
 #[cfg(test)]
 mod tests {
+    use crate::db::ResourceField;
     use chrono::Utc;
-    use kernel::db::ResourceField;
     use serde_json::json;
     use uuid::Uuid;
 

@@ -2,7 +2,7 @@
 //!
 //! The API handler stages every validated row into `csv_import_rows`, then
 //! dispatches one [`ImportBatchJob`] per chunk of ≤10 rows (see
-//! [`ResourceService::import_dispatch`](crate::services::resource)).
+//! [`ResourceService::import_dispatch`](crate::v1::resource::ResourceService)).
 //!
 //! Per-row insert failures do **not** fail the job — they're recorded on
 //! `metadata_csv_import_rows.status = 'failed'` and the job returns `Ok(())`. The job
@@ -12,15 +12,15 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use kernel::db::{
-    CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database,
-    DatabaseError, Record, Resources, TransactionExt, safe_table_name,
-};
-use kernel::validation::map_db_failure;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::services::resource::db_failure;
+use crate::db::{
+    CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database,
+    DatabaseError, Record, Resources, TransactionExt, safe_table_name,
+};
+use crate::v1::resource::db_failure;
+use crate::validation::map_db_failure;
 
 /// One job ↔ this many CSV rows.
 pub const ROWS_PER_JOB: usize = 10;
@@ -44,12 +44,12 @@ pub struct ImportBatchJob {
     pub trace: Option<otel::TraceContext>,
 }
 
-impl kernel::jobs::Job for ImportBatchJob {
+impl crate::jobs::Job for ImportBatchJob {
     const JOB_TYPE: &'static str = "csv.import.batch";
     const QUEUE: &'static str = "imports";
     const MAX_ATTEMPTS: i32 = 3;
 
-    async fn handle(self, ctx: kernel::jobs::JobContext) -> Result<(), kernel::jobs::JobError> {
+    async fn handle(self, ctx: crate::jobs::JobContext) -> Result<(), crate::jobs::JobError> {
         let import = match CsvImports::new(Arc::clone(&ctx.db))
             .find(self.import_id)
             .await
@@ -61,7 +61,7 @@ impl kernel::jobs::Job for ImportBatchJob {
                 return Ok(());
             }
             Err(err) => {
-                return Err(kernel::jobs::JobError::msg(format!(
+                return Err(crate::jobs::JobError::msg(format!(
                     "load csv_imports({}): {err}",
                     self.import_id
                 )));
@@ -79,7 +79,7 @@ impl kernel::jobs::Job for ImportBatchJob {
                 return Ok(());
             }
             Err(err) => {
-                return Err(kernel::jobs::JobError::msg(format!(
+                return Err(crate::jobs::JobError::msg(format!(
                     "load resource({}): {err}",
                     import.resource_id
                 )));
@@ -88,7 +88,7 @@ impl kernel::jobs::Job for ImportBatchJob {
         let resource_name = resource.resource.name;
 
         let rows = match CsvImportRows::new(Arc::clone(&ctx.db))
-            .list(kernel::db::CsvImportRowsFilter {
+            .list(crate::db::CsvImportRowsFilter {
                 import_id: Some(self.import_id),
                 ids: Some(self.row_ids.clone()),
                 status: Some(CsvImportRowStatus::Pending),
@@ -97,7 +97,7 @@ impl kernel::jobs::Job for ImportBatchJob {
         {
             Ok(rs) => rs,
             Err(err) => {
-                return Err(kernel::jobs::JobError::msg(format!(
+                return Err(crate::jobs::JobError::msg(format!(
                     "load csv_import_rows: {err}"
                 )));
             }
@@ -230,7 +230,7 @@ async fn insert_and_record_outcome(
 /// table. Mirrors the guard `db`'s DDL paths apply, which isn't exported.
 fn safe_resource_table(name: &str) -> Result<String, DatabaseError> {
     let safe = safe_table_name(name);
-    if safe.starts_with(kernel::db::RESERVED_TABLE_PREFIX) {
+    if safe.starts_with(crate::db::RESERVED_TABLE_PREFIX) {
         return Err(DatabaseError::ReservedTableName(safe));
     }
     Ok(safe)

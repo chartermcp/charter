@@ -1,12 +1,14 @@
 //! `WebhookService` — outbound webhook fan-out for the dynamic data plane.
 //! [`WebhookService::dispatch_event`] is called by
-//! [`ResourceService`](crate::services::resource) after each record mutation
+//! [`ResourceService`](kernel::v1::ResourceService) after each record mutation
 //! to enqueue delivery jobs.
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use kernel::db::{Database, Webhooks};
 use kernel::jobs::{Queue, QueueExt};
+use kernel::v1::WebhookDispatch;
 use serde_json::Value;
 
 use crate::jobs::WebhookDeliveryJob;
@@ -38,7 +40,7 @@ impl WebhookService {
     /// matches, enqueuing one [`WebhookDeliveryJob`] each. Best-effort: a
     /// listing or enqueue failure is logged and swallowed so it never turns a
     /// successful mutation into a failed request.
-    pub(crate) async fn dispatch_event(&self, event: &str, payload: Value) {
+    async fn fan_out(&self, event: &str, payload: Value) {
         let webhooks = match self.webhooks.list().await {
             Ok(rows) => rows,
             Err(err) => {
@@ -64,6 +66,17 @@ impl WebhookService {
                 tracing::warn!(error = %err, webhook_id = %hook.id, event, "webhook dispatch failed");
             }
         }
+    }
+}
+
+#[async_trait]
+impl WebhookDispatch for WebhookService {
+    async fn dispatch_event(&self, event: &str, payload: Value) {
+        self.fan_out(event, payload).await;
+    }
+
+    fn trace_context(&self) -> Option<otel::TraceContext> {
+        self.telemetry.trace_context()
     }
 }
 

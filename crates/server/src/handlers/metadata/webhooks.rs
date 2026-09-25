@@ -1,6 +1,6 @@
 //! `/registry/webhooks` CRUD, straight over the [`kernel::db::Webhooks`] repository.
 //! Event dispatch is driven separately by
-//! [`ResourceService`](crate::services::resource::ResourceService).
+//! [`ResourceService`](kernel::v1::ResourceService::ResourceService).
 //!
 //! `secret` is never surfaced — [`AsResource`] builds the attribute map by
 //! hand rather than serializing the row, so the HMAC key cannot leak out.

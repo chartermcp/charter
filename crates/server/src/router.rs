@@ -5,50 +5,30 @@
 //! Registry CRUD is not mounted here — `server::metadata_router` ships ungated
 //! so callers can add their own gate, which [`crate::registry_router`] does.
 //!
-//! The `runtime` crate's Tower service is constructed on [`AppState`] and will
-//! replace the `/v1` axum handlers once the one-SQL path is ready. Until then,
-//! live traffic stays on the handlers below; see [`crate::v1_runtime_router`].
+//! Live `/v1` traffic is the full-parity records Tower service from
+//! [`AppState::runtime`] ([`kernel::v1::records_router`] behind
+//! [`resource_context`]).
 //!
 //! [`resource_context`]: crate::middleware::resource_context::resource_context
 //! [`require_admin`]: crate::middleware::require_admin::require_admin
-//! [`AppState`]: crate::state::AppState
+//! [`AppState::runtime`]: crate::state::AppState::runtime
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, patch, post, put};
+use kernel::v1::records_router;
 use kernel::validation::{ErrorDocument, codes};
 
-use crate::handlers::{admin, auth, health, records};
+use crate::handlers::{admin, auth, health};
 use crate::middleware::require_admin::require_admin;
 use crate::middleware::resource_context::resource_context;
 use crate::state::AppState;
 
-/// CSV import bodies hold an entire resource's rows in one request, so they
-/// legitimately run larger than a JSON write; capped well below "unbounded"
-/// but generous enough for a large bulk import.
-const IMPORT_BODY_LIMIT: usize = 25 * 1024 * 1024;
-
 /// Assemble the core application router (see module docs for the gating rules).
 pub fn router(state: AppState) -> Router {
-    let v1 = Router::new()
-        .route("/v1/{resource}", get(records::index))
-        .route("/v1/{resource}", post(records::store))
-        .route(
-            "/v1/{resource}/import",
-            post(records::import).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
-        )
-        .route("/v1/{resource}/{id}", get(records::show))
-        .route("/v1/{resource}/{id}", put(records::replace))
-        .route("/v1/{resource}/{id}", patch(records::update))
-        .route("/v1/{resource}/{id}", delete(records::destroy))
-        .layer(from_fn_with_state(state.clone(), resource_context))
-        .with_state(state.clone());
-
     let data_plane = Router::new()
-        .merge(v1)
+        .merge(v1_runtime_router(&state))
         .nest("/api/auth", auth::router().with_state(state.clone()));
 
     let control_plane = admin::router()
@@ -95,10 +75,16 @@ fn metadata_subtree(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Mount [`kernel::v1::Runtime`] at `/v1`.
+/// Relative-path `/v1` records tree for [`nest`] / [`Router::nest_service`].
 ///
-/// Not used by [`router`] yet — live `/v1` traffic still uses the axum
-/// handlers. This is the cutover target once the one-SQL path lands.
+/// Paths are relative to `/v1` so nesting does not double the prefix. Handlers
+/// and the resource service live in `kernel::v1`; this attaches
+/// [`resource_context`] for cookie / principal resolution.
+pub(crate) fn v1_records_service(state: AppState) -> Router {
+    records_router(state.clone()).layer(from_fn_with_state(state, resource_context))
+}
+
+/// Mount [`AppState::runtime`] at `/v1` (full data-plane parity).
 pub fn v1_runtime_router(state: &AppState) -> Router {
     Router::new().nest_service("/v1", state.runtime())
 }
@@ -138,9 +124,11 @@ mod tests {
     }
 
     /// A lazily-connecting pool performs no I/O until a query runs, so this
-    /// never touches a real database.
+    /// never touches a real database. Short acquire timeout so a failed
+    /// lookup in mount smoke tests returns quickly.
     fn test_state() -> AppState {
         let pg = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(50))
             .connect_lazy("postgres://u:p@127.0.0.1:1/never")
             .expect("connect_lazy never performs I/O");
         AppState::with_auth_config(kernel::db::Pool::Postgres(pg), test_auth_config())
@@ -234,10 +222,11 @@ mod tests {
         }
     }
 
-    /// The Tower service mounts under `/v1` and rejects a request with no
-    /// bearer token. The production [`router`] still owns live `/v1` traffic.
+    /// The records Tower service mounts under `/v1`. With a lazy unreachable
+    /// pool, resource lookup fails closed as 500 rather than the outer 404
+    /// fallback — proving the nest matched.
     #[tokio::test]
-    async fn v1_runtime_router_mounts_the_scaffold_service() {
+    async fn v1_runtime_router_mounts_the_records_service() {
         let app = v1_runtime_router(&test_state());
 
         let request = Request::builder()
@@ -247,7 +236,28 @@ mod tests {
             .expect("build request");
         let response = app.oneshot(request).await.expect("request completes");
 
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/vnd.api+json")
+        );
+    }
+
+    #[tokio::test]
+    async fn router_nests_v1_records_service_by_default() {
+        let app = router(test_state());
+
+        let request = Request::builder()
+            .method("GET")
+            .uri("/v1/widgets")
+            .body(Body::empty())
+            .expect("build request");
+        let response = app.oneshot(request).await.expect("request completes");
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(
             response
                 .headers()

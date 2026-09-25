@@ -164,7 +164,7 @@ async fn a_handler_span_carries_the_charter_attributes() {
         .expect("GET /v1/widgets/{id} completes");
     assert_eq!(response.status(), 200);
 
-    // `handlers::records::show` opens a `charter.handler.{action}` span tagged with
+    // `kernel::v1 handlers::show` opens a `charter.handler.{action}` span tagged with
     // `charter.resource`/`charter.action` plus `charter.has_record_id` (since `show`
     // takes an id path param).
     let span = recorder
@@ -538,7 +538,7 @@ async fn a_failed_sign_in_tags_the_auth_span_with_its_error_code() {
     assert_eq!(span.attr("exception.type"), Some(wire_code));
 }
 
-/// `handlers::records` tags its spans by hand rather than through
+/// `kernel::v1 handlers` tags its spans by hand rather than through
 /// `HandlerErrorCode`, so the same wire-code invariant needs its own guard on
 /// the data plane — here over a `409` the shared database mapper produces.
 #[tokio::test]

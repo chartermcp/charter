@@ -1,13 +1,13 @@
 //! Background queue jobs owned by the `server` crate.
 //!
-//! Definitions live here, next to whatever dispatches them. [`worker`] is the
-//! single place that says which ones a worker process actually runs.
+//! Import batch jobs live in [`kernel::v1`]; webhook delivery stays here next
+//! to SSRF checks. [`worker`] is the single place that says which ones a
+//! worker process actually runs.
 
-pub mod import_batch;
 pub mod ssrf;
 pub mod webhook_delivery;
 
-pub use import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
+pub use kernel::v1::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 pub use webhook_delivery::WebhookDeliveryJob;
 
 /// Every queue a job is dispatched onto, plus `"default"`.

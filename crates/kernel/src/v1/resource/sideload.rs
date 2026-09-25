@@ -2,21 +2,21 @@
 //! [`IncludeTree`] one level at a time, batching DB fetches by target type.
 //! Applies the same read-permission + row-filter checks as the parent
 //! endpoint, including `claim`-based filters resolved against the caller's
-//! [`Principal`]. A shared `HashSet<(type, id)>` prevents re-emission and
+//! [`Actor`](crate::v1::Actor). A shared `HashSet<(type, id)>` prevents re-emission and
 //! cycles.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use kernel::db::{Cardinality, Record, ResourceField, ResourceWithRelations};
-use kernel::validation::{ParamError, codes};
+use crate::db::{Cardinality, Record, ResourceField, ResourceWithRelations};
+use crate::validation::{ParamError, codes};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::{ResourceService, filters, pick_permission, project_fields, to_resource_object};
-use crate::context::{Action, ResourceContext};
-use crate::handlers::auth::principal::Principal;
-use crate::http::include_query::IncludeTree;
+use crate::v1::actor::Actor;
+use crate::v1::context::{Action, ResourceContext};
+use crate::v1::include_query::IncludeTree;
 
 /// Output of [`resolve`]: `by_parent` carries one linkage entry per parent
 /// record per top-level relation; `included` is a deduped flat resource list.
@@ -37,7 +37,7 @@ pub(super) enum SideloadError {
 pub(super) async fn resolve(
     service: &ResourceService,
     parent_ctx: &ResourceContext,
-    principal: Option<&Principal>,
+    actor: Option<&Actor>,
     parent_records: &[Record],
     include: &IncludeTree,
     role: &str,
@@ -60,7 +60,7 @@ pub(super) async fn resolve(
         seen: &mut seen,
         sideload: &mut sideload,
         role,
-        principal,
+        actor,
     };
 
     let mut current = vec![Frame {
@@ -116,7 +116,7 @@ enum StepError {
 
 /// The state threaded through every `process_relation` step: a resource-
 /// metadata cache, a dedup/cycle-guard set, and the accumulating result
-/// (mutated each step), plus the caller's role and principal (fixed for the
+/// (mutated each step), plus the caller's role and actor (fixed for the
 /// whole walk). Bundled together so the step function stays under the
 /// clippy arg-count limit.
 struct WalkState<'a> {
@@ -124,7 +124,7 @@ struct WalkState<'a> {
     seen: &'a mut HashSet<(String, Uuid)>,
     sideload: &'a mut Sideload,
     role: &'a str,
-    principal: Option<&'a Principal>,
+    actor: Option<&'a Actor>,
 }
 
 async fn process_relation<'a>(
@@ -216,7 +216,7 @@ async fn process_relation<'a>(
     // widen what the role can read. `None` is a scope nothing satisfies, which
     // fetches nothing while still emitting `{"data": null}` linkages below.
     let target_scope =
-        match filters::filters_to_db(perm.filters.as_ref(), walk.principal, &target.fields) {
+        match filters::filters_to_db(perm.filters.as_ref(), walk.actor, &target.fields) {
             filters::DbFilterOutcome::AllowAll => Some(Vec::new()),
             filters::DbFilterOutcome::MatchNone => None,
             filters::DbFilterOutcome::Filters(filters) => Some(filters),

@@ -11,7 +11,6 @@
     )
 )]
 
-mod context;
 mod handlers;
 mod http;
 pub mod jobs;

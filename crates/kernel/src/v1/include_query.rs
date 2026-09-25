@@ -4,30 +4,30 @@
 //! request's resource. The parser validates only the **top-level** name
 //! against the caller's allowed relation fields and rejects anything deeper
 //! than [`MAX_DEPTH`]; deeper names are resolved by the BFS in
-//! `crate::services::resource`'s sideloader, since the relation target's own
+//! the resource sideloader, since the relation target's own
 //! field set isn't known until then.
 
 use std::collections::{BTreeMap, HashMap};
 
-use kernel::db::ResourceField;
-use kernel::validation::ParamError;
-use kernel::validation::codes;
+use crate::db::ResourceField;
+use crate::validation::ParamError;
+use crate::validation::codes;
 
 /// Tree of include paths. An empty child map marks a leaf. Newtype wrapper
 /// because Rust forbids recursive type aliases.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct IncludeTree(pub(crate) BTreeMap<String, Self>);
+pub struct IncludeTree(pub(crate) BTreeMap<String, Self>);
 
 impl IncludeTree {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self(BTreeMap::new())
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> std::collections::btree_map::Iter<'_, String, Self> {
+    pub fn iter(&self) -> std::collections::btree_map::Iter<'_, String, Self> {
         self.0.iter()
     }
 
@@ -35,7 +35,7 @@ impl IncludeTree {
     /// panic. Real callers (`sideload.rs`) use [`Self::iter`] instead — this
     /// exists for tests that check a specific path landed where expected.
     #[cfg(test)]
-    pub(crate) fn get(&self, key: &str) -> Option<&Self> {
+    pub fn get(&self, key: &str) -> Option<&Self> {
         self.0.get(key)
     }
 

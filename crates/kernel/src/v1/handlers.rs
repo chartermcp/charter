@@ -1,40 +1,74 @@
 //! The `/v1/{resource}` handlers. Each one parses the request, calls a single
-//! [`ResourceService`](crate::services::resource::ResourceService) method, and
-//! renders the result as JSON:API.
+//! [`ResourceService`] method, and renders the result as JSON:API.
+//!
+//! Server mounts these via [`records_router`] behind auth middleware that
+//! stashes [`ResourceContext`] and [`RequestActor`].
 
 use std::collections::HashMap;
 
 use axum::Extension;
+use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use csv_import::{PreviewReport, RowErrors, parse_csv};
-use kernel::validation::{
-    Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors, codes,
-    map_db_failure,
-};
+use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::context::{Action, ResourceContext};
-use crate::handlers::auth::principal::Principal;
-use crate::http::list_query;
-use crate::middleware::resource_context::MiddlewarePrincipal;
-use crate::services::resource::{
-    ImportDispatch, ListResult, MutationResult, ServiceError, ShowResult, WriteEnvelope,
-    row_error_limit,
+use crate::csv_import::{PreviewReport, RowErrors, parse_csv};
+use crate::v1::actor::RequestActor;
+use crate::v1::context::{Action, ResourceContext};
+use crate::v1::list_query;
+use crate::v1::resource::{
+    ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError, ShowResult,
+    WriteEnvelope, row_error_limit,
 };
-use crate::state::AppState;
+use crate::validation::{
+    Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors, codes,
+    map_db_failure,
+};
+
+/// CSV import bodies hold an entire resource's rows in one request.
+const IMPORT_BODY_LIMIT: usize = 25 * 1024 * 1024;
+
+/// App state the records handlers need.
+pub trait RecordsState: Clone + Send + Sync + 'static {
+    /// Telemetry handle for handler spans.
+    fn records_telemetry(&self) -> otel::Handle;
+    /// Dynamic record data-plane service.
+    fn resource_service(&self) -> ResourceService;
+}
+
+/// Relative-path `/v1` records tree for [`Router::nest_service`].
+pub fn records_router<S>(state: S) -> Router
+where
+    S: RecordsState,
+{
+    Router::new()
+        .route("/{resource}", get(index::<S>).post(store::<S>))
+        .route(
+            "/{resource}/import",
+            post(import::<S>).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
+        )
+        .route(
+            "/{resource}/{id}",
+            get(show::<S>)
+                .put(replace::<S>)
+                .patch(update::<S>)
+                .delete(destroy::<S>),
+        )
+        .with_state(state)
+}
 
 /// `GET /v1/{resource}` — lists records as a JSON:API collection, honoring
 /// the `?_limit/_offset/_sort/fields/field__op=value/include=` query grammar
 /// and projecting attributes to the role-allowed fields.
-pub(crate) async fn index(
-    State(state): State<AppState>,
+async fn index<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
     let opts = match list_query::parse(&raw, &ctx) {
@@ -46,10 +80,10 @@ pub(crate) async fn index(
     };
 
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     match scope
-        .run(state.records().index(&ctx, principal.as_ref(), &opts))
+        .run(state.resource_service().index(&ctx, actor.as_ref(), &opts))
         .await
     {
         Ok(ListResult {
@@ -70,10 +104,10 @@ pub(crate) async fn index(
 /// `GET /v1/{resource}/{id}` — fetches a single record as a JSON:API
 /// resource, projected to caller-allowed fields. Accepts the same
 /// `?include=` grammar as `index`.
-pub(crate) async fn show(
-    State(state): State<AppState>,
+async fn show<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Path((_, id)): Path<(String, Uuid)>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
@@ -86,11 +120,15 @@ pub(crate) async fn show(
     };
 
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
     match scope
-        .run(state.records().show(&ctx, principal.as_ref(), &opts, id))
+        .run(
+            state
+                .resource_service()
+                .show(&ctx, actor.as_ref(), &opts, id),
+        )
         .await
     {
         Ok(ShowResult { data, included }) => {
@@ -109,7 +147,7 @@ pub(crate) async fn show(
 /// Request body for `POST /v1/{resource}`. Validation is a no-op here — the
 /// real checks need the per-request `ResourceContext` and run in the service.
 #[derive(Debug, Deserialize)]
-pub(crate) struct StoreRequest {
+struct StoreRequest {
     pub data: StoreData,
 }
 
@@ -118,7 +156,7 @@ pub(crate) struct StoreRequest {
 /// falls into `extras` via `#[serde(flatten)]` and surfaces as a per-key
 /// `unknown_field` error pointing at `/data/<key>`.
 #[derive(Debug, Deserialize)]
-pub(crate) struct StoreData {
+struct StoreData {
     #[serde(rename = "type")]
     pub type_name: Option<String>,
     #[serde(default)]
@@ -142,7 +180,7 @@ pub(crate) struct StoreData {
 
 impl Validate for StoreRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
-        let mut v = kernel::validation::Validator::new();
+        let mut v = crate::validation::Validator::new();
         if let Some(rel) = &self.data.relationships
             && !rel.is_null()
             && rel.as_object().is_none_or(|o| !o.is_empty())
@@ -160,14 +198,14 @@ impl Validate for StoreRequest {
 /// `POST /v1/{resource}` — creates a record: parses a JSON:API body,
 /// validates against each field's type/required/enum rules, then inserts.
 /// Returns the created resource with status 201.
-pub(crate) async fn store(
-    State(state): State<AppState>,
+async fn store<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     if let Some(member) = client_generated_id(&body.data) {
         scope.error_code(codes::CLIENT_GENERATED_ID_UNSUPPORTED);
@@ -183,7 +221,11 @@ pub(crate) async fn store(
         envelope_extras: body.data.extras,
     };
     match scope
-        .run(state.records().create(&ctx, principal.as_ref(), envelope))
+        .run(
+            state
+                .resource_service()
+                .create(&ctx, actor.as_ref(), envelope),
+        )
         .await
     {
         Ok(MutationResult { data }) => Document::new(data).into_response_with(StatusCode::CREATED),
@@ -224,15 +266,15 @@ fn client_generated_id_response(member: &'static str) -> Response {
 /// `PUT /v1/{resource}/{id}` — full replacement of a record's attributes,
 /// same validation pipeline as `store`. Returns the updated resource with
 /// status 200.
-pub(crate) async fn replace(
-    State(state): State<AppState>,
+async fn replace<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Path((_, id)): Path<(String, Uuid)>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
     let envelope = WriteEnvelope {
@@ -243,8 +285,8 @@ pub(crate) async fn replace(
     match scope
         .run(
             state
-                .records()
-                .replace(&ctx, principal.as_ref(), id, envelope),
+                .resource_service()
+                .replace(&ctx, actor.as_ref(), id, envelope),
         )
         .await
     {
@@ -263,15 +305,15 @@ pub(crate) async fn replace(
 
 /// `PATCH /v1/{resource}/{id}` — partial update; only supplied attributes
 /// are validated and merged, so the required-field check is skipped.
-pub(crate) async fn update(
-    State(state): State<AppState>,
+async fn update<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Path((_, id)): Path<(String, Uuid)>,
     Valid(body): Valid<StoreRequest>,
 ) -> Response {
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
     let envelope = WriteEnvelope {
@@ -282,8 +324,8 @@ pub(crate) async fn update(
     match scope
         .run(
             state
-                .records()
-                .update(&ctx, principal.as_ref(), id, envelope),
+                .resource_service()
+                .update(&ctx, actor.as_ref(), id, envelope),
         )
         .await
     {
@@ -303,18 +345,18 @@ pub(crate) async fn update(
 /// `DELETE /v1/{resource}/{id}` — soft-deletes a record (sets `deleted_at`),
 /// responding 204. Rows the caller can't see yield 404, never 403, to avoid
 /// leaking row existence.
-pub(crate) async fn destroy(
-    State(state): State<AppState>,
+async fn destroy<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Path((_, id)): Path<(String, Uuid)>,
 ) -> Response {
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
     match scope
-        .run(state.records().destroy(&ctx, principal.as_ref(), id))
+        .run(state.resource_service().destroy(&ctx, actor.as_ref(), id))
         .await
     {
         Ok(()) => {
@@ -334,7 +376,7 @@ pub(crate) async fn destroy(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ImportQuery {
+struct ImportQuery {
     action: Option<String>,
 }
 
@@ -343,10 +385,10 @@ pub(crate) struct ImportQuery {
 /// 202 with the batch id, or rejects the whole file if any row fails.
 ///
 /// Permission was already checked by the `resource_context` middleware.
-pub(crate) async fn import(
-    State(state): State<AppState>,
+async fn import<S: RecordsState>(
+    State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
-    Extension(MiddlewarePrincipal(principal)): Extension<MiddlewarePrincipal>,
+    Extension(RequestActor(actor)): Extension<RequestActor>,
     Query(query): Query<ImportQuery>,
     body: Bytes,
 ) -> Response {
@@ -392,14 +434,14 @@ pub(crate) async fn import(
     };
 
     let scope = state
-        .telemetry()
+        .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
 
     match action {
         ImportAction::Preview => {
             // Strict schema-vs-header validation, also CPU-bound; keep it off
             // the async thread the same way.
-            let service = state.records();
+            let service = state.resource_service();
             let preview_scope = scope.clone();
             let report = match tokio::task::spawn_blocking(move || {
                 preview_scope.in_scope(|| service.import_preview(&ctx, &parsed))
@@ -417,11 +459,11 @@ pub(crate) async fn import(
         ImportAction::Import => {
             // `None` for an anonymous caller, so the import is attributed to
             // nobody rather than to a stand-in.
-            let created_by = principal.as_ref().map(Principal::user_id);
+            let created_by = actor.as_ref().map(|a| a.user_id);
             match scope
-                .run(state.records().import_dispatch(
+                .run(state.resource_service().import_dispatch(
                     &ctx,
-                    principal.as_ref(),
+                    actor.as_ref(),
                     &parsed,
                     created_by,
                     &resource_name,
@@ -551,11 +593,11 @@ fn tag(scope: &otel::Scope, code: &'static str, message: &str) {
     scope.error(code, message);
 }
 
-fn first_param_code(errors: &[kernel::validation::ParamError]) -> &'static str {
+fn first_param_code(errors: &[crate::validation::ParamError]) -> &'static str {
     errors.first().map_or(codes::BAD_REQUEST, |e| e.code)
 }
 
-fn first_field_code(errors: &[kernel::validation::FieldError]) -> &'static str {
+fn first_field_code(errors: &[crate::validation::FieldError]) -> &'static str {
     errors.first().map_or(codes::VALIDATION_ERROR, |e| e.code)
 }
 

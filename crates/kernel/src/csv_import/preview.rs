@@ -1,8 +1,8 @@
-use kernel::db::ResourceField;
+use crate::db::ResourceField;
 use serde_json::Value;
 
-use crate::coerce::{Coerced, coerce};
-use crate::parse::ParsedCsv;
+use super::coerce::{Coerced, coerce};
+use super::parse::ParsedCsv;
 
 /// The field attributes the importer reads, borrowed from whatever the caller
 /// has.
@@ -183,8 +183,8 @@ pub fn preview_with(parsed: &ParsedCsv, writable_fields: &[FieldSpec<'_>]) -> Pr
 
 #[cfg(test)]
 mod tests {
+    use crate::db::ResourceField;
     use chrono::Utc;
-    use kernel::db::ResourceField;
     use serde_json::json;
     use uuid::Uuid;
 

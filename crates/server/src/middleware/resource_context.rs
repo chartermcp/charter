@@ -13,11 +13,14 @@ use kernel::db::Resources;
 use kernel::validation::{ErrorDocument, codes};
 use otel::AuthMethod;
 
-use crate::context::{Action, ResourceContext, RowScope, action_from_method};
+use kernel::v1::{
+    Action, Actor, DbFilterOutcome, RequestActor, ResourceContext, RowScope, action_from_method,
+    filters_to_db, pick_permission, project_fields,
+};
+
 use crate::handlers::auth::principal::Principal;
 use crate::middleware::resource_cache::LookupError;
 use crate::services::auth::error::AuthError;
-use crate::services::resource::{DbFilterOutcome, filters_to_db, pick_permission, project_fields};
 use crate::state::AppState;
 
 /// Resolve the resource and permission, and stash them for the handler.
@@ -187,7 +190,12 @@ pub(crate) async fn resource_context(
         &loaded.fields,
     );
 
-    req.extensions_mut().insert(MiddlewarePrincipal(principal));
+    let actor = principal.as_ref().map(|p| Actor {
+        user_id: p.user_id(),
+        role: p.role().map(str::to_owned),
+        label: p.label().to_owned(),
+    });
+    req.extensions_mut().insert(RequestActor(actor));
 
     req.extensions_mut().insert(ResourceContext {
         resource: loaded.resource,
@@ -208,7 +216,12 @@ fn resolve_row_scope(
     principal: Option<&Principal>,
     fields: &[kernel::db::ResourceField],
 ) -> RowScope {
-    match filters_to_db(filters, principal, fields) {
+    let actor = principal.map(|p| Actor {
+        user_id: p.user_id(),
+        role: p.role().map(str::to_owned),
+        label: p.label().to_owned(),
+    });
+    match filters_to_db(filters, actor.as_ref(), fields) {
         DbFilterOutcome::AllowAll => RowScope::AllowAll,
         DbFilterOutcome::MatchNone => RowScope::MatchNone,
         DbFilterOutcome::Filters(filters) => RowScope::Filters(filters),
@@ -219,11 +232,6 @@ fn forbidden(detail: impl Into<String>) -> Response {
     ErrorDocument::single(StatusCode::FORBIDDEN, codes::FORBIDDEN, "Forbidden", detail)
         .into_response_with(StatusCode::FORBIDDEN)
 }
-
-/// Canonical `Extension` type for handlers to read the principal stashed by
-/// `resource_context`.
-#[derive(Clone)]
-pub(crate) struct MiddlewarePrincipal(pub Option<Principal>);
 
 /// Read-through cache lookup in front of `kernel::db::Resources::find`, deduping
 /// concurrent misses on the same key — see `middleware::resource_cache`.

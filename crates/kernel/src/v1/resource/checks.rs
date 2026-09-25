@@ -2,11 +2,11 @@
 //! body, overwriting whatever the client sent, so a caller can't forge
 //! ownership fields (`author_id`, `owner_id`, …) through create/update/import.
 
-use kernel::validation::{ValidationErrors, Validator};
+use crate::validation::{ValidationErrors, Validator};
 use serde_json::{Map, Value};
 
 use super::filters;
-use crate::handlers::auth::principal::Principal;
+use crate::v1::actor::Actor;
 
 /// Apply a permission's `checks` to a projected attribute map, overwriting
 /// any client-supplied value for each checked field with the server-resolved
@@ -19,7 +19,7 @@ use crate::handlers::auth::principal::Principal;
 pub(super) fn apply_checks(
     projected: &mut Map<String, Value>,
     checks: Option<&Value>,
-    principal: Option<&Principal>,
+    actor: Option<&Actor>,
 ) -> Result<(), ValidationErrors> {
     let Some(array) = checks.and_then(Value::as_array) else {
         return Ok(());
@@ -48,7 +48,7 @@ pub(super) fn apply_checks(
         };
         let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
         match operator {
-            "eq" => apply_eq_check(&mut v, projected, field, obj, principal),
+            "eq" => apply_eq_check(&mut v, projected, field, obj, actor),
             other => v.push(
                 field,
                 "invalid_check",
@@ -64,10 +64,10 @@ fn apply_eq_check(
     projected: &mut Map<String, Value>,
     field: &str,
     obj: &Map<String, Value>,
-    principal: Option<&Principal>,
+    actor: Option<&Actor>,
 ) {
     if let Some(claim) = obj.get("claim").and_then(Value::as_str) {
-        match filters::resolve_claim(claim, principal) {
+        match filters::resolve_claim(claim, actor) {
             Some(expected) => {
                 projected.insert(field.to_owned(), expected);
             }
@@ -88,30 +88,17 @@ fn apply_eq_check(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
-    use kernel::db::auth::UserRow;
     use serde_json::{Map, Value, json};
     use uuid::Uuid;
 
     use super::apply_checks;
-    use crate::handlers::auth::principal::Principal;
+    use crate::v1::actor::Actor;
 
-    fn principal_with_id(id: Uuid) -> Principal {
-        Principal::ApiKey {
-            user: UserRow {
-                id,
-                name: "Test User".to_owned(),
-                email: "test@example.com".to_owned(),
-                email_verified: true,
-                image: None,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-                role: Some("user".to_owned()),
-                banned: None,
-                ban_reason: None,
-                ban_expires: None,
-                admin_since: None,
-            },
+    fn actor_with_id(id: Uuid) -> Actor {
+        Actor {
+            user_id: id,
+            role: Some("user".to_owned()),
+            label: "Test User".to_owned(),
         }
     }
 
@@ -146,9 +133,9 @@ mod tests {
         let forged_id = Uuid::new_v4();
         let mut projected = map(json!({ "author_id": forged_id.to_string() }));
         let checks = json!([{ "field": "author_id", "operator": "eq", "claim": "id" }]);
-        let principal = principal_with_id(caller_id);
+        let actor = actor_with_id(caller_id);
 
-        apply_checks(&mut projected, Some(&checks), Some(&principal)).expect("claim resolves");
+        apply_checks(&mut projected, Some(&checks), Some(&actor)).expect("claim resolves");
 
         assert_eq!(
             projected.get("author_id"),
@@ -175,9 +162,9 @@ mod tests {
         let mut projected = map(json!({ "author_id": "whatever" }));
         let checks =
             json!([{ "field": "author_id", "operator": "eq", "claim": "service_account_id" }]);
-        let principal = principal_with_id(Uuid::new_v4());
+        let actor = actor_with_id(Uuid::new_v4());
 
-        let err = apply_checks(&mut projected, Some(&checks), Some(&principal))
+        let err = apply_checks(&mut projected, Some(&checks), Some(&actor))
             .expect_err("an unknown claim must not satisfy a check");
         assert!(err.errors.iter().any(|e| e.field == "author_id"));
     }

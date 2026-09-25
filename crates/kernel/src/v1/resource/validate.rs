@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kernel::db::ResourceField;
-use kernel::registry::values::{self, validate_field_value};
-use kernel::validation::{ValidationErrors, Validator};
+use crate::db::ResourceField;
+use crate::registry::values::{self, validate_field_value};
+use crate::validation::{ValidationErrors, Validator};
 use serde_json::{Map, Value};
 
 /// Validate the JSON:API envelope and resource attributes together,

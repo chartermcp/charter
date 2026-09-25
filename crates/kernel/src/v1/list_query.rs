@@ -11,16 +11,16 @@
 
 use std::collections::HashMap;
 
-use kernel::db::{
+use serde_json::Value;
+
+use crate::db::{
     DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
     ResourceField, escape_like_pattern, is_timestamp_literal, validate_like_pattern,
 };
-use kernel::types::FieldType;
-use kernel::validation::{ParamError, codes};
-use serde_json::Value;
-
-use crate::context::ResourceContext;
-use crate::http::include_query::{self, IncludeTree};
+use crate::types::FieldType;
+use crate::v1::context::ResourceContext;
+use crate::v1::include_query::{self, IncludeTree};
+use crate::validation::{ParamError, codes};
 
 const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
@@ -30,19 +30,19 @@ const MAX_LIMIT: i64 = 1000;
 const MAX_OFFSET: i64 = 100_000;
 
 #[derive(Debug, Clone)]
-pub(crate) struct ListOptions {
-    pub(crate) filters: Vec<DbFilter>,
-    pub(crate) sort: Option<DbSort>,
+pub struct ListOptions {
+    pub filters: Vec<DbFilter>,
+    pub sort: Option<DbSort>,
     /// `None` means "no projection; use the role-allowed fields as-is."
-    pub(crate) select: Option<Vec<String>>,
-    pub(crate) limit: i64,
-    pub(crate) offset: i64,
+    pub select: Option<Vec<String>>,
+    pub limit: i64,
+    pub offset: i64,
     /// JSON:API include tree. Empty when no `?include=` was passed.
-    pub(crate) include: IncludeTree,
+    pub include: IncludeTree,
 }
 
 impl ListOptions {
-    pub(crate) fn to_db(&self) -> DbListQuery {
+    pub fn to_db(&self) -> DbListQuery {
         DbListQuery {
             filters: self.filters.clone(),
             sort: self.sort.clone(),
@@ -392,7 +392,7 @@ fn unknown_field_type(field: &ResourceField) -> String {
 fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
     match op {
         // Only an affirmative value is accepted: the SQL emitted for `is_null`
-        // is driven by `filter.op` alone (see `kernel::db::query::push_filter`), so
+        // is driven by `filter.op` alone (see `crate::db::query::push_filter`), so
         // `false`/`0` here would silently run as `is_null` instead of negating
         // it — the caller wants `is_not_null` for that.
         DbFilterOp::IsNull | DbFilterOp::IsNotNull => match raw {
@@ -498,12 +498,12 @@ mod tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    use kernel::db::{DbFilterOp, ResourceRow};
+    use crate::db::{DbFilterOp, ResourceRow};
 
     use super::{
         FieldKind, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, codes, parse,
     };
-    use crate::context::Action;
+    use crate::v1::context::Action;
 
     /// Bare `ResourceField` fixture; tests override `sortable`/`searchable`/
     /// `field_type` via struct-update syntax as needed.
@@ -546,7 +546,7 @@ mod tests {
             action: Action::Read,
             role: "user".to_owned(),
             allowed_fields,
-            row_scope: crate::context::RowScope::AllowAll,
+            row_scope: crate::v1::context::RowScope::AllowAll,
             checks: None,
         }
     }
@@ -732,7 +732,7 @@ mod tests {
         assert_eq!(opts.filters[0].kind, FieldKind::Number);
         assert!(matches!(
             opts.filters[0].value,
-            kernel::db::DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON
+            crate::db::DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON
         ));
     }
 

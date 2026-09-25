@@ -30,7 +30,7 @@ pub struct Binds {
     ///
     /// Matches `metadata_api_keys.token_hash`.
     pub token_hash: String,
-    /// `_limit` bind. Defaults to 50.
+    /// `_limit` bind. Defaults to 100.
     pub limit: i64,
     /// `_offset` bind. Defaults to 0.
     pub offset: i64,
@@ -94,7 +94,7 @@ fn split_path(path: &str) -> Result<(String, Option<Uuid>), ParseError> {
 }
 
 fn query_binds(query: &str) -> Result<(i64, i64), ParseError> {
-    let mut limit = 50_i64;
+    let mut limit = 100_i64;
     let mut offset = 0_i64;
     if query.is_empty() {
         return Ok((limit, offset));
@@ -115,7 +115,7 @@ fn query_binds(query: &str) -> Result<(i64, i64), ParseError> {
             _ => return Err(ParseError::BadQuery("filter")),
         }
     }
-    if !(1..=200).contains(&limit) {
+    if !(1..=1000).contains(&limit) {
         return Err(ParseError::BadQuery("_limit"));
     }
     if offset < 0 {

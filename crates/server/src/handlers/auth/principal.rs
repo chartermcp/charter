@@ -56,12 +56,6 @@ impl Principal {
         self.user().id
     }
 
-    /// `(kind, id)` for audit records. Not a `ledger` type, so auth doesn't
-    /// depend on the audit crate.
-    pub(crate) const fn identity(&self) -> (&'static str, Uuid) {
-        ("user", self.user_id())
-    }
-
     /// Display label for audit records.
     pub(crate) fn label(&self) -> &str {
         &self.user().name

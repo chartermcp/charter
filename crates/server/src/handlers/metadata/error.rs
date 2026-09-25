@@ -1,7 +1,7 @@
 //! JSON:API error type for the `/registry` registry handlers.
 //!
 //! Distinct from the records plane's `ServiceError`
-//! (`crate::services::resource`), which `handlers::records` maps separately —
+//! (`kernel::v1::ResourceService`), which `handlers::records` maps separately —
 //! though both render database failures through [`kernel::validation::map_db_failure`].
 
 use axum::http::StatusCode;

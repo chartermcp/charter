@@ -1,5 +1,5 @@
 //! Shared handler instrumentation for planes whose errors implement
-//! `IntoResponse`. `handlers::records` keeps its own `map_error` instead
+//! `IntoResponse`. `kernel::v1 handlers` keeps its own `map_error` instead
 //! (bespoke per-variant span tagging), so this wrapper isn't used there.
 
 use std::future::Future;
@@ -19,7 +19,7 @@ pub(crate) trait HandlerErrorCode: std::fmt::Display {
 ///
 /// The span opens before `fut` runs, so `action`/`resource` must be known up
 /// front. A handler that only learns its action partway through should open
-/// the span and branch inside instead (see `handlers::records::import`).
+/// the span and branch inside instead (see `kernel::v1 handlers::import`).
 pub(crate) async fn with_resource_span<T, E>(
     telemetry: &otel::Handle,
     action: &str,

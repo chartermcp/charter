@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::error::ImportError;
+use super::error::ImportError;
 
 /// In-memory CSV: header row + every data row as a `Vec<String>` of raw cells.
 ///

@@ -3,8 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kernel::db::{Database, ResourceField};
-use kernel::validation::{ValidationErrors, Validator};
+use crate::db::{Database, ResourceField};
+use crate::validation::{ValidationErrors, Validator};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 

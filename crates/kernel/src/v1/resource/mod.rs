@@ -6,24 +6,24 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
-use kernel::db::{
-    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, Entity, Record,
-    ResourceField, Resources,
-};
-use kernel::jobs::{Queue, QueueExt};
-use kernel::ledger::Ledger;
-use kernel::validation::{
-    DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes,
-};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::context::{ResourceContext, RowScope};
-use crate::handlers::auth::principal::Principal;
-use crate::http::list_query::ListOptions;
-use crate::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
-use crate::services::webhook::WebhookService;
+use crate::csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
+use crate::db::{
+    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, Entity, Record,
+    ResourceField, Resources,
+};
+use crate::jobs::{Queue, QueueExt};
+use crate::ledger::Ledger;
+use crate::v1::actor::Actor;
+use crate::v1::context::{ResourceContext, RowScope};
+use crate::v1::hooks::WebhookDispatch;
+use crate::v1::import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
+use crate::v1::list_query::ListOptions;
+use crate::validation::{
+    DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes,
+};
 
 mod checks;
 mod csv_staging;
@@ -32,8 +32,8 @@ mod relations;
 mod sideload;
 mod validate;
 
-pub(crate) use csv_staging::row_error_limit;
-pub(crate) use filters::{DbFilterOutcome, filters_to_db, pick_permission, project_fields};
+pub use csv_staging::row_error_limit;
+pub use filters::{DbFilterOutcome, filters_to_db, pick_permission, project_fields};
 
 const fn exceeds_max_import_rows(count: usize) -> bool {
     count > MAX_IMPORT_ROWS
@@ -81,21 +81,21 @@ fn scope_violation_in(role: &str, row: Option<usize>) -> ServiceError {
 
 /// Generic service backing `/v1/{resource}` CRUD + `/import`.
 #[derive(Clone)]
-pub(crate) struct ResourceService {
-    pub(crate) db: Arc<dyn Database>,
-    pub(crate) ledger: Arc<dyn Ledger>,
-    pub(crate) queue: Arc<dyn Queue>,
+pub struct ResourceService {
+    pub db: Arc<dyn Database>,
+    pub ledger: Arc<dyn Ledger>,
+    pub queue: Arc<dyn Queue>,
     /// Fans record mutations out to matching webhooks.
-    pub(crate) webhooks: WebhookService,
-    pub(crate) resources: Resources,
-    pub(crate) csv_imports: CsvImports,
-    pub(crate) csv_import_rows: CsvImportRows,
+    pub webhooks: Arc<dyn WebhookDispatch>,
+    pub resources: Resources,
+    pub csv_imports: CsvImports,
+    pub csv_import_rows: CsvImportRows,
 }
 
-/// Domain errors surfaced by the data-plane service; the handler in
-/// [`crate::handlers::records`] maps each variant to a JSON:API error response.
+/// Domain errors surfaced by the data-plane service; [`crate::v1::handlers`]
+/// maps each variant to a JSON:API error response.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ServiceError {
+pub enum ServiceError {
     /// Query-string / include parse failures → 400 `from_param_errors`.
     #[error("request parameters failed validation")]
     BadParams(Vec<ParamError>),
@@ -125,40 +125,40 @@ pub(crate) enum ServiceError {
 /// The JSON:API `data` envelope for a write (`create`/`replace`/`update`),
 /// owned so `attributes`/`envelope_extras` can be projected into the stored
 /// row without cloning every value.
-pub(crate) struct WriteEnvelope {
-    pub(crate) type_name: Option<String>,
-    pub(crate) attributes: Map<String, Value>,
-    pub(crate) envelope_extras: Map<String, Value>,
+pub struct WriteEnvelope {
+    pub type_name: Option<String>,
+    pub attributes: Map<String, Value>,
+    pub envelope_extras: Map<String, Value>,
 }
 
 /// A list (`index`) result: projected `data`, deduped `included` resources,
 /// and pagination inputs for the meta block.
-pub(crate) struct ListResult {
-    pub(crate) data: Vec<Value>,
-    pub(crate) included: Vec<Value>,
-    pub(crate) limit: i64,
-    pub(crate) offset: i64,
-    pub(crate) total: i64,
+pub struct ListResult {
+    pub data: Vec<Value>,
+    pub included: Vec<Value>,
+    pub limit: i64,
+    pub offset: i64,
+    pub total: i64,
 }
 
 /// A single-record read (`show`): the projected resource object plus any
 /// sideloaded `included` resources.
-pub(crate) struct ShowResult {
-    pub(crate) data: Value,
-    pub(crate) included: Vec<Value>,
+pub struct ShowResult {
+    pub data: Value,
+    pub included: Vec<Value>,
 }
 
 /// The built JSON:API `data` object for a mutation (`create`/`replace`/`update`).
-pub(crate) struct MutationResult {
-    pub(crate) data: Value,
+pub struct MutationResult {
+    pub data: Value,
 }
 
 impl ResourceService {
-    pub(crate) fn new(
+    pub fn new(
         db: Arc<dyn Database>,
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
-        webhooks: WebhookService,
+        webhooks: Arc<dyn WebhookDispatch>,
     ) -> Self {
         let resources = Resources::new(Arc::clone(&db));
         let csv_imports = CsvImports::new(Arc::clone(&db));
@@ -177,10 +177,10 @@ impl ResourceService {
     /// List records as a JSON:API collection, projecting attributes to the
     /// role-allowed fields (narrowed by `?fields=` when present) and scoping
     /// rows to the permission's `filters` (e.g. "only rows you own").
-    pub(crate) async fn index(
+    pub async fn index(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         opts: &ListOptions,
     ) -> Result<ListResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
@@ -222,7 +222,7 @@ impl ResourceService {
         };
         let (rows, total) = tokio::try_join!(list, count)?;
 
-        let sideload = self.resolve_includes(ctx, principal, opts, &rows).await?;
+        let sideload = self.resolve_includes(ctx, actor, opts, &rows).await?;
         let data: Vec<Value> = rows
             .into_iter()
             .map(|r| build_object(resource_name, r, &attribute_fields, &sideload.by_parent))
@@ -241,10 +241,10 @@ impl ResourceService {
     /// caller-allowed fields, with any requested `?include=` sideloads. A row
     /// the permission's `filters` reject is reported as `NotFound`, same as a
     /// missing id, so existence isn't leaked.
-    pub(crate) async fn show(
+    pub async fn show(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         opts: &ListOptions,
         id: Uuid,
     ) -> Result<ShowResult, ServiceError> {
@@ -266,7 +266,7 @@ impl ResourceService {
         };
 
         let sideload = self
-            .resolve_includes(ctx, principal, opts, std::slice::from_ref(&row))
+            .resolve_includes(ctx, actor, opts, std::slice::from_ref(&row))
             .await?;
         let data = build_object(resource_name, row, &ctx.allowed_fields, &sideload.by_parent);
         Ok(ShowResult {
@@ -278,7 +278,7 @@ impl ResourceService {
     async fn resolve_includes(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         opts: &ListOptions,
         rows: &[Record],
     ) -> Result<sideload::Sideload, ServiceError> {
@@ -290,7 +290,7 @@ impl ResourceService {
         }
         // Call the resolver even when `rows` is empty so include-permission
         // validation still runs, yielding 400 rather than a silent 200 [].
-        match sideload::resolve(self, ctx, principal, rows, &opts.include, &ctx.role).await {
+        match sideload::resolve(self, ctx, actor, rows, &opts.include, &ctx.role).await {
             Ok(s) => Ok(s),
             Err(sideload::SideloadError::BadRequest(errors)) => {
                 Err(ServiceError::BadParams(errors))
@@ -306,10 +306,10 @@ impl ResourceService {
 
     /// Create a record: validate `data.type`, project + validate attributes
     /// against the role-allowed fields, insert, and audit.
-    pub(crate) async fn create(
+    pub async fn create(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         envelope: WriteEnvelope,
     ) -> Result<MutationResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
@@ -324,7 +324,7 @@ impl ResourceService {
         let mut projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
-        checks::apply_checks(&mut projected, ctx.checks.as_ref(), principal)
+        checks::apply_checks(&mut projected, ctx.checks.as_ref(), actor)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &projected)
             .await
@@ -338,7 +338,7 @@ impl ResourceService {
             Ok(record) => {
                 self.record_mutation(
                     "created",
-                    principal,
+                    actor,
                     Entity {
                         kind: resource_name.to_owned(),
                         id: record.id.to_string(),
@@ -359,10 +359,10 @@ impl ResourceService {
     /// permission row-filter. Keys outside `allowed_fields` stay on the
     /// stored blob; writable keys omitted from the body are dropped
     /// (replace semantics).
-    pub(crate) async fn replace(
+    pub async fn replace(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         id: Uuid,
         envelope: WriteEnvelope,
     ) -> Result<MutationResult, ServiceError> {
@@ -391,8 +391,8 @@ impl ResourceService {
             merged.remove(&field.name);
         }
         merged.extend(projected);
-        kernel::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
-        checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
+        crate::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
@@ -413,7 +413,7 @@ impl ResourceService {
             Ok(Some(record)) => {
                 self.record_mutation(
                     "replaced",
-                    principal,
+                    actor,
                     Entity {
                         kind: resource_name.to_owned(),
                         id: record.id.to_string(),
@@ -433,10 +433,10 @@ impl ResourceService {
 
     /// Partial update: only supplied attributes are validated and shallow-
     /// merged over the existing row's `data`; absent fields are preserved.
-    pub(crate) async fn update(
+    pub async fn update(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         id: Uuid,
         envelope: WriteEnvelope,
     ) -> Result<MutationResult, ServiceError> {
@@ -461,11 +461,11 @@ impl ResourceService {
             Map::new()
         };
         merged.extend(projected);
-        kernel::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
+        crate::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
         // Re-stamp ownership on every patch, not just on create: a partial
         // update must not be a way to drift a checked field off its
         // server-injected value.
-        checks::apply_checks(&mut merged, ctx.checks.as_ref(), principal)
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
@@ -484,7 +484,7 @@ impl ResourceService {
             Ok(Some(record)) => {
                 self.record_mutation(
                     "updated",
-                    principal,
+                    actor,
                     Entity {
                         kind: resource_name.to_owned(),
                         id: record.id.to_string(),
@@ -504,10 +504,10 @@ impl ResourceService {
 
     /// Soft-delete a record (sets `deleted_at`). Rows the caller can't see
     /// yield `NotFound` — never 403 — to avoid leaking row existence.
-    pub(crate) async fn destroy(
+    pub async fn destroy(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         id: Uuid,
     ) -> Result<(), ServiceError> {
         let resource_name = ctx.resource.name.as_str();
@@ -519,7 +519,7 @@ impl ResourceService {
             Ok(true) => {
                 self.record_mutation(
                     "deleted",
-                    principal,
+                    actor,
                     Entity {
                         kind: resource_name.to_owned(),
                         id: existing.id.to_string(),
@@ -607,17 +607,16 @@ impl ResourceService {
     /// Append a best-effort audit record; ledger failures are logged and
     /// swallowed so they never turn a successful write into an error.
     async fn audit(&self, action: String, subject: Option<Entity>, object: Entity, data: Value) {
-        crate::services::audit::append(
-            &self.ledger,
-            AppendRecord {
-                action,
-                subject,
-                object: Some(object),
-                data: Some(data),
-                ..Default::default()
-            },
-        )
-        .await;
+        let rec = AppendRecord {
+            action: action.clone(),
+            subject,
+            object: Some(object),
+            data: Some(data),
+            ..Default::default()
+        };
+        if let Err(err) = self.ledger.append(rec).await {
+            tracing::warn!(error = %err, action, "ledger append failed");
+        }
     }
 
     /// Fan a successful mutation out to the audit ledger and matching webhooks
@@ -625,7 +624,7 @@ impl ResourceService {
     async fn record_mutation(
         &self,
         verb: &str,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         entity: Entity,
         before: Option<Value>,
         after: Option<Value>,
@@ -633,7 +632,7 @@ impl ResourceService {
         let event = format!("{}.{verb}", entity.kind);
         self.audit(
             event.clone(),
-            principal.map(user_subject),
+            actor.map(user_subject),
             entity.clone(),
             match (&before, &after) {
                 (Some(before), Some(after)) => json!({ "before": before, "after": after }),
@@ -643,13 +642,13 @@ impl ResourceService {
             },
         )
         .await;
-        let actor = principal.map(|p| {
+        let actor_payload = actor.map(|p| {
             json!({
-                "userId": p.user_id().to_string(),
-                "role": p.role(),
+                "userId": p.user_id.to_string(),
+                "role": p.role,
             })
         });
-        let trace = self.webhooks.telemetry.trace_context().map(|t| {
+        let trace = self.webhooks.trace_context().map(|t| {
             json!({
                 "traceId": t.trace_id(),
                 "spanId": t.span_id(),
@@ -662,7 +661,7 @@ impl ResourceService {
             "id": entity.id,
             "before": before,
             "after": after,
-            "actor": actor,
+            "actor": actor_payload,
             "trace": trace,
         });
         self.webhooks.dispatch_event(&event, payload).await;
@@ -671,20 +670,16 @@ impl ResourceService {
     /// Synchronously analyze the uploaded CSV against the role-visible schema
     /// and return a structured preview report.
     #[expect(clippy::unused_self)]
-    pub(crate) fn import_preview(
-        &self,
-        ctx: &ResourceContext,
-        parsed: &ParsedCsv,
-    ) -> PreviewReport {
+    pub fn import_preview(&self, ctx: &ResourceContext, parsed: &ParsedCsv) -> PreviewReport {
         preview(parsed, &ctx.allowed_fields)
     }
 
     /// Strictly validate every CSV row, stage the rows, dispatch a job batch
     /// of ≤10-row inserts, and stamp the batch id.
-    pub(crate) async fn import_dispatch(
+    pub async fn import_dispatch(
         &self,
         ctx: &ResourceContext,
-        principal: Option<&Principal>,
+        actor: Option<&Actor>,
         parsed: &ParsedCsv,
         created_by: Option<Uuid>,
         resource_name: &str,
@@ -705,8 +700,8 @@ impl ResourceService {
         // otherwise `checks` (e.g. `author_id: claim:id`) would be enforced on
         // every write path except the bulk one.
         for row in &mut validated {
-            kernel::registry::values::apply_generated(&ctx.allowed_fields, &mut row.attributes);
-            checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), principal)
+            crate::registry::values::apply_generated(&ctx.allowed_fields, &mut row.attributes);
+            checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), actor)
                 .map_err(ServiceError::Validation)?;
             relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &row.attributes)
                 .await
@@ -730,8 +725,8 @@ impl ResourceService {
                 .await?;
 
         // Captured once so every job in the batch links back to the request
-        // that triggered the import, same as `WebhookService::dispatch_event`.
-        let trace = self.webhooks.telemetry.trace_context();
+        // that triggered the import, same as webhook dispatch.
+        let trace = self.webhooks.trace_context();
         let jobs: Vec<ImportBatchJob> = row_ids
             .chunks(ROWS_PER_JOB)
             .map(|chunk| ImportBatchJob {
@@ -775,17 +770,17 @@ impl ResourceService {
 }
 
 /// Summary of a dispatched CSV import, rendered as the `202 Accepted` body.
-pub(crate) struct ImportDispatch {
-    pub(crate) import_id: Uuid,
-    pub(crate) batch_id: Uuid,
-    pub(crate) total_rows: i32,
-    pub(crate) batch_count: usize,
-    pub(crate) rows_per_job: usize,
+pub struct ImportDispatch {
+    pub import_id: Uuid,
+    pub batch_id: Uuid,
+    pub total_rows: i32,
+    pub batch_count: usize,
+    pub rows_per_job: usize,
 }
 
 /// Build a JSON:API resource object `{ type, id, attributes }` from a record
 /// row, projecting `record.data` to `attribute_fields`.
-pub(crate) fn to_resource_object(
+pub fn to_resource_object(
     resource: &str,
     record: Record,
     attribute_fields: &[ResourceField],
@@ -847,18 +842,18 @@ fn select_attribute_fields<'a>(
 
 /// Who to record against an audit entry, or nothing for an anonymous call.
 /// `kind` separates a person from a machine identity.
-fn user_subject(principal: &Principal) -> Entity {
-    let (kind, id) = principal.identity();
+fn user_subject(actor: &Actor) -> Entity {
+    let (kind, id) = actor.identity();
     Entity {
         kind: kind.to_owned(),
         id: id.to_string(),
-        label: Some(principal.label().to_owned()),
+        label: Some(actor.label.clone()),
     }
 }
 
-/// Describe a [`DatabaseError`] for [`kernel::validation::map_db_failure`], the mapping
+/// Describe a [`DatabaseError`] for [`crate::validation::map_db_failure`], the mapping
 /// the registry plane and the import job also render through.
-pub(crate) fn db_failure(err: &DatabaseError) -> DbFailure<'_> {
+pub fn db_failure(err: &DatabaseError) -> DbFailure<'_> {
     match err {
         DatabaseError::UniqueViolation { constraint, detail } => DbFailure::Unique {
             constraint: constraint.as_deref(),

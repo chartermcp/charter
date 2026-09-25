@@ -2,8 +2,8 @@
 //! (`csv_imports` + `csv_import_rows`) ahead of job dispatch, and stamps the
 //! `csv_imports.batch_id` once the queue accepts the batch.
 
-use csv_import::ValidatedRow;
-use kernel::db::{CreateCsvImport, CreateCsvImportRow};
+use crate::csv_import::ValidatedRow;
+use crate::db::{CreateCsvImport, CreateCsvImportRow};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -110,6 +110,6 @@ pub(super) async fn stamp_batch_id(
 
 /// Soft cap on per-row CSV validation errors, exposed so the handler applies
 /// the same truncation to the row-error list it renders.
-pub(crate) const fn row_error_limit() -> usize {
+pub const fn row_error_limit() -> usize {
     ROW_ERROR_LIMIT
 }

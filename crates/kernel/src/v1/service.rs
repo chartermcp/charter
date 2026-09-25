@@ -86,7 +86,7 @@ async fn handle(
         ),
         Ok(ReadOutcome::Unauthenticated) => json_response(
             StatusCode::UNAUTHORIZED,
-            r#"{"errors":[{"status":"401","code":"unauthorized","title":"Unauthorized","detail":"api key rejected"}]}"#,
+            r#"{"errors":[{"status":"401","code":"unauthenticated","title":"Unauthorized","detail":"api key rejected"}]}"#,
         ),
         Ok(ReadOutcome::Forbidden) => json_response(
             StatusCode::FORBIDDEN,
@@ -96,7 +96,7 @@ async fn handle(
             tracing::error!(error = %err, "v1 read failed");
             json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                r#"{"errors":[{"status":"500","code":"internal","title":"Internal Server Error","detail":"query failed"}]}"#,
+                r#"{"errors":[{"status":"500","code":"internal_error","title":"Internal Server Error","detail":"query failed"}]}"#,
             )
         }
     }
@@ -106,7 +106,7 @@ fn error_response(err: &ParseError) -> Response<Full<Bytes>> {
     match err {
         ParseError::Unauthorized => json_response(
             StatusCode::UNAUTHORIZED,
-            r#"{"errors":[{"status":"401","code":"unauthorized","title":"Unauthorized","detail":"bearer token required"}]}"#,
+            r#"{"errors":[{"status":"401","code":"unauthenticated","title":"Unauthorized","detail":"bearer token required"}]}"#,
         ),
         ParseError::BadPath => json_response(
             StatusCode::NOT_FOUND,

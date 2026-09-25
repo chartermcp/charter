@@ -1,5 +1,7 @@
 //! `kernel::v1::Runtime` against real Postgres and SQLite: one statement joins
 //! the registry, the API key's user role, the permission, and the data table.
+//!
+//! Also covers the live HTTP `/v1` mount (full-parity records Tower service).
 
 #![allow(
     clippy::unwrap_used,
@@ -15,10 +17,13 @@ use std::sync::Arc;
 
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use integration_tests::{TestApp, raw_sqlite};
+use integration_tests::{TestApp, ensure_field, raw_sqlite};
 use kernel::Pool;
 use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
-use kernel::db::{CreatePermission, CreateResource, Permissions, Resources, schema_manager};
+use kernel::db::{
+    AttachField, CreateField, CreatePermission, CreateResource, Permissions, ResourceFields,
+    Resources, schema_manager,
+};
 use kernel::v1::Runtime;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -156,6 +161,134 @@ async fn assert_role_scoped_reads(pool: Pool) {
     )
     .await;
     assert_eq!(absent.0, StatusCode::NOT_FOUND);
+}
+
+/// Live HTTP mount serves full-parity `/v1` (reads and writes).
+#[tokio::test]
+async fn http_router_serves_v1_bearer_reads_and_writes() {
+    let app = TestApp::spawn().await;
+    let pool = app.pool.clone();
+    let db = kernel::db::database_for_pool(&pool, otel::noop());
+    let name = format!("th{}", Uuid::new_v4().simple());
+    let resource = Resources::new(Arc::clone(&db))
+        .create(CreateResource {
+            name: name.clone(),
+            enabled: Some(true),
+            allow_anonymous_access: Some(false),
+            ..Default::default()
+        })
+        .await
+        .expect("create resource");
+    schema_manager(&pool)
+        .ensure_table(&name)
+        .await
+        .expect("provision data table");
+
+    let title = ensure_field(
+        &db,
+        CreateField {
+            name: "title".into(),
+            field_type: "string".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    ResourceFields::new(Arc::clone(&db))
+        .attach(AttachField {
+            resource_id: resource.id,
+            field_id: title.id,
+            ..Default::default()
+        })
+        .await
+        .expect("attach title");
+
+    let reader = Users::new(Arc::clone(&db))
+        .create(CreateUser {
+            name: "reader".into(),
+            email: format!("reader-{name}@example.com"),
+            email_verified: Some(true),
+            role: Some("reader".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create reader");
+    Permissions::new(Arc::clone(&db))
+        .create(CreatePermission {
+            resource_id: resource.id,
+            role: "reader".into(),
+            action: "read".into(),
+            fields: json!(["title"]),
+            filters: None,
+            checks: None,
+        })
+        .await
+        .expect("grant reader");
+    Permissions::new(Arc::clone(&db))
+        .create(CreatePermission {
+            resource_id: resource.id,
+            role: "reader".into(),
+            action: "create".into(),
+            fields: json!(["title"]),
+            filters: None,
+            checks: None,
+        })
+        .await
+        .expect("grant create");
+
+    let reader_token = "crt_http_reader";
+    ApiKeys::new(Arc::clone(&db))
+        .create(CreateApiKey {
+            user_id: reader.id,
+            name: Some("reader".into()),
+            token_prefix: "crt_ht".into(),
+            token_hash: server::tokens::hash_api_key(reader_token),
+            expires_at: None,
+        })
+        .await
+        .expect("reader key");
+
+    db.insert(&name, &json!({"title": "Via HTTP", "secret": "x"}))
+        .await
+        .expect("seed row");
+
+    let list = app
+        .client
+        .get(app.url(&format!("/v1/{name}")))
+        .header(header::AUTHORIZATION, format!("Bearer {reader_token}"))
+        .send()
+        .await
+        .expect("list");
+    assert_eq!(list.status(), StatusCode::OK, "HTTP /v1 must serve records");
+    let body: Value = list.json().await.expect("json");
+    assert_eq!(body["data"][0]["attributes"]["title"], "Via HTTP");
+    assert!(body["data"][0]["attributes"].get("secret").is_none());
+
+    // Writes go through the same full-parity mount (not one-SQL 501).
+    let create = app
+        .client
+        .post(app.url(&format!("/v1/{name}")))
+        .header(header::AUTHORIZATION, format!("Bearer {reader_token}"))
+        .header(header::CONTENT_TYPE, "application/vnd.api+json")
+        .json(&json!({"data":{"type": name, "attributes":{"title":"created"}}}))
+        .send()
+        .await
+        .expect("create");
+    assert_eq!(create.status(), StatusCode::CREATED, "{}", create.status());
+}
+
+/// Missing resource on the live `/v1` mount is JSON:API 404.
+#[tokio::test]
+async fn http_router_v1_missing_resource_is_not_found() {
+    let app = TestApp::spawn().await;
+    let response = app
+        .client
+        .get(app.url("/v1/definitely_missing_resource_zz"))
+        .send()
+        .await
+        .expect("get");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["errors"][0]["code"], "not_found");
 }
 
 async fn call(

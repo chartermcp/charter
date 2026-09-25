@@ -50,9 +50,9 @@ pub struct AppState {
     resources: ResourceCache,
     /// Defaults to `otel::noop()`.
     telemetry: otel::Handle,
-    /// Scaffold `/v1` Tower service. Live routes still use axum handlers;
-    /// cutover will nest this under `/v1` instead.
-    runtime: Runtime,
+    /// One-SQL `/v1` Runtime (bearer list/show). Direct oneshot tests and
+    /// future kernel growth use this; live HTTP uses [`Self::runtime`].
+    kernel_runtime: Runtime,
 }
 
 impl AppState {
@@ -114,7 +114,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            runtime: Runtime::new(pool),
+            kernel_runtime: Runtime::new(pool),
         }
     }
 
@@ -144,7 +144,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            runtime: Runtime::new(pool),
+            kernel_runtime: Runtime::new(pool),
         })
     }
 
@@ -168,7 +168,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            runtime: Runtime::new(pool),
+            kernel_runtime: Runtime::new(pool),
         }
     }
 
@@ -268,20 +268,32 @@ impl AppState {
         crate::services::webhook::WebhookService::new(self.db(), self.queue(), self.telemetry())
     }
 
-    /// The dynamic record data-plane service, built on demand.
-    pub(crate) fn records(&self) -> crate::services::resource::ResourceService {
-        crate::services::resource::ResourceService::new(
+    /// Full-parity `/v1` Tower service (`kernel::v1` handlers + `resource_context`).
+    ///
+    /// Nested at `/v1` by [`crate::router`].
+    pub fn runtime(&self) -> axum::Router {
+        crate::router::v1_records_service(self.clone())
+    }
+
+    /// One-SQL bearer list/show Runtime. Independent of the live HTTP mount.
+    #[must_use]
+    pub fn kernel_runtime(&self) -> Runtime {
+        self.kernel_runtime.clone()
+    }
+}
+
+impl kernel::v1::RecordsState for AppState {
+    fn records_telemetry(&self) -> otel::Handle {
+        Arc::clone(&self.telemetry)
+    }
+
+    fn resource_service(&self) -> kernel::v1::ResourceService {
+        kernel::v1::ResourceService::new(
             self.db(),
             self.ledger(),
             self.queue(),
-            self.webhooks(),
+            Arc::new(self.webhooks()),
         )
-    }
-
-    /// The scaffold `/v1` Tower service. Not yet serving live traffic.
-    #[must_use]
-    pub fn runtime(&self) -> Runtime {
-        self.runtime.clone()
     }
 }
 
