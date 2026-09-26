@@ -25,16 +25,17 @@ const COMPOSE_FILE: &str = "compose.yaml";
 const ENV_FILE: &str = ".env";
 const GITIGNORE_FILE: &str = ".gitignore";
 
-/// Fallback when an API name has no characters usable in a Postgres identifier.
+/// Fallback when an API name has no characters usable in a Compose Postgres identifier.
 const FALLBACK_SLUG: &str = "charter";
 
 /// Set up a new Charter project
 ///
-/// Writes a compose.yaml with Postgres and a Grafana/OTel stack ready to
-/// start, a .env pointing at them, and a .gitignore that keeps the .env out
-/// of git, into the directory given as PATH or the current one. Prompts for
-/// an API name, offers to start a git repository, and prints the command that
-/// registers the MCP server with any agent CLI found on this machine.
+/// Writes a .env with a SQLite database URL, signing key, and MCP role; an
+/// optional compose.yaml with Postgres and a Grafana/OTel stack for later; and
+/// a .gitignore that keeps the .env out of git. Prompts for an API name, offers
+/// to start a git repository, and prints the command that registers the MCP
+/// server with any agent CLI found on this machine. Does not ask you to choose
+/// a database — SQLite is the default; Compose is there when you want Postgres.
 ///
 /// Safe to re-run: a file that already exists is left alone and reported as
 /// skipped, unless --force is given. Run charter dev next.
@@ -91,14 +92,14 @@ impl SetupArgs {
             output::status(format_args!("docker found"))?;
         } else {
             output::warn(format_args!(
-                "docker not found on PATH — compose.yaml was written anyway; \
-                 install Docker to run it"
+                "docker not found on PATH — compose.yaml was written for optional \
+                 Postgres later; install Docker if you want to run it"
             ))?;
         }
 
         maybe_git_init(&project_dir, yes)?;
 
-        clients::report_registration_commands(&project_dir)?;
+        clients::report_registration_commands(&project_dir, &slug)?;
         print_next_steps(self.path.as_deref(), &project_dir, &cwd)?;
         Ok(())
     }
@@ -183,23 +184,11 @@ fn prompt_name_on(
     Ok(name)
 }
 
-/// An API name reduced to something usable as a Postgres role and database
-/// name unquoted: lowercase, no runs of separators, never leading with a digit.
+/// An API name reduced to something usable as a Compose Postgres role,
+/// database name, and MCP server id: lowercase, no runs of separators, never
+/// leading with a digit.
 fn slug(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else if !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    let out = out.trim_matches('_');
-    match out.chars().next() {
-        None => FALLBACK_SLUG.to_owned(),
-        Some(first) if first.is_ascii_digit() => format!("_{out}"),
-        Some(_) => out.to_owned(),
-    }
+    crate::settings::slug_name(name)
 }
 
 /// Keep the generated `.env` — which holds the database password — out of git,
@@ -287,10 +276,13 @@ fn print_next_steps(path_arg: Option<&Path>, project_dir: &Path, cwd: &Path) -> 
         Some(path) if project_dir != cwd => format!("  cd {}\n", path.display()),
         _ => String::new(),
     };
-    // `charter mcp` and `charter dev` both apply the schema on startup,
-    // so `charter migrate` isn't a step a new project has to take.
+    // SQLite is ready immediately; Compose Postgres is optional. `charter mcp`
+    // and `charter dev` both apply the schema on startup, so `charter migrate`
+    // isn't a step a new project has to take.
     output::status(format_args!(
-        "\nNext steps:\n{cd}  docker compose up -d\n  charter dev"
+        "\nNext steps:\n{cd}  charter dev\n\n\
+         Optional Postgres later:\n  docker compose up -d\n  \
+         # then set DATABASE_URL in .env to the postgres:// URL matching compose.yaml"
     ))
 }
 

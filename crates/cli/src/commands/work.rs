@@ -20,8 +20,8 @@ Examples:
 /// in-process instead, which is enough for a single-process deployment.
 ///
 /// Applies the database schema first, the same way `charter serve` does (safe to
-/// re-run). The database comes from DATABASE_URL, read from the environment or
-/// ./.env.
+/// re-run). The database comes from DATABASE_URL when set; otherwise
+/// sqlite:./charter.db.
 // clap renders these doc comments verbatim as help text, so rustdoc's backtick
 // convention would put literal backticks in front of the user.
 #[expect(clippy::doc_markdown)]

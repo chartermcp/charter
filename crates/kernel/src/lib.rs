@@ -29,7 +29,7 @@ pub mod validation;
 
 pub use boot::Kernel;
 pub use connect::{
-    ConnectOptions, DEFAULT_DEV_SQLITE_URL, DEFAULT_MAX_CONNECTIONS, Dialect, Error, Pool,
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, DEFAULT_SQLITE_URL, Dialect, Error, Pool,
     RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, STANDARD_COLUMNS_SQLITE, connect,
     dialect_for_url,
 };

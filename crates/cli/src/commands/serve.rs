@@ -12,7 +12,7 @@ Examples:
   charter serve --no-worker
 
 Environment:
-  DATABASE_URL                  Postgres connection URL (required)
+  DATABASE_URL                  Postgres or SQLite URL [default: sqlite:./charter.db]
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]";
@@ -21,8 +21,8 @@ Environment:
 ///
 /// Serves the REST API, the OpenAPI document, the docs page, the llms.txt
 /// endpoints, and the MCP endpoint from a single process, backed by the
-/// Postgres database named by DATABASE_URL, read from the environment or
-/// ./.env.
+/// database named by DATABASE_URL (postgres://… or sqlite:…), read from the
+/// environment or ./.env. When DATABASE_URL is unset, uses sqlite:./charter.db.
 ///
 /// Every surface is enabled by default; the --no-* flags turn individual ones
 /// off. For local work reach for `charter dev`, which enables everything and

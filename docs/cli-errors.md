@@ -77,7 +77,7 @@ The environment and config files.
 
 | Code | Exit | Fires when | What to do |
 | --- | --- | --- | --- |
-| `config.missing_env` | 5 | A required environment variable is unset, almost always `DATABASE_URL`. | Add it to `.env`, or export it. `DATABASE_URL` looks like `postgres://user:pass@host:5432/db`. |
+| `config.missing_env` | 5 | A required environment variable is unset. | Add it to `.env`, or export it. |
 | `config.invalid_env` | 5 | A variable is set to something that doesn't parse, e.g. a non-numeric port. | The message names the variable and the value it got. |
 | `config.env_file_unreadable` | 5 | `--env-file` names a file the CLI cannot read. | Check the path. The implicit `./.env` is optional, so its absence is never an error. |
 | `config.env_file_malformed` | 5 | An env-file line is not `KEY=VALUE`. Reported as `path:line`. | Fix that line. The parser skips blank lines and `#` comments, and accepts `export KEY=VALUE`. |

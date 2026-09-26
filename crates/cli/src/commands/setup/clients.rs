@@ -9,11 +9,12 @@ use crate::output;
 
 /// One agent CLI Charter knows how to register itself with: the binary to
 /// look for, its display label, and how to render the registration command
-/// for a resolved `charter` invocation and an absolute `.env` path.
+/// for a resolved `charter` invocation, an absolute `.env` path, and the
+/// MCP server name (from the project slug).
 struct Client {
     binary: &'static str,
     label: &'static str,
-    render: fn(&str, &str) -> String,
+    render: fn(&str, &str, &str) -> String,
 }
 
 /// `--` appears in every rendered command because `--env-file` starts with
@@ -37,16 +38,16 @@ const CLIENTS: &[Client] = &[
     },
 ];
 
-fn claude_command(charter: &str, env_path: &str) -> String {
-    format!("claude mcp add charter -- {charter} --env-file {env_path} mcp")
+fn claude_command(charter: &str, env_path: &str, server_name: &str) -> String {
+    format!("claude mcp add {server_name} -- {charter} --env-file {env_path} mcp")
 }
 
-fn codex_command(charter: &str, env_path: &str) -> String {
-    format!("codex mcp add charter -- {charter} --env-file {env_path} mcp")
+fn codex_command(charter: &str, env_path: &str, server_name: &str) -> String {
+    format!("codex mcp add {server_name} -- {charter} --env-file {env_path} mcp")
 }
 
-fn gemini_command(charter: &str, env_path: &str) -> String {
-    format!("gemini mcp add -s project charter -- {charter} --env-file {env_path} mcp")
+fn gemini_command(charter: &str, env_path: &str, server_name: &str) -> String {
+    format!("gemini mcp add -s project {server_name} -- {charter} --env-file {env_path} mcp")
 }
 
 /// Whether `cmd` is an executable file in some directory on `PATH`.
@@ -142,8 +143,11 @@ fn is_build_artifact(path: &Path) -> bool {
 
 /// Detect installed agent CLIs and print, to stderr, the command that
 /// registers `charter mcp` with each — or a generic config snippet when none
-/// are found.
-pub(super) fn report_registration_commands(project_dir: &Path) -> crate::Result<()> {
+/// are found. `server_name` is the project slug used as the MCP server id.
+pub(super) fn report_registration_commands(
+    project_dir: &Path,
+    server_name: &str,
+) -> crate::Result<()> {
     // `project_dir` may have been given as a relative PATH argument, so the
     // printed command needs an absolute `.env` to work from any directory.
     let env_path = std::fs::canonicalize(project_dir)
@@ -158,21 +162,31 @@ pub(super) fn report_registration_commands(project_dir: &Path) -> crate::Result<
     let found: Vec<(&str, String)> = CLIENTS
         .iter()
         .filter(|client| on_path(client.binary))
-        .map(|client| (client.label, (client.render)(&charter, &env_path_str)))
+        .map(|client| {
+            (
+                client.label,
+                (client.render)(&charter, &env_path_str, server_name),
+            )
+        })
         .collect();
 
-    let block = render_block(&found, &env_path, &charter);
+    let block = render_block(&found, &env_path, &charter, server_name);
     output::status(format_args!("{block}"))
 }
 
 /// Assemble the printed block from an already-resolved client list, so the
 /// formatting is testable without touching the real `PATH` or filesystem.
-fn render_block(found: &[(&str, String)], env_path: &Path, charter: &str) -> String {
+fn render_block(
+    found: &[(&str, String)],
+    env_path: &Path,
+    charter: &str,
+    server_name: &str,
+) -> String {
     if found.is_empty() {
         return format!(
             "\nNo supported agent CLI found on PATH (looked for claude, codex, gemini).\n\
              Add this to your MCP client's config by hand:\n\n{}",
-            indent(&fallback_config(charter, env_path))
+            indent(&fallback_config(charter, env_path, server_name))
         );
     }
 
@@ -185,11 +199,12 @@ fn render_block(found: &[(&str, String)], env_path: &Path, charter: &str) -> Str
 }
 
 /// The generic MCP client config, for when no known agent CLI was found.
-fn fallback_config(charter: &str, env_path: &Path) -> String {
+fn fallback_config(charter: &str, env_path: &Path, server_name: &str) -> String {
     let command = json_string(charter);
     let env = json_string(&env_path.display().to_string());
+    let name = json_string(server_name);
     format!(
-        "{{\n  \"mcpServers\": {{\n    \"charter\": {{\n      \"command\": {command},\n      \
+        "{{\n  \"mcpServers\": {{\n    {name}: {{\n      \"command\": {command},\n      \
          \"args\": [\"--env-file\", {env}, \"mcp\"]\n    }}\n  }}\n}}"
     )
 }
@@ -232,24 +247,24 @@ mod tests {
     #[test]
     fn claude_command_carries_the_separator_and_env_file() {
         assert_eq!(
-            claude_command("charter", "/abs/.env"),
-            "claude mcp add charter -- charter --env-file /abs/.env mcp"
+            claude_command("charter", "/abs/.env", "dublin_rentals"),
+            "claude mcp add dublin_rentals -- charter --env-file /abs/.env mcp"
         );
     }
 
     #[test]
     fn codex_command_carries_the_separator_and_env_file() {
         assert_eq!(
-            codex_command("charter", "/abs/.env"),
-            "codex mcp add charter -- charter --env-file /abs/.env mcp"
+            codex_command("charter", "/abs/.env", "dublin_rentals"),
+            "codex mcp add dublin_rentals -- charter --env-file /abs/.env mcp"
         );
     }
 
     #[test]
     fn gemini_command_scopes_to_the_project_and_carries_the_separator() {
         assert_eq!(
-            gemini_command("charter", "/abs/.env"),
-            "gemini mcp add -s project charter -- charter --env-file /abs/.env mcp"
+            gemini_command("charter", "/abs/.env", "dublin_rentals"),
+            "gemini mcp add -s project dublin_rentals -- charter --env-file /abs/.env mcp"
         );
     }
 
@@ -325,16 +340,16 @@ mod tests {
         let found = vec![
             (
                 "Claude Code",
-                "claude mcp add charter -- charter --env-file /abs/.env mcp".to_owned(),
+                "claude mcp add dublin_rentals -- charter --env-file /abs/.env mcp".to_owned(),
             ),
             (
                 "Codex CLI",
-                "codex mcp add charter -- charter --env-file /abs/.env mcp".to_owned(),
+                "codex mcp add dublin_rentals -- charter --env-file /abs/.env mcp".to_owned(),
             ),
         ];
         let env_path = Path::new("/abs/.env");
 
-        let block = render_block(&found, env_path, "charter");
+        let block = render_block(&found, env_path, "charter", "dublin_rentals");
 
         assert!(
             block.contains("Detected AI coding agents on PATH:"),
@@ -342,12 +357,12 @@ mod tests {
         );
         assert!(block.contains("✓ Claude Code"), "{block}");
         assert!(
-            block.contains("claude mcp add charter -- charter --env-file /abs/.env mcp"),
+            block.contains("claude mcp add dublin_rentals -- charter --env-file /abs/.env mcp"),
             "{block}"
         );
         assert!(block.contains("✓ Codex CLI"), "{block}");
         assert!(
-            block.contains("codex mcp add charter -- charter --env-file /abs/.env mcp"),
+            block.contains("codex mcp add dublin_rentals -- charter --env-file /abs/.env mcp"),
             "{block}"
         );
     }
@@ -358,6 +373,7 @@ mod tests {
             &[],
             Path::new(r"C:\Users\dev\api\.env"),
             r"C:\bin\charter.exe",
+            "charter",
         );
 
         assert!(block.contains(r"C:\\bin\\charter.exe"), "{block}");
@@ -370,7 +386,7 @@ mod tests {
     fn render_block_falls_back_to_json_when_nothing_is_found() {
         let env_path = Path::new("/abs/.env");
 
-        let block = render_block(&[], env_path, "charter");
+        let block = render_block(&[], env_path, "charter", "dublin_rentals");
 
         assert!(
             block.contains("No supported agent CLI found on PATH"),
@@ -380,6 +396,7 @@ mod tests {
         assert!(block.contains("codex"), "{block}");
         assert!(block.contains("gemini"), "{block}");
         assert!(block.contains("\"command\": \"charter\""), "{block}");
+        assert!(block.contains("\"dublin_rentals\":"), "{block}");
         assert!(
             block.contains("\"args\": [\"--env-file\", \"/abs/.env\", \"mcp\"]"),
             "{block}"

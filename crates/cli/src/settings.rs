@@ -4,6 +4,9 @@
 //! connection URL carries credentials, which should never land in shell
 //! history or `ps`.
 
+/// Default MCP server name when `CHARTER_API_NAME` is unset or empty.
+pub(crate) const DEFAULT_MCP_SERVER_NAME: &str = "charter";
+
 /// `lookup` is taken explicitly rather than read from the environment
 /// directly, so tests can drive it without mutating process globals.
 fn required(
@@ -19,26 +22,60 @@ fn required(
 
 /// The database connection URL that every database-backed subcommand needs.
 ///
-/// Accepts `postgres://…` / `postgresql://…` / `sqlite:…`.
+/// Accepts `postgres://…` / `postgresql://…` / `sqlite:…`. An unset or empty
+/// `DATABASE_URL` falls back to [`kernel::db::DEFAULT_SQLITE_URL`].
 ///
 /// # Errors
 ///
-/// Returns an error when `DATABASE_URL` is unset.
+/// Returns an error when `DATABASE_URL` is set to a non-Unicode value.
 pub(crate) fn database_url() -> crate::Result<String> {
-    required("DATABASE_URL", |key| std::env::var(key))
+    database_url_from(|key| std::env::var(key))
 }
 
-/// Like [`database_url`], but for `charter dev`: an unset or empty
-/// `DATABASE_URL` falls back to [`kernel::db::DEFAULT_DEV_SQLITE_URL`].
-pub(crate) fn database_url_or_dev_default() -> crate::Result<String> {
-    match std::env::var("DATABASE_URL") {
+/// Resolve `DATABASE_URL` from `lookup`, falling back to the SQLite default
+/// when the variable is unset or empty. Injected so tests can drive it without
+/// mutating process globals.
+fn database_url_from(
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> crate::Result<String> {
+    match lookup("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => Ok(url),
         Ok(_) | Err(std::env::VarError::NotPresent) => {
-            Ok(kernel::db::DEFAULT_DEV_SQLITE_URL.to_owned())
+            Ok(kernel::db::DEFAULT_SQLITE_URL.to_owned())
         }
-        Err(std::env::VarError::NotUnicode(_)) => {
-            required("DATABASE_URL", |key| std::env::var(key))
+        Err(std::env::VarError::NotUnicode(_)) => required("DATABASE_URL", lookup),
+    }
+}
+
+/// An API / project display name reduced to an identifier usable as an MCP
+/// server name (and Compose Postgres role): lowercase, separators become `_`,
+/// never empty, never leading with a digit.
+pub(crate) fn slug_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
         }
+    }
+    let out = out.trim_matches('_');
+    match out.chars().next() {
+        None => DEFAULT_MCP_SERVER_NAME.to_owned(),
+        Some(first) if first.is_ascii_digit() => format!("_{out}"),
+        Some(_) => out.to_owned(),
+    }
+}
+
+/// MCP registration name from `CHARTER_API_NAME`, or [`DEFAULT_MCP_SERVER_NAME`].
+pub(crate) fn mcp_server_name() -> String {
+    mcp_server_name_from(|key| std::env::var(key))
+}
+
+fn mcp_server_name_from(lookup: impl Fn(&str) -> Result<String, std::env::VarError>) -> String {
+    match lookup("CHARTER_API_NAME") {
+        Ok(name) if !name.trim().is_empty() => slug_name(&name),
+        _ => DEFAULT_MCP_SERVER_NAME.to_owned(),
     }
 }
 
@@ -164,8 +201,7 @@ mod tests {
 
     // Each test injects its own `lookup` closure instead of touching the
     // process environment, so nothing races with a sibling test in the same
-    // binary; `database_url()` itself is untested for absence since it reads
-    // a fixed key through the real `std::env::var`.
+    // binary.
 
     fn absent(_: &str) -> Result<String, std::env::VarError> {
         Err(std::env::VarError::NotPresent)
@@ -191,6 +227,34 @@ mod tests {
         .unwrap();
 
         assert_eq!(value, "postgres://localhost/db");
+    }
+
+    #[test]
+    fn database_url_falls_back_when_unset() {
+        let url = database_url_from(absent).unwrap();
+
+        assert_eq!(url, kernel::db::DEFAULT_SQLITE_URL);
+    }
+
+    #[test]
+    fn database_url_falls_back_when_empty() {
+        let url = database_url_from(|_| Ok(String::new())).unwrap();
+
+        assert_eq!(url, kernel::db::DEFAULT_SQLITE_URL);
+    }
+
+    #[test]
+    fn database_url_falls_back_when_whitespace_only() {
+        let url = database_url_from(|_| Ok("   ".to_owned())).unwrap();
+
+        assert_eq!(url, kernel::db::DEFAULT_SQLITE_URL);
+    }
+
+    #[test]
+    fn database_url_keeps_an_explicit_value() {
+        let url = database_url_from(|_| Ok("postgres://localhost/db".to_owned())).unwrap();
+
+        assert_eq!(url, "postgres://localhost/db");
     }
 
     #[test]
@@ -265,5 +329,43 @@ mod tests {
         assert_eq!(connection_label("sqlite:./charter.db"), "./charter.db");
         assert_eq!(connection_label("sqlite:charter.db"), "charter.db");
         assert_eq!(connection_label("sqlite::memory:"), ":memory:");
+    }
+
+    #[test]
+    fn slug_name_lowercases_and_replaces_separators() {
+        assert_eq!(slug_name("Dublin Rentals"), "dublin_rentals");
+        assert_eq!(slug_name("My API — v2!"), "my_api_v2");
+        assert_eq!(slug_name("  spaced  out  "), "spaced_out");
+    }
+
+    #[test]
+    fn slug_name_never_starts_with_a_digit() {
+        assert_eq!(slug_name("2026 Rentals"), "_2026_rentals");
+    }
+
+    #[test]
+    fn slug_name_falls_back_when_nothing_usable_remains() {
+        assert_eq!(slug_name("!!!"), DEFAULT_MCP_SERVER_NAME);
+    }
+
+    #[test]
+    fn mcp_server_name_defaults_when_unset() {
+        assert_eq!(mcp_server_name_from(absent), DEFAULT_MCP_SERVER_NAME);
+    }
+
+    #[test]
+    fn mcp_server_name_defaults_when_empty() {
+        assert_eq!(
+            mcp_server_name_from(|_| Ok(String::new())),
+            DEFAULT_MCP_SERVER_NAME
+        );
+    }
+
+    #[test]
+    fn mcp_server_name_slugs_the_api_name() {
+        assert_eq!(
+            mcp_server_name_from(|_| Ok("Dublin Rentals".to_owned())),
+            "dublin_rentals"
+        );
     }
 }

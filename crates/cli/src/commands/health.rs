@@ -15,9 +15,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Check that Charter is configured to run
 ///
-/// Verifies DATABASE_URL is set, with --connect that the database on the
-/// other end actually answers, and with --migrations that the schema is up
-/// to date. Exits non-zero when the configuration or connection check fails.
+/// Reports the effective database target (from DATABASE_URL, or the SQLite
+/// default when unset), with --connect that the database on the other end
+/// actually answers, and with --migrations that the schema is up to date.
+/// Exits non-zero when the connection check fails.
 ///
 /// This is what the container image's HEALTHCHECK runs: the distroless image
 /// has no shell or curl, so the binary has to probe on its own behalf.
@@ -46,9 +47,10 @@ pub(crate) struct HealthArgs {
 impl HealthArgs {
     pub(crate) fn run(&self, _ctx: &crate::Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
+        let label = crate::settings::connection_label(&database_url);
 
         if !self.connect && !self.migrations {
-            return output::status(format_args!("DATABASE_URL is set"));
+            return output::status(format_args!("database: {label}"));
         }
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -71,9 +73,7 @@ impl HealthArgs {
                 .await
                 .map_err(|e| connect_failed(&options.url, &e))?;
 
-            output::status(format_args!(
-                "DATABASE_URL is set and the database answered"
-            ))?;
+            output::status(format_args!("database: {label} answered"))?;
 
             if self.migrations {
                 let status = kernel::db::migration_status(&pool)

@@ -5,19 +5,17 @@ Charter is a CLI-first API runtime. One binary runs local development and produc
 ## Getting started
 
 You need a recent Rust toolchain. For local work, either Postgres (via Docker /
-Compose) **or** SQLite is enough — `charter dev` defaults to
+Compose) **or** SQLite is enough — every database-backed command defaults to
 `sqlite:./charter.db` when `DATABASE_URL` is unset.
 
 ```sh
 cargo install --path . --locked   # or: just install
-charter setup --yes               # compose.yaml, .env, .gitignore (optional for SQLite)
-# optional Postgres:
-docker compose up -d
+charter setup --yes               # .env (SQLite), compose.yaml, .gitignore
 charter dev                       # seeds a local admin and prints a curl
+# optional Postgres later:
+# docker compose up -d
+# set DATABASE_URL=postgres://… in .env to match compose.yaml
 ```
-
-`charter serve`, `charter migrate`, and `charter work` still require an
-explicit `DATABASE_URL` (`postgres://…` or `sqlite:…`).
 
 `charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API — or skip MCP and use the CLI / config import instead:
 
@@ -25,7 +23,7 @@ explicit `DATABASE_URL` (`postgres://…` or `sqlite:…`).
 charter import config --path examples/config.yaml --apply
 ```
 
-Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files written by `charter setup` (Postgres user, password, and database named after the project) are for local development only. Do not reuse them outside a laptop or CI sandbox.
+Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files written by `charter setup` (when you switch `.env` to the matching Postgres URL) are for local development only. Do not reuse them outside a laptop or CI sandbox.
 
 ## Features
 

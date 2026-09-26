@@ -150,8 +150,8 @@ pub const RESERVED_TABLE_PREFIX: &str = "metadata_";
 /// Pool size used when [`ConnectOptions`] doesn't override it.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 
-/// Default file URL used by `charter dev` when `DATABASE_URL` is unset.
-pub const DEFAULT_DEV_SQLITE_URL: &str = "sqlite:./charter.db";
+/// Default file URL used when `DATABASE_URL` is unset.
+pub const DEFAULT_SQLITE_URL: &str = "sqlite:./charter.db";
 
 /// Everything [`connect`] needs to open a pool. Callers resolve these
 /// (`charter serve` from env vars, tests from a container URL) and pass

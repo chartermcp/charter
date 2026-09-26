@@ -2,16 +2,6 @@ use std::sync::Arc;
 
 use mcp_server::{DatabaseService, ToolGroup, ToolInfo};
 
-/// The stanza a user pastes into `claude_desktop_config.json`.
-const CLAUDE_DESKTOP_CONFIG: &str = r#"{
-  "mcpServers": {
-    "charter": {
-      "command": "charter",
-      "args": ["mcp"]
-    }
-  }
-}"#;
-
 /// Postgres' default, left implicit in the connection label.
 /// Width of the status text before the connection target.
 const VALUE_COLUMN: usize = 28;
@@ -67,6 +57,7 @@ impl McpArgs {
             .build()?;
 
         let database_url = crate::settings::database_url()?;
+        let server_name = crate::settings::mcp_server_name();
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -91,6 +82,7 @@ impl McpArgs {
                 &crate::settings::connection_label(&options.url),
                 &mcp_server::tools(),
                 server::jobs::QUEUES,
+                &server_name,
             );
             crate::output::banner_if_tty(&banner)?;
 
@@ -127,19 +119,52 @@ impl McpArgs {
     }
 }
 
-/// The `--help` trailer: how to run the server, then what to paste into Claude
-/// Desktop to use it.
+/// The `--help` trailer: how to run the server, how to register it with a
+/// coding agent, then what to paste into Claude Desktop. The MCP server name
+/// comes from `CHARTER_API_NAME` (slugified) or defaults to `charter`.
 fn config_help() -> String {
+    config_help_for(&crate::settings::mcp_server_name())
+}
+
+fn config_help_for(server_name: &str) -> String {
     format!(
-        "Examples:\n  charter mcp\n\n\
-         Add this to claude_desktop_config.json:\n\n\
-         {CLAUDE_DESKTOP_CONFIG}"
+        "Examples:\n\
+         \x20 charter mcp\n\
+         \n\
+         Register with a coding agent (from your project directory):\n\
+         {agents}\n\
+         \n\
+         With a .env from `charter setup`:\n\
+         \x20 claude mcp add {server_name} -- charter --env-file .env mcp\n\
+         \n\
+         Or add this to claude_desktop_config.json:\n\
+         \n\
+         {config}",
+        agents = agent_register_commands(server_name),
+        config = desktop_config(server_name),
+    )
+}
+
+/// Agent CLI registration commands. Keep in sync with `setup/clients.rs`.
+fn agent_register_commands(server_name: &str) -> String {
+    format!(
+        "  claude mcp add {server_name} -- charter mcp\n\
+         \x20 codex mcp add {server_name} -- charter mcp\n\
+         \x20 gemini mcp add -s project {server_name} -- charter mcp"
+    )
+}
+
+/// The stanza a user pastes into `claude_desktop_config.json`.
+fn desktop_config(server_name: &str) -> String {
+    format!(
+        "{{\n  \"mcpServers\": {{\n    \"{server_name}\": {{\n      \"command\": \"charter\",\n      \
+         \"args\": [\"mcp\"]\n    }}\n  }}\n}}"
     )
 }
 
 /// The startup banner, as one block ready to write — built as a string, not
 /// written line by line, so nothing can interleave with a half-written banner.
-fn banner(target: &str, tools: &[ToolInfo], queues: &[&str]) -> String {
+fn banner(target: &str, tools: &[ToolInfo], queues: &[&str], server_name: &str) -> String {
     let listing: String = group(tools)
         .into_iter()
         .map(|(group, names)| tool_line(group.label(), &names))
@@ -151,7 +176,9 @@ fn banner(target: &str, tools: &[ToolInfo], queues: &[&str]) -> String {
          \x20 ✓ {count} tool{plural} registered\n\
          {listing}\
          \x20 ✓ {worker:<VALUE_COLUMN$}{queues}\n\
-         \n  Listening on stdio — add to Claude Desktop:\n\n\
+         \n  Listening on stdio. Register with a coding agent:\n\
+         {agents}\n\
+         \n  Or add to Claude Desktop:\n\n\
          {config}\n",
         version = env!("CARGO_PKG_VERSION"),
         status = "database connected",
@@ -159,7 +186,8 @@ fn banner(target: &str, tools: &[ToolInfo], queues: &[&str]) -> String {
         plural = if tools.len() == 1 { "" } else { "s" },
         worker = "worker running",
         queues = queues.join(", "),
-        config = indent(CLAUDE_DESKTOP_CONFIG),
+        agents = agent_register_commands(server_name),
+        config = indent(&desktop_config(server_name)),
     )
 }
 
@@ -251,7 +279,11 @@ mod tests {
              \x20 ✓ 2 tools registered\n\
              \x20   data     get_record, list_records\n\
              \x20 ✓ worker running              default, imports, webhooks\n\
-             \n  Listening on stdio — add to Claude Desktop:\n\n\
+             \n  Listening on stdio. Register with a coding agent:\n\
+             \x20 claude mcp add charter -- charter mcp\n\
+             \x20 codex mcp add charter -- charter mcp\n\
+             \x20 gemini mcp add -s project charter -- charter mcp\n\
+             \n  Or add to Claude Desktop:\n\n\
              \x20 {{\n\
              \x20   \"mcpServers\": {{\n\
              \x20     \"charter\": {{\n\
@@ -263,18 +295,47 @@ mod tests {
             env!("CARGO_PKG_VERSION")
         );
 
-        assert_eq!(banner("localhost/charter", &tools, QUEUES), expected);
+        assert_eq!(
+            banner("localhost/charter", &tools, QUEUES, "charter"),
+            expected
+        );
+    }
+
+    #[test]
+    fn banner_uses_a_project_server_name() {
+        let banner = banner(
+            "db/x",
+            &[tool("get_record", ToolGroup::Data)],
+            QUEUES,
+            "dublin_rentals",
+        );
+
+        assert!(
+            banner.contains("claude mcp add dublin_rentals -- charter mcp"),
+            "{banner}"
+        );
+        assert!(banner.contains("\"dublin_rentals\": {"), "{banner}");
     }
 
     #[test]
     fn one_tool_is_not_pluralised() {
-        let banner = banner("db/x", &[tool("get_record", ToolGroup::Data)], QUEUES);
+        let banner = banner(
+            "db/x",
+            &[tool("get_record", ToolGroup::Data)],
+            QUEUES,
+            "charter",
+        );
         assert!(banner.contains("✓ 1 tool registered"), "{banner}");
     }
 
     #[test]
     fn the_worker_line_lists_every_queue() {
-        let banner = banner("db/x", &[tool("get_record", ToolGroup::Data)], QUEUES);
+        let banner = banner(
+            "db/x",
+            &[tool("get_record", ToolGroup::Data)],
+            QUEUES,
+            "charter",
+        );
 
         assert!(
             banner.contains("✓ worker running              default, imports, webhooks\n"),
@@ -291,7 +352,7 @@ mod tests {
             tool("create_api_key", ToolGroup::Admin),
         ];
 
-        let banner = banner("db/x", &tools, QUEUES);
+        let banner = banner("db/x", &tools, QUEUES, "charter");
 
         assert!(banner.contains("    schema   create_resource, create_role\n"));
         assert!(banner.contains("    data     get_record\n"));
@@ -319,16 +380,47 @@ mod tests {
     }
 
     #[test]
-    fn help_trailer_carries_the_config() {
-        let help = config_help();
+    fn help_trailer_carries_agent_commands_and_desktop_config() {
+        let help = config_help_for("charter");
         assert!(help.starts_with("Examples:\n  charter mcp\n"), "{help}");
-        assert!(help.contains("claude_desktop_config.json"));
         assert!(
-            help.find("Examples:") < help.find("claude_desktop_config.json"),
+            help.contains("claude mcp add charter -- charter mcp"),
+            "{help}"
+        );
+        assert!(
+            help.contains("codex mcp add charter -- charter mcp"),
+            "{help}"
+        );
+        assert!(
+            help.contains("gemini mcp add -s project charter -- charter mcp"),
+            "{help}"
+        );
+        assert!(
+            help.contains("claude mcp add charter -- charter --env-file .env mcp"),
+            "{help}"
+        );
+        assert!(help.contains("claude_desktop_config.json"), "{help}");
+        assert!(
+            help.find("Register with a coding agent") < help.find("claude_desktop_config.json"),
             "{help}"
         );
         assert!(help.contains("\"command\": \"charter\""));
         assert!(help.contains("\"args\": [\"mcp\"]"));
+    }
+
+    #[test]
+    fn help_trailer_uses_a_project_server_name() {
+        let help = config_help_for("dublin_rentals");
+
+        assert!(
+            help.contains("claude mcp add dublin_rentals -- charter mcp"),
+            "{help}"
+        );
+        assert!(
+            help.contains("claude mcp add dublin_rentals -- charter --env-file .env mcp"),
+            "{help}"
+        );
+        assert!(help.contains("\"dublin_rentals\": {"), "{help}");
     }
 
     /// Catches a malformed derive under `cargo test` rather than at first run.

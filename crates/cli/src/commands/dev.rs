@@ -53,10 +53,9 @@ usually means it's a real deployment rather than a dev database";
 /// set, since the built-in development key is published in Charter's source.
 ///
 /// The database comes from DATABASE_URL when set; otherwise
-/// `sqlite:./charter.db`. Use `charter serve` when you need to size the
-/// connection pool or the worker threads from the environment, or to turn
-/// surfaces off. `serve` / `migrate` / `work` still require an explicit
-/// DATABASE_URL.
+/// `sqlite:./charter.db`, the same default every other database-backed
+/// command uses. Use `charter serve` when you need to size the connection
+/// pool or the worker threads from the environment, or to turn surfaces off.
 // clap prints these doc comments as help text, so no backticks.
 #[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
@@ -121,7 +120,7 @@ impl DevArgs {
                 .with_step("Or drop --host / CHARTER_HOST and stay on 127.0.0.1."));
         }
 
-        let database_url = crate::settings::database_url_or_dev_default()?;
+        let database_url = crate::settings::database_url()?;
 
         // Before the banner, so the credentials print with the startup output.
         let outcome = bootstrap_dev_admin(&database_url, self.reseed, self.force)?;

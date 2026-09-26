@@ -49,7 +49,7 @@ pub use crate::ledger::{
     ledger_for_pool,
 };
 pub use crate::{
-    ConnectOptions, DEFAULT_DEV_SQLITE_URL, DEFAULT_MAX_CONNECTIONS, Dialect, Error, Pool,
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, DEFAULT_SQLITE_URL, Dialect, Error, Pool,
     RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, STANDARD_COLUMNS_SQLITE, connect,
 };
 pub use fields::{Cardinality, CreateField, FieldRow, Fields, RelationConfig, UpdateField};

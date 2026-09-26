@@ -1,8 +1,8 @@
 # Environment variable reference
 
 Every setting Charter reads from the environment, where it reads it, and what happens when it is
-Nothing here is required except `DATABASE_URL` (and even that is optional for
-`charter dev`, which defaults to SQLite).
+Nothing here is required: when `DATABASE_URL` is unset, every database-backed
+command falls back to SQLite (`sqlite:./charter.db`).
 
 `charter` loads an env file before it parses arguments, then reads `std::env` as usual. A variable
 already set in the real environment wins over the same key in the file, so exporting in your shell
@@ -39,11 +39,12 @@ only applies when the flag is absent. Each row lists its flag so the two stay co
 
 Read by every subcommand that touches the database. Postgres (`postgres://` /
 `postgresql://`) and SQLite (`sqlite:`) are both supported; Postgres is the
-production path, SQLite is fine for `charter dev` and single-process local work.
+production path, SQLite is the zero-config default for local and single-process
+work.
 
 | Variable | Default | Controls |
 | --- | --- | --- |
-| `DATABASE_URL` | none, **required** (except `charter dev`) | Connection URL, e.g. `postgres://user:pass@host:5432/db` or `sqlite:./charter.db`. It has no flag, because a URL may carry credentials and those should not land in shell history or `ps`. Unset is `config.missing_env`, exit 5 — except `charter dev`, which falls back to `sqlite:./charter.db`. |
+| `DATABASE_URL` | `sqlite:./charter.db` | Connection URL, e.g. `postgres://user:pass@host:5432/db` or `sqlite:./charter.db`. It has no flag, because a URL may carry credentials and those should not land in shell history or `ps`. Unset or empty falls back to the SQLite default. |
 | `DATABASE_MAX_CONNECTIONS` | `10` | Pool size. `charter serve` only. |
 | `CHARTER_STATEMENT_TIMEOUT_MS` | unset | Postgres `statement_timeout` applied to pooled connections. Ignored for SQLite. `charter serve` only. |
 
@@ -54,7 +55,7 @@ production path, SQLite is fine for `charter dev` and single-process local work.
 | `CHARTER_HOST` | `--host` | `0.0.0.0` under `serve`, `127.0.0.1` under `dev` | Bind address. `dev` binds loopback only, so a development server is not reachable from the network. |
 | `CHARTER_PORT` | `-p`/`--port` | `3000` | Listen port. |
 | `CHARTER_HTTP_WORKERS` | — | available cores | HTTP worker threads. `charter serve` only. |
-| `CHARTER_API_NAME` | — | `Charter API` | Display name in the docs header. |
+| `CHARTER_API_NAME` | — | `Charter API` | Display name in the docs header. Also slugified for MCP registration (`charter mcp --help`, `charter setup`): unset/empty → `charter`. |
 | `CHARTER_BASE_URL` | — | `http://localhost:8000` | Public base URL. It builds the OAuth `redirect_uri`, sets the default post-login redirect, and counts as a trusted origin without appearing in `CHARTER_TRUSTED_ORIGINS`. Charter does not validate it as a URL. |
 
 ## Feature toggles

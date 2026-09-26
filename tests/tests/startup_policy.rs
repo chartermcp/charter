@@ -446,3 +446,62 @@ async fn a_panicking_handler_returns_500_and_the_server_keeps_serving() {
         .expect("server still listening after the panic");
     assert_eq!(after.status(), 200);
 }
+
+/// A `charter` invocation with no `DATABASE_URL` and no inherited `.env`, so
+/// the SQLite default is the only possible target.
+fn charter_without_database_url() -> Command {
+    let mut cmd = Command::new(charter_binary());
+    cmd.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    cmd.env("CHARTER_ENV_FILE", "/dev/null");
+    cmd.env_remove("DATABASE_URL");
+    cmd
+}
+
+#[tokio::test]
+async fn health_without_database_url_reports_the_sqlite_default() {
+    let mut command = charter_without_database_url();
+    command.arg("health");
+
+    let output = run_until_exit(command).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "health should not require DATABASE_URL:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("database: ./charter.db"),
+        "expected the SQLite default label, got:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("DATABASE_URL is not set"),
+        "must not fail with config.missing_env:\n{stderr}"
+    );
+}
+
+#[tokio::test]
+async fn migrate_without_database_url_creates_the_sqlite_default() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut command = charter_without_database_url();
+    command.current_dir(dir.path()).arg("migrate");
+
+    let output = run_until_exit(command).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "migrate should not require DATABASE_URL:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("DATABASE_URL is not set"),
+        "must not fail with config.missing_env:\n{stderr}"
+    );
+    assert!(
+        dir.path().join("charter.db").exists(),
+        "expected sqlite:./charter.db to be created in {}",
+        dir.path().display()
+    );
+}

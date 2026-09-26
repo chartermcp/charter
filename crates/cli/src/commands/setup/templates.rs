@@ -51,9 +51,10 @@ pub(super) fn render_compose(slug: &str) -> String {
     compose
 }
 
-/// Render `.env`: the environment, secrets, database URL, display name, and
-/// observability settings. The signing key is generated per project, so no two
-/// `charter setup` runs share one.
+/// Render `.env`: the environment, secrets, SQLite database URL, display name,
+/// and observability settings. The signing key is generated per project, so no
+/// two `charter setup` runs share one. Compose Postgres is optional — swap
+/// `DATABASE_URL` to the matching `postgres://` URL when you start it.
 pub(super) fn render_env(name: &str, slug: &str) -> String {
     let cookie_signing_key = server::generate_cookie_signing_key();
     format!(
@@ -68,8 +69,9 @@ APP_ENV=development
 # control. Changing it signs every existing session out.
 COOKIE_SIGNING_KEY={cookie_signing_key}
 
-# Matches the postgres service in compose.yaml.
-DATABASE_URL=postgres://{slug}:{slug}@localhost:5432/{slug}
+# Local default. For Compose Postgres later, start compose.yaml and switch to:
+# DATABASE_URL=postgres://{slug}:{slug}@localhost:5432/{slug}
+DATABASE_URL=sqlite:./charter.db
 
 # Display name shown in the docs header.
 CHARTER_API_NAME="{name}"
@@ -91,13 +93,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn env_carries_the_api_name_verbatim_and_the_slug_in_the_url() {
+    fn env_carries_the_api_name_verbatim_and_defaults_to_sqlite() {
         let env = render_env("Dublin Rentals", "dublin_rentals");
 
         assert!(env.contains("CHARTER_API_NAME=\"Dublin Rentals\""), "{env}");
+        assert!(env.contains("DATABASE_URL=sqlite:./charter.db"), "{env}");
         assert!(
             env.contains(
-                "DATABASE_URL=postgres://dublin_rentals:dublin_rentals@localhost:5432/dublin_rentals"
+                "# DATABASE_URL=postgres://dublin_rentals:dublin_rentals@localhost:5432/dublin_rentals"
             ),
             "{env}"
         );
