@@ -80,6 +80,10 @@ pub struct TestDb {
 
 /// Connect to the shared Postgres and apply the schema if this process has not yet.
 pub async fn start_db() -> TestDb {
+    // Telemetry covers a failed sign-in path that runs `verify_dummy`; keep that
+    // on cheap Argon2 params like the workspace `TestApp` harness.
+    server::password::enable_fast_hashing_for_tests();
+
     let url = database_url().await;
     let guard = kernel::db::testing::connect_transactional(url)
         .await

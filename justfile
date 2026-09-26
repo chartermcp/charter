@@ -75,7 +75,10 @@ lint:
 ok: lint test
 
 # Run the test suite.
+# Prebuild `charter` so startup_policy tests share one binary instead of each
+# nextest process racing `cargo build -p charter` on the target lock.
 test:
+    cargo build -p charter --locked
     cargo nextest run --workspace --locked
 
 # Full PR gate (run before opening a PR): fmt check, clippy, then the test suite.

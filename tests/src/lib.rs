@@ -227,6 +227,10 @@ impl TestApp {
         mutate: F,
         options: SpawnOptions,
     ) -> Self {
+        // Auth HTTP scenarios hash passwords on every signup/verify; keep those
+        // on cheap Argon2 params so the suite does not pay OWASP cost per request.
+        server::password::enable_fast_hashing_for_tests();
+
         // Bind first so `base_url` matches the OAuth provider's `callbackURL` allow-list.
         let listener = TcpListener::bind("127.0.0.1:0")
             .await

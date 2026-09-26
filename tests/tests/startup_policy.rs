@@ -31,39 +31,123 @@ const CHILD_TIMEOUT: Duration = Duration::from_secs(60);
 /// A signing key of the operator's own, long enough for `AuthConfig` to accept.
 const OPERATOR_KEY_LEN: usize = 64;
 
-/// Absolute path to the debug `charter` binary, built on first use.
+/// Absolute path to the debug `charter` binary.
 ///
 /// `CARGO_BIN_EXE_charter` is out of reach — the binary is in the root package, not
-/// this one — and `cargo nextest run` only builds test harnesses. Building on demand
-/// suits nextest's process-per-test model: cargo's target-directory lock serializes
-/// the racing invocations, and all but the first find the unit already fresh. Taking
-/// the path from cargo's artifact message also keeps `CARGO_TARGET_DIR` working.
+/// this one — and `cargo nextest run` only builds test harnesses. Prefer an existing
+/// `target/debug/charter` (`just test` prebuilds it). If missing, one process builds
+/// under a file lock so parallel nextest workers do not stampede cargo.
 fn charter_binary() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
-    BIN.get_or_init(|| {
-        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let output = Command::new(cargo)
-            .current_dir(&workspace)
-            .args([
-                "build",
-                "-p",
-                "charter",
-                "--locked",
-                "--message-format",
-                "json-render-diagnostics",
-            ])
-            .output()
-            .expect("run `cargo build -p charter`");
-        assert!(
-            output.status.success(),
-            "`cargo build -p charter --locked` failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let messages = String::from_utf8_lossy(&output.stdout);
-        charter_executable(&messages).expect("cargo reported no `charter` binary artifact")
-    })
-    .as_path()
+    BIN.get_or_init(resolve_charter_binary).as_path()
+}
+
+fn debug_target_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        return PathBuf::from(dir).join("debug");
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/debug")
+}
+
+fn resolve_charter_binary() -> PathBuf {
+    let debug_dir = debug_target_dir();
+    let conventional = debug_dir.join("charter");
+    if conventional.is_file() {
+        return conventional;
+    }
+
+    std::fs::create_dir_all(&debug_dir).expect("create target/debug");
+    let lock_path = debug_dir.join(".charter-bin.lock");
+    let _build_lock = acquire_charter_bin_build_lock(&lock_path, &conventional);
+
+    if conventional.is_file() {
+        return conventional;
+    }
+
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .current_dir(&workspace)
+        .args([
+            "build",
+            "-p",
+            "charter",
+            "--locked",
+            "--message-format",
+            "json-render-diagnostics",
+        ])
+        .output()
+        .expect("run `cargo build -p charter`");
+    assert!(
+        output.status.success(),
+        "`cargo build -p charter --locked` failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let messages = String::from_utf8_lossy(&output.stdout);
+    if let Some(from_cargo) = charter_executable(&messages) {
+        return from_cargo;
+    }
+    assert!(
+        conventional.is_file(),
+        "cargo built charter but neither the artifact message nor {} exists",
+        conventional.display()
+    );
+    conventional
+}
+
+/// Cross-process mutex for a one-off `cargo build -p charter` under nextest.
+///
+/// `std::fs::File::lock` needs Rust 1.89; the workspace MSRV is lower, so we use
+/// `create_new` on a lock file and remove it when the guard drops.
+struct CharterBinBuildLock {
+    path: PathBuf,
+    file: Option<std::fs::File>,
+}
+
+impl Drop for CharterBinBuildLock {
+    fn drop(&mut self) {
+        // Only the process that created the lock file may remove it.
+        if self.file.take().is_some() {
+            let _unused = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn acquire_charter_bin_build_lock(lock_path: &Path, binary: &Path) -> CharterBinBuildLock {
+    let deadline = Instant::now() + Duration::from_secs(600);
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock_path)
+        {
+            Ok(file) => {
+                return CharterBinBuildLock {
+                    path: lock_path.to_path_buf(),
+                    file: Some(file),
+                };
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Another process may have finished the build while we waited.
+                if binary.is_file() {
+                    return CharterBinBuildLock {
+                        path: lock_path.to_path_buf(),
+                        // No lock file of our own; Drop must not delete a peer's lock.
+                        file: None,
+                    };
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for another test to build charter"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => panic!(
+                "create charter bin lock at {}: {error}",
+                lock_path.display()
+            ),
+        }
+    }
 }
 
 /// Pick the `charter` binary out of cargo's `--message-format json` stream.
