@@ -57,7 +57,8 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
         .route("/docs", get(handlers::landing))
         .route("/docs/assets/style.css", get(handlers::style_css))
         .route("/docs/auth/{group}", get(handlers::auth_page))
-        .route("/docs/metadata/{group}", get(handlers::metadata_page))
+        .route("/docs/registry/{group}", get(handlers::registry_page))
+        .route("/docs/metadata/{group}", get(handlers::metadata_redirect))
         .route("/docs/{resource}", get(handlers::resource))
         .with_state(DocsState {
             db,

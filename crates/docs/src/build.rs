@@ -96,7 +96,7 @@ const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     (
         "control-plane",
         "Control Plane",
-        "Administering Charter itself: the registry, the metadata surface, and \
+        "Administering Charter itself: the registry surface and \
          the ledger. It takes the same session cookie or API key as the \
          endpoints above, but only from a user marked as an operator. That \
          mark is set out of band with `charter admin`; no HTTP route grants \
@@ -166,10 +166,10 @@ const API_KEY_OPS: &[AuthOp] = &[
     ("whoami", "Who am I", Verb::Get, "/api/auth/whoami"),
 ];
 
-/// The `/docs/metadata/{slug}` pages: (slug, page label, lede, operations).
+/// The `/docs/registry/{slug}` pages: (slug, page label, lede, operations).
 /// These are the admin-only `/registry/*` registry endpoints, present only
 /// when the spec is loaded with `include_registry` (see `crate::load`).
-const METADATA_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
+const REGISTRY_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     (
         "resources",
         "Resources",
@@ -848,24 +848,24 @@ fn status_label(status: &str) -> String {
 // The admin `/registry/*` registry endpoints are structurally identical to
 // the auth surface, so these reuse `AuthPageDoc` and `auth_operation`.
 
-/// Static sidebar entries for the Metadata section. `name` carries a `/`
-/// (`metadata/{slug}`) so it can never collide with a resource name.
-pub(crate) fn metadata_nav() -> Vec<NavItem> {
-    METADATA_GROUPS
+/// Static sidebar entries for the Registry section. `name` carries a `/`
+/// (`registry/{slug}`) so it can never collide with a resource name.
+pub(crate) fn registry_nav() -> Vec<NavItem> {
+    REGISTRY_GROUPS
         .iter()
         .map(|(slug, label, ..)| NavItem {
-            name: format!("metadata/{slug}"),
+            name: format!("registry/{slug}"),
             label: (*label).to_owned(),
-            href: format!("/docs/metadata/{slug}"),
+            href: format!("/docs/registry/{slug}"),
             active: false,
         })
         .collect()
 }
 
-/// Build the page model for `/docs/metadata/{slug}`, or `None` when the slug is
+/// Build the page model for `/docs/registry/{slug}`, or `None` when the slug is
 /// unknown or the spec wasn't loaded with the registry routes.
-pub(crate) fn metadata_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
-    let (_, label, intro, ops) = METADATA_GROUPS.iter().find(|(s, ..)| *s == slug)?;
+pub(crate) fn registry_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
+    let (_, label, intro, ops) = REGISTRY_GROUPS.iter().find(|(s, ..)| *s == slug)?;
     let paths = spec.get("paths")?;
     let operations: Vec<OperationDoc> = ops
         .iter()
@@ -882,8 +882,8 @@ pub(crate) fn metadata_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
     })
 }
 
-/// The "On this page" anchors for a metadata page (same shape as auth).
-pub(crate) fn metadata_toc(page: &AuthPageDoc) -> Vec<TocItem> {
+/// The "On this page" anchors for a registry page (same shape as auth).
+pub(crate) fn registry_toc(page: &AuthPageDoc) -> Vec<TocItem> {
     auth_toc(page)
 }
 
@@ -1363,34 +1363,34 @@ mod tests {
         );
     }
 
-    /// A spec built with the registry routes, for the metadata-page tests.
+    /// A spec built with the registry routes, for the registry-page tests.
     fn registry_spec() -> Value {
         openapi::build_spec(&[], &[], &[], true)
     }
 
     #[test]
-    fn metadata_pages_built_for_every_entity() {
+    fn registry_pages_built_for_every_entity() {
         let spec = registry_spec();
-        for (slug, _, _, ops) in METADATA_GROUPS {
-            let page = metadata_page(&spec, slug).unwrap();
+        for (slug, _, _, ops) in REGISTRY_GROUPS {
+            let page = registry_page(&spec, slug).unwrap();
             let ids: Vec<&str> = page.operations.iter().map(|o| o.id.as_str()).collect();
             let expected: Vec<&str> = ops.iter().map(|(id, ..)| *id).collect();
             assert_eq!(ids, expected, "every declared op renders, in order");
         }
-        assert!(metadata_page(&spec, "nope").is_none());
+        assert!(registry_page(&spec, "nope").is_none());
     }
 
     #[test]
-    fn metadata_pages_absent_without_registry() {
+    fn registry_pages_absent_without_registry() {
         // The default (public) spec omits the registry routes.
         let public = openapi::build_spec(&[], &[], &[], false);
-        assert!(metadata_page(&public, "resources").is_none());
+        assert!(registry_page(&public, "resources").is_none());
     }
 
     #[test]
-    fn metadata_examples_come_from_spec() {
+    fn registry_examples_come_from_spec() {
         let spec = registry_spec();
-        let page = metadata_page(&spec, "fields").unwrap();
+        let page = registry_page(&spec, "fields").unwrap();
 
         let create = page.operations.iter().find(|o| o.id == "create").unwrap();
         let req = create.request.as_ref().expect("create has a request");
@@ -1414,21 +1414,21 @@ mod tests {
     }
 
     #[test]
-    fn metadata_nav_targets_registry_routes() {
-        let items = metadata_nav();
+    fn registry_nav_targets_registry_routes() {
+        let items = registry_nav();
         let hrefs: Vec<String> = items.iter().map(|i| i.href.clone()).collect();
         assert_eq!(
             hrefs,
             vec![
-                "/docs/metadata/resources",
-                "/docs/metadata/fields",
-                "/docs/metadata/permissions",
-                "/docs/metadata/webhooks",
+                "/docs/registry/resources",
+                "/docs/registry/fields",
+                "/docs/registry/permissions",
+                "/docs/registry/webhooks",
             ]
         );
         assert!(
-            items.iter().all(|i| i.name.starts_with("metadata/")),
-            "metadata nav names carry a `/` so they can't collide with resources"
+            items.iter().all(|i| i.name.starts_with("registry/")),
+            "registry nav names carry a `/` so they can't collide with resources"
         );
     }
 

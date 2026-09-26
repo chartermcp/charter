@@ -221,10 +221,10 @@ pub(crate) fn render_llms_txt(
         &abs(base, "/mcp"),
         "Streamable HTTP MCP tool surface for agents (admin-authenticated)",
     );
-    for item in build::metadata_nav() {
+    for item in build::registry_nav() {
         push_link(
             &mut out,
-            &format!("Metadata: {}", item.label),
+            &format!("Registry: {}", item.label),
             &abs(base, &item.href),
             "Operator-only registry endpoints",
         );
@@ -532,6 +532,9 @@ mod tests {
         assert!(body.contains("## Authentication"));
         assert!(body.contains("## Optional"));
         assert!(body.contains("/mcp"));
+        assert!(
+            body.contains("[Registry: Resources](https://api.example.com/docs/registry/resources)")
+        );
     }
 
     #[test]

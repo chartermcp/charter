@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 
-{% block title %}{{ shell.display_name }} API Documentation{% endblock %}
+{% block title %}{{ shell.display_name }} Documentation{% endblock %}
 
 {% block content %}
-<h1 id="introduction">{{ shell.display_name }} API</h1>
+<h1 id="introduction">{{ shell.display_name }}</h1>
 <p class="lede">
   A JSON:API-compliant REST interface. Every resource below is generated from
   the live registry, so this documentation always matches the running schema.
@@ -48,7 +48,9 @@
 <section id="resources">
   <h2>Resources</h2>
   {% if resources.is_empty() %}
-  <p class="muted">No resources are registered yet.</p>
+  <p>No resources are registered yet. <a href="/docs/registry/resources">Create
+  your first resource</a> via the registry to expose a <code>/v1/{name}</code>
+  collection, then return here for its reference docs.</p>
   {% else %}
   <div class="card-grid">
     {% for item in resources %}
@@ -67,10 +69,10 @@
   resources, fields, permissions, and webhooks the API exposes. They require an
   admin bearer token.</p>
   <div class="card-grid">
-    {% for item in shell.metadata_nav %}
+    {% for item in shell.registry_nav %}
     <a class="card" href="{{ item.href }}">
       <span class="card-title">{{ item.label }}</span>
-      <span class="card-path">/v1/{{ item.name }}</span>
+      <span class="card-path">/{{ item.name }}</span>
     </a>
     {% endfor %}
   </div>

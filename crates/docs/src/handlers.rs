@@ -6,7 +6,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 
 use crate::build;
 use crate::error::DocsError;
@@ -14,7 +14,7 @@ use crate::load::{self, Loaded};
 use crate::model::TocItem;
 use crate::state::DocsState;
 use crate::views::{
-    self, AuthTemplate, LandingTemplate, MetadataTemplate, NotFoundTemplate, ResourceTemplate,
+    self, AuthTemplate, LandingTemplate, NotFoundTemplate, RegistryTemplate, ResourceTemplate,
     Shell,
 };
 
@@ -90,22 +90,22 @@ pub(crate) async fn auth_page(
     }
 }
 
-/// `GET /docs/metadata/{group}` — one admin-registry reference page, or a 404
+/// `GET /docs/registry/{group}` — one admin-registry reference page, or a 404
 /// page.
-pub(crate) async fn metadata_page(
+pub(crate) async fn registry_page(
     State(state): State<DocsState>,
     Path(group): Path<String>,
 ) -> Result<Response, DocsError> {
     let Loaded { spec, .. } = load::load(&state.db).await?;
     let nav = build::nav(&spec);
 
-    if let Some(page) = build::metadata_page(&spec, &group) {
-        let template = MetadataTemplate {
-            toc: build::metadata_toc(&page),
+    if let Some(page) = build::registry_page(&spec, &group) {
+        let template = RegistryTemplate {
+            toc: build::registry_toc(&page),
             shell: Shell::new(
                 nav,
                 &state.display_name,
-                Some(format!("metadata/{group}")),
+                Some(format!("registry/{group}")),
                 state.version,
             ),
             page,
@@ -115,10 +115,16 @@ pub(crate) async fn metadata_page(
         let template = NotFoundTemplate {
             shell: Shell::new(nav, &state.display_name, None, state.version),
             toc: Vec::new(),
-            message: format!("No metadata page named \u{201c}{group}\u{201d} is documented."),
+            message: format!("No registry page named \u{201c}{group}\u{201d} is documented."),
         };
         views::render(&template, StatusCode::NOT_FOUND)
     }
+}
+
+/// `GET /docs/metadata/{group}` — permanent redirect to the renamed registry
+/// path so old bookmarks keep working.
+pub(crate) async fn metadata_redirect(Path(group): Path<String>) -> Redirect {
+    Redirect::permanent(&format!("/docs/registry/{group}"))
 }
 
 /// `GET /docs/assets/style.css` — the embedded stylesheet.

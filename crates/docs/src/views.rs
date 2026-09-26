@@ -18,9 +18,9 @@ pub(crate) struct Shell {
     pub(crate) nav: Vec<NavItem>,
     /// Static entries for the Authentication sidebar section.
     pub(crate) auth_nav: Vec<NavItem>,
-    /// Static entries for the Metadata (admin) sidebar section.
-    pub(crate) metadata_nav: Vec<NavItem>,
-    /// The active page: a resource name, an `auth/{slug}` or `metadata/{slug}`
+    /// Static entries for the Registry (admin) sidebar section.
+    pub(crate) registry_nav: Vec<NavItem>,
+    /// The active page: a resource name, an `auth/{slug}` or `registry/{slug}`
     /// sentinel, or `None` on the landing page. The sentinels carry a `/` so the
     /// namespaces can't collide.
     pub(crate) current: Option<String>,
@@ -38,12 +38,12 @@ impl Shell {
         version: &str,
     ) -> Self {
         let mut auth_nav = build::auth_nav();
-        let mut metadata_nav = build::metadata_nav();
+        let mut registry_nav = build::registry_nav();
         if let Some(active) = current.as_deref() {
             for item in nav
                 .iter_mut()
                 .chain(auth_nav.iter_mut())
-                .chain(metadata_nav.iter_mut())
+                .chain(registry_nav.iter_mut())
             {
                 item.active = item.name == active;
             }
@@ -53,7 +53,7 @@ impl Shell {
             version: version.to_owned(),
             nav,
             auth_nav,
-            metadata_nav,
+            registry_nav,
             current,
         }
     }
@@ -69,7 +69,7 @@ pub(crate) fn render<T: askama::Template>(
 }
 
 pub(crate) use tmpl::{
-    AuthTemplate, LandingTemplate, MetadataTemplate, NotFoundTemplate, ResourceTemplate,
+    AuthTemplate, LandingTemplate, NotFoundTemplate, RegistryTemplate, ResourceTemplate,
 };
 
 /// The `#[derive(Template)]` wrappers live in their own module so the broad
@@ -109,8 +109,8 @@ mod tmpl {
     }
 
     #[derive(Template)]
-    #[template(path = "metadata.html")]
-    pub(crate) struct MetadataTemplate {
+    #[template(path = "registry.html")]
+    pub(crate) struct RegistryTemplate {
         pub(crate) shell: Shell,
         pub(crate) toc: Vec<TocItem>,
         pub(crate) page: AuthPageDoc,

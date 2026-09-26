@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ shell.display_name }} API Documentation{% endblock %}</title>
+  <title>{% block title %}{{ shell.display_name }} Documentation{% endblock %}</title>
   <link rel="stylesheet" href="/docs/assets/style.css">
 </head>
 <body>
@@ -30,12 +30,14 @@
         {% for item in shell.auth_nav %}
         <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
         {% endfor %}
+        {% if !shell.nav.is_empty() %}
         <p class="nav-heading">Resources</p>
         {% for item in shell.nav %}
         <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
         {% endfor %}
-        <p class="nav-heading">Metadata</p>
-        {% for item in shell.metadata_nav %}
+        {% endif %}
+        <p class="nav-heading">Registry</p>
+        {% for item in shell.registry_nav %}
         <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
         {% endfor %}
       </nav>
