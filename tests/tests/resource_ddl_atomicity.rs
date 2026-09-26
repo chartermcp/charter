@@ -15,27 +15,25 @@
 
 use std::sync::Arc;
 
-use integration_tests::raw_postgres;
+use integration_tests::{TransactionGuard, raw_postgres};
 use kernel::db::{CreateResource, Pool, Resources};
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 
 struct Harness {
     pool: Pool,
     resources: Resources,
-    _container: ContainerAsync<Postgres>,
+    _guard: TransactionGuard,
 }
 
 async fn fresh_db() -> Harness {
-    let (pool, container) = raw_postgres().await;
+    let (pool, guard) = raw_postgres().await;
     let resources = Resources::new(Arc::new(kernel::db::Postgres::new(
         pool.as_postgres().expect("pg").clone(),
     )));
     Harness {
         pool,
         resources,
-        _container: container,
+        _guard: guard,
     }
 }
 

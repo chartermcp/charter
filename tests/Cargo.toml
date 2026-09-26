@@ -11,7 +11,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-kernel = { path = "../crates/kernel" }
+kernel = { path = "../crates/kernel", features = ["testing"] }
 csv_import = { path = "../crates/csv_import" }
 docs = { path = "../crates/docs" }
 otel = { path = "../crates/otel" }

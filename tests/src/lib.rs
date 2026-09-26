@@ -1,7 +1,7 @@
-//! Shared harness for outside-in integration tests. Each `TestApp::spawn()` gives a
-//! private Postgres container and a real HTTP server on an ephemeral port, so tests run in
-//! parallel without coordination. Prefer one `spawn` per scenario, chaining `step_*` calls,
-//! over one per assertion.
+//! Shared harness for outside-in integration tests. Each `TestApp::spawn()` serves HTTP
+//! on an ephemeral port against one shared Postgres. The test's writes sit in a transaction
+//! that rolls back when the app drops. Prefer one `spawn` per scenario, chaining `step_*`
+//! calls, over one per assertion.
 
 #![allow(
     clippy::unwrap_used,
@@ -23,54 +23,14 @@ use kernel::db::Pool;
 use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, UpdateUser, Users};
 use serde_json::{Value, json};
 use server::{AuthConfig, OAuthProviders, tokens};
-use sqlx::postgres::PgPoolOptions;
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, ImageExt};
-use testcontainers_modules::postgres::Postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+mod postgres;
 mod sqlite;
+pub use kernel::db::testing::{PrivateDatabase, TransactionGuard};
+pub use postgres::{database_url, private_postgres, raw_postgres};
 pub use sqlite::{raw_sqlite, raw_sqlite_file};
-
-/// Start a fresh Postgres testcontainer, connect a pool, and apply every migration.
-///
-/// Replaces the bootstrap `ledger.rs`, `queue.rs`, `queue_batch.rs`, and
-/// `worker_registration.rs` each hand-rolled with drifting `max_connections`.
-///
-/// `max_connections(8)`: the queue suite's two-worker tests each run
-/// `.concurrency(4)`, so two workers plus incidental setup/assertion queries can hold up
-/// to 8 connections at once. `ledger.rs`'s single-connection usage just never gets close
-/// to the ceiling, so the one value suits both.
-///
-/// The returned `ContainerAsync` must be held by the caller for as long as the pool is
-/// used — once it drops, the container stops and every connection breaks.
-pub async fn raw_postgres() -> (Pool, ContainerAsync<Postgres>) {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
-        .start()
-        .await
-        .expect("start postgres container");
-
-    let host = container.get_host().await.expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("container port");
-    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-
-    let pg = PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&url)
-        .await
-        .expect("connect to test postgres");
-    let pool = Pool::Postgres(pg);
-
-    kernel::db::migrate(&pool).await.expect("apply schema");
-
-    (pool, container)
-}
 
 /// Name of the cookie carrying the opaque session token.
 ///
@@ -105,9 +65,11 @@ pub fn step(name: &str) {
 }
 
 /// Keeps the backing store alive for the life of a [`TestApp`].
-#[allow(dead_code)] // fields exist so Drop keeps the container / tempfile alive
+#[allow(dead_code)] // fields exist so Drop keeps the guard / tempfile alive
 enum TestDbHold {
-    Postgres(Box<ContainerAsync<Postgres>>),
+    Postgres(TransactionGuard),
+    /// Private database on the shared server. Drop removes it.
+    Private(PrivateDatabase),
     /// File-backed SQLite; the tempdir owns the `.db` path.
     Sqlite(tempfile::TempDir),
 }
@@ -118,8 +80,9 @@ pub struct TestApp {
     pub client: reqwest::Client,
     pub pool: Pool,
     pub config: AuthConfig,
-    _hold: TestDbHold,
+    // Dropped before `_hold` so the server releases its connection first.
     _server: tokio::task::JoinHandle<()>,
+    _hold: TestDbHold,
 }
 
 /// Per-test app options that aren't part of `AuthConfig`. Add new fields (with sensible
@@ -224,37 +187,30 @@ impl TestApp {
         app
     }
 
-    async fn spawn_full<F: FnOnce(&mut AuthConfig)>(mutate: F, options: SpawnOptions) -> Self {
-        let container = Postgres::default()
-            .with_tag("17-alpine")
-            .start()
-            .await
-            .expect("start postgres container");
-
-        let host = container.get_host().await.expect("container host");
-        let port = container
-            .get_host_port_ipv4(5432)
-            .await
-            .expect("container port");
-        let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-
-        let pg = PgPoolOptions::new()
-            .max_connections(5)
-            .acquire_timeout(Duration::from_secs(10))
-            .connect(&url)
-            .await
-            .expect("connect to test postgres");
-        let pool = Pool::Postgres(pg);
-
-        kernel::db::migrate(&pool).await.expect("apply schema");
-
+    /// Short-lived database and a normal pool, for a test that runs a worker
+    /// beside the server. A shared transaction has one connection and a frozen `now()`.
+    pub async fn spawn_private() -> Self {
+        let db = private_postgres().await;
+        let pool = Pool::Postgres(db.pool().clone());
         Self::serve_pool(
             pool,
-            TestDbHold::Postgres(Box::new(container)),
-            mutate,
-            options,
+            TestDbHold::Private(db),
+            |_| {},
+            SpawnOptions::default(),
         )
         .await
+    }
+
+    /// [`Self::spawn_private`] plus the homes registry fixture.
+    pub async fn spawn_private_with_homes_registry() -> Self {
+        let app = Self::spawn_private().await;
+        app.import_registry(&homes_yaml_path()).await;
+        app
+    }
+
+    async fn spawn_full<F: FnOnce(&mut AuthConfig)>(mutate: F, options: SpawnOptions) -> Self {
+        let (pool, guard) = raw_postgres().await;
+        Self::serve_pool(pool, TestDbHold::Postgres(guard), mutate, options).await
     }
 
     async fn spawn_sqlite_full<F: FnOnce(&mut AuthConfig)>(
@@ -375,8 +331,8 @@ impl TestApp {
             client,
             pool,
             config,
-            _hold: hold,
             _server: server,
+            _hold: hold,
         }
     }
 

@@ -13,47 +13,28 @@
     clippy::str_to_string
 )]
 
-use std::time::Duration;
-
+use integration_tests::{TransactionGuard, raw_postgres};
 use kernel::db::Pool;
-use sqlx::postgres::PgPoolOptions;
-use testcontainers::ContainerAsync;
-use testcontainers::ImageExt;
-use testcontainers::runners::AsyncRunner;
-use testcontainers_modules::postgres::Postgres;
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _guard: TransactionGuard,
 }
 
 const fn pg(pool: &Pool) -> &sqlx::PgPool {
     pool.as_postgres().expect("postgres harness")
 }
 
-/// A container with **no** schema applied, unlike the other suites' `fresh_db`
-/// helpers — these tests drive `migrate` themselves.
+/// The shared database, with Charter's tables dropped inside this test's
+/// transaction. Rollback restores the migrated baseline for the next test.
 async fn empty_db() -> DbHarness {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
-        .start()
+    let (pool, guard) = raw_postgres().await;
+    kernel::db::drop_schema(&pool)
         .await
-        .expect("start postgres");
-    let host = container.get_host().await.expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("container port");
-    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-    let pg = PgPoolOptions::new()
-        .max_connections(5)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&url)
-        .await
-        .expect("connect pg");
+        .expect("drop schema inside the test transaction");
     DbHarness {
-        pool: Pool::Postgres(pg),
-        _container: container,
+        pool,
+        _guard: guard,
     }
 }
 

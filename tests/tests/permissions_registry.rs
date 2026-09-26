@@ -19,20 +19,18 @@
 
 use std::sync::Arc;
 
-use integration_tests::{raw_postgres, step};
+use integration_tests::{TransactionGuard, raw_postgres, step};
 use kernel::db::{Database, PermissionsFilter, Pool, ResourceRow};
 use kernel::types::{
     AttachFieldInput, CreateFieldInput, CreatePermissionInput, CreateResourceInput, Patch,
     UpdatePermissionInput,
 };
 use serde_json::json;
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _guard: TransactionGuard,
 }
 
 impl DbHarness {
@@ -65,10 +63,10 @@ impl DbHarness {
 /// tables are created unconditionally by `kernel::db::ensure_schema`, the same way
 /// `fields_provisioning.rs` relies on it.
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres().await;
+    let (pool, guard) = raw_postgres().await;
     DbHarness {
         pool,
-        _container: container,
+        _guard: guard,
     }
 }
 

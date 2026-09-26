@@ -50,6 +50,7 @@ tracing = "0.1"
 uuid = { version = "1" }
 
 [dev-dependencies]
+kernel = { path = "../kernel", features = ["testing"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cookie = { version = "0.18", features = ["signed"] }
@@ -77,6 +78,7 @@ tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",
     "net",
+    "sync",
 ] }
 uuid = { version = "1", features = ["v4"] }
 

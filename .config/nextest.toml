@@ -1,10 +1,8 @@
 # nextest config — https://nexte.st/docs/configuration
 #
-# Most of this workspace's tests spin up their own throwaway Postgres
-# testcontainer (see tests/src/lib.rs, crates/server/tests/common/mod.rs), so
-# they're wait-bound on Docker/Postgres startup rather than CPU-bound. Some
-# overlap beats nextest's CPU-count default, but pushing far past it stalls runs
-# instead of speeding them up (Docker daemon overload, connection pool
-# exhaustion, and on macOS a Gatekeeper scan per freshly built test binary).
+# Postgres integration tests share one database and take an advisory lock, so
+# they queue on that lock instead of running fully in parallel. Other tests
+# (unit tests, SQLite smoke) still overlap. Four threads keeps that overlap
+# without flooding a laptop; the lock, not this cap, serializes Postgres.
 [profile.default]
 test-threads = 4

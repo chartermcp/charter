@@ -16,29 +16,25 @@
 
 use std::time::{Duration, Instant};
 
-use integration_tests::{raw_postgres, step};
+use integration_tests::{PrivateDatabase, private_postgres, step};
 use kernel::db::{Batches, Pool};
 use kernel::jobs::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _db: PrivateDatabase,
 }
 
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres().await;
+    let db = private_postgres().await;
+    let pool = Pool::Postgres(db.pool().clone());
     sqlx::query("CREATE TABLE cancel_runs (id bigserial PRIMARY KEY)")
         .execute(pool.as_postgres().expect("pg"))
         .await
         .expect("create cancel_runs");
-    DbHarness {
-        pool,
-        _container: container,
-    }
+    DbHarness { pool, _db: db }
 }
 
 async fn wait_for_batch_finish(batches: &Batches, batch_id: uuid::Uuid, timeout: Duration) {

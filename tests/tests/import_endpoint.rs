@@ -3,8 +3,9 @@
 //! auto-injection" contract. Preview diagnostics/mapping logic is unit-tested separately in
 //! `crates/csv_import/src/preview.rs`.
 //!
-//! The worker-draining test runs alone in its own `#[tokio::test]`, since its unscoped row
-//! counts only hold on a pristine DB; the other four chain onto one container as steps.
+//! The worker-draining test runs alone on a private database: its unscoped row
+//! counts need a pristine catalog, and the worker needs `now()` to move. The
+//! other tests chain steps on one transactional app.
 
 #![allow(
     clippy::unwrap_used,
@@ -29,6 +30,14 @@ use uuid::Uuid;
 
 async fn setup() -> (TestApp, Roles) {
     let app = TestApp::spawn_with_homes_registry().await;
+    let roles = signup_homes_roles(&app).await;
+    (app, roles)
+}
+
+async fn setup_private() -> (TestApp, Roles) {
+    // The worker claims with `available_at <= now()`. Inside the shared
+    // transaction `now()` never catches the wall-clock `available_at`.
+    let app = TestApp::spawn_private_with_homes_registry().await;
     let roles = signup_homes_roles(&app).await;
     (app, roles)
 }
@@ -96,7 +105,7 @@ async fn wait_for_batch_finish(pool: &kernel::db::Pool, batch_id: Uuid, timeout:
 
 #[tokio::test]
 async fn import_batch_dispatch_and_worker_processing() {
-    let (app, roles) = setup().await;
+    let (app, roles) = setup_private().await;
     step_import_dispatches_batch_and_worker_inserts_rows(&app, &roles).await;
 }
 

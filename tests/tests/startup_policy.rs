@@ -20,13 +20,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::routing::get;
+use integration_tests::{PrivateDatabase, private_postgres};
 use kernel::db::Pool;
 use serde_json::Value;
 use server::{AuthConfig, OAuthProviders};
-use sqlx::postgres::PgPoolOptions;
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, ImageExt};
-use testcontainers_modules::postgres::Postgres;
 
 /// How long a child `charter` process gets to exit, or to start listening.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -78,33 +75,13 @@ fn charter_executable(messages: &str) -> Option<PathBuf> {
         .and_then(|msg| msg["executable"].as_str().map(PathBuf::from))
 }
 
-/// A private Postgres with the schema applied, plus the URL a child process can
-/// reach it on. The container must outlive both the pool and any child.
-async fn postgres() -> (Pool, String, ContainerAsync<Postgres>) {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
-        .start()
-        .await
-        .expect("start postgres container");
-
-    let host = container.get_host().await.expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("container port");
-    let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-
-    let pg = PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&url)
-        .await
-        .expect("connect to test postgres");
-
-    let pool = Pool::Postgres(pg);
-    kernel::db::migrate(&pool).await.expect("apply schema");
-
-    (pool, url, container)
+/// A private database with the schema applied, plus the URL a child process can
+/// reach it on. The guard must outlive both the pool and any child.
+async fn postgres() -> (Pool, String, PrivateDatabase) {
+    let db = private_postgres().await;
+    let url = db.url().to_owned();
+    let pool = Pool::Postgres(db.pool().clone());
+    (pool, url, db)
 }
 
 /// A `charter` invocation against `database_url` with nothing inherited from the
@@ -239,7 +216,7 @@ fn hsts_of(response: &reqwest::Response) -> Option<&str> {
 
 #[tokio::test]
 async fn serve_refuses_to_start_on_a_public_bind_without_a_signing_key_when_app_env_is_unset() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     let mut command = charter(&url);
     // The whole point: an operator who set neither, on an address the world can
@@ -274,7 +251,7 @@ async fn serve_refuses_to_start_on_a_public_bind_without_a_signing_key_when_app_
 /// public bind under a test label is the published key on a reachable port.
 #[tokio::test]
 async fn a_test_environment_on_a_public_bind_still_needs_a_signing_key() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     let mut command = charter(&url);
     command
@@ -303,7 +280,7 @@ async fn a_test_environment_on_a_public_bind_still_needs_a_signing_key() {
 /// reads this repository the ability to forge a session cookie.
 #[tokio::test]
 async fn dev_refuses_a_public_bind_without_a_signing_key() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     let mut command = charter(&url);
     command.args(["dev", "--host", "0.0.0.0", "--port", "0"]);
@@ -329,7 +306,7 @@ async fn dev_refuses_a_public_bind_without_a_signing_key() {
 /// key on a public address, not the address.
 #[tokio::test]
 async fn dev_starts_on_a_public_bind_once_a_signing_key_is_set() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     let mut command = charter(&url);
     command
@@ -342,7 +319,7 @@ async fn dev_starts_on_a_public_bind_once_a_signing_key_is_set() {
 
 #[tokio::test]
 async fn dev_starts_on_loopback_without_a_signing_key() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     // `charter dev` declares itself a development run, so on loopback it needs
     // no key even with APP_ENV unset.
@@ -362,7 +339,7 @@ async fn dev_starts_on_loopback_without_a_signing_key() {
 /// cookies and HSTS along with it.
 #[tokio::test]
 async fn serve_starts_on_a_public_bind_with_a_signing_key_and_sets_hsts() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     let mut command = charter(&url);
     command
@@ -382,7 +359,7 @@ async fn serve_starts_on_a_public_bind_with_a_signing_key_and_sets_hsts() {
 /// network there, so `Secure` and HSTS have to follow the bind, not the label.
 #[tokio::test]
 async fn a_public_bind_sets_hsts_even_when_app_env_says_development() {
-    let (_pool, url, _container) = postgres().await;
+    let (_pool, url, _db) = postgres().await;
 
     let mut command = charter(&url);
     command
@@ -425,7 +402,7 @@ async fn panicking_handler() -> &'static str {
 
 #[tokio::test]
 async fn a_panicking_handler_returns_500_and_the_server_keeps_serving() {
-    let (pool, _url, _container) = postgres().await;
+    let (pool, _url, _db) = postgres().await;
     let state = server::AppState::with_auth_config(pool, local_development_config());
     let app = server::harden(
         server::router(state).route("/boom", get(panicking_handler)),

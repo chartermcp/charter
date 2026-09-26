@@ -121,7 +121,9 @@ async fn wait_for_batch_finish(pool: &kernel::db::Pool, batch_id: Uuid, timeout:
 
 #[tokio::test]
 async fn inferred_config_creates_the_resource_and_staged_rows_land_in_its_table() {
-    let app = TestApp::spawn().await;
+    // The worker claims with `available_at <= now()`. Inside the shared
+    // transaction `now()` never catches the wall-clock `available_at`.
+    let app = TestApp::spawn_private().await;
 
     step("inferred_config_creates_resource_fields_and_data_table");
     let cfg = inferred_config();

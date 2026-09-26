@@ -32,11 +32,13 @@ async fn session_count(app: &TestApp, user_id: Uuid) -> i64 {
         .expect("count sessions")
 }
 
+// `created_at` defaults to `now()`, which does not move inside the test
+// transaction, so the later insert is the one with the higher ctid.
 async fn latest_session_expires_soon(app: &TestApp, user_id: Uuid) -> bool {
     sqlx::query_scalar(
         "SELECT expires_at < now() + interval '70 minutes'
          FROM metadata_sessions WHERE user_id = $1
-         ORDER BY created_at DESC LIMIT 1",
+         ORDER BY created_at DESC, ctid DESC LIMIT 1",
     )
     .bind(user_id)
     .fetch_one(app.pg())
@@ -49,7 +51,7 @@ async fn latest_session_expires_in_about_a_day(app: &TestApp, user_id: Uuid) -> 
         "SELECT expires_at > now() + interval '23 hours'
             AND expires_at < now() + interval '25 hours'
          FROM metadata_sessions WHERE user_id = $1
-         ORDER BY created_at DESC LIMIT 1",
+         ORDER BY created_at DESC, ctid DESC LIMIT 1",
     )
     .bind(user_id)
     .fetch_one(app.pg())
@@ -101,7 +103,7 @@ async fn step_succeeds_and_creates_session_row(app: &TestApp) {
     // DB side effect: new session row owned by the user, expiring in the future.
     let row: (Uuid, bool) = sqlx::query_as(
         "SELECT user_id, expires_at > now() FROM metadata_sessions
-         WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+         WHERE user_id = $1 ORDER BY created_at DESC, ctid DESC LIMIT 1",
     )
     .bind(user_id)
     .fetch_one(app.pg())

@@ -16,28 +16,24 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use integration_tests::raw_postgres;
+use integration_tests::{PrivateDatabase, private_postgres};
 use kernel::db::{CreateWebhook, Database, Pool, Webhooks};
 use kernel::jobs::{PostgresQueue, QueueExt};
 use serde_json::json;
 use server::jobs::{ImportBatchJob, WebhookDeliveryJob};
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _db: PrivateDatabase,
 }
 
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres().await;
-    DbHarness {
-        pool,
-        _container: container,
-    }
+    let db = private_postgres().await;
+    let pool = Pool::Postgres(db.pool().clone());
+    DbHarness { pool, _db: db }
 }
 
 async fn wait_until_drained(pool: &Pool, timeout: Duration) {

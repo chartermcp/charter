@@ -7,6 +7,10 @@ authors.workspace = true
 repository.workspace = true
 description = "Connect, migrate, and the registry, ledger, and job services"
 
+[features]
+# Integration tests enable this so `kernel::db::testing` is available outside `cfg(test)`.
+testing = []
+
 [dependencies]
 async-trait = "0.1"
 base64 = "0.22"
@@ -41,7 +45,7 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 ] }
 thiserror = "2"
 tower-service = "0.3"
-tokio = { version = "1.52.3", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1.52.3", features = ["macros", "net", "rt", "sync", "time"] }
 toml = "1"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }

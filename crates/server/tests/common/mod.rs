@@ -1,7 +1,7 @@
 //! Shared integration-test helpers for the tests remaining in this crate
 //! (e.g. `telemetry.rs`, which injects a custom otel recorder unreachable
-//! from outside `server`): a throwaway Postgres testcontainer plus seeders
-//! for `users` / `api_keys` and the registry (`resources`/`fields`/
+//! from outside `server`): the shared Postgres (one transaction per test)
+//! plus seeders for `users` / `api_keys` and the registry (`resources`/`fields`/
 //! `permissions`) fixtures. Session/cookie helpers now live in the `tests`
 //! workspace member's `TestApp` harness (`tests/src/lib.rs`).
 
@@ -19,11 +19,11 @@
 )]
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
+use kernel::db::testing::TransactionGuard;
 use kernel::db::{
     AttachField, CreateField, CreatePermission, CreateResource, Database, Fields, Manager,
     Permissions, ResourceFields, Resources,
@@ -31,46 +31,62 @@ use kernel::db::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 use testcontainers::ImageExt;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres as PostgresImage;
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-/// A running Postgres testcontainer plus a connected pool (holding `_container` keeps it alive).
-pub struct TestDb {
-    _container: testcontainers::ContainerAsync<PostgresImage>,
-    pub pool: PgPool,
+struct SharedServer {
+    url: String,
+    _container: Option<testcontainers::ContainerAsync<PostgresImage>>,
 }
 
-/// Start a throwaway Postgres and apply the standard schema (registry + auth + queue + `ledger`).
-pub async fn start_db() -> TestDb {
+static SERVER: OnceCell<SharedServer> = OnceCell::const_new();
+
+async fn database_url() -> &'static str {
+    SERVER.get_or_init(init_server).await.url.as_str()
+}
+
+async fn init_server() -> SharedServer {
+    if let Some(url) = kernel::db::testing::configured_database_url() {
+        return SharedServer {
+            url,
+            _container: None,
+        };
+    }
     let container = PostgresImage::default()
         .with_tag("17-alpine")
         .start()
         .await
         .expect("start postgres container");
-
     let host = container.get_host().await.expect("container host");
     let port = container
         .get_host_port_ipv4(5432)
         .await
         .expect("container port");
     let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+    SharedServer {
+        url,
+        _container: Some(container),
+    }
+}
 
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&url)
+/// The shared Postgres, inside this test's transaction.
+pub struct TestDb {
+    _guard: TransactionGuard,
+    pub pool: PgPool,
+}
+
+/// Connect to the shared Postgres and apply the schema if this process has not yet.
+pub async fn start_db() -> TestDb {
+    let url = database_url().await;
+    let guard = kernel::db::testing::connect_transactional(url)
         .await
-        .expect("connect to test postgres");
-
-    kernel::db::migrate(&kernel::db::Pool::Postgres(pool.clone()))
-        .await
-        .expect("apply schema");
-
+        .expect("open transactional postgres");
+    let pool = guard.pool().clone();
     TestDb {
-        _container: container,
+        _guard: guard,
         pool,
     }
 }

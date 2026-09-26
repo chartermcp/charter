@@ -1,12 +1,12 @@
 //! End-to-end tests for the background-job queue: dispatch via the public
-//! `Queue` API, run a real `Worker` against a testcontainers Postgres, and
-//! observe persistence in `job_runs`. Exercises the FOR UPDATE SKIP LOCKED
-//! contract, particularly the two-worker case (surfaces double-claim bugs).
+//! `Queue` API, run a real `Worker` against Postgres, and observe persistence
+//! in `job_runs`. Exercises the FOR UPDATE SKIP LOCKED contract, particularly
+//! the two-worker case (surfaces double-claim bugs).
 //!
-//! All three steps share one Postgres container and one `job_runs` table;
+//! All three steps share one private database and one `job_runs` table;
 //! each dispatches into its own value range (1000s/2000s/3000s) so `job_runs`
 //! assertions can be scoped to a step's own rows without truncating between
-//! steps.
+//! steps. A transaction cannot cover the two worker sessions.
 
 #![allow(
     clippy::unwrap_used,
@@ -21,21 +21,20 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use integration_tests::{raw_postgres, step};
+use integration_tests::{PrivateDatabase, private_postgres, step};
 use kernel::db::Pool;
 use kernel::jobs::{Job, JobContext, JobError, PostgresQueue, QueueExt, Worker};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _db: PrivateDatabase,
 }
 
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres().await;
+    let db = private_postgres().await;
+    let pool = Pool::Postgres(db.pool().clone());
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS job_runs (
             id    bigserial PRIMARY KEY,
@@ -46,10 +45,7 @@ async fn fresh_db() -> DbHarness {
     .execute(pool.as_postgres().expect("pg"))
     .await
     .expect("create job_runs");
-    DbHarness {
-        pool,
-        _container: container,
-    }
+    DbHarness { pool, _db: db }
 }
 
 async fn wait_until_drained(pool: &Pool, timeout: Duration) {

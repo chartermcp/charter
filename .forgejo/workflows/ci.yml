@@ -11,9 +11,11 @@
 # RUNNER REQUIREMENT: this needs a self-hosted Forgejo runner labelled
 # `charter-ci`. Codeberg's hosted runners cannot run it — the largest
 # (codeberg-medium) caps jobs at 10 minutes and does not support a Docker
-# daemon, and `just test` drives Postgres testcontainers. The runner host needs:
+# daemon, which the job's Postgres service container needs. The runner host needs:
 #   - rustup (the toolchain itself is installed by the step below)
-#   - a working Docker daemon reachable by the runner user
+#   - a working Docker daemon reachable by the runner user (the Postgres
+#     service container below; tests use TEST_DATABASE_URL and do not start
+#     a container per test)
 #   - ~/.cargo/bin on PATH; `just` and `cargo-nextest` are installed on first run
 # Register it in host mode so tests reach the daemon directly:
 #   forgejo-runner register --instance https://codeberg.org --labels charter-ci:host
@@ -54,6 +56,24 @@ jobs:
     runs-on: charter-ci
     timeout-minutes: 45
 
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: charter_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/charter_test
+
     steps:
       - name: Checkout
         uses: https://code.forgejo.org/actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -91,8 +111,8 @@ jobs:
       - name: just lint (fmt check + clippy)
         run: just lint
 
-      # Fails here with a clear message rather than as a wall of
-      # SocketNotFoundError from every testcontainer-backed test.
+      # The Postgres service container needs the daemon. Tests themselves
+      # connect through TEST_DATABASE_URL.
       - name: Check the Docker daemon is reachable
         if: ${{ !cancelled() }}
         run: docker info >/dev/null

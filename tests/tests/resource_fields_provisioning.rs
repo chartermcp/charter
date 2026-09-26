@@ -21,18 +21,16 @@
 
 use std::sync::Arc;
 
-use integration_tests::{raw_postgres, step};
+use integration_tests::{TransactionGuard, raw_postgres, step};
 use kernel::db::{Database, FieldRow, Manager, Pool};
 use kernel::types::{
     AttachFieldInput, CreateFieldInput, CreateResourceInput, UpdateResourceFieldInput,
 };
 use sqlx::AssertSqlSafe;
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _guard: TransactionGuard,
 }
 
 impl DbHarness {
@@ -66,10 +64,10 @@ impl DbHarness {
 /// `resource_fields` tables are created unconditionally by
 /// `kernel::db::ensure_schema`, the same way `resources_provisioning.rs` relies on it.
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres().await;
+    let (pool, guard) = raw_postgres().await;
     DbHarness {
         pool,
-        _container: container,
+        _guard: guard,
     }
 }
 

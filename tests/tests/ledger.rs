@@ -12,23 +12,21 @@
     clippy::str_to_string
 )]
 
-use integration_tests::{raw_postgres, step};
+use integration_tests::{TransactionGuard, raw_postgres, step};
 use kernel::db::Pool;
 use kernel::ledger::{AppendRecord, Entity, Ledger, PostgresLedger};
 use serde_json::json;
-use testcontainers::ContainerAsync;
-use testcontainers_modules::postgres::Postgres;
 
 struct DbHarness {
     pool: Pool,
-    _container: ContainerAsync<Postgres>,
+    _guard: TransactionGuard,
 }
 
 async fn fresh_db() -> DbHarness {
-    let (pool, container) = raw_postgres().await;
+    let (pool, guard) = raw_postgres().await;
     DbHarness {
         pool,
-        _container: container,
+        _guard: guard,
     }
 }
 
