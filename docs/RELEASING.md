@@ -22,6 +22,18 @@ commit on `main`, or whose commit has no successful CI run. Bump first, tag seco
 Prereleases work the same way: a tag with a suffix (`v1.2.0-rc.1`) is marked as a prerelease
 and does **not** move the `latest`, `1.2`, or `1` image tags. Use one to rehearse the pipeline.
 
+## Main-branch snapshots
+
+Every push to `main` also runs `.github/workflows/main-artifacts.yml`:
+
+- Linux x86_64 / aarch64 (static musl) and macOS aarch64 binaries as GitHub Actions
+  artifacts (`retention-days: 7`)
+- A multi-arch GHCR image tagged only as `ghcr.io/snaapi/charter:sha-<full-commit-sha>`
+
+These are unsigned engineering snapshots. Tagged releases remain the signed, versioned
+channel. A daily schedule deletes Actions artifacts and `sha-*` GHCR package versions
+older than 7 days; semver / `latest` tags from releases are never touched.
+
 ## What gets published where
 
 | | GitHub (`origin`) | Codeberg (`public`) |

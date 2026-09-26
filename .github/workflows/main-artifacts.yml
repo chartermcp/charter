@@ -1,0 +1,307 @@
+# Post-merge snapshot builds for charter.
+#
+# On every push to main:
+#   1. static binaries for linux (x86_64/aarch64 musl) and macOS ARM
+#   2. a multi-arch image on GHCR tagged only with the commit SHA
+#
+# Actions artifacts expire after 7 days (`retention-days`). A daily schedule
+# also deletes aged Actions artifacts and GHCR `sha-*` package versions so
+# snapshot images do not accumulate forever. Tagged releases (release.yml)
+# keep their semver / latest tags untouched.
+#
+# SUPPLY-CHAIN NOTES (read before modifying):
+#   - Trigger is a push to main (or manual dispatch / schedule), which already
+#     requires write access. There is no fork-triggerable path into this
+#     workflow.
+#   - Every third-party action is pinned to a full 40-char commit SHA, with the
+#     tag in a trailing comment. Keep pins in step with release.yml / ci.yml.
+#   - `permissions` is empty at the top level and widened per job, so the
+#     binary builds never see a token that can write packages.
+#   - Values that reach `run:` blocks go through `env:`, never as a `${{ }}`
+#     interpolation inside the script, matching ci.yml / release.yml.
+
+name: Main artifacts
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Daily prune of aged snapshot artifacts and sha-* GHCR tags.
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: main-artifacts-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+  # Keep in step with ci.yml, release.yml, and both .forgejo workflows.
+  RUST_VERSION: 1.98.0
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  binaries:
+    name: ${{ matrix.target }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux cross-compiles from x86_64 via zig — same rationale as
+          # release.yml: static musl binaries copy straight into distroless.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            zigbuild: true
+            arch: amd64
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            zigbuild: true
+            arch: arm64
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            zigbuild: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust ${{ env.RUST_VERSION }} for ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustup target add "$TARGET"
+
+      - name: Cache cargo/target
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          shared-key: ci
+          save-if: false
+
+      # Embeds the dependency list into the binary (`cargo auditable` must
+      # precede `zigbuild` in the subcommand order).
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+        with:
+          tool: cargo-auditable@0.7.5
+
+      - name: Install cargo-zigbuild
+        if: ${{ matrix.zigbuild }}
+        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+        with:
+          tool: cargo-zigbuild@0.23.0
+
+      - name: Install zig
+        if: ${{ matrix.zigbuild }}
+        run: |
+          python3 -m pip install --disable-pip-version-check ziglang==0.16.0
+          python3 -m ziglang version
+
+      - name: Build (zigbuild)
+        if: ${{ matrix.zigbuild }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo auditable zigbuild --release --locked --bin charter --target "$TARGET"
+
+      - name: Build
+        if: ${{ !matrix.zigbuild }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo auditable build --release --locked --bin charter --target "$TARGET"
+
+      # LICENSE and NOTICE both ship: Apache-2.0 section 4(d) requires the
+      # NOTICE text to travel with any redistribution.
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+          SHA: ${{ github.sha }}
+        run: |
+          short="${SHA:0:7}"
+          staging="charter-$short-$TARGET"
+          mkdir -p "dist/$staging"
+          cp "target/$TARGET/release/charter" LICENSE NOTICE "dist/$staging/"
+          tar -C dist -czf "dist/$staging.tar.gz" "$staging"
+          rm -rf "dist/${staging:?}"
+
+      # The image job needs the bare binary, named by Docker's arch so the
+      # Dockerfile's TARGETARCH resolves it.
+      - name: Stage the bare binary for the image build
+        if: ${{ matrix.arch != '' }}
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: cp "target/$TARGET/release/charter" "dist/charter-$ARCH"
+
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: charter-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    name: Publish image to GHCR
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    needs: [binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Download the linux binaries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: charter-*-unknown-linux-musl
+          path: artifacts
+          merge-multiple: true
+
+      - name: Stage dist/
+        run: |
+          mkdir -p dist
+          mv artifacts/charter-amd64 artifacts/charter-arm64 dist/
+          chmod +x dist/charter-amd64 dist/charter-arm64
+
+      - name: Set up buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Compute tags and labels
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          # Snapshot only — never move latest or semver tags.
+          tags: |
+            type=sha,format=long
+
+      - name: Build and push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  cleanup:
+    name: Prune aged artifacts and sha images
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      packages: write
+
+    steps:
+      - name: Delete Actions artifacts older than 7 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          echo "Deleting Actions artifacts created before $cutoff"
+
+          deleted=0
+          # Paginate with Link headers; gh --paginate concatenates JSON arrays
+          # when the response is an array, but this endpoint wraps in an object.
+          page=1
+          while true; do
+            response=$(gh api "repos/$REPO/actions/artifacts?per_page=100&page=$page")
+            count=$(echo "$response" | jq '.artifacts | length')
+            if [ "$count" -eq 0 ]; then
+              break
+            fi
+
+            while IFS= read -r id; do
+              [ -z "$id" ] && continue
+              echo "Deleting artifact $id"
+              gh api --method DELETE "repos/$REPO/actions/artifacts/$id"
+              deleted=$((deleted + 1))
+            done < <(echo "$response" | jq -r --arg cutoff "$cutoff" \
+              '.artifacts[] | select(.created_at < $cutoff) | .id')
+
+            page=$((page + 1))
+          done
+
+          echo "Deleted $deleted Actions artifact(s)."
+
+      - name: Delete GHCR sha-* package versions older than 7 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          echo "Deleting container package versions updated before $cutoff whose tags are only sha-*"
+
+          # Org-owned repos use /orgs/...; user-owned use /users/.... Probe once.
+          if gh api "orgs/$OWNER" >/dev/null 2>&1; then
+            base="orgs/$OWNER/packages/container/$PACKAGE/versions"
+          else
+            base="users/$OWNER/packages/container/$PACKAGE/versions"
+          fi
+
+          deleted=0
+          page=1
+          while true; do
+            # 404 means the package does not exist yet (no image ever pushed).
+            if ! response=$(gh api "$base?per_page=100&page=$page" 2>/dev/null); then
+              echo "Package not found or inaccessible; nothing to prune."
+              break
+            fi
+
+            count=$(echo "$response" | jq 'length')
+            if [ "$count" -eq 0 ]; then
+              break
+            fi
+
+            while IFS= read -r id; do
+              [ -z "$id" ] && continue
+              echo "Deleting package version $id"
+              gh api --method DELETE "$base/$id"
+              deleted=$((deleted + 1))
+            done < <(echo "$response" | jq -r --arg cutoff "$cutoff" '
+              .[]
+              | select(.updated_at < $cutoff)
+              | select(
+                  (.metadata.container.tags | length) > 0
+                  and
+                  ([.metadata.container.tags[] | startswith("sha-")] | all)
+                )
+              | .id
+            ')
+
+            page=$((page + 1))
+          done
+
+          echo "Deleted $deleted GHCR package version(s)."
