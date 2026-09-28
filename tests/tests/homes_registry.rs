@@ -928,6 +928,115 @@ async fn step_patch_property_other_agents_listing_returns_404(app: &TestApp, rol
     assert_eq!(after["data"]["attributes"]["title"], json!("Sunny 3BR"));
 }
 
+async fn step_put_property_other_agents_listing_returns_404(app: &TestApp, roles: &Roles) {
+    step("put_property_other_agents_listing_returns_404");
+    let id = create_property(app, roles).await;
+    let (agent_b, _agent_b_id) = make_second_agent(app).await;
+
+    let response = agent_b
+        .put(app.url(&format!("/v1/properties/{id}")))
+        .json(&json!({
+            "data": {
+                "type": "properties",
+                "attributes": {
+                    "title": "hijack put",
+                    "price": 1,
+                    "bedrooms": 1,
+                    "bathrooms": 1,
+                    "property_type": "house",
+                    "address": "1 Hijack St",
+                    "city": "Austin",
+                    "state": "TX",
+                    "zip_code": "78701",
+                },
+            }
+        }))
+        .send()
+        .await
+        .expect("agent-b put property");
+    assert_json_api_error(response, 404).await;
+
+    let after: Value = roles
+        .agent
+        .get(app.url(&format!("/v1/properties/{id}")))
+        .send()
+        .await
+        .expect("agent-a re-read")
+        .json()
+        .await
+        .expect("get json");
+    assert_eq!(after["data"]["attributes"]["title"], json!("Sunny 3BR"));
+}
+
+async fn step_favorites_other_users_row_is_invisible_and_undeletable(app: &TestApp, roles: &Roles) {
+    step("favorites_other_users_row_is_invisible_and_undeletable");
+    let property_id = create_property(app, roles).await;
+
+    let create = roles
+        .user
+        .post(app.url("/v1/favorites"))
+        .json(&json!({
+            "data": {
+                "type": "favorites",
+                "attributes": {
+                    "property_id": property_id.to_string(),
+                    "user_id": roles.user_id.to_string(),
+                }
+            }
+        }))
+        .send()
+        .await
+        .expect("user A create favorite");
+    assert_eq!(create.status(), 201, "user A creates a favorite");
+    let created: Value = create.json().await.expect("create json");
+    let favorite_id = created["data"]["id"]
+        .as_str()
+        .expect("favorite id")
+        .to_owned();
+
+    let (user_b, _user_b_id) = app
+        .signup_with_role(
+            "Other User",
+            &unique_email("user"),
+            "correct-horse-battery-staple",
+            None,
+        )
+        .await;
+
+    let list_b: Value = user_b
+        .get(app.url("/v1/favorites"))
+        .send()
+        .await
+        .expect("user B list favorites")
+        .json()
+        .await
+        .expect("list json");
+    assert!(
+        !list_b["data"]
+            .as_array()
+            .expect("data array")
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .any(|id| id == favorite_id),
+        "user B must not list user A's favorite: {list_b}"
+    );
+
+    let delete_b = user_b
+        .delete(app.url(&format!("/v1/favorites/{favorite_id}")))
+        .send()
+        .await
+        .expect("user B delete A's favorite");
+    assert_json_api_error(delete_b, 404).await;
+
+    let delete_a = roles
+        .user
+        .delete(app.url(&format!("/v1/favorites/{favorite_id}")))
+        .send()
+        .await
+        .expect("user A delete own favorite");
+    assert_eq!(delete_a.status(), 204, "owner delete returns 204");
+}
+
 async fn step_put_property_missing_required_returns_422(app: &TestApp, roles: &Roles) {
     step("put_property_missing_required_returns_422");
     let id = create_property(app, roles).await;
@@ -1177,6 +1286,7 @@ async fn patch_and_put_validation_and_authorization() {
     step_patch_property_forbids_user_role(&app, &roles).await;
     step_patch_property_rejects_anonymous(&app, &roles).await;
     step_patch_property_other_agents_listing_returns_404(&app, &roles).await;
+    step_put_property_other_agents_listing_returns_404(&app, &roles).await;
     step_put_property_missing_required_returns_422(&app, &roles).await;
     step_put_property_forbids_user_role(&app, &roles).await;
     step_put_property_not_found_returns_404(&app, &roles).await;
@@ -1191,4 +1301,5 @@ async fn delete_lifecycle_and_authorization() {
     step_delete_property_other_agents_listing_returns_404(&app, &roles).await;
     step_delete_property_not_found_returns_404(&app, &roles).await;
     step_delete_property_soft_deletes_so_subsequent_get_is_404(&app, &roles).await;
+    step_favorites_other_users_row_is_invisible_and_undeletable(&app, &roles).await;
 }

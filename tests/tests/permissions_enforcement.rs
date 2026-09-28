@@ -43,8 +43,8 @@ const PASSWORD: &str = "correct-horse-battery-staple";
 /// the filtered-owner case, and this setup (no filters, permissions granted
 /// directly) is specific to these enforcement scenarios.
 ///
-/// Returns the new resource's id.
-async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
+/// Returns the new resource's id and the seeded row id.
+async fn seed_resource_with_table(app: &TestApp, name: &str) -> (Uuid, Uuid) {
     let db = app.db();
 
     let resource = Resources::new(Arc::clone(&db))
@@ -86,7 +86,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
         .expect("attach title field");
 
     let table = kernel::db::safe_table_name(name);
-    let _row_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let row_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" (data) VALUES (jsonb_build_object('title', 'Sample')) \
          RETURNING id"
     )))
@@ -94,7 +94,7 @@ async fn seed_resource_with_table(app: &TestApp, name: &str) -> Uuid {
     .await
     .expect("seed row");
 
-    resource.id
+    (resource.id, row_id)
 }
 
 /// Grant a permission by writing straight to `kernel::db::Permissions`, deliberately
@@ -118,7 +118,7 @@ async fn grant_permission(app: &TestApp, resource_id: Uuid, role: &str, action: 
 async fn step_role_with_a_matching_read_permission_can_read(app: &TestApp) {
     step("role_with_a_matching_read_permission_can_read");
 
-    let resource_id = seed_resource_with_table(app, "widgets_read_ok").await;
+    let (resource_id, _row_id) = seed_resource_with_table(app, "widgets_read_ok").await;
     grant_permission(app, resource_id, "member", "read").await;
 
     let (member, _member_id) = app
@@ -140,7 +140,7 @@ async fn step_role_with_a_matching_read_permission_can_read(app: &TestApp) {
 async fn step_a_resource_with_no_permissions_refuses_every_role(app: &TestApp) {
     step("a_resource_with_no_permissions_refuses_every_role");
 
-    seed_resource_with_table(app, "widgets_no_perms").await;
+    let (_resource_id, _row_id) = seed_resource_with_table(app, "widgets_no_perms").await;
 
     let (member, _member_id) = app
         .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
@@ -162,7 +162,7 @@ async fn step_a_resource_with_no_permissions_refuses_every_role(app: &TestApp) {
 async fn step_a_permission_for_a_different_action_does_not_grant_read(app: &TestApp) {
     step("a_permission_for_a_different_action_does_not_grant_read");
 
-    let resource_id = seed_resource_with_table(app, "widgets_wrong_action").await;
+    let (resource_id, _row_id) = seed_resource_with_table(app, "widgets_wrong_action").await;
     // Only `create`, never `read`.
     grant_permission(app, resource_id, "member", "create").await;
 
@@ -185,6 +185,114 @@ async fn step_a_permission_for_a_different_action_does_not_grant_read(app: &Test
     );
 }
 
+async fn step_missing_update_permission_forbids_patch(app: &TestApp) {
+    step("missing_update_permission_forbids_patch");
+
+    let (resource_id, row_id) = seed_resource_with_table(app, "widgets_no_update").await;
+    grant_permission(app, resource_id, "member", "read").await;
+
+    let (member, _member_id) = app
+        .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
+        .await;
+
+    let response = member
+        .patch(app.url(&format!("/v1/widgets_no_update/{row_id}")))
+        .json(&json!({
+            "data": {
+                "type": "widgets_no_update",
+                "attributes": { "title": "nope" },
+            }
+        }))
+        .send()
+        .await
+        .expect("patch without update grant");
+    let body = assert_json_api_error(response, 403).await;
+    let detail = body["errors"][0]["detail"]
+        .as_str()
+        .expect("error detail is a string");
+    assert!(
+        detail.contains("member") && detail.contains("update"),
+        "error detail should name the missing role/action combination: {detail:?}"
+    );
+}
+
+async fn step_matching_update_permission_allows_patch(app: &TestApp) {
+    step("matching_update_permission_allows_patch");
+
+    let (resource_id, row_id) = seed_resource_with_table(app, "widgets_update_ok").await;
+    grant_permission(app, resource_id, "member", "read").await;
+    grant_permission(app, resource_id, "member", "update").await;
+
+    let (member, _member_id) = app
+        .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
+        .await;
+
+    let response = member
+        .patch(app.url(&format!("/v1/widgets_update_ok/{row_id}")))
+        .json(&json!({
+            "data": {
+                "type": "widgets_update_ok",
+                "attributes": { "title": "updated" },
+            }
+        }))
+        .send()
+        .await
+        .expect("patch with update grant");
+    assert_eq!(
+        response.status(),
+        200,
+        "matching update grant must allow PATCH"
+    );
+}
+
+async fn step_missing_delete_permission_forbids_delete(app: &TestApp) {
+    step("missing_delete_permission_forbids_delete");
+
+    let (resource_id, row_id) = seed_resource_with_table(app, "widgets_no_delete").await;
+    grant_permission(app, resource_id, "member", "read").await;
+
+    let (member, _member_id) = app
+        .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
+        .await;
+
+    let response = member
+        .delete(app.url(&format!("/v1/widgets_no_delete/{row_id}")))
+        .send()
+        .await
+        .expect("delete without delete grant");
+    let body = assert_json_api_error(response, 403).await;
+    let detail = body["errors"][0]["detail"]
+        .as_str()
+        .expect("error detail is a string");
+    assert!(
+        detail.contains("member") && detail.contains("delete"),
+        "error detail should name the missing role/action combination: {detail:?}"
+    );
+}
+
+async fn step_matching_delete_permission_allows_delete(app: &TestApp) {
+    step("matching_delete_permission_allows_delete");
+
+    let (resource_id, row_id) = seed_resource_with_table(app, "widgets_delete_ok").await;
+    grant_permission(app, resource_id, "member", "read").await;
+    grant_permission(app, resource_id, "member", "delete").await;
+
+    let (member, _member_id) = app
+        .signup_with_role("Member", &unique_email("member"), PASSWORD, Some("member"))
+        .await;
+
+    let response = member
+        .delete(app.url(&format!("/v1/widgets_delete_ok/{row_id}")))
+        .send()
+        .await
+        .expect("delete with delete grant");
+    assert_eq!(
+        response.status(),
+        204,
+        "matching delete grant must allow DELETE"
+    );
+}
+
 #[tokio::test]
 async fn permission_matrix() {
     let app = TestApp::spawn().await;
@@ -192,4 +300,8 @@ async fn permission_matrix() {
     step_role_with_a_matching_read_permission_can_read(&app).await;
     step_a_resource_with_no_permissions_refuses_every_role(&app).await;
     step_a_permission_for_a_different_action_does_not_grant_read(&app).await;
+    step_missing_update_permission_forbids_patch(&app).await;
+    step_matching_update_permission_allows_patch(&app).await;
+    step_missing_delete_permission_forbids_delete(&app).await;
+    step_matching_delete_permission_allows_delete(&app).await;
 }

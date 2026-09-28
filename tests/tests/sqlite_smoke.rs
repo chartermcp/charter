@@ -18,7 +18,10 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use integration_tests::{TestApp, create_property_with, raw_sqlite, signup_homes_roles, step};
+use integration_tests::{
+    TestApp, assert_json_api_error, create_property_with, raw_sqlite, signup_homes_roles, step,
+    unique_email,
+};
 use kernel::db::{
     CreateResource, Database, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery,
     DbSort, EnqueueJob, FieldKind, JobStore, Pool, Record, Resources, SqliteJobs, schema_manager,
@@ -468,4 +471,68 @@ async fn http_homes_registry_list_filter_sort_on_sqlite() {
         shown["data"]["attributes"]["title"],
         json!("SQLite Query House")
     );
+}
+
+/// Spot-check: SQLite HTTP path applies claim owner filters the same way as
+/// Postgres — a foreign id is 404 on show and delete, not 403.
+#[tokio::test]
+async fn http_owner_filter_hides_foreign_id_on_sqlite() {
+    step("sqlite_http_owner_filter_hides_foreign_id");
+    let app = TestApp::spawn_sqlite().await;
+
+    let (client, owner_id) = app
+        .signup_with_role(
+            "Owner",
+            &unique_email("sqlite-owner"),
+            "correct-horse-battery-staple",
+            Some("member"),
+        )
+        .await;
+
+    let mine = app
+        .register_owner_scoped_resource("owned_notes_sqlite", "member", "id", owner_id)
+        .await;
+    let foreign = app
+        .seed_row(
+            "owned_notes_sqlite",
+            json!({ "owner_id": Uuid::new_v4().to_string() }),
+        )
+        .await;
+
+    let list: serde_json::Value = client
+        .get(app.url("/v1/owned_notes_sqlite"))
+        .send()
+        .await
+        .expect("list")
+        .json()
+        .await
+        .expect("list json");
+    let ids: Vec<String> = list["data"]
+        .as_array()
+        .expect("data")
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(ids, vec![mine.to_string()]);
+
+    let show_mine = client
+        .get(app.url(&format!("/v1/owned_notes_sqlite/{mine}")))
+        .send()
+        .await
+        .expect("show mine");
+    assert_eq!(show_mine.status(), 200);
+
+    let show_foreign = client
+        .get(app.url(&format!("/v1/owned_notes_sqlite/{foreign}")))
+        .send()
+        .await
+        .expect("show foreign");
+    assert_json_api_error(show_foreign, 404).await;
+
+    let delete_foreign = client
+        .delete(app.url(&format!("/v1/owned_notes_sqlite/{foreign}")))
+        .send()
+        .await
+        .expect("delete foreign");
+    assert_json_api_error(delete_foreign, 404).await;
 }
