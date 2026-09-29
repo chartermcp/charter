@@ -36,19 +36,44 @@ older than 7 days; semver / `latest` tags from releases are never touched.
 
 ## What gets published where
 
-| | GitHub (`origin`) | Codeberg (`public`) |
-| --- | --- | --- |
-| Linux x86_64 / aarch64 (static musl) | yes | yes |
-| macOS aarch64 / x86_64 | yes | — |
-| Windows | placeholder, out of scope | — |
-| Container image (`ghcr.io/snaapi/charter`, amd64 + arm64) | yes | — |
-| Per-target CycloneDX SBOM (`.cdx.json`) | yes | yes (linux only) |
-| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | — |
-| `SHA256SUMS` | yes | yes |
-| Cosign signatures + SLSA provenance + SBOM attestations | yes | — |
+| | GitHub Releases | R2 (`downloads.chartermcp.com`) | GHCR |
+| --- | --- | --- | --- |
+| Linux x86_64 / aarch64 (static musl) | yes | yes | — |
+| macOS aarch64 / x86_64 | yes | yes | — |
+| Windows | placeholder, out of scope | — | — |
+| Container image (`ghcr.io/snaapi/charter`, amd64 + arm64) | — | — | yes |
+| Per-target CycloneDX SBOM (`.cdx.json`) | yes | yes | — |
+| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | (attested) |
+| `SHA256SUMS` (+ cosign bundles) | yes | yes | — |
+| Cosign signatures + SLSA provenance + SBOM attestations | yes | bundles mirrored | image |
 
-GitHub is the authoritative release. Codeberg gets a linux-binary mirror because it has no
-container registry, no macOS runner, and isn't an OIDC issuer Sigstore trusts.
+GitHub Releases and GHCR remain authoritative for discovery and the container
+image. The install.sh default base and Homebrew formula fetch tarballs from
+`https://downloads.chartermcp.com` (Cloudflare R2 custom domain). Object keys match
+the install script:
+
+```text
+https://downloads.chartermcp.com/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
+```
+
+The `release` job uploads the full signed `dist/` tree (tarballs, `.cdx.json`,
+`SHA256SUMS`, and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the
+AWS CLI against the R2 S3 endpoint. There is no Codeberg/Forgejo release mirror.
+
+### R2 repository secrets
+
+Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
+**fails** if any are missing — there is no silent skip.
+
+| Secret | Purpose |
+| --- | --- |
+| `R2_ACCESS_KEY_ID` | Cloudflare R2 API token access key id |
+| `R2_SECRET_ACCESS_KEY` | R2 API token secret |
+| `R2_ENDPOINT_URL` | `https://<accountid>.r2.cloudflarestorage.com` |
+| `R2_BUCKET` | Bucket name bound to `downloads.chartermcp.com` |
+
+Token scope: Object Read & Write on that bucket only. Do not put these secrets
+on Deno Deploy or in any other repository.
 
 Release binaries are built with `cargo auditable`, so the crate dependency list is embedded in
 the binary itself and recoverable with `rust-audit-info` or `auditable2cdx` even without the
@@ -100,7 +125,6 @@ not find a binary for the arch it is building.
 
 ## Toolchain pinning
 
-Rust 1.98.0 is pinned by hand in four places, with no single source of truth:
-`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.forgejo/workflows/ci.yml`, and
-`.forgejo/workflows/release.yml`. Bump them together. The `Dockerfile` compiles nothing, so it
-has no toolchain to pin.
+Rust 1.98.0 is pinned by hand in `rust-toolchain.toml`, `.github/workflows/ci.yml`,
+`.github/workflows/release.yml`, and `.github/workflows/main-artifacts.yml`. Bump
+them together. The `Dockerfile` compiles nothing, so it has no toolchain to pin.

@@ -1,4 +1,4 @@
-# Keep in step with ci.yml, release.yml, and both .forgejo workflows.
+# Keep in step with ci.yml, release.yml, and main-artifacts.yml.
 [toolchain]
 channel = "1.98.0"
 components = ["rustfmt", "clippy"]

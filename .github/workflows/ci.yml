@@ -60,7 +60,7 @@ jobs:
       # Installed via the runner's preinstalled rustup rather than a
       # third-party action: one fewer link in the trust chain, and the version
       # pin is a single diffable line. Keep it in step with release.yml and
-      # both .forgejo workflows.
+      # main-artifacts.yml.
       # Keep both lines below on the same version — `rustup default` on a
       # toolchain that wasn't installed above silently fetches it *without*
       # rustfmt/clippy, which breaks `just lint` in a confusing way.

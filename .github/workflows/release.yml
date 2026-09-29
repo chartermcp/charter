@@ -11,9 +11,6 @@
 #
 # Windows is deliberately absent — see the commented matrix entry in `binaries`.
 #
-# The Codeberg mirror runs .forgejo/workflows/release.yml, which publishes the
-# linux binaries only; that file's header explains what it cannot do and why.
-#
 # SUPPLY-CHAIN NOTES (read before modifying):
 #   - Trigger is a tag push, which already requires write access to this repo.
 #     There is no fork-triggerable path into this workflow.
@@ -21,10 +18,12 @@
 #     tag in a trailing comment. Re-resolve when bumping with
 #     `gh api repos/OWNER/REPO/commits/TAG --jq .sha`; never copy a SHA from a
 #     blog post or from memory.
-#   - Unlike ci.yml, this workflow does hold credentials — but only ephemeral
-#     ones: the job-scoped GITHUB_TOKEN and OIDC identity tokens. No step reads
-#     a long-lived `secrets.*` value, and cosign signs keyless so there is no
-#     private key to leak. Keep it that way.
+#   - Credentials are mostly ephemeral: the job-scoped GITHUB_TOKEN and OIDC
+#     identity tokens. Cosign signs keyless, so there is no private key to leak.
+#     The one long-lived exception is the R2 upload in the `release` job
+#     (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT_URL` /
+#     `R2_BUCKET`); those secrets must never be referenced from `binaries` or
+#     any other job.
 #   - `permissions` is empty at the top level and widened per job, so the
 #     binary builds never see a token that can write packages or contents.
 #   - The tag name reaches `run:` blocks through `env:`, never as a `${{ }}`
@@ -50,7 +49,7 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
-  # Keep in step with ci.yml and both .forgejo workflows.
+  # Keep in step with ci.yml and main-artifacts.yml.
   RUST_VERSION: 1.98.0
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
@@ -555,3 +554,29 @@ jobs:
             gh release create "$TAG" --title "$TAG" --generate-notes \
               --notes "$(cat notes.md)" dist/*
           fi
+
+      # Mirror the signed dist/ tree to Cloudflare R2 under the tag prefix so
+      # https://downloads.chartermcp.com/vX.Y.Z/… matches install.sh and Homebrew.
+      # Fail closed on a tagged release if any R2 secret is unset — never skip.
+      - name: Upload release artifacts to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          AWS_DEFAULT_REGION: auto
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          missing=
+          [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} R2_ACCESS_KEY_ID"
+          [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || missing="${missing} R2_SECRET_ACCESS_KEY"
+          [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} R2_ENDPOINT_URL"
+          [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
+          if [ -n "$missing" ]; then
+            echo "Missing required R2 repository secrets:${missing}" >&2
+            echo "Configure them on snaapi/charter before pushing a release tag." >&2
+            exit 1
+          fi
+
+          aws s3 cp dist/ "s3://${R2_BUCKET}/${TAG}/" --recursive
+          echo "Uploaded dist/ to s3://${R2_BUCKET}/${TAG}/ (public: https://downloads.chartermcp.com/${TAG}/)"
