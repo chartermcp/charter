@@ -48,9 +48,9 @@ older than 7 days; semver / `latest` tags from releases are never touched.
 | Windows | placeholder, out of scope | — | — |
 | Container image (`ghcr.io/snaapi/charter`, amd64 + arm64) | — | — | yes |
 | Per-target CycloneDX SBOM (`.cdx.json`) | yes | yes | — |
-| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | (attested) |
+| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | — |
 | `SHA256SUMS` (+ cosign bundles) | yes | yes | — |
-| Cosign signatures + SLSA provenance + SBOM attestations | yes | bundles mirrored | image |
+| Cosign keyless signatures (`.cosign.bundle` / image sig) | yes | bundles mirrored | image |
 
 GitHub Releases and GHCR remain authoritative for discovery and the container
 image. The install.sh default base and Homebrew formula fetch tarballs from
@@ -107,12 +107,14 @@ sha256sum --check --ignore-missing SHA256SUMS
 cosign verify ghcr.io/snaapi/charter:1.2.0 \
   --certificate-identity-regexp '^https://github.com/snaapi/charter/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-
-gh attestation verify charter-1.2.0-x86_64-unknown-linux-musl.tar.gz --repo snaapi/charter
 ```
 
 Signing publishes a public entry to the Rekor transparency log. That entry records the
 repository, workflow path, and tag — metadata only, never artifact contents.
+
+GitHub Attestations (`gh attestation verify`, `actions/attest*`) are not used: the
+feature is unavailable on the private snaapi org plan. Cosign + the shipped
+`.cdx.json` files are the verify path.
 
 ## Reproducing a release build locally
 

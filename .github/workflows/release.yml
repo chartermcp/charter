@@ -7,7 +7,12 @@
 #   3. a multi-arch image on GHCR, assembled from those same binaries, plus a
 #      Syft SBOM covering the base image layers cargo-cyclonedx cannot see
 #   4. a GitHub Release with tarballs, per-target `.cdx.json` SBOMs,
-#      SHA256SUMS, cosign signatures, and SBOM attestations
+#      SHA256SUMS, and cosign signatures
+#
+# GitHub Attestations (`actions/attest`, `actions/attest-build-provenance`) are
+# deliberately omitted: that feature is unavailable on the private snaapi org
+# plan. Cosign keyless signatures + shipped `.cdx.json` files remain the
+# verify path.
 #
 # Windows is deliberately absent — see the commented matrix entry in `binaries`.
 #
@@ -307,9 +312,8 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # cosign keyless and the provenance attestation both mint an OIDC token.
+      # cosign keyless signing mints an OIDC token.
       id-token: write
-      attestations: write
 
     steps:
       - name: Checkout
@@ -375,13 +379,6 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
 
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-name: ${{ env.IMAGE_NAME }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-
       # cargo-cyclonedx only sees crates; Syft covers the distroless base image
       # (ca-certs, etc.) that ends up in what users actually pull.
       - name: Generate image SBOM
@@ -401,63 +398,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Attest image SBOM
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-name: ${{ env.IMAGE_NAME }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          sbom-path: charter-image.cdx.json
-          push-to-registry: true
-
-  # One attestation per tarball↔SBOM pair. Kept off the binaries job so those
-  # runners never see write-attestations credentials.
-  attest-sboms:
-    name: Attest SBOM (${{ matrix.target }})
-    needs: [guard, binaries]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-musl
-          - target: aarch64-unknown-linux-musl
-          - target: aarch64-apple-darwin
-          - target: x86_64-apple-darwin
-
-    steps:
-      - name: Download the tarball
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: charter-${{ matrix.target }}
-          path: artifacts
-
-      - name: Download the SBOM
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: sbom-${{ matrix.target }}
-          path: sboms
-
-      - name: Attest CycloneDX SBOM
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with:
-          subject-path: artifacts/charter-${{ needs.guard.outputs.version }}-${{ matrix.target }}.tar.gz
-          sbom-path: sboms/charter-${{ matrix.target }}.cdx.json
-
   release:
     name: Publish GitHub Release
-    needs: [guard, binaries, image, attest-sboms]
+    needs: [guard, binaries, image]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
-      attestations: write
 
     steps:
       - name: Download every binary artifact
@@ -497,11 +445,6 @@ jobs:
             cosign sign-blob --yes "$file" --bundle "$file.cosign.bundle"
           done
 
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-path: dist/*.tar.gz
-
       # `gh release create` rather than a third-party action: one fewer link
       # in the trust chain for something the CLI already does in one command.
       - name: Create the release
@@ -538,8 +481,6 @@ jobs:
             echo "cosign verify ghcr.io/$REPO:$VERSION \\"
             echo "  --certificate-identity-regexp '^https://github.com/$REPO/\.github/workflows/release\.yml@' \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
-            echo
-            echo "gh attestation verify charter-$VERSION-x86_64-unknown-linux-musl.tar.gz --repo $REPO"
             echo '```'
             echo
             echo "Per-target CycloneDX SBOMs (\`charter-<target>.cdx.json\`) and an image SBOM"
