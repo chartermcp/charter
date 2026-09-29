@@ -70,10 +70,12 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
 
     steps:
+      # Credentials stay enabled here (the checkout default) so the ancestry
+      # step can `git fetch origin main` on this private repo. Binary and image
+      # jobs keep `persist-credentials: false` — they never need a remotes fetch.
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          persist-credentials: false
           # Needed to walk main..tag for the ancestry check below.
           fetch-depth: 0
 
@@ -106,6 +108,8 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          # Uses the ephemeral GITHUB_TOKEN left by checkout (persist-credentials
+          # default). Without it, HTTPS fetch fails on a private repository.
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$TAG" origin/main; then
             echo "$TAG does not point at a commit on main. Releases ship reviewed code only."

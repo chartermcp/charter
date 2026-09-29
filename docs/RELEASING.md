@@ -19,6 +19,11 @@ touches one line and `charter --version` can never disagree with the tag.
 The release workflow refuses a tag that doesn't match the manifest, that doesn't point at a
 commit on `main`, or whose commit has no successful CI run. Bump first, tag second.
 
+Re-running a failed Release workflow always uses the workflow YAML from the **tag commit**.
+A fix that lands on `main` after the tag was cut is invisible to re-run — move the tag to a
+commit that includes the fix (same `Cargo.toml` version is fine), wait for CI on that commit,
+then `git push --force-with-lease origin vX.Y.Z`.
+
 Prereleases work the same way: a tag with a suffix (`v1.2.0-rc.1`) is marked as a prerelease
 and does **not** move the `latest`, `1.2`, or `1` image tags. Use one to rehearse the pipeline.
 
