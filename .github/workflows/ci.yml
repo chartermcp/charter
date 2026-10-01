@@ -48,6 +48,17 @@ jobs:
 
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/charter_test
+      # Each integration-test binary links server, docs, and topcoat. With line
+      # tables that output is large enough that rust-lld dies with signal 7
+      # when the runner disk cannot back the mapped file — including a single
+      # link (`queue` on the jobs=1 run). CI omits debug info so those
+      # binaries and the rlibs they come from stay small. Local builds keep
+      # the line tables from the dev profile.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      # Clippy --all-targets links the same binaries. Two at a time stays
+      # under the runner's memory; four did not.
+      CARGO_BUILD_JOBS: "2"
 
     steps:
       - name: Checkout
@@ -56,6 +67,27 @@ jobs:
           # Keep the ephemeral GITHUB_TOKEN out of .git/config so no later step
           # (including a cargo build script) can reuse it to push.
           persist-credentials: false
+
+      # Hosted runners only promise about 14 GB free, and the image fills that
+      # with Android, .NET, and CodeQL. Linking the test binaries needs the
+      # room; a full disk shows up as rust-lld signal 7, not "no space left".
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/.ghcup \
+            /usr/local/share/powershell \
+            /usr/local/share/chromium \
+            /usr/share/miniconda \
+            /opt/microsoft
+          sudo docker image prune --all --force || true
+          df -h /
 
       # Installed via the runner's preinstalled rustup rather than a
       # third-party action: one fewer link in the trust chain, and the version
@@ -78,7 +110,9 @@ jobs:
         with:
           # Named rather than derived from the job, so renaming or splitting the
           # job later doesn't silently start from a cold cache.
-          shared-key: ci
+          # Debug info is off for this job, so do not restore a line-tables cache
+          # and then write a second copy of every artifact beside it.
+          shared-key: ci-nodebug
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # A failing test on main still leaves the dependency build cached.
           cache-on-failure: true
@@ -97,4 +131,6 @@ jobs:
       # stop, not burn a full test cycle.
       - name: just test
         if: ${{ !cancelled() }}
-        run: just test
+        run: |
+          df -h /
+          just test

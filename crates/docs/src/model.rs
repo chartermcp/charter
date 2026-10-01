@@ -1,7 +1,7 @@
-//! View-models rendered by the askama templates.
+//! View-models rendered by the docs pages.
 //!
 //! Pure owned data, built by [`crate::build`] from the generated `OpenAPI`
-//! spec; the `#[derive(Template)]` wrappers in [`crate::views`] borrow these.
+//! spec. Pages clone these into Topcoat views.
 
 /// A single entry in the left navigation sidebar (and the landing-page grid).
 #[derive(Clone)]
@@ -16,6 +16,7 @@ pub(crate) struct NavItem {
 }
 
 /// One anchor in the right-hand "On this page" table of contents.
+#[derive(Clone)]
 pub(crate) struct TocItem {
     /// `id` of the target element (without the leading `#`).
     pub(crate) anchor: String,
@@ -25,6 +26,7 @@ pub(crate) struct TocItem {
 }
 
 /// Everything needed to render one `/docs/auth/{group}` page.
+#[derive(Clone)]
 pub(crate) struct AuthPageDoc {
     /// Human page title, e.g. `Users & Sessions`.
     pub(crate) label: String,
@@ -34,6 +36,7 @@ pub(crate) struct AuthPageDoc {
 }
 
 /// Everything needed to render a single `/docs/{resource}` page.
+#[derive(Clone)]
 pub(crate) struct ResourceDoc {
     pub(crate) name: String,
     pub(crate) label: String,
@@ -50,6 +53,7 @@ pub(crate) struct ResourceDoc {
 }
 
 /// A documented attribute of a resource.
+#[derive(Clone)]
 pub(crate) struct PropertyDoc {
     pub(crate) name: String,
     pub(crate) label: String,
@@ -65,13 +69,15 @@ pub(crate) struct PropertyDoc {
     pub(crate) description: Option<String>,
 }
 
-/// All filter operators for one field, grouped for a tidy `<details>` block.
+/// All filter operators for one field, grouped for a tidy disclosure.
+#[derive(Clone)]
 pub(crate) struct FilterGroup {
     pub(crate) field: String,
     pub(crate) params: Vec<FilterParam>,
 }
 
 /// A single `{field}__{op}` filter query parameter.
+#[derive(Clone)]
 pub(crate) struct FilterParam {
     /// Full parameter name, e.g. `title__ilike`.
     pub(crate) name: String,
@@ -83,12 +89,14 @@ pub(crate) struct FilterParam {
 }
 
 /// A non-filter list query parameter (`_limit`, `_offset`, `_sort`, …).
+#[derive(Clone)]
 pub(crate) struct StructuralParam {
     pub(crate) name: String,
     pub(crate) description: String,
 }
 
 /// One operation card on a resource page.
+#[derive(Clone)]
 pub(crate) struct OperationDoc {
     /// Anchor / TOC id, e.g. `list`, `create`, `show`.
     pub(crate) id: String,
@@ -106,9 +114,13 @@ pub(crate) struct OperationDoc {
     pub(crate) responses: Vec<ExampleDoc>,
     /// Documented error responses (status + description).
     pub(crate) errors: Vec<ErrorResponse>,
+    /// Fields the try-it panel collects. The prepare procedure rebuilds the
+    /// same list from the spec and ignores anything else, including a token.
+    pub(crate) form: TryForm,
 }
 
 /// A pre-rendered example request or response body.
+#[derive(Clone)]
 pub(crate) struct ExampleDoc {
     /// Heading for the block, e.g. `Request`, `200 OK`.
     pub(crate) label: String,
@@ -118,7 +130,80 @@ pub(crate) struct ExampleDoc {
 }
 
 /// A documented non-2xx response.
+#[derive(Clone)]
 pub(crate) struct ErrorResponse {
     pub(crate) status: String,
     pub(crate) description: String,
+}
+
+/// How the try-it panel collects a request body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BodyShape {
+    /// The operation takes no body.
+    None,
+    /// JSON:API `{ data: { type, attributes } }`.
+    JsonApi { type_name: String },
+    /// A plain JSON object of the schema's properties.
+    Json,
+    /// A raw `text/csv` document.
+    Csv,
+}
+
+/// Whether the browser should attach the tab's bearer token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AuthHint {
+    /// Send the token when this tab has one.
+    Optional,
+    /// A protected call. The browser shows an alert and does not send without a token.
+    Bearer,
+    /// Session-cookie only. The panel does not offer a send button.
+    Cookie,
+}
+
+/// The control a form field renders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ControlKind {
+    Text,
+    Email,
+    Password,
+    /// Shown as text with a date-time hint, so the value stays an ISO string.
+    DateTime,
+    /// Shown as text with a uuid hint.
+    Uuid,
+    Number,
+    Boolean,
+    Enum,
+    TextArea,
+}
+
+/// One input in a try-it form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FormField {
+    /// Posted name, `path:{name}`, `query:{name}`, or `body:{name}`.
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) kind: ControlKind,
+    pub(crate) required: bool,
+    /// Sample from [`crate::example::scalar`], empty when the sample is structured.
+    pub(crate) placeholder: String,
+    pub(crate) hint: String,
+    /// Enum options. Empty for every other kind.
+    pub(crate) options: Vec<String>,
+    /// Nested legend when this control belongs to a structured object, such as relations.
+    pub(crate) group: Option<String>,
+    /// Shows this control only while the field-type select equals this value.
+    pub(crate) shown_for: Option<&'static str>,
+}
+
+/// The try-it form for one operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TryForm {
+    pub(crate) method: String,
+    /// Templated path, for example `/v1/properties/{id}`.
+    pub(crate) path: String,
+    pub(crate) path_fields: Vec<FormField>,
+    pub(crate) query_fields: Vec<FormField>,
+    pub(crate) body_fields: Vec<FormField>,
+    pub(crate) body: BodyShape,
+    pub(crate) auth: AuthHint,
 }

@@ -47,6 +47,144 @@ async fn step_docs_landing_page_returns_200_html_when_enabled(app: &TestApp) {
     );
 }
 
+async fn step_docs_resource_page_lists_a_property_and_operation(app: &TestApp) {
+    step("docs_resource_page_lists_a_property_and_operation");
+
+    let response = reqwest::Client::new()
+        .get(app.url("/docs/properties"))
+        .send()
+        .await
+        .expect("docs resource request");
+    assert_eq!(response.status(), 200, "properties page should render");
+    let body = response.text().await.expect("docs resource body");
+    assert!(
+        body.contains("title"),
+        "resource page should show the title property, got {body}"
+    );
+    assert!(
+        body.contains("/v1/properties"),
+        "resource page should show the collection path, got {body}"
+    );
+    assert!(
+        body.contains("charter.docs.token"),
+        "the page should name the sessionStorage key, got {body}"
+    );
+    assert!(
+        body.contains("sessionStorage.getItem(\"charter.docs.token\")"),
+        "the boot script should read the token with a literal quote, got {body}"
+    );
+    assert!(
+        body.contains("/docs/assets/try.js"),
+        "the page should load the try-it script, got {body}"
+    );
+    assert!(
+        body.contains("data-docs-send"),
+        "the resource page should render a try-it send control, got {body}"
+    );
+    assert!(
+        body.contains("<legend"),
+        "query parameters should be a fieldset, got {body}"
+    );
+    assert!(
+        body.contains("Query parameters"),
+        "the list form should name its query parameters, got {body}"
+    );
+    assert!(
+        body.contains("docs-code"),
+        "examples should use the docs code surface, got {body}"
+    );
+    assert!(
+        body.contains(">Request<"),
+        "an operation with a body should offer a Request tab, got {body}"
+    );
+    assert!(
+        !body.contains("<summary"),
+        "query parameters should not be an accordion, got {body}"
+    );
+}
+
+async fn step_docs_prepare_rejects_a_token_field_and_auth_still_mints_one(app: &TestApp) {
+    step("docs_prepare_rejects_a_token_field_and_auth_still_mints_one");
+
+    let password = "correct-horse-battery-staple";
+    let email = integration_tests::unique_email("docs-token");
+    let signup = app
+        .client
+        .post(app.url("/api/auth/sign-up/email"))
+        .json(&serde_json::json!({
+            "name": "Docs Reader",
+            "email": email,
+            "password": password,
+        }))
+        .send()
+        .await
+        .expect("signup");
+    assert_eq!(signup.status(), 200, "signup should succeed");
+
+    let token_response = reqwest::Client::new()
+        .post(app.url("/api/auth/token"))
+        .json(&serde_json::json!({ "email": email, "password": password }))
+        .send()
+        .await
+        .expect("token request");
+    assert_eq!(token_response.status(), 200);
+    let token_body: Value = token_response.json().await.expect("token json");
+    let token = token_body["meta"]["token"]
+        .as_str()
+        .expect("plaintext token")
+        .to_owned();
+    assert!(token.starts_with("crt_"), "token should be an api key");
+
+    let docs = reqwest::Client::new()
+        .get(app.url("/docs"))
+        .send()
+        .await
+        .expect("docs after token");
+    let docs_body = docs.text().await.expect("docs body");
+    assert!(
+        !docs_body.contains(&token),
+        "the docs html must not contain the api key"
+    );
+
+    let prepared = reqwest::Client::new()
+        .post(app.url("/docs/prepare"))
+        .json(&serde_json::json!([
+            "GET",
+            "/v1/properties",
+            serde_json::json!({ "authorization": token }).to_string(),
+        ]))
+        .send()
+        .await
+        .expect("prepare");
+    assert_eq!(
+        prepared.status(),
+        200,
+        "prepare is a docs procedure, not the api"
+    );
+    let prepared_body = prepared.text().await.expect("prepare body");
+    assert!(
+        !prepared_body.contains(&token),
+        "prepare must not echo the token, got {prepared_body}"
+    );
+    assert!(
+        prepared_body.contains("authorization"),
+        "prepare should name the rejected field, got {prepared_body}"
+    );
+
+    let listed = reqwest::Client::new()
+        .post(app.url("/docs/prepare"))
+        .json(&serde_json::json!(["GET", "/v1/properties", "{}"]))
+        .send()
+        .await
+        .expect("prepare list");
+    assert_eq!(listed.status(), 200);
+    let listed_body = listed.text().await.expect("prepare list body");
+    assert!(
+        listed_body.contains("/v1/properties"),
+        "prepare should return the allowlisted path, got {listed_body}"
+    );
+}
+
 async fn step_llms_txt_returns_markdown_when_enabled(app: &TestApp) {
     step("llms_txt_returns_markdown_when_enabled");
 
@@ -266,6 +404,8 @@ async fn docs_and_openapi_enabled() {
     let app = TestApp::spawn_with_homes_registry().await;
 
     step_docs_landing_page_returns_200_html_when_enabled(&app).await;
+    step_docs_resource_page_lists_a_property_and_operation(&app).await;
+    step_docs_prepare_rejects_a_token_field_and_auth_still_mints_one(&app).await;
     step_llms_txt_returns_markdown_when_enabled(&app).await;
     step_llms_full_returns_resource_guide_when_enabled(&app).await;
     step_openapi_yaml_endpoint_returns_yaml_with_matching_paths(&app).await;

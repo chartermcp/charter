@@ -8,11 +8,14 @@ repository.workspace = true
 
 [dependencies]
 kernel = { path = "../kernel" }
-askama = "0.16"
 axum = "0.8.9"
 openapi = { path = "../openapi" }
 serde_json = "1"
+topcoat = { version = "0.9.0", features = ["icon-iconify", "tailwind", "tower", "ui"] }
 tracing = "0.1"
+
+[build-dependencies]
+topcoat = { version = "0.9.0", default-features = false, features = ["icon-iconify", "tailwind"] }
 
 [dev-dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

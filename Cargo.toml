@@ -127,7 +127,10 @@ codegen-units = 1
 # Full debug info (the default) makes dev/test object files large enough that
 # the linker's memory/disk footprint can exceed what CI runners have, causing
 # `ld terminated with signal 7 [Bus error]` on the heavier test binaries
-# (e.g. `kernel`, which pulls in rustls/ring/icu via sqlx's tls-rustls-ring).
+# (e.g. `kernel`, which pulls in rustls/ring/icu via sqlx's tls-rustls-ring,
+# and every integration test, which also links docs and topcoat).
 # Line tables keep backtraces useful while cutting object file size.
+# CI sets CARGO_PROFILE_DEV_DEBUG=0: one integration-test link is still large
+# enough that lld SIGBUSes (signal 7) when the runner disk fills.
 [profile.dev]
 debug = "line-tables-only"

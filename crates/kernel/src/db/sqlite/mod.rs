@@ -103,12 +103,25 @@ fn row_to_json(row: &SqliteRow, mode: RewriteMode) -> Result<Value> {
     match mode {
         RewriteMode::RowObject => sqlite_row_to_object(row),
         RewriteMode::ScalarJson => value_from_sql_cell(row, 0, None),
+        RewriteMode::ScalarBool => scalar_bool(row),
         RewriteMode::PassthroughJson => {
             let text: String = row.try_get(0)?;
             serde_json::from_str(&text)
                 .map_err(|err| DatabaseError::Internal(format!("parsing JSON cell: {err}")))
         }
     }
+}
+
+/// SQLite `EXISTS` is an integer. Callers deserialize the JSON bool Postgres
+/// would have produced from `to_jsonb`.
+fn scalar_bool(row: &SqliteRow) -> Result<Value> {
+    let value = value_from_sql_cell(row, 0, None)?;
+    Ok(match value {
+        Value::Bool(flag) => Value::Bool(flag),
+        Value::Number(number) => Value::Bool(number.as_i64().is_some_and(|n| n != 0)),
+        Value::Null => Value::Null,
+        other @ (Value::String(_) | Value::Array(_) | Value::Object(_)) => other,
+    })
 }
 
 /// Build a JSON object from every column in `row`. TEXT that parses as a JSON
@@ -546,5 +559,43 @@ impl Transaction for SqliteTransaction {
             .commit()
             .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::DatabaseExt;
+
+    #[tokio::test]
+    async fn exists_to_jsonb_decodes_as_bool_and_count_stays_a_number() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE metadata_resources (name TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let db = Sqlite::new(pool);
+        let sql = "SELECT to_jsonb(EXISTS (SELECT 1 FROM metadata_resources WHERE name = $1))";
+        let missing = db
+            .query_as::<bool>(sql, &[serde_json::json!("lists")])
+            .await
+            .unwrap();
+        assert_eq!(missing, vec![false]);
+
+        sqlx::query("INSERT INTO metadata_resources (name) VALUES ('lists')")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let present = db
+            .query_as::<bool>(sql, &[serde_json::json!("lists")])
+            .await
+            .unwrap();
+        assert_eq!(present, vec![true]);
+
+        let count = db
+            .query_as::<i64>("SELECT to_jsonb(count(*)) FROM metadata_resources", &[])
+            .await
+            .unwrap();
+        assert_eq!(count, vec![1]);
     }
 }

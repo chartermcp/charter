@@ -300,7 +300,15 @@ pub(crate) fn resource_doc(
     let (properties, system_properties) =
         build_properties(&response_props, &field_order, &required);
     let (filter_groups, structural_params) = build_filters(paths.get(&coll_key), &field_order);
-    let operations = build_operations(paths, name, &request_props, &response_props);
+    let anonymous_ok = resource.is_some_and(|row| row.allow_anonymous_access);
+    let operations = build_operations(
+        spec,
+        paths,
+        name,
+        &request_props,
+        &response_props,
+        anonymous_ok,
+    );
 
     Some(ResourceDoc {
         label: humanize(name),
@@ -589,10 +597,12 @@ fn structural_description(name: &str, param: &Value) -> String {
 }
 
 fn build_operations(
+    spec: &Value,
     paths: &Value,
     name: &str,
     request_props: &Map<String, Value>,
     response_props: &Map<String, Value>,
+    anonymous_ok: bool,
 ) -> Vec<OperationDoc> {
     let mut out = Vec::new();
     for (id, label, method, suffix, verb) in OPERATIONS {
@@ -601,6 +611,7 @@ fn build_operations(
             continue;
         };
         let (request, responses) = examples_for(id, name, request_props, response_props);
+        let form = crate::form::try_form(spec, method, &path, op, anonymous_ok);
         out.push(OperationDoc {
             id: (*id).to_owned(),
             label: (*label).to_owned(),
@@ -618,6 +629,7 @@ fn build_operations(
             request,
             responses,
             errors: error_responses(op),
+            form,
         });
     }
     out
@@ -740,13 +752,12 @@ pub(crate) fn auth_nav() -> Vec<NavItem> {
 /// unknown.
 pub(crate) fn auth_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
     let (_, label, intro, ops) = AUTH_GROUPS.iter().find(|(s, ..)| *s == slug)?;
-    let paths = spec.get("paths")?;
     Some(AuthPageDoc {
         label: (*label).to_owned(),
         intro: (*intro).to_owned(),
         operations: ops
             .iter()
-            .filter_map(|op| auth_operation(paths, op))
+            .filter_map(|op| auth_operation(spec, op))
             .collect(),
     })
 }
@@ -766,8 +777,9 @@ pub(crate) fn auth_toc(page: &AuthPageDoc) -> Vec<TocItem> {
 /// Build one auth `OperationDoc` from the spec. Examples are embedded in the
 /// spec rather than synthesized; the errors table keeps only 4xx/5xx so
 /// OAuth `302`s stay out of it.
-fn auth_operation(paths: &Value, (id, label, verb, path): &AuthOp) -> Option<OperationDoc> {
-    let op = paths.get(*path)?.get(verb.key())?;
+fn auth_operation(spec: &Value, (id, label, verb, path): &AuthOp) -> Option<OperationDoc> {
+    let op = spec.get("paths")?.get(*path)?.get(verb.key())?;
+    let form = crate::form::try_form(spec, verb.upper(), path, op, false);
     Some(OperationDoc {
         id: (*id).to_owned(),
         label: (*label).to_owned(),
@@ -785,6 +797,7 @@ fn auth_operation(paths: &Value, (id, label, verb, path): &AuthOp) -> Option<Ope
         request: embedded_request_example(op),
         responses: embedded_response_examples(op),
         errors: client_server_errors(op),
+        form,
     })
 }
 
@@ -866,10 +879,9 @@ pub(crate) fn registry_nav() -> Vec<NavItem> {
 /// unknown or the spec wasn't loaded with the registry routes.
 pub(crate) fn registry_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
     let (_, label, intro, ops) = REGISTRY_GROUPS.iter().find(|(s, ..)| *s == slug)?;
-    let paths = spec.get("paths")?;
     let operations: Vec<OperationDoc> = ops
         .iter()
-        .filter_map(|op| auth_operation(paths, op))
+        .filter_map(|op| auth_operation(spec, op))
         .collect();
     // Opt-in: an empty result means the spec wasn't built with `include_registry`.
     if operations.is_empty() {
@@ -971,8 +983,28 @@ fn render_value(value: &Value) -> String {
     }
 }
 
+/// The landing page's "On this page" anchors.
+pub(crate) fn landing_toc() -> Vec<TocItem> {
+    [
+        ("introduction", "Introduction"),
+        ("base-url", "Base URL"),
+        ("authentication", "Authentication"),
+        ("pagination", "Pagination"),
+        ("filtering", "Filtering & sorting"),
+        ("resources", "Resources"),
+        ("administration", "Administration"),
+    ]
+    .into_iter()
+    .map(|(anchor, label)| TocItem {
+        anchor: anchor.to_owned(),
+        label: label.to_owned(),
+        level: 1,
+    })
+    .collect()
+}
+
 /// Turn a snake/kebab field name into a Title-Cased label.
-fn humanize(name: &str) -> String {
+pub(crate) fn humanize(name: &str) -> String {
     name.split(['_', '-'])
         .filter(|s| !s.is_empty())
         .map(capitalize)

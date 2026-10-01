@@ -16,6 +16,8 @@ pub(crate) enum RewriteMode {
     ScalarJson,
     /// Single TEXT cell that is already a JSON document (`json_array`, etc.).
     PassthroughJson,
+    /// `to_jsonb` of a boolean expression (`EXISTS`). SQLite returns 0/1.
+    ScalarBool,
 }
 
 /// Result of rewriting a Postgres SQL string for SQLite.
@@ -149,8 +151,13 @@ fn rewrite_to_jsonb(sql: &str, mode: RewriteMode) -> (String, RewriteMode) {
         }
     }
 
-    if let Some(rewritten) = match_select_to_jsonb_expr(sql) {
-        return (rewritten, RewriteMode::ScalarJson);
+    if let Some(projection) = match_select_to_jsonb_expr(sql) {
+        let mode = if projection.boolean {
+            RewriteMode::ScalarBool
+        } else {
+            RewriteMode::ScalarJson
+        };
+        return (projection.sql, mode);
     }
 
     if let Some((alias, rest_from)) = match_select_to_jsonb_alias(sql) {
@@ -178,7 +185,12 @@ fn is_likely_scalar_column(name: &str) -> bool {
     )
 }
 
-fn match_select_to_jsonb_expr(sql: &str) -> Option<String> {
+struct ScalarProjection {
+    sql: String,
+    boolean: bool,
+}
+
+fn match_select_to_jsonb_expr(sql: &str) -> Option<ScalarProjection> {
     let trimmed = sql.trim_start();
     let lower = trimmed.to_ascii_lowercase();
     if !lower.starts_with("select to_jsonb(") {
@@ -189,9 +201,22 @@ fn match_select_to_jsonb_expr(sql: &str) -> Option<String> {
     let inner = trimmed[open..close].trim();
     let rest = trimmed[close + 1..].trim_start();
     if inner.contains('(') || inner.contains('*') {
-        return Some(format!("SELECT {inner} {rest}"));
+        return Some(ScalarProjection {
+            sql: format!("SELECT {inner} {rest}"),
+            boolean: is_bool_scalar(inner),
+        });
     }
     None
+}
+
+/// `EXISTS` and boolean literals. Postgres `to_jsonb` emits JSON bools; SQLite
+/// stores the same expressions as integers.
+fn is_bool_scalar(expr: &str) -> bool {
+    let lower = expr.trim().to_ascii_lowercase();
+    lower.starts_with("exists")
+        || lower.starts_with("not exists")
+        || lower == "true"
+        || lower == "false"
 }
 
 fn match_select_to_jsonb_alias(sql: &str) -> Option<(String, String)> {
@@ -580,6 +605,31 @@ mod tests {
         assert!(!out.sql.contains("now()"), "{}", out.sql);
         assert!(!out.sql.contains("::timestamptz"), "{}", out.sql);
         assert!(!out.sql.contains("::uuid"), "{}", out.sql);
+    }
+
+    #[test]
+    fn exists_to_jsonb_is_a_boolean_scalar() {
+        let sql = "SELECT to_jsonb(EXISTS (SELECT 1 FROM metadata_resources WHERE name = $1))";
+        let out = rewrite_pg_sql_for_sqlite(sql);
+        assert_eq!(out.mode, RewriteMode::ScalarBool);
+        assert!(
+            out.sql.to_ascii_lowercase().starts_with("select exists"),
+            "{}",
+            out.sql
+        );
+        assert!(!out.sql.contains("to_jsonb"), "{}", out.sql);
+    }
+
+    #[test]
+    fn count_to_jsonb_stays_a_json_scalar() {
+        let sql = "SELECT to_jsonb(count(*)) FROM metadata_resources";
+        let out = rewrite_pg_sql_for_sqlite(sql);
+        assert_eq!(out.mode, RewriteMode::ScalarJson);
+        assert!(
+            out.sql.to_ascii_lowercase().contains("count(*)"),
+            "{}",
+            out.sql
+        );
     }
 
     #[test]
