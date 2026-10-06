@@ -126,18 +126,8 @@ impl DevArgs {
         let outcome = bootstrap_dev_admin(&database_url, self.reseed, self.force)?;
 
         let server_url = format!("http://localhost:{}", self.port);
-
-        let mut banner = format!(
-            "  Charter v{version} (dev)\n\
-             \x20   ✓ REST      {server_url}/v1\n\
-             \x20   ✓ OpenAPI   {server_url}/openapi.json\n\
-             \x20   ✓ Docs      {server_url}/docs\n\
-             \x20   ✓ LLMs      {server_url}/llms.txt\n\
-             \x20   ✓ MCP       {server_url}/mcp\n\
-             \x20   ✓ Worker    queues: {queues}\n",
-            version = env!("CARGO_PKG_VERSION"),
-            queues = server::jobs::QUEUES.join(", "),
-        );
+        let console = cfg!(feature = "pro") && !console_disabled();
+        let mut banner = surface_banner(&server_url, console);
 
         match outcome {
             DevAdminOutcome::Seeded(creds) => {
@@ -196,6 +186,8 @@ impl DevArgs {
                 // outright rather than making the operator set APP_ENV to get
                 // the built-in dev signing key.
                 app_env: server::AppEnv::Development,
+                #[cfg(feature = "pro")]
+                console_enabled: true,
             },
         )
         .run()?;
@@ -479,9 +471,51 @@ fn credentials_block(heading: &str, creds: &SeededAdmin, server_url: &str) -> St
     )
 }
 
+/// Startup lines for the local surfaces. `console` adds the `/console` URL.
+fn surface_banner(server_url: &str, console: bool) -> String {
+    use std::fmt::Write as _;
+    let mut banner = format!(
+        "  Charter v{version} (dev)\n\
+         \x20   ✓ REST      {server_url}/v1\n\
+         \x20   ✓ OpenAPI   {server_url}/openapi.json\n\
+         \x20   ✓ Docs      {server_url}/docs\n",
+        version = env!("CARGO_PKG_VERSION"),
+    );
+    if console {
+        let _ = writeln!(banner, "    ✓ Console   {server_url}/console");
+    }
+    let queues = server::jobs::QUEUES.join(", ");
+    let _ = writeln!(banner, "    ✓ LLMs      {server_url}/llms.txt");
+    let _ = writeln!(banner, "    ✓ MCP       {server_url}/mcp");
+    let _ = writeln!(banner, "    ✓ Worker    queues: {queues}");
+    banner
+}
+
+#[cfg(feature = "pro")]
+fn console_disabled() -> bool {
+    server::console_disabled_from_env()
+}
+
+#[cfg(not(feature = "pro"))]
+const fn console_disabled() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn banner_prints_the_console_when_asked() {
+        let banner = surface_banner("http://localhost:3000", true);
+        assert!(banner.contains("✓ Console   http://localhost:3000/console"));
+    }
+
+    #[test]
+    fn banner_omits_the_console_when_not_asked() {
+        let banner = surface_banner("http://localhost:3000", false);
+        assert!(!banner.contains("/console"));
+    }
 
     #[test]
     fn the_derive_is_well_formed() {

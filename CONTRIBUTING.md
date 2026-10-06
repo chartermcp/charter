@@ -83,7 +83,8 @@ just ok          # lint + test (what every PR must pass)
 The pieces, if you want them separately:
 
 ```sh
-just build       # cargo build --release --locked
+just build       # fast local binary (target/fast/charter)
+just build-release  # size-optimized binary, same profile CI ships
 just lint        # cargo fmt --all --check
                  # cargo clippy --workspace --all-targets --locked -- -D warnings
 just test        # cargo nextest run --workspace --locked

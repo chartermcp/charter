@@ -1,0 +1,281 @@
+/* Console theme, taken from snaapi.dev: navy, teal, amber mark.
+
+   The theme is a small set of design tokens. Components refer to tokens only,
+   never to raw colors, so a project restyles itself by editing the values in
+   `:root` and `.dark` below.
+
+     --background              the page background
+     --foreground              text and iconography on the background
+     --card                    cards and panel backgrounds
+     --card-foreground         text and iconography on cards and panels
+     --popover                 floating menu and popover backgrounds
+     --popover-foreground      text and iconography on floating surfaces
+     --muted-foreground        secondary text: captions, descriptions, placeholders
+     --primary                 the emphasis color: primary actions, selection, highlights
+     --primary-foreground      text on a primary-filled surface
+     --destructive             destructive actions and error states
+     --destructive-foreground  text on a destructive-filled surface
+     --border                  hairline borders and dividers
+     --ring                    the focus ring
+     --sidebar                 the sidebar background
+     --sidebar-foreground      sidebar text and icons
+     --sidebar-primary         primary actions inside the sidebar
+     --sidebar-primary-foreground  text on sidebar primary actions
+     --sidebar-accent          sidebar hover and selected backgrounds
+     --sidebar-accent-foreground   text on sidebar accents
+     --sidebar-border          sidebar borders and dividers
+     --sidebar-ring            sidebar focus rings
+     --shadow-xs               a subtle shadow for raised controls
+     --shadow-sm               a shadow for raised surfaces: cards, menus
+
+   Components derive hover and press states from their fill or foreground
+   color at reduced opacity. The sidebar has its own accent token for
+   interactive rows, so it can be themed independently.
+
+   Geist is served from `/console/assets/geist.woff2` (SIL Open Font License). */
+
+@import "tailwindcss";
+
+/* Scan the project's Rust sources for the Tailwind classes they use. This
+   file is installed at the project root, so `./src` is the crate's source. */
+@source "./src/**/*.rs";
+
+/* Dark mode is opted into by putting the `dark` class on an ancestor,
+   typically <html>. */
+@custom-variant dark (&:is(.dark *));
+
+/* Expose the tokens as Tailwind utilities (`bg-background`, `text-primary`,
+   `border-border`, ...). The indirection through plain variables on `:root`
+   and `.dark` is what lets the values swap when the color scheme changes. */
+@theme inline {
+  --font-sans: "Geist", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --color-mark: var(--mark);
+}
+
+:root {
+  --background: oklch(0.985 0.003 250);
+  --foreground: oklch(0.21 0.032 250);
+  --card: oklch(0.995 0.002 250);
+  --card-foreground: oklch(0.21 0.032 250);
+  --popover: oklch(0.995 0.002 250);
+  --popover-foreground: oklch(0.21 0.032 250);
+  --muted-foreground: oklch(0.552 0.016 250);
+  --primary: oklch(0.704 0.14 182.5);
+  --primary-foreground: oklch(0.277 0.046 192.5);
+  --destructive: oklch(0.5 0.18 18);
+  --destructive-foreground: oklch(0.99 0.005 25);
+  --border: oklch(0.871 0.008 250);
+  --ring: oklch(0.704 0.14 182.5);
+  --sidebar: oklch(0.967 0.004 250);
+  --sidebar-foreground: oklch(0.21 0.032 250);
+  --sidebar-primary: oklch(0.704 0.14 182.5);
+  --sidebar-primary-foreground: oklch(0.277 0.046 192.5);
+  --sidebar-accent: color-mix(in oklab, var(--sidebar-primary) 12%, var(--sidebar));
+  --sidebar-accent-foreground: oklch(0.21 0.032 250);
+  --sidebar-border: oklch(0.871 0.008 250);
+  --sidebar-ring: oklch(0.704 0.14 182.5);
+  --mark: #f59e0b;
+  --shadow-xs: 0 1px 2px oklch(0.21 0.032 250 / 10%);
+  --shadow-sm: 0 1px 2px oklch(0.21 0.032 250 / 8%), 0 8px 16px -8px oklch(0.21 0.032 250 / 14%);
+}
+
+/* The docs site follows the system color scheme. `.dark` remains for a
+   subtree that opts in; the media query applies the same tokens to the page. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.141 0.034 250);
+    --foreground: oklch(0.985 0.003 250);
+    --card: oklch(0.21 0.032 250);
+    --card-foreground: oklch(0.985 0.003 250);
+    --popover: oklch(0.21 0.032 250);
+    --popover-foreground: oklch(0.985 0.003 250);
+    --muted-foreground: oklch(0.705 0.014 250);
+    --primary: oklch(0.704 0.14 182.5);
+    --primary-foreground: oklch(0.277 0.046 192.5);
+    --destructive: oklch(0.5 0.18 18);
+    --destructive-foreground: oklch(0.99 0.005 25);
+    --border: oklch(0.274 0.028 250);
+    --ring: oklch(0.704 0.14 182.5);
+    --sidebar: oklch(0.12 0.03 250);
+    --sidebar-foreground: oklch(0.985 0.003 250);
+    --sidebar-primary: oklch(0.704 0.14 182.5);
+    --sidebar-primary-foreground: oklch(0.277 0.046 192.5);
+    --sidebar-accent: color-mix(in oklab, var(--sidebar-primary) 16%, var(--sidebar));
+    --sidebar-accent-foreground: oklch(0.985 0.003 250);
+    --sidebar-border: oklch(0.274 0.028 250);
+    --sidebar-ring: oklch(0.704 0.14 182.5);
+    --mark: #f59e0b;
+    --shadow-xs: 0 1px 2px oklch(0 0 0 / 32%);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / 28%), 0 10px 24px -10px oklch(0 0 0 / 45%);
+  }
+}
+
+.dark {
+  --background: oklch(0.141 0.034 250);
+  --foreground: oklch(0.985 0.003 250);
+  --card: oklch(0.21 0.032 250);
+  --card-foreground: oklch(0.985 0.003 250);
+  --popover: oklch(0.21 0.032 250);
+  --popover-foreground: oklch(0.985 0.003 250);
+  --muted-foreground: oklch(0.705 0.014 250);
+  --primary: oklch(0.704 0.14 182.5);
+  --primary-foreground: oklch(0.277 0.046 192.5);
+  --destructive: oklch(0.5 0.18 18);
+  --destructive-foreground: oklch(0.99 0.005 25);
+  --border: oklch(0.274 0.028 250);
+  --ring: oklch(0.704 0.14 182.5);
+  --sidebar: oklch(0.12 0.03 250);
+  --sidebar-foreground: oklch(0.985 0.003 250);
+  --sidebar-primary: oklch(0.704 0.14 182.5);
+  --sidebar-primary-foreground: oklch(0.277 0.046 192.5);
+  --sidebar-accent: color-mix(in oklab, var(--sidebar-primary) 16%, var(--sidebar));
+  --sidebar-accent-foreground: oklch(0.985 0.003 250);
+  --sidebar-border: oklch(0.274 0.028 250);
+  --sidebar-ring: oklch(0.704 0.14 182.5);
+  --mark: #f59e0b;
+  --shadow-xs: 0 1px 2px oklch(0 0 0 / 32%);
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 28%), 0 10px 24px -10px oklch(0 0 0 / 45%);
+}
+
+/* Variable Geist, latin. The license is fonts/OFL.txt. */
+@font-face {
+  font-family: "Geist";
+  src: url("/console/assets/geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  body {
+    @apply bg-background font-sans text-foreground;
+  }
+}
+
+/* Below the sidebar's `md` breakpoint the panel is a closed dialog. Keep it
+   in normal flow so the nav is usable without a client script. */
+@media (max-width: 47.99rem) {
+  [data-sidebar="provider"] {
+    flex-direction: column;
+  }
+  [data-sidebar="sidebar"] {
+    width: 100%;
+    height: auto;
+  }
+  [data-sidebar="sidebar"] > dialog {
+    position: static;
+    display: flex;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    opacity: 1;
+    background: transparent;
+    padding: 0;
+    backdrop-filter: none;
+  }
+}
+
+html:not([data-docs-token="1"]) .docs-signed-in {
+  display: none;
+}
+html[data-docs-token="1"] .docs-sign-in {
+  display: none;
+}
+
+/* The try-it form also carries `data-method` for the browser script. Scope the
+   fill to the badge so the form itself keeps the card colors. */
+.docs-method[data-method="GET"] {
+  border-color: transparent;
+  background: oklch(0.55 0.12 160);
+  color: white;
+}
+.docs-method[data-method="POST"] {
+  border-color: transparent;
+  background: oklch(0.5 0.14 250);
+  color: white;
+}
+.docs-method[data-method="PUT"],
+.docs-method[data-method="PATCH"] {
+  border-color: transparent;
+  background: oklch(0.55 0.12 70);
+  color: oklch(0.2 0.02 70);
+}
+.docs-method[data-method="DELETE"] {
+  border-color: transparent;
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+
+.docs-fieldset {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.25rem 1rem 1rem;
+}
+
+/* Label in the first column, the control (and its hint) in the second. */
+.docs-field-row {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  column-gap: 1rem;
+  row-gap: 0.25rem;
+  align-items: center;
+}
+
+.docs-field-row > [data-slot="field-label"] {
+  grid-column: 1;
+}
+
+.docs-field-row > :not([data-slot="field-label"]) {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.docs-field-group {
+  border-left: 2px solid var(--border);
+  margin: 0;
+  padding-left: 0.75rem;
+}
+
+/* The fieldset exists so `disabled` can drop the control from submission. */
+.docs-conditional {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.docs-code {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: color-mix(in oklab, var(--foreground) 6%, var(--card));
+  color: var(--card-foreground);
+  padding: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}

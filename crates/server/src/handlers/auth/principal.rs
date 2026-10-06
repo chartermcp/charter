@@ -75,6 +75,17 @@ impl kernel::registry::authz::Claims for Principal {
     }
 }
 
+/// Resolve a principal from request headers, the same way a `/v1` request does.
+pub(crate) async fn principal_from_headers(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Principal, AuthError> {
+    let mut request = axum::http::Request::new(());
+    *request.headers_mut() = headers.clone();
+    let (mut parts, ()) = request.into_parts();
+    Principal::from_request_parts(&mut parts, state).await
+}
+
 impl FromRequestParts<AppState> for Principal {
     type Rejection = AuthError;
 

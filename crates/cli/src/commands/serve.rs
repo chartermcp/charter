@@ -4,6 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 /// Usage examples and env settings appended to `serve --help`. Only the
 /// settings with no flag are listed; everything else is documented inline
 /// on its own flag as clap's `[env: NAME=…]` fallback.
+#[cfg(not(feature = "pro"))]
 const EXAMPLES: &str = "\
 Examples:
   charter serve
@@ -16,6 +17,22 @@ Environment:
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]";
+
+#[cfg(feature = "pro")]
+const EXAMPLES: &str = "\
+Examples:
+  charter serve
+  charter serve --port 8080
+  charter serve --no-docs --no-mcp --no-llms
+  charter serve --no-console
+  charter serve --no-worker
+
+Environment:
+  DATABASE_URL                  Postgres or SQLite URL [default: sqlite:./charter.db]
+  DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
+  CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
+  CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]
+  CHARTER_DISABLE_CONSOLE       Leave /console unmounted (1, true, on, yes)";
 
 /// Run the production API server
 ///
@@ -88,6 +105,11 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "CHARTER_DISABLE_SCHEMA_INIT", value_parser = crate::flags::truthy)]
     no_schema_init: bool,
 
+    /// Disable the console
+    #[cfg(feature = "pro")]
+    #[arg(long, env = "CHARTER_DISABLE_CONSOLE", value_parser = crate::flags::truthy)]
+    no_console: bool,
+
     /// Disable the in-process background job worker
     ///
     /// On by default: `serve` consumes the same queues `charter work` does.
@@ -143,6 +165,8 @@ impl ServeArgs {
                 // `serve` claims nothing about the environment: APP_ENV and
                 // the bind address decide how strict startup is.
                 app_env: server::AppEnv::Unspecified,
+                #[cfg(feature = "pro")]
+                console_enabled: !self.no_console,
             },
         )
         .run()?;
@@ -159,5 +183,35 @@ mod tests {
     #[test]
     fn the_derive_is_well_formed() {
         crate::args::Cli::command().debug_assert();
+    }
+
+    fn serve_help() -> String {
+        let mut cmd = crate::args::Cli::command();
+        cmd.find_subcommand_mut("serve")
+            .map_or_else(String::new, |serve| serve.render_long_help().to_string())
+    }
+
+    #[test]
+    fn help_mentions_the_console_only_on_the_pro_build() {
+        let help = serve_help();
+        if cfg!(feature = "pro") {
+            assert!(
+                help.contains("--no-console"),
+                "pro serve help should document --no-console"
+            );
+            assert!(
+                help.contains("CHARTER_DISABLE_CONSOLE"),
+                "pro serve help should document CHARTER_DISABLE_CONSOLE"
+            );
+        } else {
+            assert!(
+                !help.contains("--no-console"),
+                "oss serve help should not document --no-console"
+            );
+            assert!(
+                !help.contains("CHARTER_DISABLE_CONSOLE"),
+                "oss serve help should not document CHARTER_DISABLE_CONSOLE"
+            );
+        }
     }
 }

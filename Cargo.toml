@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/csv_import",
+    "crates/console",
     "crates/docs",
     "crates/kernel",
     "crates/openapi",
@@ -14,6 +15,7 @@ members = [
 default-members = [
     ".",
     "crates/csv_import",
+    "crates/console",
     "crates/docs",
     "crates/kernel",
     "crates/openapi",
@@ -112,8 +114,20 @@ redundant_pub_crate = "allow"
 
 # The binary loads the env file and hands off; everything else lives in `cli`.
 # It needs no other dependency — not even clap, since `cli::run` owns the parse.
+[features]
+pro = ["cli/pro"]
+
 [dependencies]
 cli = { path = "crates/cli" }
+
+[[bin]]
+name = "charter"
+path = "src/main.rs"
+
+[[bin]]
+name = "charter-pro"
+path = "src/main.rs"
+required-features = ["pro"]
 
 # Profiles are workspace-level and only take effect in the root manifest. Kept
 # last, and after every lint table, so an appended key lands here rather than
@@ -123,6 +137,15 @@ strip = true
 opt-level = "z"
 lto = true
 codegen-units = 1
+
+# Local binaries (`just install`, `just build`). Skips the size knobs above,
+# which are most of the release compile time. CI still builds [profile.release].
+[profile.fast]
+inherits = "release"
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
 
 # Full debug info (the default) makes dev/test object files large enough that
 # the linker's memory/disk footprint can exceed what CI runners have, causing

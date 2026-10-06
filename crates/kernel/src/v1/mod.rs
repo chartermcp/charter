@@ -24,6 +24,7 @@ pub use future::ResponseFuture;
 pub use handlers::{RecordsState, records_router};
 pub use hooks::WebhookDispatch;
 pub use import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
+pub use list_query::ListOptions;
 pub use parse::{Binds, ParseError};
 pub use resource::{
     DbFilterOutcome, ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError,

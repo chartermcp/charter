@@ -11,6 +11,8 @@
     )
 )]
 
+#[cfg(feature = "pro")]
+mod console_host;
 mod handlers;
 mod http;
 pub mod jobs;
@@ -20,6 +22,8 @@ mod services;
 mod state;
 mod telemetry;
 
+#[cfg(feature = "pro")]
+pub use console_host::{console_disabled_from_env, console_router};
 pub use handlers::metadata::{
     disabled_from_env as metadata_disabled_from_env, router as metadata_router,
 };
@@ -138,6 +142,10 @@ pub struct ServerOptions {
     /// (`charter dev` declares [`AppEnv::Development`]). Left
     /// [`AppEnv::Unspecified`], the variable decides; see [`RuntimeProfile`].
     pub app_env: AppEnv,
+    /// Mounts the `/console` site. Cleared by `--no-console`. Present only on
+    /// the pro build.
+    #[cfg(feature = "pro")]
+    pub console_enabled: bool,
 }
 
 impl Default for ServerOptions {
@@ -153,6 +161,8 @@ impl Default for ServerOptions {
             worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
             telemetry: otel::noop(),
             app_env: AppEnv::Unspecified,
+            #[cfg(feature = "pro")]
+            console_enabled: true,
         }
     }
 }
@@ -359,6 +369,11 @@ impl Server {
 
             if self.options.mcp_enabled && !mcp_server::disabled_from_env() {
                 app = app.merge(mcp_router(&state));
+            }
+
+            #[cfg(feature = "pro")]
+            if self.options.console_enabled && !console_disabled_from_env() {
+                app = app.merge(console_router(state.clone(), display_name(), self.version));
             }
 
             // Outermost, after every merge, so it applies to every route:

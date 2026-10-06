@@ -6,8 +6,12 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+pro = ["dep:console"]
+
 [dependencies]
 kernel = { path = "../kernel" }
+console = { path = "../console", optional = true }
 argon2 = "0.5"
 async-trait = "0.1"
 axum = "0.8.9"

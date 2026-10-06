@@ -1,0 +1,22 @@
+[package]
+name = "console"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Web console for browsing and editing Charter data."
+
+[dependencies]
+async-trait = "0.1"
+axum = "0.8.9"
+http = "1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+topcoat = { version = "0.9.0", features = ["icon-iconify", "tailwind", "tower", "ui"] }
+
+[build-dependencies]
+topcoat = { version = "0.9.0", default-features = false, features = ["icon-iconify", "tailwind"] }
+
+[lints]
+workspace = true

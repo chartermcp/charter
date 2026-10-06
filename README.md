@@ -9,7 +9,7 @@ Compose) **or** SQLite is enough — every database-backed command defaults to
 `sqlite:./charter.db` when `DATABASE_URL` is unset.
 
 ```sh
-cargo install --path . --locked   # or: just install
+just install                      # fast local binary; just install-release for the small CI build
 charter setup --yes               # .env (SQLite), compose.yaml, .gitignore
 charter dev                       # seeds a local admin and prints a curl
 # optional Postgres later:

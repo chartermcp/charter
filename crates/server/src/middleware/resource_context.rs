@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
+use axum::extract::{MatchedPath, Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -93,50 +93,138 @@ pub(crate) async fn resource_context(
     scope.action(action.as_str());
     scope.has_record_id(params.contains_key("id"));
 
+    match grant(&state, req.headers(), &loaded, action).await {
+        Ok(authorized) => {
+            scope.auth_method(authorized.auth_method);
+            scope.user_role(&authorized.ctx.role);
+            scope.has_filters(authorized.has_filters);
+            req.extensions_mut()
+                .insert(RequestActor(authorized.actor.clone()));
+            req.extensions_mut().insert(authorized.ctx);
+            next.run(req).await
+        }
+        Err(err) => {
+            if let Some(method) = err.auth_method {
+                scope.auth_method(method);
+            }
+            if let Some(role) = err.role.as_deref() {
+                scope.user_role(role);
+            }
+            grant_response(err.kind, resource_param, action)
+        }
+    }
+}
+
+/// A caller who passed the same checks the `/v1` middleware applies.
+pub(crate) struct Authorized {
+    pub ctx: ResourceContext,
+    pub actor: Option<Actor>,
+    pub auth_method: AuthMethod,
+    pub has_filters: bool,
+}
+
+/// Why [`grant`] refused, plus the telemetry already known at that point.
+pub(crate) struct GrantError {
+    pub kind: GrantKind,
+    pub auth_method: Option<AuthMethod>,
+    pub role: Option<String>,
+}
+
+/// The refusal [`grant`] settled on. The HTTP wording matches the middleware
+/// this was extracted from.
+pub(crate) enum GrantKind {
+    NotFound,
+    ReadOnly,
+    Credential(AuthError),
+    Unauthenticated,
+    NoRole,
+    NoPermission {
+        role: String,
+    },
+    #[cfg(feature = "pro")]
+    Internal,
+}
+
+/// Load `resource_param`, then apply enabled, read-only, credential, role, and
+/// permission checks in that order.
+#[cfg(feature = "pro")]
+pub(crate) async fn authorize(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    resource_param: &str,
+    action: Action,
+) -> Result<Authorized, GrantError> {
+    let loaded = match load_resource(state, resource_param).await {
+        Ok(Some(loaded)) => loaded,
+        Ok(None) => {
+            return Err(GrantError {
+                kind: GrantKind::NotFound,
+                auth_method: None,
+                role: None,
+            });
+        }
+        Err(err) => {
+            tracing::error!(error = %err, resource = %resource_param, "resource lookup failed");
+            return Err(GrantError {
+                kind: GrantKind::Internal,
+                auth_method: None,
+                role: None,
+            });
+        }
+    };
+    grant(state, headers, &loaded, action).await
+}
+
+async fn grant(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    loaded: &kernel::db::ResourceWithRelations,
+    action: Action,
+) -> Result<Authorized, GrantError> {
+    let resource_param = loaded.resource.name.as_str();
     if !loaded.resource.enabled {
-        return ErrorDocument::single(
-            StatusCode::NOT_FOUND,
-            codes::NOT_FOUND,
-            "Not Found",
-            format!("resource `{resource_param}` does not exist"),
-        )
-        .into_response_with(StatusCode::NOT_FOUND);
+        return Err(GrantError {
+            kind: GrantKind::NotFound,
+            auth_method: None,
+            role: None,
+        });
     }
 
     // `read_only` beats a matching permission row: create/update/delete/import
     // 403 even when the role is otherwise allowed. Before principal lookup so
     // a missing credential doesn't mask the lock as a generic 401.
     if loaded.resource.read_only && action != Action::Read {
-        return ErrorDocument::single(
-            StatusCode::FORBIDDEN,
-            codes::FORBIDDEN,
-            "Forbidden",
-            format!("resource `{resource_param}` is read-only"),
-        )
-        .into_response_with(StatusCode::FORBIDDEN);
+        return Err(GrantError {
+            kind: GrantKind::ReadOnly,
+            auth_method: None,
+            role: None,
+        });
     }
 
     // Missing credentials may become anonymous when the resource allows it.
     // A present-but-invalid credential must 401 even then: anonymous read is
     // often broader than a restricted authenticated role, so an expired or
     // garbage token must not be rewritten as a different principal.
-    let (mut parts, body) = req.into_parts();
-    let principal = match Principal::from_request_parts(&mut parts, &state).await {
-        Ok(p) => Some(p),
-        Err(AuthError::Unauthenticated) => None,
-        Err(err) => {
-            tracing::warn!(
-                resource = %resource_param,
-                action = action.as_str(),
-                auth.error = %err,
-                "rejecting invalid or expired credentials",
-            );
-            return err.into_response();
-        }
-    };
-    req = Request::from_parts(parts, body);
+    let principal =
+        match crate::handlers::auth::principal::principal_from_headers(state, headers).await {
+            Ok(principal) => Some(principal),
+            Err(AuthError::Unauthenticated) => None,
+            Err(err) => {
+                tracing::warn!(
+                    resource = %resource_param,
+                    action = action.as_str(),
+                    auth.error = %err,
+                    "rejecting invalid or expired credentials",
+                );
+                return Err(GrantError {
+                    kind: GrantKind::Credential(err),
+                    auth_method: None,
+                    role: None,
+                });
+            }
+        };
 
-    scope.auth_method(auth_method_of(principal.as_ref()));
+    let auth_method = auth_method_of(principal.as_ref());
 
     // The anonymous grant belongs to callers with no credential at all, so the
     // gate is decided before any role is named: an authenticated identity with
@@ -149,38 +237,42 @@ pub(crate) async fn resource_context(
                 action = action.as_str(),
                 "rejecting unauthenticated request to resource that disallows anonymous access",
             );
-            return ErrorDocument::single(
-                StatusCode::UNAUTHORIZED,
-                codes::UNAUTHENTICATED,
-                "Unauthorized",
-                "authentication required",
-            )
-            .into_response_with(StatusCode::UNAUTHORIZED);
+            return Err(GrantError {
+                kind: GrantKind::Unauthenticated,
+                auth_method: Some(auth_method),
+                role: None,
+            });
         }
-        Some(p) => {
-            let Some(named) = p.role().map(str::trim).filter(|r| !r.is_empty()) else {
+        Some(principal) => {
+            let Some(named) = principal
+                .role()
+                .map(str::trim)
+                .filter(|role| !role.is_empty())
+            else {
                 tracing::warn!(
                     resource = %resource_param,
                     action = action.as_str(),
                     "rejecting authenticated request from an identity with no role",
                 );
-                return forbidden("authenticated identity has no role");
+                return Err(GrantError {
+                    kind: GrantKind::NoRole,
+                    auth_method: Some(auth_method),
+                    role: None,
+                });
             };
             named.to_owned()
         }
     };
 
-    scope.user_role(&role);
-
     let Some(permission) = pick_permission(&loaded.permissions, &role, action) else {
-        return forbidden(format!(
-            "role `{role}` may not {} `{resource_param}`",
-            action.as_str()
-        ));
+        return Err(GrantError {
+            kind: GrantKind::NoPermission { role: role.clone() },
+            auth_method: Some(auth_method),
+            role: Some(role),
+        });
     };
 
-    scope.has_filters(permission.filters.is_some());
-
+    let has_filters = permission.filters.is_some();
     let allowed_fields = project_fields(&loaded.fields, &permission.fields);
     // Resolved against every field on the resource, not just the readable ones:
     // a permission may scope on a column it doesn't expose.
@@ -189,24 +281,59 @@ pub(crate) async fn resource_context(
         principal.as_ref(),
         &loaded.fields,
     );
-
-    let actor = principal.as_ref().map(|p| Actor {
-        user_id: p.user_id(),
-        role: p.role().map(str::to_owned),
-        label: p.label().to_owned(),
-    });
-    req.extensions_mut().insert(RequestActor(actor));
-
-    req.extensions_mut().insert(ResourceContext {
-        resource: loaded.resource,
-        action,
-        role,
-        allowed_fields,
-        row_scope,
-        checks: permission.checks.clone(),
+    let actor = principal.as_ref().map(|principal| Actor {
+        user_id: principal.user_id(),
+        role: principal.role().map(str::to_owned),
+        label: principal.label().to_owned(),
     });
 
-    next.run(req).await
+    Ok(Authorized {
+        ctx: ResourceContext {
+            resource: loaded.resource.clone(),
+            action,
+            role,
+            allowed_fields,
+            row_scope,
+            checks: permission.checks.clone(),
+        },
+        actor,
+        auth_method,
+        has_filters,
+    })
+}
+
+fn grant_response(kind: GrantKind, resource_param: &str, action: Action) -> Response {
+    match kind {
+        GrantKind::NotFound => ErrorDocument::single(
+            StatusCode::NOT_FOUND,
+            codes::NOT_FOUND,
+            "Not Found",
+            format!("resource `{resource_param}` does not exist"),
+        )
+        .into_response_with(StatusCode::NOT_FOUND),
+        GrantKind::ReadOnly => ErrorDocument::single(
+            StatusCode::FORBIDDEN,
+            codes::FORBIDDEN,
+            "Forbidden",
+            format!("resource `{resource_param}` is read-only"),
+        )
+        .into_response_with(StatusCode::FORBIDDEN),
+        GrantKind::Credential(err) => err.into_response(),
+        GrantKind::Unauthenticated => ErrorDocument::single(
+            StatusCode::UNAUTHORIZED,
+            codes::UNAUTHENTICATED,
+            "Unauthorized",
+            "authentication required",
+        )
+        .into_response_with(StatusCode::UNAUTHORIZED),
+        GrantKind::NoRole => forbidden("authenticated identity has no role"),
+        GrantKind::NoPermission { role } => forbidden(format!(
+            "role `{role}` may not {} `{resource_param}`",
+            action.as_str()
+        )),
+        #[cfg(feature = "pro")]
+        GrantKind::Internal => internal_error("failed to load resource"),
+    }
 }
 
 /// Translate the permission's `filters` into the SQL predicates every handler

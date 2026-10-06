@@ -9,12 +9,28 @@ default:
 
 # --- binary -----------------------------------------------------------------
 
-# Build the charter binary into ~/.cargo/bin (must be on PATH). --locked keeps it reproducible.
+# Fast local charter into ~/.cargo/bin. Not the size-optimized release binary.
 install:
+    cargo install --path . --locked --profile fast
+
+# Fast local charter-pro into ~/.cargo/bin.
+install-pro:
+    cargo install --path . --locked --profile fast --bin charter-pro --features pro
+
+# Size-optimized charter into ~/.cargo/bin. Same profile CI ships.
+install-release:
     cargo install --path . --locked
 
-# Release build of the binary (target/release/charter).
+# Size-optimized charter-pro into ~/.cargo/bin.
+install-pro-release:
+    cargo install --path . --locked --bin charter-pro --features pro
+
+# Fast local binary (target/fast/charter).
 build:
+    cargo build --locked --profile fast
+
+# Size-optimized binary (target/release/charter). Same profile CI ships.
+build-release:
     cargo build --release --locked
 
 # Run the HTTP server locally (loads .env). Bring the db up first with `docker compose up -d`.
@@ -69,6 +85,9 @@ fmt:
 lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy -p charter --features pro --all-targets --locked -- -D warnings
+    cargo clippy -p cli --features pro --all-targets --locked -- -D warnings
+    cargo clippy -p server --features pro --all-targets --locked -- -D warnings
 
 # Fast local gate: formatting, lints, and tests must all pass.
 [parallel]
@@ -84,6 +103,9 @@ ok: lint test
 test jobs=env_var_or_default("CARGO_BUILD_JOBS", "2"):
     cargo build -p charter --locked
     cargo nextest run --workspace --locked --build-jobs {{ jobs }}
+    cargo nextest run -p charter --features pro --locked --build-jobs {{ jobs }}
+    cargo nextest run -p cli --features pro --locked --build-jobs {{ jobs }}
+    cargo nextest run -p integration-tests --features pro --locked --build-jobs {{ jobs }} console
 
 # Full PR gate (run before opening a PR): fmt check, clippy, then the test suite.
 ci: lint test

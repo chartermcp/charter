@@ -108,6 +108,10 @@ pub struct SpawnOptions {
     /// `CHARTER_MCP_ROLE`. Defaults `None`, same as the env var being unset,
     /// which makes `get_record`/`list_records` refuse.
     pub mcp_role: Option<String>,
+    /// Merges the `/console` site when the test crate is built with `--features pro`.
+    /// Defaults `true`. Ignored on the open-source test build, which does not
+    /// link the console host.
+    pub console_enabled: bool,
 }
 
 impl Default for SpawnOptions {
@@ -119,6 +123,7 @@ impl Default for SpawnOptions {
             mcp_enabled: true,
             mcp_strict: false,
             mcp_role: None,
+            console_enabled: true,
         }
     }
 }
@@ -306,6 +311,16 @@ impl TestApp {
                 },
             ));
         }
+        #[cfg(feature = "pro")]
+        if options.console_enabled {
+            app = app.merge(server::console_router(
+                state.clone(),
+                "Charter Test".to_owned(),
+                "test",
+            ));
+        }
+        #[cfg(not(feature = "pro"))]
+        let _ = options.console_enabled;
         // Mirrors `charter serve`'s outermost body-limit/security-header/CORS
         // layers, so a test asserting on them exercises the real wiring.
         let app = server::harden(app, &config.trusted_origins);

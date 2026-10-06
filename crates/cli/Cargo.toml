@@ -9,6 +9,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+pro = ["server/pro"]
+
 [dependencies]
 kernel = { path = "../kernel" }
 calamine = { version = "0.35.0", features = ["dates"] }

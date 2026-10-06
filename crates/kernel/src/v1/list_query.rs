@@ -42,6 +42,19 @@ pub struct ListOptions {
 }
 
 impl ListOptions {
+    /// A page of records with no filters, sort, field projection, or includes.
+    #[must_use]
+    pub const fn page(limit: i64, offset: i64) -> Self {
+        Self {
+            filters: Vec::new(),
+            sort: None,
+            select: None,
+            limit,
+            offset,
+            include: IncludeTree::new(),
+        }
+    }
+
     pub fn to_db(&self) -> DbListQuery {
         DbListQuery {
             filters: self.filters.clone(),

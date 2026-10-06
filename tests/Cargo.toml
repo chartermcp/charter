@@ -14,9 +14,9 @@ path = "src/lib.rs"
 kernel = { path = "../crates/kernel", features = ["testing"] }
 csv_import = { path = "../crates/csv_import" }
 docs = { path = "../crates/docs" }
+console = { path = "../crates/console" }
 otel = { path = "../crates/otel" }
 server = { path = "../crates/server" }
-
 axum = "0.8.9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cookie = { version = "0.18", features = ["signed", "private"] }
@@ -46,6 +46,9 @@ testcontainers-modules = { version = "0.15", features = ["postgres"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 wiremock = "0.6"
+
+[features]
+pro = ["server/pro"]
 
 [dev-dependencies]
 async-trait = "0.1"
