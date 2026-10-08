@@ -60,8 +60,13 @@ release-prep VERSION:
 # Cross-compile a static release binary the way CI does. Needs cargo-zigbuild,
 # zig, and cargo-auditable; TARGET is e.g. x86_64-unknown-linux-musl or
 # aarch64-unknown-linux-musl. `cargo auditable` must precede `zigbuild`.
+# The release workflow runs this same command through scripts/cargo-release-build.
 dist TARGET:
     cargo auditable zigbuild --release --locked --bin charter --target {{ TARGET }}
+
+# Validate .goreleaser.yaml without building or publishing.
+release-check:
+    goreleaser check
 
 # CycloneDX SBOM for a single target, matching the release workflow. Needs
 # cargo-cyclonedx. Writes charter-TARGET.cdx.json in the workspace root.

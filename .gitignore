@@ -2,6 +2,9 @@
 # Staging area for release binaries (`just dist-stage`, and the release
 # workflow's image build).
 /dist
+# Release-job staging. Gitignored so GoReleaser's dirty-tree check ignores them.
+/prebuilt
+/sboms
 # Local SBOMs from `just sbom` / cargo-cyclonedx.
 /*.cdx.json
 .env

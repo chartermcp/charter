@@ -3,11 +3,14 @@
 # Publishes, in order:
 #   1. a guard that refuses to release a tag main hasn't already validated
 #   2. static binaries for linux (x86_64/aarch64 musl) and macOS (both arches),
-#      each built with cargo-auditable and accompanied by a CycloneDX SBOM
+#      each built with cargo-auditable via GoReleaser and accompanied by a
+#      CycloneDX SBOM
 #   3. a multi-arch image on GHCR, assembled from those same binaries, plus a
 #      Syft SBOM covering the base image layers cargo-cyclonedx cannot see
-#   4. a GitHub Release with tarballs, per-target `.cdx.json` SBOMs,
-#      SHA256SUMS, and cosign signatures
+#   4. a GoReleaser publish: GitHub Release (tarballs, per-target `.cdx.json`
+#      SBOMs, SHA256SUMS, cosign signatures) and a Homebrew cask in
+#      snaapi/homebrew-charter whose downloads are the R2 object URLs
+#   5. the same signed dist tree on Cloudflare R2 (`downloads.chartermcp.com`)
 #
 # GitHub Attestations (`actions/attest`, `actions/attest-build-provenance`) are
 # deliberately omitted: that feature is unavailable on the private snaapi org
@@ -25,10 +28,13 @@
 #     blog post or from memory.
 #   - Credentials are mostly ephemeral: the job-scoped GITHUB_TOKEN and OIDC
 #     identity tokens. Cosign signs keyless, so there is no private key to leak.
-#     The one long-lived exception is the R2 upload in the `release` job
-#     (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT_URL` /
-#     `R2_BUCKET`); those secrets must never be referenced from `binaries` or
-#     any other job.
+#     The long-lived exceptions are confined to the `release` job:
+#     the R2 upload (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` /
+#     `R2_ENDPOINT_URL` / `R2_BUCKET`), `HOMEBREW_TAP_GITHUB_TOKEN` (a PAT
+#     that can push snaapi/homebrew-charter; GITHUB_TOKEN cannot), and the
+#     Apple Developer ID material (`MACOS_SIGN_P12` / `MACOS_SIGN_PASSWORD` /
+#     `MACOS_NOTARY_KEY` / `MACOS_NOTARY_KEY_ID` / `MACOS_NOTARY_ISSUER_ID`).
+#     Those secrets must never be referenced from `binaries` or any other job.
 #   - `permissions` is empty at the top level and widened per job, so the
 #     binary builds never see a token that can write packages or contents.
 #   - The tag name reaches `run:` blocks through `env:`, never as a `${{ }}`
@@ -156,22 +162,25 @@ jobs:
           # arm64 runner: one toolchain covers both musl targets, and the
           # resulting binaries are static, which is what makes the release image
           # a plain COPY into distroless/static.
-          - target: x86_64-unknown-linux-musl
+          - id: linux-amd64
+            target: x86_64-unknown-linux-musl
             os: ubuntu-latest
-            zigbuild: true
             arch: amd64
-          - target: aarch64-unknown-linux-musl
+          - id: linux-arm64
+            target: aarch64-unknown-linux-musl
             os: ubuntu-latest
-            zigbuild: true
             arch: arm64
           # macOS builds natively; the Apple SDK cross-compiles to the other
-          # arch without extra tooling.
-          - target: aarch64-apple-darwin
+          # arch without extra tooling. GoReleaser's Rust builder still checks
+          # that zig and cargo-zigbuild exist, so those are installed here too.
+          - id: darwin-arm64
+            target: aarch64-apple-darwin
             os: macos-latest
-            zigbuild: false
-          - target: x86_64-apple-darwin
+            arch: ""
+          - id: darwin-amd64
+            target: x86_64-apple-darwin
             os: macos-latest
-            zigbuild: false
+            arch: ""
           # Windows is out of scope for now. To enable, uncomment and check
           # that the tar packaging step below is switched to zip for MSVC.
           # - target: x86_64-pc-windows-msvc
@@ -213,8 +222,11 @@ jobs:
       # project's own distribution and is what cargo-zigbuild falls back to when
       # zig isn't on PATH — one fewer pinned action than a setup-zig step.
       # Both are version-pinned: 0.23.0 is verified against zig 0.16.0.
+      # GoReleaser's Rust builder refuses to start unless `zig` is on PATH, so
+      # the wheel is also exposed as a `zig` shim. Installed on macOS too:
+      # those builds use `cargo auditable build`, but the dependency check
+      # does not know that.
       - name: Install cargo-zigbuild
-        if: ${{ matrix.zigbuild }}
         uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
         with:
           tool: cargo-zigbuild@0.23.0
@@ -222,25 +234,23 @@ jobs:
       # `python3 -m pip` rather than a bare `pip`, and the same interpreter
       # cargo-zigbuild shells out to as `python3 -m ziglang`.
       - name: Install zig
-        if: ${{ matrix.zigbuild }}
         run: |
           python3 -m pip install --disable-pip-version-check ziglang==0.16.0
           python3 -m ziglang version
+          mkdir -p "$HOME/.local/bin"
+          printf '%s\n' '#!/bin/sh' 'exec python3 -m ziglang "$@"' > "$HOME/.local/bin/zig"
+          chmod +x "$HOME/.local/bin/zig"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # `--bin charter` scopes the build to the root package.
-      # [profile.release] already sets strip = true; cargo-auditable's section
-      # survives strip, so there's nothing further to do here.
-      - name: Build (zigbuild)
-        if: ${{ matrix.zigbuild }}
-        env:
-          TARGET: ${{ matrix.target }}
-        run: cargo auditable zigbuild --release --locked --bin charter --target "$TARGET"
-
+      # `--package=charter` (and `--bin=charter` in the wrapper) scopes the
+      # build to the root package. [profile.release] already sets strip = true;
+      # cargo-auditable's section survives strip.
       - name: Build
-        if: ${{ !matrix.zigbuild }}
-        env:
-          TARGET: ${{ matrix.target }}
-        run: cargo auditable build --release --locked --bin charter --target "$TARGET"
+        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
+        with:
+          distribution: goreleaser
+          version: v2.18.2
+          args: build --clean --id ${{ matrix.id }}
 
       - name: Install cargo-cyclonedx
         uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
@@ -263,33 +273,39 @@ jobs:
             --describe binaries
           mv charter_bin.cdx.json "charter-${TARGET}.cdx.json"
 
-      # LICENSE and NOTICE both ship: Apache-2.0 section 4(d) requires the
-      # NOTICE text to travel with any redistribution.
-      - name: Package
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.guard.outputs.version }}
-        run: |
-          staging="charter-$VERSION-$TARGET"
-          mkdir -p "dist/$staging"
-          cp "target/$TARGET/release/charter" LICENSE NOTICE "dist/$staging/"
-          tar -C dist -czf "dist/$staging.tar.gz" "$staging"
-          rm -rf "dist/${staging:?}"
-
-      # The image job needs the bare binary, not the tarball, and named by
-      # Docker's arch so the Dockerfile's TARGETARCH resolves it.
+      # The image job needs the bare binary, named by Docker's arch so the
+      # Dockerfile's TARGETARCH resolves it. Tarballs are packed later by
+      # GoReleaser from this same binary.
       - name: Stage the bare binary for the image build
         if: ${{ matrix.arch != '' }}
         env:
           TARGET: ${{ matrix.target }}
           ARCH: ${{ matrix.arch }}
-        run: cp "target/$TARGET/release/charter" "dist/charter-$ARCH"
+        run: |
+          mkdir -p image
+          cp "target/$TARGET/release/charter" "image/charter-$ARCH"
 
-      - name: Upload
+      - name: Upload image binary
+        if: ${{ matrix.arch != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: charter-${{ matrix.target }}
-          path: dist/*
+          path: image/charter-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload prebuilt binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "prebuilt/$TARGET"
+          cp "target/$TARGET/release/charter" "prebuilt/$TARGET/charter"
+
+      - name: Upload prebuilt binary artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: prebuilt-${{ matrix.target }}
+          path: prebuilt/${{ matrix.target }}/charter
           if-no-files-found: error
           retention-days: 7
 
@@ -330,8 +346,10 @@ jobs:
       - name: Stage dist/
         run: |
           mkdir -p dist
-          mv artifacts/charter-amd64 artifacts/charter-arm64 dist/
+          find artifacts -type f \( -name 'charter-amd64' -o -name 'charter-arm64' \) -exec cp {} dist/ \;
           chmod +x dist/charter-amd64 dist/charter-arm64
+          test -x dist/charter-amd64
+          test -x dist/charter-arm64
 
       # No QEMU: nothing compiles in this build, it only lays a prebuilt binary
       # into a scratch-like base, so buildx can emit both platforms natively.
@@ -401,18 +419,88 @@ jobs:
     name: Publish GitHub Release
     needs: [guard, binaries, image]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: write
       id-token: write
 
     steps:
-      - name: Download every binary artifact
+      # fetch-depth 0 so GoReleaser can see the tag and write the changelog.
+      # Credentials stay off: the GitHub Release uses GITHUB_TOKEN below, and
+      # the Homebrew tap push uses HOMEBREW_TAP_GITHUB_TOKEN. GITHUB_TOKEN
+      # cannot push to another repository.
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Fail closed before signing or publishing. A missing tap token or R2
+      # secret must not leave a GitHub Release whose Homebrew cask points
+      # nowhere, or a Rekor entry for a release that will not ship.
+      - name: Require publish secrets
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          missing=
+          [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} R2_ACCESS_KEY_ID"
+          [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || missing="${missing} R2_SECRET_ACCESS_KEY"
+          [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} R2_ENDPOINT_URL"
+          [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
+          [ -n "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ] || missing="${missing} HOMEBREW_TAP_GITHUB_TOKEN"
+          [ -n "${MACOS_SIGN_P12:-}" ] || missing="${missing} MACOS_SIGN_P12"
+          [ -n "${MACOS_SIGN_PASSWORD:-}" ] || missing="${missing} MACOS_SIGN_PASSWORD"
+          [ -n "${MACOS_NOTARY_KEY:-}" ] || missing="${missing} MACOS_NOTARY_KEY"
+          [ -n "${MACOS_NOTARY_KEY_ID:-}" ] || missing="${missing} MACOS_NOTARY_KEY_ID"
+          [ -n "${MACOS_NOTARY_ISSUER_ID:-}" ] || missing="${missing} MACOS_NOTARY_ISSUER_ID"
+          if [ -n "$missing" ]; then
+            echo "Missing required repository secrets:${missing}" >&2
+            echo "Configure them on snaapi/charter before pushing a release tag." >&2
+            echo "HOMEBREW_TAP_GITHUB_TOKEN needs contents:write on snaapi/homebrew-charter." >&2
+            echo "MACOS_SIGN_P12 is a base64 Developer ID Application .p12." >&2
+            echo "MACOS_NOTARY_KEY is a base64 App Store Connect API .p8." >&2
+            exit 1
+          fi
+
+      - name: Download prebuilt binaries
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: charter-*
-          path: artifacts
-          merge-multiple: true
+          pattern: prebuilt-*
+          path: incoming
+
+      - name: Arrange prebuilt binaries
+        run: |
+          mkdir -p prebuilt
+          found=0
+          for dir in incoming/prebuilt-*; do
+            [ -d "$dir" ] || continue
+            name=${dir##*/}
+            name=${name#prebuilt-}
+            bin=$(find "$dir" -type f -name charter -print -quit)
+            if [ -z "$bin" ]; then
+              echo "no charter binary in $dir" >&2
+              find "$dir" -print >&2
+              exit 1
+            fi
+            mkdir -p "prebuilt/$name"
+            cp "$bin" "prebuilt/$name/charter"
+            chmod +x "prebuilt/$name/charter"
+            found=$((found + 1))
+          done
+          if [ "$found" -ne 4 ]; then
+            echo "expected 4 prebuilt binaries, found $found" >&2
+            find incoming prebuilt -print >&2
+            exit 1
+          fi
 
       - name: Download every SBOM
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -421,87 +509,66 @@ jobs:
           path: sboms
           merge-multiple: true
 
-      # The bare per-arch binaries exist only to feed the image build; shipping
-      # them alongside the tarballs would just be the same bytes twice.
-      - name: Collect the tarballs, SBOMs, and checksum them
+      - name: Install Rust ${{ env.RUST_VERSION }}
         run: |
-          mkdir -p dist
-          mv artifacts/*.tar.gz dist/
-          mv sboms/*.cdx.json dist/
-          cd dist
-          sha256sum *.tar.gz *.cdx.json > SHA256SUMS
-          cat SHA256SUMS
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      # GoReleaser's Rust builder checks for these even when
+      # CHARTER_PREBUILT_DIR stages binaries built on the other runners.
+      - name: Install cargo-zigbuild
+        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+        with:
+          tool: cargo-zigbuild@0.23.0
+
+      - name: Install zig
+        run: |
+          python3 -m pip install --disable-pip-version-check ziglang==0.16.0
+          python3 -m ziglang version
+          mkdir -p "$HOME/.local/bin"
+          printf '%s\n' '#!/bin/sh' 'exec python3 -m ziglang "$@"' > "$HOME/.local/bin/zig"
+          chmod +x "$HOME/.local/bin/zig"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
-      # One self-contained .cosign.bundle per artifact rather than separate
-      # .sig/.pem pairs: `cosign verify-blob --bundle` then needs a single file.
-      - name: Sign the artifacts
+      # SBOMs are not GoReleaser build artifacts. Sign them first so the
+      # bundles ship as release extra files. Tarballs and SHA256SUMS are
+      # signed by GoReleaser itself.
+      - name: Sign the SBOMs
         run: |
-          cd dist
-          for file in *.tar.gz *.cdx.json SHA256SUMS; do
+          find sboms -type f -name '*.cdx.json' | sort
+          count=$(find sboms -type f -name '*.cdx.json' | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "expected 5 SBOMs (4 targets + image), found $count" >&2
+            exit 1
+          fi
+          for file in sboms/*.cdx.json; do
             cosign sign-blob --yes "$file" --bundle "$file.cosign.bundle"
           done
 
-      # `gh release create` rather than a third-party action: one fewer link
-      # in the trust chain for something the CLI already does in one command.
-      - name: Create the release
+      - name: Publish with GoReleaser
+        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
+        with:
+          distribution: goreleaser
+          version: v2.18.2
+          args: release --clean
         env:
-          GH_TOKEN: ${{ github.token }}
-          # This job never checks out, so gh cannot infer the repository from a
-          # working directory; GH_REPO is what makes `gh release create` work
-          # without one.
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.guard.outputs.version }}
-          PRERELEASE: ${{ needs.guard.outputs.prerelease }}
-          REPO: ${{ github.repository }}
-        run: |
-          {
-            echo "## Container image"
-            echo
-            echo '```'
-            echo "docker pull ghcr.io/$REPO:$VERSION"
-            echo '```'
-            echo
-            echo "## Verifying these artifacts"
-            echo
-            echo "Signed with [Sigstore](https://sigstore.dev) keyless signing — no public key to distribute."
-            echo
-            echo '```sh'
-            echo "cosign verify-blob SHA256SUMS \\"
-            echo "  --bundle SHA256SUMS.cosign.bundle \\"
-            echo "  --certificate-identity-regexp '^https://github.com/$REPO/\.github/workflows/release\.yml@' \\"
-            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
-            echo
-            echo "sha256sum --check --ignore-missing SHA256SUMS"
-            echo
-            echo "cosign verify ghcr.io/$REPO:$VERSION \\"
-            echo "  --certificate-identity-regexp '^https://github.com/$REPO/\.github/workflows/release\.yml@' \\"
-            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
-            echo '```'
-            echo
-            echo "Per-target CycloneDX SBOMs (\`charter-<target>.cdx.json\`) and an image SBOM"
-            echo "(\`charter-image.cdx.json\`) ship alongside the tarballs. Binaries were built"
-            echo "with \`cargo auditable\`, so the crate dependency list is also recoverable"
-            echo "from the binary itself via \`rust-audit-info\` or \`auditable2cdx\`."
-          } > notes.md
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          CHARTER_PREBUILT_DIR: ${{ github.workspace }}/prebuilt
 
-          # `--notes` rather than `--notes-file`: only the former composes with
-          # --generate-notes, which prepends this text to the API-generated
-          # commit summary.
-          if [ "$PRERELEASE" = "true" ]; then
-            gh release create "$TAG" --title "$TAG" --generate-notes \
-              --notes "$(cat notes.md)" --prerelease dist/*
-          else
-            gh release create "$TAG" --title "$TAG" --generate-notes \
-              --notes "$(cat notes.md)" dist/*
-          fi
-
-      # Mirror the signed dist/ tree to Cloudflare R2 under the tag prefix so
-      # https://downloads.chartermcp.com/vX.Y.Z/… matches install.sh and Homebrew.
-      # Fail closed on a tagged release if any R2 secret is unset — never skip.
+      # Mirror the signed artifacts to Cloudflare R2 under the tag prefix so
+      # https://downloads.chartermcp.com/vX.Y.Z/… matches the Homebrew cask.
+      # Copy an explicit set: dist/ also holds metadata.json, which is not a
+      # release artifact. GoReleaser's S3 publisher can report success when
+      # the credentials are wrong, so this step is the upload.
       - name: Upload release artifacts to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -511,16 +578,16 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           TAG: ${{ github.ref_name }}
         run: |
-          missing=
-          [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} R2_ACCESS_KEY_ID"
-          [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || missing="${missing} R2_SECRET_ACCESS_KEY"
-          [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} R2_ENDPOINT_URL"
-          [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
-          if [ -n "$missing" ]; then
-            echo "Missing required R2 repository secrets:${missing}" >&2
-            echo "Configure them on snaapi/charter before pushing a release tag." >&2
+          mkdir -p publish
+          cp dist/*.tar.gz dist/SHA256SUMS dist/*.cosign.bundle publish/
+          cp sboms/*.cdx.json sboms/*.cosign.bundle publish/
+          tars=$(find publish -maxdepth 1 -name 'charter-*.tar.gz' | wc -l)
+          cdx=$(find publish -maxdepth 1 -name '*.cdx.json' | wc -l)
+          if [ "$tars" -ne 4 ] || [ "$cdx" -ne 5 ]; then
+            echo "expected 4 tarballs and 5 SBOMs, found tars=$tars cdx=$cdx" >&2
+            ls -la publish dist sboms >&2
             exit 1
           fi
-
-          aws s3 cp dist/ "s3://${R2_BUCKET}/${TAG}/" --recursive
-          echo "Uploaded dist/ to s3://${R2_BUCKET}/${TAG}/ (public: https://downloads.chartermcp.com/${TAG}/)"
+          (cd publish && sha256sum --check --ignore-missing SHA256SUMS)
+          aws s3 cp publish/ "s3://${R2_BUCKET}/${TAG}/" --recursive
+          echo "Uploaded publish/ to s3://${R2_BUCKET}/${TAG}/ (public: https://downloads.chartermcp.com/${TAG}/)"

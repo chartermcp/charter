@@ -1,0 +1,43 @@
+#!/bin/sh
+# GoReleaser's Rust builder runs `<tool> <command> --target=<triple> <flags>`.
+# `cargo auditable` only works when the cargo subcommand comes first
+# (`cargo auditable zigbuild --target=...`), which that order does not produce.
+# CHARTER_PREBUILT_DIR is the publish job: binaries were already built on the
+# runner for that OS, and this only stages them where GoReleaser copies from.
+set -eu
+
+cmd="${1:-}"
+shift
+
+target=""
+for arg in "$@"; do
+  case "$arg" in
+    --target=*) target="${arg#--target=}" ;;
+  esac
+done
+
+if [ -z "$target" ]; then
+  echo "cargo-release-build: goreleaser did not pass --target" >&2
+  exit 1
+fi
+
+dest="target/${target}/release"
+mkdir -p "$dest"
+
+if [ -n "${CHARTER_PREBUILT_DIR:-}" ]; then
+  src="${CHARTER_PREBUILT_DIR}/${target}/charter"
+  if [ ! -f "$src" ]; then
+    echo "cargo-release-build: missing prebuilt binary ${src}" >&2
+    exit 1
+  fi
+  cp "$src" "${dest}/charter"
+  chmod +x "${dest}/charter"
+  exit 0
+fi
+
+if [ -z "$cmd" ]; then
+  echo "cargo-release-build: missing cargo subcommand" >&2
+  exit 1
+fi
+
+exec cargo auditable "$cmd" "$@"

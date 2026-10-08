@@ -41,31 +41,137 @@ older than 7 days; semver / `latest` tags from releases are never touched.
 
 ## What gets published where
 
-| | GitHub Releases | R2 (`downloads.chartermcp.com`) | GHCR |
-| --- | --- | --- | --- |
-| Linux x86_64 / aarch64 (static musl) | yes | yes | — |
-| macOS aarch64 / x86_64 | yes | yes | — |
-| Windows | placeholder, out of scope | — | — |
-| Container image (`ghcr.io/snaapi/charter`, amd64 + arm64) | — | — | yes |
-| Per-target CycloneDX SBOM (`.cdx.json`) | yes | yes | — |
-| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | — |
-| `SHA256SUMS` (+ cosign bundles) | yes | yes | — |
-| Cosign keyless signatures (`.cosign.bundle` / image sig) | yes | bundles mirrored | image |
+| | GitHub Releases | R2 (`downloads.chartermcp.com`) | GHCR | Homebrew tap |
+| --- | --- | --- | --- | --- |
+| Linux x86_64 / aarch64 (static musl) | yes | yes | — | cask URL |
+| macOS aarch64 / x86_64 | yes | yes | — | cask URL |
+| Windows | placeholder, out of scope | — | — | — |
+| Container image (`ghcr.io/snaapi/charter`, amd64 + arm64) | — | — | yes | — |
+| Per-target CycloneDX SBOM (`.cdx.json`) | yes | yes | — | — |
+| Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | — | — |
+| `SHA256SUMS` (+ cosign bundles) | yes | yes | — | sha256 in the cask |
+| Cosign keyless signatures (`.cosign.bundle` / image sig) | yes | bundles mirrored | image | — |
+
+GoReleaser (`.goreleaser.yaml`) packs the tarballs, checksums, GitHub Release,
+and the Homebrew cask. Binaries are still built with `cargo auditable` and
+`[profile.release]` (`opt-level = "z"`, LTO, strip, `codegen-units = 1`): Linux
+musl via `cargo zigbuild` on Ubuntu, macOS via `cargo build` on the Apple SDK.
+The publish job does not compile again. It does Developer ID-sign and
+notarize the two macOS binaries before they are packed, so the tarball on
+R2 is the signed artifact. Linux binaries are not Apple-signed.
 
 GitHub Releases and GHCR remain authoritative for discovery and the container
-image. The install.sh default base and Homebrew formula fetch tarballs from
-`https://downloads.chartermcp.com` (Cloudflare R2 custom domain). Object keys match
-the install script:
+image. The Homebrew cask fetches tarballs from `https://downloads.chartermcp.com`
+(Cloudflare R2 custom domain), not from the GitHub release asset URL:
 
 ```text
 https://downloads.chartermcp.com/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
 ```
 
-The `release` job uploads the full signed `dist/` tree (tarballs, `.cdx.json`,
-`SHA256SUMS`, and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the
-AWS CLI against the R2 S3 endpoint. There is no Codeberg/Forgejo release mirror.
+The `release` job uploads that signed set (tarballs, `.cdx.json`, `SHA256SUMS`,
+and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the AWS CLI against
+the R2 S3 endpoint. There is no Codeberg/Forgejo release mirror.
 
-### R2 repository secrets
+### Homebrew tap
+
+Stable tags push `Casks/charter.rb` to **`snaapi/homebrew-charter`**. A
+prerelease tag (`v1.2.0-rc.1`) does not update the cask. The cask is a
+tap entry for the CLI: each platform's `url` is the R2 object
+for that target, with the archive's sha256.
+
+```sh
+brew tap snaapi/charter
+brew install --cask charter
+```
+
+Homebrew 7.0.9 (8 October 2026) is the current release. 7.0.0 shipped on
+13 September 2026. Cask downloads are still quarantined: `--no-quarantine` was
+deprecated in 5.0.0, disabled in 5.1.0, and the leftover opt-out is gone.
+7.0.0 also deprecates cask `preflight` and `postflight` blocks (removal
+2027-12-11). This cask has neither. The macOS binaries are Developer ID signed
+and notarized so Gatekeeper accepts them.
+
+Create the tap and the signing secrets before the first stable tag. The release
+fails closed when any of them are missing. `GITHUB_TOKEN` cannot push to
+another repository, and it cannot Apple-sign a binary.
+
+### Setting up the tap
+
+1. Create `https://github.com/snaapi/homebrew-charter` with the default branch
+   `main` and one initial commit. Use
+   [homebrew-tap-README.md](homebrew-tap-README.md) as that repository's
+   `README.md`. GoReleaser clones that branch and commits `Casks/charter.rb`
+   onto it.
+2. Create a fine-grained personal access token:
+   GitHub → Settings → Developer settings → Fine-grained tokens → Generate.
+   Resource owner `snaapi`. Repository access: only `homebrew-charter`.
+   Permissions: Contents **Read and write**.
+3. On `snaapi/charter` → Settings → Secrets and variables → Actions, add
+   repository secret `HOMEBREW_TAP_GITHUB_TOKEN` with that token.
+
+### Setting up macOS signing
+
+The publish job signs the two macOS binaries with a **Developer ID Application**
+certificate, then notarizes them with an **App Store Connect Team API key**.
+Do not use a Developer ID Installer, Apple Development, or Mac App Distribution
+certificate. Do not use an Individual API key: this workflow always sends an
+issuer id, and Individual keys reject that with HTTP 401.
+
+Do this on a Mac. The private key is created there and never leaves except as
+the `.p12` you put in Actions secrets. Do not commit the `.p12`, the `.p8`, or
+the CSR.
+
+1. The Apple Developer **Account Holder** enrolls the team (the Developer
+   Program is required) and creates the certificate. Admins cannot create a
+   Developer ID certificate.
+2. On the Mac, open Keychain Access → Certificate Assistant → Request a
+   Certificate From a Certificate Authority. Enter the Account Holder email,
+   choose **Saved to disk**, check **Let me specify key pair information**, and
+   choose **2048-bit RSA**. This writes a `.certSigningRequest` and keeps the
+   private key in the login keychain.
+3. In [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/certificates/list),
+   click **+**, choose **Developer ID Application**, upload the CSR, and
+   download the `.cer`.
+4. Double-click the `.cer`. In Keychain Access → login → **My Certificates**,
+   the certificate must show a disclosure triangle and a private key under it.
+   No private key means the CSR was created on a different Mac; start again on
+   the Mac that has the key.
+5. Select that certificate (the export includes its private key). File →
+   Export Items → Personal Information Exchange (`.p12`). Set an export
+   password. That password is `MACOS_SIGN_PASSWORD`.
+6. In [App Store Connect → Users and Access → Integrations → App Store Connect API](https://appstoreconnect.apple.com/access/integrations/api),
+   generate a **Team** key with the **Developer** role. Download
+   `AuthKey_<KEYID>.p8` once; Apple will not offer it again. Copy the Key ID
+   (10 characters, also in the filename) and the Issuer ID (the UUID above the
+   key list).
+7. Encode both files as a single line and store them as repository secrets on
+   `snaapi/charter` (Settings → Secrets and variables → Actions):
+
+```sh
+base64 -i Certificates.p12 | tr -d '\n' | pbcopy          # secret MACOS_SIGN_P12
+base64 -i AuthKey_KEYID.p8 | tr -d '\n' | pbcopy          # secret MACOS_NOTARY_KEY
+```
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_SIGN_P12` | The one-line base64 of the `.p12` |
+| `MACOS_SIGN_PASSWORD` | The password you set when exporting the `.p12` |
+| `MACOS_NOTARY_KEY` | The one-line base64 of the `.p8` |
+| `MACOS_NOTARY_KEY_ID` | The 10-character Key ID |
+| `MACOS_NOTARY_ISSUER_ID` | The Issuer UUID |
+
+Check the `.p12` locally before pasting it into GitHub. The subject must say
+`Developer ID Application`:
+
+```sh
+openssl pkcs12 -in Certificates.p12 -nokeys -passin pass:'YOUR_EXPORT_PASSWORD' | openssl x509 -noout -subject
+```
+
+Delete the local `.p12`, `.p8`, and CSR after the secrets are saved. The next
+`vX.Y.Z` tag signs and notarizes during the release job. A rejected notarization
+fails the job before the GitHub Release, the cask, or the R2 upload.
+
+### Repository secrets
 
 Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
 **fails** if any are missing — there is no silent skip.
@@ -76,9 +182,17 @@ Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
 | `R2_SECRET_ACCESS_KEY` | R2 API token secret |
 | `R2_ENDPOINT_URL` | `https://<accountid>.r2.cloudflarestorage.com` |
 | `R2_BUCKET` | Bucket name bound to `downloads.chartermcp.com` |
+| `HOMEBREW_TAP_GITHUB_TOKEN` | Contents write on `snaapi/homebrew-charter` only |
+| `MACOS_SIGN_P12` | Base64-encoded Developer ID Application `.p12` |
+| `MACOS_SIGN_PASSWORD` | Password for that `.p12` |
+| `MACOS_NOTARY_KEY` | Base64-encoded App Store Connect API `.p8` |
+| `MACOS_NOTARY_KEY_ID` | Key ID of that `.p8` |
+| `MACOS_NOTARY_ISSUER_ID` | Issuer UUID shown next to the API key |
 
-Token scope: Object Read & Write on that bucket only. Do not put these secrets
-on Deno Deploy or in any other repository.
+How to produce the Apple values is in [Setting up macOS signing](#setting-up-macos-signing).
+Token scope for the R2 key: Object Read & Write on that bucket only. Do not put
+these secrets on Deno Deploy or in any other repository. The Apple secrets and
+the tap token stay on the release job only.
 
 Release binaries are built with `cargo auditable`, so the crate dependency list is embedded in
 the binary itself and recoverable with `rust-audit-info` or `auditable2cdx` even without the
@@ -123,7 +237,11 @@ just dist x86_64-unknown-linux-musl        # needs cargo-zigbuild, zig, cargo-au
 just sbom x86_64-unknown-linux-musl        # needs cargo-cyclonedx
 just dist-stage x86_64-unknown-linux-musl amd64
 just docker-build
+just release-check                         # goreleaser check; needs goreleaser
 ```
+
+`just dist` is the same `cargo auditable zigbuild --release` command the release
+workflow runs through `scripts/cargo-release-build`.
 
 `dist-stage` names the binary by Docker's architecture (`amd64`/`arm64`) because that is what
 the `Dockerfile` resolves through `TARGETARCH`, not the Rust target triple. Use

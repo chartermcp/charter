@@ -1,0 +1,191 @@
+# Release packaging for charter.
+#
+# Builds stay on the OS that can produce them (Linux musl via zigbuild, macOS
+# via the Apple SDK). The publish job sets CHARTER_PREBUILT_DIR so this config
+# archives those binaries instead of compiling again.
+#
+# `--release` selects [profile.release]: opt-level "z", lto, strip, codegen-units 1.
+# Archive names are the R2 object keys installers and the Homebrew tap fetch:
+#   https://downloads.chartermcp.com/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
+
+version: 2
+
+project_name: charter
+
+builds:
+  - id: linux-amd64
+    builder: rust
+    binary: charter
+    tool: ./scripts/cargo-release-build
+    command: zigbuild
+    flags:
+      - --release
+      - --locked
+      - --bin=charter
+      - --package=charter
+    targets:
+      - x86_64-unknown-linux-musl
+  - id: linux-arm64
+    builder: rust
+    binary: charter
+    tool: ./scripts/cargo-release-build
+    command: zigbuild
+    flags:
+      - --release
+      - --locked
+      - --bin=charter
+      - --package=charter
+    targets:
+      - aarch64-unknown-linux-musl
+  - id: darwin-arm64
+    builder: rust
+    binary: charter
+    tool: ./scripts/cargo-release-build
+    command: build
+    flags:
+      - --release
+      - --locked
+      - --bin=charter
+      - --package=charter
+    targets:
+      - aarch64-apple-darwin
+  - id: darwin-amd64
+    builder: rust
+    binary: charter
+    tool: ./scripts/cargo-release-build
+    command: build
+    flags:
+      - --release
+      - --locked
+      - --bin=charter
+      - --package=charter
+    targets:
+      - x86_64-apple-darwin
+
+archives:
+  - id: charter
+    formats: [tar.gz]
+    name_template: "charter-{{ .Version }}-{{ .Target }}"
+    wrap_in_directory: true
+    files:
+      - LICENSE
+      - NOTICE
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: ./sboms/*.cdx.json
+
+signs:
+  - id: archives
+    cmd: cosign
+    signature: "${artifact}.cosign.bundle"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+    artifacts: archive
+  - id: checksum
+    cmd: cosign
+    signature: "${artifact}.cosign.bundle"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+    artifacts: checksum
+
+# Developer ID signature plus Apple notarization, and only for the macOS
+# binaries. Quill runs after the build and before the archive, so the tarball
+# Homebrew downloads already contains the signed binary. Linux musl builds are
+# not Apple-signed.
+#
+# Homebrew 7 quarantines every cask download. `--no-quarantine` is gone, and
+# 7.0.0 deprecates cask flight blocks. An xattr hook cannot replace notarization.
+notarize:
+  macos:
+    - ids:
+        - darwin-arm64
+        - darwin-amd64
+      enabled: "true"
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        timeout: 20m
+
+source:
+  enabled: false
+
+changelog:
+  sort: asc
+  use: git
+
+release:
+  prerelease: auto
+  header: |
+    ## Container image
+
+    ```
+    docker pull ghcr.io/snaapi/charter:{{ .Version }}
+    ```
+
+    ## Verifying these artifacts
+
+    Signed with [Sigstore](https://sigstore.dev) keyless signing — no public key to distribute.
+
+    ```sh
+    cosign verify-blob SHA256SUMS \
+      --bundle SHA256SUMS.cosign.bundle \
+      --certificate-identity-regexp '^https://github.com/snaapi/charter/\.github/workflows/release\.yml@' \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+    sha256sum --check --ignore-missing SHA256SUMS
+
+    cosign verify ghcr.io/snaapi/charter:{{ .Version }} \
+      --certificate-identity-regexp '^https://github.com/snaapi/charter/\.github/workflows/release\.yml@' \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com
+    ```
+
+    Per-target CycloneDX SBOMs (`charter-<target>.cdx.json`) and an image SBOM
+    (`charter-image.cdx.json`) ship alongside the tarballs. Binaries were built
+    with `cargo auditable`, so the crate dependency list is also recoverable
+    from the binary itself via `rust-audit-info` or `auditable2cdx`.
+
+    macOS binaries are signed with a Developer ID Application certificate and notarized by Apple.
+
+    Tarballs are also published at `https://downloads.chartermcp.com/{{ .Tag }}/`.
+  extra_files:
+    - glob: ./sboms/*.cdx.json
+    - glob: ./sboms/*.cdx.json.cosign.bundle
+
+homebrew_casks:
+  - name: charter
+    repository:
+      owner: snaapi
+      name: homebrew-charter
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+      branch: main
+    directory: Casks
+    homepage: https://github.com/snaapi/charter
+    description: Open source next-gen API engine. Turn data into production MCP servers and APIs.
+    license: Apache-2.0
+    binaries:
+      - charter
+    # Same object the R2 upload writes. Not the GitHub release asset URL.
+    # `v{{ .Version }}` is rewritten to `v#{version}` in the cask, so the
+    # version in the URL stays tied to the archive name.
+    url:
+      template: "https://downloads.chartermcp.com/v{{ .Version }}/{{ .ArtifactName }}"
+    commit_msg_template: "charter {{ .Tag }}"
+    commit_author:
+      name: github-actions[bot]
+      email: 41898282+github-actions[bot]@users.noreply.github.com
+    # A prerelease must not become what `brew install --cask charter` resolves to.
+    skip_upload: auto
