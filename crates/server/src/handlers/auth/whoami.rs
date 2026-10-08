@@ -61,6 +61,7 @@ mod tests {
             ban_reason: None,
             ban_expires: None,
             admin_since: None,
+            token_version: 0,
         }
     }
 

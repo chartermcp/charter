@@ -81,6 +81,9 @@ pub(crate) async fn handler(
             .update_password(session.user_id, &new_hash)
             .await?;
 
+        // Password rotation invalidates outstanding access tokens immediately.
+        drop(auth.users().bump_token_version(session.user_id).await);
+
         if body.revoke_other_sessions.unwrap_or(false) {
             let other_sessions = auth.sessions().list_for_user(session.user_id).await?;
             for s in other_sessions {

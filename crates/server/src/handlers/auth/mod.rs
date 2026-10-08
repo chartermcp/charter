@@ -5,9 +5,11 @@
 
 pub(crate) mod api_key;
 pub(crate) mod change_password;
+pub(crate) mod exchange;
 pub(crate) mod inputs;
 pub(crate) mod oauth;
 pub(crate) mod principal;
+pub(crate) mod refresh;
 pub(crate) mod session;
 pub(crate) mod sign_in;
 pub(crate) mod sign_out;
@@ -35,6 +37,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api-key/{id}", delete(api_key::revoke))
         .route("/whoami", get(whoami::handler))
         .route("/token", post(token::handler))
+        .route("/refresh", post(refresh::handler))
+        .route("/exchange", post(exchange::handler))
         .route("/oauth/{provider}/authorize", get(oauth::authorize))
         .route("/oauth/{provider}/callback", get(oauth::callback))
 }

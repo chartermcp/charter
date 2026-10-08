@@ -31,6 +31,9 @@ pub struct UserRow {
     pub ban_expires: Option<DateTime<Utc>>,
     #[serde(rename = "adminSince", alias = "admin_since")]
     pub admin_since: Option<DateTime<Utc>>,
+    /// Bumped when bans, roles, passwords, or sign-out-all invalidate access tokens.
+    #[serde(default, rename = "tokenVersion", alias = "token_version")]
+    pub token_version: i64,
 }
 
 impl UserRow {
@@ -149,6 +152,8 @@ impl Users {
         let (banned_set, banned_value) = input.banned.into_sql();
         let (ban_reason_set, ban_reason_value) = input.ban_reason.into_sql();
         let (ban_expires_set, ban_expires_value) = input.ban_expires.into_sql();
+        // Role or ban changes must invalidate outstanding access tokens.
+        let bump_token_version = role_set || banned_set || ban_reason_set || ban_expires_set;
 
         let rows = self
             .db
@@ -163,6 +168,7 @@ impl Users {
                          banned         = CASE WHEN $9  THEN $10::boolean ELSE banned END,
                          ban_reason     = CASE WHEN $11 THEN $12 ELSE ban_reason  END,
                          ban_expires    = CASE WHEN $13 THEN $14::timestamptz ELSE ban_expires END,
+                         token_version  = CASE WHEN $15 THEN token_version + 1 ELSE token_version END,
                          updated_at     = now()
                      WHERE id = $1::uuid
                      RETURNING *
@@ -183,7 +189,26 @@ impl Users {
                     json!(ban_reason_value),
                     json!(ban_expires_set),
                     json!(ban_expires_value),
+                    json!(bump_token_version),
                 ],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Invalidate every outstanding access token for this user.
+    pub async fn bump_token_version(&self, id: Uuid) -> Result<Option<UserRow>> {
+        let rows = self
+            .db
+            .query_as::<UserRow>(
+                "WITH updated AS (
+                     UPDATE metadata_users
+                     SET token_version = token_version + 1, updated_at = now()
+                     WHERE id = $1::uuid
+                     RETURNING *
+                 )
+                 SELECT to_jsonb(updated) FROM updated",
+                &[json!(id)],
             )
             .await?;
         Ok(rows.into_iter().next())
@@ -271,6 +296,7 @@ mod tests {
             ban_reason: None,
             ban_expires: None,
             admin_since: None,
+            token_version: 0,
         }
     }
 

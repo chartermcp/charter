@@ -37,6 +37,8 @@ pub(crate) enum CallbackOutcome {
         location: String,
         session_token: String,
         expires_at: DateTime<Utc>,
+        access_token: String,
+        access_expires_at: DateTime<Utc>,
     },
     Reject,
 }
@@ -119,7 +121,8 @@ impl AuthState {
         let session_token = tokens::random_session_token();
         let expires_at = Utc::now() + session_duration(config.session_ttl);
 
-        self.sessions()
+        let session = self
+            .sessions()
             .create(CreateSession {
                 user_id,
                 token: session_token.clone(),
@@ -129,10 +132,20 @@ impl AuthState {
             })
             .await?;
 
+        let user = self
+            .users()
+            .get(user_id)
+            .await?
+            .ok_or(AuthError::InvalidCredentials)?;
+        let (access_token, access_expires_at) =
+            crate::services::auth::access_token::mint_session_access(self, &user, &session)?;
+
         Ok(CallbackOutcome::Redirect {
             location: saved.redirect_to,
             session_token,
             expires_at,
+            access_token,
+            access_expires_at,
         })
     }
 }
@@ -699,7 +712,9 @@ mod tests {
     fn test_auth_config(trusted: Vec<&str>) -> AuthConfig {
         AuthConfig {
             cookie_signing_key: vec![0; 64],
+            token_signing_key: [0; 32],
             session_ttl: std::time::Duration::from_secs(60),
+            access_token_ttl: std::time::Duration::from_secs(900),
             cookie_secure: false,
             email_password_enabled: true,
             require_email_verification: false,

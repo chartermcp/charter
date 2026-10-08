@@ -110,7 +110,9 @@ mod tests {
     fn test_auth_config() -> AuthConfig {
         AuthConfig {
             cookie_signing_key: vec![0; 64],
+            token_signing_key: [0; 32],
             session_ttl: Duration::from_secs(60),
+            access_token_ttl: Duration::from_secs(900),
             cookie_secure: false,
             email_password_enabled: true,
             require_email_verification: false,

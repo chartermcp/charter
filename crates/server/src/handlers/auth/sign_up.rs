@@ -111,12 +111,21 @@ pub(crate) async fn handler(
             .await?;
 
         let jar = cookies::set_session(jar, token, expires_at, config.cookie_secure);
+        let (access_token, access_expires) =
+            crate::services::auth::access_token::mint_session_access(auth, &user, &session)?;
+        let jar = cookies::set_access(
+            jar,
+            access_token.clone(),
+            access_expires,
+            config.cookie_secure,
+        );
 
         let user_id = user.id;
         let doc: Document<Value> =
             Document::new(resource("user", user_id, &user)).with_meta(json!({
                 "apiKey": api_key_plaintext,
                 "session": session,
+                "accessToken": access_token,
                 "url": body.callback_url,
             }));
 

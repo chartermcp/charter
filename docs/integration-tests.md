@@ -19,8 +19,9 @@ required `--features pro`).
 | Binary / server | Run `charter serve` or `charter dev` (or an equivalent HTTP stack) so the paths below resolve. Default listen: `http://127.0.0.1:3000`. |
 | Fixture | [`examples/homes.yaml`](../examples/homes.yaml) — properties / favorites / users registry used by most `/v1` scenarios. |
 | Roles in homes | Typical signup roles: `public`, `user`, `agent` (see `signup_homes_roles` in the old harness). |
-| Session cookie | Name: `charter_auth_session_token`. Set by sign-up / sign-in. |
-| API keys | Prefixed `crt_`. Sent as `Authorization: Bearer <key>`. |
+| Session cookie | Name: `charter_auth_session_token`. Set by sign-up / sign-in (opaque, long-lived refresh material). |
+| Access token | Short-lived PASETO v4.local (`v4.local.…`). Returned in `meta.accessToken` on sign-in / refresh / exchange; optional cookie `charter_access_token` (`Max-Age` ≈ TTL). Prefer `Authorization: Bearer <paseto>` on `/v1`. |
+| API keys | Prefixed `crt_`. Long-lived; exchange for a PASETO via `POST /api/auth/exchange`, or send raw `crt_` on `/v1` during migration. |
 | Admin control plane | `/registry/*` requires an admin Bearer (`admin_since` set). Role name `"admin"` alone is not enough. |
 | JSON:API | Data-plane and auth success bodies use `{ "data": ... }`; errors use `{ "errors": [ { "code", ... } ] }`. Registry control-plane bodies are flat JSON, not JSON:API. |
 
@@ -169,6 +170,29 @@ Cookie and Bearer authentication under `/api/auth/*`.
 - POST /api/auth/token — `{email,password}` → API key
 - GET /api/auth/whoami — Bearer → 200
 - Throttle repeated token POSTs by forwarded IP
+
+### `access_token_http_flow` (HTTP)
+
+**Setup / resources:** Fresh server; cookie-capable client; optional `TOKEN_SIGNING_KEY` / `ACCESS_TOKEN_TTL_SECONDS`.
+
+**Requests / steps:**
+
+- POST /api/auth/sign-up/email then POST /api/auth/sign-in/email → 200, session cookie + `charter_access_token` cookie + `meta.accessToken` starting with `v4.local.`
+- GET /api/auth/whoami — `Authorization: Bearer <paseto>` (no cookie) → 200
+- POST /api/auth/refresh — session cookie only → 200, new `meta.accessToken` (different from sign-in)
+- POST /api/auth/api-key then POST /api/auth/exchange — `Authorization: Bearer crt_…` → 200 `meta.accessToken`
+- Disable/delete the API key → GET /api/auth/whoami with the prior PASETO → 401
+- Ban user or bump `token_version` → outstanding PASETO → 401 on `/api` and `/v1`
+
+### `access_token_runtime_honors_token_version` (Non-HTTP)
+
+**Setup / resources:** In-process Tower `Runtime` with a known 32-byte token key; resource + `reader` permission; user with `token_version`; mint PASETO (`amr=api_key`, `kid`, `tv`).
+
+**Procedure:**
+
+- GET /v1/{resource} with Bearer PASETO → 200 (one SQL: resources + perms + data + `users.tv` / ban + optional `api_keys.kid`)
+- Ban user (bumps `tv`) or disable `kid` → same Bearer → 401
+- Opaque `crt_` Bearer still works via hash-join fallback during migration
 
 ### `oauth_google_flows` (HTTP)
 
@@ -419,13 +443,13 @@ _Requires a private DB + background worker, not a rolled-back test transaction._
 - POST /v1/properties/import — invalid rows → validation errors
 - POST /v1/favorites/import — denied role → 403
 
-### `import_requires_explicit_user_id_with_no_jwt_injection` (HTTP)
+### `import_requires_explicit_user_id_with_no_token_claim_injection` (HTTP)
 
-**Setup / resources:** Homes; import body that might try to inject user/owner from JWT.
+**Setup / resources:** Homes; import body that might try to inject user/owner from a token claim.
 
 **Requests / steps:**
 
-- POST /v1/…/import — owner/user fields must be explicit; JWT must not silently inject
+- POST /v1/…/import — owner/user fields must be explicit; token claims must not silently inject
 
 ## Row filter parity
 
@@ -1048,6 +1072,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 **Procedure:**
 
 - Bearer list/show with role scope — same assertions as HTTP
+- Prefer PASETO Bearer (from exchange/refresh); opaque `crt_` remains accepted
 
 ### `role_scoped_bearer_list_and_show_on_postgres` (Non-HTTP)
 
@@ -1059,7 +1084,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 ### `http_router_serves_v1_bearer_reads_and_writes` (HTTP)
 
-**Setup / resources:** HTTP TestApp; resource + field; Bearer.
+**Setup / resources:** HTTP TestApp; resource + field; Bearer (PASETO or `crt_`).
 
 **Requests / steps:**
 
@@ -1413,6 +1438,7 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 | `sqlite_smoke.rs` | 5 SQLite smoke scenarios |
 | `startup_policy.rs` | 10 CLI/startup scenarios |
 | `token_exchange.rs` | `token_exchange` |
+| `access_token_flow.rs` | `access_token_http_flow`, `access_token_runtime_honors_token_version` |
 | `transaction_rollback.rs` | `dropping_the_guard_rolls_back_the_test_transaction` |
 | `v1_tower.rs` | 4 Tower/HTTP router scenarios |
 | `webhook_dispatch.rs` | `webhook_dispatch_matching_rules` |

@@ -409,6 +409,9 @@ pub(crate) const fn auth_method_of(principal: Option<&Principal>) -> AuthMethod 
     match principal {
         Some(Principal::Session { .. }) => AuthMethod::Session,
         Some(Principal::ApiKey { .. }) => AuthMethod::ApiKey,
+        Some(Principal::AccessToken { claims, .. }) => {
+            crate::handlers::auth::principal::access_token_auth_method(claims)
+        }
         None => AuthMethod::Anonymous,
     }
 }
@@ -462,6 +465,7 @@ mod tests {
             ban_reason: None,
             ban_expires: None,
             admin_since: None,
+            token_version: 0,
         }
     }
 

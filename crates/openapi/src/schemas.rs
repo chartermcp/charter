@@ -60,7 +60,7 @@ fn bearer_auth_scheme() -> Value {
     json!({
         "type": "http",
         "scheme": "bearer",
-        "description": "Charter-issued session token or API key (`Authorization: Bearer <token>`)."
+        "description": "Charter-issued short-lived access token (PASETO v4.local), or an opaque API key during migration (`Authorization: Bearer <token>`). Obtain access tokens via sign-in/`POST /api/auth/refresh` (session) or `POST /api/auth/exchange` (API key)."
     })
 }
 

@@ -17,13 +17,15 @@ use crate::v1::parse::{self, ParseError};
 #[derive(Clone)]
 pub struct Runtime {
     pool: Pool,
+    /// 32-byte PASETO v4.local key for verifying access tokens.
+    token_key: [u8; 32],
 }
 
 impl Runtime {
-    /// Build a runtime over `pool`. Does not open connections by itself.
+    /// Build a runtime over `pool` with the access-token signing key.
     #[must_use]
-    pub const fn new(pool: Pool) -> Self {
-        Self { pool }
+    pub const fn new(pool: Pool, token_key: [u8; 32]) -> Self {
+        Self { pool, token_key }
     }
 
     /// The pool this runtime queries.
@@ -47,6 +49,7 @@ where
 
     fn call(&mut self, req: Request<B>) -> Self::Future {
         let pool = self.pool.clone();
+        let token_key = self.token_key;
         let method = req.method().as_str().to_owned();
         let path = req.uri().path().to_owned();
         let query = req.uri().query().unwrap_or("").to_owned();
@@ -56,19 +59,28 @@ where
             .and_then(|value| value.to_str().ok())
             .map(ToOwned::to_owned);
         ResponseFuture::from_future(async move {
-            handle(&pool, &method, &path, &query, authorization.as_deref()).await
+            handle(
+                &pool,
+                &token_key,
+                &method,
+                &path,
+                &query,
+                authorization.as_deref(),
+            )
+            .await
         })
     }
 }
 
 async fn handle(
     pool: &Pool,
+    token_key: &[u8; 32],
     method: &str,
     path: &str,
     query: &str,
     authorization: Option<&str>,
 ) -> Response<Full<Bytes>> {
-    let binds = match parse::parse(method, path, query, authorization) {
+    let binds = match parse::parse(method, path, query, authorization, token_key) {
         Ok(binds) => binds,
         Err(err) => return error_response(&err),
     };
@@ -108,6 +120,10 @@ fn error_response(err: &ParseError) -> Response<Full<Bytes>> {
             StatusCode::UNAUTHORIZED,
             r#"{"errors":[{"status":"401","code":"unauthenticated","title":"Unauthorized","detail":"bearer token required"}]}"#,
         ),
+        ParseError::InvalidAccessToken => json_response(
+            StatusCode::UNAUTHORIZED,
+            r#"{"errors":[{"status":"401","code":"unauthenticated","title":"Unauthorized","detail":"access token rejected"}]}"#,
+        ),
         ParseError::BadPath => json_response(
             StatusCode::NOT_FOUND,
             r#"{"errors":[{"status":"404","code":"not_found","title":"Not Found","detail":"path not recognized"}]}"#,
@@ -139,12 +155,16 @@ mod tests {
     use tower::ServiceExt;
 
     use super::Runtime;
+    use crate::access_token::derive_token_key;
 
     fn runtime() -> Runtime {
         let pg = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://u:p@127.0.0.1:1/never")
             .expect("connect_lazy never performs I/O");
-        Runtime::new(crate::Pool::Postgres(pg))
+        Runtime::new(
+            crate::Pool::Postgres(pg),
+            derive_token_key(b"test-runtime-key"),
+        )
     }
 
     #[tokio::test]

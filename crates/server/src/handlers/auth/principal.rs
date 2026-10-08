@@ -1,8 +1,8 @@
-//! Works out who is making a request, from an API key in the `Authorization`
-//! header or from the session cookie.
+//! Works out who is making a request, from an access token / API key in the
+//! `Authorization` header or from the session cookie.
 //!
-//! Every credential resolves to a `metadata_users` row: a machine identity is
-//! just a user with no way to sign in.
+//! Opaque credentials and verified PASETO access tokens both resolve to a
+//! live `metadata_users` row so `tv` / ban / role stay authoritative.
 
 use axum::extract::FromRequestParts;
 use axum::http::HeaderMap;
@@ -10,11 +10,13 @@ use axum::http::header::COOKIE;
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::{Key, SignedCookieJar};
 use chrono::Utc;
+use kernel::access_token::{AccessClaims, AccessTokenError, AuthMethodClaim};
 use kernel::db::auth::{SessionRow, UserRow};
 use uuid::Uuid;
 
 use crate::http::bearer_token;
 use crate::services::auth::AuthState;
+use crate::services::auth::access_token;
 use crate::services::auth::cache::CachedAuth;
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;
@@ -35,13 +37,20 @@ pub(crate) enum Principal {
     ApiKey {
         user: UserRow,
     },
+    /// Verified short-lived access token; identity comes from claims.
+    AccessToken {
+        claims: AccessClaims,
+        user: UserRow,
+    },
 }
 
 impl Principal {
     /// The user behind the credential, whichever kind it is.
     pub(crate) const fn user(&self) -> &UserRow {
         match self {
-            Self::Session { user, .. } | Self::ApiKey { user } => user,
+            Self::Session { user, .. } | Self::ApiKey { user } | Self::AccessToken { user, .. } => {
+                user
+            }
         }
     }
 
@@ -58,7 +67,7 @@ impl Principal {
 
     /// Display label for audit records.
     pub(crate) fn label(&self) -> &str {
-        &self.user().name
+        self.user().name.as_str()
     }
 }
 
@@ -96,13 +105,21 @@ impl FromRequestParts<AppState> for Principal {
             return resolve_bearer(auth, &token).await;
         }
 
-        // `SignedCookieJar` pulls its `Key` via `FromRef<AppState>`.
         let jar = SignedCookieJar::<Key>::from_request_parts(parts, state)
             .await
             .map_err(|_| AuthError::Unauthenticated)?;
 
+        // Opaque session wins over a possibly-stale access cookie so role/ban
+        // changes take effect without waiting for access-token TTL. Clients that
+        // want the zero-SQL path send the PASETO as Bearer instead.
         if let Some(token) = cookies::read_session(&jar) {
             return resolve_cookie(auth, &token).await;
+        }
+
+        if let Some(access) = cookies::read_access(&jar)
+            && access_token::looks_like_access_token(&access)
+        {
+            return resolve_access_token(auth, &access).await;
         }
 
         // SignedCookieJar hides cookies whose HMAC fails, which would look
@@ -143,6 +160,10 @@ async fn reject_if_banned(auth: &AuthState, user: &UserRow) -> Result<(), AuthEr
 }
 
 async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
+    if access_token::looks_like_access_token(plaintext) {
+        return resolve_access_token(auth, plaintext).await;
+    }
+
     let hashed = tokens::hash_api_key(plaintext);
 
     if let Some(cached) = auth.cache.get(&hashed).await
@@ -195,6 +216,61 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
     Ok(Principal::ApiKey { user })
 }
 
+async fn resolve_access_token(auth: &AuthState, token: &str) -> Result<Principal, AuthError> {
+    let key = access_token::key_from_bytes(auth.token_signing_key().as_slice())
+        .map_err(|_| AuthError::InvalidCredentials)?;
+    let claims = access_token::verify(&key, token).map_err(|err| match err {
+        AccessTokenError::Expired => AuthError::SessionExpired,
+        AccessTokenError::Invalid | AccessTokenError::Malformed => AuthError::InvalidCredentials,
+    })?;
+    // Re-read the user so `tv` / ban / role stay authoritative on the live
+    // records path. The one-SQL Runtime still checks `tv` inside its statement
+    // and does not use this helper.
+    let Some(user) = auth.users().get(claims.user_id).await? else {
+        return Err(AuthError::InvalidCredentials);
+    };
+    if user.token_version != claims.token_version {
+        return Err(AuthError::SessionExpired);
+    }
+    reject_if_banned(auth, &user).await?;
+    ensure_access_token_source(auth, &claims).await?;
+    Ok(Principal::AccessToken { claims, user })
+}
+
+/// API-key tokens need a still-enabled `kid`; session tokens need a live `sid`
+/// when one was packed. Without this, revoke/disable would leave `/api` open
+/// until the short TTL elapsed while `/v1` already failed closed.
+async fn ensure_access_token_source(
+    auth: &AuthState,
+    claims: &AccessClaims,
+) -> Result<(), AuthError> {
+    if let Some(kid) = claims.kid {
+        let Some(row) = auth.api_keys().get(kid).await? else {
+            return Err(AuthError::InvalidCredentials);
+        };
+        if !row.enabled || row.user_id != claims.user_id {
+            return Err(AuthError::InvalidCredentials);
+        }
+        if let Some(expires_at) = row.expires_at
+            && expires_at <= Utc::now()
+        {
+            return Err(AuthError::SessionExpired);
+        }
+        return Ok(());
+    }
+
+    if let Some(sid) = claims.sid {
+        let Some(session) = auth.sessions().get(sid).await? else {
+            return Err(AuthError::SessionExpired);
+        };
+        if session.user_id != claims.user_id || session.expires_at <= Utc::now() {
+            return Err(AuthError::SessionExpired);
+        }
+    }
+
+    Ok(())
+}
+
 async fn resolve_cookie(auth: &AuthState, token: &str) -> Result<Principal, AuthError> {
     let Some(session) = auth.sessions().find_by_token(token).await? else {
         return Err(AuthError::SessionExpired);
@@ -214,6 +290,14 @@ async fn resolve_cookie(auth: &AuthState, token: &str) -> Result<Principal, Auth
     reject_if_banned(auth, &user).await?;
 
     Ok(Principal::Session { user, session })
+}
+
+/// Auth-method telemetry for an access-token principal.
+pub(crate) const fn access_token_auth_method(claims: &AccessClaims) -> otel::AuthMethod {
+    match claims.amr {
+        AuthMethodClaim::Session => otel::AuthMethod::Session,
+        AuthMethodClaim::ApiKey => otel::AuthMethod::ApiKey,
+    }
 }
 
 #[cfg(test)]

@@ -14,6 +14,7 @@ use std::net::{IpAddr, SocketAddr};
 
 use crate::handlers::auth::inputs::{JsonBody, SignInRequest};
 use crate::handlers::auth::{client_ip, session_duration};
+use crate::services::auth::access_token::mint_session_access;
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;
 use crate::services::auth::{password, throttle, tokens};
@@ -44,6 +45,7 @@ pub(crate) async fn handler(
             Document::new(resource("user", established.user.id, &established.user)).with_meta(
                 json!({
                     "session": established.session,
+                    "accessToken": established.access_token,
                     "redirect": false,
                     "url": body.callback_url,
                 }),
@@ -63,6 +65,7 @@ pub(crate) struct EstablishedSession {
     pub jar: SignedCookieJar,
     pub user: kernel::db::auth::UserRow,
     pub session: kernel::db::auth::SessionRow,
+    pub access_token: String,
 }
 
 /// The password attempt [`establish`] checks.
@@ -161,7 +164,20 @@ pub(crate) async fn establish(
         .await?;
 
     let jar = cookies::set_session(jar, token, expires_at, config.cookie_secure);
-    Ok(EstablishedSession { jar, user, session })
+    let (access_token, access_expires) = mint_session_access(auth, &user, &session)?;
+    let jar = cookies::set_access(
+        jar,
+        access_token.clone(),
+        access_expires,
+        config.cookie_secure,
+    );
+
+    Ok(EstablishedSession {
+        jar,
+        user,
+        session,
+        access_token,
+    })
 }
 
 #[cfg(test)]

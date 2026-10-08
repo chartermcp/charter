@@ -55,6 +55,14 @@ pub(crate) fn add_auth_paths(paths: &mut Map<String, Value>) {
         json!({ "post": token_operation() }),
     );
     paths.insert(
+        "/api/auth/refresh".to_owned(),
+        json!({ "post": refresh_operation() }),
+    );
+    paths.insert(
+        "/api/auth/exchange".to_owned(),
+        json!({ "post": exchange_operation() }),
+    );
+    paths.insert(
         "/api/auth/whoami".to_owned(),
         json!({ "get": whoami_operation() }),
     );
@@ -479,6 +487,89 @@ fn token_operation() -> Value {
     })
 }
 
+fn refresh_operation() -> Value {
+    json!({
+        "summary": "Refresh a short-lived access token",
+        "description": "Requires the opaque session cookie. Returns a fresh \
+            PASETO access token in `meta.accessToken` and refreshes the \
+            `charter_access_token` cookie. Used by browser clients so `/v1` \
+            requests do not need a database auth lookup.",
+        "tags": [TAG],
+        "responses": {
+            "200": jsonapi_response(
+                "Fresh access token",
+                json!({
+                    "type": "object",
+                    "required": ["data", "meta"],
+                    "properties": {
+                        "data": { "type": "null" },
+                        "meta": {
+                            "type": "object",
+                            "properties": {
+                                "accessToken": { "type": "string" },
+                                "tokenType": { "type": "string", "const": "Bearer" },
+                                "expiresAt": { "type": "string", "format": "date-time" }
+                            }
+                        }
+                    }
+                }),
+                json!({
+                    "data": null,
+                    "meta": {
+                        "accessToken": "v4.local.example",
+                        "tokenType": "Bearer",
+                        "expiresAt": EXAMPLE_TIMESTAMP
+                    }
+                }),
+            ),
+            "401": schemas::error_response("Missing or expired session"),
+            "403": schemas::error_response("Banned account"),
+        }
+    })
+}
+
+fn exchange_operation() -> Value {
+    json!({
+        "summary": "Exchange an API key for an access token",
+        "description": "Accepts `Authorization: Bearer crt_…` and returns a \
+            short-lived PASETO access token in `meta.accessToken`. Prefer this \
+            for `/v1` hot paths; the opaque key remains the long-lived secret.",
+        "tags": [TAG],
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+            "200": jsonapi_response(
+                "Fresh access token",
+                json!({
+                    "type": "object",
+                    "required": ["data", "meta"],
+                    "properties": {
+                        "data": { "type": "null" },
+                        "meta": {
+                            "type": "object",
+                            "properties": {
+                                "accessToken": { "type": "string" },
+                                "tokenType": { "type": "string", "const": "Bearer" },
+                                "expiresAt": { "type": "string", "format": "date-time" }
+                            }
+                        }
+                    }
+                }),
+                json!({
+                    "data": null,
+                    "meta": {
+                        "accessToken": "v4.local.example",
+                        "tokenType": "Bearer",
+                        "expiresAt": EXAMPLE_TIMESTAMP
+                    }
+                }),
+            ),
+            "400": schemas::error_response("Bearer was an access token, not an API key"),
+            "401": schemas::error_response("Invalid or expired API key"),
+            "403": schemas::error_response("Banned account"),
+        }
+    })
+}
+
 fn whoami_operation() -> Value {
     json!({
         "summary": "Fetch the authenticated user",
@@ -756,6 +847,8 @@ mod tests {
         ("/api/auth/api-key", &["post", "get"]),
         ("/api/auth/api-key/{id}", &["delete"]),
         ("/api/auth/token", &["post"]),
+        ("/api/auth/refresh", &["post"]),
+        ("/api/auth/exchange", &["post"]),
         ("/api/auth/whoami", &["get"]),
         ("/api/auth/oauth/{provider}/authorize", &["get"]),
         ("/api/auth/oauth/{provider}/callback", &["get"]),

@@ -3,6 +3,7 @@
 //! `/api/auth/*` handlers; hangs off [`AppState`](crate::AppState) via
 //! `state.auth()`.
 
+pub(crate) mod access_token;
 pub(crate) mod cache;
 pub(crate) mod config;
 pub(crate) mod cookies;
@@ -54,6 +55,11 @@ impl AuthState {
             cache: AuthCache::new(),
             http,
         }
+    }
+
+    /// 32-byte material for PASETO v4.local access tokens.
+    pub(crate) const fn token_signing_key(&self) -> &[u8; 32] {
+        &self.config.token_signing_key
     }
 
     /// Replace the `Database` port handle. Used by `AppState::with_telemetry`,

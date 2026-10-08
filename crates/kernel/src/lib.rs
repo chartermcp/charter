@@ -17,6 +17,7 @@
 mod boot;
 mod connect;
 
+pub mod access_token;
 pub mod csv_import;
 pub mod db;
 pub mod jobs;

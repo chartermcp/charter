@@ -61,8 +61,11 @@ pub(crate) async fn callback(
                 location,
                 session_token,
                 expires_at,
+                access_token,
+                access_expires_at,
             } => {
                 let jar = cookies::set_session(jar, session_token, expires_at, secure);
+                let jar = cookies::set_access(jar, access_token, access_expires_at, secure);
                 let state_jar = oauth_state::clear_state(state_jar, secure);
                 Ok((
                     StatusCode::FOUND,

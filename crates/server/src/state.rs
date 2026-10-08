@@ -84,6 +84,7 @@ impl AppState {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let mut config = AuthConfig::from_env(profile)?;
         config.cookie_signing_key = cookie_signing_key.to_vec();
+        config.token_signing_key = kernel::access_token::derive_token_key(cookie_signing_key);
         Ok(Self::from_pool(pool, config))
     }
 
@@ -105,6 +106,7 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), auth_config);
+        let token_key = *auth.token_signing_key();
         Self {
             db,
             pool: pool.clone(),
@@ -114,7 +116,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            kernel_runtime: Runtime::new(pool),
+            kernel_runtime: Runtime::new(pool, token_key),
         }
     }
 
@@ -135,6 +137,7 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env(profile)?);
+        let token_key = *auth.token_signing_key();
         Ok(Self {
             db,
             pool: pool.clone(),
@@ -144,7 +147,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            kernel_runtime: Runtime::new(pool),
+            kernel_runtime: Runtime::new(pool, token_key),
         })
     }
 
@@ -159,6 +162,7 @@ impl AppState {
             Pool::Sqlite(sqlite) => Arc::new(kernel::jobs::SqliteQueue::new(sqlite.clone())),
         };
         let auth = AuthState::new(Arc::clone(&db), config);
+        let token_key = *auth.token_signing_key();
         Self {
             db,
             pool: pool.clone(),
@@ -168,7 +172,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            kernel_runtime: Runtime::new(pool),
+            kernel_runtime: Runtime::new(pool, token_key),
         }
     }
 

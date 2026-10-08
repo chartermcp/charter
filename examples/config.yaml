@@ -297,7 +297,7 @@ fields:
 #   operator: eq | neq | gt | gte | lt | lte | in | nin
 #             | is_null | is_not_null
 #   value:    literal — string | number | boolean | array | null  (optional)
-#   claim:    JWT/session claim path, e.g. id                      (optional)
+#   claim:    token claim path, e.g. id                            (optional)
 #
 # Admin tokens: GET/DELETE on /v1/<resource> are allowed without an
 # explicit admin permission entry; POST/PUT/PATCH require one.

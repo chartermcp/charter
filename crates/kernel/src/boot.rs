@@ -51,7 +51,7 @@ impl Kernel {
 
     /// The `/v1` Tower service over this kernel's pool.
     #[must_use]
-    pub fn v1(&self) -> crate::v1::Runtime {
-        crate::v1::Runtime::new(self.pool.clone())
+    pub fn v1(&self, token_key: [u8; 32]) -> crate::v1::Runtime {
+        crate::v1::Runtime::new(self.pool.clone(), token_key)
     }
 }

@@ -234,7 +234,7 @@ contentType = "email"
 #             | exists | not_exists
 #             | _and | _or | _not
 #   value:    literal — string | number | boolean | array           (optional)
-#   claim:    JWT/session claim path, e.g. id, email, role,
+#   claim:    token/session claim path, e.g. id, email, role,
 #             metadata.org_id (dotted)                              (optional)
 #   refTable: { table, field } — pull value from another table      (optional)
 #

@@ -64,6 +64,9 @@ impl ControlPlaneAuth for LocalAdminAuth {
         let auth_method = match &principal {
             Principal::Session { .. } => otel::AuthMethod::Session,
             Principal::ApiKey { .. } => otel::AuthMethod::ApiKey,
+            Principal::AccessToken { claims, .. } => {
+                crate::handlers::auth::principal::access_token_auth_method(claims)
+            }
         };
 
         Ok(Operator {

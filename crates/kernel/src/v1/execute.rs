@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::db::safe_table_name;
-use crate::v1::parse::Binds;
+use crate::v1::parse::{Binds, Credential};
 use crate::{Dialect, Pool};
 
 /// One row of the joined read statement.
@@ -86,8 +86,10 @@ pub(crate) enum ReadOutcome {
 pub(crate) async fn execute_read(pool: &Pool, binds: &Binds) -> Result<ReadOutcome, sqlx::Error> {
     let table = safe_table_name(&binds.resource);
     let by_id = binds.record_id.is_some();
-    let sql = read_sql(pool.dialect(), &table, by_id);
-    // `table` is `safe_table_name` output: only `[a-z0-9_]`, so it cannot close the quote.
+    let sql = match &binds.credential {
+        Credential::ApiKeyHash(_) => api_key_read_sql(pool.dialect(), &table, by_id),
+        Credential::AccessToken { .. } => access_token_read_sql(pool.dialect(), &table, by_id),
+    };
     let rows = match fetch(pool, &sql, binds).await {
         Ok(rows) => rows,
         Err(err) if missing_relation(&err) => return Ok(ReadOutcome::NotFound),
@@ -123,26 +125,65 @@ pub(crate) async fn execute_read(pool: &Pool, binds: &Binds) -> Result<ReadOutco
 }
 
 async fn fetch(pool: &Pool, sql: &str, binds: &Binds) -> Result<Vec<Row>, sqlx::Error> {
-    match pool {
-        Pool::Postgres(pg) => {
+    match (&binds.credential, pool) {
+        (Credential::ApiKeyHash(token_hash), Pool::Postgres(pg)) => {
             let query = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql.to_owned()))
                 .bind(&binds.resource)
-                .bind(&binds.token_hash)
+                .bind(token_hash)
                 .bind(binds.action)
                 .bind(binds.limit)
                 .bind(binds.offset);
-            let query = bind_id(query, binds.record_id);
-            query.fetch_all(pg).await
+            bind_id(query, binds.record_id).fetch_all(pg).await
         }
-        Pool::Sqlite(sqlite) => {
+        (Credential::ApiKeyHash(token_hash), Pool::Sqlite(sqlite)) => {
             let query = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql.to_owned()))
                 .bind(&binds.resource)
-                .bind(&binds.token_hash)
+                .bind(token_hash)
                 .bind(binds.action)
                 .bind(binds.limit)
                 .bind(binds.offset);
-            let query = bind_id_text(query, binds.record_id);
-            query.fetch_all(sqlite).await
+            bind_id_text(query, binds.record_id).fetch_all(sqlite).await
+        }
+        (
+            Credential::AccessToken {
+                user_id,
+                role,
+                token_version,
+                kid,
+            },
+            Pool::Postgres(pg),
+        ) => {
+            let query = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql.to_owned()))
+                .bind(&binds.resource)
+                .bind(user_id)
+                .bind(token_version)
+                .bind(kid)
+                .bind(role)
+                .bind(binds.action)
+                .bind(binds.limit)
+                .bind(binds.offset);
+            bind_id(query, binds.record_id).fetch_all(pg).await
+        }
+        (
+            Credential::AccessToken {
+                user_id,
+                role,
+                token_version,
+                kid,
+            },
+            Pool::Sqlite(sqlite),
+        ) => {
+            let kid_text = kid.map(|id| id.to_string());
+            let query = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(sql.to_owned()))
+                .bind(&binds.resource)
+                .bind(user_id.to_string())
+                .bind(token_version)
+                .bind(kid_text)
+                .bind(role)
+                .bind(binds.action)
+                .bind(binds.limit)
+                .bind(binds.offset);
+            bind_id_text(query, binds.record_id).fetch_all(sqlite).await
         }
     }
 }
@@ -176,7 +217,7 @@ fn missing_relation(err: &sqlx::Error) -> bool {
     db.code().as_deref() == Some("42P01") || db.message().contains("no such table")
 }
 
-fn read_sql(dialect: Dialect, table: &str, by_id: bool) -> String {
+fn api_key_read_sql(dialect: Dialect, table: &str, by_id: bool) -> String {
     let (data_cast, fields_cast, enabled, banned_false, now, p1, p2, p3, p4, p5, id_pred) =
         match dialect {
             Dialect::Postgres => (
@@ -238,6 +279,97 @@ LIMIT {p4} OFFSET {p5}
     )
 }
 
+fn access_token_read_sql(dialect: Dialect, table: &str, by_id: bool) -> String {
+    let (
+        data_cast,
+        fields_cast,
+        enabled,
+        banned_false,
+        now,
+        p_res,
+        p_user,
+        p_tv,
+        _p_kid,
+        p_role,
+        p_action,
+        p_limit,
+        p_offset,
+        id_pred,
+        kid_null,
+        kid_cast,
+    ) = match dialect {
+        Dialect::Postgres => (
+            "r.data::text",
+            "perm.fields::text",
+            "true",
+            "false",
+            "now()",
+            "$1",
+            "$2::uuid",
+            "$3",
+            "$4",
+            "$5",
+            "$6",
+            "$7",
+            "$8",
+            if by_id { "AND r.id = $9::uuid" } else { "" },
+            "$4::uuid IS NULL",
+            "$4::uuid",
+        ),
+        Dialect::Sqlite => (
+            "CAST(r.data AS TEXT)",
+            "CAST(perm.fields AS TEXT)",
+            "1",
+            "0",
+            "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            "?1",
+            "?2",
+            "?3",
+            "?4",
+            "?5",
+            "?6",
+            "?7",
+            "?8",
+            if by_id { "AND r.id = ?9" } else { "" },
+            "?4 IS NULL",
+            "?4",
+        ),
+    };
+    format!(
+        r#"
+SELECT
+    CASE WHEN usr.id IS NOT NULL AND ({kid_null} OR api_key.id IS NOT NULL) THEN 1 ELSE 0 END AS authenticated,
+    CASE WHEN perm.role IS NOT NULL THEN 1 ELSE 0 END AS allowed,
+    r.id AS id,
+    {data_cast} AS data,
+    {fields_cast} AS fields
+FROM metadata_resources AS res
+LEFT JOIN metadata_users AS usr
+    ON usr.id = {p_user}
+   AND usr.token_version = {p_tv}
+   AND COALESCE(usr.banned, {banned_false}) = {banned_false}
+LEFT JOIN metadata_api_keys AS api_key
+    ON NOT ({kid_null})
+   AND api_key.id = {kid_cast}
+   AND api_key.enabled = {enabled}
+   AND (api_key.expires_at IS NULL OR api_key.expires_at > {now})
+LEFT JOIN metadata_permissions AS perm
+    ON perm.resource_id = res.id
+   AND perm.action = {p_action}
+   AND perm.role = {p_role}
+   AND usr.id IS NOT NULL
+   AND ({kid_null} OR api_key.id IS NOT NULL)
+LEFT JOIN "{table}" AS r
+    ON perm.role IS NOT NULL
+   AND r.deleted_at IS NULL
+   {id_pred}
+WHERE res.name = {p_res}
+  AND res.enabled = {enabled}
+LIMIT {p_limit} OFFSET {p_offset}
+"#
+    )
+}
+
 #[derive(sqlx::FromRow)]
 struct Row {
     authenticated: i32,
@@ -249,7 +381,7 @@ struct Row {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListedRow, read_sql, rows_to_jsonapi};
+    use super::{ListedRow, access_token_read_sql, api_key_read_sql, rows_to_jsonapi};
     use crate::Dialect;
 
     #[test]
@@ -269,11 +401,19 @@ mod tests {
     }
 
     #[test]
-    fn read_sql_matches_the_key_to_its_role() {
-        let sql = read_sql(Dialect::Postgres, "widgets", true);
+    fn api_key_sql_matches_the_key_to_its_role() {
+        let sql = api_key_read_sql(Dialect::Postgres, "widgets", true);
         assert!(sql.contains("perm.role = usr.role"));
         assert!(sql.contains("api_key.token_hash = $2"));
         assert!(sql.contains("r.id = $6::uuid"));
         assert!(sql.contains("\"widgets\""));
+    }
+
+    #[test]
+    fn access_token_sql_checks_token_version_and_bound_role() {
+        let sql = access_token_read_sql(Dialect::Postgres, "widgets", false);
+        assert!(sql.contains("usr.token_version = $3"));
+        assert!(sql.contains("perm.role = $5"));
+        assert!(sql.contains("api_key.id = $4::uuid"));
     }
 }

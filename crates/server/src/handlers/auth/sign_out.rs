@@ -37,7 +37,8 @@ pub(crate) async fn end(
         // Idempotent — a request without a live session is a no-op.
         auth.sessions().delete_by_token(&token).await?;
     }
-    Ok(cookies::clear_session(jar, auth.config().cookie_secure))
+    let jar = cookies::clear_session(jar, auth.config().cookie_secure);
+    Ok(cookies::clear_access(jar, auth.config().cookie_secure))
 }
 
 /// Build a jar from the caller's `Cookie` header.

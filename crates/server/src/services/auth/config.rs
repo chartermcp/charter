@@ -17,8 +17,13 @@ pub struct AuthConfig {
     /// shorter than [`MIN_COOKIE_SIGNING_KEY_BYTES`]; it is never padded or
     /// truncated.
     pub cookie_signing_key: Vec<u8>,
+    /// 32-byte key for PASETO v4.local access tokens. Derived from the cookie
+    /// key when `TOKEN_SIGNING_KEY` is unset.
+    pub token_signing_key: [u8; 32],
     /// Lifetime of a fresh session row.
     pub session_ttl: Duration,
+    /// Lifetime of a fresh PASETO access token.
+    pub access_token_ttl: Duration,
     /// Whether to set the `Secure` cookie attribute. Off in dev, on in prod.
     pub cookie_secure: bool,
     /// Whether `/sign-up/email` + `/sign-in/email` are accepting requests.
@@ -163,6 +168,9 @@ const DEFAULT_BASE_URL: &str = "http://localhost:3000";
 /// Session lifetime when `SESSION_TTL_SECONDS` is unset.
 const DEFAULT_SESSION_TTL_SECONDS: u64 = 7 * 24 * 60 * 60;
 
+/// Access-token lifetime when `ACCESS_TOKEN_TTL_SECONDS` is unset.
+const DEFAULT_ACCESS_TOKEN_TTL_SECONDS: u64 = super::access_token::DEFAULT_ACCESS_TOKEN_TTL_SECS;
+
 /// Role assigned to new users when `CHARTER_DEFAULT_ROLE` is unset.
 const DEFAULT_ROLE: &str = "user";
 
@@ -194,6 +202,40 @@ pub(crate) enum AuthConfigError {
          {MIN_COOKIE_SIGNING_KEY_BYTES}; generate one with, e.g., `openssl rand -base64 64`"
     )]
     CookieSigningKeyTooShort { len: usize },
+
+    /// PASETO v4.local requires exactly 32 bytes after base64 decode.
+    #[error(
+        "TOKEN_SIGNING_KEY must decode to exactly 32 bytes (got {len}); \
+         generate one with, e.g., `openssl rand -base64 32`"
+    )]
+    TokenSigningKeyInvalid { len: usize },
+}
+
+/// Resolve the 32-byte access-token key. Prefer an explicit `TOKEN_SIGNING_KEY`
+/// (raw 32 bytes or standard/base64url 32-byte payload); otherwise derive from
+/// the cookie signing key so existing deployments keep working.
+fn resolve_token_signing_key(
+    raw: Option<String>,
+    cookie_signing_key: &[u8],
+) -> Result<[u8; 32], AuthConfigError> {
+    let Some(raw) = raw.filter(|s| !s.is_empty()) else {
+        return Ok(super::access_token::derive_token_key(cookie_signing_key));
+    };
+    if raw.len() == 32 {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(raw.as_bytes());
+        return Ok(key);
+    }
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(raw.as_bytes())
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(raw.as_bytes()))
+        .map_err(|_| AuthConfigError::TokenSigningKeyInvalid { len: raw.len() })?;
+    if decoded.len() != 32 {
+        return Err(AuthConfigError::TokenSigningKeyInvalid { len: decoded.len() });
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&decoded);
+    Ok(key)
 }
 
 /// Resolve the signing key from the raw `COOKIE_SIGNING_KEY` value (`None`
@@ -237,6 +279,16 @@ impl AuthConfig {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_SESSION_TTL_SECONDS);
+
+        let access_token_ttl_secs: u64 = std::env::var("ACCESS_TOKEN_TTL_SECONDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_ACCESS_TOKEN_TTL_SECONDS);
+
+        let token_signing_key = resolve_token_signing_key(
+            std::env::var("TOKEN_SIGNING_KEY").ok(),
+            &cookie_signing_key,
+        )?;
 
         let email_password_enabled =
             std::env::var("ENABLE_EMAIL_PASSWORD_LOGIN").map_or(true, |v| v != "false");
@@ -282,7 +334,9 @@ impl AuthConfig {
 
         Ok(Self {
             cookie_signing_key,
+            token_signing_key,
             session_ttl: Duration::from_secs(session_ttl_secs),
+            access_token_ttl: Duration::from_secs(access_token_ttl_secs),
             cookie_secure,
             email_password_enabled,
             require_email_verification,
@@ -546,9 +600,13 @@ mod tests {
     }
 
     fn test_config(base: &str, trusted: Vec<&str>) -> AuthConfig {
+        let cookie_signing_key = vec![0; 64];
+        let token_signing_key = super::super::access_token::derive_token_key(&cookie_signing_key);
         AuthConfig {
-            cookie_signing_key: vec![0; 64],
+            cookie_signing_key,
+            token_signing_key,
             session_ttl: Duration::from_secs(60),
+            access_token_ttl: Duration::from_secs(900),
             cookie_secure: false,
             email_password_enabled: true,
             require_email_verification: false,
