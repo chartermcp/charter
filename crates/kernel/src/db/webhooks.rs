@@ -102,6 +102,18 @@ impl Webhooks {
         Ok(rows.into_iter().next())
     }
 
+    /// Look up a webhook by its unique name.
+    pub async fn find_by_name(&self, name: &str) -> Result<Option<WebhookRow>> {
+        let rows = self
+            .db
+            .query_as::<WebhookRow>(
+                "SELECT to_jsonb(w) FROM metadata_webhooks w WHERE w.name = $1",
+                &[json!(name)],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
     pub async fn create(&self, input: CreateWebhook) -> Result<WebhookRow> {
         let rows = self
             .db

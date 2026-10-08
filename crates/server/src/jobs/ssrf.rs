@@ -185,13 +185,12 @@ fn check_ip(ip: IpAddr, allow_internal: bool) -> Result<(), SsrfError> {
     Err(SsrfError::BlockedAddress(ip))
 }
 
-/// Synchronous, no-DNS check used at create/update time for fast feedback:
-/// true only if the host is an IP literal that [`is_blocked_ip`], or is
-/// `localhost`/`*.localhost`. Deliberately narrow — a hostname that merely
-/// *might* resolve internally is left to [`assert_public_url`] at delivery
-/// time, so a legitimate external host that's momentarily unresolvable
-/// isn't rejected here.
-pub(crate) fn is_obviously_internal_host(raw: &str) -> bool {
+/// Whether `raw` is a loopback address or `localhost` that must not be stored.
+///
+/// Does no DNS lookup. A hostname that might resolve internally is checked
+/// again at delivery time, so an external host that is briefly unresolvable
+/// is not refused here.
+pub fn is_obviously_internal_host(raw: &str) -> bool {
     !allow_internal_targets() && is_internal_host(raw)
 }
 

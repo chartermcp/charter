@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    AdminArgs, DevArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs, McpArgs, MigrateArgs,
-    PermissionsArgs, ResourcesArgs, ServeArgs, ServiceAccountArgs, SetupArgs, WorkArgs,
+    AdminArgs, ApiKeysArgs, DevArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs, McpArgs,
+    MigrateArgs, PermissionsArgs, ResourcesArgs, RolesArgs, ServeArgs, ServiceAccountArgs,
+    SetupArgs, UsersArgs, WebhooksArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -76,6 +77,10 @@ pub(crate) enum Command {
     // `Command` itself to that size.
     Fields(Box<FieldsArgs>),
     Permissions(PermissionsArgs),
+    Webhooks(WebhooksArgs),
+    Users(UsersArgs),
+    ApiKeys(ApiKeysArgs),
+    Roles(RolesArgs),
 }
 
 /// Whether `--json` was passed, resolved without a clap parse.
@@ -228,5 +233,17 @@ mod tests {
     #[test]
     fn the_clap_definition_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn management_commands_parse_at_the_top_level() {
+        for argv in [
+            &["charter", "webhooks", "ls"][..],
+            &["charter", "users", "ls"][..],
+            &["charter", "api-keys", "ls", "--email", "jane@example.com"][..],
+            &["charter", "roles", "ls"][..],
+        ] {
+            Cli::try_parse_from(argv).expect("argv must parse");
+        }
     }
 }

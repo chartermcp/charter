@@ -73,6 +73,10 @@ pub fn run() -> Result<()> {
         Command::Resources(args) => args.run(&ctx),
         Command::Fields(args) => args.run(&ctx),
         Command::Permissions(args) => args.run(&ctx),
+        Command::Webhooks(args) => args.run(&ctx),
+        Command::Users(args) => args.run(&ctx),
+        Command::ApiKeys(args) => args.run(&ctx),
+        Command::Roles(args) => args.run(&ctx),
     };
 
     // Flush batched spans/metrics before exit, on both the success and

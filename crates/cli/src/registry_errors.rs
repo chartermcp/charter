@@ -41,7 +41,7 @@ pub(crate) fn render_registry_error(
         )
         .with_step("Detach it first: charter resources detach <resource> <field>"),
         RegistryError::Validation(errors) => render_validation_errors(errors, noun),
-        RegistryError::Database(db_err) => render_db_error(db_err, unique),
+        RegistryError::Database(db_err) => render_database_error(db_err, unique),
         RegistryError::Json(json_err) => CliError::new(
             Code::RuntimeSerializationFailed,
             format!("invalid JSON: {json_err}"),
@@ -55,9 +55,14 @@ fn render_validation_errors(errors: ValidationErrors, noun: &str) -> CliError {
     CliError::new(Code::RegistryInvalid, format!("invalid {noun}")).with_fields(errors.errors)
 }
 
-/// Render a [`kernel::db::Error`] as a CLI-facing error, keeping the same code the
-/// server would report for the same constraint.
-fn render_db_error(err: kernel::db::Error, unique: Option<UniqueMessage<'_>>) -> CliError {
+/// Render a [`kernel::db::Error`] the same way [`render_registry_error`] does for
+/// its database variant.
+///
+/// `unique`, when given, gets first refusal on a unique-constraint name.
+pub(crate) fn render_database_error(
+    err: kernel::db::Error,
+    unique: Option<UniqueMessage<'_>>,
+) -> CliError {
     // No `_` fallback, same reasoning as `render_registry_error`.
     match err {
         kernel::db::Error::UniqueViolation { constraint, detail } => CliError::new(
@@ -163,7 +168,7 @@ pub(crate) fn extract_key_value(detail: &str) -> Option<String> {
 /// constraint messages apply when no command-specific `unique` callback does.
 impl From<kernel::db::Error> for CliError {
     fn from(err: kernel::db::Error) -> Self {
-        render_db_error(err, None)
+        render_database_error(err, None)
     }
 }
 
@@ -266,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn render_db_error_foreign_key_violation() {
+    fn render_database_error_foreign_key_violation() {
         let err = kernel::db::Error::ForeignKeyViolation {
             constraint: Some("metadata_fields_resource_id_fkey".to_owned()),
             detail: Some(
@@ -275,7 +280,7 @@ mod tests {
             ),
         };
 
-        let rendered = render_db_error(err, None);
+        let rendered = render_database_error(err, None);
 
         assert_eq!(rendered.code(), Code::DbForeignKeyViolation);
         assert_eq!(
@@ -285,24 +290,24 @@ mod tests {
     }
 
     #[test]
-    fn render_db_error_not_null_violation() {
+    fn render_database_error_not_null_violation() {
         let err = kernel::db::Error::NotNullViolation {
             column: Some("name".to_owned()),
         };
 
-        let rendered = render_db_error(err, None);
+        let rendered = render_database_error(err, None);
 
         assert_eq!(rendered.code(), Code::DbMissingField);
         assert_eq!(rendered.summary(), "`name` is required and cannot be empty");
     }
 
     #[test]
-    fn render_db_error_check_violation() {
+    fn render_database_error_check_violation() {
         let err = kernel::db::Error::CheckViolation {
             constraint: Some("metadata_resources_name_check".to_owned()),
         };
 
-        let rendered = render_db_error(err, None);
+        let rendered = render_database_error(err, None);
 
         assert_eq!(rendered.code(), Code::DbCheckViolation);
         assert_eq!(
@@ -312,37 +317,37 @@ mod tests {
     }
 
     #[test]
-    fn render_db_error_invalid_json_key() {
+    fn render_database_error_invalid_json_key() {
         let err = kernel::db::Error::InvalidJsonKey("bad.key".to_owned());
 
-        let rendered = render_db_error(err, None);
+        let rendered = render_database_error(err, None);
 
         assert_eq!(rendered.code(), Code::DbInvalidJsonKey);
         assert_eq!(rendered.summary(), "invalid jsonb key or path: bad.key");
     }
 
     #[test]
-    fn render_db_error_internal_relays_the_message_verbatim() {
+    fn render_database_error_internal_relays_the_message_verbatim() {
         let err = kernel::db::Error::Internal("something went wrong internally".to_owned());
 
-        let rendered = render_db_error(err, None);
+        let rendered = render_database_error(err, None);
 
         assert_eq!(rendered.code(), Code::DbQueryFailed);
         assert_eq!(rendered.summary(), "something went wrong internally");
     }
 
     #[test]
-    fn render_db_error_reserved_table_name_names_the_way_out() {
+    fn render_database_error_reserved_table_name_names_the_way_out() {
         let err = kernel::db::Error::ReservedTableName("charter_x".to_owned());
 
-        let rendered = render_db_error(err, None);
+        let rendered = render_database_error(err, None);
 
         assert_eq!(rendered.code(), Code::DbReservedPrefix);
         assert_eq!(rendered.next_steps().len(), 1);
     }
 
     #[tokio::test]
-    async fn render_db_error_sqlx_relays_the_underlying_message() {
+    async fn render_database_error_sqlx_relays_the_underlying_message() {
         // An unsupported scheme fails before any socket I/O.
         let result =
             kernel::db::connect(&kernel::db::ConnectOptions::new("not-postgres://nope")).await;
@@ -353,7 +358,7 @@ mod tests {
         };
         assert_eq!(scheme, "not-postgres");
 
-        let rendered = render_db_error(kernel::db::Error::UnsupportedScheme(scheme), None);
+        let rendered = render_database_error(kernel::db::Error::UnsupportedScheme(scheme), None);
 
         assert_eq!(rendered.code(), Code::ConfigInvalidEnv);
         assert!(rendered.summary().contains("not-postgres"), "{rendered}");
