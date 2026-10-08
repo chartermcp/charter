@@ -33,6 +33,8 @@ pub enum Code {
     ConfigEnvFileMalformed,
     /// A config file failed to parse or validate.
     ConfigInvalidFile,
+    /// TLS flags were incomplete, conflicting, or carried unparseable PEM.
+    ConfigInvalidTls,
 
     /// The database could not be reached.
     DbConnectFailed,
@@ -119,6 +121,7 @@ impl Code {
         Self::ConfigEnvFileUnreadable,
         Self::ConfigEnvFileMalformed,
         Self::ConfigInvalidFile,
+        Self::ConfigInvalidTls,
         Self::DbConnectFailed,
         Self::DbQueryFailed,
         Self::DbMigrationFailed,
@@ -166,6 +169,7 @@ impl Code {
             Self::ConfigEnvFileUnreadable => "config.env_file_unreadable",
             Self::ConfigEnvFileMalformed => "config.env_file_malformed",
             Self::ConfigInvalidFile => "config.invalid_file",
+            Self::ConfigInvalidTls => "config.invalid_tls",
             Self::DbConnectFailed => "db.connect_failed",
             Self::DbQueryFailed => "db.query_failed",
             Self::DbMigrationFailed => "db.migration_failed",
@@ -219,7 +223,8 @@ impl Code {
             | Self::ConfigInvalidEnv
             | Self::ConfigEnvFileUnreadable
             | Self::ConfigEnvFileMalformed
-            | Self::ConfigInvalidFile => 5,
+            | Self::ConfigInvalidFile
+            | Self::ConfigInvalidTls => 5,
 
             Self::ArgsConfirmationRequired | Self::RuntimeProductionRefused => 6,
 

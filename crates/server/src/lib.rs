@@ -21,6 +21,7 @@ mod router;
 mod services;
 mod state;
 mod telemetry;
+mod tls;
 
 #[cfg(feature = "pro")]
 pub use console_host::{console_disabled_from_env, console_router};
@@ -37,6 +38,7 @@ pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};
 pub use services::control_plane::{ControlPlaneAuth, LocalAdminAuth, Operator, Unauthorized};
 pub use state::{AppState, Backends};
+pub use tls::{ClientCertificate, TlsConfig, TlsConfigError};
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -142,6 +144,12 @@ pub struct ServerOptions {
     /// (`charter dev` declares [`AppEnv::Development`]). Left
     /// [`AppEnv::Unspecified`], the variable decides; see [`RuntimeProfile`].
     pub app_env: AppEnv,
+    /// When set, the API listener speaks HTTPS (and optional mTLS). Requires
+    /// [`Self::health_addr`] for the plaintext `/healthz` probe listener.
+    pub tls: Option<TlsConfig>,
+    /// Plaintext bind address serving only `GET /healthz`. Required when
+    /// [`Self::tls`] is set; ignored otherwise.
+    pub health_addr: Option<SocketAddr>,
     /// Mounts the `/console` site. Cleared by `--no-console`. Present only on
     /// the pro build.
     #[cfg(feature = "pro")]
@@ -161,6 +169,8 @@ impl Default for ServerOptions {
             worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
             telemetry: otel::noop(),
             app_env: AppEnv::Unspecified,
+            tls: None,
+            health_addr: None,
             #[cfg(feature = "pro")]
             console_enabled: true,
         }
@@ -316,7 +326,22 @@ impl Server {
 
         rt.block_on(async {
             // Bind before connecting to the DB so port conflicts fail fast.
+            // With TLS, bind the health listener second so a conflict there
+            // drops the API socket before anything accepts.
             let listener = tokio::net::TcpListener::bind(self.addr).await?;
+            let health_listener = match (&self.options.tls, self.options.health_addr) {
+                (Some(_), Some(health_addr)) => {
+                    Some(tokio::net::TcpListener::bind(health_addr).await?)
+                }
+                (Some(_), None) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "health_addr is required when TLS is enabled",
+                    ));
+                }
+                (None, _) => None,
+            };
+
             // A loopback bind is the one case where an operator who set no
             // APP_ENV can still be taken at their word about this not being a
             // real deployment.
@@ -328,7 +353,14 @@ impl Server {
                 .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
             // After the configuration is accepted, so a refused startup never
             // prints a line saying it is serving.
-            tracing::info!("listening on http://{}", listener.local_addr()?);
+            if self.options.tls.is_some() {
+                tracing::info!("listening on https://{}", listener.local_addr()?);
+                if let Some(ref health) = health_listener {
+                    tracing::info!("listening on http://{}", health.local_addr()?);
+                }
+            } else {
+                tracing::info!("listening on http://{}", listener.local_addr()?);
+            }
 
             // Before any router is mounted: the docs renderer queries the
             // registry on first request, so the schema must already exist.
@@ -390,6 +422,12 @@ impl Server {
                 ));
             }
 
+            // Remap TLS peer info inside the HTTP span so client-cert fields
+            // land on the same request span otel opens.
+            if self.options.tls.is_some() {
+                app = app.layer(axum::middleware::from_fn(tls::tls_peer_middleware));
+            }
+
             // Outermost, after every merge, so it sees every route and opens
             // exactly one span per request.
             let app = otel::instrument(app, state.telemetry());
@@ -421,8 +459,23 @@ impl Server {
                 })
             });
 
-            self.serve(app, listener, shutdown_when_set(shutdown_rx))
-                .await;
+            match (&self.options.tls, health_listener) {
+                (Some(tls), Some(health_listener)) => {
+                    self.serve_tls(app, listener, tls.clone(), health_listener, shutdown_rx)
+                        .await;
+                }
+                (None, _) => {
+                    self.serve_plaintext(app, listener, shutdown_when_set(shutdown_rx))
+                        .await;
+                }
+                (Some(_), None) => {
+                    // Validated above; unreachable if options stay consistent.
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "health_addr is required when TLS is enabled",
+                    ));
+                }
+            }
 
             // `Worker::run` drains in-flight jobs before returning, so joining
             // here gives them the same graceful-shutdown guarantee requests have.
@@ -438,11 +491,11 @@ impl Server {
         })
     }
 
-    /// Serve `app` until `shutdown` resolves.
+    /// Serve `app` until `shutdown` resolves over plain HTTP.
     ///
     /// The signal is passed in rather than awaited here so `run` can hand the
     /// same one to the embedded worker.
-    async fn serve(
+    async fn serve_plaintext(
         &self,
         app: Router,
         listener: tokio::net::TcpListener,
@@ -458,6 +511,35 @@ impl Server {
         .with_graceful_shutdown(shutdown)
         .await
         .ok();
+    }
+
+    /// Serve HTTPS (optional mTLS) on the API listener and plaintext `/healthz`
+    /// on `health_listener`, both until the shared shutdown watch fires.
+    async fn serve_tls(
+        &self,
+        app: Router,
+        listener: tokio::net::TcpListener,
+        tls: TlsConfig,
+        health_listener: tokio::net::TcpListener,
+        shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    ) {
+        let tls_listener = tls::TlsListener::new(listener, &tls);
+        let api = axum::serve(
+            tls_listener,
+            app.into_make_service_with_connect_info::<tls::TlsPeerInfo>(),
+        )
+        .with_graceful_shutdown(shutdown_when_set(shutdown_rx.clone()));
+
+        let health = axum::serve(
+            health_listener,
+            handlers::health::healthz_only_router().into_make_service(),
+        )
+        .with_graceful_shutdown(shutdown_when_set(shutdown_rx));
+
+        tokio::select! {
+            () = async { api.await.ok(); } => {},
+            () = async { health.await.ok(); } => {},
+        }
     }
 }
 

@@ -19,6 +19,11 @@ pub(crate) fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Plaintext probe listener: only [`healthz`], every other path is 404.
+pub(crate) fn healthz_only_router() -> Router {
+    Router::new().route("/healthz", get(healthz))
+}
+
 async fn healthz() -> (StatusCode, &'static str) {
     (StatusCode::OK, "ok")
 }

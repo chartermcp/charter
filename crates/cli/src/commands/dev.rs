@@ -186,6 +186,8 @@ impl DevArgs {
                 // outright rather than making the operator set APP_ENV to get
                 // the built-in dev signing key.
                 app_env: server::AppEnv::Development,
+                tls: None,
+                health_addr: None,
                 #[cfg(feature = "pro")]
                 console_enabled: true,
             },

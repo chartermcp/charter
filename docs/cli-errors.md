@@ -82,6 +82,7 @@ The environment and config files.
 | `config.env_file_unreadable` | 5 | `--env-file` names a file the CLI cannot read. | Check the path. The implicit `./.env` is optional, so its absence is never an error. |
 | `config.env_file_malformed` | 5 | An env-file line is not `KEY=VALUE`. Reported as `path:line`. | Fix that line. The parser skips blank lines and `#` comments, and accepts `export KEY=VALUE`. |
 | `config.invalid_file` | 5 | A config file failed to parse, validate, or apply — including a binding naming a field, or a field/permission naming a resource, that the applied database state doesn't have. | `charter export` writes a valid file you can diff against. |
+| `config.invalid_tls` | 5 | `serve` TLS flags are incomplete, conflicting, or carry unparseable PEM (cert/key mismatch, bad CA, missing `--health-addr`, health address equal to the API bind). | The message names the flag and the reason. Fix the combination, or pass a path/PEM that parses. |
 
 ### `db.*`
 

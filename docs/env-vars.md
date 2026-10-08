@@ -58,6 +58,25 @@ work.
 | `CHARTER_API_NAME` | — | `Charter API` | Display name in the docs header. Also slugified for MCP registration (`charter mcp --help`, `charter setup`): unset/empty → `charter`. |
 | `CHARTER_BASE_URL` | — | `http://localhost:8000` | Public base URL. It builds the OAuth `redirect_uri`, sets the default post-login redirect, and counts as a trusted origin without appearing in `CHARTER_TRUSTED_ORIGINS`. Charter does not validate it as a URL. |
 
+### TLS (`charter serve` only)
+
+Absent these flags, `charter serve` keeps today’s single plaintext listener. `charter dev` has no
+TLS flags and stays plaintext. When cert and key are set, the API bind address speaks HTTPS
+only; probes that cannot present a client certificate use a second, plaintext listener that
+serves only `GET /healthz`.
+
+A value is PEM when it contains `-----BEGIN`; otherwise it is a filesystem path. Real newlines
+and the two-character sequence `\n` both count, because the `.env` loader is line-oriented and
+will not load a multi-line value. Inline PEM is for a read-only filesystem (a Kubernetes secret
+mounted into the real environment).
+
+| Variable | Flag | Default | Controls |
+| --- | --- | --- | --- |
+| `CHARTER_TLS_CERT` | `--tls-cert` | unset | Server certificate chain. Must be set together with `CHARTER_TLS_KEY`. |
+| `CHARTER_TLS_KEY` | `--tls-key` | unset | Matching private key. Must be set together with `CHARTER_TLS_CERT`. |
+| `CHARTER_TLS_CLIENT_CA` | `--tls-client-ca` | unset | Client trust anchor. Optional: omit it for HTTPS without client auth. When set, handshakes that do not present a certificate chaining to this CA are rejected. |
+| `CHARTER_HEALTH_ADDR` | `--health-addr` | unset | `host:port` for the plaintext `/healthz` listener. Required when TLS cert and key are set; there is no default. Must differ from the API bind address (`CHARTER_HOST`/`CHARTER_PORT`). |
+
 ## Feature toggles
 
 Each of these unmounts part of the HTTP surface. Charter reads them twice, once as the fallback
