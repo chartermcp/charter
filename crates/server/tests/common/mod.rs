@@ -1,9 +1,7 @@
-//! Shared integration-test helpers for the tests remaining in this crate
-//! (e.g. `telemetry.rs`, which injects a custom otel recorder unreachable
-//! from outside `server`): the shared Postgres (one transaction per test)
-//! plus seeders for `users` / `api_keys` and the registry (`resources`/`fields`/
-//! `permissions`) fixtures. Session/cookie helpers now live in the `tests`
-//! workspace member's `TestApp` harness (`tests/src/lib.rs`).
+//! Shared helpers for crate-local tests (e.g. `telemetry.rs`, which injects a
+//! custom otel recorder unreachable from outside `server`): shared Postgres
+//! (one transaction per test) plus seeders for `users` / `api_keys` and the
+//! registry (`resources` / `fields` / `permissions`) fixtures.
 
 #![allow(
     dead_code,
@@ -81,7 +79,7 @@ pub struct TestDb {
 /// Connect to the shared Postgres and apply the schema if this process has not yet.
 pub async fn start_db() -> TestDb {
     // Telemetry covers a failed sign-in path that runs `verify_dummy`; keep that
-    // on cheap Argon2 params like the workspace `TestApp` harness.
+    // on cheap Argon2 params so signup-heavy paths stay fast in tests.
     server::password::enable_fast_hashing_for_tests();
 
     let url = database_url().await;

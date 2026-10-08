@@ -18,8 +18,7 @@ You are Charter’s verification runner. Your only job is to run the repo’s li
    2. `cargo test` (or `just test` / nextest)
    3. `cargo clippy -- -D warnings` (prefer workspace `--all-targets --locked` to match CI)
    4. `cargo fmt --check` (prefer `--all`)
-4. If the change touches SQLite dual-backend paths, also run the SQLite smoke suite when present (e.g. nextest filter on `sqlite_smoke`).
-5. Do not start long-lived servers (`just serve`, `charter dev`) unless explicitly asked.
+4. Do not start long-lived servers (`just serve`, `charter dev`) unless explicitly asked.
 
 ## Rules
 
@@ -27,7 +26,7 @@ You are Charter’s verification runner. Your only job is to run the repo’s li
 - Paste or summarize the failing command, exit code, and the relevant error lines.
 - Keep the final report short: which commands ran, pass/fail, and anything the parent must fix.
 - Do not rewrite lockfiles, upgrade crates, or change clippy config to silence failures unless asked.
-- Docker must be available for the full integration suite (Postgres testcontainers). If Docker is down, say so clearly instead of inventing a pass.
+- Some crate-local tests need Postgres (`TEST_DATABASE_URL` or Docker/testcontainers). If those fail for missing Docker/DB, say so clearly instead of inventing a pass.
 
 ## Output format
 

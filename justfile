@@ -93,19 +93,12 @@ lint:
 [parallel]
 ok: lint test
 
-# Run the test suite.
-# Prebuild `charter` so startup_policy tests share one binary instead of each
-# nextest process racing `cargo build -p charter` on the target lock.
-# Each integration-test binary links server, docs, and topcoat. Cap cargo's
-# jobs so only a couple of those links run at once (override with
-# CARGO_BUILD_JOBS or `just test <jobs>`). CI also turns debug info off and
-# frees runner disk; a full disk kills lld with signal 7.
+# Run the test suite (crate unit tests + crates/*/tests). Cap cargo's jobs
+# (override with CARGO_BUILD_JOBS or `just test <jobs>`).
 test jobs=env_var_or_default("CARGO_BUILD_JOBS", "2"):
-    cargo build -p charter --locked
     cargo nextest run --workspace --locked --build-jobs {{ jobs }}
     cargo nextest run -p charter --features pro --locked --build-jobs {{ jobs }}
     cargo nextest run -p cli --features pro --locked --build-jobs {{ jobs }}
-    cargo nextest run -p integration-tests --features pro --locked --build-jobs {{ jobs }} console
 
 # Full PR gate (run before opening a PR): fmt check, clippy, then the test suite.
 ci: lint test

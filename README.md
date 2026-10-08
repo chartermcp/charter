@@ -95,3 +95,4 @@ Charter is written in Rust and ships as a single binary under 10 MB. Postgres is
 - [docs/env-vars.md](docs/env-vars.md) — environment variables
 - [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
 - [docs/RELEASING.md](docs/RELEASING.md) — cutting a release
+- [docs/integration-tests.md](docs/integration-tests.md) — former integration suite as HTTP requests and setup notes

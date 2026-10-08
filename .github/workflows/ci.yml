@@ -27,7 +27,7 @@ env:
 
 jobs:
   check:
-    name: just lint + just test
+    name: just ci
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -47,17 +47,10 @@ jobs:
           --health-retries 5
 
     env:
+      # crates/server/tests (and kernel db::testing) use this when set.
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/charter_test
-      # Each integration-test binary links server, docs, and topcoat. With line
-      # tables that output is large enough that rust-lld dies with signal 7
-      # when the runner disk cannot back the mapped file — including a single
-      # link (`queue` on the jobs=1 run). CI omits debug info so those
-      # binaries and the rlibs they come from stay small. Local builds keep
-      # the line tables from the dev profile.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      # Clippy --all-targets links the same binaries. Two at a time stays
-      # under the runner's memory; four did not.
       CARGO_BUILD_JOBS: "2"
 
     steps:
@@ -122,15 +115,7 @@ jobs:
         with:
           tool: just,nextest
 
-      - name: just lint (fmt check + clippy)
-        run: just lint
-
-      # Runs even when lint failed, so one push reports both problems rather
-      # than hiding the test result behind a formatting nit. `!cancelled()`
-      # rather than `always()`: a run superseded by `cancel-in-progress` should
-      # stop, not burn a full test cycle.
-      - name: just test
-        if: ${{ !cancelled() }}
+      - name: just ci
         run: |
           df -h /
-          just test
+          just ci

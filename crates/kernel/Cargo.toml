@@ -8,7 +8,8 @@ repository.workspace = true
 description = "Connect, migrate, and the registry, ledger, and job services"
 
 [features]
-# Integration tests enable this so `kernel::db::testing` is available outside `cfg(test)`.
+# Crate-local tests (e.g. server/tests) enable this so `kernel::db::testing`
+# is available outside `cfg(test)`.
 testing = []
 
 [dependencies]

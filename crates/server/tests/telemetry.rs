@@ -1,8 +1,7 @@
 //! Integration coverage for the `otel` wiring: HTTP request metrics, resource-handler
 //! span attributes, error-code tagging, and webhook trace-context stamping. Uses
-//! `otel::testing::Recorder` instead of a live OTLP collector. Stays in this crate rather
-//! than the `tests` workspace `TestApp` harness because it needs crate-private
-//! `AppState::with_telemetry` wiring `TestApp` doesn't expose.
+//! `otel::testing::Recorder` instead of a live OTLP collector. Stays in this crate
+//! because it needs crate-private `AppState::with_telemetry`.
 
 #![allow(
     clippy::unwrap_used,
@@ -38,8 +37,8 @@ const LOCAL_PROFILE: server::RuntimeProfile = server::RuntimeProfile {
 };
 
 /// Boot `state`'s router wrapped with `otel::instrument` (the layer `Server::run` applies
-/// outermost) on an ephemeral port, and return its base URL. Plain `server::router(state)` —
-/// what `TestApp` spawns — never runs the otel HTTP middleware.
+/// outermost) on an ephemeral port, and return its base URL. Plain `server::router(state)`
+/// never runs the otel HTTP middleware.
 async fn spawn(state: server::AppState) -> String {
     serve(otel::instrument(
         server::router(state.clone()),

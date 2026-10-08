@@ -69,10 +69,9 @@ By making a contribution to this project, I certify that:
 ## Building and testing
 
 Charter is a Cargo workspace. You need a recent stable Rust toolchain (see
-`rust-toolchain.toml`), [just](https://github.com/casey/just),
-[cargo-nextest](https://nexte.st/) (`cargo install cargo-nextest`), and a
-running Docker daemon — the integration suite starts real Postgres containers
-rather than mocking the database.
+`rust-toolchain.toml`), [just](https://github.com/casey/just), and
+[cargo-nextest](https://nexte.st/) (`cargo install cargo-nextest`). Some
+crate-local tests use Postgres (`TEST_DATABASE_URL` or Docker/testcontainers).
 
 Run the same gate CI runs:
 
@@ -92,8 +91,7 @@ just test        # cargo nextest run --workspace --locked
 
 `cargo test` without nextest is not what CI runs. Prefer `just test` / `just ok`.
 
-CI runs `just lint` then `just test` on every pull request, so a failure here is a
-failure there.
+CI runs `just ci` on every pull request, so a failure here is a failure there.
 
 ## Code conventions
 
@@ -105,8 +103,9 @@ The full set lives in [CLAUDE.md](CLAUDE.md). The ones worth knowing up front:
 - Comments explain **why**, not what, and are usually unnecessary. Public items get a
   one-line `///` doc; private items get a comment only when the logic is genuinely
   non-obvious.
-- Prefer integration tests. The suite lives in the `tests` workspace member and drives
-  the app through a real HTTP server against a real database.
+- Prefer tests that exercise public behavior. The former HTTP/Postgres suite is
+  documented in [docs/integration-tests.md](docs/integration-tests.md); crate
+  unit tests and `crates/*/tests/` are what CI runs.
 
 ## Reporting bugs and requesting features
 

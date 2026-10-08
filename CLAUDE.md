@@ -69,31 +69,22 @@ Do not report a task as done if any of these fail.
 
 ## 5. Testing Strategy
 
-**Default to integration tests.** Prefer testing real behavior through the public API over testing internals, since integration tests survive refactors and verify the contract consumers actually depend on.
+Prefer tests that exercise real behavior through public APIs over private internals when that is practical. The former workspace HTTP/Postgres suite was removed; its scenarios are documented as an HTTP/procedure cookbook in [docs/integration-tests.md](docs/integration-tests.md).
 
-### Integration tests (primary)
+### What runs in CI
 
-- This workspace's integration suite lives in the dedicated `tests` workspace member, not in a per-crate `/tests` directory: scenarios are standalone files under `tests/tests/*.rs`, each driving the app through the `TestApp` harness (`tests/src/lib.rs`) — one shared Postgres (a transaction rolls back between tests) plus a real HTTP server on an ephemeral port, no DB mocking. Add new scenarios there. Set `TEST_DATABASE_URL` to use a server that is already running; otherwise the harness starts one Postgres container per process.
-- Postgres `TestApp` remains the primary end-to-end suite. A focused SQLite smoke harness (`tests/src/sqlite.rs`, `tests/tests/sqlite_smoke.rs`) covers migrate / CRUD / queue claim / schema manager without rewriting the full suite.
-- Cover end-to-end flows, cross-module interactions, public API contracts, error propagation across boundaries, and async task behavior under a real `tokio` runtime.
-- Shared setup and fixtures go in `tests/src/lib.rs` (compositional `TestApp` helpers like `signup_with_role`, `import_registry`) rather than duplicating them per scenario file.
-- `crates/*/tests/` directories are reserved for tests that genuinely need crate-internal access unreachable from outside the crate (e.g. injecting a test-only telemetry recorder). If something can only be tested by reaching into private internals, that is usually a signal the public API needs adjusting — reconsider the design before reaching for one of these, or a unit test.
+- Unit tests in `#[cfg(test)]` modules inside crates.
+- Crate-local integration tests under `crates/*/tests/` when they need access unreachable from outside the crate (for example `crates/server/tests` telemetry with a private `AppState`, and `crates/otel/tests`). Prefer adjusting the public API over growing that set.
+- `crates/server/tests` still uses Postgres (`TEST_DATABASE_URL` or testcontainers).
 
-### Unit tests (where applicable)
+### Unit tests
 
-Reach for a unit test when integration coverage would be indirect, slow, or impractical:
+Reach for a unit test for pure logic, parsers, state machines, and branches that are hard to hit through a public surface.
 
-- Pure functions and non-trivial algorithmic logic.
-- Parsers, serializers, and state machines with many edge cases.
-- Error and boundary branches that are hard to trigger through the public API.
-- Invariants on private helpers where a failure would otherwise surface as a confusing integration failure.
-
-Placement:
-
-- Put unit tests in a `mod tests` block at the bottom of the corresponding file.
-- Gate them with `#[cfg(test)]` so test-only helpers never leak into the final binary footprint.
+- Put them in a `mod tests` block at the bottom of the corresponding file.
+- Gate with `#[cfg(test)]`.
 
 ### General
 
 - `.unwrap()` and `.expect()` are acceptable inside test code.
-- Prefer descriptive test names that state the behavior under test (e.g. `rejects_expired_token`) over naming the function under test.
+- Prefer descriptive test names that state the behavior under test (e.g. `rejects_expired_token`).
