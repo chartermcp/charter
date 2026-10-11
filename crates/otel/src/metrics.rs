@@ -4,14 +4,13 @@
 //! short-lived builders that accumulate attributes and emit on a terminal
 //! call (`inc`, `add`, `record`).
 //!
-//! Instruments are created lazily and cached behind a `DashMap`, so emitting
-//! a metric with the same name doesn't reallocate the underlying `OTel`
-//! instrument.
+//! Instruments are created lazily and cached by name, so emitting a metric
+//! with the same name doesn't reallocate the underlying `OTel` instrument.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use dashmap::DashMap;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 use opentelemetry::{KeyValue, Value};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -19,9 +18,9 @@ use opentelemetry_sdk::metrics::SdkMeterProvider;
 /// Holds the meter plus per-name instrument caches.
 pub(crate) struct MetricRegistry {
     meter: Meter,
-    counters: DashMap<Cow<'static, str>, Counter<u64>>,
-    histograms: DashMap<Cow<'static, str>, Histogram<f64>>,
-    gauges: DashMap<Cow<'static, str>, Gauge<f64>>,
+    counters: RwLock<HashMap<Cow<'static, str>, Counter<u64>>>,
+    histograms: RwLock<HashMap<Cow<'static, str>, Histogram<f64>>>,
+    gauges: RwLock<HashMap<Cow<'static, str>, Gauge<f64>>>,
 }
 
 /// Instrumentation scope name for the meter (the library producing metrics,
@@ -33,35 +32,53 @@ impl MetricRegistry {
         use opentelemetry::metrics::MeterProvider as _;
         Arc::new(Self {
             meter: provider.meter(INSTRUMENTATION_SCOPE),
-            counters: DashMap::new(),
-            histograms: DashMap::new(),
-            gauges: DashMap::new(),
+            counters: RwLock::new(HashMap::new()),
+            histograms: RwLock::new(HashMap::new()),
+            gauges: RwLock::new(HashMap::new()),
         })
     }
 
     fn counter(&self, name: Cow<'static, str>) -> Counter<u64> {
-        if let Some(c) = self.counters.get(&name) {
-            return c.clone();
-        }
-        let counter = self.meter.u64_counter(name.clone()).build();
-        self.counters.entry(name).or_insert(counter).clone()
+        cached(&self.counters, name, |name| {
+            self.meter.u64_counter(name).build()
+        })
     }
 
     fn histogram(&self, name: Cow<'static, str>) -> Histogram<f64> {
-        if let Some(h) = self.histograms.get(&name) {
-            return h.clone();
-        }
-        let histogram = self.meter.f64_histogram(name.clone()).build();
-        self.histograms.entry(name).or_insert(histogram).clone()
+        cached(&self.histograms, name, |name| {
+            self.meter.f64_histogram(name).build()
+        })
     }
 
     fn gauge(&self, name: Cow<'static, str>) -> Gauge<f64> {
-        if let Some(g) = self.gauges.get(&name) {
-            return g.clone();
-        }
-        let gauge = self.meter.f64_gauge(name.clone()).build();
-        self.gauges.entry(name).or_insert(gauge).clone()
+        cached(&self.gauges, name, |name| {
+            self.meter.f64_gauge(name).build()
+        })
     }
+}
+
+/// Return the cached instrument, or build and store one on a miss.
+///
+/// A poisoned lock still holds the map. Recovering it keeps later emits on
+/// the same instrument instead of crashing the caller.
+fn cached<T: Clone>(
+    map: &RwLock<HashMap<Cow<'static, str>, T>>,
+    name: Cow<'static, str>,
+    create: impl FnOnce(Cow<'static, str>) -> T,
+) -> T {
+    if let Some(existing) = read_cache(map).get(&name) {
+        return existing.clone();
+    }
+    let instrument = create(name.clone());
+    write_cache(map).entry(name).or_insert(instrument).clone()
+}
+
+fn read_cache<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write_cache<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Fluent builder for a counter measurement.

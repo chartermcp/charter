@@ -62,7 +62,6 @@ tokio-rustls = { version = "0.26", default-features = false, features = [
 tower-http = { version = "0.6.11", default-features = false, features = ["catch-panic", "cors", "set-header"] }
 tracing = "0.1"
 url = "2"
-urlencoding = "2"
 uuid = { version = "1" }
 x509-parser = "0.18"
 
@@ -91,7 +90,6 @@ testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", features = ["postgres"] }
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-wiremock = "0.6"
 tokio = { version = "1.52.3", features = [
     "macros",
     "rt-multi-thread",

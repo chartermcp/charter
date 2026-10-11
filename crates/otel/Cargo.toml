@@ -8,7 +8,6 @@ repository.workspace = true
 
 [dependencies]
 axum = { version = "0.8.9", features = ["matched-path"], optional = true }
-dashmap = "6"
 opentelemetry = "0.32"
 opentelemetry-appender-tracing = "0.32"
 opentelemetry_sdk = { version = "0.32", features = ["rt-tokio", "metrics", "trace", "logs"] }

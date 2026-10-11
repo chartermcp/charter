@@ -280,15 +280,45 @@ fn build_auth_url(
         }
         url.push_str(k);
         url.push('=');
-        url.push_str(&urlencoding::encode(v));
+        url.push_str(&encode_query_component(v));
         first = false;
     }
     if !scopes.is_empty() {
         url.push('&');
         url.push_str("scope=");
-        url.push_str(&urlencoding::encode(&scopes.join(" ")));
+        url.push_str(&encode_query_component(&scopes.join(" ")));
     }
     url
+}
+
+/// Percent-encode a query value. Space is `%20`, not `+`, so a scope list
+/// stays in the form identity providers already accept.
+fn encode_query_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if is_unreserved(byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(hex_digit(byte >> 4));
+            out.push(hex_digit(byte & 0x0f));
+        }
+    }
+    out
+}
+
+const fn is_unreserved(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'-' | b'.' | b'_' | b'~'
+    )
+}
+
+fn hex_digit(nibble: u8) -> char {
+    const HEX: [char; 16] = [
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
+    ];
+    HEX[usize::from(nibble)]
 }
 
 /// US-022: validate the requested `callbackURL` against the configured trusted
@@ -555,6 +585,22 @@ mod tests {
             &[],
         );
         assert!(url.starts_with("https://idp.example/auth?foo=bar&response_type=code"));
+    }
+
+    #[test]
+    fn query_component_leaves_unreserved_characters() {
+        assert_eq!(encode_query_component("abcXYZ09-._~"), "abcXYZ09-._~");
+    }
+
+    #[test]
+    fn query_component_percent_encodes_space_and_reserved() {
+        assert_eq!(encode_query_component("a b"), "a%20b");
+        assert_eq!(encode_query_component("a&b=c?d/e"), "a%26b%3Dc%3Fd%2Fe");
+    }
+
+    #[test]
+    fn query_component_percent_encodes_non_ascii_as_utf8() {
+        assert_eq!(encode_query_component("café"), "caf%C3%A9");
     }
 
     fn google_providers() -> OAuthProviders {
