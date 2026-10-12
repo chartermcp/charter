@@ -237,6 +237,7 @@ impl WebhooksArgs {
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
         let db = kernel::db::database_for_pool(&pool, otel::noop());
+        let activity = crate::audit::for_pool(&pool, self.command.audit_id());
         let webhooks = kernel::db::Webhooks::new(db);
 
         match &self.command {
@@ -267,6 +268,7 @@ impl WebhooksArgs {
                 };
                 handlers::create(
                     &webhooks,
+                    &activity,
                     ctx.json,
                     Draft {
                         name,
@@ -293,6 +295,7 @@ impl WebhooksArgs {
             } => {
                 handlers::update(
                     &webhooks,
+                    &activity,
                     ctx.json,
                     name,
                     handlers::PatchDraft {
@@ -309,19 +312,32 @@ impl WebhooksArgs {
                 .await
             }
             WebhooksCommand::Enable { name } => {
-                handlers::set_enabled(&webhooks, ctx.json, name, true).await
+                handlers::set_enabled(&webhooks, &activity, ctx.json, name, true).await
             }
             WebhooksCommand::Disable { name } => {
-                handlers::set_enabled(&webhooks, ctx.json, name, false).await
+                handlers::set_enabled(&webhooks, &activity, ctx.json, name, false).await
             }
             WebhooksCommand::Delete { name, .. } => {
-                handlers::delete(&webhooks, ctx.json, name).await
+                handlers::delete(&webhooks, &activity, ctx.json, name).await
             }
         }
     }
 }
 
 impl WebhooksCommand {
+    /// Ledger subject id for this invocation. Reads never append.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::List => "webhooks ls",
+            Self::View { .. } => "webhooks view",
+            Self::Create { .. } => "webhooks create",
+            Self::Update { .. } => "webhooks update",
+            Self::Enable { .. } => "webhooks enable",
+            Self::Disable { .. } => "webhooks disable",
+            Self::Delete { .. } => "webhooks delete",
+        }
+    }
+
     /// The first `create` argument that wasn't given.
     fn missing_arg(&self) -> Option<&'static str> {
         match self {

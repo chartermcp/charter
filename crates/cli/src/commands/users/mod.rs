@@ -195,6 +195,7 @@ impl UsersArgs {
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
         let db = kernel::db::database_for_pool(&pool, otel::noop());
+        let activity = crate::audit::for_pool(&pool, self.command.audit_id());
         let users = Users::new(Arc::clone(&db));
         let accounts = Accounts::new(db);
 
@@ -224,6 +225,7 @@ impl UsersArgs {
                 handlers::create(
                     &users,
                     &accounts,
+                    &activity,
                     ctx.json,
                     handlers::NewUser {
                         email,
@@ -247,20 +249,35 @@ impl UsersArgs {
                 } else {
                     Patch::Unchanged
                 };
-                handlers::update(&users, ctx.json, email, name.clone(), role).await
+                handlers::update(&users, &activity, ctx.json, email, name.clone(), role).await
             }
             UsersCommand::Enable { email } => {
-                handlers::set_banned(&users, ctx.json, email, false).await
+                handlers::set_banned(&users, &activity, ctx.json, email, false).await
             }
             UsersCommand::Disable { email } => {
-                handlers::set_banned(&users, ctx.json, email, true).await
+                handlers::set_banned(&users, &activity, ctx.json, email, true).await
             }
-            UsersCommand::Delete { email, .. } => handlers::delete(&users, ctx.json, email).await,
+            UsersCommand::Delete { email, .. } => {
+                handlers::delete(&users, &activity, ctx.json, email).await
+            }
         }
     }
 }
 
 impl UsersCommand {
+    /// Ledger subject id for this invocation. Reads never append.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::List { .. } => "users ls",
+            Self::View { .. } => "users view",
+            Self::Create { .. } => "users create",
+            Self::Update { .. } => "users update",
+            Self::Enable { .. } => "users enable",
+            Self::Disable { .. } => "users disable",
+            Self::Delete { .. } => "users delete",
+        }
+    }
+
     /// The first `create` argument that wasn't given.
     fn missing_arg(&self) -> Option<&'static str> {
         match self {

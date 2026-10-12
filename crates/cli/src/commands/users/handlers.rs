@@ -1,6 +1,7 @@
 //! Database work for `charter users`, after the arguments are complete.
 
 use kernel::db::auth::{Accounts, CreateAccount, CreateUser, UpdateUser, UserRow, Users};
+use kernel::ledger::Activity;
 use kernel::types::Patch;
 use kernel::validation::rules::{max_length, required_str};
 use kernel::validation::{ValidationErrors, Validator};
@@ -69,6 +70,7 @@ pub(super) async fn view(users: &Users, json: bool, who: &str) -> crate::Result<
 pub(super) async fn create(
     users: &Users,
     accounts: &Accounts,
+    activity: &Activity,
     json: bool,
     draft: NewUser,
 ) -> crate::Result<()> {
@@ -93,6 +95,7 @@ pub(super) async fn create(
         })
         .await
         .map_err(errors::render)?;
+    crate::audit::user(activity, "user.created", &row).await;
 
     if let Some(hash) = password_hash {
         accounts
@@ -130,6 +133,7 @@ pub(super) async fn create(
 
 pub(super) async fn update(
     users: &Users,
+    activity: &Activity,
     json: bool,
     who: &str,
     name: Option<String>,
@@ -153,12 +157,14 @@ pub(super) async fn update(
         .await
         .map_err(errors::render)?
         .ok_or_else(|| missing(who))?;
+    crate::audit::user(activity, "user.updated", &updated).await;
     note(json, format_args!("Updated `{}`.", updated.email))?;
     changed(json, &updated)
 }
 
 pub(super) async fn set_banned(
     users: &Users,
+    activity: &Activity,
     json: bool,
     who: &str,
     banned: bool,
@@ -183,6 +189,7 @@ pub(super) async fn set_banned(
         .await
         .map_err(errors::render)?
         .ok_or_else(|| missing(who))?;
+    crate::audit::user(activity, "user.updated", &updated).await;
     if banned {
         note(
             json,
@@ -198,12 +205,18 @@ pub(super) async fn set_banned(
     changed(json, &updated)
 }
 
-pub(super) async fn delete(users: &Users, json: bool, who: &str) -> crate::Result<()> {
+pub(super) async fn delete(
+    users: &Users,
+    activity: &Activity,
+    json: bool,
+    who: &str,
+) -> crate::Result<()> {
     let row = require(users, who).await?;
     let deleted = users.delete(row.id).await.map_err(errors::render)?;
     if !deleted {
         return Err(missing(who));
     }
+    crate::audit::user(activity, "user.deleted", &row).await;
     note(
         json,
         format_args!(

@@ -209,7 +209,8 @@ impl FieldsArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db = kernel::db::database_for_pool(&pool, otel::noop());
-            let registry = kernel::registry::Fields::new(Arc::clone(&db));
+            let activity = crate::audit::for_pool(&pool, self.command.audit_id());
+            let registry = kernel::registry::Fields::new(Arc::clone(&db)).with_activity(activity);
             // `kernel::db::Fields` has `get_by_name()`, which `kernel::registry::Fields`
             // doesn't expose; used to resolve a field given as a name rather
             // than a uuid.
@@ -283,6 +284,17 @@ impl FieldsArgs {
 }
 
 impl FieldsCommand {
+    /// Ledger subject id for this invocation. Reads never append.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::List => "fields ls",
+            Self::View { .. } => "fields view",
+            Self::Create { .. } => "fields create",
+            Self::Update { .. } => "fields update",
+            Self::Delete { .. } => "fields delete",
+        }
+    }
+
     /// The first `create` argument that wasn't given, for the pre-flight guard.
     fn missing_arg(&self) -> Option<&'static str> {
         let Self::Create { name, r#type, .. } = self else {

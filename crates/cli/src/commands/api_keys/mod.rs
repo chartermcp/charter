@@ -115,6 +115,7 @@ impl ApiKeysArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db = kernel::db::database_for_pool(&pool, otel::noop());
+            let activity = crate::audit::for_pool(&pool, self.command.audit_id());
             let users = Users::new(Arc::clone(&db));
             let api_keys = ApiKeys::new(db);
 
@@ -128,6 +129,7 @@ impl ApiKeysArgs {
                     keys::handle_key_create(
                         &users,
                         &api_keys,
+                        &activity,
                         ctx.json,
                         &email,
                         LS_COMMAND,
@@ -140,7 +142,14 @@ impl ApiKeysArgs {
                     keys::handle_key_list(&users, &api_keys, ctx.json, email, LS_COMMAND).await
                 }
                 ApiKeysCommand::Revoke { id, .. } => {
-                    keys::handle_key_revoke(&api_keys, ctx.json, *id, "charter api-keys ls").await
+                    keys::handle_key_revoke(
+                        &api_keys,
+                        &activity,
+                        ctx.json,
+                        *id,
+                        "charter api-keys ls",
+                    )
+                    .await
                 }
             }
         })
@@ -148,6 +157,15 @@ impl ApiKeysArgs {
 }
 
 impl ApiKeysCommand {
+    /// Ledger subject id for this invocation. Listing never appends.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "api-keys create",
+            Self::List { .. } => "api-keys ls",
+            Self::Revoke { .. } => "api-keys revoke",
+        }
+    }
+
     /// The first argument that wasn't given, for the pre-flight guard.
     const fn missing_arg(&self) -> Option<&'static str> {
         match self {

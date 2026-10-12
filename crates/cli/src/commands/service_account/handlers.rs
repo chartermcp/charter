@@ -1,5 +1,6 @@
 use crate::prompt::Select;
 use kernel::db::auth::{ApiKeys, UpdateUser, UserRow, Users};
+use kernel::ledger::Activity;
 use kernel::types::Patch;
 
 use super::json::{AccountDeleted, AccountJson};
@@ -9,6 +10,7 @@ use crate::{interactive, output};
 
 pub(super) async fn handle_create(
     users: &Users,
+    activity: &Activity,
     json: bool,
     email: Option<String>,
     name: Option<String>,
@@ -24,6 +26,7 @@ pub(super) async fn handle_create(
         Err(given) => return Err(interactive::missing(given.missing_arg(), json)),
     };
     let row = users.create(input).await.map_err(crate::CliError::from)?;
+    crate::audit::user(activity, "user.created", &row).await;
     note(
         json,
         format_args!(
@@ -75,6 +78,7 @@ pub(super) async fn handle_list(users: &Users, json: bool) -> crate::Result<()> 
 /// request is what stops the account's keys, so there is no second switch.
 pub(super) async fn handle_set_banned(
     users: &Users,
+    activity: &Activity,
     json: bool,
     email: &str,
     banned: bool,
@@ -91,6 +95,7 @@ pub(super) async fn handle_set_banned(
         .await
         .map_err(crate::CliError::from)?
         .unwrap_or(row);
+    crate::audit::user(activity, "user.updated", &updated).await;
 
     if banned {
         note(
@@ -109,9 +114,17 @@ pub(super) async fn handle_set_banned(
     Ok(())
 }
 
-pub(super) async fn handle_delete(users: &Users, json: bool, email: &str) -> crate::Result<()> {
+pub(super) async fn handle_delete(
+    users: &Users,
+    activity: &Activity,
+    json: bool,
+    email: &str,
+) -> crate::Result<()> {
     let row = keys::require_user(users, email, LS_COMMAND).await?;
-    users.delete(row.id).await.map_err(crate::CliError::from)?;
+    let removed = users.delete(row.id).await.map_err(crate::CliError::from)?;
+    if removed {
+        crate::audit::user(activity, "user.deleted", &row).await;
+    }
     note(json, format_args!("Deleted `{email}` and all of its keys."))?;
     if json {
         crate::json::print(&AccountDeleted {
@@ -162,6 +175,7 @@ async fn resolve_account_email(
 pub(super) async fn handle_key(
     users: &Users,
     api_keys: &ApiKeys,
+    activity: &Activity,
     json: bool,
     command: &KeyCommand,
 ) -> crate::Result<()> {
@@ -175,6 +189,7 @@ pub(super) async fn handle_key(
             keys::handle_key_create(
                 users,
                 api_keys,
+                activity,
                 json,
                 &email,
                 LS_COMMAND,
@@ -187,7 +202,14 @@ pub(super) async fn handle_key(
             keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await
         }
         KeyCommand::Revoke { id, .. } => {
-            keys::handle_key_revoke(api_keys, json, *id, "charter service-account key ls").await
+            keys::handle_key_revoke(
+                api_keys,
+                activity,
+                json,
+                *id,
+                "charter service-account key ls",
+            )
+            .await
         }
     }
 }

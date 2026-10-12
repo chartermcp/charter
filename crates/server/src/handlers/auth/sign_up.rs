@@ -66,6 +66,33 @@ pub(crate) async fn handler(
             Err(e) => return Err(AuthError::from(e)),
         };
 
+        kernel::ledger::Activity::new(
+            state.ledger(),
+            kernel::ledger::Entity {
+                kind: "user".to_owned(),
+                id: user.id.to_string(),
+                label: Some(user.email.clone()),
+            },
+            "http",
+        )
+        .record(
+            "user.created",
+            kernel::ledger::Entity {
+                kind: "user".to_owned(),
+                id: user.id.to_string(),
+                label: Some(user.email.clone()),
+            },
+            json!({
+                "after": {
+                    "id": user.id,
+                    "email": user.email,
+                    "name": user.name,
+                    "role": user.role,
+                }
+            }),
+        )
+        .await;
+
         let hashed = password::hash(&body.password)?;
 
         auth.accounts()

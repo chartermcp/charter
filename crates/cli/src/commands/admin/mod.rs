@@ -176,6 +176,7 @@ impl AdminArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db = kernel::db::database_for_pool(&pool, otel::noop());
+            let activity = crate::audit::for_pool(&pool, self.command.audit_id());
             let users = Users::new(Arc::clone(&db));
             let accounts = Accounts::new(Arc::clone(&db));
             let keys = ApiKeys::new(db);
@@ -194,6 +195,7 @@ impl AdminArgs {
                         &users,
                         &accounts,
                         &keys,
+                        &activity,
                         ctx.json,
                         given,
                         password.as_deref(),
@@ -203,17 +205,38 @@ impl AdminArgs {
 
                 AdminCommand::List => handle_list(&users, ctx.json).await,
 
-                AdminCommand::Grant { email } => handle_grant(&users, ctx.json, email).await,
+                AdminCommand::Grant { email } => {
+                    handle_grant(&users, &activity, ctx.json, email).await
+                }
 
-                AdminCommand::Revoke { email } => handle_revoke(&users, ctx.json, email).await,
+                AdminCommand::Revoke { email } => {
+                    handle_revoke(&users, &activity, ctx.json, email).await
+                }
 
-                AdminCommand::Key { command } => handle_key(&users, &keys, ctx.json, command).await,
+                AdminCommand::Key { command } => {
+                    handle_key(&users, &keys, &activity, ctx.json, command).await
+                }
             }
         })
     }
 }
 
 impl AdminCommand {
+    /// Ledger subject id for this invocation. Listing never appends.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "admin create",
+            Self::List => "admin ls",
+            Self::Grant { .. } => "admin grant",
+            Self::Revoke { .. } => "admin revoke",
+            Self::Key { command } => match command {
+                KeyCommand::Create { .. } => "admin key create",
+                KeyCommand::List { .. } => "admin key ls",
+                KeyCommand::Revoke { .. } => "admin key revoke",
+            },
+        }
+    }
+
     /// The first argument that wasn't given, for the pre-flight guard.
     fn missing_arg(&self) -> Option<&'static str> {
         match self {

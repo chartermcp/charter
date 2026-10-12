@@ -138,7 +138,7 @@ pub(crate) async fn import(
             changes.push(Change {
                 action: format!("field.{verb}"),
                 object: entity("field", id, Some(f.name.clone())),
-                after: serde_json::to_value(f)?,
+                data: json!({ "after": f }),
             });
         }
     }
@@ -151,7 +151,7 @@ pub(crate) async fn import(
             changes.push(Change {
                 action: format!("resource.{verb}"),
                 object: entity("resource", id, Some(r.name.clone())),
-                after: serde_json::to_value(r)?,
+                data: json!({ "after": r }),
             });
         }
     }
@@ -182,7 +182,7 @@ pub(crate) async fn import(
                 changes.push(Change {
                     action: format!("binding.{verb}"),
                     object: entity("binding", id, Some(format!("{}.{}", r.name, b.field))),
-                    after: serde_json::to_value(b)?,
+                    data: json!({ "after": b }),
                 });
             }
         }
@@ -209,7 +209,7 @@ pub(crate) async fn import(
                     id,
                     Some(format!("{} {}", p.role, p.action.as_str())),
                 ),
-                after: serde_json::to_value(p)?,
+                data: json!({ "after": p }),
             });
         }
     }
@@ -221,7 +221,7 @@ pub(crate) async fn import(
             changes.push(Change {
                 action: format!("webhook.{verb}"),
                 object: entity("webhook", id, Some(w.name.clone())),
-                after: serde_json::to_value(w)?,
+                data: json!({ "after": w }),
             });
         }
     }
@@ -280,7 +280,7 @@ impl Outcome {
 struct Change {
     action: String,
     object: Entity,
-    after: Value,
+    data: Value,
 }
 
 fn entity(kind: &str, id: Uuid, label: Option<String>) -> Entity {
@@ -307,7 +307,7 @@ async fn record_changes(pool: &Pool, changes: Vec<Change>, telemetry: &otel::Han
                 action: change.action,
                 subject: Some(subject.clone()),
                 object: Some(change.object),
-                data: Some(json!({ "after": change.after })),
+                data: Some(change.data),
                 context: Some(json!({ "source": "config.import" })),
                 ..Default::default()
             })
@@ -945,6 +945,7 @@ pub(crate) async fn prune(
         .collect();
 
     let mut report = PruneReport::default();
+    let mut changes = Vec::new();
     let manager = schema_manager(pool);
 
     for binding in plan
@@ -956,7 +957,9 @@ pub(crate) async fn prune(
         if orphan_resources.contains(binding.resource_name.as_str()) {
             continue;
         }
-        delete_binding(pool, &binding.resource_name, &binding.field, telemetry).await?;
+        if delete_binding(pool, &binding.resource_name, &binding.field, telemetry).await? {
+            changes.push(deleted_binding(binding));
+        }
         manager
             .drop_data_key_index(&binding.resource_name, &binding.field)
             .await?;
@@ -971,14 +974,17 @@ pub(crate) async fn prune(
         if orphan_resources.contains(permission.resource_name.as_str()) {
             continue;
         }
-        delete_permission(
+        if delete_permission(
             pool,
             &permission.resource_name,
             &permission.role,
             &permission.action,
             telemetry,
         )
-        .await?;
+        .await?
+        {
+            changes.push(deleted_permission(permission));
+        }
     }
 
     for resource in plan
@@ -986,8 +992,31 @@ pub(crate) async fn prune(
         .iter()
         .filter(|e| e.change == diff::Change::WouldRemain)
     {
-        delete_resource(pool, &resource.name, telemetry).await?;
+        let removed = delete_resource(pool, &resource.name, telemetry).await?;
         report.resources += 1;
+        if removed {
+            changes.push(Change {
+                action: "resource.deleted".to_owned(),
+                object: Entity {
+                    kind: "resource".to_owned(),
+                    id: resource.name.clone(),
+                    label: Some(resource.name.clone()),
+                },
+                data: json!({ "before": { "name": resource.name } }),
+            });
+            for binding in plan.bindings.iter().filter(|binding| {
+                binding.change == diff::Change::WouldRemain
+                    && binding.resource_name == resource.name
+            }) {
+                changes.push(deleted_binding(binding));
+            }
+            for permission in plan.permissions.iter().filter(|permission| {
+                permission.change == diff::Change::WouldRemain
+                    && permission.resource_name == resource.name
+            }) {
+                changes.push(deleted_permission(permission));
+            }
+        }
     }
 
     for webhook in plan
@@ -995,11 +1024,61 @@ pub(crate) async fn prune(
         .iter()
         .filter(|e| e.change == diff::Change::WouldRemain)
     {
-        delete_webhook(pool, &webhook.name, telemetry).await?;
+        let removed = delete_webhook(pool, &webhook.name, telemetry).await?;
         report.webhooks += 1;
+        if removed {
+            changes.push(Change {
+                action: "webhook.deleted".to_owned(),
+                object: Entity {
+                    kind: "webhook".to_owned(),
+                    id: webhook.name.clone(),
+                    label: Some(webhook.name.clone()),
+                },
+                data: json!({ "before": { "name": webhook.name } }),
+            });
+        }
     }
 
+    record_changes(pool, changes, telemetry).await;
+
     Ok(report)
+}
+
+fn deleted_binding(binding: &diff::BindingEntry) -> Change {
+    let label = binding.label();
+    Change {
+        action: "binding.deleted".to_owned(),
+        object: Entity {
+            kind: "binding".to_owned(),
+            id: label.clone(),
+            label: Some(label),
+        },
+        data: json!({
+            "before": {
+                "resource": binding.resource_name,
+                "field": binding.field,
+            }
+        }),
+    }
+}
+
+fn deleted_permission(permission: &diff::PermissionEntry) -> Change {
+    let label = permission.label();
+    Change {
+        action: "permission.deleted".to_owned(),
+        object: Entity {
+            kind: "permission".to_owned(),
+            id: label.clone(),
+            label: Some(label),
+        },
+        data: json!({
+            "before": {
+                "resource": permission.resource_name,
+                "role": permission.role,
+                "action": permission.action,
+            }
+        }),
+    }
 }
 
 async fn delete_binding(

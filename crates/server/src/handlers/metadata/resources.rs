@@ -3,7 +3,7 @@
 //! construction live in `crates/registry`, shared with the MCP tool surface
 //! and the config importer.
 
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::ResourceRow;
@@ -68,11 +68,13 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Parsed(body): Parsed<CreateResourceInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "resources", async {
         let row = kernel::registry::Resources::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .create(body)
             .await?;
         // Guards the delete-then-recreate-within-TTL race, where a stale
@@ -87,12 +89,14 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdateResourceInput>,
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "resources", async {
         let row = kernel::registry::Resources::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .update(id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -108,11 +112,13 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "resources", async {
         if kernel::registry::Resources::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .delete(id)
             .await?
         {

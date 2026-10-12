@@ -43,14 +43,16 @@ pub(crate) async fn require_admin(
         || operator.name.clone(),
         |detail| format!("{} ({detail})", operator.name),
     );
-    parts.extensions.insert(Actor(Entity {
+    let actor = Actor(Entity {
         kind: "admin".to_owned(),
         id: operator.user_id.to_string(),
         label: Some(label),
-    }));
+    });
+    let subject = actor.0.clone();
+    parts.extensions.insert(actor);
     parts.extensions.insert(operator);
 
-    next.run(Request::from_parts(parts, body)).await
+    kernel::ledger::scope_actor(subject, next.run(Request::from_parts(parts, body))).await
 }
 
 /// The one response for every rejection. Telling them apart would let a caller

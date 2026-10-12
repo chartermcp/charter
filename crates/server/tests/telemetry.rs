@@ -465,6 +465,44 @@ async fn a_registry_create_opens_a_handler_span_tagged_resources() {
     assert_eq!(span.attr("charter.action"), Some("create"));
 }
 
+/// An admin `POST /registry/resources` appends one `resource.created` row
+/// whose subject is that admin.
+#[tokio::test]
+async fn an_admin_registry_create_appends_resource_created_for_that_admin() {
+    let test_db = start_db().await;
+    let pool = &test_db.pool;
+    let bearer = format!("Bearer {}", seed_admin_key(pool).await);
+
+    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+        .expect("auth config from env");
+    let base_url = spawn_with_registry(state).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("{base_url}/registry/resources"))
+        .header("Authorization", &bearer)
+        .json(&json!({ "name": "ledger_widgets", "enabled": true }))
+        .send()
+        .await
+        .expect("POST /registry/resources completes");
+    assert_eq!(response.status(), 201);
+
+    let count: i64 = sqlx::query_scalar(
+        r"
+        SELECT COUNT(*)
+        FROM metadata_ledger AS ledger
+        JOIN metadata_users AS users ON ledger.subject->>'id' = users.id::text
+        WHERE ledger.action = 'resource.created'
+          AND ledger.subject->>'type' = 'admin'
+          AND users.name = 'Telemetry Admin'
+          AND ledger.context->>'source' = 'http'
+        ",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("count resource.created rows");
+    assert_eq!(count, 1);
+}
+
 /// The `charter.error.code` a failed `metadata` handler tags must match the JSON:API
 /// body's error code — that shared classification is the point of `HandlerErrorCode`.
 #[tokio::test]

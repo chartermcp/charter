@@ -3,6 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use kernel::db::auth::{ApiKeys, CreateApiKey, UserRow, Users};
+use kernel::ledger::Activity;
 use serde::Serialize;
 use server::tokens;
 use uuid::Uuid;
@@ -62,6 +63,7 @@ pub(crate) fn parse_rfc3339(s: &str) -> Result<DateTime<Utc>, String> {
 pub(crate) async fn handle_key_create(
     users: &Users,
     keys: &ApiKeys,
+    activity: &Activity,
     json: bool,
     email: &str,
     ls_command: &str,
@@ -81,6 +83,7 @@ pub(crate) async fn handle_key_create(
         })
         .await
         .map_err(crate::CliError::from)?;
+    crate::audit::api_key(activity, "api_key.created", &row).await;
 
     // Status to stderr, key to stdout, so `... | pbcopy` gets only the key.
     note(
@@ -148,6 +151,7 @@ pub(crate) async fn handle_key_list(
 /// Permanently delete one key by id.
 pub(crate) async fn handle_key_revoke(
     keys: &ApiKeys,
+    activity: &Activity,
     json: bool,
     id: Uuid,
     ls_command: &str,
@@ -159,6 +163,7 @@ pub(crate) async fn handle_key_revoke(
             ls_command,
         ));
     }
+    crate::audit::api_key_id(activity, id).await;
     note(
         json,
         format_args!("Revoked key {id}. It stops authenticating within 60s (the auth cache TTL)."),

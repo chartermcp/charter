@@ -162,6 +162,25 @@ pub(crate) async fn establish(
             user_agent: None,
         })
         .await?;
+    kernel::ledger::Activity::new(
+        state.ledger(),
+        kernel::ledger::Entity {
+            kind: "user".to_owned(),
+            id: user.id.to_string(),
+            label: Some(user.email.clone()),
+        },
+        "http",
+    )
+    .record(
+        "session.created",
+        kernel::ledger::Entity {
+            kind: "session".to_owned(),
+            id: session.id.to_string(),
+            label: None,
+        },
+        json!({ "userId": user.id }),
+    )
+    .await;
 
     let jar = cookies::set_session(jar, token, expires_at, config.cookie_secure);
     let (access_token, access_expires) = mint_session_access(auth, &user, &session)?;

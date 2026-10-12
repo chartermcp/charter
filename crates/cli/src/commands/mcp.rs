@@ -74,6 +74,7 @@ impl McpArgs {
             }
 
             let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
+            let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
 
             // Waits until the pool is open and the schema is in place so
             // the connection banner can't lie; goes to stderr (not stdout,
@@ -100,6 +101,7 @@ impl McpArgs {
             // The `tracing` subscriber writes to stderr, never stdout, so it
             // can coexist with this module's stdio session.
             let session = DatabaseService::new(db)
+                .with_ledger(ledger)
                 .strict(mcp_server::strict_from_env())
                 .mcp_role(mcp_server::role_from_env())
                 .as_stdio()

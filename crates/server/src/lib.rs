@@ -11,6 +11,7 @@
     )
 )]
 
+mod audit;
 #[cfg(feature = "pro")]
 mod console_host;
 mod handlers;
@@ -101,6 +102,7 @@ pub fn mcp_router(state: &AppState) -> Router {
 pub fn mcp_router_with(state: &AppState, settings: McpSettings) -> Router {
     let cache = state.resource_cache();
     mcp_server::DatabaseService::new(state.db())
+        .with_ledger(state.ledger())
         .strict(settings.strict)
         .mcp_role(settings.role)
         .on_schema_change(move || cache.invalidate_all())

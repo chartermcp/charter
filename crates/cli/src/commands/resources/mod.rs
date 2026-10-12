@@ -344,8 +344,11 @@ impl ResourcesArgs {
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
         let manager = kernel::db::schema_manager(&pool);
         let db = kernel::db::database_for_pool(&pool, otel::noop());
-        let registry = kernel::registry::Resources::new(Arc::clone(&db));
-        let bindings = kernel::registry::ResourceFields::new(Arc::clone(&db));
+        let activity = crate::audit::for_pool(&pool, self.command.audit_id());
+        let registry =
+            kernel::registry::Resources::new(Arc::clone(&db)).with_activity(activity.clone());
+        let bindings =
+            kernel::registry::ResourceFields::new(Arc::clone(&db)).with_activity(activity);
         let fields_finder = kernel::db::Fields::new(Arc::clone(&db));
         // `kernel::db::Resources` has `find()`, which accepts a UUID or a name;
         // `kernel::registry::Resources` doesn't expose it.
@@ -475,6 +478,22 @@ impl ResourcesArgs {
 }
 
 impl ResourcesCommand {
+    /// Ledger subject id for this invocation. Reads never append.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::List => "resources ls",
+            Self::View { .. } => "resources view",
+            Self::Create { .. } => "resources create",
+            Self::Enable { .. } => "resources enable",
+            Self::Disable { .. } => "resources disable",
+            Self::Delete { .. } => "resources delete",
+            Self::Fields { .. } => "resources fields",
+            Self::Attach { .. } => "resources attach",
+            Self::UpdateField { .. } => "resources update-field",
+            Self::Detach { .. } => "resources detach",
+        }
+    }
+
     /// The first `attach`/`update-field`/`detach` argument that's missing, for
     /// the pre-flight guard. `None` for every other subcommand, and once both
     /// `resource` and `field` are given.

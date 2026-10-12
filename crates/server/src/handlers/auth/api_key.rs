@@ -4,7 +4,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use kernel::db::auth::CreateApiKey;
+use kernel::db::auth::{ApiKeyRow, CreateApiKey};
 use kernel::validation::{Document, Valid, resource};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -39,6 +39,7 @@ pub(crate) async fn create(
                 expires_at: body.expires_at,
             })
             .await?;
+        record_key(&state, &principal, "api_key.created", &row).await;
 
         let summary = ApiKeySummary::from(row);
         let key_id = summary.id;
@@ -98,6 +99,7 @@ pub(crate) async fn revoke(
         let deleted = auth.api_keys().delete(id).await?;
         if deleted {
             auth.cache.invalidate_by_key_id(id).await;
+            record_key(&state, &principal, "api_key.deleted", &key).await;
         }
 
         let doc: Document<Value> =
@@ -105,4 +107,40 @@ pub(crate) async fn revoke(
         Ok(doc.into_response_with(StatusCode::OK))
     })
     .await
+}
+
+/// Id, name, and prefix only. The hash and the plaintext stay off the ledger.
+async fn record_key(state: &AppState, principal: &Principal, action: &str, row: &ApiKeyRow) {
+    let side = if action.ends_with("deleted") {
+        "before"
+    } else {
+        "after"
+    };
+    let body = json!({
+        "id": row.id,
+        "name": row.name,
+        "tokenPrefix": row.token_prefix,
+        "userId": row.user_id,
+    });
+    let mut data = serde_json::Map::new();
+    data.insert(side.to_owned(), body);
+    kernel::ledger::Activity::new(
+        state.ledger(),
+        kernel::ledger::Entity {
+            kind: "user".to_owned(),
+            id: principal.user_id().to_string(),
+            label: Some(principal.user().name.clone()),
+        },
+        "http",
+    )
+    .record(
+        action,
+        kernel::ledger::Entity {
+            kind: "api_key".to_owned(),
+            id: row.id.to_string(),
+            label: row.name.clone(),
+        },
+        Value::Object(data),
+    )
+    .await;
 }

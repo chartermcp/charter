@@ -10,7 +10,9 @@ use crate::validation::rules::{identifier, lowercase, max_length, required_str};
 use crate::validation::{ValidationErrors, Validator};
 use uuid::Uuid;
 
+use crate::ledger::Activity;
 use crate::registry::RegistryError;
+use crate::registry::audit;
 use crate::registry::rules::{LONG_TEXT_MAX, NAME_MAX, not_reserved_table_prefix};
 
 /// Validate-then-persist wrapper over [`crate::db::Resources`].
@@ -18,6 +20,7 @@ use crate::registry::rules::{LONG_TEXT_MAX, NAME_MAX, not_reserved_table_prefix}
 pub struct Resources {
     repo: crate::db::Resources,
     fields: crate::db::Fields,
+    audit: Option<Activity>,
 }
 
 impl Resources {
@@ -25,7 +28,15 @@ impl Resources {
         Self {
             repo: crate::db::Resources::new(Arc::clone(&db)),
             fields: crate::db::Fields::new(db),
+            audit: None,
         }
+    }
+
+    /// Append ledger rows for later mutations. Reads stay silent.
+    #[must_use]
+    pub fn with_activity(mut self, activity: Activity) -> Self {
+        self.audit = Some(activity);
+        self
     }
 
     /// Plain passthrough — no validation applies to a read.
@@ -66,6 +77,15 @@ impl Resources {
                 allow_anonymous_access: input.allow_anonymous_access,
             })
             .await?;
+        audit::wrote(
+            self.audit.as_ref(),
+            "resource.created",
+            "resource",
+            row.id,
+            Some(row.name.clone()),
+            audit::after(&row),
+        )
+        .await;
         Ok(row)
     }
 
@@ -94,6 +114,17 @@ impl Resources {
                 },
             )
             .await?;
+        if let Some(row) = &row {
+            audit::wrote(
+                self.audit.as_ref(),
+                "resource.updated",
+                "resource",
+                row.id,
+                Some(row.name.clone()),
+                audit::after(row),
+            )
+            .await;
+        }
         Ok(row)
     }
 
@@ -119,7 +150,19 @@ impl Resources {
                 }],
             }));
         }
-        Ok(self.repo.delete(id).await?)
+        let deleted = self.repo.delete(id).await?;
+        if deleted {
+            audit::wrote(
+                self.audit.as_ref(),
+                "resource.deleted",
+                "resource",
+                existing.id,
+                Some(existing.name.clone()),
+                audit::before(&existing),
+            )
+            .await;
+        }
+        Ok(deleted)
     }
 
     /// DB-free validation entry point for `CreateResourceInput`, used by
@@ -258,5 +301,55 @@ mod tests {
             "{:?}",
             err.errors
         );
+    }
+
+    #[tokio::test]
+    async fn create_with_activity_appends_one_ledger_row() {
+        let sqlite = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = crate::Pool::Sqlite(sqlite);
+        crate::db::migrate(&pool).await.unwrap();
+        let db = crate::db::database_for_pool(&pool, otel::noop());
+        let ledger = crate::ledger::ledger_for_pool(&pool, otel::noop());
+        let activity = crate::ledger::Activity::new(
+            std::sync::Arc::clone(&ledger),
+            crate::ledger::Entity {
+                kind: "cli".to_owned(),
+                id: "resources create".to_owned(),
+                label: None,
+            },
+            "cli",
+        );
+
+        let created = Resources::new(std::sync::Arc::clone(&db))
+            .with_activity(activity)
+            .create(valid())
+            .await
+            .unwrap();
+
+        let rows = ledger
+            .list(&crate::ledger::LedgerFilter::default(), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].action, "resource.created");
+        assert_eq!(
+            rows[0].object.as_ref().unwrap()["id"],
+            created.id.to_string()
+        );
+        assert_eq!(rows[0].subject.as_ref().unwrap()["id"], "resources create");
+        assert_eq!(rows[0].context["source"], "cli");
+
+        Resources::new(db)
+            .create(CreateResourceInput {
+                name: "comments".to_owned(),
+                ..valid()
+            })
+            .await
+            .unwrap();
+        let rows = ledger
+            .list(&crate::ledger::LedgerFilter::default(), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "a registry without activity does not append");
     }
 }

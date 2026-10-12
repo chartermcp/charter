@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::db::Database;
+use crate::ledger::Ledger;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -60,4 +61,7 @@ pub struct JobContext {
     pub db: Arc<dyn Database>,
     pub queue_handle: Arc<dyn Queue>,
     pub telemetry: otel::Handle,
+    /// Audit trail for mutations the job commits. Always present; appends
+    /// stay best-effort inside the handler.
+    pub ledger: Arc<dyn Ledger>,
 }

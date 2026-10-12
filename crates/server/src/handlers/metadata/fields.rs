@@ -5,7 +5,7 @@
 //! per-resource rules and the `resource`/`field` relationships live on the
 //! binding, see `handlers::metadata::resource_fields`.
 
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::FieldRow;
@@ -72,11 +72,13 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Parsed(body): Parsed<CreateFieldInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "fields", async {
         let row = kernel::registry::Fields::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .create(body)
             .await?;
         // A fresh definition isn't bound to any resource yet, so nothing in
@@ -92,12 +94,14 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdateFieldInput>,
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "fields", async {
         let row = kernel::registry::Fields::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .update(id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -111,11 +115,16 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "fields", async {
-        if kernel::registry::Fields::new(state.db()).delete(id).await? {
+        if kernel::registry::Fields::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
+            .delete(id)
+            .await?
+        {
             state.resource_cache().invalidate_all();
             Ok(StatusCode::NO_CONTENT)
         } else {

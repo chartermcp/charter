@@ -238,7 +238,9 @@ impl PermissionsArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db = kernel::db::database_for_pool(&pool, otel::noop());
-            let registry = kernel::registry::Permissions::new(Arc::clone(&db));
+            let activity = crate::audit::for_pool(&pool, self.command.audit_id());
+            let registry =
+                kernel::registry::Permissions::new(Arc::clone(&db)).with_activity(activity);
             // `kernel::db::Resources` has `find()`, which accepts a UUID or a name
             // and also returns a resource's permissions; `kernel::registry::Permissions`
             // doesn't expose either.
@@ -344,6 +346,19 @@ impl PermissionsArgs {
                 }
             }
         })
+    }
+}
+
+impl PermissionsCommand {
+    /// Ledger subject id for this invocation. Reads never append.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::List { .. } => "permissions ls",
+            Self::View { .. } => "permissions view",
+            Self::Create { .. } => "permissions create",
+            Self::Update { .. } => "permissions update",
+            Self::Delete { .. } => "permissions delete",
+        }
     }
 }
 

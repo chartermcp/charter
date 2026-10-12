@@ -19,6 +19,7 @@
 )]
 
 mod args;
+mod audit;
 mod commands;
 mod ctx;
 mod error;

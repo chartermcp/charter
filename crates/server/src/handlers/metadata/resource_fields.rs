@@ -5,7 +5,7 @@
 //! layered onto a shared field definition, so each row relates to both its
 //! `resource` and its `field`.
 
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::ResourceField;
@@ -91,12 +91,14 @@ pub(crate) async fn get(
 
 pub(crate) async fn attach(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(resource): Path<String>,
     Parsed(body): Parsed<AttachFieldInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "resource_fields", async {
         let row = kernel::registry::ResourceFields::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .attach(&resource, body)
             .await?;
         state.resource_cache().invalidate_all();
@@ -109,12 +111,14 @@ pub(crate) async fn attach(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path((resource, field)): Path<(String, String)>,
     Parsed(body): Parsed<UpdateResourceFieldInput>,
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "resource_fields", async {
         let row = kernel::registry::ResourceFields::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .update(&resource, &field, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
@@ -128,11 +132,13 @@ pub(crate) async fn update(
 
 pub(crate) async fn detach(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path((resource, field)): Path<(String, String)>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "resource_fields", async {
         if kernel::registry::ResourceFields::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor))
             .detach(&resource, &field)
             .await?
         {

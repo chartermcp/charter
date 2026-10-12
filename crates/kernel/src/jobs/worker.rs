@@ -6,6 +6,7 @@ use crate::db::{
     Batches, BatchesStore, Database, Dialect, JobStore, Jobs, Pool, Postgres, Sqlite,
     SqliteBatches, SqliteJobs,
 };
+use crate::ledger::Ledger;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -104,6 +105,8 @@ impl Worker {
             telemetry,
         } = self;
 
+        let ledger = crate::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
+
         match pool.dialect() {
             Dialect::Postgres => {
                 let pg = pool
@@ -120,6 +123,7 @@ impl Worker {
                     batches,
                     queue_handle,
                     db,
+                    Arc::clone(&ledger),
                     queues,
                     concurrency,
                     visibility_secs,
@@ -145,6 +149,7 @@ impl Worker {
                     batches,
                     queue_handle,
                     db,
+                    ledger,
                     queues,
                     concurrency,
                     visibility_secs,
@@ -165,6 +170,7 @@ async fn run_loop<F: Future<Output = ()> + Send>(
     batches: Arc<dyn BatchesStore>,
     queue_handle: Arc<dyn Queue>,
     db: Arc<dyn Database>,
+    ledger: Arc<dyn Ledger>,
     queues: Vec<String>,
     concurrency: usize,
     visibility_secs: f64,
@@ -285,6 +291,7 @@ async fn run_loop<F: Future<Output = ()> + Send>(
             db: Arc::clone(&db),
             queue_handle: Arc::clone(&queue_handle),
             telemetry: Arc::clone(&telemetry),
+            ledger: Arc::clone(&ledger),
         };
         let span = tracing::info_span!(
             "queue.job",

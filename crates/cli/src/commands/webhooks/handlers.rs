@@ -1,6 +1,7 @@
 //! Database work for `charter webhooks`, after the arguments are complete.
 
 use kernel::db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
+use kernel::ledger::Activity;
 use kernel::types::Patch;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -34,7 +35,12 @@ pub(super) async fn view(webhooks: &Webhooks, json: bool, name: &str) -> crate::
     }
 }
 
-pub(super) async fn create(webhooks: &Webhooks, json: bool, draft: Draft) -> crate::Result<()> {
+pub(super) async fn create(
+    webhooks: &Webhooks,
+    activity: &Activity,
+    json: bool,
+    draft: Draft,
+) -> crate::Result<()> {
     validate::create(&draft).map_err(errors::invalid)?;
     let retry_config = draft
         .retry
@@ -55,6 +61,7 @@ pub(super) async fn create(webhooks: &Webhooks, json: bool, draft: Draft) -> cra
         })
         .await
         .map_err(errors::render)?;
+    crate::audit::webhook(activity, "webhook.created", &row).await;
 
     note(json, format_args!("Created webhook `{}`.", row.name))?;
     if json {
@@ -66,6 +73,7 @@ pub(super) async fn create(webhooks: &Webhooks, json: bool, draft: Draft) -> cra
 
 pub(super) async fn update(
     webhooks: &Webhooks,
+    activity: &Activity,
     json: bool,
     name: &str,
     patch: PatchDraft,
@@ -110,6 +118,7 @@ pub(super) async fn update(
         .await
         .map_err(errors::render)?
         .ok_or_else(|| missing(name))?;
+    crate::audit::webhook(activity, "webhook.updated", &updated).await;
 
     note(json, format_args!("Updated webhook `{}`.", updated.name))?;
     changed(json, &updated)
@@ -117,6 +126,7 @@ pub(super) async fn update(
 
 pub(super) async fn set_enabled(
     webhooks: &Webhooks,
+    activity: &Activity,
     json: bool,
     name: &str,
     enabled: bool,
@@ -133,12 +143,18 @@ pub(super) async fn set_enabled(
         .await
         .map_err(errors::render)?
         .ok_or_else(|| missing(name))?;
+    crate::audit::webhook(activity, "webhook.updated", &updated).await;
     let verb = if enabled { "Enabled" } else { "Disabled" };
     note(json, format_args!("{verb} webhook `{}`.", updated.name))?;
     changed(json, &updated)
 }
 
-pub(super) async fn delete(webhooks: &Webhooks, json: bool, name: &str) -> crate::Result<()> {
+pub(super) async fn delete(
+    webhooks: &Webhooks,
+    activity: &Activity,
+    json: bool,
+    name: &str,
+) -> crate::Result<()> {
     let row = require(webhooks, name).await?;
     let deleted = webhooks.delete(row.id).await.map_err(errors::render)?;
     if !deleted {
@@ -148,6 +164,7 @@ pub(super) async fn delete(webhooks: &Webhooks, json: bool, name: &str) -> crate
         )
         .with_step("Re-run the command to see the current state."));
     }
+    crate::audit::webhook(activity, "webhook.deleted", &row).await;
     note(json, format_args!("Deleted webhook `{}`.", row.name))?;
     if json {
         crate::json::print(&WebhookDeleted {

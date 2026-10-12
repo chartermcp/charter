@@ -5,7 +5,7 @@
 //! `secret` is never surfaced — [`AsResource`] builds the attribute map by
 //! hand rather than serializing the row, so the HMAC key cannot leak out.
 
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
@@ -103,6 +103,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Valid(body): Valid<CreateWebhookInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
@@ -130,6 +131,7 @@ pub(crate) async fn create(
                 field_ids,
             })
             .await?;
+        record_webhook(&state, &actor, "webhook.created", "after", &row).await;
         Ok(Created(Document {
             data: row.as_resource(),
         }))
@@ -139,6 +141,7 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateWebhookInput>,
 ) -> Result<Document, MetadataError> {
@@ -174,6 +177,7 @@ pub(crate) async fn update(
             )
             .await?
             .ok_or(MetadataError::NotFound)?;
+        record_webhook(&state, &actor, "webhook.updated", "after", &row).await;
         Ok(Document {
             data: row.as_resource(),
         })
@@ -183,15 +187,52 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
+    Extension(actor): Extension<kernel::ledger::Actor>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "delete", "webhooks", async {
-        if Webhooks::new(state.db()).delete(id).await? {
+        let webhooks = Webhooks::new(state.db());
+        let existing = webhooks.get(id).await?;
+        if webhooks.delete(id).await? {
+            if let Some(row) = existing {
+                record_webhook(&state, &actor, "webhook.deleted", "before", &row).await;
+            }
             Ok(StatusCode::NO_CONTENT)
         } else {
             Err(MetadataError::NotFound)
         }
     })
     .await
+}
+
+/// Name, url, and enabled flag only. Headers and the signing secret stay off
+/// the ledger.
+async fn record_webhook(
+    state: &AppState,
+    actor: &kernel::ledger::Actor,
+    action: &str,
+    side: &str,
+    row: &WebhookRow,
+) {
+    let body = json!({
+        "id": row.id,
+        "name": row.name,
+        "url": row.url,
+        "eventPattern": row.event_pattern,
+        "enabled": row.enabled,
+    });
+    let mut data = serde_json::Map::new();
+    data.insert(side.to_owned(), body);
+    crate::audit::http(state, actor)
+        .record(
+            action,
+            kernel::ledger::Entity {
+                kind: "webhook".to_owned(),
+                id: row.id.to_string(),
+                label: Some(row.name.clone()),
+            },
+            Value::Object(data),
+        )
+        .await;
 }

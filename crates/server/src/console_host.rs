@@ -60,6 +60,10 @@ impl ConsoleService {
         self.state.resource_service()
     }
 
+    fn activity(&self, principal: &Principal) -> kernel::ledger::Activity {
+        crate::audit::for_principal(&self.state, principal, "console")
+    }
+
     async fn require_operator(&self, headers: &HeaderMap) -> Result<Principal, ConsoleError> {
         let principal = require_principal(&self.state, headers).await?;
         if principal.user().is_admin() {
@@ -338,9 +342,10 @@ impl ConsoleHost for ConsoleService {
         headers: &HeaderMap,
         draft: NewResource,
     ) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
         let description = blank_to_none(draft.description);
         ResourceRegistry::new(self.state.db())
+            .with_activity(self.activity(&operator))
             .create(CreateResourceInput {
                 name: draft.name,
                 description,
@@ -360,7 +365,7 @@ impl ConsoleHost for ConsoleService {
         name: &str,
         settings: ResourceSettings,
     ) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
         let found = self.find_resource(name).await?;
         let description = if settings.description.is_empty() {
             Patch::Clear
@@ -368,6 +373,7 @@ impl ConsoleHost for ConsoleService {
             Patch::Set(settings.description)
         };
         let updated = ResourceRegistry::new(self.state.db())
+            .with_activity(self.activity(&operator))
             .update(
                 found.resource.id,
                 UpdateResourceInput {
@@ -387,9 +393,10 @@ impl ConsoleHost for ConsoleService {
     }
 
     async fn delete_resource(&self, headers: &HeaderMap, name: &str) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
         let found = self.find_resource(name).await?;
         let deleted = ResourceRegistry::new(self.state.db())
+            .with_activity(self.activity(&operator))
             .delete(found.resource.id)
             .await
             .map_err(map_schema)?;
@@ -406,7 +413,8 @@ impl ConsoleHost for ConsoleService {
         resource: &str,
         field: NewField,
     ) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
+        let activity = self.activity(&operator);
         if field.field_type == "relation" {
             return Err(ConsoleError::Invalid(
                 "Relation fields aren't created from the console.".to_owned(),
@@ -414,6 +422,7 @@ impl ConsoleHost for ConsoleService {
         }
         let enum_values = (field.field_type == "enum").then_some(field.enum_values);
         let created = FieldRegistry::new(self.state.db())
+            .with_activity(activity.clone())
             .create(CreateFieldInput {
                 name: field.name,
                 field_type: field.field_type,
@@ -426,6 +435,7 @@ impl ConsoleHost for ConsoleService {
             .await
             .map_err(map_schema)?;
         let attached = BindingRegistry::new(self.state.db())
+            .with_activity(activity.clone())
             .attach(
                 resource,
                 AttachFieldInput {
@@ -441,7 +451,11 @@ impl ConsoleHost for ConsoleService {
             )
             .await;
         if let Err(err) = attached {
-            if let Err(cleanup) = FieldRegistry::new(self.state.db()).delete(created.id).await {
+            if let Err(cleanup) = FieldRegistry::new(self.state.db())
+                .with_activity(activity)
+                .delete(created.id)
+                .await
+            {
                 tracing::error!(error = %cleanup, "console field cleanup failed");
             }
             return Err(map_schema(err));
@@ -457,7 +471,8 @@ impl ConsoleHost for ConsoleService {
         field: &str,
         settings: FieldSettings,
     ) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
+        let activity = self.activity(&operator);
         let existing = BindingRegistry::new(self.state.db())
             .get(resource, field)
             .await
@@ -470,6 +485,7 @@ impl ConsoleHost for ConsoleService {
             Patch::Set(settings.label)
         };
         let updated = FieldRegistry::new(self.state.db())
+            .with_activity(activity.clone())
             .update(
                 existing.field_id,
                 UpdateFieldInput {
@@ -487,6 +503,7 @@ impl ConsoleHost for ConsoleService {
             return Err(ConsoleError::NotFound);
         }
         let bound = BindingRegistry::new(self.state.db())
+            .with_activity(activity)
             .update(
                 resource,
                 field,
@@ -515,8 +532,9 @@ impl ConsoleHost for ConsoleService {
         resource: &str,
         field: &str,
     ) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
         let removed = BindingRegistry::new(self.state.db())
+            .with_activity(self.activity(&operator))
             .detach(resource, field)
             .await
             .map_err(map_schema)?;
@@ -549,7 +567,8 @@ impl ConsoleHost for ConsoleService {
     ) -> Result<CreatedKey, ConsoleError> {
         let principal = require_principal(&self.state, headers).await?;
         let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
-        self.state
+        let row = self
+            .state
             .auth()
             .api_keys()
             .create(CreateApiKey {
@@ -564,6 +583,24 @@ impl ConsoleHost for ConsoleService {
                 tracing::error!(error = %err, "console api key create failed");
                 ConsoleError::Unavailable
             })?;
+        self.activity(&principal)
+            .record(
+                "api_key.created",
+                kernel::ledger::Entity {
+                    kind: "api_key".to_owned(),
+                    id: row.id.to_string(),
+                    label: row.name.clone(),
+                },
+                serde_json::json!({
+                    "after": {
+                        "id": row.id,
+                        "name": row.name,
+                        "tokenPrefix": row.token_prefix,
+                        "userId": row.user_id,
+                    }
+                }),
+            )
+            .await;
         let keys = self.api_keys(headers).await?;
         Ok(CreatedKey {
             keys,
@@ -593,6 +630,24 @@ impl ConsoleHost for ConsoleService {
         })?;
         if deleted {
             auth.cache.invalidate_by_key_id(id).await;
+            self.activity(&principal)
+                .record(
+                    "api_key.deleted",
+                    kernel::ledger::Entity {
+                        kind: "api_key".to_owned(),
+                        id: key.id.to_string(),
+                        label: key.name.clone(),
+                    },
+                    serde_json::json!({
+                        "before": {
+                            "id": key.id,
+                            "name": key.name,
+                            "tokenPrefix": key.token_prefix,
+                            "userId": key.user_id,
+                        }
+                    }),
+                )
+                .await;
         }
         Ok(())
     }
@@ -651,7 +706,8 @@ impl ConsoleHost for ConsoleService {
         headers: &HeaderMap,
         draft: PermissionDraft,
     ) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
+        let activity = self.activity(&operator);
         if !matches!(
             draft.action.as_str(),
             "read" | "create" | "update" | "delete"
@@ -661,7 +717,7 @@ impl ConsoleHost for ConsoleService {
             ));
         }
         let fields = split_fields(&draft.fields);
-        let permissions = Permissions::new(self.state.db());
+        let permissions = Permissions::new(self.state.db()).with_activity(activity);
         if let Some(id) = draft.id.as_deref() {
             let id = parse_id(id)?;
             let updated = permissions
@@ -698,9 +754,10 @@ impl ConsoleHost for ConsoleService {
     }
 
     async fn delete_permission(&self, headers: &HeaderMap, id: &str) -> Result<(), ConsoleError> {
-        self.require_operator(headers).await?;
+        let operator = self.require_operator(headers).await?;
         let id = parse_id(id)?;
         let deleted = Permissions::new(self.state.db())
+            .with_activity(self.activity(&operator))
             .delete(id)
             .await
             .map_err(map_registry)?;

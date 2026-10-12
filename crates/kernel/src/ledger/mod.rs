@@ -5,9 +5,11 @@
 //! never updated or deleted. The `metadata_ledger` table comes from
 //! [`crate::db::migrate`].
 
+mod activity;
 mod error;
 mod repository;
 
+pub use activity::{Activity, current_actor, scope_actor};
 pub use error::{Error, Result};
 pub use repository::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord};
 

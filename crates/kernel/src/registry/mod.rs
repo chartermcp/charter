@@ -7,6 +7,7 @@
 //! rule); instead each entity type exposes methods that run the same
 //! `crate::validation::rules::*` checks directly.
 
+mod audit;
 pub mod authz;
 mod fields;
 mod permissions;

@@ -189,30 +189,39 @@ impl ServiceAccountArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db = kernel::db::database_for_pool(&pool, otel::noop());
+            let activity = crate::audit::for_pool(&pool, self.command.audit_id());
             let users = Users::new(Arc::clone(&db));
             let keys = ApiKeys::new(db);
 
             match &self.command {
                 ServiceAccountCommand::Create { email, name, role } => {
-                    handle_create(&users, ctx.json, email.clone(), name.clone(), role.clone()).await
+                    handle_create(
+                        &users,
+                        &activity,
+                        ctx.json,
+                        email.clone(),
+                        name.clone(),
+                        role.clone(),
+                    )
+                    .await
                 }
 
                 ServiceAccountCommand::List => handle_list(&users, ctx.json).await,
 
                 ServiceAccountCommand::Disable { email } => {
-                    handle_set_banned(&users, ctx.json, email, true).await
+                    handle_set_banned(&users, &activity, ctx.json, email, true).await
                 }
 
                 ServiceAccountCommand::Enable { email } => {
-                    handle_set_banned(&users, ctx.json, email, false).await
+                    handle_set_banned(&users, &activity, ctx.json, email, false).await
                 }
 
                 ServiceAccountCommand::Delete { email, .. } => {
-                    handle_delete(&users, ctx.json, email).await
+                    handle_delete(&users, &activity, ctx.json, email).await
                 }
 
                 ServiceAccountCommand::Key { command } => {
-                    handle_key(&users, &keys, ctx.json, command).await
+                    handle_key(&users, &keys, &activity, ctx.json, command).await
                 }
             }
         })
@@ -220,6 +229,22 @@ impl ServiceAccountArgs {
 }
 
 impl ServiceAccountCommand {
+    /// Ledger subject id for this invocation. Listing never appends.
+    const fn audit_id(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "service-account create",
+            Self::List => "service-account ls",
+            Self::Disable { .. } => "service-account disable",
+            Self::Enable { .. } => "service-account enable",
+            Self::Delete { .. } => "service-account delete",
+            Self::Key { command } => match command {
+                KeyCommand::Create { .. } => "service-account key create",
+                KeyCommand::List { .. } => "service-account key ls",
+                KeyCommand::Revoke { .. } => "service-account key revoke",
+            },
+        }
+    }
+
     /// The first `create` argument that wasn't given, for the pre-flight guard.
     fn missing_arg(&self) -> Option<&'static str> {
         match self {

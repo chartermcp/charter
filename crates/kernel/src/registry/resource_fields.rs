@@ -13,7 +13,9 @@ use crate::validation::{ValidationErrors, Validator};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::ledger::Activity;
 use crate::registry::RegistryError;
+use crate::registry::audit;
 use crate::registry::rules::check_binding_shape;
 
 /// Validate-then-persist wrapper over [`crate::db::ResourceFields`].
@@ -22,6 +24,7 @@ pub struct ResourceFields {
     repo: crate::db::ResourceFields,
     fields: crate::db::Fields,
     resources: crate::db::Resources,
+    audit: Option<Activity>,
 }
 
 impl ResourceFields {
@@ -30,7 +33,15 @@ impl ResourceFields {
             repo: crate::db::ResourceFields::new(Arc::clone(&db)),
             fields: crate::db::Fields::new(Arc::clone(&db)),
             resources: crate::db::Resources::new(db),
+            audit: None,
         }
+    }
+
+    /// Append ledger rows for later mutations. Reads stay silent.
+    #[must_use]
+    pub fn with_activity(mut self, activity: Activity) -> Self {
+        self.audit = Some(activity);
+        self
     }
 
     /// Resolve a field definition by id or name.
@@ -133,6 +144,16 @@ impl ResourceFields {
                 generated_from: input.generated_from,
             })
             .await?;
+        let label = Some(format!("{}.{}", resource.resource.name, row.name));
+        audit::wrote(
+            self.audit.as_ref(),
+            "binding.created",
+            "binding",
+            row.id,
+            label,
+            audit::after(&row),
+        )
+        .await;
         Ok(row)
     }
 
@@ -203,6 +224,18 @@ impl ResourceFields {
                 },
             )
             .await?;
+        if let Some(row) = &row {
+            let label = Some(format!("{}.{}", resource.resource.name, row.name));
+            audit::wrote(
+                self.audit.as_ref(),
+                "binding.updated",
+                "binding",
+                row.id,
+                label,
+                audit::after(row),
+            )
+            .await;
+        }
         Ok(row)
     }
 
@@ -215,7 +248,27 @@ impl ResourceFields {
         let Some(field) = self.resolve_field(field).await? else {
             return Ok(false);
         };
-        Ok(self.repo.detach(resource.resource.id, field.id).await?)
+        let existing = if self.audit.is_some() {
+            self.repo.get(resource.resource.id, field.id).await?
+        } else {
+            None
+        };
+        let deleted = self.repo.detach(resource.resource.id, field.id).await?;
+        if deleted {
+            if let Some(row) = existing {
+                let label = Some(format!("{}.{}", resource.resource.name, field.name));
+                audit::wrote(
+                    self.audit.as_ref(),
+                    "binding.deleted",
+                    "binding",
+                    row.id,
+                    label,
+                    audit::before(&row),
+                )
+                .await;
+            }
+        }
+        Ok(deleted)
     }
 
     /// DB-free validation entry point for `AttachFieldInput`, used by

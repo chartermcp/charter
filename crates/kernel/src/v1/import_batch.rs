@@ -19,6 +19,7 @@ use crate::db::{
     CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database,
     DatabaseError, Record, Resources, TransactionExt, safe_table_name,
 };
+use crate::ledger::{Activity, Entity};
 use crate::v1::resource::db_failure;
 use crate::validation::map_db_failure;
 
@@ -122,7 +123,28 @@ impl crate::jobs::Job for ImportBatchJob {
                     match insert_and_record_outcome(&ctx.db, &import_rows, &resource_name, &row)
                         .await
                     {
-                        Ok(()) => {
+                        Ok(record) => {
+                            let activity = Activity::new(
+                                Arc::clone(&ctx.ledger),
+                                Entity {
+                                    kind: "system".to_owned(),
+                                    id: "csv-import".to_owned(),
+                                    label: None,
+                                },
+                                "csv.import",
+                            );
+                            activity
+                                .record_with(
+                                    format!("{resource_name}.created"),
+                                    Entity {
+                                        kind: resource_name.clone(),
+                                        id: record.id.to_string(),
+                                        label: None,
+                                    },
+                                    serde_json::json!({ "after": record.data }),
+                                    serde_json::json!({ "importId": self.import_id }),
+                                )
+                                .await;
                             ctx.telemetry.add_to_counter(
                                 "csv.import.rows.success",
                                 1,
@@ -194,7 +216,7 @@ async fn insert_and_record_outcome(
     import_rows: &CsvImportRows,
     resource_name: &str,
     row: &CsvImportRow,
-) -> Result<(), DatabaseError> {
+) -> Result<Record, DatabaseError> {
     let mut tx = db.begin().await?;
 
     let table = safe_resource_table(resource_name)?;
@@ -222,7 +244,8 @@ async fn insert_and_record_outcome(
         )
         .await?;
 
-    tx.commit().await
+    tx.commit().await?;
+    Ok(record)
 }
 
 /// The data table for `name`, refusing Charter's own `metadata_` namespace —

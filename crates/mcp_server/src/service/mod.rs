@@ -59,6 +59,7 @@ type SchemaHook = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone)]
 pub struct DatabaseService {
     db: Arc<dyn Database>,
+    ledger: Option<Arc<dyn kernel::ledger::Ledger>>,
     on_schema_change: Option<SchemaHook>,
     strict: bool,
     mcp_role: Option<String>,
@@ -75,10 +76,19 @@ impl DatabaseService {
     pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
             db,
+            ledger: None,
             on_schema_change: None,
             strict: false,
             mcp_role: None,
         }
+    }
+
+    /// Append ledger rows for schema and webhook mutations. Without this,
+    /// tools still run; they just leave the audit trail empty.
+    #[must_use]
+    pub fn with_ledger(mut self, ledger: Arc<dyn kernel::ledger::Ledger>) -> Self {
+        self.ledger = Some(ledger);
+        self
     }
 
     /// Register a callback run after every successful schema mutation.
@@ -135,6 +145,54 @@ impl DatabaseService {
         }
     }
 
+    /// Operator from the HTTP admin gate when this task still carries it,
+    /// otherwise the tool name. `None` when no ledger was attached.
+    fn activity(&self, tool: &'static str) -> Option<kernel::ledger::Activity> {
+        let ledger = self.ledger.as_ref()?;
+        let subject = kernel::ledger::current_actor().unwrap_or_else(|| kernel::ledger::Entity {
+            kind: "mcp".to_owned(),
+            id: tool.to_owned(),
+            label: None,
+        });
+        Some(kernel::ledger::Activity::new(
+            Arc::clone(ledger),
+            subject,
+            "mcp",
+        ))
+    }
+
+    fn resources(&self, tool: &'static str) -> Resources {
+        let registry = Resources::new(Arc::clone(&self.db));
+        match self.activity(tool) {
+            Some(activity) => registry.with_activity(activity),
+            None => registry,
+        }
+    }
+
+    fn fields(&self, tool: &'static str) -> Fields {
+        let registry = Fields::new(Arc::clone(&self.db));
+        match self.activity(tool) {
+            Some(activity) => registry.with_activity(activity),
+            None => registry,
+        }
+    }
+
+    fn bindings(&self, tool: &'static str) -> ResourceFields {
+        let registry = ResourceFields::new(Arc::clone(&self.db));
+        match self.activity(tool) {
+            Some(activity) => registry.with_activity(activity),
+            None => registry,
+        }
+    }
+
+    fn permissions(&self, tool: &'static str) -> Permissions {
+        let registry = Permissions::new(Arc::clone(&self.db));
+        match self.activity(tool) {
+            Some(activity) => registry.with_activity(activity),
+            None => registry,
+        }
+    }
+
     /// Serve the tool surface over stdio until the client hangs up.
     ///
     /// stdout is the protocol channel here: anything written to it that isn't
@@ -155,6 +213,7 @@ impl DatabaseService {
     /// connection pool.
     pub fn to_http(&self) -> Router {
         let db = Arc::clone(&self.db);
+        let ledger = self.ledger.clone();
         let on_schema_change = self.on_schema_change.clone();
         let strict = self.strict;
         let mcp_role = self.mcp_role.clone();
@@ -178,6 +237,7 @@ impl DatabaseService {
             move || {
                 Ok(Self {
                     db: Arc::clone(&db),
+                    ledger: ledger.clone(),
                     on_schema_change: on_schema_change.clone(),
                     strict,
                     mcp_role: mcp_role.clone(),
@@ -341,7 +401,8 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<CreateResourceParams>,
     ) -> Result<Json<ResourceOut>, ErrorData> {
-        let row = Resources::new(Arc::clone(&self.db))
+        let row = self
+            .resources("create_resource")
             .create(params.into())
             .await
             .map_err(registry_error)?;
@@ -361,7 +422,8 @@ impl DatabaseService {
         Parameters(params): Parameters<UpdateResourceParams>,
     ) -> Result<Json<UpdateResourceResult>, ErrorData> {
         let id = resolve_resource_id(&self.db, &params.resource).await?;
-        let row = Resources::new(Arc::clone(&self.db))
+        let row = self
+            .resources("update_resource")
             .update(id, params.into())
             .await
             .map_err(registry_error)?;
@@ -391,7 +453,8 @@ impl DatabaseService {
             "drops the resource's data table, destroying every record in it",
         )?;
         let id = resolve_resource_id(&self.db, &params.resource).await?;
-        let deleted = Resources::new(Arc::clone(&self.db))
+        let deleted = self
+            .resources("delete_resource")
             .delete(id)
             .await
             .map_err(registry_error)?;
@@ -412,7 +475,8 @@ impl DatabaseService {
         &self,
         Parameters(params): Parameters<CreateFieldParams>,
     ) -> Result<Json<FieldOut>, ErrorData> {
-        let row = Fields::new(Arc::clone(&self.db))
+        let row = self
+            .fields("create_field")
             .create(params.into_input())
             .await
             .map_err(registry_error)?;
@@ -435,7 +499,8 @@ impl DatabaseService {
         Parameters(params): Parameters<UpdateFieldParams>,
     ) -> Result<Json<UpdateFieldResult>, ErrorData> {
         let field_id = params.field_id;
-        let row = Fields::new(Arc::clone(&self.db))
+        let row = self
+            .fields("update_field")
             .update(field_id, params.into())
             .await
             .map_err(registry_error)?;
@@ -467,7 +532,8 @@ impl DatabaseService {
             "discards the field definition, including its type, labels, enum values, and relation \
              target",
         )?;
-        let deleted = Fields::new(Arc::clone(&self.db))
+        let deleted = self
+            .fields("delete_field")
             .delete(params.field_id)
             .await
             .map_err(registry_error)?;
@@ -515,7 +581,8 @@ impl DatabaseService {
         Parameters(params): Parameters<AttachFieldParams>,
     ) -> Result<Json<ResourceFieldOut>, ErrorData> {
         let resource = params.resource.clone();
-        let row = ResourceFields::new(Arc::clone(&self.db))
+        let row = self
+            .bindings("attach_field")
             .attach(&resource, params.into_input())
             .await
             .map_err(registry_error)?;
@@ -536,7 +603,8 @@ impl DatabaseService {
     ) -> Result<Json<UpdateResourceFieldResult>, ErrorData> {
         let resource = params.resource.clone();
         let field = params.field.clone();
-        let row = ResourceFields::new(Arc::clone(&self.db))
+        let row = self
+            .bindings("update_resource_field")
             .update(&resource, &field, params.into_input())
             .await
             .map_err(registry_error)?;
@@ -568,7 +636,8 @@ impl DatabaseService {
             "detach_field",
             "drops this resource's rules for the field and the field's database index",
         )?;
-        let deleted = ResourceFields::new(Arc::clone(&self.db))
+        let deleted = self
+            .bindings("detach_field")
             .detach(&params.resource, &params.field)
             .await
             .map_err(registry_error)?;
@@ -588,7 +657,8 @@ impl DatabaseService {
         Parameters(params): Parameters<GrantPermissionParams>,
     ) -> Result<Json<PermissionOut>, ErrorData> {
         let resource_id = resolve_resource_id(&self.db, &params.resource).await?;
-        let row = Permissions::new(Arc::clone(&self.db))
+        let row = self
+            .permissions("grant_permission")
             .create(params.into_input(resource_id))
             .await
             .map_err(registry_error)?;
@@ -608,7 +678,8 @@ impl DatabaseService {
         Parameters(params): Parameters<UpdatePermissionParams>,
     ) -> Result<Json<UpdatePermissionResult>, ErrorData> {
         let permission_id = params.permission_id;
-        let row = Permissions::new(Arc::clone(&self.db))
+        let row = self
+            .permissions("update_permission")
             .update(permission_id, params.into())
             .await
             .map_err(registry_error)?;
@@ -639,7 +710,8 @@ impl DatabaseService {
             "discards the grant's field list, row filters, and checks, and takes the access away \
              from every caller holding the role",
         )?;
-        let deleted = Permissions::new(Arc::clone(&self.db))
+        let deleted = self
+            .permissions("delete_permission")
             .delete(params.permission_id)
             .await
             .map_err(registry_error)?;
@@ -715,6 +787,27 @@ impl DatabaseService {
             .map_err(|err| {
                 ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
             })?;
+        if let Some(activity) = self.activity("create_webhook") {
+            activity
+                .record(
+                    "webhook.created",
+                    kernel::ledger::Entity {
+                        kind: "webhook".to_owned(),
+                        id: row.id.to_string(),
+                        label: Some(row.name.clone()),
+                    },
+                    serde_json::json!({
+                        "after": {
+                            "id": row.id,
+                            "name": row.name,
+                            "url": row.url,
+                            "eventPattern": row.event_pattern,
+                            "enabled": row.enabled,
+                        }
+                    }),
+                )
+                .await;
+        }
         Ok(Json(WebhookOut::from(row)))
     }
 
@@ -743,6 +836,21 @@ impl DatabaseService {
             .map_err(|err| {
                 ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
             })?;
+        if deleted {
+            if let Some(activity) = self.activity("delete_webhook") {
+                activity
+                    .record(
+                        "webhook.deleted",
+                        kernel::ledger::Entity {
+                            kind: "webhook".to_owned(),
+                            id: params.webhook_id.to_string(),
+                            label: None,
+                        },
+                        serde_json::json!({ "before": { "id": params.webhook_id } }),
+                    )
+                    .await;
+            }
+        }
         Ok(Json(DeleteResult { deleted }))
     }
 

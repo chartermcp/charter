@@ -9,7 +9,9 @@ use crate::validation::{FieldError, ValidationErrors, Validator};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::ledger::Activity;
 use crate::registry::RegistryError;
+use crate::registry::audit;
 use crate::registry::rules::{
     LONG_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX, check_field_shape, is_standard_column,
 };
@@ -19,6 +21,7 @@ use crate::registry::rules::{
 pub struct Fields {
     repo: crate::db::Fields,
     resources: crate::db::Resources,
+    audit: Option<Activity>,
 }
 
 impl Fields {
@@ -26,7 +29,15 @@ impl Fields {
         Self {
             repo: crate::db::Fields::new(Arc::clone(&db)),
             resources: crate::db::Resources::new(db),
+            audit: None,
         }
+    }
+
+    /// Append ledger rows for later mutations. Reads stay silent.
+    #[must_use]
+    pub fn with_activity(mut self, activity: Activity) -> Self {
+        self.audit = Some(activity);
+        self
     }
 
     /// Plain passthrough — no validation applies to a read.
@@ -59,6 +70,15 @@ impl Fields {
                 relations: input.relations,
             })
             .await?;
+        audit::wrote(
+            self.audit.as_ref(),
+            "field.created",
+            "field",
+            row.id,
+            Some(row.name.clone()),
+            audit::after(&row),
+        )
+        .await;
         Ok(row)
     }
 
@@ -158,17 +178,48 @@ impl Fields {
                 },
             )
             .await?;
+        if let Some(row) = &row {
+            audit::wrote(
+                self.audit.as_ref(),
+                "field.updated",
+                "field",
+                row.id,
+                Some(row.name.clone()),
+                audit::after(row),
+            )
+            .await;
+        }
         Ok(row)
     }
 
     /// Refuse to delete a definition still bound to a resource — its bindings
     /// carry per-resource rules that would otherwise be orphaned.
     pub async fn delete(&self, id: Uuid) -> Result<bool, RegistryError> {
+        let existing = if self.audit.is_some() {
+            self.repo.get(id).await?
+        } else {
+            None
+        };
         let count = self.repo.binding_count(id).await?;
         if count > 0 {
             return Err(RegistryError::Bound { count });
         }
-        Ok(self.repo.delete(id).await?)
+        let deleted = self.repo.delete(id).await?;
+        if deleted {
+            if let Some(row) = existing {
+                let label = Some(row.name.clone());
+                audit::wrote(
+                    self.audit.as_ref(),
+                    "field.deleted",
+                    "field",
+                    row.id,
+                    label,
+                    audit::before(&row),
+                )
+                .await;
+            }
+        }
+        Ok(deleted)
     }
 
     /// DB-free validation entry point for `CreateFieldInput`, used by

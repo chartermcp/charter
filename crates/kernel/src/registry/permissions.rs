@@ -12,7 +12,9 @@ use crate::validation::{ValidationErrors, Validator};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::ledger::Activity;
 use crate::registry::RegistryError;
+use crate::registry::audit;
 use crate::registry::rules::{HTTP_ACTIONS, NAME_MAX, check_permission_shape};
 
 /// Validate-then-persist wrapper over [`crate::db::Permissions`].
@@ -20,6 +22,7 @@ use crate::registry::rules::{HTTP_ACTIONS, NAME_MAX, check_permission_shape};
 pub struct Permissions {
     repo: crate::db::Permissions,
     resource_fields: crate::db::ResourceFields,
+    audit: Option<Activity>,
 }
 
 impl Permissions {
@@ -27,7 +30,15 @@ impl Permissions {
         Self {
             repo: crate::db::Permissions::new(Arc::clone(&db)),
             resource_fields: crate::db::ResourceFields::new(db),
+            audit: None,
         }
+    }
+
+    /// Append ledger rows for later mutations. Reads stay silent.
+    #[must_use]
+    pub fn with_activity(mut self, activity: Activity) -> Self {
+        self.audit = Some(activity);
+        self
     }
 
     /// Plain passthrough — no validation applies to a read.
@@ -72,6 +83,16 @@ impl Permissions {
                 checks,
             })
             .await?;
+        let label = Some(format!("{} {}", row.role, row.action));
+        audit::wrote(
+            self.audit.as_ref(),
+            "permission.created",
+            "permission",
+            row.id,
+            label,
+            audit::after(&row),
+        )
+        .await;
         Ok(row)
     }
 
@@ -128,12 +149,44 @@ impl Permissions {
                 },
             )
             .await?;
+        if let Some(row) = &row {
+            let label = Some(format!("{} {}", row.role, row.action));
+            audit::wrote(
+                self.audit.as_ref(),
+                "permission.updated",
+                "permission",
+                row.id,
+                label,
+                audit::after(row),
+            )
+            .await;
+        }
         Ok(row)
     }
 
     /// Plain passthrough — nothing to validate about deleting by id.
     pub async fn delete(&self, id: Uuid) -> Result<bool, RegistryError> {
-        Ok(self.repo.delete(id).await?)
+        let existing = if self.audit.is_some() {
+            self.repo.get(id).await?
+        } else {
+            None
+        };
+        let deleted = self.repo.delete(id).await?;
+        if deleted {
+            if let Some(row) = existing {
+                let label = Some(format!("{} {}", row.role, row.action));
+                audit::wrote(
+                    self.audit.as_ref(),
+                    "permission.deleted",
+                    "permission",
+                    row.id,
+                    label,
+                    audit::before(&row),
+                )
+                .await;
+            }
+        }
+        Ok(deleted)
     }
 
     /// DB-free validation entry point for `CreatePermissionInput`, used by

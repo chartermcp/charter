@@ -2,6 +2,7 @@ use crate::prompt::Select;
 use kernel::db::auth::{
     Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UpdateUser, UserRow, Users,
 };
+use kernel::ledger::Activity;
 use server::{password, tokens};
 
 use super::json::{AdminCreated, AdminListItem};
@@ -13,10 +14,12 @@ use crate::{interactive, output};
 /// `charter dev` seeds. Control-plane access comes from `admin_since` alone.
 const ADMIN_ROLE: &str = "admin";
 
+#[expect(clippy::too_many_arguments)] // activity rides along with the existing create arguments
 pub(super) async fn handle_create(
     users: &Users,
     accounts: &Accounts,
     api_keys: &ApiKeys,
+    activity: &Activity,
     json: bool,
     given: Partial,
     password: Option<&str>,
@@ -50,6 +53,7 @@ pub(super) async fn handle_create(
         })
         .await
         .map_err(crate::CliError::from)?;
+    crate::audit::user(activity, "user.created", &user).await;
 
     // Their own creation time, so this needs no clock of its own.
     let admin = users
@@ -57,6 +61,7 @@ pub(super) async fn handle_create(
         .await
         .map_err(crate::CliError::from)?
         .unwrap_or(user);
+    crate::audit::admin(activity, "admin.granted", &admin).await;
 
     let has_password = password_hash.is_some();
     if let Some(hash) = password_hash {
@@ -78,7 +83,7 @@ pub(super) async fn handle_create(
     }
 
     let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
-    api_keys
+    let key = api_keys
         .create(CreateApiKey {
             user_id: admin.id,
             name: Some("Admin key".to_owned()),
@@ -88,6 +93,7 @@ pub(super) async fn handle_create(
         })
         .await
         .map_err(crate::CliError::from)?;
+    crate::audit::api_key(activity, "api_key.created", &key).await;
 
     note(
         json,
@@ -141,7 +147,12 @@ pub(super) async fn handle_list(users: &Users, json: bool) -> crate::Result<()> 
 }
 
 /// Idempotent: an admin already marked keeps their original grant time.
-pub(super) async fn handle_grant(users: &Users, json: bool, email: &str) -> crate::Result<()> {
+pub(super) async fn handle_grant(
+    users: &Users,
+    activity: &Activity,
+    json: bool,
+    email: &str,
+) -> crate::Result<()> {
     let user = keys::require_user(users, email, LS_COMMAND).await?;
     let granted = if user.is_admin() {
         note(
@@ -165,6 +176,7 @@ pub(super) async fn handle_grant(users: &Users, json: bool, email: &str) -> crat
             .await
             .map_err(crate::CliError::from)?
             .unwrap_or(touched);
+        crate::audit::admin(activity, "admin.granted", &granted).await;
         note(
             json,
             format_args!("Granted `{email}` control-plane access, effective immediately."),
@@ -177,13 +189,22 @@ pub(super) async fn handle_grant(users: &Users, json: bool, email: &str) -> crat
     Ok(())
 }
 
-pub(super) async fn handle_revoke(users: &Users, json: bool, email: &str) -> crate::Result<()> {
+pub(super) async fn handle_revoke(
+    users: &Users,
+    activity: &Activity,
+    json: bool,
+    email: &str,
+) -> crate::Result<()> {
     let user = keys::require_user(users, email, LS_COMMAND).await?;
+    let was_admin = user.is_admin();
     let revoked = users
         .set_admin_since(user.id, None)
         .await
         .map_err(crate::CliError::from)?
         .unwrap_or(user);
+    if was_admin {
+        crate::audit::admin(activity, "admin.revoked", &revoked).await;
+    }
     note(
         json,
         format_args!(
@@ -200,6 +221,7 @@ pub(super) async fn handle_revoke(users: &Users, json: bool, email: &str) -> cra
 pub(super) async fn handle_key(
     users: &Users,
     api_keys: &ApiKeys,
+    activity: &Activity,
     json: bool,
     command: &KeyCommand,
 ) -> crate::Result<()> {
@@ -213,6 +235,7 @@ pub(super) async fn handle_key(
             keys::handle_key_create(
                 users,
                 api_keys,
+                activity,
                 json,
                 &email,
                 LS_COMMAND,
@@ -225,7 +248,7 @@ pub(super) async fn handle_key(
             keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await
         }
         KeyCommand::Revoke { id, .. } => {
-            keys::handle_key_revoke(api_keys, json, *id, "charter admin key ls").await
+            keys::handle_key_revoke(api_keys, activity, json, *id, "charter admin key ls").await
         }
     }
 }
