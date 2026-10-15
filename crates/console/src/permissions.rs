@@ -37,12 +37,12 @@ pub(crate) struct PermissionForm {
     intent: String,
 }
 
-#[page("/console/permissions")]
+#[page("/console/access/permissions")]
 pub(crate) async fn permissions_page(cx: &Cx) -> Result<impl View> {
     load(cx, None).await
 }
 
-#[page(POST "/console/permissions")]
+#[page(POST "/console/access/permissions")]
 pub(crate) async fn permissions_submit(
     cx: &Cx,
     Form(form): Form<PermissionForm>,
@@ -135,7 +135,7 @@ async fn render_page(page: PermissionsPage, banner: Option<String>) -> Result<im
         card(
             card_header(card_title("Save permission"))
             card_content(
-                <form method="post" action="/console/permissions" class="flex max-w-xl flex-col gap-4">
+                <form method="post" action="/console/access/permissions" class="flex max-w-xl flex-col gap-4">
                     <input type="hidden" name="intent" value="save">
                     <div class="flex flex-col gap-2">
                         label("Resource")
@@ -190,7 +190,7 @@ async fn render_page(page: PermissionsPage, banner: Option<String>) -> Result<im
 async fn permission_row(row: &PermissionItem) -> Result<impl View> {
     let extra = !ACTIONS.contains(&row.action.as_str());
     Ok(view! {
-        <form method="post" action="/console/permissions" class="flex flex-col gap-3 px-4 py-4">
+        <form method="post" action="/console/access/permissions" class="flex flex-col gap-3 px-4 py-4">
             <input type="hidden" name="id" value=(row.id.as_str())>
             <p class="text-sm font-medium">(row.resource_name.as_str())</p>
             <div class="grid gap-3 sm:grid-cols-3">

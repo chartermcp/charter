@@ -9,17 +9,17 @@ Pages:
 - `/console/resources` — resources you can read; operators also see the rest of the registry
 - `/console/resources/{name}` — records
 - `/console/resources/{name}/new` and `/console/resources/{name}/{id}` — create and edit a record
-- `/console/schema/new` and `/console/schema/{name}` — create and edit a resource, for operators
+- `/console/registry/new` and `/console/registry/{name}` — create and edit a resource, for operators
 - `/console/mcp` — MCP tools and how `/mcp` is configured, for operators
 - `/console/import` — recent CSV import runs, for operators
 - `/console/webhooks` — registered webhooks, without signing secrets, for operators
-- `/console/api-keys` — your API keys
-- `/console/roles` — roles on accounts and the permissions that mention them, for operators
-- `/console/permissions` — permission rows, for operators
-- `/console/users` — accounts, for operators
-- `/console/audit` — recent ledger rows, for operators
-- `/console/logs` — application logs are not stored
-- `/console/settings` — process settings, with secrets left out, for operators
+- `/console/access/api-keys` — your API keys
+- `/console/access/roles` — roles on accounts and the permissions that mention them, for operators
+- `/console/access/permissions` — permission rows, for operators
+- `/console/access/users` — accounts, for operators
+- `/console/monitor/audit` — recent ledger rows, for operators
+- `/console/monitor/logs` — application logs are not stored
+- `/console/configure/settings` — process settings, with secrets left out, for operators
 
 `/console/assets/style.css` and `/console/assets/runtime.js` are compiled into the binary. The site does not read an asset directory next to the executable.
 

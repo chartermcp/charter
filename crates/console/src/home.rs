@@ -44,7 +44,7 @@ async fn render_overview(operator: bool) -> Result<impl View> {
                         step: "Step 1",
                         title: "Define a resource",
                         body: "Name an entity and add the fields it stores.",
-                        href: "/console/schema/new",
+                        href: "/console/registry/new",
                         action: "Create resource",
                         icon(data: iconify_icon!("lucide:pen"))
                     )
@@ -52,7 +52,7 @@ async fn render_overview(operator: bool) -> Result<impl View> {
                         step: "Step 2",
                         title: "Grant permissions",
                         body: "Choose which role can read or change a resource, and which fields.",
-                        href: "/console/permissions",
+                        href: "/console/access/permissions",
                         action: "Configure access",
                         icon(data: iconify_icon!("lucide:shield"))
                     )

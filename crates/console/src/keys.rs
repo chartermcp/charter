@@ -31,7 +31,7 @@ pub(crate) struct KeyForm {
     intent: String,
 }
 
-#[page("/console/api-keys")]
+#[page("/console/access/api-keys")]
 pub(crate) async fn keys_page(cx: &Cx) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     match state.host.api_keys(headers(cx)).await {
@@ -44,7 +44,7 @@ pub(crate) async fn keys_page(cx: &Cx) -> Result<impl View> {
     }
 }
 
-#[page(POST "/console/api-keys")]
+#[page(POST "/console/access/api-keys")]
 pub(crate) async fn keys_submit(cx: &Cx, Form(form): Form<KeyForm>) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     if form.intent == "revoke" {
@@ -144,7 +144,7 @@ async fn render_keys(
         card(
             card_header(card_title("Create key"))
             card_content(
-                <form method="post" action="/console/api-keys" class="flex max-w-xl flex-col gap-3">
+                <form method="post" action="/console/access/api-keys" class="flex max-w-xl flex-col gap-3">
                     <input type="hidden" name="intent" value="create">
                     label(attrs: topcoat::view::attributes! { for="key-name" }, "Name")
                     input(attrs: topcoat::view::attributes! {
@@ -181,7 +181,7 @@ async fn render_keys(
                                 table_cell(<span class="font-mono text-xs">(key.prefix.as_str())</span>)
                                 table_cell((key.created.as_str()))
                                 table_cell(
-                                    <form method="post" action="/console/api-keys" class="flex justify-end">
+                                    <form method="post" action="/console/access/api-keys" class="flex justify-end">
                                         <input type="hidden" name="intent" value="revoke">
                                         <input type="hidden" name="id" value=(key.id.as_str())>
                                         button(

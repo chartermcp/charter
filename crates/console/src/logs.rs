@@ -6,7 +6,7 @@ use topcoat::view::{View, ViewExt, component, view};
 
 use crate::page_chrome::page_header;
 
-#[page("/console/logs")]
+#[page("/console/monitor/logs")]
 pub(crate) async fn logs_page() -> Result<impl View> {
     Ok(view! { render_logs() }.boxed())
 }

@@ -27,7 +27,7 @@ struct Crumb {
     href: Option<String>,
 }
 
-/// Which sidebar item is highlighted. Schema and record routes stay on Resources.
+/// Which sidebar item is highlighted. Registry and record routes stay on Resources.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Nav {
     Overview,
@@ -108,8 +108,8 @@ struct Shell {
 fn resources_section(path: &str) -> bool {
     path == "/console/resources"
         || path.starts_with("/console/resources/")
-        || path == "/console/schema"
-        || path.starts_with("/console/schema/")
+        || path == "/console/registry"
+        || path.starts_with("/console/registry/")
 }
 
 fn active_nav(path: &str) -> Nav {
@@ -123,13 +123,13 @@ fn active_nav(path: &str) -> Nav {
         "/console/mcp" => Nav::Mcp,
         "/console/import" => Nav::Import,
         "/console/webhooks" => Nav::Webhooks,
-        "/console/api-keys" => Nav::Keys,
-        "/console/roles" => Nav::Roles,
-        "/console/permissions" => Nav::Permissions,
-        "/console/users" => Nav::Users,
-        "/console/audit" => Nav::Audit,
-        "/console/logs" => Nav::Logs,
-        "/console/settings" => Nav::Settings,
+        "/console/access/api-keys" => Nav::Keys,
+        "/console/access/roles" => Nav::Roles,
+        "/console/access/permissions" => Nav::Permissions,
+        "/console/access/users" => Nav::Users,
+        "/console/monitor/audit" => Nav::Audit,
+        "/console/monitor/logs" => Nav::Logs,
+        "/console/configure/settings" => Nav::Settings,
         _ => Nav::Other,
     }
 }
@@ -154,11 +154,11 @@ fn breadcrumbs(path: &str) -> Vec<Crumb> {
             label: "Resources".to_owned(),
             href: None,
         }),
-        "/console/api-keys" => crumbs.push(Crumb {
+        "/console/access/api-keys" => crumbs.push(Crumb {
             label: "API keys".to_owned(),
             href: None,
         }),
-        "/console/permissions" => crumbs.push(Crumb {
+        "/console/access/permissions" => crumbs.push(Crumb {
             label: "Permissions".to_owned(),
             href: None,
         }),
@@ -174,27 +174,27 @@ fn breadcrumbs(path: &str) -> Vec<Crumb> {
             label: "Webhooks".to_owned(),
             href: None,
         }),
-        "/console/roles" => crumbs.push(Crumb {
+        "/console/access/roles" => crumbs.push(Crumb {
             label: "Roles".to_owned(),
             href: None,
         }),
-        "/console/users" => crumbs.push(Crumb {
+        "/console/access/users" => crumbs.push(Crumb {
             label: "Users".to_owned(),
             href: None,
         }),
-        "/console/audit" => crumbs.push(Crumb {
+        "/console/monitor/audit" => crumbs.push(Crumb {
             label: "Audit".to_owned(),
             href: None,
         }),
-        "/console/logs" => crumbs.push(Crumb {
+        "/console/monitor/logs" => crumbs.push(Crumb {
             label: "Logs".to_owned(),
             href: None,
         }),
-        "/console/settings" => crumbs.push(Crumb {
+        "/console/configure/settings" => crumbs.push(Crumb {
             label: "Settings".to_owned(),
             href: None,
         }),
-        "/console/schema/new" => {
+        "/console/registry/new" => {
             crumbs.push(Crumb {
                 label: "Resources".to_owned(),
                 href: Some("/console/resources".to_owned()),
@@ -205,7 +205,7 @@ fn breadcrumbs(path: &str) -> Vec<Crumb> {
             });
         }
         _ => {
-            if let Some(rest) = path.strip_prefix("/console/schema/") {
+            if let Some(rest) = path.strip_prefix("/console/registry/") {
                 if !rest.is_empty() && !rest.contains('/') {
                     crumbs.push(Crumb {
                         label: "Resources".to_owned(),
@@ -426,7 +426,7 @@ async fn access_nav(nav: Nav) -> Result<impl View> {
                 sidebar_menu(
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/api-keys"),
+                            href: Some("/console/access/api-keys"),
                             active: keys,
                             icon(data: iconify_icon!("lucide:key-round"))
                             <span>"API keys"</span>
@@ -434,7 +434,7 @@ async fn access_nav(nav: Nav) -> Result<impl View> {
                     )
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/roles"),
+                            href: Some("/console/access/roles"),
                             active: roles,
                             icon(data: iconify_icon!("lucide:badge"))
                             <span>"Roles"</span>
@@ -442,7 +442,7 @@ async fn access_nav(nav: Nav) -> Result<impl View> {
                     )
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/permissions"),
+                            href: Some("/console/access/permissions"),
                             active: permissions,
                             icon(data: iconify_icon!("lucide:shield"))
                             <span>"Permissions"</span>
@@ -450,7 +450,7 @@ async fn access_nav(nav: Nav) -> Result<impl View> {
                     )
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/users"),
+                            href: Some("/console/access/users"),
                             active: users,
                             icon(data: iconify_icon!("lucide:users"))
                             <span>"Users"</span>
@@ -473,7 +473,7 @@ async fn monitor_nav(nav: Nav) -> Result<impl View> {
                 sidebar_menu(
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/audit"),
+                            href: Some("/console/monitor/audit"),
                             active: audit,
                             icon(data: iconify_icon!("lucide:clipboard-list"))
                             <span>"Audit"</span>
@@ -481,7 +481,7 @@ async fn monitor_nav(nav: Nav) -> Result<impl View> {
                     )
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/logs"),
+                            href: Some("/console/monitor/logs"),
                             active: logs,
                             icon(data: iconify_icon!("lucide:scroll-text"))
                             <span>"Logs"</span>
@@ -503,7 +503,7 @@ async fn configure_nav(nav: Nav) -> Result<impl View> {
                 sidebar_menu(
                     sidebar_menu_item(
                         sidebar_menu_button(
-                            href: Some("/console/settings"),
+                            href: Some("/console/configure/settings"),
                             active: settings,
                             icon(data: iconify_icon!("lucide:settings"))
                             <span>"Settings"</span>

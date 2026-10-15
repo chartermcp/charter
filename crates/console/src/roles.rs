@@ -16,7 +16,7 @@ use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
 use crate::ui::{Outcome, count_label, outcome};
 
-#[page("/console/roles")]
+#[page("/console/access/roles")]
 pub(crate) async fn roles_page(cx: &Cx) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     match outcome(state.host.roles(headers(cx)).await) {

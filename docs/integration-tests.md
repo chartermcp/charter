@@ -943,7 +943,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 **Requests / steps:**
 
-- GET /console/permissions → not available / redirect / 403
+- GET /console/access/permissions → not available / redirect / 403
 
 ### `an_operator_can_create_a_permission` (HTTP)
 
@@ -951,7 +951,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 **Requests / steps:**
 
-- POST /console/permissions — create permission
+- POST /console/access/permissions — create permission
 
 ### `disabling_the_console_returns_not_found` (HTTP)
 
@@ -991,7 +991,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 **Requests / steps:**
 
-- POST /console/schema/new (or equivalent)
+- POST /console/registry/new (or equivalent)
 - GET /console/resources/{name}
 
 ### `a_non_operator_cannot_post_a_schema_change` (HTTP)
@@ -1016,7 +1016,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 **Requests / steps:**
 
-- GET /console/users — operator OK; reader denied
+- GET /console/access/users — operator OK; reader denied
 
 ## SQLite dual-backend and Tower
 

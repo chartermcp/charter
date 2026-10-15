@@ -78,7 +78,7 @@ struct Draft {
     banner: Option<String>,
 }
 
-#[page("/console/schema/new")]
+#[page("/console/registry/new")]
 pub(crate) async fn new_page(cx: &Cx) -> Result<impl View> {
     render_new(
         cx,
@@ -92,7 +92,7 @@ pub(crate) async fn new_page(cx: &Cx) -> Result<impl View> {
     .await
 }
 
-#[page(POST "/console/schema/new")]
+#[page(POST "/console/registry/new")]
 pub(crate) async fn create_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     let name = form.name.trim().to_owned();
@@ -114,7 +114,7 @@ pub(crate) async fn create_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Resu
         )
         .await
     {
-        Ok(()) => Err(see_other(format!("/console/schema/{}", draft.name)).into()),
+        Ok(()) => Err(see_other(format!("/console/registry/{}", draft.name)).into()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
         Err(ConsoleError::Forbidden) => Ok(view! { cx => render_absent() }.boxed()),
         Err(err) => render_new(
@@ -129,12 +129,12 @@ pub(crate) async fn create_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Resu
     }
 }
 
-#[page("/console/schema/{name}")]
+#[page("/console/registry/{name}")]
 pub(crate) async fn edit_page(cx: &Cx) -> Result<impl View> {
     load(cx, None).await
 }
 
-#[page(POST "/console/schema/{name}")]
+#[page(POST "/console/registry/{name}")]
 pub(crate) async fn edit_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result<impl View> {
     let name = path_param::<Name>(cx).to_owned();
     let state: &ConsoleState = app_context(cx);
@@ -192,7 +192,7 @@ pub(crate) async fn edit_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result
     };
     match result {
         Ok(()) if form.intent == "delete" => Err(see_other("/console/resources").into()),
-        Ok(()) => Err(see_other(format!("/console/schema/{name}")).into()),
+        Ok(()) => Err(see_other(format!("/console/registry/{name}")).into()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
         Err(ConsoleError::Forbidden) => Ok(view! { cx => render_absent() }.boxed()),
         Err(err) => load(cx, Some(explain(&err))).await.map(ViewExt::boxed),
@@ -289,7 +289,7 @@ async fn render_create(draft: Draft) -> Result<impl View> {
         card(
             card_header(card_title("Resource"))
             card_content(
-                <form method="post" action="/console/schema/new" class="flex max-w-xl flex-col gap-4">
+                <form method="post" action="/console/registry/new" class="flex max-w-xl flex-col gap-4">
                     <div class="flex flex-col gap-2">
                         label("Name")
                         input(attrs: attributes! { name="name" type="text" value=(name.as_str()) })
@@ -312,7 +312,7 @@ async fn render_create(draft: Draft) -> Result<impl View> {
 
 #[component]
 async fn render_edit(resource: SchemaResource, banner: Option<String>) -> Result<impl View> {
-    let action = format!("/console/schema/{}", resource.name);
+    let action = format!("/console/registry/{}", resource.name);
     let records = format!("/console/resources/{}", resource.name);
     let name = resource.name;
     let description = resource.description;

@@ -16,7 +16,7 @@ use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
 use crate::ui::{Outcome, outcome};
 
-#[page("/console/settings")]
+#[page("/console/configure/settings")]
 pub(crate) async fn settings_page(cx: &Cx) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     match outcome(state.host.settings(headers(cx)).await) {

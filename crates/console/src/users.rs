@@ -17,7 +17,7 @@ use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
 use crate::ui::{Outcome, count_label, outcome};
 
-#[page("/console/users")]
+#[page("/console/access/users")]
 pub(crate) async fn users_page(cx: &Cx) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     match outcome(state.host.users(headers(cx)).await) {

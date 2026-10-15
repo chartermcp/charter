@@ -62,7 +62,7 @@ fn catalog_row(resource: ResourceSummary) -> CatalogRow {
     let name = resource.name;
     CatalogRow {
         href: format!("/console/resources/{name}"),
-        edit_href: format!("/console/schema/{name}"),
+        edit_href: format!("/console/registry/{name}"),
         new_href: format!("/console/resources/{name}/new"),
         description: resource
             .description
@@ -81,7 +81,7 @@ async fn render_catalog(
     empty: bool,
     count: String,
 ) -> Result<impl View> {
-    let new_href = "/console/schema/new";
+    let new_href = "/console/registry/new";
     Ok(view! {
         page_header(
             title: "Resources".to_owned(),
