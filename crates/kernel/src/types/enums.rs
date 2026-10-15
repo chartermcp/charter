@@ -1,3 +1,6 @@
+use std::fmt;
+use std::str::FromStr;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -5,8 +8,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// The wire DTOs keep `field_type` as a `String` rather than using this enum:
 /// serde would reject a bad value while parsing, and the resulting error would
-/// point at the wrong place in the document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// point at the wrong place in the document. Parse at validation boundaries
+/// with [`FieldType::parse`] / [`FromStr`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FieldType {
     String,
@@ -87,6 +91,20 @@ impl FieldType {
     }
 }
 
+impl fmt::Display for FieldType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for FieldType {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or(())
+    }
+}
+
 /// How a field's values are compared in SQL.
 ///
 /// Lives here rather than in `db` so `types` stays free of internal
@@ -107,7 +125,7 @@ pub enum SqlKind {
 /// This type carries the union; each caller supplies its own allow-list
 /// (e.g. `validation::rules::one_of(s, &["create", "read", "update",
 /// "delete"])`) rather than relying on this enum to reject `import` for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     Create,
@@ -140,6 +158,20 @@ impl Action {
             "import" => Self::Import,
             _ => return None,
         })
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Action {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or(())
     }
 }
 
@@ -191,6 +223,17 @@ mod tests {
     #[test]
     fn field_type_rejects_unknown() {
         assert_eq!(FieldType::parse("spaceship"), None);
+    }
+
+    #[test]
+    fn field_type_display_matches_as_str() {
+        assert_eq!(FieldType::Datetime.to_string(), "datetime");
+    }
+
+    #[test]
+    fn field_type_from_str_parses_wire() {
+        assert_eq!("uuid".parse::<FieldType>().ok(), Some(FieldType::Uuid));
+        assert!("spaceship".parse::<FieldType>().is_err());
     }
 
     const ACTION_ALL: &[&str] = &["create", "read", "update", "delete", "import"];

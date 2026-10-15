@@ -1,6 +1,8 @@
 //! Range limits the HTTP/MCP surfaces and the config importer both enforce,
 //! so a webhook retry policy is refused the same way whichever door it
 //! arrives through.
+//!
+//! [`RetryPolicy`] is the value object for webhook delivery retries.
 
 /// The cap in the signed form `queue::Job::MAX_ATTEMPTS` is declared in.
 /// Written here rather than converted from [`MAX_WEBHOOK_ATTEMPTS`], so the
@@ -35,6 +37,16 @@ pub struct RetryPolicy {
 pub struct RetryViolation {
     pub field: &'static str,
     pub message: String,
+}
+
+impl std::fmt::Display for RetryPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "max_attempts={}, backoff_multiplier={}, initial_delay_ms={}, max_delay_ms={}",
+            self.max_attempts, self.backoff_multiplier, self.initial_delay_ms, self.max_delay_ms
+        )
+    }
 }
 
 impl RetryPolicy {

@@ -286,7 +286,7 @@ impl AppState {
     }
 }
 
-impl kernel::v1::RecordsState for AppState {
+impl crate::handlers::records::RecordsState for AppState {
     fn records_telemetry(&self) -> otel::Handle {
         Arc::clone(&self.telemetry)
     }

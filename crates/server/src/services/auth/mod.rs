@@ -1,7 +1,10 @@
-//! Authentication service bundle. [`AuthState`] is the dependency bundle
-//! borrowed by the auth middleware, the `Principal` extractor, and the
-//! `/api/auth/*` handlers; hangs off [`AppState`](crate::AppState) via
-//! `state.auth()`.
+//! Identity context — application half (password, OAuth, cookies, tokens).
+//!
+//! Persistence is `kernel::db::auth`. Map resolved credentials to
+//! [`kernel::v1::Actor`] at the server edge (middleware); keep `Principal` out
+//! of `kernel`. [`AuthState`] is the dependency bundle for middleware, the
+//! `Principal` extractor, and `/api/auth/*` handlers; hangs off
+//! [`AppState`](crate::AppState) via `state.auth()`.
 
 pub(crate) mod access_token;
 pub(crate) mod cache;

@@ -6,7 +6,7 @@
 //! so callers can add their own gate, which [`crate::registry_router`] does.
 //!
 //! Live `/v1` traffic is the full-parity records Tower service from
-//! [`AppState::runtime`] ([`kernel::v1::records_router`] behind
+//! [`AppState::runtime`] ([`crate::handlers::records::records_router`] behind
 //! [`resource_context`]).
 //!
 //! [`resource_context`]: crate::middleware::resource_context::resource_context
@@ -17,9 +17,9 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
-use kernel::v1::records_router;
 use kernel::validation::{ErrorDocument, codes};
 
+use crate::handlers::records::records_router;
 use crate::handlers::{admin, auth, health};
 use crate::middleware::require_admin::require_admin;
 use crate::middleware::resource_context::resource_context;
@@ -70,7 +70,7 @@ async fn method_not_allowed() -> impl IntoResponse {
 /// The admin-gated read-only `ledger` routes under `/registry`; registry
 /// CRUD lives in [`crate::registry_router`].
 fn metadata_subtree(state: AppState) -> Router {
-    kernel::ledger::routes::<AppState>()
+    crate::handlers::ledger::routes::<AppState>()
         .layer(from_fn_with_state(state.clone(), require_admin))
         .with_state(state)
 }
@@ -78,8 +78,8 @@ fn metadata_subtree(state: AppState) -> Router {
 /// Relative-path `/v1` records tree for [`nest`] / [`Router::nest_service`].
 ///
 /// Paths are relative to `/v1` so nesting does not double the prefix. Handlers
-/// and the resource service live in `kernel::v1`; this attaches
-/// [`resource_context`] for cookie / principal resolution.
+/// live in [`crate::handlers::records`]; the resource service stays in
+/// `kernel::v1`. Attaches [`resource_context`] for cookie / principal resolution.
 pub(crate) fn v1_records_service(state: AppState) -> Router {
     records_router(state.clone()).layer(from_fn_with_state(state, resource_context))
 }

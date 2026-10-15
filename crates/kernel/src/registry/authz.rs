@@ -14,35 +14,14 @@ use crate::db::{DbFilter, DbFilterOp, DbFilterValue, FieldKind, PermissionRow, R
 use crate::types::FieldType;
 use serde_json::Value;
 
+/// Action matched against `metadata_permissions.action` — same vocabulary as
+/// [`crate::types::Action`].
+pub use crate::types::Action;
+
 /// Resolves a permission filter's `claim: "..."` to a value for whoever is
 /// currently acting, or `None` if the claim doesn't apply to them.
 pub trait Claims {
     fn resolve(&self, claim: &str) -> Option<Value>;
-}
-
-/// Action matched against `metadata_permissions.action`. Built from an HTTP verb by
-/// `server`'s `context` module, or fixed to `Read` by the MCP tool surface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    Read,
-    Create,
-    Update,
-    Delete,
-    /// Distinct from `Create` so a role can write rows one at a time without
-    /// uploading a CSV.
-    Import,
-}
-
-impl Action {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Create => "create",
-            Self::Update => "update",
-            Self::Delete => "delete",
-            Self::Import => "import",
-        }
-    }
 }
 
 /// Find the `(role, action)` permission row for the caller, or `None` if the

@@ -1,18 +1,32 @@
 //! Read-only handlers for `/ledger`: a paginated, filterable index and a
 //! single-record show. No write handlers — records are appended
-//! programmatically via [`Ledger::append`].
+//! programmatically via [`kernel::ledger::Ledger::append`].
+//!
+//! Intended to be merged under `/registry` by a parent router that owns the
+//! admin/setup guards.
 
 use std::sync::Arc;
 
-use crate::validation::{Document, resource};
-use axum::extract::{Path, Query, State};
+use axum::Router;
+use axum::extract::{FromRef, Path, Query, State};
 use axum::response::IntoResponse;
+use axum::routing::get;
+use kernel::ledger::{Error, Ledger, LedgerFilter, LedgerRecord};
+use kernel::validation::{Document, resource};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::ledger::error::Error;
-use crate::ledger::repository::{Ledger, LedgerFilter, LedgerRecord};
+/// Read-only routes for `/ledger` (paginated list) and `/ledger/{id}` (show).
+pub(crate) fn routes<S>() -> Router<S>
+where
+    Arc<dyn Ledger>: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/ledger", get(index))
+        .route("/ledger/{id}", get(show))
+}
 
 /// Pagination defaults, matching the data-plane list grammar (`_limit`,
 /// `_offset`): default 100 rows, hard cap 1000.
@@ -22,7 +36,7 @@ const MAX_LIMIT: i64 = 1000;
 /// Build the JSON:API resource object for a ledger row.
 fn to_resource(r: &LedgerRecord) -> Value {
     resource(
-        crate::ledger::TYPE_NAME,
+        "ledger",
         r.id,
         json!({
             "action": r.action,

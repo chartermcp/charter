@@ -33,6 +33,18 @@ pub struct CreateResource {
     pub allow_anonymous_access: Option<bool>,
 }
 
+impl From<crate::types::CreateResourceInput> for CreateResource {
+    fn from(input: crate::types::CreateResourceInput) -> Self {
+        Self {
+            name: input.name,
+            description: input.description,
+            enabled: input.enabled,
+            read_only: input.read_only,
+            allow_anonymous_access: input.allow_anonymous_access,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UpdateResource {
     pub description: Patch<String>,
@@ -41,9 +53,21 @@ pub struct UpdateResource {
     pub allow_anonymous_access: Option<bool>,
 }
 
-/// A resource together with its fields and permissions, returned by
-/// `Resources::find`. The raw, unfiltered view — authorization-aware
-/// projection is done by callers.
+impl From<crate::types::UpdateResourceInput> for UpdateResource {
+    fn from(input: crate::types::UpdateResourceInput) -> Self {
+        Self {
+            description: input.description,
+            enabled: input.enabled,
+            read_only: input.read_only,
+            allow_anonymous_access: input.allow_anonymous_access,
+        }
+    }
+}
+
+/// Aggregate read model: resource row plus field bindings and permissions.
+///
+/// Field *definitions* are a shared catalog, not owned children — only the
+/// bindings live here. Authorization-aware projection is done by callers.
 #[derive(Debug, Clone)]
 pub struct ResourceWithRelations {
     pub resource: ResourceRow,

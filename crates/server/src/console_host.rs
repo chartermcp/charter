@@ -29,7 +29,9 @@ use kernel::types::{
     AttachFieldInput, CreateFieldInput, CreatePermissionInput, CreateResourceInput, Patch,
     UpdateFieldInput, UpdatePermissionInput, UpdateResourceFieldInput, UpdateResourceInput,
 };
-use kernel::v1::{Action, ListOptions, RecordsState, ResourceService, ServiceError, WriteEnvelope};
+use kernel::v1::{Action, ListOptions, ResourceService, ServiceError, WriteEnvelope};
+
+use crate::handlers::records::RecordsState;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;

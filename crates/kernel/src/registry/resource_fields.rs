@@ -5,8 +5,7 @@
 use std::sync::Arc;
 
 use crate::db::{
-    AttachField as DbAttachField, Database, FieldRow, ResourceField, ResourceWithRelations,
-    UpdateResourceField as DbUpdateResourceField,
+    AttachField, Database, FieldRow, ResourceField, ResourceWithRelations, UpdateResourceField,
 };
 use crate::types::{AttachFieldInput, Patch, UpdateResourceFieldInput};
 use crate::validation::{ValidationErrors, Validator};
@@ -132,23 +131,16 @@ impl ResourceFields {
 
         let row = self
             .repo
-            .attach(DbAttachField {
-                resource_id: resource.resource.id,
-                field_id: field.id,
-                required: input.required,
-                sortable: input.sortable,
-                searchable: input.searchable,
-                is_unique: input.unique,
-                default_value: input.default_value,
-                validations: input.validations.map(Value::Array),
-                generated_from: input.generated_from,
-            })
+            .attach(AttachField::from_input(
+                input,
+                resource.resource.id,
+                field.id,
+            ))
             .await?;
         let label = Some(format!("{}.{}", resource.resource.name, row.name));
         audit::wrote(
             self.audit.as_ref(),
-            "binding.created",
-            "binding",
+            audit::RegistryAction::BindingCreated,
             row.id,
             label,
             audit::after(&row),
@@ -213,23 +205,14 @@ impl ResourceFields {
             .update(
                 resource.resource.id,
                 field.id,
-                DbUpdateResourceField {
-                    required: input.required,
-                    sortable: input.sortable,
-                    searchable: input.searchable,
-                    is_unique: input.unique,
-                    default_value: input.default_value,
-                    validations: input.validations.map(Value::Array),
-                    generated_from: input.generated_from,
-                },
+                UpdateResourceField::from(input),
             )
             .await?;
         if let Some(row) = &row {
             let label = Some(format!("{}.{}", resource.resource.name, row.name));
             audit::wrote(
                 self.audit.as_ref(),
-                "binding.updated",
-                "binding",
+                audit::RegistryAction::BindingUpdated,
                 row.id,
                 label,
                 audit::after(row),
@@ -259,8 +242,7 @@ impl ResourceFields {
                 let label = Some(format!("{}.{}", resource.resource.name, field.name));
                 audit::wrote(
                     self.audit.as_ref(),
-                    "binding.deleted",
-                    "binding",
+                    audit::RegistryAction::BindingDeleted,
                     row.id,
                     label,
                     audit::before(&row),

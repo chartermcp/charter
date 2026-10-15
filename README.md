@@ -101,6 +101,7 @@ brew install --cask charter
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — DCO sign-off and the local `just ok` gate
 - [SECURITY.md](SECURITY.md) — how to report vulnerabilities
+- [docs/architecture.md](docs/architecture.md) — planes, bounded contexts, and DDD scope
 - [docs/env-vars.md](docs/env-vars.md) — environment variables
 - [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
 - [docs/RELEASING.md](docs/RELEASING.md) — cutting a release

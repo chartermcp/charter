@@ -97,6 +97,22 @@ pub struct CreateField {
     pub relations: Option<Value>,
 }
 
+impl TryFrom<crate::types::CreateFieldInput> for CreateField {
+    type Error = serde_json::Error;
+
+    fn try_from(input: crate::types::CreateFieldInput) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            name: input.name,
+            field_type: input.field_type,
+            display_name: input.display_name,
+            description: input.description,
+            content_type: input.content_type,
+            enum_values: input.enum_values.map(serde_json::to_value).transpose()?,
+            relations: input.relations,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UpdateField {
     pub field_type: Option<String>,
@@ -105,6 +121,21 @@ pub struct UpdateField {
     pub content_type: Patch<String>,
     pub enum_values: Option<Value>,
     pub relations: Patch<Value>,
+}
+
+impl TryFrom<crate::types::UpdateFieldInput> for UpdateField {
+    type Error = serde_json::Error;
+
+    fn try_from(input: crate::types::UpdateFieldInput) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            field_type: input.field_type,
+            display_name: input.display_name,
+            description: input.description,
+            content_type: input.content_type,
+            enum_values: input.enum_values.map(serde_json::to_value).transpose()?,
+            relations: input.relations,
+        })
+    }
 }
 
 /// Encode a jsonb-column value for the [`crate::db::Database`] port: objects and

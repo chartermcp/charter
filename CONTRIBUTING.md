@@ -106,6 +106,8 @@ The full set lives in [CLAUDE.md](CLAUDE.md). The ones worth knowing up front:
 - Prefer tests that exercise public behavior. The former HTTP/Postgres suite is
   documented in [docs/integration-tests.md](docs/integration-tests.md); crate
   unit tests and `crates/*/tests/` are what CI runs.
+- Planes, bounded contexts, and where DDD does/doesn't apply:
+  [docs/architecture.md](docs/architecture.md).
 
 ## Reporting bugs and requesting features
 

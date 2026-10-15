@@ -1,10 +1,12 @@
-//! `Resources` — validate-then-persist wrapper over [`crate::db::Resources`].
+//! Resource aggregate root: validate-then-persist over [`crate::db::Resources`].
+//!
+//! Bindings and permissions are mutated through [`crate::registry::ResourceFields`]
+//! and [`crate::registry::Permissions`]; this service owns the resource row and
+//! cross-resource delete guards.
 
 use std::sync::Arc;
 
-use crate::db::{
-    CreateResource as DbCreateResource, Database, ResourceRow, UpdateResource as DbUpdateResource,
-};
+use crate::db::{Database, ResourceRow};
 use crate::types::{CreateResourceInput, UpdateResourceInput};
 use crate::validation::rules::{identifier, lowercase, max_length, required_str};
 use crate::validation::{ValidationErrors, Validator};
@@ -67,20 +69,10 @@ impl Resources {
             }));
         }
 
-        let row = self
-            .repo
-            .create(DbCreateResource {
-                name: input.name,
-                description: input.description,
-                enabled: input.enabled,
-                read_only: input.read_only,
-                allow_anonymous_access: input.allow_anonymous_access,
-            })
-            .await?;
+        let row = self.repo.create(input.into()).await?;
         audit::wrote(
             self.audit.as_ref(),
-            "resource.created",
-            "resource",
+            audit::RegistryAction::ResourceCreated,
             row.id,
             Some(row.name.clone()),
             audit::after(&row),
@@ -102,23 +94,11 @@ impl Resources {
         }
         v.finish()?;
 
-        let row = self
-            .repo
-            .update(
-                id,
-                DbUpdateResource {
-                    description: input.description,
-                    enabled: input.enabled,
-                    read_only: input.read_only,
-                    allow_anonymous_access: input.allow_anonymous_access,
-                },
-            )
-            .await?;
+        let row = self.repo.update(id, input.into()).await?;
         if let Some(row) = &row {
             audit::wrote(
                 self.audit.as_ref(),
-                "resource.updated",
-                "resource",
+                audit::RegistryAction::ResourceUpdated,
                 row.id,
                 Some(row.name.clone()),
                 audit::after(row),
@@ -154,8 +134,7 @@ impl Resources {
         if deleted {
             audit::wrote(
                 self.audit.as_ref(),
-                "resource.deleted",
-                "resource",
+                audit::RegistryAction::ResourceDeleted,
                 existing.id,
                 Some(existing.name.clone()),
                 audit::before(&existing),

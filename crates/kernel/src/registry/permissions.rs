@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::db::{
-    CreatePermission as DbCreatePermission, Database, PermissionRow, PermissionsFilter,
-    ResourceFieldsFilter, UpdatePermission as DbUpdatePermission,
-};
+use crate::db::{Database, PermissionRow, PermissionsFilter, ResourceFieldsFilter};
 use crate::types::{CreatePermissionInput, UpdatePermissionInput};
 use crate::validation::rules::{max_length, one_of, required_str};
 use crate::validation::{ValidationErrors, Validator};
@@ -68,26 +65,11 @@ impl Permissions {
         )
         .await?;
 
-        let fields = serde_json::to_value(&input.fields)?;
-        let filters = input.filters.map(Value::Array);
-        let checks = input.checks.map(Value::Array);
-
-        let row = self
-            .repo
-            .create(DbCreatePermission {
-                resource_id: input.resource_id,
-                role: input.role,
-                action: input.action,
-                fields,
-                filters,
-                checks,
-            })
-            .await?;
+        let row = self.repo.create(input.try_into()?).await?;
         let label = Some(format!("{} {}", row.role, row.action));
         audit::wrote(
             self.audit.as_ref(),
-            "permission.created",
-            "permission",
+            audit::RegistryAction::PermissionCreated,
             row.id,
             label,
             audit::after(&row),
@@ -128,33 +110,12 @@ impl Permissions {
         )
         .await?;
 
-        let fields = input
-            .fields
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()?;
-        let filters = input.filters.map(Value::Array);
-        let checks = input.checks.map(Value::Array);
-
-        let row = self
-            .repo
-            .update(
-                id,
-                DbUpdatePermission {
-                    role: input.role,
-                    action: input.action,
-                    fields,
-                    filters,
-                    checks,
-                },
-            )
-            .await?;
+        let row = self.repo.update(id, input.try_into()?).await?;
         if let Some(row) = &row {
             let label = Some(format!("{} {}", row.role, row.action));
             audit::wrote(
                 self.audit.as_ref(),
-                "permission.updated",
-                "permission",
+                audit::RegistryAction::PermissionUpdated,
                 row.id,
                 label,
                 audit::after(row),
@@ -177,8 +138,7 @@ impl Permissions {
                 let label = Some(format!("{} {}", row.role, row.action));
                 audit::wrote(
                     self.audit.as_ref(),
-                    "permission.deleted",
-                    "permission",
+                    audit::RegistryAction::PermissionDeleted,
                     row.id,
                     label,
                     audit::before(&row),

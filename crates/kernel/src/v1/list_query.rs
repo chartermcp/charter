@@ -10,6 +10,7 @@
 //! rather than the first failure.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 use serde_json::Value;
 
@@ -67,8 +68,8 @@ impl ListOptions {
 
 /// Parse the raw query map. Returns `Err(errors)` when any param fails
 /// validation; in that case the handler renders a 400 JSON:API document.
-pub(crate) fn parse(
-    raw: &HashMap<String, String>,
+pub fn parse<S: BuildHasher>(
+    raw: &HashMap<String, String, S>,
     ctx: &ResourceContext,
 ) -> Result<ListOptions, Vec<ParamError>> {
     let mut state = ParseState::new();

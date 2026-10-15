@@ -20,6 +20,7 @@ use crate::v1::actor::Actor;
 use crate::v1::context::{ResourceContext, RowScope};
 use crate::v1::hooks::WebhookDispatch;
 use crate::v1::import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
+use crate::v1::lifecycle::{LifecycleEvent, RecordVerb};
 use crate::v1::list_query::ListOptions;
 use crate::validation::{
     DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes,
@@ -92,7 +93,7 @@ pub struct ResourceService {
     pub csv_import_rows: CsvImportRows,
 }
 
-/// Domain errors surfaced by the data-plane service; [`crate::v1::handlers`]
+/// Domain errors surfaced by the data-plane service; `server::handlers::records`
 /// maps each variant to a JSON:API error response.
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -337,7 +338,7 @@ impl ResourceService {
         match self.db.insert(resource_name, &candidate).await {
             Ok(record) => {
                 self.record_mutation(
-                    "created",
+                    RecordVerb::Created,
                     actor,
                     Entity {
                         kind: resource_name.to_owned(),
@@ -412,7 +413,7 @@ impl ResourceService {
         {
             Ok(Some(record)) => {
                 self.record_mutation(
-                    "replaced",
+                    RecordVerb::Replaced,
                     actor,
                     Entity {
                         kind: resource_name.to_owned(),
@@ -483,7 +484,7 @@ impl ResourceService {
         {
             Ok(Some(record)) => {
                 self.record_mutation(
-                    "updated",
+                    RecordVerb::Updated,
                     actor,
                     Entity {
                         kind: resource_name.to_owned(),
@@ -518,7 +519,7 @@ impl ResourceService {
         match self.db.delete(resource_name, existing.id, scope).await {
             Ok(true) => {
                 self.record_mutation(
-                    "deleted",
+                    RecordVerb::Deleted,
                     actor,
                     Entity {
                         kind: resource_name.to_owned(),
@@ -620,16 +621,17 @@ impl ResourceService {
     }
 
     /// Fan a successful mutation out to the audit ledger and matching webhooks
-    /// under one shared `{resource}.{verb}` event name.
+    /// under one shared [`LifecycleEvent`] name.
     async fn record_mutation(
         &self,
-        verb: &str,
+        verb: RecordVerb,
         actor: Option<&Actor>,
         entity: Entity,
         before: Option<Value>,
         after: Option<Value>,
     ) {
-        let event = format!("{}.{verb}", entity.kind);
+        let lifecycle = LifecycleEvent::new(entity.kind.clone(), verb);
+        let event = lifecycle.as_str();
         self.audit(
             event.clone(),
             actor.map(user_subject),
@@ -664,7 +666,7 @@ impl ResourceService {
             "actor": actor_payload,
             "trace": trace,
         });
-        self.webhooks.dispatch_event(&event, payload).await;
+        self.webhooks.dispatch_event(&lifecycle, payload).await;
     }
 
     /// Synchronously analyze the uploaded CSV against the role-visible schema

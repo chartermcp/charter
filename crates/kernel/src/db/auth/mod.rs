@@ -1,5 +1,9 @@
-//! Auth tables, row types, and their CRUD clients. The DDL is in
-//! `crates/db/migrations/0003_auth.sql`.
+//! Identity context — persistence half (auth tables and CRUD clients).
+//!
+//! Application logic (password, OAuth, cookies, `Principal`) lives in
+//! `server::services::auth` / `server::handlers::auth`. The data plane speaks
+//! only [`crate::v1::Actor`]; do not pull HTTP principals into this module.
+//! The DDL is in `crates/db/migrations/0003_auth.sql`.
 //!
 //! Each module here has a row struct (`*Row`), an insert input (`Create*`), and
 //! a client that goes through the [`crate::db::Database`] port, so auth queries are

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::db::{CreateField as DbCreateField, Database, FieldRow, UpdateField as DbUpdateField};
+use crate::db::{Database, FieldRow};
 use crate::types::{CreateFieldInput, FieldType, Patch, UpdateFieldInput};
 use crate::validation::rules::{identifier, max_length, one_of, required_str};
 use crate::validation::{FieldError, ValidationErrors, Validator};
@@ -56,24 +56,10 @@ impl Fields {
         self.ensure_relation_target(input.relations.as_ref())
             .await?;
 
-        let enum_values = input.enum_values.map(serde_json::to_value).transpose()?;
-
-        let row = self
-            .repo
-            .create(DbCreateField {
-                name: input.name,
-                field_type: input.field_type,
-                display_name: input.display_name,
-                description: input.description,
-                content_type: input.content_type,
-                enum_values,
-                relations: input.relations,
-            })
-            .await?;
+        let row = self.repo.create(input.try_into()?).await?;
         audit::wrote(
             self.audit.as_ref(),
-            "field.created",
-            "field",
+            audit::RegistryAction::FieldCreated,
             row.id,
             Some(row.name.clone()),
             audit::after(&row),
@@ -162,27 +148,11 @@ impl Fields {
         self.ensure_relation_target(effective_relations.as_ref())
             .await?;
 
-        let enum_values = input.enum_values.map(serde_json::to_value).transpose()?;
-
-        let row = self
-            .repo
-            .update(
-                id,
-                DbUpdateField {
-                    field_type: input.field_type,
-                    display_name: input.display_name,
-                    description: input.description,
-                    content_type: input.content_type,
-                    enum_values,
-                    relations: input.relations,
-                },
-            )
-            .await?;
+        let row = self.repo.update(id, input.try_into()?).await?;
         if let Some(row) = &row {
             audit::wrote(
                 self.audit.as_ref(),
-                "field.updated",
-                "field",
+                audit::RegistryAction::FieldUpdated,
                 row.id,
                 Some(row.name.clone()),
                 audit::after(row),
@@ -210,8 +180,7 @@ impl Fields {
                 let label = Some(row.name.clone());
                 audit::wrote(
                     self.audit.as_ref(),
-                    "field.deleted",
-                    "field",
+                    audit::RegistryAction::FieldDeleted,
                     row.id,
                     label,
                     audit::before(&row),

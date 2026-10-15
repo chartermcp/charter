@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kernel::db::{Database, Webhooks};
 use kernel::jobs::{Queue, QueueExt};
-use kernel::v1::WebhookDispatch;
+use kernel::v1::{LifecycleEvent, WebhookDispatch};
 use serde_json::Value;
 
 use crate::jobs::WebhookDeliveryJob;
@@ -71,8 +71,8 @@ impl WebhookService {
 
 #[async_trait]
 impl WebhookDispatch for WebhookService {
-    async fn dispatch_event(&self, event: &str, payload: Value) {
-        self.fan_out(event, payload).await;
+    async fn dispatch_event(&self, event: &LifecycleEvent, payload: Value) {
+        self.fan_out(&event.as_str(), payload).await;
     }
 
     fn trace_context(&self) -> Option<otel::TraceContext> {

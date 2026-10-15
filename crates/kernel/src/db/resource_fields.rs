@@ -94,6 +94,28 @@ pub struct AttachField {
     pub generated_from: Option<Value>,
 }
 
+impl AttachField {
+    /// Map a wire attach body onto persistence once resource/field ids are resolved.
+    #[must_use]
+    pub fn from_input(
+        input: crate::types::AttachFieldInput,
+        resource_id: Uuid,
+        field_id: Uuid,
+    ) -> Self {
+        Self {
+            resource_id,
+            field_id,
+            required: input.required,
+            sortable: input.sortable,
+            searchable: input.searchable,
+            is_unique: input.unique,
+            default_value: input.default_value,
+            validations: input.validations.map(Value::Array),
+            generated_from: input.generated_from,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UpdateResourceField {
     pub required: Option<bool>,
@@ -103,6 +125,20 @@ pub struct UpdateResourceField {
     pub default_value: Option<Value>,
     pub validations: Option<Value>,
     pub generated_from: Patch<Value>,
+}
+
+impl From<crate::types::UpdateResourceFieldInput> for UpdateResourceField {
+    fn from(input: crate::types::UpdateResourceFieldInput) -> Self {
+        Self {
+            required: input.required,
+            sortable: input.sortable,
+            searchable: input.searchable,
+            is_unique: input.unique,
+            default_value: input.default_value,
+            validations: input.validations.map(Value::Array),
+            generated_from: input.generated_from,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]

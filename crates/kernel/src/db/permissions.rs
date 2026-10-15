@@ -31,6 +31,23 @@ pub struct CreatePermission {
     pub checks: Option<Value>,
 }
 
+impl TryFrom<crate::types::CreatePermissionInput> for CreatePermission {
+    type Error = serde_json::Error;
+
+    fn try_from(
+        input: crate::types::CreatePermissionInput,
+    ) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            resource_id: input.resource_id,
+            role: input.role,
+            action: input.action,
+            fields: serde_json::to_value(&input.fields)?,
+            filters: input.filters.map(Value::Array),
+            checks: input.checks.map(Value::Array),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UpdatePermission {
     pub role: Option<String>,
@@ -38,6 +55,26 @@ pub struct UpdatePermission {
     pub fields: Option<Value>,
     pub filters: Patch<Value>,
     pub checks: Patch<Value>,
+}
+
+impl TryFrom<crate::types::UpdatePermissionInput> for UpdatePermission {
+    type Error = serde_json::Error;
+
+    fn try_from(
+        input: crate::types::UpdatePermissionInput,
+    ) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            role: input.role,
+            action: input.action,
+            fields: input
+                .fields
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?,
+            filters: input.filters.map(Value::Array),
+            checks: input.checks.map(Value::Array),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]

@@ -1,8 +1,8 @@
 //! The `/v1/{resource}` handlers. Each one parses the request, calls a single
 //! [`ResourceService`] method, and renders the result as JSON:API.
 //!
-//! Server mounts these via [`records_router`] behind auth middleware that
-//! stashes [`ResourceContext`] and [`RequestActor`].
+//! Mounted via [`records_router`] behind auth middleware that stashes
+//! [`ResourceContext`] and [`RequestActor`].
 
 use std::collections::HashMap;
 
@@ -13,28 +13,26 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use uuid::Uuid;
-
-use crate::csv_import::{PreviewReport, RowErrors, parse_csv};
-use crate::v1::actor::RequestActor;
-use crate::v1::context::{Action, ResourceContext};
-use crate::v1::list_query;
-use crate::v1::resource::{
+use kernel::csv_import::{PreviewReport, RowErrors, parse_csv};
+use kernel::v1::list_query;
+use kernel::v1::resource::{
     ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError, ShowResult,
     WriteEnvelope, row_error_limit,
 };
-use crate::validation::{
+use kernel::v1::{Action, RequestActor, ResourceContext};
+use kernel::validation::{
     Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors, codes,
     map_db_failure,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 /// CSV import bodies hold an entire resource's rows in one request.
 const IMPORT_BODY_LIMIT: usize = 25 * 1024 * 1024;
 
 /// App state the records handlers need.
-pub trait RecordsState: Clone + Send + Sync + 'static {
+pub(crate) trait RecordsState: Clone + Send + Sync + 'static {
     /// Telemetry handle for handler spans.
     fn records_telemetry(&self) -> otel::Handle;
     /// Dynamic record data-plane service.
@@ -42,7 +40,7 @@ pub trait RecordsState: Clone + Send + Sync + 'static {
 }
 
 /// Relative-path `/v1` records tree for [`Router::nest_service`].
-pub fn records_router<S>(state: S) -> Router
+pub(crate) fn records_router<S>(state: S) -> Router
 where
     S: RecordsState,
 {
@@ -180,7 +178,7 @@ struct StoreData {
 
 impl Validate for StoreRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
-        let mut v = crate::validation::Validator::new();
+        let mut v = kernel::validation::Validator::new();
         if let Some(rel) = &self.data.relationships
             && !rel.is_null()
             && rel.as_object().is_none_or(|o| !o.is_empty())
@@ -593,11 +591,11 @@ fn tag(scope: &otel::Scope, code: &'static str, message: &str) {
     scope.error(code, message);
 }
 
-fn first_param_code(errors: &[crate::validation::ParamError]) -> &'static str {
+fn first_param_code(errors: &[kernel::validation::ParamError]) -> &'static str {
     errors.first().map_or(codes::BAD_REQUEST, |e| e.code)
 }
 
-fn first_field_code(errors: &[crate::validation::FieldError]) -> &'static str {
+fn first_field_code(errors: &[kernel::validation::FieldError]) -> &'static str {
     errors.first().map_or(codes::VALIDATION_ERROR, |e| e.code)
 }
 

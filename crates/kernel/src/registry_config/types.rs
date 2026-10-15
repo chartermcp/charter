@@ -91,53 +91,8 @@ pub struct FieldBinding {
     pub generated_from: Option<GeneratedFrom>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum FieldType {
-    String,
-    Number,
-    Boolean,
-    Datetime,
-    Timestamp,
-    Json,
-    Uuid,
-    Text,
-    Enum,
-    Relation,
-}
-
-impl FieldType {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::String => "string",
-            Self::Number => "number",
-            Self::Boolean => "boolean",
-            Self::Datetime => "datetime",
-            Self::Timestamp => "timestamp",
-            Self::Json => "json",
-            Self::Uuid => "uuid",
-            Self::Text => "text",
-            Self::Enum => "enum",
-            Self::Relation => "relation",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "string" => Self::String,
-            "number" => Self::Number,
-            "boolean" => Self::Boolean,
-            "datetime" => Self::Datetime,
-            "timestamp" => Self::Timestamp,
-            "json" => Self::Json,
-            "uuid" => Self::Uuid,
-            "text" => Self::Text,
-            "enum" => Self::Enum,
-            "relation" => Self::Relation,
-            _ => return None,
-        })
-    }
-}
+/// Same vocabulary as [`crate::types::FieldType`] — one enum for wire, config, and SQL kind.
+pub use crate::types::FieldType;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -181,38 +136,8 @@ pub struct Permission {
     pub checks: Vec<Value>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Action {
-    Create,
-    Read,
-    Update,
-    Delete,
-    Import,
-}
-
-impl Action {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Create => "create",
-            Self::Read => "read",
-            Self::Update => "update",
-            Self::Delete => "delete",
-            Self::Import => "import",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "create" => Self::Create,
-            "read" => Self::Read,
-            "update" => Self::Update,
-            "delete" => Self::Delete,
-            "import" => Self::Import,
-            _ => return None,
-        })
-    }
-}
+/// Same vocabulary as [`crate::types::Action`] — one enum for config and registry permissions.
+pub use crate::types::Action;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

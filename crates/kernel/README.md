@@ -1,118 +1,75 @@
 # kernel
 
-The shared persistence kernel: the Postgres pool alias, the structured database
-error type, and connection bootstrap. It is the lowest layer of the workspace —
-it depends on nothing else internally, and everything database-backed depends on
-it.
+The shared core of Charter: connection bootstrap, the registry (schema control
+plane), the `/v1` records interpreter, persistence ports and adapters, jobs,
+and the audit ledger. Higher crates (`server`, `cli`, `mcp_server`, …) depend
+on `kernel`; `kernel` depends only on `otel` among workspace crates.
+
+Domain-driven design applies to this meta-model (resources, fields, bindings,
+permissions), not to customer jsonb records. See
+[docs/architecture.md](../../docs/architecture.md).
 
 ## Why it exists
 
-Database-backed crates need a shared `Pool`, `Error`, and `connect` without
-depending on the rest of the data layer. Pulling those into `kernel` keeps the
-graph acyclic: higher crates depend on `kernel`, and `db` re-exports the same
-items (`pub use kernel::{Pool, Error, …}`) so existing `db::Pool` / `db::Error`
-call sites stay unchanged.
+Every database-backed surface (HTTP, CLI, MCP, config import) must share one
+validation and persistence path so rules cannot drift. `kernel` holds that
+path, plus the ports (`Database`, `Ledger`, `Queue`) that Postgres and SQLite
+adapt.
 
-## What it exposes
+## Modules
 
-- **`Pool`** — `sqlx::PgPool`, re-exported under a stable name. Cheap to clone;
-  shared by every repository.
-- **`Error`** — the structured database error. `From<sqlx::Error>` classifies
-  raw failures into `UniqueViolation` / `ForeignKeyViolation` /
-  `NotNullViolation` / `CheckViolation` (carrying the constraint/column name)
-  and falls back to `Sqlx` / `InvalidJsonKey`. This classification is what lets
-  the HTTP layers map, say, an FK violation to a 400.
-- **`Result<T>`** — `std::result::Result<T, Error>`.
-- **`STANDARD_COLUMNS`** — the canonical `(name, data_type)` shape every managed
-  table shares (`id`, `created_at`, `updated_at`, `deleted_at`, `data`).
-- **`ConnectOptions`** — the connection settings `connect` needs: `url` and
-  `max_connections` (defaults to `DEFAULT_MAX_CONNECTIONS`, 10).
-- **`connect`** — open a pool from an explicit `ConnectOptions`.
+| Module | Responsibility |
+| --- | --- |
+| `connect` / `boot` | Pool, dialect, `ConnectOptions`, `Kernel` composition helper |
+| `types` | Wire DTOs and value objects for registry mutations (`FieldType`, `Action`, `RetryPolicy`, …) |
+| `validation` | Shared validators and JSON:API error shapes |
+| `registry` | Validate-then-persist for resources, fields, bindings, permissions; authz helpers |
+| `registry_config` | YAML/TOML config ↔ DB sync, export, diff |
+| `db` | `Database` port, row types, repositories, migrations, auth tables |
+| `v1` | Data-plane `ResourceService`, actor/context, query parsing (HTTP handlers live in `server`) |
+| `ledger` | Append-only audit port and backends (HTTP handlers live in `server`) |
+| `jobs` | Background queue port and backends |
+| `csv_import` | Parse/coerce/validate CSV for record import |
+| `access_token` | PASETO key material helpers |
+
+## Bounded contexts (inside this crate)
+
+- **Registry** — `registry`, `types`, registry tables under `db`
+- **Records** — `v1` service layer (schema interpreter)
+- **Identity (persistence)** — `db::auth` (application logic stays in `server`)
+- **Delivery / Audit** — `jobs`, webhook metadata, `ledger`
 
 ## No environment reads
 
-The kernel parses no environment variables. It has no `connect_from_env`, and
-`Error` has no `EnvMissing` variant — a pool is opened only from a
-`ConnectOptions` value the caller built.
+The kernel parses no environment variables. A pool opens only from a finished
+`ConnectOptions` the composition root built (CLI `settings`, serve command,
+tests). Library code stays a pure function of its arguments.
 
-Resolving where those settings come from belongs to the composition root. The
-CLI reads them in [`crates/cli/src/settings.rs`](../cli/src/settings.rs)
-(`database_url()`, `env_number`) and wires them in commands such as
-[`crates/cli/src/commands/serve.rs`](../cli/src/commands/serve.rs):
+## Ports and adapters
 
-```rust
-// crates/cli/src/commands/serve.rs (via settings::)
-let database_url = crate::settings::database_url()?;
-let max_connections =
-    crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
-        .unwrap_or(db::DEFAULT_MAX_CONNECTIONS);
-
-let options = db::ConnectOptions::new(database_url).with_max_connections(max_connections);
+```text
+registry / v1 / auth repos
+        │
+        ▼
+   Database / Ledger / Queue   ← ports (traits)
+        │
+        ▼
+   Postgres / Sqlite           ← adapters
 ```
 
-A URL carrying credentials stays out of shell history and `ps` that way, and the
-pool size follows it so deployment config lives in one place. What reaches the
-kernel is only the finished `ConnectOptions`, so library code stays a pure
-function of its arguments — which is also what makes it testable without
-mutating process-global state.
-
-## Usage
-
-A repository owns a `Pool` and returns `kernel::Result`. Because
-`From<sqlx::Error> for Error` is in scope, `?` on any sqlx call classifies the
-error for free:
-
-```rust
-use kernel::{Pool, Result};
-use uuid::Uuid;
-
-pub struct Things {
-    pool: Pool,
-}
-
-impl Things {
-    pub const fn new(pool: Pool) -> Self {
-        Self { pool }
-    }
-
-    pub async fn get(&self, id: Uuid) -> Result<Option<ThingRow>> {
-        let row = sqlx::query_as::<_, ThingRow>("SELECT * FROM things WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&self.pool) // sqlx::Error -> kernel::Error via `?`
-            .await?;
-        Ok(row)
-    }
-}
-```
-
-Callers match on the classified variants to choose a status code:
-
-```rust
-use kernel::Error;
-
-match things.create(input).await {
-    Ok(row) => /* 201 */,
-    Err(Error::UniqueViolation { constraint, .. }) => /* 409 conflict */,
-    Err(Error::ForeignKeyViolation { .. }) => /* 400 bad request */,
-    Err(Error::NotNullViolation { column }) => /* 422 missing field */,
-    Err(other) => /* 500, and log `other` */,
-}
-```
-
-The composition root opens the pool once and shares it:
+## Usage (connect)
 
 ```rust
 use kernel::{ConnectOptions, connect};
 
-// `url` came from a flag, a config file, or the environment — the kernel
-// doesn't care which.
 let pool = connect(&ConnectOptions::new(url)).await?;
-
-// ...or size the pool explicitly:
-let pool = connect(&ConnectOptions::new(url).with_max_connections(32)).await?;
 ```
+
+Repositories and services take `Arc<dyn Database>` (or a façade that holds one).
+Classified `kernel::Error` variants (`UniqueViolation`, `ForeignKeyViolation`, …)
+map to HTTP status codes in the delivery layer.
 
 ## Dependencies
 
-`sqlx` (postgres, runtime-tokio) and `thiserror`. No internal dependencies — by
-design, this is the leaf everything else sits on.
+Workspace: `otel` (optional features). External: sqlx, axum (shared types used by
+the records service), serde, and related crates listed in `Cargo.toml`.

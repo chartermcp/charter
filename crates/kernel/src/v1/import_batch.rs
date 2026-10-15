@@ -20,6 +20,7 @@ use crate::db::{
     DatabaseError, Record, Resources, TransactionExt, safe_table_name,
 };
 use crate::ledger::{Activity, Entity};
+use crate::v1::lifecycle::{LifecycleEvent, RecordVerb};
 use crate::v1::resource::db_failure;
 use crate::validation::map_db_failure;
 
@@ -133,9 +134,11 @@ impl crate::jobs::Job for ImportBatchJob {
                                 },
                                 "csv.import",
                             );
+                            let lifecycle =
+                                LifecycleEvent::new(resource_name.clone(), RecordVerb::Created);
                             activity
                                 .record_with(
-                                    format!("{resource_name}.created"),
+                                    lifecycle.as_str(),
                                     Entity {
                                         kind: resource_name.clone(),
                                         id: record.id.to_string(),

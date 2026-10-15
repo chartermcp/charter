@@ -5,6 +5,7 @@
 //! mean two different things.
 
 use crate::db::ResourceField;
+use crate::types::FieldType;
 use crate::validation::Validator;
 use crate::validation::rules::{self, max_length, one_of, required_str};
 use serde_json::{Map, Value};
@@ -103,8 +104,8 @@ pub fn validate_named_value(
     validations: Option<&Value>,
     value: &Value,
 ) {
-    match field_type {
-        "string" => {
+    match FieldType::parse(field_type) {
+        Some(FieldType::String) => {
             let Some(s) = value.as_str() else {
                 v.push(name, "invalid_type", "must be a string");
                 return;
@@ -116,7 +117,7 @@ pub fn validate_named_value(
                 v.push(name, code, msg);
             }
         }
-        "text" => {
+        Some(FieldType::Text) => {
             let Some(s) = value.as_str() else {
                 v.push(name, "invalid_type", "must be a string");
                 return;
@@ -128,15 +129,15 @@ pub fn validate_named_value(
                 v.push(name, code, msg);
             }
         }
-        "number" if !value.is_number() => {
+        Some(FieldType::Number) if !value.is_number() => {
             v.push(name, "invalid_type", "must be a number");
             return;
         }
-        "boolean" if !value.is_boolean() => {
+        Some(FieldType::Boolean) if !value.is_boolean() => {
             v.push(name, "invalid_type", "must be a boolean");
             return;
         }
-        "datetime" | "timestamp" => {
+        Some(FieldType::Datetime | FieldType::Timestamp) => {
             let Some(s) = value.as_str() else {
                 v.push(name, "invalid_type", "must be an ISO 8601 datetime string");
                 return;
@@ -149,7 +150,7 @@ pub fn validate_named_value(
                 );
             }
         }
-        "uuid" | "relation" => {
+        Some(FieldType::Uuid | FieldType::Relation) => {
             let Some(s) = value.as_str() else {
                 v.push(name, "invalid_type", "must be a UUID string");
                 return;
@@ -158,7 +159,7 @@ pub fn validate_named_value(
                 v.push(name, "invalid_uuid", "must be a valid UUID");
             }
         }
-        "enum" => {
+        Some(FieldType::Enum) => {
             let Some(s) = value.as_str() else {
                 v.push(name, "invalid_type", "must be a string");
                 return;
@@ -171,7 +172,7 @@ pub fn validate_named_value(
                 v.push(name, code, msg);
             }
         }
-        _ => {}
+        Some(FieldType::Number | FieldType::Boolean | FieldType::Json) | None => {}
     }
     apply_declared_validations(v, name, validations, value);
 }

@@ -1,7 +1,14 @@
-//! Validation and mutation for registry resources, fields, and permissions.
+//! Validation and mutation for the Registry bounded context.
+//!
+//! The primary aggregate root is a **Resource** together with its field
+//! bindings and permissions ([`crate::db::ResourceWithRelations`]). Field
+//! definitions are a shared catalog reused across resources — not owned
+//! children of one resource.
 //!
 //! Called by the HTTP metadata API, the MCP tool surface, and the config
-//! importer so validation rules don't drift between them.
+//! importer so validation rules don't drift between them. Shape checks live
+//! in [`rules`] and the `validate_shape` / `validate_*` entry points on each
+//! service; do not add parallel validators in adapters.
 //!
 //! Does not implement `crate::validation::Validate` for `crate::types::*` DTOs (orphan
 //! rule); instead each entity type exposes methods that run the same
@@ -16,6 +23,7 @@ mod resources;
 pub mod rules;
 pub mod values;
 
+pub use audit::RegistryAction;
 pub use fields::Fields;
 pub use permissions::Permissions;
 pub use resource_fields::ResourceFields;
