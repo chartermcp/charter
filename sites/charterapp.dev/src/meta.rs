@@ -5,11 +5,18 @@ pub struct PageMeta {
     pub description: &'static str,
 }
 
-pub fn meta_for_path(path: &str) -> PageMeta {
+/// Meta for paths that match no page.
+pub const NOT_FOUND: PageMeta = PageMeta {
+    title: "Page not found — Charter",
+    description: "This page does not exist.",
+};
+
+/// `None` when no page serves `path`.
+pub fn meta_for_path(path: &str) -> Option<PageMeta> {
     let path = path.trim_end_matches('/');
     let path = if path.is_empty() { "/" } else { path };
 
-    match path {
+    let meta = match path {
         "/" => PageMeta {
             title: "Charter — An API runtime built for MCP",
             description: "One config file, one binary. An API with REST, OpenAPI, Docs, LLMs, and MCP — that agents or people can call.",
@@ -66,11 +73,9 @@ pub fn meta_for_path(path: &str) -> PageMeta {
             title: "Errors — Charter docs",
             description: "Charter error codes.",
         },
-        _ => PageMeta {
-            title: "Charter",
-            description: "An API runtime built for MCP.",
-        },
-    }
+        _ => return None,
+    };
+    Some(meta)
 }
 
 pub fn docs_slug(path: &str) -> Option<&'static str> {

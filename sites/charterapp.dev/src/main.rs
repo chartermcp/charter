@@ -7,6 +7,7 @@ mod download;
 mod home;
 mod layout;
 mod meta;
+mod not_found;
 mod site;
 
 use topcoat::{

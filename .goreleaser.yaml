@@ -129,6 +129,9 @@ changelog:
 
 release:
   prerelease: auto
+  # A release drafted in the GitHub UI before the tag build would otherwise
+  # keep its hand-written body and drop the CHANGELOG notes and header below.
+  mode: replace
   header: |
     {{- if .Prerelease }}
     > **Prerelease.** The config format, the REST and MCP surfaces and the CLI may still change before {{ .Major }}.{{ .Minor }}.{{ .Patch }}.

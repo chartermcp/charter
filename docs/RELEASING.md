@@ -16,8 +16,17 @@ The version lives in exactly one place — `[workspace.package] version` in the 
 `Cargo.toml`. Every crate inherits it with `version.workspace = true`, so `release-prep`
 touches one line and `charter --version` can never disagree with the tag.
 
+The tag must start with `v`. A bare `1.2.0` tag starts the workflow only so the guard can fail
+it with instructions; R2 paths, the Homebrew cask URL and `latest.json` all expect `v1.2.0`.
+
+Push the tag from git rather than creating a release in the GitHub UI. The workflow creates
+the GitHub Release itself. If one already exists for the tag, GoReleaser replaces its body
+with the `CHANGELOG.md` section.
+
 The release workflow refuses a tag that doesn't match the manifest, that doesn't point at a
-commit on `main`, or whose commit has no successful CI run. Bump first, tag second.
+commit on `main`, or whose code has no successful CI run. CI skips site-only pushes, so the
+guard checks the newest commit at or before the tag that touches something outside `sites/`
+and the two site workflows. Bump first, tag second.
 
 Re-running a failed Release workflow always uses the workflow YAML from the **tag commit**.
 A fix that lands on `main` after the tag was cut is invisible to re-run — move the tag to a

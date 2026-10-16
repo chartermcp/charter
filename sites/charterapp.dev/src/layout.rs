@@ -2,19 +2,23 @@ use crate::assets::{
     APPLE_TOUCH, FAVICON_16, FAVICON_32, FAVICON_SVG, GEIST, GEIST_MONO, MARK_ON_DARK,
     MARK_ON_LIGHT, STYLES, WEB_MANIFEST,
 };
-use crate::meta::meta_for_path;
+use crate::meta::{NOT_FOUND, meta_for_path};
+use crate::not_found::not_found_page;
 use crate::site::{DOWNLOAD_HREF, absolute_url};
 use topcoat::{
     Result,
     context::Cx,
-    router::{Slot, layout, request::uri},
-    view::{View, class, component, view},
+    router::{Slot, error::NotFoundError, layout, request::uri},
+    view::{View, class, component, error_boundary, view},
 };
 
 #[layout("/")]
 pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let path = uri(cx).path().to_string();
-    let meta = meta_for_path(&path);
+    let known = meta_for_path(&path);
+    let missing = known.is_none();
+    let meta = known.unwrap_or(NOT_FOUND);
+    let missing_path = path.clone();
     let bordered = path.starts_with("/docs") || path.starts_with("/changelog");
     let canonical = absolute_url(&path);
     let og_image = absolute_url("/og.png");
@@ -32,7 +36,11 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <meta name="theme-color" content="#0F0A16" media="(prefers-color-scheme: dark)">
                 <meta name="theme-color" content="#F6F2F9" media="(prefers-color-scheme: light)">
                 <meta name="theme-color" content="#0F0A16">
-                <link rel="canonical" href=(canonical.as_str())>
+                if missing {
+                    <meta name="robots" content="noindex">
+                } else {
+                    <link rel="canonical" href=(canonical.as_str())>
+                }
                 <meta property="og:type" content="website">
                 <meta property="og:site_name" content="Charter">
                 <meta property="og:title" content=(og_title)>
@@ -55,7 +63,15 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
             </head>
             <body>
                 site_header(path: path.as_str(), bordered: bordered)
-                (slot)
+                error_boundary(
+                    fallback: |error| {
+                        if error.downcast_ref::<NotFoundError>().is_none() {
+                            return Err(error);
+                        }
+                        Ok(view! { not_found_page(path: missing_path.as_str()) })
+                    },
+                    (slot)
+                )
                 site_footer()
             </body>
         </html>

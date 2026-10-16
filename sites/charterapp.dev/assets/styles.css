@@ -326,6 +326,22 @@ a:hover { color: var(--text); }
 .download-page .doc-code { margin: 0; width: 100%; }
 .download-page ul { margin: 0; padding-left: 1.25em; color: var(--text-muted); font-size: 18px; line-height: 1.55; }
 
+/* 404 */
+.not-found-page {
+  min-height: 60vh; padding-top: 120px; padding-bottom: 160px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+  text-align: center;
+}
+.not-found-code { font-family: var(--font-mono); font-size: 14px; letter-spacing: 0.16em; color: var(--accent-text); }
+.not-found-page h1 { margin: 0; font-size: clamp(40px, 6vw, 72px); line-height: 1.05; font-weight: 600; letter-spacing: -2px; }
+.not-found-page p { margin: 0; max-width: 720px; font-size: 20px; line-height: 1.55; color: var(--text-muted); }
+.not-found-page code {
+  font-family: var(--font-mono); font-size: 0.86em; color: var(--text);
+  padding: 0.1em 0.4em; border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.not-found-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 16px; }
+
 /* Focus */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 

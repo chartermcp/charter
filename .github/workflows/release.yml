@@ -47,7 +47,9 @@ name: Release
 
 on:
   push:
-    tags: ["v*.*.*"]
+    # Bare `X.Y.Z` tags are matched only so the guard can reject them with a
+    # message; without this they are silently ignored and nothing runs.
+    tags: ["v*.*.*", "[0-9]*.[0-9]*.[0-9]*"]
 
 permissions: {}
 
@@ -96,6 +98,16 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          # R2 paths, the Homebrew cask URL and latest.json all assume `v`.
+          case "$TAG" in
+            v[0-9]*) ;;
+            *)
+              echo "Tag $TAG is missing the v prefix. Release tags are vX.Y.Z."
+              echo "Delete it (and any GitHub Release created on it), then push v$TAG."
+              exit 1
+              ;;
+          esac
+
           version="${TAG#v}"
           # The first `version = "..."` in the root manifest is
           # [workspace.package]; every crate inherits it via version.workspace.
@@ -140,12 +152,25 @@ jobs:
 
       # Rather than rebuilding: CI already ran fmt, clippy, and the full nextest
       # suite against this exact tree when the commit landed on main.
+      # CI skips site-only pushes, so check the newest commit at or before the
+      # tag that CI would have run on. Keep the excludes in step with ci.yml's
+      # paths-ignore.
       - name: CI already passed for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
+          SHA=$(git rev-list -n1 "$TAG^{commit}" -- . \
+            ':(exclude)sites' \
+            ':(exclude).github/workflows/site.yml' \
+            ':(exclude).github/workflows/site-deploy.yml')
+          if [ -z "$SHA" ]; then
+            echo "No commit at or before $TAG touches paths CI covers."
+            exit 1
+          fi
+          echo "Checking CI for $SHA (last CI-relevant commit in $TAG)."
+
           passed=$(gh api \
             "repos/$REPO/actions/runs?head_sha=$SHA&status=success" \
             --jq '[.workflow_runs[] | select(.name == "CI")] | length')
@@ -582,6 +607,9 @@ jobs:
           version: v2.18.2
           args: release --clean --release-notes=release-notes.md
         env:
+          # Otherwise GoReleaser picks among every tag on HEAD, which can be a
+          # stray bare tag on the same commit.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           CHARTER_PROMOTE: ${{ needs.guard.outputs.promote }}
           GITHUB_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

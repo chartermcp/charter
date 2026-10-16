@@ -12,6 +12,7 @@ on:
   # runs are what every PR restores from.
   push:
     branches: [main]
+    # release.yml's guard mirrors this list to find the commit CI covered.
     paths-ignore:
       - "sites/**"
       - ".github/workflows/site.yml"
