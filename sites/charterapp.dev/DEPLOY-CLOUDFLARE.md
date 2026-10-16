@@ -264,21 +264,37 @@ curl -i https://charterapp.dev/health
 
 Expect HTTP 200. Also smoke `curl -i https://charterapp.dev/`.
 
-#### 9. Known failure: Containers without Worker Editor
+#### 9. Known failures after Docker build
 
-If Deploy fails after a successful Docker build with:
+**A — Worker script (Editor missing)**
 
 ```text
 A request to the Cloudflare API (/accounts/.../workers/services/charterapp) failed.
 No access to the specified service.
 ```
 
-secrets are present, but the token still cannot **edit/deploy Worker
-`charterapp`**. Open the Account API token → edit policies → ensure
-**Editor** (or Workers Scripts Write) is granted on Worker **`charterapp`**,
-not only **Workers Containers Write**. Update `CLOUDFLARE_API_TOKEN` if you
-rotated the value, then re-run **Site deploy**. Do not skip deploy and do
-not use a Global API Key.
+Secrets are present, but the token cannot **edit/deploy Worker `charterapp`**.
+Open the Account API token → edit policies → grant **Editor** (or Workers
+Scripts Write) on Worker **`charterapp`**, not only Containers. Update
+`CLOUDFLARE_API_TOKEN` if you rotated it, then re-run **Site deploy**.
+
+**B — Containers API (`/containers/me`)**
+
+```text
+A request to the Cloudflare API (/accounts/.../containers/me) failed.
+```
+
+(often with little or no body). The “Edit Cloudflare Workers” token template
+is **not** enough — Wrangler needs an explicit **Containers** /
+**Workers Containers Write** (and Read if listed) permission on the Account
+API token. Worker Editor alone still fails here after the image builds and the
+script uploads. Add Containers Write, update the GitHub secret, re-run
+**Site deploy**.
+
+Do not skip deploy and do not use a Global API Key. If Containers Write is
+already granted and `/containers/me` still 403s, confirm the account is on
+**Workers Paid** (Containers are not available on Free; Wrangler can report
+that as an opaque auth error).
 
 ### Manual deploy
 
@@ -350,6 +366,7 @@ Use `.env.example` as a checklist. Prefer `wrangler login` locally. Never commit
 | `deploy --dry-run` seems stuck | It is building the Docker image; use `npm run cf:verify` instead |
 | Deploy fails: Docker missing | Start Docker; Dockerfile image builds need a local engine |
 | `No access to the specified service` (Worker `charterapp`) | Secrets exist; token has Containers/Routes but lacks **Editor** (Worker script deploy) on `charterapp`. Follow [Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token), update `CLOUDFLARE_API_TOKEN`, re-run **Site deploy**. Do not use a Global API Key or skip deploy. |
+| `/accounts/.../containers/me` failed (after Docker + Worker upload) | Token lacks **Workers Containers Write** (Workers-only templates omit it). Add Containers Write/Read, update `CLOUDFLARE_API_TOKEN`, re-run. If already granted, check Workers Paid — Free accounts 403 this endpoint opaquely. |
 | `wrangler whoami` fails | Expected without login; verify with `npm run cf:verify`, auth only for deploy |
 | 502 from Worker | Cold start; Containers dashboard logs; `/health` in the image |
 | Unstyled HTML locally | `topcoat asset bundle` then restart so `AssetBundle::load` finds `assets/` |

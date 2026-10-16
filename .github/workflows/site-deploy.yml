@@ -62,11 +62,11 @@ jobs:
             echo "See sites/charterapp.dev/DEPLOY-CLOUDFLARE.md (Continuous deploy)." >&2
             exit 1
           fi
-          echo "Secrets present. If deploy later fails with 'No access to the specified service'"
-          echo "on workers/services/charterapp, the Account API token policies lack Editor"
-          echo "(or Workers Scripts Write) on Worker charterapp — Containers Write alone is not"
-          echo "enough. Also need Workers Containers Write + Workers Routes Write on"
-          echo "charterapp.dev — see sites/charterapp.dev/DEPLOY-CLOUDFLARE.md."
+          echo "Secrets present. Common post-build auth failures:"
+          echo "  • workers/services/charterapp → need Editor (Workers Scripts Write) on Worker charterapp"
+          echo "  • containers/me → need Workers Containers Write (Workers-only token templates omit it)"
+          echo "Also need Workers Routes Write on zone charterapp.dev."
+          echo "See sites/charterapp.dev/DEPLOY-CLOUDFLARE.md (Create the Cloudflare Account API token)."
 
       - name: Deploy Worker + Container
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
