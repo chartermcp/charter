@@ -64,7 +64,7 @@ pub async fn page() -> Result<impl View> {
                     (format!("v{CHARTER_RELEASE}"))
                 </a>
                 <h1>"An API runtime built for MCP"</h1>
-                <p class="lead">"One config file, one binary, every interface your API needs."</p>
+                <p class="lead">"One config file, one binary. An API with REST, OpenAPI, Docs, LLMs, and MCP — that agents or people can call."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>
@@ -77,10 +77,10 @@ pub async fn page() -> Result<impl View> {
 
             <section id="features" class="wrap features" aria-labelledby="features-title">
                 <div class="section-head">
-                    <h2 id="features-title">"Also included"</h2>
+                    <h2 id="features-title">"Once the runtime is up"</h2>
                     <span class="count">"7 features"<span class="count-arrow" aria-hidden="true">" →"</span></span>
                 </div>
-                <ul class="rail" tabindex="0" aria-label="Also included">
+                <ul class="rail" tabindex="0" aria-label="Once the runtime is up">
                     for feature in FEATURES {
                         <li class="card">
                             <span class="num">(feature.num)</span>
@@ -104,7 +104,7 @@ pub async fn page() -> Result<impl View> {
                     >
                 </picture>
                 <h2>"Bring your own schema."</h2>
-                <p>"Install once. Serve every interface."</p>
+                <p>"One binary. REST, OpenAPI, Docs, LLMs, and MCP from that definition."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                 </div>
@@ -116,7 +116,9 @@ pub async fn page() -> Result<impl View> {
 
 #[component]
 async fn terminal_demo() -> Result<impl View> {
-    // Mirrors the real `charter dev` banner (crates/cli/src/commands/dev.rs).
+    // Shape matches `crates/cli/src/commands/dev.rs` surface_banner +
+    // credentials_block. Secrets are fake placeholders, not live values.
+    // Version tracks CHARTER_RELEASE (same as the hero Alpha pill).
     Ok(view! {
         <section class="wrap terminal-section" aria-label="Example: charter dev">
             <div class="terminal">
@@ -132,7 +134,17 @@ async fn terminal_demo() -> Result<impl View> {
                     <span class="t-ok">"✓"</span>" Docs      "<span class="t-muted">"http://localhost:3000/docs"</span>"\n"
                     <span class="t-ok">"✓"</span>" LLMs      "<span class="t-muted">"http://localhost:3000/llms.txt"</span>"\n"
                     <span class="t-ok">"✓"</span>" MCP       "<span class="t-bright">"http://localhost:3000/mcp"</span>"\n"
-                    <span class="t-ok">"✓"</span>" Worker    "<span class="t-dim">"queues: default, imports, webhooks"</span>
+                    <span class="t-ok">"✓"</span>" Worker    "<span class="t-dim">"queues: default, imports, webhooks"</span>"\n\n"
+                    "Seeded a control-plane admin (shown once):\n"
+                    "  email     "<span class="t-muted">"dev@local.host"</span>"\n"
+                    "  password  "<span class="t-dim">"xXxExamplePass01"</span>"\n"
+                    "  api key   "<span class="t-dim">"crt_example"</span>"\n\n"
+                    "curl \\\n"
+                    "  -H \"authorization: Bearer crt_example\" \\\n"
+                    "  "<span class="t-muted">"http://localhost:3000/registry/resources"</span>"\n\n"
+                    <span class="t-dim">"listening on http://127.0.0.1:3000"</span>"\n"
+                    <span class="t-dim">"starting embedded queue worker"</span>"\n"
+                    <span class="t-dim">"queue.worker: started"</span>
                 </pre>
             </div>
         </section>
@@ -145,7 +157,7 @@ async fn pillars() -> Result<impl View> {
         <section class="wrap pillars" aria-label="Why Charter">
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"MCP first, not bolted on."</h2>
+                    <h2>"MCP is native, not bolted on."</h2>
                     <p>
                         "Charter was designed for agents and humans alike. MCP, REST and the CLI act on the same resources and the same permission rules, so the record an agent reads over MCP is the record your API returns."
                     </p>
@@ -177,7 +189,7 @@ async fn pillars() -> Result<impl View> {
 
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"One file. Nothing generated."</h2>
+                    <h2>"One file is the whole API."</h2>
                     <p>
                         "Resources, fields, validation and permissions live in "<code>"charter.toml"</code>". Charter reads it and serves the API. There are no models or controllers to keep in step."
                     </p>
@@ -210,7 +222,7 @@ async fn pillars() -> Result<impl View> {
 
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"Deploy the runtime. Apply the config."</h2>
+                    <h2>"Deploy the runtime. Apply the schema."</h2>
                     <p>
                         "Charter starts on an embedded SQLite database. Set "<code>"DATABASE_URL"</code>" to use your own. Deploy the same binary to a container host — Kubernetes or otherwise — then apply your config. You do not wrap your schema into an image."
                     </p>

@@ -12,7 +12,7 @@ pub fn meta_for_path(path: &str) -> PageMeta {
     match path {
         "/" => PageMeta {
             title: "Charter — An API runtime built for MCP",
-            description: "Open source API runtime, now in alpha. One config file becomes an MCP server, a REST API, an OpenAPI spec and docs.",
+            description: "One config file, one binary. An API with REST, OpenAPI, Docs, LLMs, and MCP — that agents or people can call.",
         },
         "/changelog" => PageMeta {
             title: "Changelog — Charter",
