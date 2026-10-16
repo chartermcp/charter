@@ -1,0 +1,5 @@
+{
+  "name": "charterapp-container-worker",
+  "private": true,
+  "type": "module"
+}

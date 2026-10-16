@@ -1,0 +1,10 @@
+---
+eyebrow: Interfaces
+title: REST API
+lead: Every resource gets REST endpoints built from the same definition as MCP and the CLI.
+description: Charter’s REST API.
+draft: true
+open_questions: Which JSON:API features are in scope for v1?|How are list filters and pagination expressed?
+next_href: /docs/cli/
+next_title: CLI
+---

@@ -1,0 +1,320 @@
+---
+name: Charter
+description: An API runtime built for MCP. One config file, one binary, every interface your API needs.
+colors:
+  signal-red: "#E5483B"
+  signal-red-deep: "#C93A2E"
+  signal-glow: "rgba(229, 72, 59, 0.12)"
+  signal-selection: "rgba(229, 72, 59, 0.32)"
+  midnight-plum: "#0F0A16"
+  plum-surface: "#191223"
+  plum-line: "#2A2038"
+  plum-line-strong: "#3F3154"
+  bone-white: "#FAFAFA"
+  pale-zinc: "#D4D4D8"
+  fog-gray: "#A1A1AA"
+  dusk-gray: "#82828C"
+  terminal-green: "#4ADE80"
+  terminal-fg: "#E4E4E7"
+  ink-black: "#09090B"
+  pure-white: "#FFFFFF"
+  nav-hover: "rgba(255, 255, 255, 0.03)"
+  nav-active: "rgba(255, 255, 255, 0.06)"
+  lilac-mist: "#F6F2F9"
+  lilac-line: "#E5DDED"
+  lilac-line-strong: "#C9BED8"
+  plum-ink: "#18121F"
+  plum-ink-soft: "#3D3648"
+  plum-ink-muted: "#57516A"
+  plum-ink-faint: "#6F6880"
+  forest-green: "#15803D"
+typography:
+  display:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "clamp(40px, 6vw, 68px)"
+    fontWeight: 600
+    lineHeight: 1.04
+    letterSpacing: "-0.03em"
+  headline:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "clamp(36px, 5vw, 52px)"
+    fontWeight: 600
+    lineHeight: 1.05
+    letterSpacing: "-1.6px"
+  headline-cta:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "40px"
+    fontWeight: 600
+    lineHeight: 1.1
+    letterSpacing: "-1.2px"
+  section-title:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "32px"
+    fontWeight: 600
+    letterSpacing: "-0.8px"
+  title:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "26px"
+    fontWeight: 600
+    lineHeight: 1.2
+    letterSpacing: "-0.6px"
+  lead:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "24px"
+    fontWeight: 400
+    lineHeight: 1.4
+  body:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "18px"
+    fontWeight: 400
+    lineHeight: 1.55
+  body-ui:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 500
+  label:
+    fontFamily: "Geist Mono, ui-monospace, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+  label-caps:
+    fontFamily: "Geist Mono, ui-monospace, monospace"
+    fontSize: "12px"
+    fontWeight: 400
+    letterSpacing: "0.6px"
+  code:
+    fontFamily: "Geist Mono, ui-monospace, monospace"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.85
+rounded:
+  xs: "6px"
+  sm: "8px"
+  md: "10px"
+  lg: "12px"
+  xl: "14px"
+  full: "50%"
+spacing:
+  gutter: "24px"
+  container: "1120px"
+  gap-xs: "8px"
+  gap-sm: "12px"
+  gap-md: "16px"
+  gap-lg: "24px"
+  section-sm: "64px"
+  section-md: "96px"
+  section-lg: "120px"
+components:
+  button-primary:
+    backgroundColor: "{colors.bone-white}"
+    textColor: "{colors.ink-black}"
+    typography: "{typography.body-ui}"
+    rounded: "{rounded.md}"
+    padding: "14px 22px"
+  button-primary-hover:
+    backgroundColor: "{colors.pure-white}"
+    textColor: "{colors.ink-black}"
+  button-ghost:
+    textColor: "{colors.bone-white}"
+    typography: "{typography.body-ui}"
+    rounded: "{rounded.md}"
+    padding: "14px 22px"
+  button-small:
+    rounded: "{rounded.sm}"
+    padding: "10px 16px"
+  feature-card:
+    backgroundColor: "{colors.plum-surface}"
+    rounded: "{rounded.xl}"
+    padding: "28px 24px"
+    width: "min(320px, 82%)"
+  button-ghost-hover:
+    backgroundColor: "{colors.nav-hover}"
+    textColor: "{colors.bone-white}"
+  terminal:
+    backgroundColor: "{colors.plum-surface}"
+    textColor: "{colors.terminal-fg}"
+    typography: "{typography.code}"
+    rounded: "{rounded.xl}"
+    padding: "28px 28px 32px"
+  docs-nav-item:
+    textColor: "{colors.fog-gray}"
+    rounded: "{rounded.sm}"
+    padding: "6px 10px"
+  docs-nav-item-hover:
+    backgroundColor: "{colors.nav-hover}"
+    textColor: "{colors.bone-white}"
+  docs-nav-item-active:
+    backgroundColor: "{colors.nav-active}"
+    textColor: "{colors.bone-white}"
+  standard-card:
+    backgroundColor: "{colors.plum-surface}"
+    rounded: "{rounded.lg}"
+    padding: "20px"
+  next-link:
+    textColor: "{colors.bone-white}"
+    rounded: "{rounded.lg}"
+    padding: "20px 24px"
+  draft-note:
+    backgroundColor: "{colors.plum-surface}"
+    textColor: "{colors.pale-zinc}"
+    rounded: "{rounded.lg}"
+    padding: "16px 18px"
+---
+
+# Design System: Charter
+
+## Overview
+
+**Creative North Star: "The Signal Lamp"**
+
+Charter's site is a dark, warm room with one small light on. The ground is Midnight Plum, a near-black with a violet cast. In the top-left corner a single soft red glow warms it, like a lamp left on at a late working session. Everything else is quiet: hairline plum rules, muted gray prose, and Geist set tight and confident. Against that, Signal Red appears only in small marks: the terminal's status dot, the `$` prompt, the feature numerals, the docs eyebrow, the "next" arrow and the focus ring. These read as status lights, and they mean something because there are so few of them.
+
+The mood is warm, nocturnal and focused. Pages are spacious and unhurried, with 96 to 120px between sections, one idea per band and plenty of dark around the important parts. The real product is the hero object. A terminal session running `charter dev` takes the place an illustration usually would, and in this system it is the main piece of imagery.
+
+There is also a light theme, applied automatically through `prefers-color-scheme`. It inverts the room to Lilac Mist and Plum Ink and keeps the same structure and restraint. The terminal stays dark in both themes, because it is the hero image and a terminal is dark. Signal Red deepens slightly when it is used as text on light grounds.
+
+**Key Characteristics:**
+- A near-black violet ground warmed by a single radial red glow.
+- Signal Red is used only as small signals (text, dots, numerals, rings), never as a field of color.
+- The primary action is an inverted solid: the text color becomes the button.
+- Depth comes from surface tone and 1px plum lines.
+- Geist for words, Geist Mono for anything the machine says (labels, numerals, paths, terminal output).
+- The real product (terminal output, config, brand mark) is the only imagery.
+
+## Colors
+
+A violet-tinted near-black with zinc grays for text and one hot red-orange signal.
+
+### Primary
+- **Signal Red** (`signal-red`): the system's single accent, used in the same value in both themes. It marks the terminal status dot, the `$` prompt, the feature card numerals (`01`–`11`), docs eyebrows, the labels on the standards cards, the next-page arrow and the 2px focus outline. It always appears as a small mark.
+- **Signal Red Deep** (`signal-red-deep`): the light-theme text form of the accent (`--accent-text`). It is used for numerals, eyebrows, labels and arrows on light grounds, where full Signal Red only reaches 3.95:1. Dots, the prompt and the focus ring keep Signal Red.
+- **Signal Selection** (`signal-selection`): text-selection highlight, Signal Red at 32% alpha (22% in light mode).
+- **Signal Glow** (`signal-glow`): Signal Red at 12% alpha (10% in light mode), used only for the one radial wash on `body` (1100×560px at 12% / -6%, fading out by 70%).
+
+### Neutral (dark theme, default)
+- **Midnight Plum** (`midnight-plum`): the page ground.
+- **Plum Surface** (`plum-surface`): one step up. Used for the terminal, feature cards, standards cards, the draft note and the changelog empty state.
+- **Plum Line** (`plum-line`): the default hairline. It goes on card and terminal borders, the header rule, the footer rule and the dividers between article sections.
+- **Plum Line Strong** (`plum-line-strong`): a more emphatic hairline, used for ghost-button borders, the next-page link, the draft note and the rail scrollbar thumb.
+- **Bone White** (`bone-white`): headings, active navigation, the bright terminal text and the primary button fill.
+- **Pale Zinc** (`pale-zinc`): docs lead paragraphs and draft-note text, a little brighter than body text.
+- **Fog Gray** (`fog-gray`): body prose, links at rest, card descriptions and the hero lead.
+- **Dusk Gray** (`dusk-gray`): the faintest text, kept at or above 4.5:1 on both ground and surface. Used for the footer, docs nav group labels, the feature count, the "Next" kicker and dim terminal output.
+- **Terminal Green** (`terminal-green`): only for the `✓` success ticks in terminal output.
+- **Ink Black** (`ink-black`): the text on the primary button.
+
+### Neutral (light theme)
+- **Lilac Mist** (`lilac-mist`) is the ground and **Pure White** (`pure-white`) is the surface.
+- **Lilac Line** / **Lilac Line Strong** are the hairlines.
+- **Plum Ink**, **Plum Ink Soft**, **Plum Ink Muted** and **Plum Ink Faint** map to text, soft, muted and faint.
+- **Forest Green** (`forest-green`) is the light-theme `--ok`. The terminal keeps Terminal Green because it stays dark.
+- Plum Ink Muted and Plum Ink Faint are tuned to 6.8:1 and 4.8:1 on Lilac Mist, so the gray steps stay distinct and both pass AA.
+- The primary button inverts: a Plum Ink fill with Bone White text, darkening to Ink Black on hover.
+
+### Named Rules
+**The Signal Lamp Rule.** Signal Red is a status light, not paint. If you can see red from across the room, there is too much of it.
+
+**The Readable Signal Rule.** When red carries text, it uses `--accent-text`, so it passes 4.5:1 in either theme. `--accent` is for non-text marks (dot, prompt, focus ring).
+
+**The Token Rule.** Every color comes from the `:root` custom properties in `assets/styles.css`, and their names (`--bg`, `--surface`, `--line`, `--line-strong`, `--accent`, `--text*`) are kept as they are. A new color means a new token in both themes, never a one-off value.
+
+## Typography
+
+**Display Font:** Geist (with system-ui, sans-serif)
+**Body Font:** Geist (with system-ui, sans-serif)
+**Label/Mono Font:** Geist Mono (with ui-monospace, monospace)
+
+**Character:** Geist does the talking: large weight-600 headlines with tight negative tracking, and plain 18px prose. Geist Mono marks anything that comes from the machine: numerals, eyebrows, paths, group labels, counts and terminal output. Both are self-hosted with `font-display: swap`.
+
+### Hierarchy
+- **Display** (600, `clamp(40px, 6vw, 68px)`, 1.04, -0.03em tracking, balanced wrapping): the landing hero headline only, capped at 860px wide. The tracking is in em units so it stays proportional at the 40px minimum.
+- **Headline** (600, `clamp(36px, 5vw, 52px)`, 1.05, -1.6px): docs article and Download page titles. The closing CTA uses a fixed 40px / -1.2px variant.
+- **Section title** (600, 32px, -0.8px): landing section heads such as "Key features".
+- **Title** (600, 26px, 1.2, -0.6px): docs article `h2`s. Feature card titles are 18px at weight 500.
+- **Lead** (400, 24px on the landing page, 22px in docs, 1.4): the paragraph that follows a headline, at most 560px wide on the landing page.
+- **Body** (400, 18px, 1.55): docs prose in a 720px article column. Cards and the CTA use a tighter 18px / 1.3.
+- **UI** (500, 16px): nav, buttons and the footer.
+- **Label** (Geist Mono, 13px; 12px uppercase with 0.6px tracking for nav group labels): eyebrows, numerals, counts and kickers.
+- **Code** (Geist Mono, 14px, 1.85): terminal output. The generous leading lets each line of output read as its own row.
+
+### Named Rules
+**The Machine Voice Rule.** Text the machine produces or numbers (paths, counts, numerals, eyebrows, terminal output) is set in Geist Mono. Everything people say is set in Geist.
+
+## Layout
+
+There is a single centered column with a 1120px maximum width and 24px side gutters on every page. Landing sections stack vertically with large breathing room: the hero starts 104px from the top, and sections close with 120px of bottom padding (96px before the CTA). Content inside a band aligns left. Only the closing CTA is centered.
+
+Docs use a two-part flex layout: a 220–260px sidebar nav and an article column of up to 720px, separated by a 56px gap. When space runs out, the layout wraps to a single column.
+
+The features list changes form with the input. From 900px up it is a wrapping grid (`repeat(auto-fill, minmax(240px, 1fr))`), so every feature is visible at once. Below 900px it is a horizontal snap rail of `min(320px, 82%)` cards that scrolls inside its own box, fades over its last 28px to show there is more, and can take keyboard focus. The "→" in the feature count appears only in the rail form. At 640px and below, section padding tightens (hero 56px top, sections 88px bottom). The terminal widens 8px into the gutters, and its type scales `clamp(11px, 3.1vw, 14px)` so the longest output line fits at 375px. At 375px wide the page itself never scrolls sideways (`overflow-x: clip` on `html` and `body`). Wide content such as the rail and the terminal `pre` scrolls internally. Below 480px the wordmark is hidden and only the mark remains in the header.
+
+## Elevation & Depth
+
+The system is flat. No shadows appear anywhere. Depth comes from two tones, Midnight Plum for the ground and Plum Surface for objects, with a 1px Plum Line around each object. A stronger line (Plum Line Strong) marks things you can act on, such as ghost buttons and the next-page link. The only atmospheric depth is the single radial Signal Glow behind the hero.
+
+## Shapes
+
+Corners are gently rounded on a small stepped scale. The larger the object, the rounder its corners:
+- 14px for the terminal and feature cards.
+- 12px for docs callouts, standards cards and the next-page link.
+- 10px for buttons, 8px for small buttons and nav items.
+- 6px for the focus ring.
+
+The only full circle is the 10px terminal status dot. Borders are always 1px solid hairlines.
+
+## Components
+
+### Buttons
+Refined and restrained. They are solid or outlined, with no gradient, shadow or motion.
+- **Shape:** gently rounded (10px). The small variant uses 8px.
+- **Primary:** an inverted solid, with the theme's text color as the fill and Ink Black text. Padding is 14px × 22px, in Geist at 16px and weight 500.
+- **Hover:** in dark mode the fill brightens to Pure White. In light mode it deepens to Ink Black.
+- **Ghost:** a transparent fill with Bone White text and a 1px Plum Line Strong border, at the same size as the primary. On hover the border lightens to Dusk Gray and a 3% wash fills the button.
+- **Focus:** a 2px Signal Red outline offset by 3px, with a 6px radius, on every focusable element (`:focus-visible`), not only links.
+- Every Download button links to the one shared `DOWNLOAD_HREF`.
+
+### Cards / Containers
+- **Feature card:** Plum Surface with a 1px Plum Line border, 14px corners and 28×24px padding. It has a minimum height of 210px and a vertical stack with a 10px gap: a Signal Red mono numeral, then an 18px/500 title, then an 18px Fog Gray description.
+- **Standards card (docs):** the same recipe on a smaller scale, with 12px corners, 20px padding and a Signal Red mono label. These sit in an auto-fit grid with columns of at least 200px.
+- **Draft note / empty state:** Plum Surface, 12px corners, a Plum Line Strong (or Plum Line) border, and Pale Zinc or Fog Gray text.
+
+### Navigation
+- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Docs, Changelog, Download) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page. On docs pages a 1px Plum Line runs along the bottom of the header.
+- **Docs sidebar:** groups have mono uppercase Dusk Gray labels. Items are 15px with 6×10px padding and 8px corners. Hover adds a 3% white wash and the active item a 6% white wash, with weight 500 and Bone White text.
+- **Footer:** Dusk Gray text above a 1px top rule, with a 20px brand mark at 55% opacity.
+
+### Terminal (signature component)
+The hero object of the system: a real `charter dev` session.
+- The terminal has its own `--terminal-*` tokens, which are identical in both themes, so it stays dark on the light page.
+- The frame is Plum Surface with a 1px Plum Line border, 14px corners and clipped overflow.
+- The title bar holds a 10px Signal Red dot and a 12px mono Dusk/Fog path (`~/acme-api`), above a hairline rule.
+- The body is Geist Mono at 14px / 1.85 with 28px padding. Within it, the `$` prompt is Signal Red, success ticks are Terminal Green, and the key URL and version are Bone White at weight 500. Secondary URLs are Fog Gray and annotations are Dusk Gray.
+- Output has no leading indent and an 8-character label column, so the longest line is 44 characters.
+- Below 340px it scrolls horizontally inside its own frame, which can take keyboard focus.
+
+### Pillar (landing)
+The three positioning claims each get a two-column band: the claim on the left (5fr) and the proof on the right (7fr), with a 56px gap and a 1px Plum Line between bands.
+- **Copy:** a 32px/600 headline (-0.025em, balanced wrapping) over 18px Fog Gray body text capped at 44ch. Inline `code` is set in Geist Mono in Bone White. On desktop the copy column stays in view (`top: 32px`) while the proof scrolls past.
+- **Proof panel:** uses the same `--terminal-*` tokens as the terminal, so it is dark in both themes. It has 14px corners, a 12px mono caption bar with no status dot (the dot belongs to the hero terminal), and 13px/1.7 mono content. Comments are dim, structural keys use the terminal foreground, and values are bright.
+- **Environment comparison:** two side-by-side blocks on Plum Surface, each a mono definition list. The one value that differs between them is in `--accent-text`, which is Signal Red pointing at the only change.
+- Below 860px each band stacks into one column. Below 640px the proof panels widen 8px into the gutters and drop to 12px type.
+
+### Next-page link (docs)
+A full-width outlined row: a 1px Plum Line Strong border, 12px corners and 20×24px padding. It holds a mono "Next" kicker, an 18px/500 title and a Signal Red arrow. On hover the border lightens to Dusk Gray.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** treat `mockup/site/` as the visual source of truth. Match it before improving on it.
+- **Do** draw every color from the `:root` tokens and define any new token in both the dark and light themes.
+- **Do** keep Signal Red to small marks: text, numerals, dots, arrows and the focus ring. Use `--accent-text` when the red is text.
+- **Do** use the inverted solid for the one primary action in a band, and the ghost button for the secondary one.
+- **Do** set machine-produced text (paths, numerals, labels, terminal output) in Geist Mono.
+- **Do** show the real product (terminal output, `charter.toml`, responses) where imagery is needed.
+- **Do** keep pages free of sideways scrolling at 375px, and scroll wide content inside its own box.
+- **Do** give every interactive element the 2px Signal Red focus outline.
+- **Do** use the brand SVGs from `assets/brand/` as they are, choosing the on-dark or on-light mark through `prefers-color-scheme`.
+
+### Don't:
+- **Don't** use illustrations or stock art. The product and the brand mark are the only imagery.
+- **Don't** introduce hard-coded colors outside the token set, or rename the existing tokens.
+- **Don't** alter, recolor or redraw the brand marks.

@@ -1,0 +1,21 @@
+//! Shared site constants. Hosting stays configurable via env.
+
+/// Shared Download target used by every Download button/link.
+pub const DOWNLOAD_HREF: &str = "/download/";
+
+/// Production origin for absolute OG URLs when `SITE_ORIGIN` is unset.
+pub const DEFAULT_SITE_ORIGIN: &str = "https://charterapp.dev";
+
+pub fn site_origin() -> String {
+    std::env::var("SITE_ORIGIN").unwrap_or_else(|_| DEFAULT_SITE_ORIGIN.to_owned())
+}
+
+pub fn absolute_url(path: &str) -> String {
+    let origin = site_origin();
+    let origin = origin.trim_end_matches('/');
+    if path.starts_with('/') {
+        format!("{origin}{path}")
+    } else {
+        format!("{origin}/{path}")
+    }
+}

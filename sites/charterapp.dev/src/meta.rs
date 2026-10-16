@@ -1,0 +1,92 @@
+//! Per-route title + description for layout `<head>` / OG tags.
+
+pub struct PageMeta {
+    pub title: &'static str,
+    pub description: &'static str,
+}
+
+pub fn meta_for_path(path: &str) -> PageMeta {
+    let path = path.trim_end_matches('/');
+    let path = if path.is_empty() { "/" } else { path };
+
+    match path {
+        "/" => PageMeta {
+            title: "Charter — An API runtime built for MCP",
+            description: "One config file, one binary, every interface your API needs.",
+        },
+        "/changelog" => PageMeta {
+            title: "Changelog — Charter",
+            description: "Previous Charter releases and their notes.",
+        },
+        "/download" => PageMeta {
+            title: "Download — Charter",
+            description: "Download Charter.",
+        },
+        "/docs" | "/docs/why-charter" => PageMeta {
+            title: "Why Charter — Charter docs",
+            description: "Why Charter: an API runtime built for MCP.",
+        },
+        "/docs/install" => PageMeta {
+            title: "Install — Charter docs",
+            description: "Install Charter.",
+        },
+        "/docs/quickstart" => PageMeta {
+            title: "Quickstart — Charter docs",
+            description: "Get started with Charter.",
+        },
+        "/docs/config-file" => PageMeta {
+            title: "Config file — Charter docs",
+            description: "The Charter config file.",
+        },
+        "/docs/resources" => PageMeta {
+            title: "Resources — Charter docs",
+            description: "Charter resources.",
+        },
+        "/docs/roles-and-permissions" => PageMeta {
+            title: "Roles and permissions — Charter docs",
+            description: "Roles and permissions in Charter.",
+        },
+        "/docs/mcp" => PageMeta {
+            title: "MCP — Charter docs",
+            description: "Charter’s MCP interface.",
+        },
+        "/docs/rest-api" => PageMeta {
+            title: "REST API — Charter docs",
+            description: "Charter’s REST API.",
+        },
+        "/docs/cli" => PageMeta {
+            title: "CLI — Charter docs",
+            description: "The Charter CLI.",
+        },
+        "/docs/openapi" => PageMeta {
+            title: "OpenAPI — Charter docs",
+            description: "OpenAPI in Charter.",
+        },
+        "/docs/errors" => PageMeta {
+            title: "Errors — Charter docs",
+            description: "Charter error codes.",
+        },
+        _ => PageMeta {
+            title: "Charter",
+            description: "An API runtime built for MCP.",
+        },
+    }
+}
+
+pub fn docs_slug(path: &str) -> Option<&'static str> {
+    let path = path.trim_end_matches('/');
+    match path {
+        "/docs" | "/docs/why-charter" => Some("why-charter"),
+        "/docs/install" => Some("install"),
+        "/docs/quickstart" => Some("quickstart"),
+        "/docs/config-file" => Some("config-file"),
+        "/docs/resources" => Some("resources"),
+        "/docs/roles-and-permissions" => Some("roles-and-permissions"),
+        "/docs/mcp" => Some("mcp"),
+        "/docs/rest-api" => Some("rest-api"),
+        "/docs/cli" => Some("cli"),
+        "/docs/openapi" => Some("openapi"),
+        "/docs/errors" => Some("errors"),
+        _ => None,
+    }
+}

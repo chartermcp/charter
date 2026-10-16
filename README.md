@@ -80,6 +80,13 @@ Charter ships with an MCP server. Connect Claude Desktop or ChatGPT desktop, des
 
 Resource and field definitions generate an OpenAPI spec automatically, in JSON or YAML. Charter also serves human-readable docs at `/docs`. If you just want to understand one endpoint, that page is easier to read than the raw OpenAPI file.
 
+## Website
+
+The public marketing site and docs at [charterapp.dev](https://charterapp.dev)
+live in [`sites/charterapp.dev/`](sites/charterapp.dev/) (separate Cargo package,
+not a workspace member). Product API docs remain at the runtime `/docs` route
+above. Local site work: `just site-dev` / `just site-verify` / `just site-deploy`.
+
 ## Observability
 
 Charter has OpenTelemetry support built in. Endpoints, resources, errors, slow queries, and per-field validation failures are all reported without you adding any instrumentation.

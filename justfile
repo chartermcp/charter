@@ -120,3 +120,41 @@ cov-summary:
 # Remove build artifacts.
 clean:
     cargo clean
+
+# --- marketing site (sites/charterapp.dev; not a Cargo workspace member) ----
+
+site := "sites/charterapp.dev"
+
+# Local Topcoat dev server for the marketing site.
+site-dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ site }}
+    command -v topcoat >/dev/null 2>&1 || cargo install topcoat-cli --locked
+    topcoat asset bundle
+    topcoat dev
+
+# Release binary + asset bundle for the marketing site.
+site-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ site }}
+    command -v topcoat >/dev/null 2>&1 || cargo install topcoat-cli --locked
+    cargo build --release --locked
+    topcoat asset bundle --release
+
+# Fast Wrangler dry-run (Worker bundle only; no Cloudflare auth, no Docker image).
+site-verify:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ site }}
+    npm install
+    npm run cf:verify
+
+# Deploy Worker + Container to Cloudflare (Docker + CLOUDFLARE_API_TOKEN or wrangler login).
+site-deploy:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ site }}
+    npm install
+    npm run deploy

@@ -1,0 +1,432 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-14T20:27:06.530Z",
+  "title": "Design System: Charter",
+  "extensions": {
+    "colorMeta": {
+      "signal-red": {
+        "role": "primary",
+        "displayName": "Signal Red",
+        "canonical": "oklch(62.3% 0.196 28.7)",
+        "tonalRamp": [
+          "oklch(15% 0.196 28.7)",
+          "oklch(25% 0.196 28.7)",
+          "oklch(35% 0.196 28.7)",
+          "oklch(45% 0.196 28.7)",
+          "oklch(58% 0.196 28.7)",
+          "oklch(70% 0.196 28.7)",
+          "oklch(82% 0.196 28.7)",
+          "oklch(95% 0.196 28.7)"
+        ]
+      },
+      "midnight-plum": {
+        "role": "neutral",
+        "displayName": "Midnight Plum",
+        "canonical": "oklch(15.8% 0.026 302.7)",
+        "tonalRamp": [
+          "oklch(15% 0.026 302.7)",
+          "oklch(25% 0.026 302.7)",
+          "oklch(35% 0.026 302.7)",
+          "oklch(45% 0.026 302.7)",
+          "oklch(58% 0.026 302.7)",
+          "oklch(70% 0.026 302.7)",
+          "oklch(82% 0.026 302.7)",
+          "oklch(95% 0.026 302.7)"
+        ]
+      },
+      "plum-surface": {
+        "role": "neutral",
+        "displayName": "Plum Surface",
+        "canonical": "oklch(20.0% 0.035 302.3)",
+        "tonalRamp": [
+          "oklch(15% 0.035 302.3)",
+          "oklch(25% 0.035 302.3)",
+          "oklch(35% 0.035 302.3)",
+          "oklch(45% 0.035 302.3)",
+          "oklch(58% 0.035 302.3)",
+          "oklch(70% 0.035 302.3)",
+          "oklch(82% 0.035 302.3)",
+          "oklch(95% 0.035 302.3)"
+        ]
+      },
+      "plum-line": {
+        "role": "neutral",
+        "displayName": "Plum Line",
+        "canonical": "oklch(26.7% 0.046 302.6)",
+        "tonalRamp": [
+          "oklch(15% 0.046 302.6)",
+          "oklch(25% 0.046 302.6)",
+          "oklch(35% 0.046 302.6)",
+          "oklch(45% 0.046 302.6)",
+          "oklch(58% 0.046 302.6)",
+          "oklch(70% 0.046 302.6)",
+          "oklch(82% 0.046 302.6)",
+          "oklch(95% 0.046 302.6)"
+        ]
+      },
+      "plum-line-strong": {
+        "role": "neutral",
+        "displayName": "Plum Line Strong",
+        "canonical": "oklch(34.5% 0.062 301.7)",
+        "tonalRamp": [
+          "oklch(15% 0.062 301.7)",
+          "oklch(25% 0.062 301.7)",
+          "oklch(35% 0.062 301.7)",
+          "oklch(45% 0.062 301.7)",
+          "oklch(58% 0.062 301.7)",
+          "oklch(70% 0.062 301.7)",
+          "oklch(82% 0.062 301.7)",
+          "oklch(95% 0.062 301.7)"
+        ]
+      },
+      "bone-white": {
+        "role": "neutral",
+        "displayName": "Bone White",
+        "canonical": "oklch(98.5% 0 0)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(58% 0 0)",
+          "oklch(70% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "pale-zinc": {
+        "role": "neutral",
+        "displayName": "Pale Zinc",
+        "canonical": "oklch(87.1% 0.005 286.3)",
+        "tonalRamp": [
+          "oklch(15% 0.005 286.3)",
+          "oklch(25% 0.005 286.3)",
+          "oklch(35% 0.005 286.3)",
+          "oklch(45% 0.005 286.3)",
+          "oklch(58% 0.005 286.3)",
+          "oklch(70% 0.005 286.3)",
+          "oklch(82% 0.005 286.3)",
+          "oklch(95% 0.005 286.3)"
+        ]
+      },
+      "fog-gray": {
+        "role": "neutral",
+        "displayName": "Fog Gray",
+        "canonical": "oklch(71.2% 0.013 286.1)",
+        "tonalRamp": [
+          "oklch(15% 0.013 286.1)",
+          "oklch(25% 0.013 286.1)",
+          "oklch(35% 0.013 286.1)",
+          "oklch(45% 0.013 286.1)",
+          "oklch(58% 0.013 286.1)",
+          "oklch(70% 0.013 286.1)",
+          "oklch(82% 0.013 286.1)",
+          "oklch(95% 0.013 286.1)"
+        ]
+      },
+      "dusk-gray": {
+        "role": "neutral",
+        "displayName": "Dusk Gray",
+        "canonical": "oklch(61.0% 0.015 285.9)",
+        "tonalRamp": [
+          "oklch(15% 0.015 285.9)",
+          "oklch(25% 0.015 285.9)",
+          "oklch(35% 0.015 285.9)",
+          "oklch(45% 0.015 285.9)",
+          "oklch(58% 0.015 285.9)",
+          "oklch(70% 0.015 285.9)",
+          "oklch(82% 0.015 285.9)",
+          "oklch(95% 0.015 285.9)"
+        ]
+      },
+      "terminal-green": {
+        "role": "status",
+        "displayName": "Terminal Green",
+        "canonical": "oklch(80.0% 0.182 151.7)",
+        "tonalRamp": [
+          "oklch(15% 0.182 151.7)",
+          "oklch(25% 0.182 151.7)",
+          "oklch(35% 0.182 151.7)",
+          "oklch(45% 0.182 151.7)",
+          "oklch(58% 0.182 151.7)",
+          "oklch(70% 0.182 151.7)",
+          "oklch(82% 0.182 151.7)",
+          "oklch(95% 0.182 151.7)"
+        ]
+      },
+      "lilac-mist": {
+        "role": "neutral",
+        "displayName": "Lilac Mist (light ground)",
+        "canonical": "oklch(96.6% 0.010 311.2)",
+        "tonalRamp": [
+          "oklch(15% 0.01 311.2)",
+          "oklch(25% 0.01 311.2)",
+          "oklch(35% 0.01 311.2)",
+          "oklch(45% 0.01 311.2)",
+          "oklch(58% 0.01 311.2)",
+          "oklch(70% 0.01 311.2)",
+          "oklch(82% 0.01 311.2)",
+          "oklch(95% 0.01 311.2)"
+        ]
+      },
+      "plum-ink": {
+        "role": "neutral",
+        "displayName": "Plum Ink (light text)",
+        "canonical": "oklch(19.6% 0.027 305.2)",
+        "tonalRamp": [
+          "oklch(15% 0.027 305.2)",
+          "oklch(25% 0.027 305.2)",
+          "oklch(35% 0.027 305.2)",
+          "oklch(45% 0.027 305.2)",
+          "oklch(58% 0.027 305.2)",
+          "oklch(70% 0.027 305.2)",
+          "oklch(82% 0.027 305.2)",
+          "oklch(95% 0.027 305.2)"
+        ]
+      },
+      "signal-red-deep": {
+        "role": "primary",
+        "displayName": "Signal Red Deep (light-theme text red)",
+        "canonical": "oklch(56.0% 0.182 29.0)",
+        "tonalRamp": [
+          "oklch(15% 0.182 29.0)",
+          "oklch(25% 0.182 29.0)",
+          "oklch(35% 0.182 29.0)",
+          "oklch(45% 0.182 29.0)",
+          "oklch(58% 0.182 29.0)",
+          "oklch(70% 0.182 29.0)",
+          "oklch(82% 0.182 29.0)",
+          "oklch(95% 0.182 29.0)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Landing hero headline only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Docs article and Download page titles."
+      },
+      "headline-cta": {
+        "displayName": "CTA Headline",
+        "purpose": "Closing call-to-action band."
+      },
+      "section-title": {
+        "displayName": "Section Title",
+        "purpose": "Landing section heads."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Docs article h2."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "Paragraph under a headline; 24px landing, 22px docs."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Docs prose in a 720px column."
+      },
+      "body-ui": {
+        "displayName": "UI",
+        "purpose": "Nav, buttons, footer."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Mono eyebrows, numerals, counts, kickers."
+      },
+      "label-caps": {
+        "displayName": "Caps Label",
+        "purpose": "Docs nav group labels."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Terminal output."
+      }
+    },
+    "shadows": [],
+    "gradients": [
+      {
+        "name": "signal-glow-wash",
+        "value": "radial-gradient(1100px 560px at 12% -6%, var(--glow), transparent 70%)",
+        "purpose": "The single atmospheric wash on body; the only gradient in the system."
+      }
+    ],
+    "focus": [
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px",
+        "purpose": "Every focusable element via :focus-visible."
+      }
+    ],
+    "motion": [],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "480px",
+        "purpose": "Below this, the header wordmark hides."
+      },
+      {
+        "name": "mobile",
+        "value": "640px",
+        "purpose": "Tighter section padding; terminal widens and scales type."
+      },
+      {
+        "name": "grid",
+        "value": "900px",
+        "purpose": "Features switch from snap rail to wrapping grid."
+      },
+      {
+        "name": "min-supported",
+        "value": "375px",
+        "purpose": "No horizontal page scroll; full terminal output fits."
+      }
+    ],
+    "themes": [
+      {
+        "name": "dark",
+        "trigger": "default"
+      },
+      {
+        "name": "light",
+        "trigger": "@media (prefers-color-scheme: light)"
+      }
+    ],
+    "terminalTokens": {
+      "note": "--terminal-* tokens are identical in both themes; the terminal stays dark on the light page.",
+      "bg": "#191223",
+      "line": "#2A2038",
+      "fg": "#E4E4E7",
+      "bright": "#FAFAFA",
+      "muted": "#A1A1AA",
+      "dim": "#82828C",
+      "ok": "#4ADE80"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Inverted solid; the one primary action (Download).",
+      "html": "<a href=\"#\" class=\"ds-btn-primary\">Download</a>",
+      "css": ".ds-btn-primary{display:inline-block;padding:14px 22px;border-radius:10px;font-family:var(--font-sans);font-size:16px;font-weight:500;text-decoration:none;background:var(--text);color:var(--ink)}.ds-btn-primary:hover{background:var(--btn-primary-hover);color:var(--ink)}.ds-btn-primary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Secondary action beside the primary.",
+      "html": "<a href=\"#\" class=\"ds-btn-ghost\">Read the docs</a>",
+      "css": ".ds-btn-ghost{display:inline-block;padding:14px 22px;border-radius:10px;font-family:var(--font-sans);font-size:16px;font-weight:500;text-decoration:none;color:var(--text);border:1px solid var(--line-strong)}.ds-btn-ghost:hover{border-color:var(--text-faint);background:var(--nav-hover)}.ds-btn-ghost:focus-visible{outline:2px solid var(--accent);outline-offset:3px}"
+    },
+    {
+      "name": "Header Nav",
+      "kind": "nav",
+      "refersTo": "nav",
+      "description": "Docs, Changelog, Download; muted at rest, bright when current.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Docs</a><a href=\"#\">Changelog</a><a href=\"#\">Download</a></nav>",
+      "css": ".ds-nav{display:flex;gap:20px;font-family:var(--font-sans);font-size:16px}.ds-nav a{color:var(--text-muted);text-decoration:none}.ds-nav a:hover,.ds-nav a[aria-current=page]{color:var(--text)}.ds-nav a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}"
+    },
+    {
+      "name": "Docs Sidebar Item",
+      "kind": "nav",
+      "refersTo": "docs-nav-item",
+      "description": "Sidebar group with hover and active washes.",
+      "html": "<div class=\"ds-docs-nav\"><span class=\"ds-group-label\">Introduction</span><a href=\"#\" aria-current=\"page\">Why Charter</a><a href=\"#\">Install</a><a href=\"#\">Quickstart</a></div>",
+      "css": ".ds-docs-nav{display:flex;flex-direction:column;gap:4px;width:240px;font-family:var(--font-sans);font-size:15px}.ds-group-label{font-family:var(--font-mono);font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:var(--text-faint);margin-bottom:6px}.ds-docs-nav a{display:block;padding:6px 10px;border-radius:8px;color:var(--text-muted);text-decoration:none}.ds-docs-nav a:hover{color:var(--text);background:var(--nav-hover)}.ds-docs-nav a[aria-current=page]{color:var(--text);font-weight:500;background:var(--nav-active)}.ds-docs-nav a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}"
+    },
+    {
+      "name": "Feature Card",
+      "kind": "card",
+      "refersTo": "feature-card",
+      "description": "Numbered rail card: red mono numeral, title, muted description.",
+      "html": "<div class=\"ds-card\"><span class=\"ds-num\">01</span><h3>MCP server</h3><p>Agents read and write your data over MCP, under the same roles as everyone else.</p></div>",
+      "css": ".ds-card{width:300px;min-height:210px;padding:28px 24px;border-radius:14px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:10px;font-family:var(--font-sans)}.ds-num{font-family:var(--font-mono);font-size:13px;color:var(--accent-text)}.ds-card h3{margin:6px 0 0;font-size:18px;line-height:1.3;font-weight:500;color:var(--text)}.ds-card p{margin:0;font-size:18px;line-height:1.3;color:var(--text-muted)}"
+    },
+    {
+      "name": "Terminal",
+      "kind": "custom",
+      "refersTo": "terminal",
+      "description": "Signature hero object: a real charter dev session.",
+      "html": "<div class=\"ds-term\"><div class=\"ds-term-bar\"><span class=\"ds-dot\"></span><span class=\"ds-path\">~/acme-api</span></div><pre><span class=\"ds-p\">$</span> charter dev\n\n  <span class=\"ds-ok\">✓</span> charter.toml loaded  <span class=\"ds-dim\">3 resources</span>\n  <span class=\"ds-ok\">✓</span> MCP   <span class=\"ds-b\">http://localhost:8080/mcp</span>\n  <span class=\"ds-ok\">✓</span> REST  <span class=\"ds-m\">http://localhost:8080/api</span></pre></div>",
+      "css": ".ds-term{background:var(--terminal-bg);border:1px solid var(--terminal-line);border-radius:14px;overflow:hidden;max-width:560px}.ds-term-bar{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--terminal-line)}.ds-dot{width:10px;height:10px;border-radius:50%;background:var(--accent)}.ds-path{font-family:var(--font-mono);font-size:12px;color:var(--terminal-muted)}.ds-term pre{margin:0;padding:28px 28px 32px;overflow-x:auto;font-family:var(--font-mono);font-size:14px;line-height:1.85;color:var(--terminal-fg)}.ds-p{color:var(--accent)}.ds-ok{color:var(--terminal-ok)}.ds-dim{color:var(--terminal-dim)}.ds-m{color:var(--terminal-muted)}.ds-b{color:var(--terminal-bright);font-weight:500}"
+    },
+    {
+      "name": "Next-page Link",
+      "kind": "custom",
+      "refersTo": "next-link",
+      "description": "Docs pagination row with red arrow.",
+      "html": "<a href=\"#\" class=\"ds-next\"><span><span class=\"ds-kicker\">Next</span><span class=\"ds-title\">Install</span></span><span class=\"ds-arrow\">→</span></a>",
+      "css": ".ds-next{display:flex;justify-content:space-between;align-items:center;gap:16px;width:480px;padding:20px 24px;border-radius:12px;border:1px solid var(--line-strong);color:var(--text);text-decoration:none;font-family:var(--font-sans)}.ds-next:hover{border-color:var(--text-faint)}.ds-next:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.ds-kicker{display:block;font-family:var(--font-mono);font-size:12px;color:var(--text-faint);margin-bottom:4px}.ds-title{font-size:18px;font-weight:500}.ds-arrow{font-size:20px;color:var(--accent-text)}"
+    },
+    {
+      "name": "Standards Card",
+      "kind": "card",
+      "refersTo": "standard-card",
+      "description": "Docs callout card with red mono label.",
+      "html": "<div class=\"ds-std\"><span class=\"ds-label\">OpenAPI</span><p>A spec generated from your config that agents and tooling read directly.</p></div>",
+      "css": ".ds-std{width:240px;padding:20px;border-radius:12px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px}.ds-label{font-family:var(--font-mono);font-size:13px;color:var(--accent-text)}.ds-std p{margin:0;font-family:var(--font-sans);font-size:16px;line-height:1.45;color:var(--text-muted)}"
+    },
+    {
+      "name": "Pillar",
+      "kind": "custom",
+      "refersTo": "pillar",
+      "description": "A positioning claim beside its proof panel. The proof stays dark in both themes.",
+      "html": "<div class=\"ds-pillar\"><div><h2>One file. Nothing generated.</h2><p>Resources, fields, validation and permissions live in <code>charter.toml</code>.</p></div><div class=\"ds-proof\"><div class=\"ds-proof-bar\">charter.toml</div><pre><span class=\"ds-k\">[[resources]]</span>\nname = <span class=\"ds-v\">\"properties\"</span></pre></div></div>",
+      "css": ".ds-pillar{display:grid;grid-template-columns:5fr 7fr;gap:40px;width:760px;font-family:var(--font-sans)}.ds-pillar h2{margin:0 0 12px;font-size:28px;font-weight:600;letter-spacing:-0.025em;color:var(--text)}.ds-pillar p{margin:0;font-size:16px;line-height:1.55;color:var(--text-muted)}.ds-pillar code{font-family:var(--font-mono);color:var(--text)}.ds-proof{background:var(--terminal-bg);border:1px solid var(--terminal-line);border-radius:14px;overflow:hidden}.ds-proof-bar{padding:12px 18px;border-bottom:1px solid var(--terminal-line);font-family:var(--font-mono);font-size:12px;color:var(--terminal-muted)}.ds-proof pre{margin:0;padding:20px 22px;font-family:var(--font-mono);font-size:13px;line-height:1.7;color:var(--terminal-fg)}.ds-k{color:var(--terminal-muted)}.ds-v{color:var(--terminal-bright);font-weight:500}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Signal Lamp",
+    "overview": "Charter's site is a dark, warm room with one small light on. The ground is Midnight Plum, a near-black with a violet cast. In the top-left corner a single soft red glow warms it, like a lamp left on at a late working session. Everything else is quiet: hairline plum rules, muted gray prose, and Geist set tight and confident. Against that, Signal Red appears only in small marks: the terminal's status dot, the `$` prompt, the feature numerals, the docs eyebrow, the \"next\" arrow and the focus ring. These read as status lights, and they mean something because there are so few of them.\n\nThe mood is warm, nocturnal and focused. Pages are spacious and unhurried, with 96 to 120px between sections, one idea per band and plenty of dark around the important parts. The real product is the hero object. A terminal session running `charter dev` takes the place an illustration usually would, and in this system it is the main piece of imagery.\n\nThere is also a light theme, applied automatically through `prefers-color-scheme`. It inverts the room to Lilac Mist and Plum Ink and keeps the same structure and restraint. The terminal stays dark in both themes, because it is the hero image and a terminal is dark. Signal Red deepens slightly when it is used as text on light grounds.",
+    "keyCharacteristics": [
+      "A near-black violet ground warmed by a single radial red glow.",
+      "Signal Red is used only as small signals (text, dots, numerals, rings), never as a field of color.",
+      "The primary action is an inverted solid: the text color becomes the button.",
+      "Depth comes from surface tone and 1px plum lines.",
+      "Geist for words, Geist Mono for anything the machine says (labels, numerals, paths, terminal output).",
+      "The real product (terminal output, config, brand mark) is the only imagery."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Lamp Rule",
+        "body": "Signal Red is a status light, not paint. If you can see red from across the room, there is too much of it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Readable Signal Rule",
+        "body": "When red carries text, it uses `--accent-text`, so it passes 4.5:1 in either theme. `--accent` is for non-text marks (dot, prompt, focus ring).",
+        "section": "colors"
+      },
+      {
+        "name": "The Token Rule",
+        "body": "Every color comes from the `:root` custom properties in `assets/styles.css`, and their names (`--bg`, `--surface`, `--line`, `--line-strong`, `--accent`, `--text*`) are kept as they are. A new color means a new token in both themes, never a one-off value.",
+        "section": "colors"
+      },
+      {
+        "name": "The Machine Voice Rule",
+        "body": "Text the machine produces or numbers (paths, counts, numerals, eyebrows, terminal output) is set in Geist Mono. Everything people say is set in Geist.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do treat `mockup/site/` as the visual source of truth. Match it before improving on it.",
+      "Do draw every color from the `:root` tokens and define any new token in both the dark and light themes.",
+      "Do keep Signal Red to small marks: text, numerals, dots, arrows and the focus ring. Use `--accent-text` when the red is text.",
+      "Do use the inverted solid for the one primary action in a band, and the ghost button for the secondary one.",
+      "Do set machine-produced text (paths, numerals, labels, terminal output) in Geist Mono.",
+      "Do show the real product (terminal output, `charter.toml`, responses) where imagery is needed.",
+      "Do keep pages free of sideways scrolling at 375px, and scroll wide content inside its own box.",
+      "Do give every interactive element the 2px Signal Red focus outline.",
+      "Do use the brand SVGs from `assets/brand/` as they are, choosing the on-dark or on-light mark through `prefers-color-scheme`."
+    ],
+    "donts": [
+      "Don't use illustrations or stock art. The product and the brand mark are the only imagery.",
+      "Don't introduce hard-coded colors outside the token set, or rename the existing tokens.",
+      "Don't alter, recolor or redraw the brand marks."
+    ]
+  }
+}

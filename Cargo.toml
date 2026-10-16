@@ -23,6 +23,8 @@ default-members = [
     "crates/mcp_server",
     "crates/cli",
 ]
+# Marketing site is a separate Cargo root (Rust 1.99+ / Topcoat 0.10).
+exclude = ["sites/charterapp.dev"]
 resolver = "3"
 
 # Shared so the binary and the `cli` crate can never report different versions:

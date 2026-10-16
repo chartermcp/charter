@@ -1,0 +1,56 @@
+/**
+ * Cloudflare Containers host for charterapp.dev (Topcoat Rust site).
+ *
+ * Paths are relative to this package (`sites/charterapp.dev/`).
+ * Worker proxies most traffic to the container built from `./Dockerfile`.
+ * `GET /install.sh` is served from the Worker (Text module) without waking
+ * the container. Auth: `npx wrangler login` or `CLOUDFLARE_API_TOKEN`.
+ *
+ * See DEPLOY-CLOUDFLARE.md and CONTRIBUTING.md. Run wrangler from this
+ * directory (or `just site-deploy` from the monorepo root).
+ */
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "charterapp",
+  "main": "./worker/src/index.ts",
+  "compatibility_date": "2026-10-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": true,
+  "observability": {
+    "enabled": true
+  },
+  // Bundle worker/install.sh as a string for GET /install.sh (no container).
+  "rules": [
+    { "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }
+  ],
+  // Production domain — requires the zone on the same Cloudflare account.
+  "routes": [
+    { "pattern": "charterapp.dev", "custom_domain": true },
+    { "pattern": "www.charterapp.dev", "custom_domain": true }
+  ],
+  "vars": {
+    "SITE_ORIGIN": "https://charterapp.dev"
+  },
+  "containers": [
+    {
+      "class_name": "CharterApp",
+      "image": "./Dockerfile",
+      "max_instances": 10
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CHARTER_APP",
+        "class_name": "CharterApp"
+      }
+    ]
+  },
+  "exports": {
+    "CharterApp": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  }
+}

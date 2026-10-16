@@ -3,10 +3,19 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    # Pure marketing-site changes use site.yml instead of the app gate.
+    paths-ignore:
+      - "sites/**"
+      - ".github/workflows/site.yml"
+      - ".github/workflows/site-deploy.yml"
   # Also on main: `save-if` below writes the cache only from there, so these
   # runs are what every PR restores from.
   push:
     branches: [main]
+    paths-ignore:
+      - "sites/**"
+      - ".github/workflows/site.yml"
+      - ".github/workflows/site-deploy.yml"
 
 # Least privilege, independent of the repo's default GITHUB_TOKEN setting.
 permissions:

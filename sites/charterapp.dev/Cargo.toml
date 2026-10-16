@@ -1,0 +1,16 @@
+# Independent Cargo root (not a member of the charter app workspace).
+# Root Cargo.toml excludes this path; keep Rust/Topcoat pins local to the site.
+[workspace]
+
+[package]
+name = "charter-site"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "charter-site"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros"] }
+topcoat = "0.10.0"

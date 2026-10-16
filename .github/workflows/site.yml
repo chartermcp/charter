@@ -1,0 +1,81 @@
+# Verify the marketing site at sites/charterapp.dev (separate Cargo root).
+#
+# Triggers only when the site tree (or this workflow) changes. App CI stays on
+# ci.yml with paths-ignore for sites/**.
+#
+# SUPPLY-CHAIN: third-party actions pinned to full commit SHAs, matching ci.yml.
+
+name: Site
+
+on:
+  pull_request:
+    paths:
+      - "sites/charterapp.dev/**"
+      - ".github/workflows/site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "sites/charterapp.dev/**"
+      - ".github/workflows/site.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+  # Keep in step with sites/charterapp.dev/rust-toolchain.toml and Dockerfile.
+  SITE_RUST_VERSION: "1.99.0"
+
+jobs:
+  verify:
+    name: site build + cf:verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: sites/charterapp.dev
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust ${{ env.SITE_RUST_VERSION }}
+        run: |
+          rustup toolchain install "$SITE_RUST_VERSION" --profile minimal --component rustfmt --component clippy
+          rustup default "$SITE_RUST_VERSION"
+        working-directory: .
+
+      - name: Cache cargo/target (site)
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: "sites/charterapp.dev -> target"
+          shared-key: site
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sites/charterapp.dev/package-lock.json
+
+      - name: cargo check (charter-site)
+        run: cargo check --locked
+
+      - name: cargo build (charter-site)
+        run: cargo build --locked
+
+      - name: npm ci + cf:verify (wrangler dry-run)
+        run: |
+          npm ci
+          npm run cf:verify

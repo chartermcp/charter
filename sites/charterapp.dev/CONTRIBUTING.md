@@ -1,0 +1,69 @@
+# Contributing to the Charter site
+
+## Ownership
+
+| Area | Owner / source of truth | Notes |
+| --- | --- | --- |
+| Visual design + copy | `mockup/site/` | Match before improving; do not ship `mockup/design-source/` |
+| Brand marks | `mockup/brand/` → `assets/brand/` | Use SVGs as-is |
+| CSS tokens | `:root` in `assets/styles.css` | Keep token names (`--bg`, `--surface`, …) |
+| Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail |
+| Download links | `src/site.rs` → `DOWNLOAD_HREF` | One constant for every Download button |
+| Deploy / domain | `wrangler.jsonc`, `DEPLOY-CLOUDFLARE.md` | Production: `https://charterapp.dev` |
+| Hosting knobs | `HOST`, `PORT`, `SITE_ORIGIN` | Configurable; defaults suit Containers |
+
+## Stack
+
+- **Topcoat 0.10** (Rust SSR) — already in this repo; CLI: `topcoat` / `cargo install topcoat-cli`
+- **Cloudflare Containers** via Wrangler — Worker proxies to the Topcoat image
+- Static HTML/CSS preferred; self-hosted Geist with `font-display: swap`; no marketing-page hydration
+
+## Commands
+
+From the monorepo root (`just site-*`) or from `sites/charterapp.dev/`:
+
+```bash
+# Dev
+just site-dev               # or: topcoat dev / npm run dev
+cargo build && topcoat asset bundle
+
+# Release binary + assets
+just site-build             # or: npm run build
+
+# Verify deploy config (no secrets, no Docker image build)
+just site-verify            # or: npm install && npm run cf:verify
+
+# Deploy to Cloudflare Containers (Docker + wrangler auth required)
+just site-deploy            # or: npm run deploy / ./scripts/deploy.sh
+```
+
+Auth: `npm run cf:login` or `CLOUDFLARE_API_TOKEN` (see `.env.example`). Never commit secrets.
+
+Pushes to `main` that touch this package deploy automatically via
+[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml)
+once `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set as repository
+secrets on **snaapi/charter**. Full deploy notes: [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md).
+
+## Routes
+
+| Path | Page |
+| --- | --- |
+| `/` | Landing |
+| `/docs/`, `/docs/why-charter/` | Why Charter |
+| `/docs/<slug>/` | Docs stubs (install, quickstart, …) |
+| `/changelog/` | Empty state: “First release coming soon.” |
+| `/download/` | Shared Download target |
+| `/health` | Container health |
+
+## Docs stubs — open questions
+
+Stub pages include an **Open questions** block at the top (also in frontmatter). Fill those before adding install commands, flags, or API specifics. Do not invent Homebrew formulas, container tags, or CLI flags beyond mockup copy.
+
+## Design rules (summary)
+
+- Tokens only: bg `#0F0A16`, surface `#191223`, line `#2A2038`, line-strong `#3F3154`, accent `#E5483B`
+- Geist + Geist Mono; nav/buttons/footer 16px; mockup copy
+- No GitHub link; nav = Docs, Changelog, Download
+- 375px: no page sideways scroll; feature rail + terminal scroll in-box
+- Below 480px: hide wordmark
+- Focus: 2px red outline; logo `aria-label`; decorative SVGs `aria-hidden`
