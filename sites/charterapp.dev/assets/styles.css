@@ -113,9 +113,15 @@ a:hover { color: var(--text); }
 .btn-ghost { color: var(--text); border: 1px solid var(--line-strong); }
 .btn-ghost:hover { color: var(--text); border-color: var(--text-faint); background: var(--nav-hover); }
 
-/* Hero */
-.hero { padding-top: 104px; padding-bottom: 56px; display: flex; flex-direction: column; align-items: flex-start; gap: 24px; }
-.hero h1 { margin: 0; font-size: clamp(42px, 6.2vw, 72px); line-height: 1.03; font-weight: 600; letter-spacing: -0.03em; max-width: 900px; text-wrap: balance; }
+/* Hero — copy stack centered over the full-width terminal below */
+.hero {
+  padding-top: 104px; padding-bottom: 56px;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 24px;
+}
+.hero h1 {
+  margin: 0; font-size: clamp(42px, 6.2vw, 72px); line-height: 1.03; font-weight: 600;
+  letter-spacing: -0.03em; max-width: 900px; text-wrap: balance;
+}
 .hero .lead { margin: 0; font-size: 24px; line-height: 1.5; color: var(--text-muted); max-width: 580px; }
 .release-pill {
   display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px;
@@ -125,6 +131,7 @@ a:hover { color: var(--text); }
 .release-pill:hover { color: var(--text); border-color: var(--text-faint); }
 .release-pill-stage { padding: 2px 8px; border-radius: 6px; background: var(--surface); color: var(--accent-text); }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; padding-top: 8px; }
+.hero .actions { justify-content: center; }
 
 /* Terminal */
 .terminal-section { padding-bottom: 88px; }

@@ -243,7 +243,7 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 
 ## Layout
 
-There is a single centered column with a 1120px maximum width and 24px side gutters on every page. Landing sections stack vertically with large breathing room: the hero starts 104px from the top (56px bottom so the terminal can sit higher), pillars and features close around 120–136px, and the CTA uses 112px top / 136px bottom. Content inside a band aligns left. Only the closing CTA is centered.
+There is a single centered column with a 1120px maximum width and 24px side gutters on every page. Landing sections stack vertically with large breathing room: the hero starts 104px from the top (56px bottom so the terminal can sit higher), pillars and features close around 120–136px, and the CTA uses 112px top / 136px bottom. The landing hero copy stack (release pill, H1, lead, CTAs) is centered so it balances over the full-width terminal below; other landing bands and docs still align left. The closing CTA stays centered.
 
 Docs use a two-part flex layout: a 220–260px sidebar nav and an article column of up to 720px, separated by a 56px gap. When space runs out, the layout wraps to a single column.
 
