@@ -3,8 +3,9 @@
  *
  * Paths are relative to this package (`sites/charterapp.dev/`).
  * Worker proxies most traffic to the container built from `./Dockerfile`.
- * `GET /install.sh` is served from the Worker (Text module) without waking
- * the container. Auth: `npx wrangler login` or `CLOUDFLARE_API_TOKEN`.
+ * `GET /install.sh` is served from the Worker (shell text built in
+ * worker/src/install-sh.ts) without waking the container.
+ * Auth: `npx wrangler login` or `CLOUDFLARE_API_TOKEN`.
  *
  * See DEPLOY-CLOUDFLARE.md and CONTRIBUTING.md. Run wrangler from this
  * directory (or `just site-deploy` from the monorepo root).
@@ -20,17 +21,15 @@
   "observability": {
     "enabled": true
   },
-  // Bundle worker/install.sh as a string for GET /install.sh (no container).
-  "rules": [
-    { "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }
-  ],
   // Production domain — requires the zone on the same Cloudflare account.
   "routes": [
     { "pattern": "charterapp.dev", "custom_domain": true },
     { "pattern": "www.charterapp.dev", "custom_domain": true }
   ],
   "vars": {
-    "SITE_ORIGIN": "https://charterapp.dev"
+    "SITE_ORIGIN": "https://charterapp.dev",
+    // Default CDN baked into GET /install.sh (override with CHARTER_BASE_URL in the shell).
+    "DOWNLOADS_BASE_URL": "https://downloads.charterapp.dev"
   },
   "containers": [
     {

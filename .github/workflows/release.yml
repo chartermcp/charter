@@ -10,7 +10,7 @@
 #   4. a GoReleaser publish: GitHub Release (tarballs, per-target `.cdx.json`
 #      SBOMs, SHA256SUMS, cosign signatures) and a Homebrew cask in
 #      snaapi/homebrew-charter whose downloads are the R2 object URLs
-#   5. the same signed dist tree on Cloudflare R2 (`downloads.chartermcp.com`)
+#   5. the same signed dist tree on Cloudflare R2 (`downloads.charterapp.dev`)
 #
 # GitHub Attestations (`actions/attest`, `actions/attest-build-provenance`) are
 # deliberately omitted: that feature is unavailable on the private snaapi org
@@ -564,11 +564,13 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           CHARTER_PREBUILT_DIR: ${{ github.workspace }}/prebuilt
 
-      # Mirror the signed artifacts to Cloudflare R2 under the tag prefix so
-      # https://downloads.chartermcp.com/vX.Y.Z/… matches the Homebrew cask.
+      # Mirror the signed artifacts to Cloudflare R2 under <tag>/ so
+      # https://downloads.charterapp.dev/vX.Y.Z/… matches the Homebrew cask.
       # Copy an explicit set: dist/ also holds metadata.json, which is not a
       # release artifact. GoReleaser's S3 publisher can report success when
-      # the credentials are wrong, so this step is the upload.
+      # the credentials are wrong, so this step is the upload. Stable tags also
+      # refresh latest.json last (curl|sh resolves via that manifest; the
+      # installer script itself is served by the charterapp.dev Worker).
       - name: Upload release artifacts to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -578,6 +580,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -eu
           mkdir -p publish
           cp dist/*.tar.gz dist/SHA256SUMS dist/*.cosign.bundle publish/
           cp sboms/*.cdx.json sboms/*.cosign.bundle publish/
@@ -590,4 +593,43 @@ jobs:
           fi
           (cd publish && sha256sum --check --ignore-missing SHA256SUMS)
           aws s3 cp publish/ "s3://${R2_BUCKET}/${TAG}/" --recursive
-          echo "Uploaded publish/ to s3://${R2_BUCKET}/${TAG}/ (public: https://downloads.chartermcp.com/${TAG}/)"
+          public_base="https://downloads.charterapp.dev/${TAG}/"
+          echo "Uploaded publish/ to s3://${R2_BUCKET}/${TAG}/ (public: ${public_base})"
+
+          # Prerelease tags (anything with a hyphen after the semver) must not
+          # become what install.sh / latest.json resolve to.
+          case "$TAG" in
+            *-*)
+              echo "prerelease tag; skipping latest.json"
+              exit 0
+              ;;
+          esac
+
+          VERSION="${TAG#v}"
+          CHARTER_VERSION="$VERSION" CHARTER_TAG="$TAG" CHARTER_BASE_URL="$public_base" python3 <<'PY'
+          import json
+          import os
+
+          version = os.environ["CHARTER_VERSION"]
+          tag = os.environ["CHARTER_TAG"]
+          base_url = os.environ["CHARTER_BASE_URL"]
+          assets = {
+              "x86_64-unknown-linux-musl": f"charter-{version}-x86_64-unknown-linux-musl.tar.gz",
+              "aarch64-unknown-linux-musl": f"charter-{version}-aarch64-unknown-linux-musl.tar.gz",
+              "aarch64-apple-darwin": f"charter-{version}-aarch64-apple-darwin.tar.gz",
+              "x86_64-apple-darwin": f"charter-{version}-x86_64-apple-darwin.tar.gz",
+          }
+          manifest = {
+              "version": version,
+              "tag": tag,
+              "base_url": base_url,
+              "assets": assets,
+              "checksums": "SHA256SUMS",
+          }
+          with open("latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          PY
+          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" \
+            --content-type application/json
+          echo "Updated s3://${R2_BUCKET}/latest.json"

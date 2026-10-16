@@ -17,7 +17,7 @@ Docker; deploying the container image does.
 | --- | --- | --- |
 | Marketing + docs HTML | Container (`charter-site`, port 8080) | Topcoat SSR |
 | Health probe | Container `GET /health` | Worker readiness |
-| `GET /install.sh` | **Worker only** (bundled Text module) | Does **not** proxy to the Rust container |
+| `GET /install.sh` | **Worker only** (`worker/src/install-sh.ts`) | Does **not** proxy to the Rust container |
 | Public edge / routing | Worker (`worker/src/index.ts`) | Durable Object + Containers |
 | Hashed CSS/fonts/images | `topcoat asset bundle` in image | Next to the binary |
 | Custom domain | Wrangler `routes` → `charterapp.dev` | Same Cloudflare account/zone |
@@ -50,9 +50,9 @@ sites/charterapp.dev/
   assets/               CSS, brand, fonts, favicons, OG
   content/docs/         Docs markdown (article source)
   Dockerfile            linux/amd64 image for Containers
-  worker/src/index.ts   Worker: `/install.sh` + Container proxy
-  worker/install.sh     Installer script bundled into the Worker (Text module)
-  wrangler.jsonc        containers + durable_objects + custom domain + `.sh` Text rule
+  worker/src/index.ts      Worker: `/install.sh` + Container proxy
+  worker/src/install-sh.ts Shell text for GET /install.sh (curl|sh)
+  wrangler.jsonc           containers + durable_objects + custom domain
   scripts/deploy.sh              Deploy wrapper
   scripts/verify-deploy.sh       Fast local verify (no auth)
   scripts/verify-container-image.sh  Optional full Docker build

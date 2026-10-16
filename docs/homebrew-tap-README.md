@@ -11,10 +11,16 @@ brew tap snaapi/charter
 brew install --cask charter
 ```
 
-The cask installs the `charter` binary for macOS (Apple silicon and Intel) and Linux. Each install downloads its tarball from [downloads.chartermcp.com](https://downloads.chartermcp.com). Homebrew checks the checksum. macOS binaries are signed with a Developer ID Application certificate and notarized by Apple.
+The cask installs the `charter` binary for macOS (Apple silicon and Intel) and Linux. Each install downloads its tarball from [downloads.charterapp.dev](https://downloads.charterapp.dev). Homebrew checks the checksum. macOS binaries are signed with a Developer ID Application certificate and notarized by Apple.
 
 ```sh
 brew upgrade --cask charter
+```
+
+Without Homebrew:
+
+```sh
+curl -fsSL https://charterapp.dev/install.sh | sh
 ```
 
 ## Start

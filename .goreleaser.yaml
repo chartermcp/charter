@@ -6,7 +6,7 @@
 #
 # `--release` selects [profile.release]: opt-level "z", lto, strip, codegen-units 1.
 # Archive names are the R2 object keys installers and the Homebrew tap fetch:
-#   https://downloads.chartermcp.com/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
+#   https://downloads.charterapp.dev/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
 
 version: 2
 
@@ -160,7 +160,7 @@ release:
 
     macOS binaries are signed with a Developer ID Application certificate and notarized by Apple.
 
-    Tarballs are also published at `https://downloads.chartermcp.com/{{ .Tag }}/`.
+    Tarballs are also published at `https://downloads.charterapp.dev/{{ .Tag }}/`.
   extra_files:
     - glob: ./sboms/*.cdx.json
     - glob: ./sboms/*.cdx.json.cosign.bundle
@@ -182,7 +182,7 @@ homebrew_casks:
     # `v{{ .Version }}` is rewritten to `v#{version}` in the cask, so the
     # version in the URL stays tied to the archive name.
     url:
-      template: "https://downloads.chartermcp.com/v{{ .Version }}/{{ .ArtifactName }}"
+      template: "https://downloads.charterapp.dev/v{{ .Version }}/{{ .ArtifactName }}"
     commit_msg_template: "charter {{ .Tag }}"
     commit_author:
       name: github-actions[bot]

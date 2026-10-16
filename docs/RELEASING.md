@@ -41,7 +41,7 @@ older than 7 days; semver / `latest` tags from releases are never touched.
 
 ## What gets published where
 
-| | GitHub Releases | R2 (`downloads.chartermcp.com`) | GHCR | Homebrew tap |
+| | GitHub Releases | R2 (`downloads.charterapp.dev`) | GHCR | Homebrew tap |
 | --- | --- | --- | --- | --- |
 | Linux x86_64 / aarch64 (static musl) | yes | yes | — | cask URL |
 | macOS aarch64 / x86_64 | yes | yes | — | cask URL |
@@ -51,6 +51,7 @@ older than 7 days; semver / `latest` tags from releases are never touched.
 | Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | — | — |
 | `SHA256SUMS` (+ cosign bundles) | yes | yes | — | sha256 in the cask |
 | Cosign keyless signatures (`.cosign.bundle` / image sig) | yes | bundles mirrored | image | — |
+| `latest.json` (stable tags only) | — | yes | — | — |
 
 GoReleaser (`.goreleaser.yaml`) packs the tarballs, checksums, GitHub Release,
 and the Homebrew cask. Binaries are still built with `cargo auditable` and
@@ -61,17 +62,34 @@ notarize the two macOS binaries before they are packed, so the tarball on
 R2 is the signed artifact. Linux binaries are not Apple-signed.
 
 GitHub Releases and GHCR remain authoritative for discovery and the container
-image. The Homebrew cask fetches tarballs from `https://downloads.chartermcp.com`
+image. The Homebrew cask fetches tarballs from `https://downloads.charterapp.dev`
 (Cloudflare R2 custom domain), not from the GitHub release asset URL:
 
 ```text
-https://downloads.chartermcp.com/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
+https://downloads.charterapp.dev/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
 ```
 
 The `release` job uploads that signed set (tarballs, `.cdx.json`, `SHA256SUMS`,
-and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the AWS CLI against
-the R2 S3 endpoint. There is no Codeberg/Forgejo release mirror.
+and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the AWS CLI
+against the R2 S3 endpoint. Stable tags then refresh `latest.json` last.
+Prerelease tags (`v1.2.0-rc.1`) skip that object, same as the Homebrew cask
+`skip_upload: auto`. There is no Codeberg/Forgejo release mirror.
 
+### `curl | sh` installer
+
+```sh
+curl -fsSL https://charterapp.dev/install.sh | sh
+```
+
+`GET /install.sh` is served by the **charterapp.dev Cloudflare Worker**
+([`sites/charterapp.dev/worker/src/install-sh.ts`](../sites/charterapp.dev/worker/src/install-sh.ts)),
+not from R2. The script fetches `https://downloads.charterapp.dev/latest.json`
+and the matching tarball. Editing the installer means changing that TypeScript
+module and deploying the site (`just site-deploy` / `site-deploy.yml`).
+
+Old host `https://downloads.chartermcp.com/vX.Y.Z/…` should 301 to
+`https://downloads.charterapp.dev/vX.Y.Z/…` (Cloudflare Redirect Rule;
+configured outside this repo).
 ### Homebrew tap
 
 Stable tags push `Casks/charter.rb` to **`snaapi/homebrew-charter`**. A
@@ -181,7 +199,7 @@ Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
 | `R2_ACCESS_KEY_ID` | Cloudflare R2 API token access key id |
 | `R2_SECRET_ACCESS_KEY` | R2 API token secret |
 | `R2_ENDPOINT_URL` | `https://<accountid>.r2.cloudflarestorage.com` |
-| `R2_BUCKET` | Bucket name bound to `downloads.chartermcp.com` |
+| `R2_BUCKET` | Bucket name bound to `downloads.charterapp.dev` |
 | `HOMEBREW_TAP_GITHUB_TOKEN` | Contents write on `snaapi/homebrew-charter` only |
 | `MACOS_SIGN_P12` | Base64-encoded Developer ID Application `.p12` |
 | `MACOS_SIGN_PASSWORD` | Password for that `.p12` |

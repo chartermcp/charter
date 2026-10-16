@@ -22,6 +22,7 @@ required=(
   Dockerfile
   wrangler.jsonc
   worker/src/index.ts
+  worker/src/install-sh.ts
   package.json
 )
 for f in "${required[@]}"; do
@@ -43,5 +44,10 @@ if [[ ! -f "$OUTDIR/index.js" ]]; then
   exit 1
 fi
 
+if ! grep -q 'charter-install' "$OUTDIR/index.js"; then
+  echo "Worker bundle missing install.sh script text (charter-install)" >&2
+  exit 1
+fi
+
 echo "OK: Worker bundle written to $OUTDIR"
-echo "Bindings: CHARTER_APP (CharterApp DO), SITE_ORIGIN, container image ./Dockerfile (not built in this check)."
+echo "Bindings: CHARTER_APP (CharterApp DO), SITE_ORIGIN, DOWNLOADS_BASE_URL, container image ./Dockerfile (not built in this check)."

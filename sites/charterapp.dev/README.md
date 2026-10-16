@@ -31,8 +31,10 @@ npm run start                 # HOST=0.0.0.0 PORT=8080
 ## Installer (`/install.sh`)
 
 `GET https://charterapp.dev/install.sh` is served by the **Cloudflare Worker**
-(bundled from `worker/install.sh`), not the Rust Topcoat container — so a
-`curl | sh` install does not wake Containers.
+(shell text built in `worker/src/install-sh.ts`), not the Rust Topcoat
+container — so a `curl | sh` install does not wake Containers. The script
+downloads release artifacts from `downloads.charterapp.dev` (see root
+`docs/RELEASING.md`).
 
 ```bash
 curl -fsSL https://charterapp.dev/install.sh | sh

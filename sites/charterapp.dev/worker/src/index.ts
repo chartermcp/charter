@@ -4,16 +4,18 @@
  *
  * Auth: `npx wrangler login` or env `CLOUDFLARE_API_TOKEN` (never commit tokens).
  *
- * `GET /install.sh` is served from this Worker (bundled text module) and does
- * not wake the container. See worker/install.sh.
+ * `GET /install.sh` is served from this Worker (TypeScript-built shell text)
+ * and does not wake the container. See install-sh.ts.
  */
 
 import { Container, getContainer } from "@cloudflare/containers";
-import installScript from "../install.sh";
+import { DOWNLOADS_BASE_URL, installShScript } from "./install-sh";
 
 export interface Env {
   CHARTER_APP: DurableObjectNamespace<CharterApp>;
   SITE_ORIGIN?: string;
+  /** Optional override for the default CDN baked into /install.sh. */
+  DOWNLOADS_BASE_URL?: string;
 }
 
 export class CharterApp extends Container<Env> {
@@ -37,16 +39,19 @@ export class CharterApp extends Container<Env> {
 
 const INSTALL_HEADERS = {
   "content-type": "text/plain; charset=utf-8",
-  // Bundled into the Worker; updates only on deploy. Short TTL so curl|sh
+  // Built into the Worker; updates only on deploy. Short TTL so curl|sh
   // picks up a new script soon after a site deploy without thrashing the edge.
   "cache-control": "public, max-age=300",
 } as const;
 
-function installShResponse(method: string): Response {
+function installShResponse(method: string, env: Env): Response {
+  const script = installShScript(
+    env.DOWNLOADS_BASE_URL?.trim() || DOWNLOADS_BASE_URL,
+  );
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers: INSTALL_HEADERS });
   }
-  return new Response(installScript, {
+  return new Response(script, {
     status: 200,
     headers: INSTALL_HEADERS,
   });
@@ -59,7 +64,7 @@ export default {
       url.pathname === "/install.sh" &&
       (request.method === "GET" || request.method === "HEAD")
     ) {
-      return installShResponse(request.method);
+      return installShResponse(request.method, env);
     }
 
     try {

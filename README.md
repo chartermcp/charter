@@ -96,12 +96,18 @@ Charter has OpenTelemetry support built in. Endpoints, resources, errors, slow q
 Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the production database; SQLite works for local `charter dev`. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
 
 Release builds install from the Homebrew tap. The cask downloads the
-size-optimized tarball from `downloads.chartermcp.com`, not from GitHub.
+size-optimized tarball from `downloads.charterapp.dev`, not from GitHub.
 The macOS binaries in that tarball are Developer ID signed and notarized:
 
 ```sh
 brew tap snaapi/charter
 brew install --cask charter
+```
+
+Without Homebrew:
+
+```sh
+curl -fsSL https://charterapp.dev/install.sh | sh
 ```
 
 ## Further reading
