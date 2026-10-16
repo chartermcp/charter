@@ -185,7 +185,7 @@ There is also a light theme, applied automatically through `prefers-color-scheme
 A violet-tinted near-black with zinc grays for text and one hot red-orange signal.
 
 ### Primary
-- **Signal Red** (`signal-red`): the system's single accent, used in the same value in both themes. It marks the terminal status dot, the `$` prompt, the feature card numerals (`01`–`11`), docs eyebrows, the labels on the standards cards, the next-page arrow and the 2px focus outline. It always appears as a small mark.
+- **Signal Red** (`signal-red`): the system's single accent, used in the same value in both themes. It marks the terminal status dot, the `$` prompt, the feature card numerals (`01`–`07`), docs eyebrows, the labels on the standards cards, the next-page arrow and the 2px focus outline. It always appears as a small mark.
 - **Signal Red Deep** (`signal-red-deep`): the light-theme text form of the accent (`--accent-text`). It is used for numerals, eyebrows, labels and arrows on light grounds, where full Signal Red only reaches 3.95:1. Dots, the prompt and the focus ring keep Signal Red.
 - **Signal Selection** (`signal-selection`): text-selection highlight, Signal Red at 32% alpha (22% in light mode).
 - **Signal Glow** (`signal-glow`): Signal Red at 12% alpha (10% in light mode), used only for the one radial wash on `body` (1100×560px at 12% / -6%, fading out by 70%).

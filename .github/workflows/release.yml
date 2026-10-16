@@ -79,6 +79,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      promote: ${{ steps.version.outputs.promote }}
 
     steps:
       # Credentials stay enabled here (the checkout default) so the ancestry
@@ -111,9 +112,19 @@ jobs:
             *)   prerelease=false ;;
           esac
 
+          # Alpha and beta builds are public: they become what install.sh and
+          # Homebrew resolve to. An rc (or any other suffix) is a pipeline
+          # rehearsal and must not reach users who didn't pin it.
+          case "$version" in
+            *-alpha.* | *-beta.*) promote=true ;;
+            *-*)                  promote=false ;;
+            *)                    promote=true ;;
+          esac
+
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-          echo "Releasing $version (prerelease=$prerelease)."
+          echo "promote=$promote" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version (prerelease=$prerelease, promote=$promote)."
 
       - name: Tag is an ancestor of main
         env:
@@ -548,13 +559,30 @@ jobs:
             cosign sign-blob --yes "$file" --bundle "$file.cosign.bundle"
           done
 
+      # The tag's CHANGELOG.md section becomes the release body; GoReleaser's
+      # header (container image, verification) is added above it.
+      - name: Extract release notes
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "CHANGELOG.md has no '## [$VERSION]' section" >&2
+            exit 1
+          fi
+
       - name: Publish with GoReleaser
         uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
           distribution: goreleaser
           version: v2.18.2
-          args: release --clean
+          args: release --clean --release-notes=release-notes.md
         env:
+          CHARTER_PROMOTE: ${{ needs.guard.outputs.promote }}
           GITHUB_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
@@ -579,6 +607,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           TAG: ${{ github.ref_name }}
+          PROMOTE: ${{ needs.guard.outputs.promote }}
+          PRERELEASE: ${{ needs.guard.outputs.prerelease }}
         run: |
           set -eu
           mkdir -p publish
@@ -596,17 +626,15 @@ jobs:
           public_base="https://downloads.charterapp.dev/${TAG}/"
           echo "Uploaded publish/ to s3://${R2_BUCKET}/${TAG}/ (public: ${public_base})"
 
-          # Prerelease tags (anything with a hyphen after the semver) must not
-          # become what install.sh / latest.json resolve to.
-          case "$TAG" in
-            *-*)
-              echo "prerelease tag; skipping latest.json"
-              exit 0
-              ;;
-          esac
+          # Only promoted tags (stable, alpha, beta) become what install.sh
+          # resolves; an rc stays reachable only by pinning CHARTER_VERSION.
+          if [ "$PROMOTE" != "true" ]; then
+            echo "rehearsal tag; skipping latest.json"
+            exit 0
+          fi
 
           VERSION="${TAG#v}"
-          CHARTER_VERSION="$VERSION" CHARTER_TAG="$TAG" CHARTER_BASE_URL="$public_base" python3 <<'PY'
+          CHARTER_VERSION="$VERSION" CHARTER_TAG="$TAG" CHARTER_BASE_URL="$public_base" CHARTER_PRERELEASE="$PRERELEASE" python3 <<'PY'
           import json
           import os
 
@@ -623,6 +651,7 @@ jobs:
               "version": version,
               "tag": tag,
               "base_url": base_url,
+              "prerelease": os.environ["CHARTER_PRERELEASE"] == "true",
               "assets": assets,
               "checksums": "SHA256SUMS",
           }

@@ -125,7 +125,7 @@ impl DevArgs {
         // Before the banner, so the credentials print with the startup output.
         let outcome = bootstrap_dev_admin(&database_url, self.reseed, self.force)?;
 
-        let server_url = format!("http://localhost:{}", self.port);
+        let server_url = format!("http://{}:{}", url_host(self.host), self.port);
         let console = cfg!(feature = "pro") && !console_disabled();
         let mut banner = surface_banner(&server_url, console);
 
@@ -473,6 +473,18 @@ fn credentials_block(heading: &str, creds: &SeededAdmin, server_url: &str) -> St
     )
 }
 
+/// Host part of the banner URLs. Loopback and wildcard binds print as `localhost`
+/// so the URLs stay clickable.
+fn url_host(host: IpAddr) -> String {
+    if host.is_loopback() || host.is_unspecified() {
+        "localhost".to_owned()
+    } else if let IpAddr::V6(v6) = host {
+        format!("[{v6}]")
+    } else {
+        host.to_string()
+    }
+}
+
 /// Startup lines for the local surfaces. `console` adds the `/console` URL.
 fn surface_banner(server_url: &str, console: bool) -> String {
     use std::fmt::Write as _;
@@ -517,6 +529,22 @@ mod tests {
     fn banner_omits_the_console_when_not_asked() {
         let banner = surface_banner("http://localhost:3000", false);
         assert!(!banner.contains("/console"));
+    }
+
+    #[test]
+    fn banner_host_is_localhost_for_loopback_and_wildcard_binds() {
+        assert_eq!(url_host(IpAddr::from([127, 0, 0, 1])), "localhost");
+        assert_eq!(url_host(IpAddr::from([0, 0, 0, 0])), "localhost");
+        assert_eq!(url_host(IpAddr::from([0u16; 8])), "localhost");
+    }
+
+    #[test]
+    fn banner_host_shows_a_specific_bind_address() {
+        assert_eq!(url_host(IpAddr::from([192, 168, 1, 20])), "192.168.1.20");
+        assert_eq!(
+            url_host(IpAddr::from([0xfd00, 0, 0, 0, 0, 0, 0, 1])),
+            "[fd00::1]"
+        );
     }
 
     #[test]

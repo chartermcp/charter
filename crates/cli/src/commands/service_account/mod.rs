@@ -101,7 +101,7 @@ enum ServiceAccountCommand {
 
 #[derive(clap::Subcommand, Debug)]
 enum KeyCommand {
-    /// Mint a key. The plaintext is printed once and never stored.
+    /// Mint a key; the plaintext is printed once and never stored
     Create {
         /// Service account email; omit it to pick from a list
         #[arg(long)]

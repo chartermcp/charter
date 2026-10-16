@@ -164,7 +164,7 @@ pub(crate) async fn landing(cx: &Cx) -> Result<impl View> {
                     body: "Authorization: Bearer <token>",
                 )
                 <p>
-                    "A token is a Charter-issued short-lived access token (from sign-in, `/api/auth/refresh`, or `/api/auth/exchange`), or an opaque API key during migration. Resources that allow anonymous access can be read without one."
+                    "A token is a Charter-issued short-lived access token (from sign-in, `/api/auth/refresh`, or `/api/auth/exchange`), or a Charter API key. Resources that allow anonymous access can be read without one."
                 </p>
                 <p>
                     "See "

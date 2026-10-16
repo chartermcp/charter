@@ -1,4 +1,4 @@
-use super::md::{Block, DocFile};
+use super::md::{Block, DocFile, Inline};
 use super::nav::{self, NAV};
 use crate::meta::docs_slug;
 use topcoat::{
@@ -119,7 +119,17 @@ async fn block_view(block: Block) -> Result<impl View> {
     Ok(view! {
         match block {
             Block::Paragraph(text) => {
-                <p>(text)</p>
+                <p>inline_view(runs: text)</p>
+            }
+            Block::List(items) => {
+                <ul>
+                    for item in items {
+                        <li>inline_view(runs: item)</li>
+                    }
+                </ul>
+            }
+            Block::Code(code) => {
+                <pre class="doc-code" tabindex="0"><code>(code)</code></pre>
             }
             Block::Cards(cards) => {
                 <div class="standards">
@@ -130,6 +140,19 @@ async fn block_view(block: Block) -> Result<impl View> {
                         </div>
                     }
                 </div>
+            }
+        }
+    })
+}
+
+/// Paragraph text with `backticked` spans rendered as `<code>`.
+#[component]
+pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
+    Ok(view! {
+        for run in runs {
+            match run {
+                Inline::Text(text) => { (text) }
+                Inline::Code(code) => { <code>(code)</code> }
             }
         }
     })

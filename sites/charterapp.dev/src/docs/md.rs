@@ -22,8 +22,37 @@ pub struct Section {
 
 #[derive(Debug)]
 pub enum Block {
-    Paragraph(String),
+    Paragraph(Vec<Inline>),
+    List(Vec<Vec<Inline>>),
+    Code(String),
     Cards(Vec<(String, String)>),
+}
+
+/// A run of paragraph text: plain, or a `backticked` code span.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Inline {
+    Text(String),
+    Code(String),
+}
+
+/// Split on backticks; an unclosed backtick stays literal.
+pub fn inlines(text: &str) -> Vec<Inline> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('`') {
+        let Some(len) = rest[start + 1..].find('`') else {
+            break;
+        };
+        if start > 0 {
+            out.push(Inline::Text(rest[..start].to_owned()));
+        }
+        out.push(Inline::Code(rest[start + 1..start + 1 + len].to_owned()));
+        rest = &rest[start + 2 + len..];
+    }
+    if !rest.is_empty() {
+        out.push(Inline::Text(rest.to_owned()));
+    }
+    out
 }
 
 pub fn parse(source: &str) -> DocFile {
@@ -80,7 +109,33 @@ pub fn parse(source: &str) -> DocFile {
             continue;
         }
 
+        if line.trim().starts_with("```") {
+            let mut code = Vec::new();
+            for code_line in lines.by_ref() {
+                if code_line.trim() == "```" {
+                    break;
+                }
+                code.push(code_line);
+            }
+            if let Some(section) = current.as_mut() {
+                section.blocks.push(Block::Code(code.join("\n")));
+            }
+            continue;
+        }
+
         if line.trim().is_empty() {
+            continue;
+        }
+
+        if let Some(first) = line.trim().strip_prefix("- ") {
+            let mut items = vec![inlines(first)];
+            while let Some(item) = lines.peek().and_then(|l| l.trim().strip_prefix("- ")) {
+                items.push(inlines(item));
+                lines.next();
+            }
+            if let Some(section) = current.as_mut() {
+                section.blocks.push(Block::List(items));
+            }
             continue;
         }
 
@@ -88,14 +143,15 @@ pub fn parse(source: &str) -> DocFile {
         let mut para = line.trim().to_owned();
         while let Some(next) = lines.peek() {
             let t = next.trim();
-            if t.is_empty() || t.starts_with("## ") || t.starts_with("```") {
+            if t.is_empty() || t.starts_with("## ") || t.starts_with("```") || t.starts_with("- ") {
                 break;
             }
             para.push(' ');
-            para.push_str(lines.next().unwrap().trim());
+            para.push_str(t);
+            lines.next();
         }
         if let Some(section) = current.as_mut() {
-            section.blocks.push(Block::Paragraph(para));
+            section.blocks.push(Block::Paragraph(inlines(&para)));
         }
     }
 
@@ -152,5 +208,30 @@ mod tests {
                 _ => None,
             });
         assert_eq!(cards, Some(3));
+    }
+
+    #[test]
+    fn splits_code_spans_out_of_text() {
+        assert_eq!(
+            inlines("run `charter dev` now"),
+            vec![
+                Inline::Text("run ".to_owned()),
+                Inline::Code("charter dev".to_owned()),
+                Inline::Text(" now".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn leaves_an_unclosed_backtick_literal() {
+        assert_eq!(inlines("a `b"), vec![Inline::Text("a `b".to_owned())]);
+    }
+
+    #[test]
+    fn parses_fences_and_lists() {
+        let doc = parse("---\ntitle: T\n---\n## S\n\n```sh\ncharter dev\n```\n\n- one\n- `two`\n");
+        let blocks = &doc.sections[0].blocks;
+        assert!(matches!(&blocks[0], Block::Code(code) if code == "charter dev"));
+        assert!(matches!(&blocks[1], Block::List(items) if items.len() == 2));
     }
 }

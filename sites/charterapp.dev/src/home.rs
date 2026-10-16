@@ -1,5 +1,7 @@
 use crate::assets::{MARK_ON_DARK, MARK_ON_LIGHT};
-use crate::site::DOWNLOAD_HREF;
+use crate::docs::article::inline_view;
+use crate::docs::md::inlines;
+use crate::site::{CHARTER_RELEASE, DOWNLOAD_HREF};
 use topcoat::{
     Result,
     router::page,
@@ -23,12 +25,12 @@ const FEATURES: &[Feature] = &[
     Feature {
         num: "02",
         title: "API docs",
-        body: "Reference docs are served at /docs and change when the schema changes.",
+        body: "Reference docs are served at `/docs` and change when the schema changes.",
     },
     Feature {
         num: "03",
-        title: "Admin console",
-        body: "Browse and edit records, manage roles and issue keys from a web console.",
+        title: "Webhooks",
+        body: "Send record events to your own endpoints, with wildcard subscriptions, retries and exponential backoff.",
     },
     Feature {
         num: "04",
@@ -38,12 +40,12 @@ const FEATURES: &[Feature] = &[
     Feature {
         num: "05",
         title: "Validation",
-        body: "charter resources validate catches broken relations, duplicate fields and permission conflicts before you serve. Each error has a code you can look up.",
+        body: "`charter import config` checks the whole file before anything is written. A binding to an undeclared field or a permission on a missing resource is reported by name, and every CLI error has a code you can look up.",
     },
     Feature {
         num: "06",
         title: "Reviewed changes",
-        body: "Export a definition, review the plan, then import. A dry run lists additions, changes and conflicts before anything is written.",
+        body: "Export the live config, edit it, then import. Without `--apply`, an import is a dry run that lists what would be created, updated or left unchanged.",
     },
     Feature {
         num: "07",
@@ -57,6 +59,10 @@ pub async fn page() -> Result<impl View> {
     Ok(view! {
         <main>
             <section class="wrap hero">
+                <a href="/changelog/" class="release-pill">
+                    <span class="release-pill-stage">"Alpha"</span>
+                    (format!("v{CHARTER_RELEASE}"))
+                </a>
                 <h1>"An API runtime built for MCP"</h1>
                 <p class="lead">"One config file, one binary, every interface your API needs."</p>
                 <div class="actions">
@@ -79,7 +85,7 @@ pub async fn page() -> Result<impl View> {
                         <li class="card">
                             <span class="num">(feature.num)</span>
                             <h3>(feature.title)</h3>
-                            <p>(feature.body)</p>
+                            <p>inline_view(runs: inlines(feature.body))</p>
                         </li>
                     }
                 </ul>
@@ -110,7 +116,7 @@ pub async fn page() -> Result<impl View> {
 
 #[component]
 async fn terminal_demo() -> Result<impl View> {
-    // MCP line uses bright URL (mockup: style color #FAFAFA / t-bright).
+    // Mirrors the real `charter dev` banner (crates/cli/src/commands/dev.rs).
     Ok(view! {
         <section class="wrap terminal-section" aria-label="Example: charter dev">
             <div class="terminal">
@@ -120,13 +126,13 @@ async fn terminal_demo() -> Result<impl View> {
                 </div>
                 <pre tabindex="0">
                     <span class="t-prompt">"$"</span>" charter dev\n\n"
-                    <span class="t-bright">"Charter v1.0.0"</span>" "<span class="t-dim">"(dev)"</span>"\n\n"
-                    <span class="t-ok">"✓"</span>" charter.toml loaded  "<span class="t-dim">"3 resources"</span>"\n"
-                    <span class="t-ok">"✓"</span>" MCP     "<span class="t-bright">"http://localhost:8080/mcp"</span>"\n"
-                    <span class="t-ok">"✓"</span>" REST    "<span class="t-muted">"http://localhost:8080/api"</span>"\n"
-                    <span class="t-ok">"✓"</span>" OpenAPI "<span class="t-muted">"http://localhost:8080/openapi.json"</span>"\n"
-                    <span class="t-ok">"✓"</span>" Docs    "<span class="t-muted">"http://localhost:8080/docs"</span>"\n"
-                    <span class="t-ok">"✓"</span>" Console "<span class="t-muted">"http://localhost:8080/console"</span>
+                    <span class="t-bright">(format!("Charter v{CHARTER_RELEASE}"))</span>" "<span class="t-dim">"(dev)"</span>"\n"
+                    <span class="t-ok">"✓"</span>" REST      "<span class="t-muted">"http://localhost:3000/v1"</span>"\n"
+                    <span class="t-ok">"✓"</span>" OpenAPI   "<span class="t-muted">"http://localhost:3000/openapi.json"</span>"\n"
+                    <span class="t-ok">"✓"</span>" Docs      "<span class="t-muted">"http://localhost:3000/docs"</span>"\n"
+                    <span class="t-ok">"✓"</span>" LLMs      "<span class="t-muted">"http://localhost:3000/llms.txt"</span>"\n"
+                    <span class="t-ok">"✓"</span>" MCP       "<span class="t-bright">"http://localhost:3000/mcp"</span>"\n"
+                    <span class="t-ok">"✓"</span>" Worker    "<span class="t-dim">"queues: default, imports, webhooks"</span>
                 </pre>
             </div>
         </section>
@@ -141,32 +147,30 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"MCP first, not bolted on."</h2>
                     <p>
-                        "Charter was designed for agents and humans alike. MCP, REST and the CLI act on the same resources under the same roles, so the record an agent reads over MCP is the record your API returns."
+                        "Charter was designed for agents and humans alike. MCP, REST and the CLI act on the same resources and the same permission rules, so the record an agent reads over MCP is the record your API returns."
                     </p>
                 </div>
-                // DRAFT: example output written for the site, not captured from a
-                // real run. Needs sign-off (tool name, id format, response shape)
-                // before deploy.
                 <div class="proof">
                     <div class="proof-bar">"One record, two interfaces"</div>
                     <pre tabindex="0">
-                        <span class="t-dim">"# MCP  tools/call"</span>"\n"
-                        "{ \"name\": \"properties.get\", \"arguments\": { \"id\": \"3f9c2a71\" } }\n\n"
-                        <span class="t-dim">"# REST"</span>"\n"
-                        "GET /api/properties/3f9c2a71\n\n"
-                        <span class="t-dim">"# Both return"</span>"\n"
-                        "{\n"
-                        "  \"data\": {\n"
-                        "    \"type\": "<span class="t-bright">"\"properties\""</span>",\n"
-                        "    \"id\": "<span class="t-bright">"\"3f9c2a71\""</span>",\n"
-                        "    \"attributes\": {\n"
-                        "      \"title\": "<span class="t-muted">"\"Craftsman bungalow\""</span>",\n"
-                        "      \"price\": "<span class="t-muted">"485000"</span>",\n"
-                        "      \"city\": "<span class="t-muted">"\"Austin\""</span>",\n"
-                        "      \"status\": "<span class="t-muted">"\"active\""</span>"\n"
+                        <span class="t-dim">"# MCP  tools/call get_record"</span>"\n"
+                        "{ \"table\": \"properties\", \"id\": \"a712dcba-…\" }\n"
+                        <span class="t-dim">"→"</span>" {\n"
+                        "    \"found\": true,\n"
+                        "    \"record\": {\n"
+                        "      \"id\": "<span class="t-bright">"\"a712dcba-…\""</span>",\n"
+                        "      \"data\": { \"title\": "<span class="t-muted">"\"Craftsman bungalow\""</span>", \"price\": "<span class="t-muted">"485000"</span>", \"status\": "<span class="t-muted">"\"active\""</span>" }\n"
                         "    }\n"
-                        "  }\n"
-                        "}"
+                        "  }\n\n"
+                        <span class="t-dim">"# REST"</span>"\n"
+                        "GET /v1/properties/a712dcba-…\n"
+                        <span class="t-dim">"→"</span>" {\n"
+                        "    \"data\": {\n"
+                        "      \"type\": "<span class="t-bright">"\"properties\""</span>",\n"
+                        "      \"id\": "<span class="t-bright">"\"a712dcba-…\""</span>",\n"
+                        "      \"attributes\": { \"title\": "<span class="t-muted">"\"Craftsman bungalow\""</span>", \"price\": "<span class="t-muted">"485000"</span>", \"status\": "<span class="t-muted">"\"active\""</span>" }\n"
+                        "    }\n"
+                        "  }"
                     </pre>
                 </div>
             </article>
@@ -178,8 +182,6 @@ async fn pillars() -> Result<impl View> {
                         "Resources, fields, validation and permissions live in "<code>"charter.toml"</code>". Charter reads it and serves the API. There are no models or controllers to keep in step."
                     </p>
                 </div>
-                // DRAFT: excerpt translated from the YAML config to the planned TOML
-                // format. Needs sign-off on the TOML shape before deploy.
                 <div class="proof">
                     <div class="proof-bar">"charter.toml"</div>
                     <pre tabindex="0">

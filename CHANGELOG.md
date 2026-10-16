@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Before 1.0.0 there is no compatibility promise between releases.
+
+## [Unreleased]
+
+## [1.0.0-alpha.1] - 2026-10-16
+
+The first public alpha of Charter 1.0, and the first release with a changelog,
+so this entry lists everything in it. Describe your API once in a YAML or TOML
+file and one binary serves it to agents, apps and the command line. The config
+format, the REST and MCP surfaces and the CLI may still change before 1.0.0.
+Release binaries don't include the admin console, and there is no Windows build
+yet.
+
+### Added
+
+- One config file serves every interface: MCP, a JSON:API REST API under `/v1`,
+  an OpenAPI document at `/openapi.json` and `/openapi.yaml`, and reference docs
+  at `/docs` and `/llms.txt`.
+- A built-in MCP server with 21 tools for shaping resources, fields,
+  permissions and webhooks and reading records, over stdio (`charter mcp`) or
+  HTTP (`/mcp`). Tool calls act as the role set in `CHARTER_MCP_ROLE`.
+- Role-based permissions per action, with field-level and row-level rules and
+  server-filled fields such as `owner_id`.
+- Email/password and Google/GitHub sign-in, hashed API keys with optional
+  expiry, and short-lived access tokens (PASETO v4.local) that are revoked when
+  a user's token version changes.
+- `charter export` writes the live config, and `charter import config` shows a
+  dry run until you pass `--apply`.
+- Webhooks for record events, with before/after state, wildcard subscriptions,
+  and retries with exponential backoff.
+- CSV and Excel import that creates resources and fields from your files and
+  loads their rows.
+- Embedded SQLite by default, and Postgres through `DATABASE_URL`.
+- OpenTelemetry traces and metrics for requests and database queries.
+- An optional TLS listener, with a separate plaintext port for health checks.
+- An activity ledger that records schema, auth and import changes.
+- CLI commands for resources, fields, permissions, webhooks, users, roles,
+  API keys, admins and service accounts.
+- Binaries for Linux (x86_64, aarch64) and macOS (Apple silicon, Intel),
+  installed with `curl -fsSL https://charterapp.dev/install.sh | sh` or the
+  Homebrew cask.
+
+### Changed
+
+- `charter --help` describes Charter as an open source API runtime.
+- `charter dev` prints the address it is bound to when `--host` is not loopback.
+- `charter serve` logs its version at startup.
+- Requests to OAuth providers send a `User-Agent` of `charter/<version>`.

@@ -24,8 +24,21 @@ A fix that lands on `main` after the tag was cut is invisible to re-run — move
 commit that includes the fix (same `Cargo.toml` version is fine), wait for CI on that commit,
 then `git push --force-with-lease origin vX.Y.Z`.
 
-Prereleases work the same way: a tag with a suffix (`v1.2.0-rc.1`) is marked as a prerelease
-and does **not** move the `latest`, `1.2`, or `1` image tags. Use one to rehearse the pipeline.
+Prereleases work the same way: a tag with a suffix is marked as a prerelease on GitHub and
+does **not** move the `latest`, `1.2`, or `1` image tags. Beyond that, the suffix picks a channel:
+
+| Tag | GitHub Release | `latest.json` (`curl \| sh`) | Homebrew cask | Image tags |
+| --- | --- | --- | --- | --- |
+| `v1.2.0` | release | updated | updated | `1.2.0`, `1.2`, `1`, `latest` |
+| `v1.2.0-alpha.N`, `v1.2.0-beta.N` | prerelease | updated | updated | `1.2.0-alpha.N` only |
+| `v1.2.0-rc.N` (or any other suffix) | prerelease | untouched | untouched | `1.2.0-rc.N` only |
+
+Alpha and beta builds are public: a plain `curl | sh` or `brew install` gets them. An rc
+is a rehearsal and only reaches someone who pins it (`CHARTER_VERSION=1.2.0-rc.1`). The
+guard job computes this as its `promote` output.
+
+Every tag needs a `## [X.Y.Z]` section in `CHANGELOG.md`; the release job turns it into the
+release body and fails if it is missing.
 
 ## Main-branch snapshots
 
@@ -51,7 +64,7 @@ older than 7 days; semver / `latest` tags from releases are never touched.
 | Image CycloneDX SBOM (`charter-image.cdx.json`) | yes | yes | — | — |
 | `SHA256SUMS` (+ cosign bundles) | yes | yes | — | sha256 in the cask |
 | Cosign keyless signatures (`.cosign.bundle` / image sig) | yes | bundles mirrored | image | — |
-| `latest.json` (stable tags only) | — | yes | — | — |
+| `latest.json` (stable, alpha and beta tags) | — | yes | — | — |
 
 GoReleaser (`.goreleaser.yaml`) packs the tarballs, checksums, GitHub Release,
 and the Homebrew cask. Binaries are still built with `cargo auditable` and
@@ -71,9 +84,10 @@ https://downloads.charterapp.dev/vX.Y.Z/charter-X.Y.Z-<target>.tar.gz
 
 The `release` job uploads that signed set (tarballs, `.cdx.json`, `SHA256SUMS`,
 and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the AWS CLI
-against the R2 S3 endpoint. Stable tags then refresh `latest.json` last.
-Prerelease tags (`v1.2.0-rc.1`) skip that object, same as the Homebrew cask
-`skip_upload: auto`. There is no Codeberg/Forgejo release mirror.
+against the R2 S3 endpoint. Promoted tags (stable, alpha, beta) then refresh
+`latest.json` last; it carries `"prerelease": true` for an alpha or beta. An rc
+skips that object, and the Homebrew cask skips its upload the same way
+(`skip_upload` keyed on `CHARTER_PROMOTE`). There is no Codeberg/Forgejo release mirror.
 
 ### `curl | sh` installer
 
@@ -92,8 +106,8 @@ Old host `https://downloads.chartermcp.com/vX.Y.Z/…` should 301 to
 configured outside this repo).
 ### Homebrew tap
 
-Stable tags push `Casks/charter.rb` to **`snaapi/homebrew-charter`**. A
-prerelease tag (`v1.2.0-rc.1`) does not update the cask. The cask is a
+Stable, alpha and beta tags push `Casks/charter.rb` to **`snaapi/homebrew-charter`**. An
+rc tag (`v1.2.0-rc.1`) does not update the cask. The cask is a
 tap entry for the CLI: each platform's `url` is the R2 object
 for that target, with the archive's sha256.
 

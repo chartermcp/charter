@@ -4,6 +4,8 @@ Charter is a CLI-first API runtime. You define resources, fields, and validation
 
 **Product:** https://www.snaapi.co/products/charter
 
+**Status:** 1.0.0-alpha.1, the first public alpha. The config format and interfaces may still change before 1.0.0.
+
 ## Install
 
 ```sh
@@ -11,7 +13,7 @@ brew tap snaapi/charter
 brew install --cask charter
 ```
 
-The cask installs the `charter` binary for macOS (Apple silicon and Intel) and Linux. Each install downloads its tarball from [downloads.charterapp.dev](https://downloads.charterapp.dev). Homebrew checks the checksum. macOS binaries are signed with a Developer ID Application certificate and notarized by Apple.
+The cask installs the `charter` binary for macOS (Apple silicon and Intel) and Linux. Each install downloads its tarball from [downloads.charterapp.dev](https://downloads.charterapp.dev). Homebrew checks the checksum.
 
 ```sh
 brew upgrade --cask charter
@@ -41,10 +43,10 @@ charter dev
 - **Access control.** Role-based permissions, field-level security, and row-level security. Fields such as `owner_id` can be filled from the request. API keys are stored hashed and can expire.
 - **Registry.** Fields are reusable across resources. Soft-delete rows, or disable a resource without dropping its data. Import and export the config as YAML or TOML. Import records from CSV or Excel.
 - **Events and webhooks.** Create, update, replace, and delete emit a lifecycle event with before/after state and the actor. Subscriptions match wildcards (`*`, `posts.*`, `*.created`) and retry with backoff.
-- **Background jobs.** Pattern routing, retry, and a lock so a job does not run twice at once.
-- **MCP.** An MCP server is built in. Resources, fields, webhooks, and users are the same operations on the CLI.
-- **OpenTelemetry.** Endpoints, resources, errors, slow queries, and per-field validation failures, without extra instrumentation.
-- **One binary.** The release build is under 10 MB. A container is optional.
+- **Background jobs.** A database-backed queue with a queue per job type, retry with backoff, and a lock so a job does not run twice at once.
+- **MCP.** An MCP server is built in. The schema operations it offers (resources, fields, permissions, webhooks) are also on the CLI; records are read over MCP or REST.
+- **OpenTelemetry.** Request traces tagged with route, resource, action, role and error code, plus request and database-query metrics, without extra instrumentation.
+- **One binary.** A single static binary. A container is optional.
 
 ## Documentation
 

@@ -2,6 +2,8 @@
 
 Charter is a CLI-first API runtime. One binary runs local development and production. You define your resources, their fields, and your validation rules, and Charter generates the REST API, an OpenAPI spec, human-readable docs, roles, and permissions from that one definition. There are no hand-written controllers and no endpoint boilerplate, so the schema and the docs can't drift apart. It works the same whether a person or an AI agent is driving it.
 
+> **Status: 1.0.0-alpha.1.** This is the first public alpha. The config format, the REST and MCP surfaces and the CLI may still change before 1.0.0, and there is no compatibility promise until then. See [CHANGELOG.md](CHANGELOG.md).
+
 ## Getting started
 
 You need a recent Rust toolchain. For local work, either Postgres (via Docker /
@@ -63,18 +65,17 @@ Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files wr
 
 ### Background jobs
 
-- Event-driven job execution
-- Pattern-based routing with glob matching
-- Configurable retry policies with exponential backoff
-- Execution locking so a job never runs twice at once
-- Per-attempt invocation tracking
-- Built-in processors for table creation and webhook delivery
+- A database-backed queue, embedded in `charter serve` / `charter dev` or run on its own with `charter work`
+- Each job type has its own queue: `default`, `imports`, `webhooks`
+- Retries with exponential backoff
+- Row locking so a job never runs twice at once
+- Built-in jobs for CSV/Excel import batches and webhook delivery
 
 ## Working with AI agents
 
-Charter ships with an MCP server. Connect Claude Desktop or ChatGPT desktop, describe the API you want in plain language, and the agent creates the resources and fields for you.
+Charter ships with an MCP server: `charter mcp` over stdio, or `/mcp` over HTTP from `charter serve` and `charter dev`. Connect Claude Code, Codex, Gemini CLI or Claude Desktop, describe the API you want in plain language, and the agent creates the resources and fields for you. Tool calls run as the role set in `CHARTER_MCP_ROLE`. The [MCP docs](https://charterapp.dev/docs/mcp/) list the 21 tools.
 
-> You don't need an LLM to use Charter, though. Every operation the MCP server exposes (resources, fields, webhooks, users) is also available through the CLI.
+> You don't need an LLM to use Charter, though. Every schema operation the MCP server exposes (resources, fields, permissions, webhooks) is also available through the CLI, which adds user and key management. Records are read and written over REST or MCP. See the [CLI reference](https://charterapp.dev/docs/cli/).
 
 ## Documentation
 
@@ -89,29 +90,37 @@ above. Local site work: `just site-dev` / `just site-verify` / `just site-deploy
 
 ## Observability
 
-Charter has OpenTelemetry support built in. Endpoints, resources, errors, slow queries, and per-field validation failures are all reported without you adding any instrumentation.
+Charter has OpenTelemetry support built in. Every request gets a trace span tagged with its route, resource, action, role and error code, and Charter records request and database-query counts and durations, all without you adding any instrumentation. Set `CHARTER_OTEL_CAPTURE_SQL` to put the SQL text on query spans.
 
 ## Deployment
 
-Charter is written in Rust and ships as a single binary under 10 MB. Postgres is the production database; SQLite works for local `charter dev`. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
+Charter is written in Rust and ships as a single static binary. Postgres is the production database; SQLite works for local `charter dev`. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
 
-Release builds install from the Homebrew tap. The cask downloads the
-size-optimized tarball from `downloads.charterapp.dev`, not from GitHub.
-The macOS binaries in that tarball are Developer ID signed and notarized:
+Release builds install from the Homebrew tap. Alpha and beta releases are published there too. The cask downloads the
+size-optimized tarball from `downloads.charterapp.dev`, not from GitHub:
 
 ```sh
 brew tap snaapi/charter
 brew install --cask charter
 ```
 
-Without Homebrew:
+Without Homebrew (set `CHARTER_VERSION=1.0.0-alpha.1` to pin a version):
 
 ```sh
 curl -fsSL https://charterapp.dev/install.sh | sh
 ```
 
+Container image (prereleases only get their exact version tag; `latest` tracks stable releases):
+
+```sh
+docker pull ghcr.io/snaapi/charter:1.0.0-alpha.1
+```
+
+Release builds don't include the admin console; it's part of the separate `charter-pro` build.
+
 ## Further reading
 
+- [CHANGELOG.md](CHANGELOG.md) — release notes
 - [CONTRIBUTING.md](CONTRIBUTING.md) — DCO sign-off and the local `just ok` gate
 - [SECURITY.md](SECURITY.md) — how to report vulnerabilities
 - [docs/architecture.md](docs/architecture.md) — planes, bounded contexts, and DDD scope

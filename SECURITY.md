@@ -13,7 +13,7 @@ We aim to acknowledge reports within a few business days.
 
 ## Supported versions
 
-Current `main` and `1.0.x` once tagged.
+Current `main` and the latest 1.0.0 prerelease (currently `1.0.0-alpha.1`). Once 1.0.0 is tagged, `main` and the latest `1.0.x`.
 
 ## Thanks
 

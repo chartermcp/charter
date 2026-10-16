@@ -355,6 +355,7 @@ impl Server {
                 .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
             // After the configuration is accepted, so a refused startup never
             // prints a line saying it is serving.
+            tracing::info!("charter v{}", self.version);
             if self.options.tls.is_some() {
                 tracing::info!("listening on https://{}", listener.local_addr()?);
                 if let Some(ref health) = health_listener {

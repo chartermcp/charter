@@ -1,5 +1,5 @@
-mod article;
-mod md;
+pub(crate) mod article;
+pub(crate) mod md;
 mod nav;
 mod pages;
 

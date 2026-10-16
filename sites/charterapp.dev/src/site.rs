@@ -1,5 +1,12 @@
 //! Shared site constants. Hosting stays configurable via env.
 
+/// Charter release the site describes. The site is its own crate, so this is
+/// bumped by hand alongside the workspace version.
+pub const CHARTER_RELEASE: &str = "1.0.0-alpha.1";
+
+/// Date `CHARTER_RELEASE` was tagged, ISO 8601 as Keep a Changelog uses.
+pub const CHARTER_RELEASE_DATE: &str = "2026-10-16";
+
 /// Shared Download target used by every Download button/link.
 pub const DOWNLOAD_HREF: &str = "/download/";
 

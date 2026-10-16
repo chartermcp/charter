@@ -130,6 +130,10 @@ changelog:
 release:
   prerelease: auto
   header: |
+    {{- if .Prerelease }}
+    > **Prerelease.** The config format, the REST and MCP surfaces and the CLI may still change before {{ .Major }}.{{ .Minor }}.{{ .Patch }}.
+
+    {{ end -}}
     ## Container image
 
     ```
@@ -173,8 +177,8 @@ homebrew_casks:
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
       branch: main
     directory: Casks
-    homepage: https://github.com/snaapi/charter
-    description: Open source next-gen API engine. Turn data into production MCP servers and APIs.
+    homepage: https://charterapp.dev
+    description: Open source API runtime. One config file becomes an MCP server, a REST API, an OpenAPI spec and docs.
     license: Apache-2.0
     binaries:
       - charter
@@ -187,5 +191,7 @@ homebrew_casks:
     commit_author:
       name: github-actions[bot]
       email: 41898282+github-actions[bot]@users.noreply.github.com
-    # A prerelease must not become what `brew install --cask charter` resolves to.
-    skip_upload: auto
+    # Stable, alpha and beta tags update the cask; an rc rehearsal must not
+    # become what `brew install --cask charter` resolves to. CHARTER_PROMOTE
+    # comes from the release workflow's guard job.
+    skip_upload: '{{ if eq (envOrDefault "CHARTER_PROMOTE" "false") "true" }}false{{ else }}true{{ end }}'

@@ -40,7 +40,7 @@ pub(crate) struct ApiKeysArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum ApiKeysCommand {
-    /// Mint a key. The plaintext is printed once and never stored.
+    /// Mint a key; the plaintext is printed once and never stored
     Create {
         /// User email; omit it to pick from a list
         #[arg(long)]

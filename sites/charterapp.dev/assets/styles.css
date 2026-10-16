@@ -113,6 +113,13 @@ a:hover { color: var(--text); }
 .hero { padding-top: 104px; padding-bottom: 64px; display: flex; flex-direction: column; align-items: flex-start; gap: 24px; }
 .hero h1 { margin: 0; font-size: clamp(40px, 6vw, 68px); line-height: 1.04; font-weight: 600; letter-spacing: -0.03em; max-width: 860px; text-wrap: balance; }
 .hero .lead { margin: 0; font-size: 24px; line-height: 1.4; color: var(--text-muted); max-width: 560px; }
+.release-pill {
+  display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px;
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  font-family: var(--font-mono); font-size: 13px; color: var(--text-muted);
+}
+.release-pill:hover { color: var(--text); border-color: var(--text-faint); }
+.release-pill-stage { padding: 2px 8px; border-radius: 6px; background: var(--surface); color: var(--accent-text); }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; padding-top: 8px; }
 
 /* Terminal */
@@ -258,6 +265,17 @@ a:hover { color: var(--text); }
 .article p:last-child { margin-bottom: 0; }
 .article ul { margin: 0 0 16px; padding-left: 1.25em; color: var(--text-muted); font-size: 18px; line-height: 1.55; }
 .article li { margin-bottom: 8px; }
+.article code, .download-page code, .card code, .pillar-copy code {
+  font-family: var(--font-mono); font-size: 0.86em; color: var(--text);
+  padding: 0.1em 0.4em; border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.doc-code {
+  margin: 0 0 16px; padding: 18px 20px; overflow-x: auto; border-radius: 12px;
+  background: var(--terminal-bg); border: 1px solid var(--terminal-line);
+  font-family: var(--font-mono); font-size: 14px; line-height: 1.7; color: var(--terminal-fg);
+}
+.doc-code code { font-size: inherit; color: inherit; padding: 0; border: 0; border-radius: 0; background: none; overflow-wrap: normal; }
 .draft-note {
   margin: 0 0 32px; padding: 16px 18px; border-radius: 12px;
   border: 1px solid var(--line-strong); background: var(--surface);
@@ -277,18 +295,12 @@ a:hover { color: var(--text); }
 .next .arrow { font-size: 20px; color: var(--accent-text); }
 
 /* Changelog / release history (Intent-style entries inside docs article shell) */
-.release-history { border-top: none; padding-top: 0; margin-bottom: 0; }
-.release-empty {
-  margin: 0; padding: 20px 22px; border-radius: 12px;
-  border: 1px solid var(--line); background: var(--surface);
-  font-size: 18px; line-height: 1.5; color: var(--text-muted);
-}
-.release-meta {
-  margin: 34px 0 12px; font-size: 18px; font-weight: 500;
-  line-height: 1.3; color: var(--text);
-}
-.release-history > .release-meta:first-child { margin-top: 0; }
-.release-history > .release-meta + p { margin-bottom: 0; }
+.release-history { border-top: none; padding-top: 0; }
+.release-section { display: block; margin-bottom: 20px; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-faint); }
+.release + .release { margin-top: 40px; padding-top: 32px; border-top: 1px solid var(--line); }
+.article .release-version { margin: 0 0 6px; }
+.article .release-features { margin-bottom: 16px; }
+.article .release-subhead { margin: 28px 0 12px; font-size: 18px; line-height: 1.3; font-weight: 600; color: var(--text); }
 
 /* Download page */
 .download-page {
@@ -298,6 +310,9 @@ a:hover { color: var(--text); }
 }
 .download-page h1 { margin: 0; font-size: clamp(36px, 5vw, 52px); line-height: 1.05; font-weight: 600; letter-spacing: -1.6px; }
 .download-page p { margin: 0; font-size: 18px; line-height: 1.5; color: var(--text-muted); }
+.download-page h2 { margin: 24px 0 0; font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -0.4px; }
+.download-page .doc-code { margin: 0; width: 100%; }
+.download-page ul { margin: 0; padding-left: 1.25em; color: var(--text-muted); font-size: 18px; line-height: 1.55; }
 
 /* Focus */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
@@ -325,6 +340,9 @@ a:hover { color: var(--text); }
 
 /* Desktop docs: always show the sidebar groups; hide the collapse control */
 @media (min-width: 861px) {
+  /* A closed <details> hides its content through ::details-content, which
+     a display rule on the child can't override. */
+  .docs-nav-menu::details-content { content-visibility: visible; display: contents; }
   .docs-nav-menu > .docs-nav-groups { display: flex !important; }
 }
 

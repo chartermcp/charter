@@ -91,6 +91,7 @@ though it never sees the flag.
 | `CHARTER_DISABLE_LLMS` | `--no-llms` | `false` | `/llms.txt` and `/llms-full.txt` |
 | `CHARTER_DISABLE_REGISTRY` | `--no-registry` | `false` | the `/registry` registry plane |
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` |
+| `CHARTER_DISABLE_CONSOLE` | `--no-console` | `false` | `/console`. Only in the `charter-pro` build; release binaries have no console. |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 
 ## Control plane
@@ -107,6 +108,8 @@ or API key as the data plane, and accept it only from a user marked as an operat
 | `APP_ENV` | unset, meaning not production | Only the exact strings `production` and `prod` count, case-sensitively. Production turns on `Secure` cookies, makes `COOKIE_SIGNING_KEY` mandatory, and makes `charter dev` refuse to run (`runtime.production_refused`, exit 6). |
 | `COOKIE_SIGNING_KEY` | a fixed dev key | HMAC key for session cookies. Must be at least 64 bytes, in production or out. Unset in production, or too short anywhere, fails `AppState` construction, so the server does not start. |
 | `SESSION_TTL_SECONDS` | `604800` (7 days) | Session row lifetime. |
+| `TOKEN_SIGNING_KEY` | derived from `COOKIE_SIGNING_KEY` | Key for Charter-issued access tokens (PASETO v4.local). 32 raw bytes, or base64 that decodes to exactly 32 bytes (`openssl rand -base64 32`). Any other length stops the server starting. |
+| `ACCESS_TOKEN_TTL_SECONDS` | `900` (15 minutes) | Lifetime of an access token from sign-in, `/api/auth/refresh` or `/api/auth/exchange`. |
 | `CHARTER_DEFAULT_ROLE` | `user` | Role given to a new user when none is specified. |
 | `CHARTER_TRUSTED_ORIGINS` | empty | Extra origins accepted as an OAuth `callbackURL`, on top of `CHARTER_BASE_URL`. Comma-separated, not validated per entry. |
 | `CHARTER_TRUSTED_PROXIES` | empty | Peer IPs whose `X-Forwarded-For`/`X-Real-Ip` Charter honours when identifying a client for rate limiting. Comma-separated IP addresses. Charter logs a warning and drops any entry that does not parse, leaving the rest in force. |

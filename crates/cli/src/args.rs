@@ -13,8 +13,8 @@ use crate::commands::{
 #[command(
     name = "charter",
     version,
-    about = "\nOpen source API engine
-Easily turn structured data into production-ready MCP servers and REST APIs."
+    about = "\nOpen source API runtime
+One config file becomes an MCP server, a REST API, an OpenAPI spec and docs."
 )]
 pub(crate) struct Cli {
     #[command(flatten)]

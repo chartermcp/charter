@@ -12,9 +12,9 @@ Backend developers building APIs for agents and humans alike. They need an API t
 
 ## Product Purpose
 
-Charter is an API runtime built for MCP. You describe resources once in `charter.toml` (fields, relations, validation, roles and permissions), and one binary serves MCP, REST, an OpenAPI document, reference docs and an admin console from that definition.
+Charter is an API runtime built for MCP. You describe resources once in `charter.toml` (fields, relations, validation, roles and permissions), and one binary serves MCP, REST, an OpenAPI document and reference docs from that definition. The admin console is only in the separate pro build, not in release binaries.
 
-charterapp.dev is the marketing site and docs for Charter. It is in launch mode: success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
+charterapp.dev is the marketing site and docs for Charter. It is in launch mode for the 1.0 alpha (current release: `1.0.0-alpha.1`, set once in `CHARTER_RELEASE` in `src/site.rs`). Success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
 
 ## Positioning
 
@@ -26,20 +26,21 @@ Three pillars, with equal weight:
 
 ## Operating Context
 
-- Developers evaluate Charter in a terminal. `charter dev` prints the MCP, REST, OpenAPI, Docs and Console URLs for a project.
+- Developers evaluate Charter in a terminal. `charter dev` prints the REST, OpenAPI, Docs, LLMs and MCP URLs and the worker queues for a project. The landing terminal copies that banner exactly.
 - `charter.toml` lives in the repo next to the code. Changes go through export, a dry-run plan, then import (`charter import config` with `--apply`).
 - Production follows the same shape: deploy the Charter runtime (binary or container image), then apply config. The schema is not baked into a custom image.
-- `charter resources validate` reports errors with codes that can be looked up (`/docs/errors/`).
-- Install channels are Homebrew or the container image (the exact formulas and tags are still open; see below).
+- `charter import config` checks a file before writing, and CLI errors carry codes that can be looked up (`/docs/errors/`).
+- Install channels: `curl -fsSL https://charterapp.dev/install.sh | sh`, `brew install --cask snaapi/charter/charter`, and `ghcr.io/snaapi/charter:<version>`. Alpha and beta tags update the install script and Homebrew; Docker `latest` waits for a stable release.
 
 ## Capabilities and Constraints
 
-- Confirmed features (from the approved landing copy): MCP server, one file, REST and OpenAPI, API docs at `/docs`, admin console, roles and permissions enforced on every interface, validation, reviewed changes, CSV/Excel data import, embedded SQLite or your own DB via `DATABASE_URL`, single binary.
+- Confirmed features (from the approved landing copy): MCP server, one file, REST and OpenAPI, API docs at `/docs`, webhooks, roles and permissions enforced on every interface, validation, reviewed changes, CSV/Excel data import, embedded SQLite or your own DB via `DATABASE_URL`, single binary.
 - Built on standards: JSON:API response shapes, generated OpenAPI, and human-readable docs served next to the API.
 - Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
-- Config format: the working config is YAML today, and TOML is planned. The site refers to it as `charter.toml`. The TOML excerpt on the landing page is a translation of a real config and is pending sign-off.
+- Config format: YAML or TOML (`charter import config` picks by extension; `charter export` writes TOML by default). The site refers to it as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
 - Every Download button points at a single constant (`DOWNLOAD_HREF` in `src/site.rs`).
-- **Undecided:** which platforms and package channels ship with the first release, where checksums and signatures are published, and the specific CLI flags and API details beyond the approved copy. Docs stubs carry these as "Open questions", and they stay open until answered.
+- Platforms: Linux x86_64/aarch64 (static musl) and macOS arm64/x86_64. No Windows build. Tarballs and `SHA256SUMS` are on `downloads.charterapp.dev`. The GitHub repo is private: never link to it from the site. Do not claim signing, notarization or SBOMs on the site until a release has shipped them.
+- **Undecided:** API details on the remaining draft docs pages (config file, resources, roles, REST, OpenAPI, errors). Those stubs carry "Open questions" until answered.
 
 ## Brand Commitments
 
@@ -52,14 +53,14 @@ Three pillars, with equal weight:
 
 - Approved landing and docs reference: `mockup/site/index.html`, `mockup/site/docs.html`.
 - Terminal demo of `charter dev` output (landing page).
-- Docs prose in `content/docs/`. Only "Why Charter" is complete. The others are drafts with open questions.
-- **None yet:** testimonials, customer logos, benchmarks, pricing, license terms, release version history. The changelog reads "First release coming soon." Do not fabricate any of these.
+- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, CLI and MCP are complete. The others are drafts with open questions.
+- **None yet:** testimonials, customer logos, benchmarks, pricing. Do not fabricate any of these. The changelog follows the root `CHANGELOG.md`.
 
 ## Product Principles
 
 1. **One definition, every interface.** Any surface that shows MCP, REST, CLI or OpenAPI should make clear that they all come from the same config.
 2. **Show the real thing.** Prefer actual `charter.toml`, terminal output and responses over abstract claims.
-3. **No invented specifics.** Unconfirmed install commands, flags, versions and integrations stay marked as open, not filled in with guesses.
+3. **No invented specifics.** Install commands, flags, versions and output are copied from the real binary. Anything unconfirmed stays marked as open, not filled in with guesses.
 4. **Get developers to a running API.** Every page should lead toward Download or the next docs step.
 
 ## Accessibility & Inclusion

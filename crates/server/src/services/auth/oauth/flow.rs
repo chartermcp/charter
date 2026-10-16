@@ -399,7 +399,10 @@ async fn fetch_userinfo(
         .bearer_auth(access_token)
         .header(header::ACCEPT, "application/json")
         // GitHub requires a User-Agent; harmless for other providers.
-        .header(header::USER_AGENT, "charter-auth/0.1")
+        .header(
+            header::USER_AGENT,
+            concat!("charter/", env!("CARGO_PKG_VERSION")),
+        )
         .send()
         .await
         .map_err(|err| {

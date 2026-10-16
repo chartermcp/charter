@@ -143,7 +143,7 @@ enum ResourcesCommand {
         purge: bool,
     },
 
-    /// List a resource's bound fields (definition ⨝ binding)
+    /// List the fields attached to a resource
     Fields {
         /// Resource id or name
         resource: String,

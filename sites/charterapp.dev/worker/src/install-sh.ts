@@ -15,7 +15,7 @@ const INSTALL_SH_TEMPLATE = `#!/bin/sh
 #
 # Optional environment:
 #   CHARTER_INSTALL_DIR  Install directory (default: ~/.local/bin)
-#   CHARTER_VERSION      Pin a version (e.g. 1.4.0); skips latest.json
+#   CHARTER_VERSION      Pin a version (e.g. 1.0.0-alpha.1); skips latest.json
 #   CHARTER_BASE_URL     Override CDN base (default: ${BASE_URL_PLACEHOLDER})
 
 set -eu
@@ -75,7 +75,8 @@ trap 'rm -rf "\$workdir"' EXIT
 target=\$(detect_target)
 
 if [ -n "\${CHARTER_VERSION:-}" ]; then
-  version="\$CHARTER_VERSION"
+  # Accept both 1.2.0 and v1.2.0.
+  version="\${CHARTER_VERSION#v}"
   tag="v\${version}"
   version_base="\${BASE_URL}/\${tag}/"
   archive="charter-\${version}-\${target}.tar.gz"
@@ -124,7 +125,11 @@ chmod +x "\$bin"
 
 mkdir -p "\$INSTALL_DIR"
 cp "\$bin" "\${INSTALL_DIR}/charter"
-echo "charter-install: installed \${INSTALL_DIR}/charter (\${version})"
+case "\$version" in
+  *-*) stage=" prerelease" ;;
+  *) stage="" ;;
+esac
+echo "charter-install: installed \${INSTALL_DIR}/charter (\${version}\${stage})"
 case ":\${PATH}:" in
   *":\${INSTALL_DIR}:"*) ;;
   *)

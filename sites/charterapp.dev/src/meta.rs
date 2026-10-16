@@ -12,15 +12,15 @@ pub fn meta_for_path(path: &str) -> PageMeta {
     match path {
         "/" => PageMeta {
             title: "Charter — An API runtime built for MCP",
-            description: "One config file, one binary, every interface your API needs.",
+            description: "Open source API runtime, now in alpha. One config file becomes an MCP server, a REST API, an OpenAPI spec and docs.",
         },
         "/changelog" => PageMeta {
             title: "Changelog — Charter",
-            description: "Previous Charter releases and their notes.",
+            description: "Charter releases and their notes.",
         },
         "/download" => PageMeta {
             title: "Download — Charter",
-            description: "Download Charter.",
+            description: "Install Charter on Linux or macOS with the install script, Homebrew or the container image.",
         },
         "/docs" | "/docs/why-charter" => PageMeta {
             title: "Why Charter — Charter docs",
@@ -28,11 +28,11 @@ pub fn meta_for_path(path: &str) -> PageMeta {
         },
         "/docs/install" => PageMeta {
             title: "Install — Charter docs",
-            description: "Install Charter.",
+            description: "Install Charter with the install script, Homebrew or the container image.",
         },
         "/docs/quickstart" => PageMeta {
             title: "Quickstart — Charter docs",
-            description: "Get started with Charter.",
+            description: "Set up Charter, run it locally and make your first request.",
         },
         "/docs/config-file" => PageMeta {
             title: "Config file — Charter docs",
@@ -48,7 +48,7 @@ pub fn meta_for_path(path: &str) -> PageMeta {
         },
         "/docs/mcp" => PageMeta {
             title: "MCP — Charter docs",
-            description: "Charter’s MCP interface.",
+            description: "Run Charter as an MCP server and see the tools it offers.",
         },
         "/docs/rest-api" => PageMeta {
             title: "REST API — Charter docs",
@@ -56,7 +56,7 @@ pub fn meta_for_path(path: &str) -> PageMeta {
         },
         "/docs/cli" => PageMeta {
             title: "CLI — Charter docs",
-            description: "The Charter CLI.",
+            description: "Every Charter CLI command, with its global flags.",
         },
         "/docs/openapi" => PageMeta {
             title: "OpenAPI — Charter docs",

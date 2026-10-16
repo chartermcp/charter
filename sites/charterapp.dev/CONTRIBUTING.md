@@ -51,13 +51,13 @@ secrets on **snaapi/charter**. Full deploy notes: [DEPLOY-CLOUDFLARE.md](./DEPLO
 | `/` | Landing |
 | `/docs/`, `/docs/why-charter/` | Why Charter |
 | `/docs/<slug>/` | Docs stubs (install, quickstart, …) |
-| `/changelog/` | Empty state: “First release coming soon.” |
-| `/download/` | Shared Download target |
+| `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
+| `/download/` | Install channels for `CHARTER_RELEASE` |
 | `/health` | Container health |
 
 ## Docs stubs — open questions
 
-Stub pages include an **Open questions** block at the top (also in frontmatter). Fill those before adding install commands, flags, or API specifics. Do not invent Homebrew formulas, container tags, or CLI flags beyond mockup copy.
+Stub pages include an **Open questions** block at the top (also in frontmatter). Fill those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). When a release ships, bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` and add the changelog entry.
 
 ## Design rules (summary)
 
