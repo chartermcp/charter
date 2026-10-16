@@ -130,20 +130,155 @@ Pushes to `main` that touch `sites/charterapp.dev/**` (and manual
 which deploys the Worker and Container image with Wrangler from this package
 directory.
 
-One-time GitHub setup on **snaapi/charter** (Settings → Secrets and variables →
-Actions):
+One-time GitHub setup on **snaapi/charter** needs two Actions secrets:
 
 | Secret | Purpose |
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Non-interactive `wrangler deploy` |
 | `CLOUDFLARE_ACCOUNT_ID` | Account selection for the action |
 
-Token permissions should cover Workers edit, Containers, and account read for
-the zone that hosts `charterapp.dev`. Prefer a scoped custom token; never
-commit it.
+Follow **[Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token)**
+below (click-by-click). Do **not** use a Global API Key or a User API Token from
+My Profile → API Tokens — use an **Account API token**.
 
-After secrets are set, merge to `main` (or run the **Site deploy** workflow from
-the Actions tab). Confirm with `curl -i https://charterapp.dev/health`.
+### Create the Cloudflare Account API token
+
+Use an [Account API token](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
+(service principal for CI). You need **API Token Provisioning** or **Super
+Administrator** on the account.
+
+Today’s **Account API Tokens** UI grants access with **permission
+policies** (scope + permission groups / roles), not the older
+“Account → Workers Scripts → Edit” row table. See
+[Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/).
+
+#### Old labels → what the dashboard shows now
+
+| Older docs / User token builder | Account API Tokens UI (policies) |
+| --- | --- |
+| Account → Workers Scripts → **Edit** | **Editor** on Worker(s) (Developer Platform → Workers). Needed to deploy/edit script `charterapp`. |
+| Account → Containers → Edit / Write | **Workers Containers Write** (and **Read** if listed). Image push + container rollout. |
+| Zone → Workers Routes → Edit | **Workers Routes Write** on zone/domain `charterapp.dev`. |
+| Account → Account Settings → Read | Often absent here — copy **Account ID** from the Workers dashboard sidebar instead (below). |
+
+**Workers Containers Write alone is not enough.** Site deploy already failed
+after Docker build with `No access to the specified service` on
+`/workers/services/charterapp` — that means the token could not
+**edit/deploy the Worker script**, even if Containers permissions look fine.
+
+#### 1. Open Account API Tokens (not User API Tokens)
+
+1. Log in to the [Cloudflare dashboard](https://dash.cloudflare.com/) and select
+   the account that owns Worker `charterapp` and zone `charterapp.dev`.
+2. Go to **Manage Account** → **Account API Tokens**.
+3. Do **not** use My Profile → API Tokens (user tokens). Do **not** use a
+   Global API Key.
+
+#### 2. Create or edit the token
+
+1. **Create Token**, or open an existing token (e.g. **Charter Site**).
+2. Give it a clear name such as `Charter Site` / `charter-site-deploy`.
+3. Under **Permission policies**, use **Add policy** (or edit an existing
+   policy). You will pick a **scope** (specific Worker, domain/zone, or
+   entire account/product) and then enable permissions under categories like
+   **Developer Platform**, **DNS & Zones**, etc.
+
+#### 3. Recommended policies for `wrangler deploy`
+
+You need **both** Worker script deploy access **and** Containers write.
+Add (or merge into) policies like these:
+
+**Policy A — Worker `charterapp` (+ Containers)**
+
+1. Scope: specific Worker **`charterapp`** (preferred). If the Workers list
+   also shows a Containers helper such as **`proxy`**, include that Worker
+   too — or scope **Editor** at the Workers product / Entire Account level
+   if you accept the wider blast radius.
+2. Under **Developer Platform** (or the Workers permission picker), grant
+   **Editor** for that Worker scope.
+   - Cloudflare docs: `wrangler deploy` on an existing Worker needs
+     **Editor** on that Worker (or Editor at the Workers product scope).
+   - This is the modern replacement for legacy **Workers Scripts Edit**.
+   - If the UI still lists a legacy group instead of roles, enable
+     **Workers Scripts Write** / the deploy-script write permission under
+     Developer Platform — do not skip Worker script access.
+3. Also enable **Workers Containers Write** (and **Workers Containers
+   Read** if the UI shows a separate Read toggle). These cover image push
+   and container application updates (`Workers Containers Write` is the
+   Containers API permission name).
+
+**Policy B — Domain / zone `charterapp.dev` (routes + custom domain)**
+
+1. Scope: domain/zone **`charterapp.dev`** (specific zone is fine; “All
+   zones” also works but is broader).
+2. Enable **Workers Routes Write**.
+3. Cloudflare docs: changing routes or custom domains during deploy needs
+   Worker **Editor** **plus** **Workers Routes Write** on each affected
+   zone.
+
+Optional extras already visible on some tokens (**CF Agents Write**,
+**Workers Observability Write**, etc.) are not required for Site deploy;
+leave them only if you want them for other tools.
+
+#### 4. Save and copy the token once
+
+1. Review the policy list on the token summary (scopes should mention
+   `charterapp` and/or `charterapp.dev`, and permissions should include
+   Worker **Editor** / script write **and** **Workers Containers Write**
+   **and** **Workers Routes Write**).
+2. Create / save → **copy the token immediately** (shown once).
+3. Do not paste it into chat, commits, or issues.
+
+#### 5. Set GitHub secret `CLOUDFLARE_API_TOKEN`
+
+1. Open **snaapi/charter** → **Settings** → **Secrets and variables** →
+   **Actions**.
+2. Create or update **`CLOUDFLARE_API_TOKEN`** with the value you copied.
+3. Save. Never commit the token.
+
+#### 6. Set GitHub secret `CLOUDFLARE_ACCOUNT_ID`
+
+The Account API Tokens policy UI may not offer “Account Settings → Read”.
+Get the id from the dashboard instead:
+
+1. Cloudflare dashboard → **Workers & Pages** (Workers overview).
+2. Copy **Account ID** from the right sidebar.
+
+Or locally: `npx wrangler whoami` (after login / with the token in env).
+
+Then create or update **`CLOUDFLARE_ACCOUNT_ID`** under the same GitHub
+Actions secrets page.
+
+#### 7. Re-run Site deploy
+
+1. GitHub → **snaapi/charter** → **Actions** → **Site deploy**.
+2. Open the failed run → **Re-run jobs**, **or** **Run workflow**
+   (`workflow_dispatch`) on `main`.
+3. Watch **Cloudflare Containers** through Deploy Worker + Container.
+
+#### 8. Confirm success
+
+```bash
+curl -i https://charterapp.dev/health
+```
+
+Expect HTTP 200. Also smoke `curl -i https://charterapp.dev/`.
+
+#### 9. Known failure: Containers without Worker Editor
+
+If Deploy fails after a successful Docker build with:
+
+```text
+A request to the Cloudflare API (/accounts/.../workers/services/charterapp) failed.
+No access to the specified service.
+```
+
+secrets are present, but the token still cannot **edit/deploy Worker
+`charterapp`**. Open the Account API token → edit policies → ensure
+**Editor** (or Workers Scripts Write) is granted on Worker **`charterapp`**,
+not only **Workers Containers Write**. Update `CLOUDFLARE_API_TOKEN` if you
+rotated the value, then re-run **Site deploy**. Do not skip deploy and do
+not use a Global API Key.
 
 ### Manual deploy
 
@@ -214,6 +349,7 @@ Use `.env.example` as a checklist. Prefer `wrangler login` locally. Never commit
 | --- | --- |
 | `deploy --dry-run` seems stuck | It is building the Docker image; use `npm run cf:verify` instead |
 | Deploy fails: Docker missing | Start Docker; Dockerfile image builds need a local engine |
+| `No access to the specified service` (Worker `charterapp`) | Secrets exist; token has Containers/Routes but lacks **Editor** (Worker script deploy) on `charterapp`. Follow [Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token), update `CLOUDFLARE_API_TOKEN`, re-run **Site deploy**. Do not use a Global API Key or skip deploy. |
 | `wrangler whoami` fails | Expected without login; verify with `npm run cf:verify`, auth only for deploy |
 | 502 from Worker | Cold start; Containers dashboard logs; `/health` in the image |
 | Unstyled HTML locally | `topcoat asset bundle` then restart so `AssetBundle::load` finds `assets/` |
