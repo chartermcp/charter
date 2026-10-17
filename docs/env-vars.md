@@ -1,7 +1,7 @@
 # Environment variable reference
 
-Every setting Charter reads from the environment, where it reads it, and what happens when it is
-Nothing here is required: when `DATABASE_URL` is unset, every database-backed
+Every setting Charter reads from the environment, where it reads it, and what happens when it is unset.
+Nothing here is required for local use: when `DATABASE_URL` is unset, every database-backed
 command falls back to SQLite (`sqlite:./charter.db`).
 
 `charter` loads an env file before it parses arguments, then reads `std::env` as usual. A variable
@@ -56,7 +56,7 @@ work.
 | `CHARTER_PORT` | `-p`/`--port` | `3000` | Listen port. |
 | `CHARTER_HTTP_WORKERS` | — | available cores | HTTP worker threads. `charter serve` only. |
 | `CHARTER_API_NAME` | — | `Charter API` | Display name in the docs header. Also slugified for MCP registration (`charter mcp --help`, `charter setup`): unset/empty → `charter`. |
-| `CHARTER_BASE_URL` | — | `http://localhost:8000` | Public base URL. It builds the OAuth `redirect_uri`, sets the default post-login redirect, and counts as a trusted origin without appearing in `CHARTER_TRUSTED_ORIGINS`. Charter does not validate it as a URL. |
+| `CHARTER_BASE_URL` | — | `http://localhost:3000` | Public base URL. It builds the OAuth `redirect_uri`, sets the default post-login redirect, and counts as a trusted origin without appearing in `CHARTER_TRUSTED_ORIGINS`. Charter does not validate it as a URL. |
 
 ### TLS (`charter serve` only)
 
@@ -105,8 +105,8 @@ or API key as the data plane, and accept it only from a user marked as an operat
 
 | Variable | Default | Controls |
 | --- | --- | --- |
-| `APP_ENV` | unset, meaning not production | Only the exact strings `production` and `prod` count, case-sensitively. Production turns on `Secure` cookies, makes `COOKIE_SIGNING_KEY` mandatory, and makes `charter dev` refuse to run (`runtime.production_refused`, exit 6). |
-| `COOKIE_SIGNING_KEY` | a fixed dev key | HMAC key for session cookies. Must be at least 64 bytes, in production or out. Unset in production, or too short anywhere, fails `AppState` construction, so the server does not start. |
+| `APP_ENV` | unset, meaning unspecified | `production`/`prod`, `development`/`dev`/`local` or `test`/`testing`/`ci`, trimmed and in any case. Anything else counts as unspecified. Production makes `COOKIE_SIGNING_KEY` mandatory and makes `charter dev` refuse to run (`runtime.production_refused`, exit 6). |
+| `COOKIE_SIGNING_KEY` | a fixed dev key | HMAC key for session cookies. Must be at least 64 bytes, in production or out. The dev key is used only when `APP_ENV` is not production and the bind address is loopback; otherwise an unset key, or a short one anywhere, fails `AppState` construction, so the server does not start. Cookies are `Secure` whenever the bind is not loopback or `APP_ENV` is production. `charter dev` on a non-loopback `--host` refuses to start without it (`config.invalid_env`). |
 | `SESSION_TTL_SECONDS` | `604800` (7 days) | Session row lifetime. |
 | `TOKEN_SIGNING_KEY` | derived from `COOKIE_SIGNING_KEY` | Key for Charter-issued access tokens (PASETO v4.local). 32 raw bytes, or base64 that decodes to exactly 32 bytes (`openssl rand -base64 32`). Any other length stops the server starting. |
 | `ACCESS_TOKEN_TTL_SECONDS` | `900` (15 minutes) | Lifetime of an access token from sign-in, `/api/auth/refresh` or `/api/auth/exchange`. |

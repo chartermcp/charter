@@ -3,7 +3,6 @@
 mod assets;
 mod changelog;
 mod docs;
-mod download;
 mod home;
 mod layout;
 mod meta;

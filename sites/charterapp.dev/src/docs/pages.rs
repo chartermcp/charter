@@ -81,3 +81,9 @@ pub async fn errors() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/errors.md"));
     Ok(view! { article_from_doc(doc: doc) })
 }
+
+#[page("/docs/environment-variables/")]
+pub async fn environment_variables() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/environment-variables.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}

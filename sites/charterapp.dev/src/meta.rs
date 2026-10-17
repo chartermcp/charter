@@ -25,10 +25,6 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             title: "Changelog — Charter",
             description: "Charter releases and their notes.",
         },
-        "/download" => PageMeta {
-            title: "Download — Charter",
-            description: "Install Charter on Linux or macOS with the install script, Homebrew or the container image.",
-        },
         "/docs" | "/docs/why-charter" => PageMeta {
             title: "Why Charter — Charter docs",
             description: "Why Charter: an API runtime built for MCP.",
@@ -73,6 +69,10 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             title: "Errors — Charter docs",
             description: "Charter error codes.",
         },
+        "/docs/environment-variables" => PageMeta {
+            title: "Environment variables — Charter docs",
+            description: "Environment variables Charter reads at runtime.",
+        },
         _ => return None,
     };
     Some(meta)
@@ -92,6 +92,7 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/cli" => Some("cli"),
         "/docs/openapi" => Some("openapi"),
         "/docs/errors" => Some("errors"),
+        "/docs/environment-variables" => Some("environment-variables"),
         _ => None,
     }
 }

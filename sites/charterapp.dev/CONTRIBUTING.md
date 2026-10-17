@@ -53,7 +53,6 @@ repository secrets on snaapi/charter. The full deploy notes are in
 | `/docs/`, `/docs/why-charter/` | Why Charter |
 | `/docs/<slug>/` | Docs stubs (install, quickstart, …) |
 | `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
-| `/download/` | Install channels for `CHARTER_RELEASE` |
 | `/health` | Container health |
 
 ## Open questions on docs stubs

@@ -229,7 +229,7 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 
 ### Hierarchy
 - **Display** (600, `clamp(42px, 6.2vw, 72px)`, 1.03, -0.03em tracking, balanced wrapping): the landing hero headline only, capped at 900px wide. The tracking is in em units so it stays proportional at the 42px minimum.
-- **Headline** (600, `clamp(36px, 5vw, 52px)`, 1.05, -1.6px): docs article and Download page titles. The closing CTA uses `clamp(36px, 4vw, 44px)` / -1.2px.
+- **Headline** (600, `clamp(36px, 5vw, 52px)`, 1.05, -1.6px): docs article titles. The closing CTA uses `clamp(36px, 4vw, 44px)` / -1.2px.
 - **Section title** (600, `clamp(28px, 3.2vw, 36px)`, -0.8px): landing section heads and pillar claims.
 - **Title** (600, 26px, 1.2, -0.6px): docs article `h2`s. Feature card titles are 18px at weight 500.
 - **Lead** (400, 24px on the landing page, 22px in docs, 1.5): the paragraph that follows a headline, at most 580px wide on the landing page.

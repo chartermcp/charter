@@ -83,6 +83,11 @@ pub const NAV: &[NavGroup] = &[
                 label: "Errors",
                 slug: "errors",
             },
+            NavLink {
+                href: "/docs/environment-variables/",
+                label: "Environment variables",
+                slug: "environment-variables",
+            },
         ],
     },
 ];
