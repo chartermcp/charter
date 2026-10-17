@@ -51,7 +51,8 @@ repository secrets on snaapi/charter. The full deploy notes are in
 | --- | --- |
 | `/` | Landing |
 | `/docs/`, `/docs/why-charter/` | Why Charter |
-| `/docs/<slug>/` | Docs stubs (install, quickstart, …) |
+| `/docs/<slug>/` | Docs pages (install, quickstart, guides, …) |
+| `/docs/cloudflare-vps/` | Guides: Cloudflare VPS + Authenticated Origin Pulls |
 | `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
 | `/health` | Container health |
 

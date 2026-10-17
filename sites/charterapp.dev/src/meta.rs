@@ -73,6 +73,10 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             title: "Environment variables — Charter docs",
             description: "Environment variables Charter reads at runtime.",
         },
+        "/docs/cloudflare-vps" => PageMeta {
+            title: "Cloudflare VPS — Charter docs",
+            description: "Charter on a Linux VPS behind Cloudflare Authenticated Origin Pulls.",
+        },
         _ => return None,
     };
     Some(meta)
@@ -93,6 +97,7 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/openapi" => Some("openapi"),
         "/docs/errors" => Some("errors"),
         "/docs/environment-variables" => Some("environment-variables"),
+        "/docs/cloudflare-vps" => Some("cloudflare-vps"),
         _ => None,
     }
 }

@@ -87,3 +87,9 @@ pub async fn environment_variables() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/environment-variables.md"));
     Ok(view! { article_from_doc(doc: doc) })
 }
+
+#[page("/docs/cloudflare-vps/")]
+pub async fn cloudflare_vps() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/cloudflare-vps.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
