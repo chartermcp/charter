@@ -18,7 +18,8 @@ Before it parses arguments, `charter` loads one env file. It takes the path give
 - A line without `=` fails with `config.env_file_malformed`, which names the file and line
 - If Charter can't read the `--env-file` path, it fails with `config.env_file_unreadable`. A missing `./.env` is fine
 
-Each value has to fit on one line. Set multi-line values, such as a PEM certificate, in the real environment instead.
+> [!INFO]
+> Each value has to fit on one line. Set multi-line values, such as a PEM certificate, in the real environment instead.
 
 ## Flags and values
 
@@ -72,9 +73,10 @@ Each of these removes routes from the server. They all default to off.
 - `COOKIE_SIGNING_KEY` signs session cookies and must be at least 64 bytes. Generate one with `openssl rand -base64 64`
 - `TOKEN_SIGNING_KEY` signs the access tokens Charter issues. It must be 32 bytes, raw or base64 (`openssl rand -base64 32`). By default Charter derives it from `COOKIE_SIGNING_KEY`
 
-Charter ships a development cookie key, and anyone can read it in the source. Charter only uses it when three things are true. `COOKIE_SIGNING_KEY` is unset, `APP_ENV` isn't production, and the server is bound to a loopback address. In any other case the server won't start without a key of its own. Charter also marks cookies `Secure` whenever the server is bound beyond loopback or `APP_ENV` is production.
+> [!WARNING]
+> Charter ships a development cookie key, and anyone can read it in the source. Charter only uses it when three things are true. `COOKIE_SIGNING_KEY` is unset, `APP_ENV` isn't production, and the server is bound to a loopback address. In any other case the server won't start without a key of its own.
 
-`charter dev` won't run when `APP_ENV` is production. It also won't take a non-loopback `--host` unless `COOKIE_SIGNING_KEY` is set.
+Charter marks cookies `Secure` whenever the server is bound beyond loopback or `APP_ENV` is production. `charter dev` won't run when `APP_ENV` is production. It also won't take a non-loopback `--host` unless `COOKIE_SIGNING_KEY` is set.
 
 ## Sessions and access
 
@@ -86,7 +88,8 @@ Charter ships a development cookie key, and anyone can read it in the source. Ch
 
 ## Email and password sign-in
 
-These only respond to the exact lowercase string listed. `TRUE` or `1` does nothing.
+> [!WARNING]
+> These only respond to the exact lowercase string listed. `TRUE` or `1` does nothing.
 
 - `ENABLE_EMAIL_PASSWORD_LOGIN` set to `false` turns off email sign-up and sign-in. On by default
 - `ENABLE_PASSWORD_SIGNUP` set to `false` turns off sign-up but leaves sign-in working. On by default
@@ -104,7 +107,10 @@ A provider turns on only when both its client ID and its secret are set. If eith
 
 ## Webhooks
 
-- `CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS` lets webhooks reach loopback, private and link-local addresses, which Charter blocks by default. Only turn it on for targets you control, such as a local test server
+- `CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS` lets webhooks reach loopback, private and link-local addresses, which Charter blocks by default
+
+> [!DANGER]
+> With this on, a webhook can send requests to services on Charter's own network that are not meant to be reachable from outside. Only turn it on for targets you control, such as a local test server.
 
 ## Background worker
 

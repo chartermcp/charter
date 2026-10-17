@@ -34,7 +34,8 @@ charter dev
     ✓ Worker    queues: default, imports, webhooks
 ```
 
-On the first run it also seeds a control-plane admin, `dev@local.host`, and prints its password and API key once. Pass `--reseed` to rotate them.
+> [!INFO]
+> On the first run it also seeds a control-plane admin, `dev@local.host`, and prints its password and API key once. Pass `--reseed` to rotate them.
 
 ## Load a config
 

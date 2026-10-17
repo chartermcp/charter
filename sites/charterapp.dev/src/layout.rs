@@ -9,7 +9,7 @@ use topcoat::{
     Result,
     context::Cx,
     router::{Slot, error::NotFoundError, layout, request::uri},
-    view::{View, class, component, error_boundary, view},
+    view::{View, component, error_boundary, view},
 };
 
 #[layout("/")]
@@ -19,7 +19,6 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let missing = known.is_none();
     let meta = known.unwrap_or(NOT_FOUND);
     let missing_path = path.clone();
-    let bordered = path.starts_with("/docs") || path.starts_with("/changelog");
     let canonical = absolute_url(&path);
     let og_image = absolute_url("/og.png");
     let og_title = meta.title;
@@ -62,7 +61,7 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 topcoat::dev::script()
             </head>
             <body>
-                site_header(path: path.as_str(), bordered: bordered)
+                site_header(path: path.as_str())
                 error_boundary(
                     fallback: |error| {
                         if error.downcast_ref::<NotFoundError>().is_none() {
@@ -79,11 +78,11 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 }
 
 #[component]
-async fn site_header(path: &str, bordered: bool) -> Result<impl View> {
+async fn site_header(path: &str) -> Result<impl View> {
     let docs_current = path.starts_with("/docs");
     let changelog_current = path.starts_with("/changelog");
     Ok(view! {
-        <header class=(class!("site-header", "bordered" if bordered))>
+        <header class="site-header">
             <div class="wrap">
                 <a href="/" class="brand" aria-label="Charter home">
                     brand_mark(size: 44)

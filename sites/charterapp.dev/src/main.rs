@@ -1,5 +1,9 @@
 //! Charter marketing site + docs — Topcoat SSR for Cloudflare Containers.
 
+// Topcoat's nested view types outgrow the default limit of 128 when the
+// compiler checks a docs page's view is `Send`.
+#![recursion_limit = "256"]
+
 mod assets;
 mod changelog;
 mod docs;

@@ -40,7 +40,8 @@ docker pull ghcr.io/snaapi/charter:1.0.0-alpha.1
 - Linux x86_64 and aarch64, statically linked against musl
 - macOS Apple silicon and Intel
 
-There is no Windows build yet.
+> [!INFO]
+> There is no Windows build yet.
 
 ## Verify
 
@@ -52,4 +53,5 @@ charter --version
 
 ## Alpha status
 
-1.0.0-alpha.1 is the first public alpha. The config format, the REST and MCP surfaces and the CLI may still change before 1.0.0.
+> [!WARNING]
+> 1.0.0-alpha.1 is the first public alpha. The config format, the REST and MCP surfaces and the CLI may still change before 1.0.0.

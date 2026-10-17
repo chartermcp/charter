@@ -29,6 +29,11 @@ colors:
   plum-ink-muted: "#57516A"
   plum-ink-faint: "#6F6880"
   forest-green: "#15803D"
+  note-periwinkle: "#8FA2FF"
+  note-periwinkle-deep: "#4C55C9"
+  note-amber: "#F5A524"
+  note-amber-deep: "#B45309"
+  note-red: "#F0625A"
 typography:
   display:
     fontFamily: "Geist, system-ui, sans-serif"
@@ -154,11 +159,11 @@ components:
     textColor: "{colors.bone-white}"
     rounded: "{rounded.lg}"
     padding: "20px 24px"
-  draft-note:
+  docs-note:
     backgroundColor: "{colors.plum-surface}"
     textColor: "{colors.pale-zinc}"
     rounded: "{rounded.lg}"
-    padding: "16px 18px"
+    padding: "16px 20px"
 ---
 
 # Design System: Charter
@@ -194,14 +199,15 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 
 ### Neutral (dark theme, default)
 - **Midnight Plum** (`midnight-plum`): the page ground.
-- **Plum Surface** (`plum-surface`): one step up (`#1C1529`). Used for the terminal, feature cards, standards cards, the draft note and the changelog empty state.
+- **Plum Surface** (`plum-surface`): one step up (`#1C1529`). Used for the terminal, feature cards, standards cards, docs notes and the changelog empty state.
 - **Plum Line** (`plum-line`): the default hairline. It goes on card and terminal borders, the header rule, the footer rule and the dividers between article sections.
-- **Plum Line Strong** (`plum-line-strong`): a more emphatic hairline, used for ghost-button borders, the next-page link, the draft note and the rail scrollbar thumb.
+- **Plum Line Strong** (`plum-line-strong`): a more emphatic hairline, used for ghost-button borders, the next-page link and the rail scrollbar thumb.
 - **Bone White** (`bone-white`): headings, active navigation, the bright terminal text and the primary button fill.
-- **Pale Zinc** (`pale-zinc`): docs lead paragraphs and draft-note text, a little brighter than body text.
+- **Pale Zinc** (`pale-zinc`): docs lead paragraphs and note text, a little brighter than body text.
 - **Fog Gray** (`fog-gray`): body prose, links at rest, card descriptions and the hero lead.
 - **Dusk Gray** (`dusk-gray`): the faintest text, kept at or above 4.5:1 on both ground and surface. Used for the footer, docs nav group labels, the feature count, the "Next" kicker and dim terminal output.
 - **Terminal Green** (`terminal-green`): only for the `✓` success ticks in terminal output.
+- **Note colors** (`--info`, `--warning`, `--danger`): used only by docs notes. Note Periwinkle (`note-periwinkle`, light `note-periwinkle-deep`) is info, Note Amber (`note-amber`, light `note-amber-deep`) is warning, and danger is Note Red (`note-red`) in the dark theme and Signal Red Deep in the light one. Note Red is a lighter Signal Red so the label passes 4.5:1 on the tinted surface. Each passes 4.5:1 on its own note in both themes.
 - **Ink Black** (`ink-black`): the text on the primary button.
 
 ### Neutral (light theme)
@@ -277,10 +283,11 @@ Buttons are solid or outlined, with no gradient, shadow or motion.
 ### Cards / Containers
 - **Feature card:** Plum Surface with a 1px Plum Line border, 14px corners and 28×24px padding. It has a minimum height of 210px and a vertical stack with a 10px gap: a Signal Red mono numeral, then an 18px/500 title, then an 18px Fog Gray description.
 - **Standards card (docs):** the same recipe on a smaller scale, with 12px corners, 20px padding and a Signal Red mono label. These sit in an auto-fit grid with columns of at least 200px.
-- **Draft note / empty state:** Plum Surface, 12px corners, a Plum Line Strong (or Plum Line) border, and Pale Zinc or Fog Gray text.
+- **Docs note:** a collapsible `<details>`, open unless the markdown asks otherwise. One note color drives everything: the surface is tinted with it (8% over Plum Surface, 6% in light), the border mixes 35% of it into Plum Line, and the 18px stroke icon and 12px uppercase mono label take it outright. Icons are a circled "i" for info, a triangle for warning and an octagon for danger, each with an exclamation or dot, drawn as CSS masks. The summary row is 14×20px with a Fog Gray chevron at the right, and the 16px Pale Zinc body indents to line up with the label. Draft pages open with a warning note. Notes are the one place a tone color fills an area, and only as a faint tint.
+- **Empty state:** Plum Surface, 12px corners, a Plum Line border and Fog Gray text.
 
 ### Navigation
-- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Docs, Changelog, Download) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page. On docs pages a 1px Plum Line runs along the bottom of the header.
+- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Docs, Changelog, Download) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page.
 - **Docs sidebar:** groups have mono uppercase Dusk Gray labels. Items are 15px with 6×10px padding and 8px corners. Hover adds a 3% white wash and the active item a 6% white wash, with weight 500 and Bone White text.
 - **Footer:** Dusk Gray text above a 1px top rule, with a 20px brand mark at 55% opacity.
 

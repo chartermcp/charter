@@ -22,20 +22,63 @@ pub struct Section {
 
 #[derive(Debug)]
 pub enum Block {
+    Heading(Level, Vec<Inline>),
     Paragraph(Vec<Inline>),
-    List(Vec<Vec<Inline>>),
+    List(Vec<ListItem>),
     Code(String),
     Cards(Vec<(String, String)>),
+    Note(Note),
 }
 
-/// A run of paragraph text: plain, or a `backticked` code span.
+/// A callout from `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]`. A trailing
+/// `-`, as in `> [!INFO]-`, starts it collapsed.
+#[derive(Debug)]
+pub struct Note {
+    pub tone: Tone,
+    pub collapsed: bool,
+    pub blocks: Vec<NoteBlock>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Warning,
+    Danger,
+}
+
+/// What a note can hold. Kept apart from [`Block`] so a note can't nest
+/// another note, which the renderer couldn't express as a finite type.
+#[derive(Debug)]
+pub enum NoteBlock {
+    Paragraph(Vec<Inline>),
+    List(Vec<ListItem>),
+}
+
+/// Heading levels below a section's `##`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    H3,
+    H4,
+    H5,
+    H6,
+}
+
+#[derive(Debug)]
+pub struct ListItem {
+    pub text: Vec<Inline>,
+    /// Items indented under this one. Only one level of nesting is kept.
+    pub children: Vec<Vec<Inline>>,
+}
+
+/// A run of paragraph text: plain, a `backticked` code span, or `**bold**`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
     Code(String),
+    Strong(String),
 }
 
-/// Split on backticks; an unclosed backtick stays literal.
+/// Split on backticks, then on `**` outside code; unclosed markers stay literal.
 pub fn inlines(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -43,16 +86,111 @@ pub fn inlines(text: &str) -> Vec<Inline> {
         let Some(len) = rest[start + 1..].find('`') else {
             break;
         };
+        push_text(&mut out, &rest[..start]);
+        out.push(Inline::Code(rest[start + 1..start + 1 + len].to_owned()));
+        rest = &rest[start + 2 + len..];
+    }
+    push_text(&mut out, rest);
+    out
+}
+
+fn push_text(out: &mut Vec<Inline>, text: &str) {
+    let mut rest = text;
+    while let Some(start) = rest.find("**") {
+        let Some(len) = rest[start + 2..].find("**").filter(|&len| len > 0) else {
+            break;
+        };
         if start > 0 {
             out.push(Inline::Text(rest[..start].to_owned()));
         }
-        out.push(Inline::Code(rest[start + 1..start + 1 + len].to_owned()));
-        rest = &rest[start + 2 + len..];
+        out.push(Inline::Strong(rest[start + 2..start + 2 + len].to_owned()));
+        rest = &rest[start + 4 + len..];
     }
     if !rest.is_empty() {
         out.push(Inline::Text(rest.to_owned()));
     }
-    out
+}
+
+/// `### title` through `###### title`; `##` starts a section instead.
+fn heading(line: &str) -> Option<(Level, &str)> {
+    let hashes = line.bytes().take_while(|&b| b == b'#').count();
+    let level = match hashes {
+        3 => Level::H3,
+        4 => Level::H4,
+        5 => Level::H5,
+        6 => Level::H6,
+        _ => return None,
+    };
+    let text = line[hashes..].strip_prefix(' ')?;
+    Some((level, text.trim()))
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Appends an item, under the previous one when `nested`.
+fn push_list_item(items: &mut Vec<ListItem>, text: &str, nested: bool) {
+    let runs = inlines(text);
+    match items.last_mut() {
+        Some(parent) if nested => parent.children.push(runs),
+        Some(_) | None => items.push(ListItem {
+            text: runs,
+            children: Vec::new(),
+        }),
+    }
+}
+
+/// `> [!WARNING]` and friends, in any case, with whether a trailing `-`
+/// asks for the note to start collapsed.
+fn note_start(line: &str) -> Option<(Tone, bool)> {
+    let marker = line.strip_prefix('>')?.trim().strip_prefix("[!")?;
+    let (name, collapsed) = match marker.strip_suffix("]-") {
+        Some(name) => (name, true),
+        None => (marker.strip_suffix(']')?, false),
+    };
+    let tone = match name.to_ascii_lowercase().as_str() {
+        "info" => Tone::Info,
+        "warning" => Tone::Warning,
+        "danger" => Tone::Danger,
+        _ => return None,
+    };
+    Some((tone, collapsed))
+}
+
+/// Paragraphs and lists from a note's lines, with the `>` already stripped.
+fn note_blocks(lines: &[&str]) -> Vec<NoteBlock> {
+    let mut blocks = Vec::new();
+    let mut para: Vec<&str> = Vec::new();
+    let mut items: Vec<ListItem> = Vec::new();
+    for line in lines {
+        let text = line.trim();
+        if let Some(item) = text.strip_prefix("- ") {
+            flush_paragraph(&mut blocks, &mut para);
+            push_list_item(&mut items, item, indent(line) > 0);
+            continue;
+        }
+        if !items.is_empty() {
+            blocks.push(NoteBlock::List(std::mem::take(&mut items)));
+        }
+        if text.is_empty() {
+            flush_paragraph(&mut blocks, &mut para);
+        } else {
+            para.push(text);
+        }
+    }
+    flush_paragraph(&mut blocks, &mut para);
+    if !items.is_empty() {
+        blocks.push(NoteBlock::List(items));
+    }
+    blocks
+}
+
+fn flush_paragraph(blocks: &mut Vec<NoteBlock>, para: &mut Vec<&str>) {
+    if !para.is_empty() {
+        blocks.push(NoteBlock::Paragraph(inlines(&para.join(" "))));
+        para.clear();
+    }
 }
 
 pub fn parse(source: &str) -> DocFile {
@@ -127,10 +265,41 @@ pub fn parse(source: &str) -> DocFile {
             continue;
         }
 
+        if let Some((level, title)) = heading(line.trim()) {
+            if let Some(section) = current.as_mut() {
+                section.blocks.push(Block::Heading(level, inlines(title)));
+            }
+            continue;
+        }
+
+        if let Some((tone, collapsed)) = note_start(line.trim()) {
+            let mut body = Vec::new();
+            while let Some(next) = lines.peek().copied() {
+                let Some(inner) = next.trim_start().strip_prefix('>') else {
+                    break;
+                };
+                body.push(inner.strip_prefix(' ').unwrap_or(inner));
+                lines.next();
+            }
+            if let Some(section) = current.as_mut() {
+                section.blocks.push(Block::Note(Note {
+                    tone,
+                    collapsed,
+                    blocks: note_blocks(&body),
+                }));
+            }
+            continue;
+        }
+
         if let Some(first) = line.trim().strip_prefix("- ") {
-            let mut items = vec![inlines(first)];
-            while let Some(item) = lines.peek().and_then(|l| l.trim().strip_prefix("- ")) {
-                items.push(inlines(item));
+            let base = indent(line);
+            let mut items = Vec::new();
+            push_list_item(&mut items, first, false);
+            while let Some(next) = lines.peek().copied() {
+                let Some(text) = next.trim().strip_prefix("- ") else {
+                    break;
+                };
+                push_list_item(&mut items, text, indent(next) > base);
                 lines.next();
             }
             if let Some(section) = current.as_mut() {
@@ -143,7 +312,13 @@ pub fn parse(source: &str) -> DocFile {
         let mut para = line.trim().to_owned();
         while let Some(next) = lines.peek() {
             let t = next.trim();
-            if t.is_empty() || t.starts_with("## ") || t.starts_with("```") || t.starts_with("- ") {
+            if t.is_empty()
+                || t.starts_with("## ")
+                || t.starts_with("```")
+                || t.starts_with("- ")
+                || heading(t).is_some()
+                || note_start(t).is_some()
+            {
                 break;
             }
             para.push(' ');
@@ -225,6 +400,85 @@ mod tests {
     #[test]
     fn leaves_an_unclosed_backtick_literal() {
         assert_eq!(inlines("a `b"), vec![Inline::Text("a `b".to_owned())]);
+    }
+
+    #[test]
+    fn splits_bold_out_of_text_but_not_code() {
+        assert_eq!(
+            inlines("**Flags** and `**x**`"),
+            vec![
+                Inline::Strong("Flags".to_owned()),
+                Inline::Text(" and ".to_owned()),
+                Inline::Code("**x**".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn leaves_unclosed_bold_literal() {
+        assert_eq!(inlines("a **b"), vec![Inline::Text("a **b".to_owned())]);
+    }
+
+    #[test]
+    fn parses_subheadings_and_ends_paragraphs_at_them() {
+        let doc = parse("---\ntitle: T\n---\n## S\n\ntext\n### `charter dev`\n##### deep\n");
+        let blocks = &doc.sections[0].blocks;
+        assert_eq!(doc.sections.len(), 1);
+        assert!(matches!(&blocks[0], Block::Paragraph(_)));
+        assert!(
+            matches!(&blocks[1], Block::Heading(Level::H3, runs) if runs == &[Inline::Code("charter dev".to_owned())])
+        );
+        assert!(matches!(&blocks[2], Block::Heading(Level::H5, _)));
+    }
+
+    #[test]
+    fn nests_indented_list_items_under_the_previous_item() {
+        let doc = parse("---\ntitle: T\n---\n## S\n\n- one\n  - sub\n- two\n");
+        let Block::List(items) = &doc.sections[0].blocks[0] else {
+            panic!("expected a list");
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items[0].children,
+            vec![vec![Inline::Text("sub".to_owned())]]
+        );
+        assert!(items[1].children.is_empty());
+    }
+
+    #[test]
+    fn parses_a_note_with_paragraphs_and_a_list() {
+        let doc = parse(
+            "---\ntitle: T\n---\n## S\n\nbefore\n> [!Warning]\n> one\n> `two`\n>\n> - a\n>   - b\n\nafter\n",
+        );
+        let blocks = &doc.sections[0].blocks;
+        assert!(matches!(&blocks[0], Block::Paragraph(_)));
+        let Block::Note(note) = &blocks[1] else {
+            panic!("expected a note, got {:?}", blocks[1]);
+        };
+        assert_eq!(note.tone, Tone::Warning);
+        assert!(!note.collapsed);
+        assert!(matches!(&note.blocks[0], NoteBlock::Paragraph(runs) if runs.len() == 2));
+        assert!(matches!(&note.blocks[1], NoteBlock::List(items) if items[0].children.len() == 1));
+        assert!(matches!(&blocks[2], Block::Paragraph(_)));
+    }
+
+    #[test]
+    fn a_trailing_dash_starts_a_note_collapsed() {
+        let doc = parse("---\ntitle: T\n---\n## S\n\n> [!DANGER]-\n> hi\n");
+        assert!(matches!(
+            &doc.sections[0].blocks[0],
+            Block::Note(Note {
+                tone: Tone::Danger,
+                collapsed: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn leaves_an_unknown_note_kind_as_text() {
+        let doc = parse("---\ntitle: T\n---\n## S\n\n> [!TIP]\n> hi\n");
+        assert!(matches!(&doc.sections[0].blocks[0], Block::Paragraph(_)));
     }
 
     #[test]

@@ -31,6 +31,7 @@ mod logging;
 mod output;
 mod prompt;
 mod registry_errors;
+mod schema;
 mod settings;
 mod table;
 mod telemetry;
@@ -43,7 +44,7 @@ pub use output::report_error;
 pub type Result<T> = std::result::Result<T, CliError>;
 
 use args::{Cli, Command};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use ctx::Ctx;
 
 /// Parse the command line and dispatch to the chosen subcommand.
@@ -78,6 +79,7 @@ pub fn run() -> Result<()> {
         Command::Users(args) => args.run(&ctx),
         Command::ApiKeys(args) => args.run(&ctx),
         Command::Roles(args) => args.run(&ctx),
+        Command::DumpCli(args) => args.run(&Cli::command()),
     };
 
     // Flush batched spans/metrics before exit, on both the success and

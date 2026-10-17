@@ -1,6 +1,7 @@
 mod admin;
 mod api_keys;
 mod dev;
+mod dump_cli;
 mod export;
 mod field_index;
 mod fields;
@@ -22,6 +23,7 @@ mod work;
 pub(crate) use admin::AdminArgs;
 pub(crate) use api_keys::ApiKeysArgs;
 pub(crate) use dev::DevArgs;
+pub(crate) use dump_cli::DumpCliArgs;
 pub(crate) use export::ExportArgs;
 pub(crate) use fields::FieldsArgs;
 pub(crate) use health::HealthArgs;

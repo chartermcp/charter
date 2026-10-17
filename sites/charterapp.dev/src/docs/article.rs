@@ -1,4 +1,4 @@
-use super::md::{Block, DocFile, Inline};
+use super::md::{Block, DocFile, Inline, Level, ListItem, Note, NoteBlock, Tone};
 use super::nav::{self, NAV};
 use crate::meta::docs_slug;
 use topcoat::{
@@ -73,7 +73,7 @@ pub async fn article_from_doc(doc: DocFile) -> Result<impl View> {
             <p class="lead">(doc.lead.as_str())</p>
 
             if doc.draft {
-                <p class="draft-note">"Draft. Technical details on this page are not final."</p>
+                note_view(note: draft_note())
             }
 
             if has_questions {
@@ -120,18 +120,24 @@ async fn section_view(section: super::md::Section) -> Result<impl View> {
 async fn block_view(block: Block) -> Result<impl View> {
     Ok(view! {
         match block {
+            Block::Heading(level, text) => {
+                heading_view(level: level, runs: text)
+            }
             Block::Paragraph(text) => {
                 <p>inline_view(runs: text)</p>
             }
             Block::List(items) => {
                 <ul>
                     for item in items {
-                        <li>inline_view(runs: item)</li>
+                        list_item_view(item: item)
                     }
                 </ul>
             }
             Block::Code(code) => {
                 <pre class="doc-code" tabindex="0"><code>(code)</code></pre>
+            }
+            Block::Note(note) => {
+                note_view(note: note)
             }
             Block::Cards(cards) => {
                 <div class="standards">
@@ -147,7 +153,82 @@ async fn block_view(block: Block) -> Result<impl View> {
     })
 }
 
-/// Paragraph text with `backticked` spans rendered as `<code>`.
+fn draft_note() -> Note {
+    Note {
+        tone: Tone::Warning,
+        collapsed: false,
+        blocks: vec![NoteBlock::Paragraph(vec![Inline::Text(
+            "Draft. Technical details on this page are not final.".to_owned(),
+        )])],
+    }
+}
+
+/// A `<details>` callout; the icon comes from CSS so each tone's class picks it.
+#[component]
+async fn note_view(note: Note) -> Result<impl View> {
+    let (class, label) = match note.tone {
+        Tone::Info => ("note note-info", "Info"),
+        Tone::Warning => ("note note-warning", "Warning"),
+        Tone::Danger => ("note note-danger", "Danger"),
+    };
+    let open = !note.collapsed;
+    Ok(view! {
+        <details class=(class) if open { open="" }>
+            <summary class="note-summary">
+                <span class="note-icon" aria-hidden="true"></span>
+                <span class="note-label">(label)</span>
+                <span class="note-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="note-body">
+                for block in note.blocks {
+                    match block {
+                        NoteBlock::Paragraph(runs) => {
+                            <p>inline_view(runs: runs)</p>
+                        }
+                        NoteBlock::List(items) => {
+                            <ul>
+                                for item in items {
+                                    list_item_view(item: item)
+                                }
+                            </ul>
+                        }
+                    }
+                }
+            </div>
+        </details>
+    })
+}
+
+#[component]
+async fn heading_view(level: Level, runs: Vec<Inline>) -> Result<impl View> {
+    Ok(view! {
+        match level {
+            Level::H3 => { <h3>inline_view(runs: runs)</h3> }
+            Level::H4 => { <h4>inline_view(runs: runs)</h4> }
+            Level::H5 => { <h5>inline_view(runs: runs)</h5> }
+            Level::H6 => { <h6>inline_view(runs: runs)</h6> }
+        }
+    })
+}
+
+#[component]
+async fn list_item_view(item: ListItem) -> Result<impl View> {
+    let has_children = !item.children.is_empty();
+    Ok(view! {
+        <li>
+            inline_view(runs: item.text)
+            if has_children {
+                <ul>
+                    for child in item.children {
+                        <li>inline_view(runs: child)</li>
+                    }
+                </ul>
+            }
+        </li>
+    })
+}
+
+/// Paragraph text with `backticked` spans as `<code>` and `**bold**` as `<strong>`.
 #[component]
 pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
     Ok(view! {
@@ -155,6 +236,7 @@ pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
             match run {
                 Inline::Text(text) => { (text) }
                 Inline::Code(code) => { <code>(code)</code> }
+                Inline::Strong(text) => { <strong>(text)</strong> }
             }
         }
     })

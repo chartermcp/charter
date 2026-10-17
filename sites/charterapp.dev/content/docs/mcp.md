@@ -34,7 +34,10 @@ For Claude Desktop, add Charter to `mcpServers`:
 
 ## Roles
 
-MCP tool calls carry no per-user identity, so the server acts as one role, set with `CHARTER_MCP_ROLE`. `charter setup` writes `CHARTER_MCP_ROLE=user`. Reads are checked against that role's permissions, and a permission that filters rows by a claim of the caller, such as "rows you own", matches nothing over MCP.
+MCP tool calls carry no per-user identity, so the server acts as one role, set with `CHARTER_MCP_ROLE`. `charter setup` writes `CHARTER_MCP_ROLE=user`. Reads are checked against that role's permissions.
+
+> [!WARNING]
+> A permission that filters rows by a claim of the caller, such as "rows you own", matches nothing over MCP.
 
 ## Tools
 
@@ -45,7 +48,8 @@ MCP tool calls carry no per-user identity, so the server acts as one role, set w
 - Webhooks: `list_webhooks`, `get_webhook`, `create_webhook`, `delete_webhook`
 - Users: `list_users`, `get_user`
 
-Destructive tools such as `delete_resource` drop data for good, and are marked that way for clients that ask for confirmation.
+> [!DANGER]
+> Destructive tools such as `delete_resource` drop data for good. They are marked that way for clients that ask for confirmation.
 
 ## Compared with the CLI
 

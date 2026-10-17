@@ -124,6 +124,23 @@ clean:
 # --- marketing site (sites/charterapp.dev; not a Cargo workspace member) ----
 
 site := "sites/charterapp.dev"
+site_cli_md := site / "content/docs/cli.md"
+
+# Regenerate the website CLI reference from the live clap definition.
+site-cli-ref:
+    cargo run --locked --quiet --bin charter -- dump-cli --format markdown --output {{ site_cli_md }}
+
+# Fail if content/docs/cli.md is out of date with the binary.
+site-cli-ref-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    cargo run --locked --quiet --bin charter -- dump-cli --format markdown --output "$tmp"
+    if ! diff -u {{ site_cli_md }} "$tmp"; then
+        echo "sites/charterapp.dev/content/docs/cli.md is stale; run: just site-cli-ref" >&2
+        exit 1
+    fi
 
 # Local Topcoat dev server for the marketing site.
 site-dev:

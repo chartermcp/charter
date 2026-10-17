@@ -7,7 +7,7 @@
 | Visual design + copy | `mockup/site/` | Match before improving; do not ship `mockup/design-source/` |
 | Brand marks | `mockup/brand/` → `assets/brand/` | Use SVGs as-is |
 | CSS tokens | `:root` in `assets/styles.css` | Keep token names (`--bg`, `--surface`, …) |
-| Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail |
+| Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail. Notes are `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]` followed by `>` lines; add `-` after `]` to start one collapsed |
 | Download links | `src/site.rs` → `DOWNLOAD_HREF` | One constant for every Download button |
 | Deploy / domain | `wrangler.jsonc`, `DEPLOY-CLOUDFLARE.md` | Production: `https://charterapp.dev` |
 | Hosting knobs | `HOST`, `PORT`, `SITE_ORIGIN` | Configurable; defaults suit Containers |
@@ -57,7 +57,7 @@ repository secrets on snaapi/charter. The full deploy notes are in
 
 ## Open questions on docs stubs
 
-Each stub page has an **Open questions** block at the top, also listed in its frontmatter. Answer those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). When a release ships, bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` and add the changelog entry.
+Each stub page has an **Open questions** block at the top, also listed in its frontmatter. Answer those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). The CLI reference at `content/docs/cli.md` is generated from clap via `charter dump-cli`; after changing CLI flags or help text, run `just site-cli-ref` from the repo root (and `just site-cli-ref-check` to verify). When a release ships, bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` and add the changelog entry.
 
 ## Design rules (summary)
 

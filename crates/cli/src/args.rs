@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    AdminArgs, ApiKeysArgs, DevArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs, McpArgs,
-    MigrateArgs, PermissionsArgs, ResourcesArgs, RolesArgs, ServeArgs, ServiceAccountArgs,
+    AdminArgs, ApiKeysArgs, DevArgs, DumpCliArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs,
+    McpArgs, MigrateArgs, PermissionsArgs, ResourcesArgs, RolesArgs, ServeArgs, ServiceAccountArgs,
     SetupArgs, UsersArgs, WebhooksArgs, WorkArgs,
 };
 
@@ -81,6 +81,7 @@ pub(crate) enum Command {
     Users(UsersArgs),
     ApiKeys(ApiKeysArgs),
     Roles(RolesArgs),
+    DumpCli(DumpCliArgs),
 }
 
 /// Whether `--json` was passed, resolved without a clap parse.
