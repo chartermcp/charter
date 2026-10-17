@@ -1,5 +1,5 @@
 ---
-eyebrow: Concepts
+eyebrow: Define
 title: Roles and permissions
 lead: Set who can read or write each resource; Charter enforces it on every request.
 description: Roles and permissions in Charter.

@@ -1,5 +1,5 @@
 ---
-eyebrow: Concepts
+eyebrow: Define
 title: Config file
 lead: One file describes resources, fields, relations, roles and permissions.
 description: The Charter config file.

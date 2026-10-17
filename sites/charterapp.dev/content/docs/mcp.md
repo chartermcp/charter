@@ -1,5 +1,5 @@
 ---
-eyebrow: Interfaces
+eyebrow: Connect
 title: MCP
 lead: Agents shape the schema and read your data over MCP, checked against the same permission rules as REST.
 description: Charter's MCP interface.

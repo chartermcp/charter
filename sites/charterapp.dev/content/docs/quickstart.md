@@ -1,5 +1,5 @@
 ---
-eyebrow: Introduction
+eyebrow: Get started
 title: Quickstart
 lead: Set up a project, run Charter locally and connect an agent.
 description: Get started with Charter.

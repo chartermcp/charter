@@ -1,5 +1,5 @@
 ---
-eyebrow: Introduction
+eyebrow: Get started
 title: Why Charter
 lead: An API runtime built for MCP. One config file, one binary, every interface your API needs.
 description: Why Charter: an API runtime built for MCP.

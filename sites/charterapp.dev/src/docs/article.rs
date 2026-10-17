@@ -38,7 +38,9 @@ async fn docs_sidebar(current: &str) -> Result<impl View> {
                 <div class="docs-nav-groups">
                     for group in NAV {
                         <div class="group">
-                            <span class="group-label">(group.label)</span>
+                            if let Some(label) = group.label {
+                                <span class="group-label">(label)</span>
+                            }
                             <ul>
                                 for link in group.links {
                                     <li>

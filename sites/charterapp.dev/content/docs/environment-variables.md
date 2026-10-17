@@ -3,6 +3,8 @@ eyebrow: Reference
 title: Environment variables
 lead: Every setting Charter reads from the environment, with its default.
 description: Environment variables Charter reads at runtime.
+next_href: /docs/errors/
+next_title: Errors
 ---
 
 ## How they load

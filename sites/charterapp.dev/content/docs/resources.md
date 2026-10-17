@@ -1,5 +1,5 @@
 ---
-eyebrow: Concepts
+eyebrow: Define
 title: Resources
 lead: Resources are the records Charter serves through every interface.
 description: Charter resources.

@@ -5,13 +5,14 @@ pub struct NavLink {
 }
 
 pub struct NavGroup {
-    pub label: &'static str,
+    /// Heading shown above the links; `None` for the opening group.
+    pub label: Option<&'static str>,
     pub links: &'static [NavLink],
 }
 
 pub const NAV: &[NavGroup] = &[
     NavGroup {
-        label: "Introduction",
+        label: None,
         links: &[
             NavLink {
                 href: "/docs/",
@@ -31,7 +32,7 @@ pub const NAV: &[NavGroup] = &[
         ],
     },
     NavGroup {
-        label: "Concepts",
+        label: Some("Define"),
         links: &[
             NavLink {
                 href: "/docs/config-file/",
@@ -51,7 +52,7 @@ pub const NAV: &[NavGroup] = &[
         ],
     },
     NavGroup {
-        label: "Interfaces",
+        label: Some("Connect"),
         links: &[
             NavLink {
                 href: "/docs/mcp/",
@@ -64,29 +65,32 @@ pub const NAV: &[NavGroup] = &[
                 slug: "rest-api",
             },
             NavLink {
-                href: "/docs/cli/",
-                label: "CLI",
-                slug: "cli",
+                href: "/docs/openapi/",
+                label: "OpenAPI",
+                slug: "openapi",
             },
         ],
     },
     NavGroup {
-        label: "Reference",
+        label: Some("Manage"),
+        links: &[NavLink {
+            href: "/docs/cli/",
+            label: "CLI",
+            slug: "cli",
+        }],
+    },
+    NavGroup {
+        label: Some("Reference"),
         links: &[
             NavLink {
-                href: "/docs/openapi/",
-                label: "OpenAPI",
-                slug: "openapi",
+                href: "/docs/environment-variables/",
+                label: "Environment variables",
+                slug: "environment-variables",
             },
             NavLink {
                 href: "/docs/errors/",
                 label: "Errors",
                 slug: "errors",
-            },
-            NavLink {
-                href: "/docs/environment-variables/",
-                label: "Environment variables",
-                slug: "environment-variables",
             },
         ],
     },

@@ -1,10 +1,10 @@
 ---
-eyebrow: Interfaces
+eyebrow: Manage
 title: CLI
 lead: One binary runs the server and manages everything it serves.
 description: The Charter CLI.
-next_href: /docs/openapi/
-next_title: OpenAPI
+next_href: /docs/environment-variables/
+next_title: Environment variables
 ---
 
 ## How it connects

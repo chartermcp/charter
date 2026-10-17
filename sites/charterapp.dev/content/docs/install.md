@@ -1,5 +1,5 @@
 ---
-eyebrow: Introduction
+eyebrow: Get started
 title: Install
 lead: Charter is one static binary for Linux and macOS.
 description: Install Charter.
