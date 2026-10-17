@@ -11,28 +11,28 @@ next_title: Install
 
 Most API tools make you write the same thing several times. A new resource means a database model, validation, a route for each operation, a response shape and permission rules, usually copied from the last resource and edited by hand. When a field changes, every copy has to change with it.
 
-Those tools have taken us a long way. They were built for people writing endpoints one at a time, before agents were calling APIs too.
+That made sense when people wrote endpoints one at a time. It makes less sense now that agents call APIs too.
 
 ## MCP first
 
-Agents now read and write data through APIs as often as people do, and they work best when an API describes itself completely. So we asked what an API would look like if it were designed for agents and humans alike: MCP first, with REST and a CLI built on the same definition.
+Agents now read and write data through APIs as often as people do, and they work best when an API describes itself completely. So we asked what an API would look like if it were designed for agents and people from the start.
 
-Charter is the answer. It is an API runtime built to be minimal and simple to use.
+Charter is our answer. MCP comes first, and REST and the CLI are built on the same definition.
 
 ## One config file, one binary
 
 You describe your resources once, in a single config file: fields, relations, validation and who can do what. Charter reads that file and serves the API. There are no generated models or controllers to keep in step.
 
-Deploy the Charter runtime — the same binary you run locally, including in a container — then apply your config. You do not wrap your schema into an image. What you test on your laptop is what runs in production.
+In production you deploy the same Charter binary you run locally, on its own or in a container, and then apply your config. Your schema is never baked into an image. What you test on your laptop is what runs in production.
 
 ## Built on standards
 
-Charter doesn’t invent its own formats. It follows the conventions your tools and agents already understand:
+Charter doesn't invent its own formats. It uses the ones your tools and agents already read.
 
 ```cards
 JSON:API|Every resource returns records, relationships and errors in the same shape.
 OpenAPI|A spec generated from your config that agents and tooling read directly.
-Docs|Human-readable docs served alongside the API, for people and agents alike.
+Docs|Reference docs served next to the API, plus an llms.txt for agents.
 ```
 
 ## One set of resources, three ways in

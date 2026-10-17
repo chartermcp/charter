@@ -9,7 +9,7 @@ next_title: OpenAPI
 
 ## How it connects
 
-Management commands talk to the database named by `DATABASE_URL` directly, the same database the server uses. There is no separate login: access to the database is access to the registry. A `.env` in the current directory is loaded automatically.
+Management commands talk to the database named by `DATABASE_URL` directly, the same database the server uses. There is no separate login. Anyone who can reach the database can change the registry. A `.env` in the current directory is loaded automatically.
 
 ## Global flags
 

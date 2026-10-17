@@ -1,6 +1,6 @@
 ---
 name: Charter
-description: An API runtime built for MCP. One config file, one binary. An API with REST, OpenAPI, Docs, LLMs, and MCP — that agents or people can call.
+description: An API runtime built for MCP. One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you.
 colors:
   signal-red: "#E5483B"
   signal-red-deep: "#C93A2E"
@@ -169,7 +169,7 @@ components:
 
 Charter's site is a dark, warm room with one small light on. The ground is Midnight Plum, a near-black with a violet cast. In the top-left corner a single soft red glow warms it, like a lamp left on at a late working session. Everything else is quiet: hairline plum rules, muted gray prose, and Geist set tight and confident. Against that, Signal Red appears only in small marks: the terminal's status dot, the `$` prompt, the feature numerals, the docs eyebrow, the "next" arrow and the focus ring. These read as status lights, and they mean something because there are so few of them.
 
-The mood is warm, nocturnal and focused. Pages are spacious and unhurried, with 96 to 136px between sections, one idea per band and plenty of dark around the important parts. A 2026 polish pass slightly raised the display clamp, H2 scale, lead line-height, and section rhythm, and layered a second soft Signal Glow so surfaces read warmer against Midnight Plum — still Signal Red as marks only. The real product is the hero object. A terminal session running `charter dev` takes the place an illustration usually would, and in this system it is the main piece of imagery.
+The mood is warm, nocturnal and focused. Pages are spacious and unhurried, with 96 to 136px between sections, one idea per band and plenty of dark around the important parts. A second, softer Signal Glow sits behind the first so surfaces read warmer against Midnight Plum. Signal Red still appears only as marks. The real product is the hero object. A terminal session running `charter dev` takes the place an illustration usually would, and in this system it is the main piece of imagery.
 
 There is also a light theme, applied automatically through `prefers-color-scheme`. It inverts the room to Lilac Mist and Plum Ink and keeps the same structure and restraint. The terminal stays dark in both themes, because it is the hero image and a terminal is dark. Signal Red deepens slightly when it is used as text on light grounds.
 
@@ -190,7 +190,7 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 - **Signal Red Deep** (`signal-red-deep`): the light-theme text form of the accent (`--accent-text`). It is used for numerals, eyebrows, labels and arrows on light grounds, where full Signal Red only reaches 3.95:1. Dots, the prompt and the focus ring keep Signal Red.
 - **Signal Selection** (`signal-selection`): text-selection highlight, Signal Red at 32% alpha (22% in light mode).
 - **Signal Glow** (`signal-glow`): Signal Red at 15% alpha (12% in light mode), the primary radial wash on `body` (1200×620px at 12% / -8%, fading out by 72%).
-- **Signal Glow Soft** (`signal-glow-soft`): a second, quieter wash (7% / 5% light) at the opposite corner, so the lamp feels layered without becoming a purple gradient field.
+- **Signal Glow Soft** (`signal-glow-soft`): a second, quieter wash (7% / 5% light) at the opposite corner. It adds warmth without turning the page into a purple gradient.
 
 ### Neutral (dark theme, default)
 - **Midnight Plum** (`midnight-plum`): the page ground.
@@ -251,7 +251,7 @@ The features list changes form with the input. From 900px up it is a wrapping gr
 
 ## Elevation & Depth
 
-The system is flat. No shadows appear anywhere. Depth comes from two tones, Midnight Plum for the ground and Plum Surface for objects, with a 1px Plum Line around each object. A stronger line (Plum Line Strong) marks things you can act on, such as ghost buttons and the next-page link. Atmospheric depth is a layered pair of Signal Glow radials behind the hero — primary lamp plus a quieter opposite wash — never a purple SaaS gradient.
+The system is flat. No shadows appear anywhere. Depth comes from two tones, Midnight Plum for the ground and Plum Surface for objects, with a 1px Plum Line around each object. A stronger line (Plum Line Strong) marks things you can act on, such as ghost buttons and the next-page link. The only atmospheric depth is the pair of Signal Glow radials behind the hero: the main lamp and a quieter wash in the opposite corner. It never becomes a full purple gradient.
 
 ## Shapes
 
@@ -266,7 +266,7 @@ The only full circle is the 10px terminal status dot. Borders are always 1px sol
 ## Components
 
 ### Buttons
-Refined and restrained. They are solid or outlined, with no gradient, shadow or motion.
+Buttons are solid or outlined, with no gradient, shadow or motion.
 - **Shape:** gently rounded (10px). The small variant uses 8px.
 - **Primary:** an inverted solid, with the theme's text color as the fill and Ink Black text. Padding is 14px × 22px, in Geist at 16px and weight 500.
 - **Hover:** in dark mode the fill brightens to Pure White. In light mode it deepens to Ink Black.

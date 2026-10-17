@@ -1,13 +1,14 @@
-# Deploy Charter to Cloudflare Containers
+# Deploy charterapp.dev to Cloudflare Containers
 
-Production domain: **https://charterapp.dev**
+Production domain: https://charterapp.dev
 
-Package path in the monorepo: **`sites/charterapp.dev/`** (this directory).
-From the charter repo root you can also use `just site-verify` / `just site-deploy`.
+The package lives at `sites/charterapp.dev/` in the monorepo (this directory).
+From the charter repo root you can also run `just site-verify` and
+`just site-deploy`.
 
-The edge is a **Cloudflare Worker** that proxies to a **Cloudflare Container**
-running the **Topcoat** (Rust) site. Local Topcoat development does not require
-Docker; deploying the container image does.
+A Cloudflare Worker sits at the edge and proxies to a Cloudflare Container that
+runs the Topcoat (Rust) site. Local Topcoat development doesn't need Docker, but
+deploying the container image does.
 
 ---
 
@@ -17,7 +18,7 @@ Docker; deploying the container image does.
 | --- | --- | --- |
 | Marketing + docs HTML | Container (`charter-site`, port 8080) | Topcoat SSR |
 | Health probe | Container `GET /health` | Worker readiness |
-| `GET /install.sh` | **Worker only** (`worker/src/install-sh.ts`) | Does **not** proxy to the Rust container |
+| `GET /install.sh` | Worker only (`worker/src/install-sh.ts`) | Never proxied to the Rust container |
 | Public edge / routing | Worker (`worker/src/index.ts`) | Durable Object + Containers |
 | Hashed CSS/fonts/images | `topcoat asset bundle` in image | Next to the binary |
 | Custom domain | Wrangler `routes` → `charterapp.dev` | Same Cloudflare account/zone |
@@ -26,19 +27,19 @@ Docker; deploying the container image does.
 
 ## Prerequisites
 
-1. Cloudflare account with Workers **and** Containers enabled.
-2. Docker (or compatible engine) for `wrangler deploy` image builds.
-3. Rust **1.99+** (this package’s `rust-toolchain.toml`). Topcoat 0.10 needs edition 2024.
+1. A Cloudflare account with both Workers and Containers enabled.
+2. Docker (or a compatible engine), which `wrangler deploy` uses to build the image.
+3. Rust 1.99+, pinned by this package's `rust-toolchain.toml`. Topcoat 0.10 needs edition 2024.
 4. Node 22+ for Wrangler.
-5. Auth (pick one; do **not** commit tokens):
-   - `npm run cf:login` → `npx wrangler login`
-   - or `CLOUDFLARE_API_TOKEN` (+ optional `CLOUDFLARE_ACCOUNT_ID`)
+5. Auth, one of the following. Never commit tokens.
+   - `npm run cf:login`, which runs `npx wrangler login`
+   - `CLOUDFLARE_API_TOKEN`, plus `CLOUDFLARE_ACCOUNT_ID` if you need it
 
-On **snaapi/charter**, GitHub Actions deploy uses repository secrets
+On snaapi/charter, the GitHub Actions deploy reads the repository secrets
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (see
 [`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml)).
-Those are **new** for the site — they are not the same as the app release R2 /
-Homebrew / macOS signing secrets.
+These secrets exist only for the site. They are separate from the R2, Homebrew
+and macOS signing secrets that app releases use.
 
 ---
 
@@ -62,14 +63,14 @@ sites/charterapp.dev/
 .github/workflows/site-deploy.yml  Auto-deploy on main when sites/** changes
 ```
 
-`mockup/` and `mockup/design-source/` are design reference only — not shipped.
-Docker / Wrangler build context is **this directory**, not the monorepo root.
+`mockup/` and `mockup/design-source/` are design references and are not shipped.
+The Docker and Wrangler build context is this directory, not the monorepo root.
 
 ---
 
 ## Local development
 
-From monorepo root:
+From the monorepo root:
 
 ```bash
 just site-dev
@@ -84,16 +85,16 @@ topcoat dev                   # or: npm run dev
 # HOST / PORT / SITE_ORIGIN are optional overrides
 ```
 
-Open http://127.0.0.1:8080 (or the port Topcoat prints).
+Open http://127.0.0.1:8080, or whichever port Topcoat prints.
 
-Install the CLI once: `cargo install topcoat-cli`.
+Install the CLI once with `cargo install topcoat-cli`.
 
 ---
 
 ## Verify deploy config (no secrets)
 
-Fast check — bundles the Worker and validates bindings; **does not** build the
-container image:
+This check bundles the Worker and validates its bindings. It doesn't build the
+container image, so it finishes quickly.
 
 ```bash
 # from monorepo root:
@@ -105,14 +106,15 @@ npm run cf:verify
 # equivalent: ./scripts/verify-deploy.sh
 ```
 
-Implementation: `wrangler deploy --dry-run --containers-rollout none`.
+Under the hood it runs `wrangler deploy --dry-run --containers-rollout none`.
 
-Avoid using plain `wrangler deploy --dry-run` for quick verification: Wrangler
-still runs a full Docker build for `./Dockerfile` (Rust compile inside the
-image), which can take many minutes. Automated runs that time out after ~30–60s
-look hung, especially when output is piped to `tail`.
+Don't use plain `wrangler deploy --dry-run` for a quick check. Wrangler still
+runs a full Docker build of `./Dockerfile`, which compiles Rust inside the image
+and can take many minutes. An automated run with a 30–60s timeout will look
+hung, especially when its output is piped to `tail`.
 
-Optional slow check (Docker only; still no Cloudflare auth):
+There is also a slow check that builds the image. It needs Docker but no
+Cloudflare auth:
 
 ```bash
 npm run cf:verify:image
@@ -124,137 +126,141 @@ npm run cf:verify:image
 
 ### Continuous deploy (GitHub Actions)
 
-Pushes to `main` that touch `sites/charterapp.dev/**` (and manual
-`workflow_dispatch`) run
-[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml),
-which deploys the Worker and Container image with Wrangler from this package
-directory.
+Pushes to `main` that touch `sites/charterapp.dev/**`, and manual
+`workflow_dispatch` runs, trigger
+[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml).
+The workflow uses Wrangler to deploy the Worker and the container image from
+this package directory.
 
-One-time GitHub setup on **snaapi/charter** needs two Actions secrets:
+It needs two Actions secrets on snaapi/charter, set once:
 
 | Secret | Purpose |
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Non-interactive `wrangler deploy` |
 | `CLOUDFLARE_ACCOUNT_ID` | Account selection for the action |
 
-Follow **[Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token)**
-below (click-by-click). Do **not** use a Global API Key or a User API Token from
-My Profile → API Tokens — use an **Account API token**.
+To create the token, follow the steps in
+[Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token)
+below. It has to be an Account API token. A Global API Key or a User API Token
+from My Profile → API Tokens won't work.
 
 ### Create the Cloudflare Account API token
 
-Use an [Account API token](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
-(service principal for CI). You need **API Token Provisioning** or **Super
-Administrator** on the account.
+Use an [Account API token](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/),
+which acts as a service principal for CI. Creating one requires the API Token
+Provisioning or Super Administrator role on the account.
 
-Today’s **Account API Tokens** UI grants access with **permission
-policies** (scope + permission groups / roles), not the older
-“Account → Workers Scripts → Edit” row table. See
+The current Account API Tokens UI grants access through permission policies.
+Each policy is a scope plus permission groups or roles. It no longer shows the
+older "Account → Workers Scripts → Edit" table of rows. See
 [Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/).
 
-#### Old labels → what the dashboard shows now
+#### Old labels and what the dashboard shows now
 
 | Older docs / User token builder | Account API Tokens UI (policies) |
 | --- | --- |
 | Account → Workers Scripts → **Edit** | **Editor** on Worker(s) (Developer Platform → Workers). Needed to deploy/edit script `charterapp`. |
 | Account → Containers → Edit / Write | **Workers Containers Write** (and **Read** if listed). Image push + container rollout. |
 | Zone → Workers Routes → Edit | **Workers Routes Write** on zone/domain `charterapp.dev`. |
-| Account → Account Settings → Read | Often absent here — copy **Account ID** from the Workers dashboard sidebar instead (below). |
+| Account → Account Settings → Read | Often absent here. Copy the **Account ID** from the Workers dashboard sidebar instead (below). |
 
-**Workers Containers Write alone is not enough.** Site deploy already failed
-after Docker build with `No access to the specified service` on
-`/workers/services/charterapp` — that means the token could not
-**edit/deploy the Worker script**, even if Containers permissions look fine.
+Workers Containers Write alone is not enough. One site deploy has already
+failed this way. After the Docker build it stopped with
+`No access to the specified service` on `/workers/services/charterapp`. That
+error means the token couldn't edit or deploy the Worker script, even though
+its Containers permissions looked fine.
 
 #### 1. Open Account API Tokens (not User API Tokens)
 
 1. Log in to the [Cloudflare dashboard](https://dash.cloudflare.com/) and select
    the account that owns Worker `charterapp` and zone `charterapp.dev`.
 2. Go to **Manage Account** → **Account API Tokens**.
-3. Do **not** use My Profile → API Tokens (user tokens). Do **not** use a
-   Global API Key.
+3. Don't use My Profile → API Tokens, which creates user tokens, and don't use
+   a Global API Key.
 
 #### 2. Create or edit the token
 
-1. **Create Token**, or open an existing token (e.g. **Charter Site**).
-2. Give it a clear name such as `Charter Site` / `charter-site-deploy`.
-3. Under **Permission policies**, use **Add policy** (or edit an existing
-   policy). You will pick a **scope** (specific Worker, domain/zone, or
-   entire account/product) and then enable permissions under categories like
-   **Developer Platform**, **DNS & Zones**, etc.
+1. Click **Create Token**, or open an existing token such as **Charter Site**.
+2. Give it a clear name, such as `Charter Site` or `charter-site-deploy`.
+3. Under **Permission policies**, click **Add policy** or edit an existing
+   policy. You pick a scope (a specific Worker, a domain or zone, or the
+   entire account or product), then turn on permissions under categories like
+   **Developer Platform** and **DNS & Zones**.
 
 #### 3. Recommended policies for `wrangler deploy`
 
-You need **both** Worker script deploy access **and** Containers write.
-Add (or merge into) policies like these:
+The token needs Worker script deploy access and Containers write access.
+Add policies like these, or merge them into existing ones.
 
-**Policy A — Worker `charterapp` (+ Containers)**
+**Policy A: Worker `charterapp` (+ Containers)**
 
-1. Scope: specific Worker **`charterapp`** (preferred). If the Workers list
-   also shows a Containers helper such as **`proxy`**, include that Worker
-   too — or scope **Editor** at the Workers product / Entire Account level
-   if you accept the wider blast radius.
+1. Scope: the specific Worker `charterapp`, which is the preferred option. If
+   the Workers list also shows a Containers helper such as `proxy`, include
+   that Worker too. You can instead scope **Editor** to the Workers product or
+   the entire account, if you're fine with the token reaching every Worker.
 2. Under **Developer Platform** (or the Workers permission picker), grant
    **Editor** for that Worker scope.
-   - Cloudflare docs: `wrangler deploy` on an existing Worker needs
-     **Editor** on that Worker (or Editor at the Workers product scope).
-   - This is the modern replacement for legacy **Workers Scripts Edit**.
-   - If the UI still lists a legacy group instead of roles, enable
-     **Workers Scripts Write** / the deploy-script write permission under
-     Developer Platform — do not skip Worker script access.
-3. Also enable **Workers Containers Write** (and **Workers Containers
-   Read** if the UI shows a separate Read toggle). These cover image push
-   and container application updates (`Workers Containers Write` is the
-   Containers API permission name).
+   - Per the Cloudflare docs, `wrangler deploy` on an existing Worker needs
+     **Editor** on that Worker, or Editor at the Workers product scope.
+   - Editor replaces the legacy **Workers Scripts Edit** permission.
+   - If the UI still lists a legacy group instead of roles, turn on
+     **Workers Scripts Write** (the deploy-script write permission) under
+     Developer Platform. The token has to have Worker script access.
+3. Also turn on **Workers Containers Write**, and **Workers Containers Read**
+   if the UI shows a separate Read toggle. `Workers Containers Write` is the
+   Containers API permission name, and it covers image pushes and container
+   application updates.
 
-**Policy B — Domain / zone `charterapp.dev` (routes + custom domain)**
+**Policy B: domain / zone `charterapp.dev` (routes + custom domain)**
 
-1. Scope: domain/zone **`charterapp.dev`** (specific zone is fine; “All
-   zones” also works but is broader).
-2. Enable **Workers Routes Write**.
-3. Cloudflare docs: changing routes or custom domains during deploy needs
-   Worker **Editor** **plus** **Workers Routes Write** on each affected
-   zone.
+1. Scope: the domain or zone `charterapp.dev`. A specific zone is enough.
+   "All zones" also works but grants more than the deploy needs.
+2. Turn on **Workers Routes Write**.
+3. Per the Cloudflare docs, changing routes or custom domains during a deploy
+   needs Worker **Editor** and **Workers Routes Write** on each affected zone.
 
-Optional extras already visible on some tokens (**CF Agents Write**,
-**Workers Observability Write**, etc.) are not required for Site deploy;
-leave them only if you want them for other tools.
+Some tokens already carry extras such as **CF Agents Write** or
+**Workers Observability Write**. The site deploy doesn't need them. Keep them
+only if other tools use them.
 
 #### 4. Save and copy the token once
 
-1. Review the policy list on the token summary (scopes should mention
-   `charterapp` and/or `charterapp.dev`, and permissions should include
-   Worker **Editor** / script write **and** **Workers Containers Write**
-   **and** **Workers Routes Write**).
-2. Create / save → **copy the token immediately** (shown once).
-3. Do not paste it into chat, commits, or issues.
+1. Review the policy list on the token summary. The scopes should mention
+   `charterapp`, `charterapp.dev` or both. The permissions should include
+   Worker **Editor** (or script write), **Workers Containers Write** and
+   **Workers Routes Write**.
+2. Create or save the token, then copy it right away. Cloudflare shows it only
+   once.
+3. Don't paste it into chat, commits or issues.
 
 #### 5. Set GitHub secret `CLOUDFLARE_API_TOKEN`
 
-1. Open **snaapi/charter** → **Settings** → **Secrets and variables** →
+1. Open snaapi/charter → **Settings** → **Secrets and variables** →
    **Actions**.
-2. Create or update **`CLOUDFLARE_API_TOKEN`** with the value you copied.
+2. Create or update `CLOUDFLARE_API_TOKEN` with the value you copied.
 3. Save. Never commit the token.
 
 #### 6. Set GitHub secret `CLOUDFLARE_ACCOUNT_ID`
 
-The Account API Tokens policy UI may not offer “Account Settings → Read”.
-Get the id from the dashboard instead:
+The Account API Tokens policy UI may not offer "Account Settings → Read", so
+get the ID from the dashboard instead:
 
 1. Cloudflare dashboard → **Workers & Pages** (Workers overview).
-2. Copy **Account ID** from the right sidebar.
+2. Copy the **Account ID** from the right sidebar.
 
-Or locally: `npx wrangler whoami` (after login / with the token in env).
+Or run `npx wrangler whoami` locally, after logging in or with the token in your
+environment.
 
-Then create or update **`CLOUDFLARE_ACCOUNT_ID`** under the same GitHub
-Actions secrets page.
+Then create or update `CLOUDFLARE_ACCOUNT_ID` on the same GitHub Actions secrets
+page.
 
 #### 7. Re-run Site deploy
 
-1. GitHub → **snaapi/charter** → **Actions** → **Site deploy**.
-2. Open the failed run → **Re-run jobs**, **or** **Run workflow**
+1. GitHub → snaapi/charter → **Actions** → **Site deploy**.
+2. Open the failed run and click **Re-run jobs**, or click **Run workflow**
    (`workflow_dispatch`) on `main`.
-3. Watch **Cloudflare Containers** through Deploy Worker + Container.
+3. Watch the **Cloudflare Containers** job through the Deploy Worker + Container
+   step.
 
 #### 8. Confirm success
 
@@ -262,39 +268,40 @@ Actions secrets page.
 curl -i https://charterapp.dev/health
 ```
 
-Expect HTTP 200. Also smoke `curl -i https://charterapp.dev/`.
+Expect HTTP 200. Then check the home page with `curl -i https://charterapp.dev/`.
 
-#### 9. Known failures after Docker build
+#### 9. Known failures after the Docker build
 
-**A — Worker script (Editor missing)**
+**A. Worker script (Editor missing)**
 
 ```text
 A request to the Cloudflare API (/accounts/.../workers/services/charterapp) failed.
 No access to the specified service.
 ```
 
-Secrets are present, but the token cannot **edit/deploy Worker `charterapp`**.
-Open the Account API token → edit policies → grant **Editor** (or Workers
-Scripts Write) on Worker **`charterapp`**, not only Containers. Update
-`CLOUDFLARE_API_TOKEN` if you rotated it, then re-run **Site deploy**.
+The secrets are set, but the token can't edit or deploy Worker `charterapp`.
+Open the Account API token, edit its policies and grant **Editor** (or Workers
+Scripts Write) on Worker `charterapp`, in addition to the Containers
+permissions. If you rotated the token, update `CLOUDFLARE_API_TOKEN`. Then
+re-run **Site deploy**.
 
-**B — Containers API (`/containers/me`)**
+**B. Containers API (`/containers/me`)**
 
 ```text
 A request to the Cloudflare API (/accounts/.../containers/me) failed.
 ```
 
-(often with little or no body). The “Edit Cloudflare Workers” token template
-is **not** enough — Wrangler needs an explicit **Containers** /
-**Workers Containers Write** (and Read if listed) permission on the Account
-API token. Worker Editor alone still fails here after the image builds and the
-script uploads. Add Containers Write, update the GitHub secret, re-run
-**Site deploy**.
+This error often comes with little or no body. The "Edit Cloudflare Workers"
+token template isn't enough. Wrangler needs an explicit **Workers Containers
+Write** permission on the Account API token, plus Read if the UI lists it.
+With Worker Editor alone, the deploy still fails here, after the image builds
+and the script uploads. Add Containers Write, update the GitHub secret and
+re-run **Site deploy**.
 
-Do not skip deploy and do not use a Global API Key. If Containers Write is
-already granted and `/containers/me` still 403s, confirm the account is on
-**Workers Paid** (Containers are not available on Free; Wrangler can report
-that as an opaque auth error).
+Don't skip the deploy, and don't switch to a Global API Key. If Containers
+Write is already granted and `/containers/me` still returns 403, check that the
+account is on Workers Paid. Containers aren't available on the Free plan, and
+Wrangler can report that as an opaque auth error.
 
 ### Manual deploy
 
@@ -314,16 +321,16 @@ npm run deploy
 ```
 
 Wrangler builds the Docker image, pushes it to the Cloudflare registry, uploads
-the Worker, and rolls out container instances. First deploy is slowest.
+the Worker and rolls out container instances. The first deploy is the slowest.
 
-Confirm:
+To confirm:
 
 ```bash
 curl -i https://charterapp.dev/health
 curl -i https://charterapp.dev/
 ```
 
-Useful:
+Other useful commands:
 
 ```bash
 npm run cf:whoami
@@ -340,9 +347,9 @@ npm run cf:tail
 - `charterapp.dev` (`custom_domain: true`)
 - `www.charterapp.dev` (`custom_domain: true`)
 
-The zone must be on the same Cloudflare account. DNS is managed when the custom
-domain route is accepted. Container env `SITE_ORIGIN` defaults to
-`https://charterapp.dev` (also set via Wrangler `vars`).
+The zone must be on the same Cloudflare account. Cloudflare manages DNS once it
+accepts the custom domain route. The container's `SITE_ORIGIN` defaults to
+`https://charterapp.dev` and is also set through Wrangler `vars`.
 
 ---
 
@@ -354,8 +361,8 @@ domain route is accepted. Container env `SITE_ORIGIN` defaults to
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secret / shell env | Account selection for CI and Wrangler |
 | `SITE_ORIGIN` | Container env / `wrangler.jsonc` `vars` | Absolute OG/canonical URLs |
 
-Use `.env.example` as a checklist. Prefer `wrangler login` locally. Never commit
-`.dev.vars`, `.env`, or API tokens.
+Use `.env.example` as a checklist, and prefer `wrangler login` locally. Never
+commit `.dev.vars`, `.env` or API tokens.
 
 ---
 
@@ -363,16 +370,16 @@ Use `.env.example` as a checklist. Prefer `wrangler login` locally. Never commit
 
 | Symptom | Check |
 | --- | --- |
-| `deploy --dry-run` seems stuck | It is building the Docker image; use `npm run cf:verify` instead |
-| Deploy fails: Docker missing | Start Docker; Dockerfile image builds need a local engine |
-| `No access to the specified service` (Worker `charterapp`) | Secrets exist; token has Containers/Routes but lacks **Editor** (Worker script deploy) on `charterapp`. Follow [Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token), update `CLOUDFLARE_API_TOKEN`, re-run **Site deploy**. Do not use a Global API Key or skip deploy. |
-| `/accounts/.../containers/me` failed (after Docker + Worker upload) | Token lacks **Workers Containers Write** (Workers-only templates omit it). Add Containers Write/Read, update `CLOUDFLARE_API_TOKEN`, re-run. If already granted, check Workers Paid — Free accounts 403 this endpoint opaquely. |
-| `wrangler whoami` fails | Expected without login; verify with `npm run cf:verify`, auth only for deploy |
-| 502 from Worker | Cold start; Containers dashboard logs; `/health` in the image |
-| Unstyled HTML locally | `topcoat asset bundle` then restart so `AssetBundle::load` finds `assets/` |
-| Rust edition errors | rustc 1.99+ for Topcoat 0.10 (site `rust-toolchain.toml`) |
-| Custom domain error | Zone on account; `charterapp.dev` routes in `wrangler.jsonc` |
-| Accidental app workspace build | Do not add this package to root `Cargo.toml` members |
+| `deploy --dry-run` seems stuck | It is building the Docker image. Use `npm run cf:verify` instead. |
+| Deploy fails: Docker missing | Start Docker. Building the Dockerfile image needs a local engine. |
+| `No access to the specified service` (Worker `charterapp`) | The secrets exist and the token has Containers/Routes, but it lacks **Editor** (Worker script deploy) on `charterapp`. Follow [Create the Cloudflare Account API token](#create-the-cloudflare-account-api-token), update `CLOUDFLARE_API_TOKEN` and re-run **Site deploy**. Don't use a Global API Key or skip the deploy. |
+| `/accounts/.../containers/me` failed (after Docker + Worker upload) | The token lacks **Workers Containers Write**, which Workers-only templates leave out. Add Containers Write/Read, update `CLOUDFLARE_API_TOKEN` and re-run. If it's already granted, check for Workers Paid. Free accounts get an opaque 403 from this endpoint. |
+| `wrangler whoami` fails | Expected without login. `npm run cf:verify` works without auth, which only deploy needs. |
+| 502 from Worker | Usually a cold start. Check the Containers dashboard logs and `/health` in the image. |
+| Unstyled HTML locally | Run `topcoat asset bundle`, then restart so `AssetBundle::load` finds `assets/`. |
+| Rust edition errors | Topcoat 0.10 needs rustc 1.99+ (see the site's `rust-toolchain.toml`). |
+| Custom domain error | Check that the zone is on the account and the `charterapp.dev` routes are in `wrangler.jsonc`. |
+| Accidental app workspace build | Don't add this package to the root `Cargo.toml` members. |
 
 ---
 

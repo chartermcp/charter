@@ -16,7 +16,7 @@ pub async fn page() -> Result<impl View> {
                 </a>
                 <h1>"Download"</h1>
                 <p>
-                    "Charter is one static binary for Linux and macOS. This is an alpha: the config format, the REST and MCP surfaces and the CLI may still change before 1.0.0."
+                    "Charter is one static binary for Linux and macOS. This is an alpha, so the config format, the REST and MCP surfaces and the CLI may still change before 1.0.0."
                 </p>
 
                 <h2>"Install script"</h2>
@@ -43,7 +43,7 @@ pub async fn page() -> Result<impl View> {
                     ", named "<code>(format!("charter-{CHARTER_RELEASE}-<target>.tar.gz"))</code>"."
                 </p>
                 <p>
-                    "Next: the "<a href="/docs/quickstart/">"quickstart"</a>", or see what changed in the "<a href="/changelog/">"changelog"</a>"."
+                    "Next, follow the "<a href="/docs/quickstart/">"quickstart"</a>" or see what changed in the "<a href="/changelog/">"changelog"</a>"."
                 </p>
             </div>
         </main>

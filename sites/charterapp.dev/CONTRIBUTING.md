@@ -14,9 +14,9 @@
 
 ## Stack
 
-- **Topcoat 0.10** (Rust SSR) — already in this repo; CLI: `topcoat` / `cargo install topcoat-cli`
-- **Cloudflare Containers** via Wrangler — Worker proxies to the Topcoat image
-- Static HTML/CSS preferred; self-hosted Geist with `font-display: swap`; no marketing-page hydration
+- **Topcoat 0.10** (Rust SSR). Install the CLI with `cargo install topcoat-cli`.
+- **Cloudflare Containers** via Wrangler. A Worker proxies requests to the Topcoat image.
+- Static HTML and CSS where possible. Geist is self-hosted with `font-display: swap`, and marketing pages get no hydration.
 
 ## Commands
 
@@ -39,10 +39,11 @@ just site-deploy            # or: npm run deploy / ./scripts/deploy.sh
 
 Auth: `npm run cf:login` or `CLOUDFLARE_API_TOKEN` (see `.env.example`). Never commit secrets.
 
-Pushes to `main` that touch this package deploy automatically via
-[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml)
-once `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set as repository
-secrets on **snaapi/charter**. Full deploy notes: [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md).
+Pushes to `main` that touch this package deploy automatically through
+[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml),
+as long as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set as
+repository secrets on snaapi/charter. The full deploy notes are in
+[DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md).
 
 ## Routes
 
@@ -55,9 +56,9 @@ secrets on **snaapi/charter**. Full deploy notes: [DEPLOY-CLOUDFLARE.md](./DEPLO
 | `/download/` | Install channels for `CHARTER_RELEASE` |
 | `/health` | Container health |
 
-## Docs stubs — open questions
+## Open questions on docs stubs
 
-Stub pages include an **Open questions** block at the top (also in frontmatter). Fill those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). When a release ships, bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` and add the changelog entry.
+Each stub page has an **Open questions** block at the top, also listed in its frontmatter. Answer those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). When a release ships, bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` and add the changelog entry.
 
 ## Design rules (summary)
 

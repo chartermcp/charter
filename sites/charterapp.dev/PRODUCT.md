@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Backend developers building APIs for agents and humans alike. They need an API that agents can call over MCP, with the same records also reachable over REST and from a CLI. They want to define that API once instead of hand-writing models, routes, validation and permission rules for every resource.
+Backend developers building APIs that both agents and people call. They need an API that agents can call over MCP, with the same records also reachable over REST and from a CLI. They want to define that API once instead of hand-writing models, routes, validation and permission rules for every resource.
 
 ## Product Purpose
 
@@ -20,9 +20,9 @@ charterapp.dev is the marketing site and docs for Charter. It is in launch mode 
 
 Three pillars, with equal weight:
 
-1. **MCP-first, not bolted on.** Charter was designed for agents and humans alike. REST, the CLI and OpenAPI are built on the same definition and are not separate layers.
+1. **MCP comes first.** Charter was designed for agents and people from the start. REST, the CLI and OpenAPI are built on the same definition rather than added as separate layers.
 2. **One file, nothing generated.** `charter.toml` is the only copy of the API. There are no generated models or controllers that can drift out of step with each other.
-3. **Deploy the runtime, apply the config.** One binary from laptop to production. Run it on a container host, then apply your config — you do not wrap the schema into an image. It starts on embedded SQLite, and `DATABASE_URL` points it at your own database.
+3. **Deploy the runtime, apply the config.** One binary from laptop to production. Run it on a container host, then apply your config. The schema is never baked into an image. It starts on embedded SQLite, and `DATABASE_URL` points it at your own database.
 
 ## Operating Context
 

@@ -2,7 +2,7 @@
 eyebrow: Interfaces
 title: MCP
 lead: Agents shape the schema and read your data over MCP, checked against the same permission rules as REST.
-description: Charter’s MCP interface.
+description: Charter's MCP interface.
 next_href: /docs/rest-api/
 next_title: REST API
 ---
@@ -49,4 +49,4 @@ Destructive tools such as `delete_resource` drop data for good, and are marked t
 
 ## Compared with the CLI
 
-The CLI covers the same schema operations and more of account management: it can update webhooks and create, update or disable users, which MCP can't yet. MCP can read records, which the CLI leaves to REST and MCP.
+The CLI covers the same schema operations and more of account management. It can update webhooks and create, update or disable users, which MCP can't do yet. MCP can read records, which the CLI can't. From the command line, use REST for records.

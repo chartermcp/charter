@@ -64,7 +64,7 @@ pub async fn page() -> Result<impl View> {
                     (format!("v{CHARTER_RELEASE}"))
                 </a>
                 <h1>"An API runtime built for MCP"</h1>
-                <p class="lead">"One config file, one binary. An API with REST, OpenAPI, Docs, LLMs, and MCP — that agents or people can call."</p>
+                <p class="lead">"One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>
@@ -104,7 +104,7 @@ pub async fn page() -> Result<impl View> {
                     >
                 </picture>
                 <h2>"Bring your own schema."</h2>
-                <p>"One binary. REST, OpenAPI, Docs, LLMs, and MCP from that definition."</p>
+                <p>"One binary serves REST, OpenAPI, docs, llms.txt and MCP from it."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                 </div>
@@ -157,9 +157,9 @@ async fn pillars() -> Result<impl View> {
         <section class="wrap pillars" aria-label="Why Charter">
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"MCP is native, not bolted on."</h2>
+                    <h2>"MCP comes first."</h2>
                     <p>
-                        "Charter was designed for agents and humans alike. MCP, REST and the CLI act on the same resources and the same permission rules, so the record an agent reads over MCP is the record your API returns."
+                        "Charter was designed for agents and people from the start. MCP, REST and the CLI act on the same resources and the same permission rules, so the record an agent reads over MCP is the record your API returns."
                     </p>
                 </div>
                 <div class="proof">
@@ -224,7 +224,7 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"Deploy the runtime. Apply the schema."</h2>
                     <p>
-                        "Charter starts on an embedded SQLite database. Set "<code>"DATABASE_URL"</code>" to use your own. Deploy the same binary to a container host — Kubernetes or otherwise — then apply your config. You do not wrap your schema into an image."
+                        "Charter starts on an embedded SQLite database. Set "<code>"DATABASE_URL"</code>" to use your own. Deploy the same binary to any container host, Kubernetes included, then apply your config. Your schema is never baked into an image."
                     </p>
                 </div>
                 <div class="envs">

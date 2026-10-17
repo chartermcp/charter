@@ -6,8 +6,8 @@ Charter is a CLI-first API runtime. One binary runs local development and produc
 
 ## Getting started
 
-You need a recent Rust toolchain. For local work, either Postgres (via Docker /
-Compose) **or** SQLite is enough — every database-backed command defaults to
+You need a recent Rust toolchain. For local work, SQLite is enough, or you can
+run Postgres with Docker Compose. Every database-backed command defaults to
 `sqlite:./charter.db` when `DATABASE_URL` is unset.
 
 ```sh
@@ -19,7 +19,7 @@ charter dev                       # seeds a local admin and prints a curl
 # set DATABASE_URL=postgres://… in .env to match compose.yaml
 ```
 
-`charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API — or skip MCP and use the CLI / config import instead:
+`charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API. If you'd rather skip MCP, use the CLI or import a config file:
 
 ```sh
 charter import config --path examples/config.yaml --apply
@@ -29,64 +29,102 @@ Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files wr
 
 ## Features
 
-### Automatic API
+### MCP server
 
-- Define resources through the CLI or a config file
-- REST endpoints with full CRUD as soon as a resource exists
+- `charter mcp` serves MCP over stdio; `charter serve` and `charter dev` serve the same tools over HTTP at `/mcp`
+- Connect Claude Code, Codex, Gemini CLI or Claude Desktop, describe the API you want, and the agent creates the resources, fields and permissions
+- 21 tools: read records (`get_record`, `list_records`, with filtering, sorting and paging), manage resources, fields, permissions and webhooks, and look up users. The [MCP docs](https://charterapp.dev/docs/mcp/) list them all
+- Tool calls act as the role in `CHARTER_MCP_ROLE` and pass the same permission checks as REST. MCP calls carry no user identity, so a filter like "rows you own" matches nothing over MCP
+- Tools that drop data, such as `delete_resource`, are marked destructive so clients that confirm before acting will ask first
+
+> You don't need an LLM to use Charter. Every schema operation MCP exposes is also in the CLI, which adds user and key management and webhook updates. Records are written over REST or loaded from CSV and Excel; REST and MCP both read them. See the [CLI reference](https://charterapp.dev/docs/cli/).
+
+### One definition, every interface
+
+- Describe resources, fields, validation and permissions in one YAML or TOML file, or build them up from the CLI or MCP
+- REST endpoints under `/v1/{resource}` as soon as a resource exists: list, get, create, replace (`PUT`), update (`PATCH`) and delete. Bodies and errors follow JSON:API
+- An OpenAPI 3.1 spec at `/openapi.json` and `/openapi.yaml`, generated from the same definition, so it matches the API
+- Reference docs at `/docs`, with a try-it panel that sends real requests
+- `/llms.txt` and `/llms-full.txt`: the same reference as Markdown for agents
+- Each surface can be switched off with a flag or env var ([docs/env-vars.md](docs/env-vars.md))
+
+### Roles and permissions
+
+- A permission gives one role one action on one resource: `create`, `read`, `update`, `delete` or `import`
+- **Field-level**: each permission lists the fields that role may read or write. Other fields are left out of responses, and writing them is rejected
+- **Row-level**: filters limit a permission to matching rows, including rows tied to the caller (`claim: "id"` for "rows I own")
+- **Server-set values**: `checks` fill fields such as `owner_id` from the caller or a constant on every write, overwriting what the client sent
+- The same rules apply over REST, MCP and `include=`, since related records are checked like the parent
+- Mark a resource read-only, or disable it, without losing its data
+
+### Fields and validation
+
 - Field types: string, text, number, boolean, datetime, timestamp, json, uuid, enum, relation
-- Schema validation enforced per role
-- OpenAPI spec generation, JSON and YAML
+- Validation rules: `minLength`, `maxLength`, `integer`, `min`, `max`, `pattern`. Every failing field is reported in one response
+- `required`, `unique` (a duplicate returns `409`), and default values
+- Generated values: derive a field from another with `slug`, `lowercase`, `uppercase`, `trim`, `prefix` or `suffix`
+- Many-to-one relations: the target record must exist when the field is written
+- Define a field once and attach it to any number of resources, with `required`, `unique`, `sortable` and `searchable` set per resource
+- Each resource gets its own database table when it is created. Sortable and searchable fields get an index
+- Deletes are soft: a deleted record returns `404` but stays in the table
 
-### Security
+### Querying
 
-- **RBAC**: role-based access control with per-action permissions
-- **Field-level security**: control which fields each role can see
-- **Row-level security**: filter rows by user context
-- **Auto-injection**: populate fields like `owner_id` from the request context
-- **API key management**: hashed keys with optional expiration
+- Filter with `?field__op=value`: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `is_null`, `is_not_null`, and on searchable text fields `like`, `ilike`, `contains`, `starts_with`, `ends_with`
+- Sort with `_sort` on sortable fields; page with `_limit` (up to 1000) and `_offset`
+- Choose attributes with `fields`, and sideload related records up to three levels deep with `include`
+- Only fields the caller's role can read can be filtered, sorted or included
 
-### Resource management
+### Config as code
 
-- Resource definitions live in a dynamic registry
-- Fields are reusable across resources
-- Soft delete for data retention
-- Enable or disable a resource without losing its data
-- Import and export config as YAML or TOML; CSV and Excel import for record data
-- Automatic database table creation
+- `charter export` writes the live registry to TOML or YAML, so you can review and commit it
+- `charter import config` checks the whole file before writing anything. A binding to an undeclared field or a permission on a missing resource is reported by name
+- Without `--apply`, an import is a dry run that lists what would be created, updated or left unchanged
+- Every CLI error prints a stable code and exits with a status for its category ([docs/cli-errors.md](docs/cli-errors.md)). `--json` makes output, errors included, machine-readable
+
+### Data import
+
+- `charter import csv` and `charter import excel` infer resources and fields from header rows or sheets. Add `--data` to load the rows too
+- `POST /v1/{resource}/import` takes a CSV, either as a preview against the role's fields or as an import that validates every row before any is written
+- Rows load in background batches, so a large file doesn't hold the request open
 
 ### Events and webhooks
 
-- Lifecycle events: created, updated, replaced, deleted
-- Change tracking with `before`/`after` on each event
-- Actor on every event: `userId`, `role`
-- Trace context when OpenTelemetry is enabled: `traceId`, `spanId`, `traceparent`
-- Webhook subscriptions with wildcard matching (`*`, `posts.*`, `*.created`)
-- Automatic retry with exponential backoff, honoring each webhook's `retryConfig`
+- Every record change emits `{resource}.created`, `.updated`, `.replaced` or `.deleted`, with `before`/`after`, the actor (`userId`, `role`), and trace context (`traceId`, `spanId`, `traceparent`) when OpenTelemetry is on
+- Subscribe with wildcard patterns: `*`, `posts.*`, `*.created`
+- Per-webhook custom headers, and an optional field list that trims `before`/`after` to the fields you need
+- Deliveries are background jobs with exponential backoff, tunable per webhook (`retry_config`: max attempts, initial and max delay, multiplier)
+- Each request carries an `x-charter-event` header, plus a W3C `traceparent` when tracing is on
+- Delivery refuses URLs that resolve to an internal address, and connects only to the address it checked
+
+### Audit ledger
+
+- Record writes and registry changes (resources, fields, permissions, webhooks, keys) go to an append-only ledger with the actor and `before`/`after`
+- Admins read it at `/registry/ledger`
+
+### Accounts and API keys
+
+- Email and password sign-in with sessions; passwords are hashed with Argon2
+- Requests can authenticate with a session, an API key, or a short-lived access token (15 minutes by default) minted from either
+- API keys (`crt_…`) are shown once and stored only as a hash, with optional expiry and revocation
+- Service accounts for machine callers, and admins for the registry
+- Optional TLS and mutual TLS on the listener
 
 ### Background jobs
 
 - A database-backed queue, embedded in `charter serve` / `charter dev` or run on its own with `charter work`
-- Each job type has its own queue: `default`, `imports`, `webhooks`
-- Retries with exponential backoff
-- Row locking so a job never runs twice at once
+- Separate queues per job type: `default`, `imports`, `webhooks`
+- Retries with exponential backoff. Jobs that run out of attempts are kept as failed jobs instead of being dropped
+- Several workers can share a queue without running a job twice (`FOR UPDATE SKIP LOCKED` on Postgres, `BEGIN IMMEDIATE` on SQLite)
 - Built-in jobs for CSV/Excel import batches and webhook delivery
-
-## Working with AI agents
-
-Charter ships with an MCP server: `charter mcp` over stdio, or `/mcp` over HTTP from `charter serve` and `charter dev`. Connect Claude Code, Codex, Gemini CLI or Claude Desktop, describe the API you want in plain language, and the agent creates the resources and fields for you. Tool calls run as the role set in `CHARTER_MCP_ROLE`. The [MCP docs](https://charterapp.dev/docs/mcp/) list the 21 tools.
-
-> You don't need an LLM to use Charter, though. Every schema operation the MCP server exposes (resources, fields, permissions, webhooks) is also available through the CLI, which adds user and key management. Records are read and written over REST or MCP. See the [CLI reference](https://charterapp.dev/docs/cli/).
-
-## Documentation
-
-Resource and field definitions generate an OpenAPI spec automatically, in JSON or YAML. Charter also serves human-readable docs at `/docs`. If you just want to understand one endpoint, that page is easier to read than the raw OpenAPI file.
 
 ## Website
 
-The public marketing site and docs at [charterapp.dev](https://charterapp.dev)
-live in [`sites/charterapp.dev/`](sites/charterapp.dev/) (separate Cargo package,
-not a workspace member). Product API docs remain at the runtime `/docs` route
-above. Local site work: `just site-dev` / `just site-verify` / `just site-deploy`.
+The marketing site and docs at [charterapp.dev](https://charterapp.dev) live in
+[`sites/charterapp.dev/`](sites/charterapp.dev/). It is a separate Cargo package,
+not a workspace member. The docs for your own API are still served by the
+runtime at `/docs`, as described above. For site work, use `just site-dev`,
+`just site-verify` and `just site-deploy`.
 
 ## Observability
 
@@ -96,8 +134,7 @@ Charter has OpenTelemetry support built in. Every request gets a trace span tagg
 
 Charter is written in Rust and ships as a single static binary. Postgres is the production database; SQLite works for local `charter dev`. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
 
-Release builds install from the Homebrew tap. Alpha and beta releases are published there too. The cask downloads the
-size-optimized tarball from `downloads.charterapp.dev`, not from GitHub:
+Release builds install from the Homebrew tap, and alpha and beta releases are published there too. The cask downloads the size-optimized tarball from `downloads.charterapp.dev`, not from GitHub.
 
 ```sh
 brew tap snaapi/charter

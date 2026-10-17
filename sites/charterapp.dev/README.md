@@ -1,14 +1,14 @@
 # Charter site
 
-Marketing site and docs for **Charter** — an API runtime built for MCP.
+The marketing site and docs for Charter, an API runtime built for MCP.
 
-Lives in the [snaapi/charter](https://github.com/snaapi/charter) monorepo at
-`sites/charterapp.dev/`. Built with **Topcoat** (Rust SSR), deployed to
-**Cloudflare Containers** at **https://charterapp.dev**.
+It lives in the [snaapi/charter](https://github.com/snaapi/charter) monorepo at
+`sites/charterapp.dev/`. It is built with Topcoat (Rust SSR) and deployed to
+Cloudflare Containers at https://charterapp.dev.
 
-This package is **not** a member of the root Cargo workspace (different Rust /
-Topcoat pins). Use the site toolchain under this directory, or the root
-`just site-*` recipes.
+This package is not a member of the root Cargo workspace, because it pins
+different Rust and Topcoat versions. Use the toolchain in this directory, or
+the root `just site-*` recipes.
 
 ## Quick start (from monorepo root)
 
@@ -30,10 +30,10 @@ npm run start                 # HOST=0.0.0.0 PORT=8080
 
 ## Installer (`/install.sh`)
 
-`GET https://charterapp.dev/install.sh` is served by the **Cloudflare Worker**
-(shell text built in `worker/src/install-sh.ts`), not the Rust Topcoat
-container — so a `curl | sh` install does not wake Containers. The script
-downloads release artifacts from `downloads.charterapp.dev` (see root
+The Cloudflare Worker serves `GET https://charterapp.dev/install.sh` itself,
+from the shell text in `worker/src/install-sh.ts`. It never reaches the Topcoat
+container, so a `curl | sh` install doesn't wake a container. The script
+downloads release artifacts from `downloads.charterapp.dev` (see the root
 `docs/RELEASING.md`).
 
 ```bash
@@ -58,8 +58,8 @@ npm run cf:login              # or export CLOUDFLARE_API_TOKEN
 npm run deploy
 ```
 
-Details: [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md). Ownership and
-conventions: [CONTRIBUTING.md](./CONTRIBUTING.md).
+Deploy details are in [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md). Who owns
+what, and the site's conventions, are in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Layout
 

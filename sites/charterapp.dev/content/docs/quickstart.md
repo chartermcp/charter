@@ -9,7 +9,7 @@ next_title: Config file
 
 ## Set up a project
 
-`charter setup` writes a `.env` (SQLite database, signing key, MCP role), a `.gitignore` and an optional `compose.yaml` for Postgres later. It is safe to re-run: existing files are left alone.
+`charter setup` writes a `.env` (SQLite database, signing key, MCP role), a `.gitignore` and an optional `compose.yaml` for Postgres later. It is safe to re-run. It skips any file that already exists unless you pass `--force`.
 
 ```sh
 mkdir acme-api && cd acme-api
