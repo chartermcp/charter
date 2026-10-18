@@ -7,7 +7,7 @@
 | Visual design + copy | `mockup/site/` | Match before improving; do not ship `mockup/design-source/` |
 | Brand marks | `mockup/brand/` → `assets/brand/` | Use SVGs as-is |
 | CSS tokens | `:root` in `assets/styles.css` | Keep token names (`--bg`, `--surface`, …) |
-| Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail. Notes are `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]` followed by `>` lines; add `-` after `]` to start one collapsed |
+| Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail. Notes are `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]` followed by `>` lines; add `-` after `]` to start one collapsed. For voice and linking, follow the `docs-writer` skill (`.agents/skills/docs-writer/`) |
 | Download links | `src/site.rs` → `DOWNLOAD_HREF` | One constant for every Download button |
 | Deploy / domain | `wrangler.jsonc`, `DEPLOY-CLOUDFLARE.md` | Production: `https://charterapp.dev` |
 | Hosting knobs | `HOST`, `PORT`, `SITE_ORIGIN` | Configurable; defaults suit Containers |
@@ -52,7 +52,7 @@ repository secrets on snaapi/charter. The full deploy notes are in
 | `/` | Landing |
 | `/docs/`, `/docs/why-charter/` | Why Charter |
 | `/docs/<slug>/` | Docs pages (install, quickstart, guides, …) |
-| `/docs/cloudflare-vps/` | Guides: Cloudflare VPS + Authenticated Origin Pulls |
+| `/docs/vps-setup/` | Guides: VPS setup behind Cloudflare Authenticated Origin Pulls |
 | `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
 | `/health` | Container health |
 

@@ -37,6 +37,8 @@ Authenticated Origin Pulls.
 
 ```sh
 charter serve \
+  --host 0.0.0.0 \
+  --port 443 \
   --tls-cert /etc/charter/origin.pem \
   --tls-key /etc/charter/origin.key \
   --tls-client-ca /etc/charter/authenticated_origin_pull_ca.pem \

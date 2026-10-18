@@ -82,9 +82,9 @@ pub const NAV: &[NavGroup] = &[
     NavGroup {
         label: Some("Guides"),
         links: &[NavLink {
-            href: "/docs/cloudflare-vps/",
-            label: "Cloudflare VPS",
-            slug: "cloudflare-vps",
+            href: "/docs/vps-setup/",
+            label: "VPS setup",
+            slug: "vps-setup",
         }],
     },
     NavGroup {

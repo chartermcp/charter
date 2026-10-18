@@ -386,6 +386,17 @@ mod tests {
     }
 
     #[test]
+    fn parses_vps_setup_guide() {
+        let src = include_str!("../../content/docs/vps-setup.md");
+        let doc = parse(src);
+        assert_eq!(doc.title, "VPS setup");
+        assert!(!doc.draft);
+        assert!(doc.open_questions.is_empty());
+        assert!(doc.sections.iter().any(|s| s.title == "Supervise with systemd"));
+        assert!(doc.sections.iter().any(|s| s.title == "Set up a Linux VPS"));
+    }
+
+    #[test]
     fn splits_code_spans_out_of_text() {
         assert_eq!(
             inlines("run `charter dev` now"),
