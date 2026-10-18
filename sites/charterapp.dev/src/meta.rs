@@ -85,6 +85,10 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             title: "Mutual TLS with Cloudflare — Charter docs",
             description: "Configure mutual TLS between Cloudflare and Charter with Authenticated Origin Pulls.",
         },
+        "/docs/digitalocean-app-platform" => PageMeta {
+            title: "DigitalOcean App Platform — Charter docs",
+            description: "Deploy Charter on DigitalOcean App Platform with a managed Postgres database.",
+        },
         _ => return None,
     };
     Some(meta)
@@ -108,6 +112,7 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/docker" => Some("docker"),
         "/docs/install-on-ubuntu" => Some("install-on-ubuntu"),
         "/docs/mutual-tls-cloudflare" | "/docs/vps-setup" => Some("mutual-tls-cloudflare"),
+        "/docs/digitalocean-app-platform" => Some("digitalocean-app-platform"),
         _ => None,
     }
 }

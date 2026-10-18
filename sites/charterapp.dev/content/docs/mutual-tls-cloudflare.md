@@ -3,8 +3,8 @@ eyebrow: Guides
 title: Mutual TLS with Cloudflare
 lead: Run Charter behind Cloudflare Authenticated Origin Pulls so only Cloudflare can talk to your origin over HTTPS.
 description: Configure mutual TLS between Cloudflare and Charter with Authenticated Origin Pulls.
-next_href: /docs/environment-variables/
-next_title: Environment variables
+next_href: /docs/digitalocean-app-platform/
+next_title: DigitalOcean App Platform
 ---
 
 ## What you need

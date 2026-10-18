@@ -64,6 +64,7 @@ snaapi/charter. The full deploy notes are in
 | `/docs/install-on-ubuntu/` | Guides: install Charter on Ubuntu with systemd |
 | `/docs/mutual-tls-cloudflare/` | Guides: mutual TLS with Cloudflare Authenticated Origin Pulls |
 | `/docs/vps-setup/` | Alias of `/docs/mutual-tls-cloudflare/` (former combined guide) |
+| `/docs/digitalocean-app-platform/` | Guides: DigitalOcean App Platform with managed Postgres |
 | `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
 | `/health` | Container health |
 

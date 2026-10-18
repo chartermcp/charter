@@ -666,6 +666,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_digitalocean_app_platform_guide() {
+        let src = include_str!("../../content/docs/digitalocean-app-platform.md");
+        let doc = parse(src);
+        assert_eq!(doc.title, "DigitalOcean App Platform");
+        assert!(!doc.draft);
+        assert!(doc.open_questions.is_empty());
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Attach the managed database")
+        );
+        assert!(doc.sections.iter().any(|s| s.title == "Example app spec"));
+    }
+
+    #[test]
     fn splits_code_spans_out_of_text() {
         assert_eq!(
             inlines("run `charter dev` now"),

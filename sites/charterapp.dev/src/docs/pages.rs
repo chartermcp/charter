@@ -100,3 +100,11 @@ pub async fn vps_setup_alias() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/mutual-tls-cloudflare.md"));
     Ok(view! { article_from_doc(doc: doc) })
 }
+
+#[page("/docs/digitalocean-app-platform/")]
+pub async fn digitalocean_app_platform() -> Result<impl View> {
+    let doc = load(include_str!(
+        "../../content/docs/digitalocean-app-platform.md"
+    ));
+    Ok(view! { article_from_doc(doc: doc) })
+}

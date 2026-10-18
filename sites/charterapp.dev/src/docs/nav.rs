@@ -97,6 +97,11 @@ pub const NAV: &[NavGroup] = &[
                 label: "Mutual TLS with Cloudflare",
                 slug: "mutual-tls-cloudflare",
             },
+            NavLink {
+                href: "/docs/digitalocean-app-platform/",
+                label: "DigitalOcean App Platform",
+                slug: "digitalocean-app-platform",
+            },
         ],
     },
     NavGroup {
