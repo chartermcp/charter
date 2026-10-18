@@ -96,8 +96,9 @@ The `release` job uploads that signed set (tarballs, `.cdx.json`, `SHA256SUMS`,
 and every `*.cosign.bundle`) to `s3://$R2_BUCKET/vX.Y.Z/` via the AWS CLI
 against the R2 S3 endpoint. Promoted tags (stable, alpha, beta) then refresh
 `latest.json` last; it carries `"prerelease": true` for an alpha or beta. An rc
-skips that object, and the Homebrew cask skips its upload the same way
-(`skip_upload` keyed on `CHARTER_PROMOTE`). There is no Codeberg/Forgejo release mirror.
+skips that object. Homebrew cask push is currently disabled (no tap token);
+re-enable `homebrew_casks` in `.goreleaser.yaml` when `HOMEBREW_TAP_GITHUB_TOKEN`
+is set. There is no Codeberg/Forgejo release mirror.
 
 ### `curl | sh` installer
 
@@ -116,10 +117,15 @@ Old host `https://downloads.chartermcp.com/vX.Y.Z/…` should 301 to
 configured outside this repo).
 ### Homebrew tap
 
-Stable, alpha and beta tags push `Casks/charter.rb` to **`snaapi/homebrew-charter`**. An
-rc tag (`v1.2.0-rc.1`) does not update the cask. The cask is a
-tap entry for the CLI: each platform's `url` is the R2 object
-for that target, with the archive's sha256.
+**Currently disabled** in `.goreleaser.yaml` — releases do not update
+`snaapi/homebrew-charter` until `HOMEBREW_TAP_GITHUB_TOKEN` is configured and
+the `homebrew_casks` block is restored. Install via `curl | sh` or GitHub
+Release / R2 tarballs until then.
+
+When re-enabled, stable, alpha and beta tags push `Casks/charter.rb` to
+**`snaapi/homebrew-charter`**. An rc tag (`v1.2.0-rc.1`) must not update the
+cask (`skip_upload` keyed on `CHARTER_PROMOTE`). Each platform `url` is the R2
+object for that target, with the archive's sha256.
 
 ```sh
 brew tap snaapi/charter
@@ -130,12 +136,11 @@ Homebrew 7.0.9 (8 October 2026) is the current release. 7.0.0 shipped on
 13 September 2026. Cask downloads are still quarantined: `--no-quarantine` was
 deprecated in 5.0.0, disabled in 5.1.0, and the leftover opt-out is gone.
 7.0.0 also deprecates cask `preflight` and `postflight` blocks (removal
-2027-12-11). This cask has neither. macOS binaries are **not** Developer ID
-signed yet, so Gatekeeper will warn on first launch until signing is re-enabled.
+2027-12-11). macOS binaries are **not** Developer ID signed yet, so
+Gatekeeper will warn on first launch until signing is re-enabled.
 
-Create the tap token before the first release tag. The release fails closed
-when R2 or Homebrew secrets are missing. `GITHUB_TOKEN` cannot push to
-another repository.
+The release fails closed when R2 secrets are missing. `GITHUB_TOKEN` cannot
+push to another repository; the tap needs its own PAT.
 
 ### Setting up the tap
 
@@ -228,12 +233,11 @@ Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
 | `R2_SECRET_ACCESS_KEY` | R2 API token secret |
 | `R2_ENDPOINT_URL` | `https://<accountid>.r2.cloudflarestorage.com` |
 | `R2_BUCKET` | Bucket name bound to `downloads.charterapp.dev` |
-| `HOMEBREW_TAP_GITHUB_TOKEN` | Contents write on `snaapi/homebrew-charter` only |
+| `HOMEBREW_TAP_GITHUB_TOKEN` | Unused while Homebrew push is off; see [Setting up the tap](#setting-up-the-tap) |
 | `MACOS_SIGN_*` / `MACOS_NOTARY_*` | Unused while Apple signing is off; see [Setting up macOS signing](#setting-up-macos-signing) |
 
 Token scope for the R2 key: Object Read & Write on that bucket only. Do not put
-these secrets on Deno Deploy or in any other repository. The tap token stays
-on the release job only.
+these secrets on Deno Deploy or in any other repository.
 
 Release binaries are built with `cargo auditable`, so the crate dependency list is embedded in
 the binary itself and recoverable with `rust-audit-info` or `auditable2cdx` even without the

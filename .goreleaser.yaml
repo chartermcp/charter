@@ -151,29 +151,7 @@ release:
     - glob: ./sboms/*.cdx.json
     - glob: ./sboms/*.cdx.json.cosign.bundle
 
-homebrew_casks:
-  - name: charter
-    repository:
-      owner: snaapi
-      name: homebrew-charter
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-      branch: main
-    directory: Casks
-    homepage: https://charterapp.dev
-    description: Open source API runtime. One config file becomes an MCP server, a REST API, an OpenAPI spec and docs.
-    license: Apache-2.0
-    binaries:
-      - charter
-    # Same object the R2 upload writes. Not the GitHub release asset URL.
-    # `v{{ .Version }}` is rewritten to `v#{version}` in the cask, so the
-    # version in the URL stays tied to the archive name.
-    url:
-      template: "https://downloads.charterapp.dev/v{{ .Version }}/{{ .ArtifactName }}"
-    commit_msg_template: "charter {{ .Tag }}"
-    commit_author:
-      name: github-actions[bot]
-      email: 41898282+github-actions[bot]@users.noreply.github.com
-    # Stable, alpha and beta tags update the cask; an rc rehearsal must not
-    # become what `brew install --cask charter` resolves to. CHARTER_PROMOTE
-    # comes from the release workflow's guard job.
-    skip_upload: '{{ if eq (envOrDefault "CHARTER_PROMOTE" "false") "true" }}false{{ else }}true{{ end }}'
+# Homebrew cask push is off until HOMEBREW_TAP_GITHUB_TOKEN is set on the
+# release job. Re-add a `homebrew_casks` entry for snaapi/homebrew-charter
+# (R2 URL template, skip_upload keyed on CHARTER_PROMOTE) when that PAT exists.
+# `curl | sh` still resolves via latest.json on R2.

@@ -8,8 +8,8 @@
 #   3. a multi-arch image on GHCR, assembled from those same binaries, plus a
 #      Syft SBOM covering the base image layers cargo-cyclonedx cannot see
 #   4. a GoReleaser publish: GitHub Release (tarballs, per-target `.cdx.json`
-#      SBOMs, SHA256SUMS, cosign signatures) and a Homebrew cask in
-#      snaapi/homebrew-charter whose downloads are the R2 object URLs
+#      SBOMs, SHA256SUMS, cosign signatures). Homebrew cask push is off until
+#      HOMEBREW_TAP_GITHUB_TOKEN is configured (see docs/RELEASING.md).
 #   5. the same signed dist tree on Cloudflare R2 (`downloads.charterapp.dev`)
 #
 # GitHub Attestations (`actions/attest`, `actions/attest-build-provenance`) are
@@ -28,12 +28,11 @@
 #     blog post or from memory.
 #   - Credentials are mostly ephemeral: the job-scoped GITHUB_TOKEN and OIDC
 #     identity tokens. Cosign signs keyless, so there is no private key to leak.
-#     The long-lived exceptions are confined to the `release` job:
-#     the R2 upload (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` /
-#     `R2_ENDPOINT_URL` / `R2_BUCKET`) and `HOMEBREW_TAP_GITHUB_TOKEN` (a PAT
-#     that can push snaapi/homebrew-charter; GITHUB_TOKEN cannot).
-#     Those secrets must never be referenced from `binaries` or any other job.
-#     Apple Developer ID signing is not wired yet; see docs/RELEASING.md.
+#     The long-lived exceptions are confined to the `release` job: the R2
+#     upload (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT_URL` /
+#     `R2_BUCKET`). Those secrets must never be referenced from `binaries` or
+#     any other job. Apple signing and the Homebrew tap token are not wired
+#     yet; see docs/RELEASING.md.
 #   - `permissions` is empty at the top level and widened per job, so the
 #     binary builds never see a token that can write packages or contents.
 #   - The tag name reaches `run:` blocks through `env:`, never as a `${{ }}`
@@ -465,36 +464,31 @@ jobs:
 
     steps:
       # fetch-depth 0 so GoReleaser can see the tag and write the changelog.
-      # Credentials stay off: the GitHub Release uses GITHUB_TOKEN below, and
-      # the Homebrew tap push uses HOMEBREW_TAP_GITHUB_TOKEN. GITHUB_TOKEN
-      # cannot push to another repository.
+      # Credentials stay off: the GitHub Release uses GITHUB_TOKEN below.
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # Fail closed before publishing. A missing tap token or R2 secret must
-      # not leave a GitHub Release whose Homebrew cask points nowhere, or a
-      # Rekor entry for a release that will not ship.
+      # Fail closed before publishing. A missing R2 secret must not leave a
+      # GitHub Release whose download URLs point nowhere, or a Rekor entry for
+      # a release that will not ship. Homebrew tap push is separate and off.
       - name: Require publish secrets
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
         run: |
           missing=
           [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} R2_ACCESS_KEY_ID"
           [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || missing="${missing} R2_SECRET_ACCESS_KEY"
           [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} R2_ENDPOINT_URL"
           [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
-          [ -n "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ] || missing="${missing} HOMEBREW_TAP_GITHUB_TOKEN"
           if [ -n "$missing" ]; then
             echo "Missing required repository secrets:${missing}" >&2
             echo "Configure them on snaapi/charter before pushing a release tag." >&2
-            echo "HOMEBREW_TAP_GITHUB_TOKEN needs contents:write on snaapi/homebrew-charter." >&2
             exit 1
           fi
 
@@ -604,7 +598,6 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           CHARTER_PROMOTE: ${{ needs.guard.outputs.promote }}
           GITHUB_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
           CHARTER_PREBUILT_DIR: ${{ github.workspace }}/prebuilt
 
       # Mirror the signed artifacts to Cloudflare R2 under <tag>/ so
