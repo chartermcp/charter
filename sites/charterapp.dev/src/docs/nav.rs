@@ -88,9 +88,14 @@ pub const NAV: &[NavGroup] = &[
                 slug: "docker",
             },
             NavLink {
-                href: "/docs/vps-setup/",
-                label: "VPS setup",
-                slug: "vps-setup",
+                href: "/docs/install-on-ubuntu/",
+                label: "Install on Ubuntu",
+                slug: "install-on-ubuntu",
+            },
+            NavLink {
+                href: "/docs/mutual-tls-cloudflare/",
+                label: "Mutual TLS with Cloudflare",
+                slug: "mutual-tls-cloudflare",
             },
         ],
     },

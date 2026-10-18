@@ -594,10 +594,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_vps_setup_guide() {
-        let src = include_str!("../../content/docs/vps-setup.md");
+    fn parses_install_on_ubuntu_guide() {
+        let src = include_str!("../../content/docs/install-on-ubuntu.md");
         let doc = parse(src);
-        assert_eq!(doc.title, "VPS setup");
+        assert_eq!(doc.title, "Install on Ubuntu");
         assert!(!doc.draft);
         assert!(doc.open_questions.is_empty());
         assert!(
@@ -605,7 +605,26 @@ mod tests {
                 .iter()
                 .any(|s| s.title == "Supervise with systemd")
         );
-        assert!(doc.sections.iter().any(|s| s.title == "Set up a Linux VPS"));
+        assert!(doc.sections.iter().any(|s| s.title == "Prepare the host"));
+    }
+
+    #[test]
+    fn parses_mutual_tls_cloudflare_guide() {
+        let src = include_str!("../../content/docs/mutual-tls-cloudflare.md");
+        let doc = parse(src);
+        assert_eq!(doc.title, "Mutual TLS with Cloudflare");
+        assert!(!doc.draft);
+        assert!(doc.open_questions.is_empty());
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Enable Authenticated Origin Pulls")
+        );
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Point the domain through Cloudflare")
+        );
     }
 
     #[test]

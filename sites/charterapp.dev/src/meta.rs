@@ -77,9 +77,13 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             title: "Deploy with Docker — Charter docs",
             description: "Run Charter and Postgres with Docker Compose.",
         },
-        "/docs/vps-setup" => PageMeta {
-            title: "VPS setup — Charter docs",
-            description: "Install and run Charter on a Linux VPS behind Cloudflare Authenticated Origin Pulls.",
+        "/docs/install-on-ubuntu" => PageMeta {
+            title: "Install on Ubuntu — Charter docs",
+            description: "Install and run Charter on an Ubuntu server with systemd.",
+        },
+        "/docs/mutual-tls-cloudflare" | "/docs/vps-setup" => PageMeta {
+            title: "Mutual TLS with Cloudflare — Charter docs",
+            description: "Configure mutual TLS between Cloudflare and Charter with Authenticated Origin Pulls.",
         },
         _ => return None,
     };
@@ -102,7 +106,8 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/errors" => Some("errors"),
         "/docs/environment-variables" => Some("environment-variables"),
         "/docs/docker" => Some("docker"),
-        "/docs/vps-setup" => Some("vps-setup"),
+        "/docs/install-on-ubuntu" => Some("install-on-ubuntu"),
+        "/docs/mutual-tls-cloudflare" | "/docs/vps-setup" => Some("mutual-tls-cloudflare"),
         _ => None,
     }
 }

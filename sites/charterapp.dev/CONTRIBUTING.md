@@ -61,7 +61,9 @@ snaapi/charter. The full deploy notes are in
 | `/docs/`, `/docs/why-charter/` | Why Charter |
 | `/docs/<slug>/` | Docs pages (install, quickstart, guides, …) |
 | `/docs/docker/` | Guides: Deploy Charter with Docker Compose |
-| `/docs/vps-setup/` | Guides: VPS setup behind Cloudflare Authenticated Origin Pulls |
+| `/docs/install-on-ubuntu/` | Guides: install Charter on Ubuntu with systemd |
+| `/docs/mutual-tls-cloudflare/` | Guides: mutual TLS with Cloudflare Authenticated Origin Pulls |
+| `/docs/vps-setup/` | Alias of `/docs/mutual-tls-cloudflare/` (former combined guide) |
 | `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
 | `/health` | Container health |
 

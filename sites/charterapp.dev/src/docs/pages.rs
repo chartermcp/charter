@@ -82,8 +82,21 @@ pub async fn docker() -> Result<impl View> {
     Ok(view! { article_from_doc(doc: doc) })
 }
 
+#[page("/docs/install-on-ubuntu/")]
+pub async fn install_on_ubuntu() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/install-on-ubuntu.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
+#[page("/docs/mutual-tls-cloudflare/")]
+pub async fn mutual_tls_cloudflare() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/mutual-tls-cloudflare.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
+/// Former combined guide URL; keep serving the Cloudflare mTLS article.
 #[page("/docs/vps-setup/")]
-pub async fn vps_setup() -> Result<impl View> {
-    let doc = load(include_str!("../../content/docs/vps-setup.md"));
+pub async fn vps_setup_alias() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/mutual-tls-cloudflare.md"));
     Ok(view! { article_from_doc(doc: doc) })
 }

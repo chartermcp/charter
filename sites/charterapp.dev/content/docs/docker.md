@@ -3,14 +3,14 @@ eyebrow: Guides
 title: Deploy with Docker
 lead: Run Charter and Postgres with Docker Compose.
 description: Run Charter and Postgres with Docker Compose.
-next_href: /docs/vps-setup/
-next_title: VPS setup
+next_href: /docs/install-on-ubuntu/
+next_title: Install on Ubuntu
 ---
 
 This guide runs the Charter container image and a Postgres database with Docker Compose. The image entrypoint is the `charter` binary; the default command is `charter serve`.
 
 > [!INFO]
-> Prefer a binary on the host with systemd and Cloudflare? See [VPS setup](/docs/vps-setup/).
+> Prefer a binary on the host with systemd? See [Install on Ubuntu](/docs/install-on-ubuntu/). For Cloudflare Authenticated Origin Pulls, continue with [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
 
 ## What you need
 
@@ -133,7 +133,7 @@ Also set:
 - A unique Postgres password, not the placeholder above.
 - `CHARTER_TRUSTED_PROXIES` if a reverse proxy sits in front and you want rate limits to use `X-Forwarded-For`. See [Environment variables](/docs/environment-variables/).
 
-Without TLS flags, `charter serve` speaks plain HTTP, which is what you want behind a proxy or load balancer that terminates TLS. For Authenticated Origin Pulls on a Virtual Private Server (VPS), follow [VPS setup](/docs/vps-setup/).
+Without TLS flags, `charter serve` speaks plain HTTP, which is what you want behind a proxy or load balancer that terminates TLS. For Authenticated Origin Pulls on a Virtual Private Server (VPS), follow [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
 
 ## Server logs
 

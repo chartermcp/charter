@@ -41,6 +41,47 @@ This skill applies only to documentation pages and READMEs.
   match the real binary or existing docs. Unconfirmed detail stays marked as an
   open question on draft pages, not guessed.
 
+## Notes (site docs callouts)
+
+On `sites/charterapp.dev/content/docs/*.md`, use the site note component for
+aside guidance. Do not bury warnings in plain paragraphs when a note fits.
+
+Syntax (GitHub-style admonition, rendered by the docs Markdown parser):
+
+```md
+> [!INFO]
+> Helpful context that is not a hard rule.
+
+> [!WARNING]
+> Easy to get wrong; following the wrong path breaks the setup.
+
+> [!DANGER]
+> Data loss, credential exposure, or other serious harm.
+```
+
+Rules:
+
+- Only `INFO`, `WARNING`, and `DANGER` (any case). Other tags such as `NOTE` or
+  `TIP` are **not** notes; the parser leaves them as ordinary blockquotes.
+- Body lines stay in the blockquote: each continues with `> `.
+- Add `-` after the closing `]` to start collapsed: `> [!WARNING]-`.
+- A note may contain paragraphs and bullet lists (nested list items indented).
+- Prefer one short note over a long essay. Put steps in the main body.
+
+When to use which tone:
+
+| Tone | Use for |
+| --- | --- |
+| `INFO` | Optional context, defaults, or a pointer that helps without blocking |
+| `WARNING` | Common mistakes, wrong certificates, flags that look right but are not |
+| `DANGER` | Irreversible deletes, opening internal networks, shipping with unsafe defaults |
+
+`docs/**/*.md` and GitHub READMEs have no note renderer. There, write the same
+idea in plain prose or a short bold lead-in, and do not invent `> [!…]` markup
+unless that surface already uses it.
+
+See also `sites/charterapp.dev/CONTRIBUTING.md` (Docs prose row).
+
 ## Links and references
 
 When the reader needs host setup that Charter does not own (firewall, Secure
@@ -74,11 +115,12 @@ instead of linking a guess.
 
 1. Read neighboring docs for tone and facts (`content/docs/`, `docs/`, related
    READMEs). Match Charter naming (`charter serve`, flag names) to the CLI.
-2. Draft or revise the page with the voice and linking rules above.
+2. Draft or revise the page with the voice, linking, and [Notes](#notes-site-docs-callouts)
+   rules above. Reach for a note whenever a mistake is easy or costly.
 3. **Always run an unslop pass on the prose you wrote** (after drafting is
    fine). See [Unslop pass](#unslop-pass).
 4. Check the page still matches product truth and site conventions
-   (`sites/charterapp.dev/CONTRIBUTING.md` for note callouts and drafts).
+   (`sites/charterapp.dev/CONTRIBUTING.md` for drafts and ownership).
 
 ## Unslop pass
 
