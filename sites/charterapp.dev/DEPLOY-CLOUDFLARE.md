@@ -59,8 +59,10 @@ sites/charterapp.dev/
   scripts/verify-container-image.sh  Optional full Docker build
 
 # monorepo root (not under this package):
-.github/workflows/site.yml         PR/push verify (build + cf:verify)
-.github/workflows/site-deploy.yml  Auto-deploy on main when sites/** changes
+.github/workflows/site.yml                  PR/push verify (build + cf:verify)
+.github/workflows/site-deploy.yml           Auto-deploy on main when sites/** changes
+.github/workflows/site-preview.yml          PR Worker Preview + Preview URL comment
+.github/workflows/site-preview-cleanup.yml  Delete Preview when PR is merged/closed
 ```
 
 `mockup/` and `mockup/design-source/` are design references and are not shipped.
@@ -132,11 +134,27 @@ Pushes to `main` that touch `sites/charterapp.dev/**`, and manual
 The workflow uses Wrangler to deploy the Worker and the container image from
 this package directory.
 
-It needs two Actions secrets on snaapi/charter, set once:
+### PR previews (GitHub Actions)
+
+Pull requests that touch `sites/charterapp.dev/**` trigger
+[`.github/workflows/site-preview.yml`](../../.github/workflows/site-preview.yml).
+It runs `wrangler preview --name pr-<number>` and posts the Preview URL on the
+PR. When any PR is merged or closed,
+[`.github/workflows/site-preview-cleanup.yml`](../../.github/workflows/site-preview-cleanup.yml)
+deletes Preview `pr-<number>` (no paths filter, so cleanup is not skipped).
+Fork PRs are skipped so the Cloudflare secrets are not exposed.
+
+Needs Wrangler 4.135+ (`package.json` pins a newer release) and a `previews`
+block in `wrangler.jsonc`. Containers and Durable Objects are isolated per
+Preview. Uses the same GitHub Actions secrets as production deploy.
+
+### GitHub Actions secrets
+
+Both deploy and preview need two Actions secrets on snaapi/charter, set once:
 
 | Secret | Purpose |
 | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Non-interactive `wrangler deploy` |
+| `CLOUDFLARE_API_TOKEN` | Non-interactive `wrangler deploy` / `wrangler preview` |
 | `CLOUDFLARE_ACCOUNT_ID` | Account selection for the action |
 
 To create the token, follow the steps in

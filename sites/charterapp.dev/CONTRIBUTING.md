@@ -35,14 +35,22 @@ just site-verify            # or: npm install && npm run cf:verify
 
 # Deploy to Cloudflare Containers (Docker + wrangler auth required)
 just site-deploy            # or: npm run deploy / ./scripts/deploy.sh
+
+# Optional: local Worker Preview (same as CI site-preview.yml)
+npm run preview -- --name my-branch
 ```
 
 Auth: `npm run cf:login` or `CLOUDFLARE_API_TOKEN` (see `.env.example`). Never commit secrets.
 
 Pushes to `main` that touch this package deploy automatically through
-[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml),
-as long as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set as
-repository secrets on snaapi/charter. The full deploy notes are in
+[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml).
+Pull requests that touch this package get an isolated Worker Preview and a
+Preview URL comment from
+[`.github/workflows/site-preview.yml`](../../.github/workflows/site-preview.yml).
+[`.github/workflows/site-preview-cleanup.yml`](../../.github/workflows/site-preview-cleanup.yml)
+deletes that Preview when the PR is merged or closed. Both need
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository secrets on
+snaapi/charter. The full deploy notes are in
 [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md).
 
 ## Routes

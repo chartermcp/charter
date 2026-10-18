@@ -8,6 +8,8 @@ on:
       - "sites/**"
       - ".github/workflows/site.yml"
       - ".github/workflows/site-deploy.yml"
+      - ".github/workflows/site-preview.yml"
+      - ".github/workflows/site-preview-cleanup.yml"
   # Also on main: `save-if` below writes the cache only from there, so these
   # runs are what every PR restores from.
   push:
@@ -17,6 +19,8 @@ on:
       - "sites/**"
       - ".github/workflows/site.yml"
       - ".github/workflows/site-deploy.yml"
+      - ".github/workflows/site-preview.yml"
+      - ".github/workflows/site-preview-cleanup.yml"
 
 # Least privilege, independent of the repo's default GITHUB_TOKEN setting.
 permissions:

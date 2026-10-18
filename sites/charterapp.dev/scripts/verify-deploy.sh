@@ -36,8 +36,14 @@ OUTDIR="${WRANGLER_VERIFY_OUTDIR:-/tmp/charter-wrangler-verify}"
 rm -rf "$OUTDIR"
 
 echo "Wrangler dry-run (Worker bundle only; containers-rollout=none)..."
+# Prefer the local binary so a broken system `npx` cannot mask project Wrangler.
 # --config pins wrangler.jsonc when invoked from the monorepo via just site-verify.
-npx wrangler deploy --config wrangler.jsonc --dry-run --containers-rollout none --outdir "$OUTDIR"
+WRANGLER="${ROOT}/node_modules/.bin/wrangler"
+if [[ ! -x "$WRANGLER" ]]; then
+  echo "Missing $WRANGLER after npm install." >&2
+  exit 1
+fi
+"$WRANGLER" deploy --config wrangler.jsonc --dry-run --containers-rollout none --outdir "$OUTDIR"
 
 if [[ ! -f "$OUTDIR/index.js" ]]; then
   echo "Expected bundled Worker at $OUTDIR/index.js" >&2

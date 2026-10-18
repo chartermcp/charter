@@ -8,7 +8,7 @@
  * Auth: `npx wrangler login` or `CLOUDFLARE_API_TOKEN`.
  *
  * See DEPLOY-CLOUDFLARE.md and CONTRIBUTING.md. Run wrangler from this
- * directory (or `just site-deploy` from the monorepo root).
+ * directory (or `just site-deploy` / PR `site-preview.yml` from the monorepo).
  */
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
@@ -50,6 +50,31 @@
     "CharterApp": {
       "type": "durable-object",
       "storage": "sqlite"
+    }
+  },
+  // Worker Previews (wrangler preview) do not inherit production settings.
+  // Containers and Durable Objects get isolated namespaces per Preview.
+  // SITE_ORIGIN stays the production host so OG/canonical URLs remain absolute;
+  // reviewers use the Preview URL from the PR comment.
+  "previews": {
+    "vars": {
+      "SITE_ORIGIN": "https://charterapp.dev",
+      "DOWNLOADS_BASE_URL": "https://downloads.charterapp.dev"
+    },
+    "containers": [
+      {
+        "class_name": "CharterApp",
+        "image": "./Dockerfile",
+        "max_instances": 10
+      }
+    ],
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "CHARTER_APP",
+          "class_name": "CharterApp"
+        }
+      ]
     }
   }
 }

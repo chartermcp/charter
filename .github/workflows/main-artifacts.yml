@@ -30,6 +30,8 @@ on:
       - "sites/**"
       - ".github/workflows/site.yml"
       - ".github/workflows/site-deploy.yml"
+      - ".github/workflows/site-preview.yml"
+      - ".github/workflows/site-preview-cleanup.yml"
   schedule:
     # Daily prune of aged snapshot artifacts and sha-* GHCR tags.
     - cron: "17 5 * * *"
