@@ -52,7 +52,7 @@ Cloudflare documents [encryption modes](https://developers.cloudflare.com/ssl/or
 
 ## Install Charter
 
-Use any channel on the [Install](/docs/install/) page. On a Linux VPS, the install script or the `ghcr.io/snaapi/charter` container image are the usual choices. For a host managed with systemd, put the binary where the service can run it, for example `/usr/local/bin/charter`.
+Use any channel on the [Install](/docs/install/) page. On a Linux VPS, the install script or the `ghcr.io/snaapi/charter` container image are the usual choices. For Docker Compose instead of systemd, see [Deploy with Docker](/docs/docker/). For a host managed with systemd, put the binary where the service can run it, for example `/usr/local/bin/charter`.
 
 Confirm the install:
 

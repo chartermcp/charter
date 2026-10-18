@@ -76,6 +76,12 @@ pub async fn environment_variables() -> Result<impl View> {
     Ok(view! { article_from_doc(doc: doc) })
 }
 
+#[page("/docs/docker/")]
+pub async fn docker() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/docker.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
 #[page("/docs/vps-setup/")]
 pub async fn vps_setup() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/vps-setup.md"));

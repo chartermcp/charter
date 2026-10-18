@@ -81,11 +81,18 @@ pub const NAV: &[NavGroup] = &[
     },
     NavGroup {
         label: Some("Guides"),
-        links: &[NavLink {
-            href: "/docs/vps-setup/",
-            label: "VPS setup",
-            slug: "vps-setup",
-        }],
+        links: &[
+            NavLink {
+                href: "/docs/docker/",
+                label: "Deploy with Docker",
+                slug: "docker",
+            },
+            NavLink {
+                href: "/docs/vps-setup/",
+                label: "VPS setup",
+                slug: "vps-setup",
+            },
+        ],
     },
     NavGroup {
         label: Some("Reference"),

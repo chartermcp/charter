@@ -24,10 +24,21 @@ pub struct Section {
 pub enum Block {
     Heading(Level, Vec<Inline>),
     Paragraph(Vec<Inline>),
-    List(Vec<ListItem>),
+    List(ListKind, Vec<ListItem>),
+    Table {
+        headers: Vec<Vec<Inline>>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
     Code(String),
     Cards(Vec<(String, String)>),
     Note(Note),
+}
+
+/// Bullet (`-`) or numbered (`1.`) list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKind {
+    Unordered,
+    Ordered,
 }
 
 /// A callout from `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]`. A trailing
@@ -70,13 +81,14 @@ pub struct ListItem {
     pub children: Vec<Vec<Inline>>,
 }
 
-/// A run of paragraph text: plain, a `backticked` code span, `**bold**`, or
-/// a `[label](href)` link.
+/// A run of paragraph text: plain, a `backticked` code span, `**bold**`,
+/// `*italic*`, or a `[label](href)` link.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
     Code(String),
     Strong(String),
+    Emphasis(String),
     Link { text: String, href: String },
 }
 
@@ -158,14 +170,67 @@ fn push_strong(out: &mut Vec<Inline>, text: &str) {
             break;
         };
         if start > 0 {
-            out.push(Inline::Text(rest[..start].to_owned()));
+            push_emphasis(out, &rest[..start]);
         }
         out.push(Inline::Strong(rest[start + 2..start + 2 + len].to_owned()));
         rest = &rest[start + 4 + len..];
     }
     if !rest.is_empty() {
+        push_emphasis(out, rest);
+    }
+}
+
+/// Single-asterisk emphasis. Skips `**` so bold stays with [`push_strong`].
+fn push_emphasis(out: &mut Vec<Inline>, text: &str) {
+    let mut rest = text;
+    while let Some(start) = next_single_asterisk(rest) {
+        let after = &rest[start + 1..];
+        let Some(len) = closing_single_asterisk(after).filter(|&len| len > 0) else {
+            break;
+        };
+        if start > 0 {
+            out.push(Inline::Text(rest[..start].to_owned()));
+        }
+        out.push(Inline::Emphasis(after[..len].to_owned()));
+        rest = &after[len + 1..];
+    }
+    if !rest.is_empty() {
         out.push(Inline::Text(rest.to_owned()));
     }
+}
+
+fn next_single_asterisk(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'*' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            continue;
+        }
+        return Some(i);
+    }
+    None
+}
+
+fn closing_single_asterisk(after_open: &str) -> Option<usize> {
+    let bytes = after_open.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'*' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            continue;
+        }
+        return Some(i);
+    }
+    None
 }
 
 /// `### title` through `###### title`; `##` starts a section instead.
@@ -186,6 +251,39 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+fn unordered_item(line: &str) -> Option<&str> {
+    line.trim().strip_prefix("- ")
+}
+
+/// `1. item` (one or more digits, then `. `).
+fn ordered_item(line: &str) -> Option<&str> {
+    let text = line.trim();
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    text[digits..].strip_prefix(". ")
+}
+
+/// GFM-style table row: leading `|`, cells split on `|`.
+fn table_row_cells(line: &str) -> Option<Vec<&str>> {
+    let text = line.trim();
+    if !text.starts_with('|') {
+        return None;
+    }
+    let inner = text.strip_prefix('|')?;
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    Some(inner.split('|').map(str::trim).collect())
+}
+
+fn is_table_separator(cells: &[&str]) -> bool {
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            let cell = cell.trim().trim_matches(':');
+            !cell.is_empty() && cell.chars().all(|ch| ch == '-')
+        })
+}
+
 /// Appends an item, under the previous one when `nested`.
 fn push_list_item(items: &mut Vec<ListItem>, text: &str, nested: bool) {
     let runs = inlines(text);
@@ -196,6 +294,35 @@ fn push_list_item(items: &mut Vec<ListItem>, text: &str, nested: bool) {
             children: Vec::new(),
         }),
     }
+}
+
+/// Collect `-` or `1.` items starting at `first` / `line`, including nested
+/// children with greater indent.
+fn collect_list<'a>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>,
+    line: &str,
+    first: &str,
+    kind: ListKind,
+) -> Vec<ListItem> {
+    let base = indent(line);
+    let mut items = Vec::new();
+    push_list_item(&mut items, first, false);
+    while let Some(next) = lines.peek().copied() {
+        let nested = indent(next) > base;
+        let item = match kind {
+            ListKind::Unordered => unordered_item(next),
+            ListKind::Ordered => ordered_item(next).or_else(|| {
+                // Nested bullets under a numbered item.
+                if nested { unordered_item(next) } else { None }
+            }),
+        };
+        let Some(text) = item else {
+            break;
+        };
+        push_list_item(&mut items, text, nested);
+        lines.next();
+    }
+    items
 }
 
 /// `> [!WARNING]` and friends, in any case, with whether a trailing `-`
@@ -222,7 +349,7 @@ fn note_blocks(lines: &[&str]) -> Vec<NoteBlock> {
     let mut items: Vec<ListItem> = Vec::new();
     for line in lines {
         let text = line.trim();
-        if let Some(item) = text.strip_prefix("- ") {
+        if let Some(item) = unordered_item(line) {
             flush_paragraph(&mut blocks, &mut para);
             push_list_item(&mut items, item, indent(line) > 0);
             continue;
@@ -348,31 +475,55 @@ pub fn parse(source: &str) -> DocFile {
             continue;
         }
 
-        if let Some(first) = line.trim().strip_prefix("- ") {
-            let base = indent(line);
-            let mut items = Vec::new();
-            push_list_item(&mut items, first, false);
-            while let Some(next) = lines.peek().copied() {
-                let Some(text) = next.trim().strip_prefix("- ") else {
-                    break;
-                };
-                push_list_item(&mut items, text, indent(next) > base);
-                lines.next();
-            }
+        if let Some(first) = unordered_item(line) {
+            let items = collect_list(&mut lines, line, first, ListKind::Unordered);
             if let Some(section) = current.as_mut() {
-                section.blocks.push(Block::List(items));
+                section.blocks.push(Block::List(ListKind::Unordered, items));
             }
             continue;
         }
 
-        // Collect paragraph until blank line or next heading / fence.
+        if let Some(first) = ordered_item(line) {
+            let items = collect_list(&mut lines, line, first, ListKind::Ordered);
+            if let Some(section) = current.as_mut() {
+                section.blocks.push(Block::List(ListKind::Ordered, items));
+            }
+            continue;
+        }
+
+        if let Some(header_cells) = table_row_cells(line) {
+            let sep = lines.peek().copied().and_then(table_row_cells);
+            if sep.as_ref().is_some_and(|cells| is_table_separator(cells)) {
+                lines.next();
+                let headers: Vec<Vec<Inline>> = header_cells.into_iter().map(inlines).collect();
+                let mut rows = Vec::new();
+                while let Some(next) = lines.peek().copied() {
+                    let Some(cells) = table_row_cells(next) else {
+                        break;
+                    };
+                    if is_table_separator(&cells) {
+                        break;
+                    }
+                    lines.next();
+                    rows.push(cells.into_iter().map(inlines).collect());
+                }
+                if let Some(section) = current.as_mut() {
+                    section.blocks.push(Block::Table { headers, rows });
+                }
+                continue;
+            }
+        }
+
+        // Collect paragraph until blank line or next heading / fence / list / table.
         let mut para = line.trim().to_owned();
         while let Some(next) = lines.peek() {
             let t = next.trim();
             if t.is_empty()
                 || t.starts_with("## ")
                 || t.starts_with("```")
-                || t.starts_with("- ")
+                || unordered_item(t).is_some()
+                || ordered_item(t).is_some()
+                || table_row_cells(t).is_some()
                 || heading(t).is_some()
                 || note_start(t).is_some()
             {
@@ -455,6 +606,44 @@ mod tests {
                 .any(|s| s.title == "Supervise with systemd")
         );
         assert!(doc.sections.iter().any(|s| s.title == "Set up a Linux VPS"));
+    }
+
+    #[test]
+    fn parses_docker_deploy_guide() {
+        let src = include_str!("../../content/docs/docker.md");
+        let doc = parse(src);
+        assert_eq!(doc.title, "Deploy with Docker");
+        assert!(!doc.draft);
+        assert!(doc.open_questions.is_empty());
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Step 1: Create a Compose file")
+        );
+        let networking = doc
+            .sections
+            .iter()
+            .find(|s| s.title == "Docker networking")
+            .expect("networking section");
+        assert!(
+            networking
+                .blocks
+                .iter()
+                .filter(|b| matches!(b, Block::Table { .. }))
+                .count()
+                >= 2
+        );
+        let update = doc
+            .sections
+            .iter()
+            .find(|s| s.title == "Update Charter")
+            .expect("update section");
+        assert!(
+            update
+                .blocks
+                .iter()
+                .any(|b| matches!(b, Block::List(ListKind::Ordered, items) if items.len() == 3))
+        );
     }
 
     #[test]
@@ -547,8 +736,8 @@ mod tests {
     #[test]
     fn nests_indented_list_items_under_the_previous_item() {
         let doc = parse("---\ntitle: T\n---\n## S\n\n- one\n  - sub\n- two\n");
-        let Block::List(items) = &doc.sections[0].blocks[0] else {
-            panic!("expected a list");
+        let Block::List(ListKind::Unordered, items) = &doc.sections[0].blocks[0] else {
+            panic!("expected an unordered list");
         };
         assert_eq!(items.len(), 2);
         assert_eq!(
@@ -556,6 +745,72 @@ mod tests {
             vec![vec![Inline::Text("sub".to_owned())]]
         );
         assert!(items[1].children.is_empty());
+    }
+
+    #[test]
+    fn parses_ordered_lists() {
+        let doc = parse(
+            "---\ntitle: T\n---\n## S\n\n1. Pick a tag from [Install](/docs/install/).\n2. Change the `image:` line.\n3. Pull and recreate:\n",
+        );
+        let Block::List(ListKind::Ordered, items) = &doc.sections[0].blocks[0] else {
+            panic!(
+                "expected an ordered list, got {:?}",
+                doc.sections[0].blocks[0]
+            );
+        };
+        assert_eq!(items.len(), 3);
+        assert!(matches!(
+            &items[0].text[..],
+            [Inline::Text(a), Inline::Link { text, href }, Inline::Text(b)]
+                if a == "Pick a tag from "
+                    && text == "Install"
+                    && href == "/docs/install/"
+                    && b == "."
+        ));
+        assert!(matches!(
+            &items[1].text[..],
+            [Inline::Text(a), Inline::Code(code), Inline::Text(b)]
+                if a == "Change the " && code == "image:" && b == " line."
+        ));
+    }
+
+    #[test]
+    fn parses_pipe_tables() {
+        let doc = parse(
+            "---\ntitle: T\n---\n## S\n\n### Linux\n\n| Connection | Address |\n| --- | --- |\n| Host to Charter | `localhost:3000` |\n| Charter to API | `api:3001` |\n",
+        );
+        let blocks = &doc.sections[0].blocks;
+        assert!(matches!(&blocks[0], Block::Heading(Level::H3, _)));
+        let Block::Table { headers, rows } = &blocks[1] else {
+            panic!("expected a table, got {:?}", blocks[1]);
+        };
+        assert_eq!(headers.len(), 2);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].len(), 2);
+        assert!(matches!(
+            &rows[0][1][..],
+            [Inline::Code(code)] if code == "localhost:3000"
+        ));
+    }
+
+    #[test]
+    fn parses_emphasis_alongside_strong() {
+        assert_eq!(
+            inlines("present *to* Cloudflare"),
+            vec![
+                Inline::Text("present ".to_owned()),
+                Inline::Emphasis("to".to_owned()),
+                Inline::Text(" Cloudflare".to_owned()),
+            ]
+        );
+        assert_eq!(
+            inlines("**Flags** and *notes*"),
+            vec![
+                Inline::Strong("Flags".to_owned()),
+                Inline::Text(" and ".to_owned()),
+                Inline::Emphasis("notes".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -599,6 +854,6 @@ mod tests {
         let doc = parse("---\ntitle: T\n---\n## S\n\n```sh\ncharter dev\n```\n\n- one\n- `two`\n");
         let blocks = &doc.sections[0].blocks;
         assert!(matches!(&blocks[0], Block::Code(code) if code == "charter dev"));
-        assert!(matches!(&blocks[1], Block::List(items) if items.len() == 2));
+        assert!(matches!(&blocks[1], Block::List(ListKind::Unordered, items) if items.len() == 2));
     }
 }

@@ -60,6 +60,7 @@ snaapi/charter. The full deploy notes are in
 | `/` | Landing |
 | `/docs/`, `/docs/why-charter/` | Why Charter |
 | `/docs/<slug>/` | Docs pages (install, quickstart, guides, …) |
+| `/docs/docker/` | Guides: Deploy Charter with Docker Compose |
 | `/docs/vps-setup/` | Guides: VPS setup behind Cloudflare Authenticated Origin Pulls |
 | `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
 | `/health` | Container health |

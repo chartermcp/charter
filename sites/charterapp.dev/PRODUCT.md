@@ -53,7 +53,7 @@ Three pillars, with equal weight:
 
 - Approved landing and docs reference: `mockup/site/index.html`, `mockup/site/docs.html`.
 - Terminal demo of `charter dev` output (landing page).
-- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, CLI, MCP and VPS setup are complete. The others are drafts with open questions.
+- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, CLI, MCP, Deploy with Docker and VPS setup are complete. The others are drafts with open questions.
 - **None yet:** testimonials, customer logos, benchmarks, pricing. Do not fabricate any of these. The changelog follows the root `CHANGELOG.md`.
 
 ## Product Principles

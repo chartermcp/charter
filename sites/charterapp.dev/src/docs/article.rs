@@ -1,4 +1,4 @@
-use super::md::{Block, DocFile, Inline, Level, ListItem, Note, NoteBlock, Tone};
+use super::md::{Block, DocFile, Inline, Level, ListItem, ListKind, Note, NoteBlock, Tone};
 use super::nav::{self, NAV};
 use crate::meta::docs_slug;
 use topcoat::{
@@ -126,12 +126,11 @@ async fn block_view(block: Block) -> Result<impl View> {
             Block::Paragraph(text) => {
                 <p>inline_view(runs: text)</p>
             }
-            Block::List(items) => {
-                <ul>
-                    for item in items {
-                        list_item_view(item: item)
-                    }
-                </ul>
+            Block::List(kind, items) => {
+                list_view(kind: kind, items: items)
+            }
+            Block::Table { headers, rows } => {
+                table_view(headers: headers, rows: rows)
             }
             Block::Code(code) => {
                 <pre class="doc-code" tabindex="0"><code>(code)</code></pre>
@@ -212,6 +211,28 @@ async fn heading_view(level: Level, runs: Vec<Inline>) -> Result<impl View> {
 }
 
 #[component]
+async fn list_view(kind: ListKind, items: Vec<ListItem>) -> Result<impl View> {
+    Ok(view! {
+        match kind {
+            ListKind::Unordered => {
+                <ul>
+                    for item in items {
+                        list_item_view(item: item)
+                    }
+                </ul>
+            }
+            ListKind::Ordered => {
+                <ol>
+                    for item in items {
+                        list_item_view(item: item)
+                    }
+                </ol>
+            }
+        }
+    })
+}
+
+#[component]
 async fn list_item_view(item: ListItem) -> Result<impl View> {
     let has_children = !item.children.is_empty();
     Ok(view! {
@@ -228,8 +249,34 @@ async fn list_item_view(item: ListItem) -> Result<impl View> {
     })
 }
 
+#[component]
+async fn table_view(headers: Vec<Vec<Inline>>, rows: Vec<Vec<Vec<Inline>>>) -> Result<impl View> {
+    Ok(view! {
+        <div class="doc-table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        for cell in headers {
+                            <th>inline_view(runs: cell)</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    for row in rows {
+                        <tr>
+                            for cell in row {
+                                <td>inline_view(runs: cell)</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    })
+}
+
 /// Paragraph text with `backticked` spans as `<code>`, `**bold**` as
-/// `<strong>`, and `[label](href)` as anchors.
+/// `<strong>`, `*italic*` as `<em>`, and `[label](href)` as anchors.
 #[component]
 pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
     Ok(view! {
@@ -238,6 +285,7 @@ pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
                 Inline::Text(text) => { (text) }
                 Inline::Code(code) => { <code>(code)</code> }
                 Inline::Strong(text) => { <strong>(text)</strong> }
+                Inline::Emphasis(text) => { <em>(text)</em> }
                 Inline::Link { text, href } => {
                     <a href=(href.as_str())>(text)</a>
                 }
