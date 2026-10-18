@@ -79,9 +79,10 @@ GoReleaser (`.goreleaser.yaml`) packs the tarballs, checksums, GitHub Release,
 and the Homebrew cask. Binaries are still built with `cargo auditable` and
 `[profile.release]` (`opt-level = "z"`, LTO, strip, `codegen-units = 1`): Linux
 musl via `cargo zigbuild` on Ubuntu, macOS via `cargo build` on the Apple SDK.
-The publish job does not compile again. It does Developer ID-sign and
-notarize the two macOS binaries before they are packed, so the tarball on
-R2 is the signed artifact. Linux binaries are not Apple-signed.
+The publish job does not compile again. macOS Developer ID signing and
+Apple notarization are currently disabled; the macOS tarballs on R2 are
+the unsigned binaries from the build runners. Cosign still signs the
+archives and checksums.
 
 GitHub Releases and GHCR remain authoritative for discovery and the container
 image. The Homebrew cask fetches tarballs from `https://downloads.charterapp.dev`
@@ -129,12 +130,12 @@ Homebrew 7.0.9 (8 October 2026) is the current release. 7.0.0 shipped on
 13 September 2026. Cask downloads are still quarantined: `--no-quarantine` was
 deprecated in 5.0.0, disabled in 5.1.0, and the leftover opt-out is gone.
 7.0.0 also deprecates cask `preflight` and `postflight` blocks (removal
-2027-12-11). This cask has neither. The macOS binaries are Developer ID signed
-and notarized so Gatekeeper accepts them.
+2027-12-11). This cask has neither. macOS binaries are **not** Developer ID
+signed yet, so Gatekeeper will warn on first launch until signing is re-enabled.
 
-Create the tap and the signing secrets before the first stable tag. The release
-fails closed when any of them are missing. `GITHUB_TOKEN` cannot push to
-another repository, and it cannot Apple-sign a binary.
+Create the tap token before the first release tag. The release fails closed
+when R2 or Homebrew secrets are missing. `GITHUB_TOKEN` cannot push to
+another repository.
 
 ### Setting up the tap
 
@@ -152,11 +153,13 @@ another repository, and it cannot Apple-sign a binary.
 
 ### Setting up macOS signing
 
-The publish job signs the two macOS binaries with a **Developer ID Application**
-certificate, then notarizes them with an **App Store Connect Team API key**.
+Signing is **currently disabled** in `.goreleaser.yaml` and the release
+workflow. Keep this section for when it is turned back on: the publish job
+would sign the two macOS binaries with a **Developer ID Application**
+certificate, then notarize them with an **App Store Connect Team API key**.
 Do not use a Developer ID Installer, Apple Development, or Mac App Distribution
-certificate. Do not use an Individual API key: this workflow always sends an
-issuer id, and Individual keys reject that with HTTP 401.
+certificate. Do not use an Individual API key: that path sends an issuer id,
+and Individual keys reject that with HTTP 401.
 
 Do this on a Mac. The private key is created there and never leaves except as
 the `.p12` you put in Actions secrets. Do not commit the `.p12`, the `.p8`, or
@@ -208,14 +211,16 @@ Check the `.p12` locally before pasting it into GitHub. The subject must say
 openssl pkcs12 -in Certificates.p12 -nokeys -passin pass:'YOUR_EXPORT_PASSWORD' | openssl x509 -noout -subject
 ```
 
-Delete the local `.p12`, `.p8`, and CSR after the secrets are saved. The next
-`vX.Y.Z` tag signs and notarizes during the release job. A rejected notarization
-fails the job before the GitHub Release, the cask, or the R2 upload.
+Delete the local `.p12`, `.p8`, and CSR after the secrets are saved. When
+signing is re-enabled, restore the `notarize.macos` block in
+`.goreleaser.yaml`, pass the five secrets into the release job, and require
+them in the publish-secrets guard. A rejected notarization should fail the
+job before the GitHub Release, the cask, or the R2 upload.
 
 ### Repository secrets
 
 Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
-**fails** if any are missing — there is no silent skip.
+**fails** if any of the required ones are missing — there is no silent skip.
 
 | Secret | Purpose |
 | --- | --- |
@@ -224,16 +229,11 @@ Configure these on **`snaapi/charter`** (Actions secrets). A tagged release
 | `R2_ENDPOINT_URL` | `https://<accountid>.r2.cloudflarestorage.com` |
 | `R2_BUCKET` | Bucket name bound to `downloads.charterapp.dev` |
 | `HOMEBREW_TAP_GITHUB_TOKEN` | Contents write on `snaapi/homebrew-charter` only |
-| `MACOS_SIGN_P12` | Base64-encoded Developer ID Application `.p12` |
-| `MACOS_SIGN_PASSWORD` | Password for that `.p12` |
-| `MACOS_NOTARY_KEY` | Base64-encoded App Store Connect API `.p8` |
-| `MACOS_NOTARY_KEY_ID` | Key ID of that `.p8` |
-| `MACOS_NOTARY_ISSUER_ID` | Issuer UUID shown next to the API key |
+| `MACOS_SIGN_*` / `MACOS_NOTARY_*` | Unused while Apple signing is off; see [Setting up macOS signing](#setting-up-macos-signing) |
 
-How to produce the Apple values is in [Setting up macOS signing](#setting-up-macos-signing).
 Token scope for the R2 key: Object Read & Write on that bucket only. Do not put
-these secrets on Deno Deploy or in any other repository. The Apple secrets and
-the tap token stay on the release job only.
+these secrets on Deno Deploy or in any other repository. The tap token stays
+on the release job only.
 
 Release binaries are built with `cargo auditable`, so the crate dependency list is embedded in
 the binary itself and recoverable with `rust-audit-info` or `auditable2cdx` even without the

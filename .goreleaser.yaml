@@ -97,28 +97,9 @@ signs:
       - ${artifact}
     artifacts: checksum
 
-# Developer ID signature plus Apple notarization, and only for the macOS
-# binaries. Quill runs after the build and before the archive, so the tarball
-# Homebrew downloads already contains the signed binary. Linux musl builds are
-# not Apple-signed.
-#
-# Homebrew 7 quarantines every cask download. `--no-quarantine` is gone, and
-# 7.0.0 deprecates cask flight blocks. An xattr hook cannot replace notarization.
-notarize:
-  macos:
-    - ids:
-        - darwin-arm64
-        - darwin-amd64
-      enabled: "true"
-      sign:
-        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
-        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
-      notarize:
-        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
-        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
-        key: "{{ .Env.MACOS_NOTARY_KEY }}"
-        wait: true
-        timeout: 20m
+# macOS Developer ID signing / notarization is off for now (no Apple secrets
+# on the release job). Re-add a `notarize.macos` block when those are ready;
+# Homebrew 7 quarantines cask downloads and Gatekeeper will warn until then.
 
 source:
   enabled: false
@@ -164,8 +145,6 @@ release:
     (`charter-image.cdx.json`) ship alongside the tarballs. Binaries were built
     with `cargo auditable`, so the crate dependency list is also recoverable
     from the binary itself via `rust-audit-info` or `auditable2cdx`.
-
-    macOS binaries are signed with a Developer ID Application certificate and notarized by Apple.
 
     Tarballs are also published at `https://downloads.charterapp.dev/{{ .Tag }}/`.
   extra_files:

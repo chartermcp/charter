@@ -30,11 +30,10 @@
 #     identity tokens. Cosign signs keyless, so there is no private key to leak.
 #     The long-lived exceptions are confined to the `release` job:
 #     the R2 upload (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` /
-#     `R2_ENDPOINT_URL` / `R2_BUCKET`), `HOMEBREW_TAP_GITHUB_TOKEN` (a PAT
-#     that can push snaapi/homebrew-charter; GITHUB_TOKEN cannot), and the
-#     Apple Developer ID material (`MACOS_SIGN_P12` / `MACOS_SIGN_PASSWORD` /
-#     `MACOS_NOTARY_KEY` / `MACOS_NOTARY_KEY_ID` / `MACOS_NOTARY_ISSUER_ID`).
+#     `R2_ENDPOINT_URL` / `R2_BUCKET`) and `HOMEBREW_TAP_GITHUB_TOKEN` (a PAT
+#     that can push snaapi/homebrew-charter; GITHUB_TOKEN cannot).
 #     Those secrets must never be referenced from `binaries` or any other job.
+#     Apple Developer ID signing is not wired yet; see docs/RELEASING.md.
 #   - `permissions` is empty at the top level and widened per job, so the
 #     binary builds never see a token that can write packages or contents.
 #   - The tag name reaches `run:` blocks through `env:`, never as a `${{ }}`
@@ -269,14 +268,16 @@ jobs:
         with:
           tool: cargo-zigbuild@0.23.0
 
-      # `python3 -m pip` rather than a bare `pip`, and the same interpreter
-      # cargo-zigbuild shells out to as `python3 -m ziglang`.
+      # Install into a venv: Homebrew Python on macOS runners is PEP 668
+      # managed and rejects a system-wide `pip install`. The shim keeps the
+      # same `zig` PATH entry GoReleaser's Rust builder requires.
       - name: Install zig
         run: |
-          python3 -m pip install --disable-pip-version-check ziglang==0.16.0
-          python3 -m ziglang version
+          python3 -m venv "$HOME/.local/zig-venv"
+          "$HOME/.local/zig-venv/bin/pip" install --disable-pip-version-check ziglang==0.16.0
+          "$HOME/.local/zig-venv/bin/python" -m ziglang version
           mkdir -p "$HOME/.local/bin"
-          printf '%s\n' '#!/bin/sh' 'exec python3 -m ziglang "$@"' > "$HOME/.local/bin/zig"
+          printf '%s\n' '#!/bin/sh' "exec \"$HOME/.local/zig-venv/bin/python\" -m ziglang \"\$@\"" > "$HOME/.local/bin/zig"
           chmod +x "$HOME/.local/bin/zig"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -473,9 +474,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Fail closed before signing or publishing. A missing tap token or R2
-      # secret must not leave a GitHub Release whose Homebrew cask points
-      # nowhere, or a Rekor entry for a release that will not ship.
+      # Fail closed before publishing. A missing tap token or R2 secret must
+      # not leave a GitHub Release whose Homebrew cask points nowhere, or a
+      # Rekor entry for a release that will not ship.
       - name: Require publish secrets
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -483,11 +484,6 @@ jobs:
           AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
-          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
-          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
         run: |
           missing=
           [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} R2_ACCESS_KEY_ID"
@@ -495,17 +491,10 @@ jobs:
           [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} R2_ENDPOINT_URL"
           [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
           [ -n "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ] || missing="${missing} HOMEBREW_TAP_GITHUB_TOKEN"
-          [ -n "${MACOS_SIGN_P12:-}" ] || missing="${missing} MACOS_SIGN_P12"
-          [ -n "${MACOS_SIGN_PASSWORD:-}" ] || missing="${missing} MACOS_SIGN_PASSWORD"
-          [ -n "${MACOS_NOTARY_KEY:-}" ] || missing="${missing} MACOS_NOTARY_KEY"
-          [ -n "${MACOS_NOTARY_KEY_ID:-}" ] || missing="${missing} MACOS_NOTARY_KEY_ID"
-          [ -n "${MACOS_NOTARY_ISSUER_ID:-}" ] || missing="${missing} MACOS_NOTARY_ISSUER_ID"
           if [ -n "$missing" ]; then
             echo "Missing required repository secrets:${missing}" >&2
             echo "Configure them on snaapi/charter before pushing a release tag." >&2
             echo "HOMEBREW_TAP_GITHUB_TOKEN needs contents:write on snaapi/homebrew-charter." >&2
-            echo "MACOS_SIGN_P12 is a base64 Developer ID Application .p12." >&2
-            echo "MACOS_NOTARY_KEY is a base64 App Store Connect API .p8." >&2
             exit 1
           fi
 
@@ -561,10 +550,11 @@ jobs:
 
       - name: Install zig
         run: |
-          python3 -m pip install --disable-pip-version-check ziglang==0.16.0
-          python3 -m ziglang version
+          python3 -m venv "$HOME/.local/zig-venv"
+          "$HOME/.local/zig-venv/bin/pip" install --disable-pip-version-check ziglang==0.16.0
+          "$HOME/.local/zig-venv/bin/python" -m ziglang version
           mkdir -p "$HOME/.local/bin"
-          printf '%s\n' '#!/bin/sh' 'exec python3 -m ziglang "$@"' > "$HOME/.local/bin/zig"
+          printf '%s\n' '#!/bin/sh' "exec \"$HOME/.local/zig-venv/bin/python\" -m ziglang \"\$@\"" > "$HOME/.local/bin/zig"
           chmod +x "$HOME/.local/bin/zig"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -615,11 +605,6 @@ jobs:
           CHARTER_PROMOTE: ${{ needs.guard.outputs.promote }}
           GITHUB_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
-          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
-          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           CHARTER_PREBUILT_DIR: ${{ github.workspace }}/prebuilt
 
       # Mirror the signed artifacts to Cloudflare R2 under <tag>/ so
