@@ -8,6 +8,7 @@ mod assets;
 mod changelog;
 mod docs;
 mod home;
+mod install_method;
 mod layout;
 mod meta;
 mod not_found;

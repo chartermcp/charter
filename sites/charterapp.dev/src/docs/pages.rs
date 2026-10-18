@@ -22,18 +22,6 @@ pub async fn why_charter_alias() -> Result<impl View> {
     Ok(view! { article_from_doc(doc: doc) })
 }
 
-#[page("/docs/install/")]
-pub async fn install() -> Result<impl View> {
-    let doc = load(include_str!("../../content/docs/install.md"));
-    Ok(view! { article_from_doc(doc: doc) })
-}
-
-#[page("/docs/quickstart/")]
-pub async fn quickstart() -> Result<impl View> {
-    let doc = load(include_str!("../../content/docs/quickstart.md"));
-    Ok(view! { article_from_doc(doc: doc) })
-}
-
 #[page("/docs/config-file/")]
 pub async fn config_file() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/config-file.md"));

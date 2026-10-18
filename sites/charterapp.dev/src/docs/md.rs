@@ -70,15 +70,18 @@ pub struct ListItem {
     pub children: Vec<Vec<Inline>>,
 }
 
-/// A run of paragraph text: plain, a `backticked` code span, or `**bold**`.
+/// A run of paragraph text: plain, a `backticked` code span, `**bold**`, or
+/// a `[label](href)` link.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
     Code(String),
     Strong(String),
+    Link { text: String, href: String },
 }
 
-/// Split on backticks, then on `**` outside code; unclosed markers stay literal.
+/// Split on backticks, then on links and `**` outside code; unclosed markers
+/// stay literal.
 pub fn inlines(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -95,6 +98,60 @@ pub fn inlines(text: &str) -> Vec<Inline> {
 }
 
 fn push_text(out: &mut Vec<Inline>, text: &str) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        match next_link(rest) {
+            Some((before, label, href, after)) => {
+                push_strong(out, before);
+                out.push(Inline::Link {
+                    text: label.to_owned(),
+                    href: href.to_owned(),
+                });
+                rest = after;
+            }
+            None => {
+                push_strong(out, rest);
+                break;
+            }
+        }
+    }
+}
+
+/// Next `[label](href)` with a non-empty label and href and no whitespace in
+/// the href. Returns text before the link, label, href, and the remainder.
+fn next_link(text: &str) -> Option<(&str, &str, &str, &str)> {
+    let mut search = text;
+    let mut offset = 0;
+    while let Some(rel) = search.find('[') {
+        let start = offset + rel;
+        let after_open = &text[start + 1..];
+        let Some(mid) = after_open.find("](") else {
+            offset = start + 1;
+            search = &text[offset..];
+            continue;
+        };
+        let label = &after_open[..mid];
+        let after_mid = &after_open[mid + 2..];
+        let Some(end) = after_mid.find(')') else {
+            offset = start + 1;
+            search = &text[offset..];
+            continue;
+        };
+        let href = &after_mid[..end];
+        if !label.is_empty()
+            && !href.is_empty()
+            && !href.chars().any(char::is_whitespace)
+            && !label.contains('[')
+        {
+            return Some((&text[..start], label, href, &after_mid[end + 1..]));
+        }
+        offset = start + 1;
+        search = &text[offset..];
+    }
+    None
+}
+
+fn push_strong(out: &mut Vec<Inline>, text: &str) {
     let mut rest = text;
     while let Some(start) = rest.find("**") {
         let Some(len) = rest[start + 2..].find("**").filter(|&len| len > 0) else {
@@ -392,7 +449,11 @@ mod tests {
         assert_eq!(doc.title, "VPS setup");
         assert!(!doc.draft);
         assert!(doc.open_questions.is_empty());
-        assert!(doc.sections.iter().any(|s| s.title == "Supervise with systemd"));
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Supervise with systemd")
+        );
         assert!(doc.sections.iter().any(|s| s.title == "Set up a Linux VPS"));
     }
 
@@ -428,6 +489,47 @@ mod tests {
     #[test]
     fn leaves_unclosed_bold_literal() {
         assert_eq!(inlines("a **b"), vec![Inline::Text("a **b".to_owned())]);
+    }
+
+    #[test]
+    fn splits_markdown_links_out_of_text() {
+        assert_eq!(
+            inlines("see the [Install](/docs/install/) page"),
+            vec![
+                Inline::Text("see the ".to_owned()),
+                Inline::Link {
+                    text: "Install".to_owned(),
+                    href: "/docs/install/".to_owned(),
+                },
+                Inline::Text(" page".to_owned()),
+            ]
+        );
+        assert_eq!(
+            inlines("read [Cloudflare's guide](https://developers.cloudflare.com/ssl/)"),
+            vec![
+                Inline::Text("read ".to_owned()),
+                Inline::Link {
+                    text: "Cloudflare's guide".to_owned(),
+                    href: "https://developers.cloudflare.com/ssl/".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn leaves_incomplete_links_literal() {
+        assert_eq!(
+            inlines("see [Install](/docs/install"),
+            vec![Inline::Text("see [Install](/docs/install".to_owned())]
+        );
+        assert_eq!(
+            inlines("not a `[path](/docs/x/)` in code"),
+            vec![
+                Inline::Text("not a ".to_owned()),
+                Inline::Code("[path](/docs/x/)".to_owned()),
+                Inline::Text(" in code".to_owned()),
+            ]
+        );
     }
 
     #[test]

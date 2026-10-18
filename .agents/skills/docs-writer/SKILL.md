@@ -58,12 +58,17 @@ How to write the link depends on the file:
 
 | Surface | Link form |
 | --- | --- |
-| `sites/charterapp.dev/content/docs/*.md` | Name the resource, then put the full URL in backticks. The site Markdown parser does not turn `[text](url)` into anchors yet. |
+| `sites/charterapp.dev/content/docs/*.md` | Normal `[label](href)` Markdown links. The site parser turns them into anchors. |
 | `docs/**/*.md`, `README.md`, other GitHub Markdown | Normal `[label](https://…)` links. |
 
-Do not invent URLs. Prefer pages you can open or that already appear in this
-repo. If you cannot find a solid source, say what to look for instead of linking
-a guess.
+For in-site docs, use a relative path and the page title as the label, for
+example `[Install](/docs/install/)` or `[Quickstart](/docs/quickstart/)`. Do
+not put a bare `/docs/…` path in backticks when it should be navigable.
+
+For external guides, put the resource name in the label and the full `https://…`
+URL in the href. Do not invent URLs. Prefer pages you can open or that already
+appear in this repo. If you cannot find a solid source, say what to look for
+instead of linking a guess.
 
 ## Workflow
 

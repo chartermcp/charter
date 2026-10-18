@@ -307,6 +307,9 @@ The three positioning claims each get a two-column band: the claim on the left (
 - **Environment comparison:** two side-by-side blocks on Plum Surface, each a mono definition list. The one value that differs between them is in `--accent-text`, which is Signal Red pointing at the only change.
 - Below 860px each band stacks into one column. Below 640px the proof panels widen 8px into the gutters and drop to 12px type.
 
+### Install-method tabs (docs)
+Text tabs for Install script / Homebrew / Container on Install and Quickstart. Not pills: a flex row under a hairline, 16px/500 labels in Fog Gray, Bone White + weight 600 when selected, with a 2px Signal Red underline. Focus uses the global 2px Signal Red ring. Preference is stored in the `charter_install` cookie; SSR paints the matching panel, and a small vanilla script switches panels without hydration.
+
 ### Next-page link (docs)
 A full-width outlined row: a 1px Plum Line Strong border, 12px corners and 20×24px padding. It holds a mono "Next" kicker, an 18px/500 title and a Signal Red arrow. On hover the border lightens to Dusk Gray.
 

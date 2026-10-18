@@ -2,6 +2,8 @@ use topcoat::asset::{Asset, asset};
 use topcoat::font::{Font, font};
 
 pub const STYLES: Asset = asset!("assets/styles.css", content_type: "text/css");
+pub const INSTALL_METHOD_JS: Asset =
+    asset!("assets/install-method.js", content_type: "text/javascript");
 pub const MARK_ON_DARK: Asset = asset!("assets/brand/charter-mark-on-dark.svg");
 pub const MARK_ON_LIGHT: Asset = asset!("assets/brand/charter-mark-on-light.svg");
 pub const FAVICON_SVG: Asset = asset!("assets/favicon.svg");

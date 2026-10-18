@@ -11,7 +11,7 @@ next_title: Environment variables
 
 - A Linux Virtual Private Server (VPS) that can accept traffic from the public internet, and a domain name you control
 - A Cloudflare zone for that domain, with Domain Name System (DNS) proxied through Cloudflare (the orange cloud)
-- Charter installed on the VPS (see Install at `/docs/install/`)
+- Charter installed on the VPS (see [Install](/docs/install/))
 - A Cloudflare Origin Certificate, or another server certificate Cloudflare accepts in Full or Full (strict) mode, for `--tls-cert` and `--tls-key`
 - Cloudflare's zone-level Authenticated Origin Pull client certificate authority (CA) file for `--tls-client-ca`
 - A plain Hypertext Transfer Protocol (HTTP) `--health-addr` on a port Cloudflare does not publish, so health checks can call `/healthz` without a client certificate
@@ -21,7 +21,7 @@ Transport Layer Security (TLS) is the encryption that turns HTTP into HTTPS. Wit
 > [!WARNING]
 > The account-level mutual TLS (mTLS) CA is for client certificates that browsers present *to* Cloudflare. That is a different file. Do not pass it as `--tls-client-ca` for Authenticated Origin Pulls.
 
-Cloudflare's guide to Authenticated Origin Pulls is at `https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/`.
+See [Cloudflare's guide to Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/).
 
 ## Set up a Linux VPS
 
@@ -32,7 +32,7 @@ Any recent Linux distribution works. This page does not pick one for you. Before
 - Optionally turn on automatic security updates for the host operating system.
 - Create `/etc/charter` for TLS files and an environment file. Private keys should be mode `600` and owned by `charter`.
 
-For a first-time host checklist (SSH keys, a non-root admin user, a basic firewall), see DigitalOcean's Initial Server Setup collection at `https://www.digitalocean.com/community/tutorial-collections/initial-server-setup`. On Ubuntu, Uncomplicated Firewall (UFW) steps are in `https://www.digitalocean.com/community/tutorials/how-to-set-up-a-firewall-with-ufw-on-ubuntu`.
+For a first-time host checklist (SSH keys, a non-root admin user, a basic firewall), see [DigitalOcean's Initial Server Setup collection](https://www.digitalocean.com/community/tutorial-collections/initial-server-setup). On Ubuntu, follow [Uncomplicated Firewall (UFW) steps](https://www.digitalocean.com/community/tutorials/how-to-set-up-a-firewall-with-ufw-on-ubuntu).
 
 Addresses and firewall rules for this guide:
 
@@ -40,7 +40,7 @@ Addresses and firewall rules for this guide:
 - Health listener: `127.0.0.1:3001`, plain HTTP `GET /healthz` only, not published through Cloudflare
 - Host firewall: allow Transmission Control Protocol (TCP) 22 for SSH and 443 for HTTPS. Do not open the health port on the public network interface.
 
-Port 443 is a privileged port. The systemd unit below grants `CAP_NET_BIND_SERVICE` so the `charter` user can bind it without running as root. See systemd's execution options at `https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html`.
+Port 443 is a privileged port. The systemd unit below grants `CAP_NET_BIND_SERVICE` so the `charter` user can bind it without running as root. See [systemd's execution options](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
 
 ## Point the domain through Cloudflare
 
@@ -48,11 +48,11 @@ Port 443 is a privileged port. The systemd unit below grants `CAP_NET_BIND_SERVI
 - Proxy the record (orange cloud)
 - Set SSL/TLS encryption mode to Full or Full (strict)
 
-Cloudflare's encryption modes are described at `https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/`.
+Cloudflare documents [encryption modes](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/).
 
 ## Install Charter
 
-Use any channel on Install (`/docs/install/`). On a Linux VPS, the install script or the `ghcr.io/snaapi/charter` container image are the usual choices. For a host managed with systemd, put the binary where the service can run it, for example `/usr/local/bin/charter`.
+Use any channel on the [Install](/docs/install/) page. On a Linux VPS, the install script or the `ghcr.io/snaapi/charter` container image are the usual choices. For a host managed with systemd, put the binary where the service can run it, for example `/usr/local/bin/charter`.
 
 Confirm the install:
 
@@ -60,14 +60,14 @@ Confirm the install:
 charter --version
 ```
 
-Then follow Quickstart (`/docs/quickstart/`): run `charter setup`, then `charter import config --path …`. Use `charter serve` in production, not `charter dev`.
+Then follow the [Quickstart](/docs/quickstart/): run `charter setup`, then `charter import config --path …`. Use `charter serve` in production, not `charter dev`.
 
 ## Enable Authenticated Origin Pulls
 
 Authenticated Origin Pulls make Cloudflare present a client certificate when it connects to your origin. Charter can require that certificate so random clients on the internet cannot talk to the origin directly.
 
-- Under SSL/TLS → Origin Server, create or download an Origin Certificate. Put the certificate and private key where the Charter process can read them, or pass them as inline Privacy-Enhanced Mail (PEM) text. See Environment variables for the PEM rules.
-- Download Cloudflare's Authenticated Origin Pull CA PEM from `https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem`. The same page under SSL/TLS → Origin Server → Authenticated Origin Pulls also links it.
+- Under SSL/TLS → Origin Server, create or download an Origin Certificate. Put the certificate and private key where the Charter process can read them, or pass them as inline Privacy-Enhanced Mail (PEM) text. See [Environment variables](/docs/environment-variables/) for the PEM rules.
+- Download Cloudflare's [Authenticated Origin Pull CA PEM](https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem). The same page under SSL/TLS → Origin Server → Authenticated Origin Pulls also links it.
 - On SSL/TLS → Origin Server → Authenticated Origin Pulls, turn on the zone-level toggle so Cloudflare presents its client certificate to your origin.
 
 Example file layout:
@@ -82,7 +82,7 @@ sudo install -o charter -g charter -m 644 authenticated_origin_pull_ca.pem \
 
 ## Supervise with systemd
 
-systemd is the process manager on most Linux servers. It starts Charter on boot and restarts it if it exits. Unit file basics are in `https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html`.
+systemd is the process manager on most Linux servers. It starts Charter on boot and restarts it if it exits. See [systemd unit file basics](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html).
 
 Create `/etc/charter/charter.env` with mode `600`, owned by `charter`. Put at least `DATABASE_URL` there, plus any other runtime settings. You can keep TLS paths in the unit file, or set `CHARTER_TLS_*` and `CHARTER_HEALTH_ADDR` in this env file instead.
 

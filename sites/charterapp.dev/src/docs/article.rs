@@ -228,7 +228,8 @@ async fn list_item_view(item: ListItem) -> Result<impl View> {
     })
 }
 
-/// Paragraph text with `backticked` spans as `<code>` and `**bold**` as `<strong>`.
+/// Paragraph text with `backticked` spans as `<code>`, `**bold**` as
+/// `<strong>`, and `[label](href)` as anchors.
 #[component]
 pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
     Ok(view! {
@@ -237,6 +238,9 @@ pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
                 Inline::Text(text) => { (text) }
                 Inline::Code(code) => { <code>(code)</code> }
                 Inline::Strong(text) => { <strong>(text)</strong> }
+                Inline::Link { text, href } => {
+                    <a href=(href.as_str())>(text)</a>
+                }
             }
         }
     })
