@@ -40,7 +40,7 @@ Three pillars, with equal weight:
 - Config format: YAML or TOML (`charter import config` picks by extension; `charter export` writes TOML by default). The site refers to it as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
 - Every Download button points at a single constant (`DOWNLOAD_HREF` in `src/site.rs`).
 - Platforms: Linux x86_64/aarch64 (static musl) and macOS arm64/x86_64. No Windows build. Tarballs and `SHA256SUMS` are on `downloads.charterapp.dev`. The GitHub repo is private: never link to it from the site. Do not claim signing, notarization or SBOMs on the site until a release has shipped them.
-- **Undecided:** API details on the remaining draft docs pages (config file, resources, roles, REST, OpenAPI, errors). Those stubs carry "Open questions" until answered.
+- Docs prose for config file, resources, roles, REST, OpenAPI, webhooks and errors matches the open binary. The admin console remains Pro-only and is not documented as available on release builds.
 
 ## Brand Commitments
 
@@ -53,7 +53,7 @@ Three pillars, with equal weight:
 
 - Approved landing and docs reference: `mockup/site/index.html`, `mockup/site/docs.html`.
 - Terminal demo of `charter dev` output (landing page).
-- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, CLI, MCP, Deploy with Docker, Install on Ubuntu and Mutual TLS with Cloudflare are complete. The others are drafts with open questions.
+- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, Define (config, resources, roles), Connect (MCP, REST, OpenAPI, webhooks), Manage (CLI), Guides and Reference pages are written against the open binary.
 - **None yet:** testimonials, customer logos, benchmarks, pricing. Do not fabricate any of these. The changelog follows the root `CHANGELOG.md`.
 
 ## Product Principles

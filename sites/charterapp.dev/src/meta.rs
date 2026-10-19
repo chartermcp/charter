@@ -39,15 +39,15 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         },
         "/docs/config-file" => PageMeta {
             title: "Config file — Charter docs",
-            description: "The Charter config file.",
+            description: "The Charter config file. Import and export resources, fields, permissions and webhooks as TOML or YAML.",
         },
         "/docs/resources" => PageMeta {
             title: "Resources — Charter docs",
-            description: "Charter resources.",
+            description: "Charter resources, fields, relations, validation and system columns.",
         },
         "/docs/roles-and-permissions" => PageMeta {
             title: "Roles and permissions — Charter docs",
-            description: "Roles and permissions in Charter.",
+            description: "Roles, three-layer permissions, and how to authenticate API calls in Charter.",
         },
         "/docs/mcp" => PageMeta {
             title: "MCP — Charter docs",
@@ -55,7 +55,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         },
         "/docs/rest-api" => PageMeta {
             title: "REST API — Charter docs",
-            description: "Charter's REST API.",
+            description: "Charter's JSON:API REST surface, query filters, pagination and soft delete.",
         },
         "/docs/cli" => PageMeta {
             title: "CLI — Charter docs",
@@ -63,11 +63,15 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         },
         "/docs/openapi" => PageMeta {
             title: "OpenAPI — Charter docs",
-            description: "OpenAPI in Charter.",
+            description: "Where Charter serves OpenAPI 3.1 and how to include registry paths.",
+        },
+        "/docs/webhooks" => PageMeta {
+            title: "Webhooks — Charter docs",
+            description: "Charter webhook subscriptions, event names, payloads and delivery headers.",
         },
         "/docs/errors" => PageMeta {
             title: "Errors — Charter docs",
-            description: "Charter error codes.",
+            description: "Charter error shapes on REST, the CLI and MCP.",
         },
         "/docs/environment-variables" => PageMeta {
             title: "Environment variables — Charter docs",
@@ -107,6 +111,7 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/rest-api" => Some("rest-api"),
         "/docs/cli" => Some("cli"),
         "/docs/openapi" => Some("openapi"),
+        "/docs/webhooks" => Some("webhooks"),
         "/docs/errors" => Some("errors"),
         "/docs/environment-variables" => Some("environment-variables"),
         "/docs/docker" => Some("docker"),

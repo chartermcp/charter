@@ -2,9 +2,116 @@
 eyebrow: Define
 title: Resources
 lead: Resources are the records Charter serves through every interface.
-description: Charter resources.
-draft: true
-open_questions: How are fields, relations and validation expressed in the config?|What identity rules apply to records?
+description: Charter resources, fields, relations, validation and system columns.
 next_href: /docs/roles-and-permissions/
 next_title: Roles and permissions
 ---
+
+A resource is a named collection of records, like a table. You define its fields once in the [config file](/docs/config-file/). Charter then serves the same records over Representational State Transfer (REST), Model Context Protocol (MCP) and the CLI, with validation and permissions on every request.
+
+## What you get
+
+Defining a resource gives you:
+
+- REST endpoints at `/v1/<resource>` (list, create, get, replace, patch, delete, and CSV import)
+- Validation against the field definitions on every write
+- Role-based permissions on every read and write
+- An entry in the generated OpenAPI document
+- An audit ledger entry for every mutation
+- Matching webhooks when you subscribe to lifecycle events
+
+Manage resources with `charter import config`, or with `charter resources` and `charter fields`. There is no admin console in the open release binary.
+
+## Naming and flags
+
+Resource names must start with a letter or underscore, use only letters, digits and underscores, and stay within 100 characters. Names under Charter's own `metadata_` prefix are reserved.
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `enabled` | `true` | When false, routes stay offline without deleting the definition or data |
+| `readOnly` | `false` | Blocks all writes |
+| `allowAnonymousAccess` | `false` | Allows unauthenticated requests when a `public` permission also exists |
+| `description` | (none) | Optional text, up to 500 characters |
+
+## System columns
+
+Every resource table includes these columns. Do not declare them as fields.
+
+| Column | Role |
+| --- | --- |
+| `id` | UUID primary key, assigned by Charter |
+| `created_at` | Set when the record is created |
+| `updated_at` | Updated on every modification |
+| `deleted_at` | Set on delete (soft delete) |
+| `data` | JSON storage for your field values |
+
+Soft delete is always on. A deleted record sets `deleted_at`. A later retrieve for that id looks like a missing row (404). Responses always include `created_at` and `updated_at` in attributes.
+
+## Field types
+
+Field definitions live in `[[fields]]` and are bound onto resources. Charter supports ten types:
+
+| Type | Use for |
+| --- | --- |
+| `string` | Short text |
+| `text` | Long-form text |
+| `number` | Integers or floating-point values |
+| `boolean` | True or false |
+| `datetime` | ISO 8601 date-time |
+| `timestamp` | Unix-style numeric timestamps |
+| `uuid` | UUID strings you manage yourself |
+| `json` | Arbitrary JSON object or array |
+| `enum` | One of a fixed set of strings (`enumValues` required) |
+| `relation` | Foreign key to another resource |
+
+Optional metadata on a definition: `displayName`, `description`, and `contentType` (a display hint such as `plain_text`, `markdown`, `email` or `slug`). The registry accepts any short `contentType` string; the try-it docs form offers a fixed allowlist.
+
+## Bindings
+
+Each resource lists the fields it uses, with per-resource rules:
+
+| Property | Meaning |
+| --- | --- |
+| `required` | Must be present on create |
+| `sortable` | Allowed in `_sort` |
+| `searchable` | Allowed for text pattern filters (`contains`, `like`, and so on) |
+| `unique` | Values must be unique across records |
+| `defaultValue` | Used when the field is omitted on create |
+| `validations` | Write-time rules (see below) |
+| `generatedFrom` | Derive the value from a sibling field |
+
+Generated transforms: `slug`, `lowercase`, `uppercase`, `trim`, `prefix`, `suffix`. The source field must be another binding on the same resource.
+
+## Validation
+
+Rules that run on write:
+
+| Rule | Aliases | Applies to |
+| --- | --- | --- |
+| `minLength` | `min_length` | string, text |
+| `maxLength` | `max_length` | string, text |
+| `pattern` | `regex` | string (optional `flags`) |
+| `integer` | | number |
+| `min` | `minValue`, `min_value` | number |
+| `max` | `maxValue`, `max_value` | number |
+
+Unknown rule names are rejected. There is no built-in `email` or `url` validator; use `pattern` when you need that shape.
+
+## Relations
+
+A relation field stores the `id` of a record in another resource. The only cardinality is `many-to-one`.
+
+```toml
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "users", field = "id", type = "many-to-one", name = "author" }
+```
+
+`name` is the optional alias for `?include=` on REST (for example `?include=author`). Without it, clients include by the field name.
+
+## Where next
+
+- [Roles and permissions](/docs/roles-and-permissions/) for who can read or write each field and row
+- [REST API](/docs/rest-api/) for list filters, sort and include
+- [Webhooks](/docs/webhooks/) for outbound events on create, update and delete

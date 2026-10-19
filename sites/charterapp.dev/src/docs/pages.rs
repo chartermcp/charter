@@ -64,6 +64,12 @@ pub async fn openapi() -> Result<impl View> {
     Ok(view! { article_from_doc(doc: doc) })
 }
 
+#[page("/docs/webhooks/")]
+pub async fn webhooks() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/webhooks.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
 #[page("/docs/errors/")]
 pub async fn errors() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/errors.md"));
