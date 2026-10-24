@@ -17,7 +17,7 @@ Update both in the same change.
 
 ## Format: Keep a Changelog 1.1.0
 
-Follow https://keepachangelog.com/en/1.1.0/ exactly.
+Follow https://keepachangelog.com/en/1.1.0/ for structure.
 
 - Keep an `## [Unreleased]` section at the top. New entries go there until a
   release is cut.
@@ -36,24 +36,84 @@ Follow https://keepachangelog.com/en/1.1.0/ exactly.
 - Don't add version links or comparison links at the bottom. The GitHub repo is
   private, so they would be dead links for readers.
 
-## Writing entries
+## Writing style
 
-- Write for someone using Charter, not someone reading the diff. Say what they
-  can now do or what behaves differently, not which module changed.
-- One sentence per bullet, roughly 10 to 25 words, starting with the thing
-  itself ("Webhooks retry…", "`charter dev` prints…").
-- Put every command, flag, env var, path, endpoint, file name, header and code
-  identifier in backticks: `charter import config`, `--apply`,
-  `DATABASE_URL`, `/v1`, `charter.toml`, `User-Agent`. The site renders
-  backticks as inline code, so this matters on both copies.
-- Only claim what the code and release actually do. Before you write a bullet,
-  check it against the code or a real run. Don't mention signing,
-  notarization, SBOMs or container images until a release has actually
-  shipped them.
-- Plain words, no hype ("powerful", "seamless", "blazing"), no internal
-  shorthand, no PR numbers or author names.
-- Leave out changes users can't see: refactors, tests, CI, dependency bumps
+Entry prose is plain, specific, and verb-led. Structure stays Keep a Changelog;
+the sentences lead with what changed for the reader.
+
+### One idea, complete sentence
+
+- One bullet = one change. End with a period.
+- Length follows the idea, not a word count. Short for API adds
+  (“Added the `foo` helper.”); longer when you need a condition
+  (“, if …”, “, when …”, “, after …”).
+- Write for someone using Charter. Say what they can do or what behaves
+  differently, not which module changed.
+- Only claim what the code and release actually do. Check against the code or a
+  real run before you write. Don’t mention signing, notarization, SBOMs, or
+  container images until a release has shipped them.
+- Plain words. No hype (“powerful”, “seamless”, “blazing”), no internal
+  shorthand, no PR/issue numbers or author names.
+- Leave out changes users can’t see: refactors, tests, CI, dependency bumps
   that change nothing for users.
+
+### Lead with the kind of change
+
+Repeat the verb even under a matching `###` heading so a bullet still reads
+clearly when copied alone (for example into GitHub release notes).
+
+| Kind | Opening | Example |
+| --- | --- | --- |
+| New capability | Added / Added the / Added support for / Added a | Added the `--apply` flag to `charter import config`. |
+| New capability | Added support for … | Added support for Postgres via `DATABASE_URL`. |
+| New possibility | It’s now possible to … | It’s now possible to revoke API keys from the CLI. |
+| Behavior change | Subject + now / no longer | `charter serve` now logs its version at startup. |
+| Behavior change | Gerund subject | Saving a draft now requires an elevated session. |
+| Improvement | Improved / Reduced | Improved the performance of record list queries. |
+| Dependency bump | Updated X to Y. | Updated Tokio to 1.40. |
+| Removal | Removed … | Removed the legacy `/v0` routes. |
+| Deprecation | Deprecated … | Deprecated the `CHARTER_OLD_FLAG` env var. |
+| Bug | Fixed a bug where … | Fixed a bug where `charter import config` wasn’t applying field renames. |
+| Crash / exception | Fixed an error that could/occurred when … | Fixed an error that could occur when starting with an empty config. |
+| Security | Fixed a … vulnerability. | Fixed a high-severity SQL injection vulnerability. |
+
+Prefer `Fixed a bug where …` for wrong behavior and `Fixed an error that …` for
+exceptions or crashes. Describe the symptom, not the patch.
+
+### Bug and behavior grammar
+
+- Progressive aspect for ongoing wrongness: “wasn’t getting updated”,
+  “weren’t being respected”, “wasn’t applying”.
+- Put conditions at the end: `, if …`, `, when …`, `, after …`.
+- Name UI labels and user-facing strings in curly double quotes: “Apply”,
+  “Dry run”.
+- Use curly apostrophes in prose: wasn’t, it’s, users’.
+
+### Code and identifiers
+
+Put every command, flag, env var, path, endpoint, file name, header, and code
+identifier in backticks: `charter import config`, `--apply`, `DATABASE_URL`,
+`/v1`, `charter.toml`, `User-Agent`. The site renders backticks as inline code.
+
+### Ordering inside a version
+
+Within each Keep a Changelog section, put the most user-facing items first.
+Across a whole release write-up, the natural reading order matches the section
+order above (Added → Changed → … → Fixed → Security).
+
+### Examples (good vs weak)
+
+```md
+# Good
+- Added support for Postgres via `DATABASE_URL`.
+- `charter dev` now prints the address it is bound to when `--host` is not loopback.
+- Fixed a bug where webhooks weren't retrying after a 5xx response.
+
+# Weak — theme, not symptom; or fragment without a verb
+- Updated the webhook worker module.
+- Webhook retry improvements
+- Postgres support
+```
 
 ## Finding what changed
 
