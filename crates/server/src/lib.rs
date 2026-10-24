@@ -44,6 +44,7 @@ pub use tls::{ClientCertificate, TlsConfig, TlsConfigError};
 use std::future::Future;
 use std::net::SocketAddr;
 
+use crate::http::JsonApiRespond;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -248,7 +249,7 @@ fn panic_response(panic: Box<dyn std::any::Any + Send + 'static>) -> axum::respo
     tracing::error!(panic = message, "handler panicked; returning 500");
 
     ErrorDocument::single(
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
         "internal_error",
         "Internal Server Error",
         "the server failed to handle this request",

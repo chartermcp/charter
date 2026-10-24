@@ -93,7 +93,7 @@ enum WebhooksCommand {
         #[arg(long, value_parser = crate::flags::json_value)]
         retry: Option<Value>,
 
-        /// Field ids to include, comma-separated or repeated
+        /// Field names to keep on before/after in deliveries (not UUIDs)
         #[arg(long, value_delimiter = ',')]
         field_ids: Vec<String>,
     },
@@ -127,11 +127,11 @@ enum WebhooksCommand {
         #[arg(long)]
         clear_retry: bool,
 
-        /// Replacement field ids, comma-separated or repeated
+        /// Replacement field names to keep on before/after (not UUIDs)
         #[arg(long, value_delimiter = ',', conflicts_with = "clear_field_ids")]
         field_ids: Vec<String>,
 
-        /// Remove the field ids
+        /// Stop trimming deliveries; send the full record again
         #[arg(long)]
         clear_field_ids: bool,
     },

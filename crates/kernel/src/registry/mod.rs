@@ -5,6 +5,11 @@
 //! definitions are a shared catalog reused across resources — not owned
 //! children of one resource.
 //!
+//! Module layout:
+//! - [`resource`] — aggregate ports ([`resource::ResourceRepository`], …)
+//! - [`field_catalog`] — shared field-definition ports
+//! - `resources` / `fields` / `permissions` / `resource_fields` — validate-then-persist services
+//!
 //! Called by the HTTP metadata API, the MCP tool surface, and the config
 //! importer so validation rules don't drift between them. Shape checks live
 //! in [`rules`] and the `validate_shape` / `validate_*` entry points on each
@@ -14,18 +19,27 @@
 //! rule); instead each entity type exposes methods that run the same
 //! `crate::validation::rules::*` checks directly.
 
+pub mod application;
 mod audit;
 pub mod authz;
+pub mod field_catalog;
 mod fields;
 mod permissions;
+pub mod resource;
 mod resource_fields;
 mod resources;
 pub mod rules;
 pub mod values;
 
+pub use application::{
+    attach_field, create_field, create_permission, create_resource, update_permission,
+    update_resource,
+};
 pub use audit::RegistryAction;
+pub use field_catalog::{FieldCatalog, field_id_from_str};
 pub use fields::Fields;
 pub use permissions::Permissions;
+pub use resource::{BindingRepository, PermissionRepository, ResourceRepository};
 pub use resource_fields::ResourceFields;
 pub use resources::Resources;
 

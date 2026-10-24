@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::handlers::auth::inputs::{JsonBody, SignUpRequest};
 use crate::handlers::auth::session_duration;
+use crate::http::JsonApiRespond;
 use crate::services::auth::cookies;
 use crate::services::auth::error::{AuthError, email_rejected};
 use crate::services::auth::{password, tokens};

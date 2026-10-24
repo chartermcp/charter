@@ -9,12 +9,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
-use kernel::validation::{Document, Valid, resource};
+use kernel::validation::{Document, resource};
 use serde_json::Value;
 use std::net::SocketAddr;
 
 use crate::handlers::auth::client_ip;
 use crate::handlers::auth::inputs::ChangePasswordRequest;
+use crate::http::{JsonApiRespond, Valid};
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;
 use crate::services::auth::{password, throttle};

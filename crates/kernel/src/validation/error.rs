@@ -1,5 +1,7 @@
-use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+//! JSON:API document and validation error types (no HTTP framework deps).
+//!
+//! Status codes are plain `u16` so delivery adapters map them to Axum/CLI/MCP.
+
 use serde::Serialize;
 use serde_json::Value;
 
@@ -42,23 +44,6 @@ impl<T: Serialize> Document<T> {
     pub fn with_included(mut self, included: Vec<Value>) -> Self {
         self.included = Some(included);
         self
-    }
-
-    pub fn into_response_with(self, status: StatusCode) -> Response {
-        let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"data\":null}".to_vec());
-        let mut resp = Response::new(body.into());
-        *resp.status_mut() = status;
-        resp.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
-        );
-        resp
-    }
-}
-
-impl<T: Serialize> IntoResponse for Document<T> {
-    fn into_response(self) -> Response {
-        self.into_response_with(StatusCode::OK)
     }
 }
 
@@ -129,14 +114,14 @@ pub struct ErrorDocument {
 
 impl ErrorDocument {
     pub fn single(
-        status: StatusCode,
+        status: u16,
         code: &'static str,
         title: &'static str,
         detail: impl Into<String>,
     ) -> Self {
         Self {
             errors: vec![JsonApiError {
-                status: status.as_u16().to_string(),
+                status: status.to_string(),
                 code,
                 title,
                 detail: detail.into(),
@@ -147,7 +132,7 @@ impl ErrorDocument {
 
     /// Build a 400 document from a list of query-parameter errors.
     pub fn from_param_errors(errors: Vec<ParamError>) -> Self {
-        let status_str = StatusCode::BAD_REQUEST.as_u16().to_string();
+        let status_str = "400".to_owned();
         let errors = errors
             .into_iter()
             .map(|e| JsonApiError {
@@ -163,52 +148,14 @@ impl ErrorDocument {
             .collect();
         Self { errors }
     }
-
-    pub fn into_response_with(self, status: StatusCode) -> Response {
-        let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"errors\":[]}".to_vec());
-        let mut resp = Response::new(body.into());
-        *resp.status_mut() = status;
-        resp.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
-        );
-        resp
-    }
 }
 
-impl IntoResponse for ValidationErrors {
-    fn into_response(self) -> Response {
-        let status = StatusCode::UNPROCESSABLE_ENTITY;
-        let errors = self
-            .errors
-            .into_iter()
-            .map(|e| {
-                let pointer = if e.field.starts_with('/') {
-                    e.field
-                } else {
-                    field_to_pointer(&e.field)
-                };
-                JsonApiError {
-                    status: status.as_u16().to_string(),
-                    code: e.code,
-                    title: "Validation Error",
-                    detail: e.message,
-                    source: Some(ErrorSource {
-                        pointer: Some(pointer),
-                        parameter: None,
-                    }),
-                }
-            })
-            .collect();
-        ErrorDocument { errors }.into_response_with(status)
-    }
-}
-
-/// Convert a dotted/bracketed field path (`relations.resource`,
-/// `enum_values[0]`) into a JSON Pointer rooted at the request resource's
-/// attributes (`/data/attributes/relations/resource`,
-/// `/data/attributes/enum_values/0`).
-pub(crate) fn field_to_pointer(field: &str) -> String {
+/// Convert a dotted/bracketed field path into a JSON Pointer under attributes.
+///
+/// Examples: `relations.resource` → `/data/attributes/relations/resource`,
+/// `enum_values[0]` → `/data/attributes/enum_values/0`.
+#[must_use]
+pub fn field_to_pointer(field: &str) -> String {
     let suffix = path_to_pointer(field);
     if suffix.is_empty() {
         "/data/attributes".to_owned()
@@ -217,10 +164,11 @@ pub(crate) fn field_to_pointer(field: &str) -> String {
     }
 }
 
-/// Convert a dotted/bracketed path (`data.attributes.title`, `tags[0]`) into
-/// a JSON Pointer (`/data/attributes/title`, `/tags/0`). Returns `""` for an
-/// empty/root path; escapes `~`/`/` per RFC 6901.
-pub(crate) fn path_to_pointer(path: &str) -> String {
+/// Convert a dotted/bracketed path into a JSON Pointer (RFC 6901).
+///
+/// Returns `""` for an empty/root path. Escapes `~` and `/`.
+#[must_use]
+pub fn path_to_pointer(path: &str) -> String {
     if path.is_empty() || path == "." {
         return String::new();
     }

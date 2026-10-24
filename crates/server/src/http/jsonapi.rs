@@ -1,19 +1,87 @@
+//! HTTP adapters for kernel JSON:API documents and validation errors.
+//!
+//! Keeps Axum/`IntoResponse` out of `kernel` while preserving the call-site
+//! helpers handlers already use (`into_response_with`, `Valid` / `Parsed`).
+
 use axum::body::Bytes;
 use axum::extract::FromRequest;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use kernel::validation::{
+    Document, ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError, ParamError, Validate,
+    ValidationErrors, field_to_pointer, path_to_pointer,
+};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 
-use crate::validation::error::{ErrorDocument, ErrorSource, JsonApiError, path_to_pointer};
-use crate::validation::{Validate, ValidationErrors};
+/// Build a JSON:API success or error `Response` with the right content type.
+pub(crate) trait JsonApiRespond: Sized {
+    fn into_response_with(self, status: StatusCode) -> Response;
+}
+
+impl<T: Serialize> JsonApiRespond for Document<T> {
+    fn into_response_with(self, status: StatusCode) -> Response {
+        let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"data\":null}".to_vec());
+        jsonapi_bytes(status, body)
+    }
+}
+
+impl JsonApiRespond for ErrorDocument {
+    fn into_response_with(self, status: StatusCode) -> Response {
+        let body = serde_json::to_vec(&self).unwrap_or_else(|_| b"{\"errors\":[]}".to_vec());
+        jsonapi_bytes(status, body)
+    }
+}
+
+/// Map domain validation failures to a 422 JSON:API document.
+#[must_use]
+pub(crate) fn validation_errors_response(errors: ValidationErrors) -> Response {
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let errors = errors
+        .errors
+        .into_iter()
+        .map(|e| {
+            let pointer = if e.field.starts_with('/') {
+                e.field
+            } else {
+                field_to_pointer(&e.field)
+            };
+            JsonApiError {
+                status: status.as_u16().to_string(),
+                code: e.code,
+                title: "Validation Error",
+                detail: e.message,
+                source: Some(ErrorSource {
+                    pointer: Some(pointer),
+                    parameter: None,
+                }),
+            }
+        })
+        .collect();
+    ErrorDocument { errors }.into_response_with(status)
+}
+
+/// Build a 400 document from query-parameter errors.
+#[must_use]
+#[allow(dead_code)] // available for query-parameter error mapping
+pub(crate) fn param_errors_response(errors: Vec<ParamError>) -> Response {
+    ErrorDocument::from_param_errors(errors).into_response_with(StatusCode::BAD_REQUEST)
+}
+
+fn jsonapi_bytes(status: StatusCode, body: Vec<u8>) -> Response {
+    let mut resp = Response::new(body.into());
+    *resp.status_mut() = status;
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
+    );
+    resp
+}
 
 /// Axum extractor for a validated JSON body: checks `Content-Type`,
 /// deserializes into `T`, then runs `T::validate()`.
-///
-/// Shares its parse pipeline with [`Parsed<T>`]; use `Parsed<T>` when
-/// validation can't run synchronously.
-pub struct Valid<T>(pub T);
+pub(crate) struct Valid<T>(pub T);
 
 impl<S, T> FromRequest<S> for Valid<T>
 where
@@ -27,19 +95,13 @@ where
         state: &S,
     ) -> Result<Self, Self::Rejection> {
         let value: T = parse_json_body(req, state).await?;
-        value.validate().map_err(ValidationErrors::into_response)?;
+        value.validate().map_err(validation_errors_response)?;
         Ok(Self(value))
     }
 }
 
-/// Axum extractor for a JSON body that is parsed but never validated: the
-/// parse-only counterpart to [`Valid<T>`], with no `Validate` bound on `T`.
-///
-/// Exists for DTOs (e.g. in `registry`) whose validation needs an async DB
-/// read to resolve effective state, which a synchronous `FromRequest` can't
-/// do — the handler or service layer validates afterwards against live
-/// state. Use `Valid<T>` whenever validation can run synchronously instead.
-pub struct Parsed<T>(pub T);
+/// Axum extractor for a JSON body that is parsed but never validated here.
+pub(crate) struct Parsed<T>(pub T);
 
 impl<S, T> FromRequest<S> for Parsed<T>
 where
@@ -56,13 +118,6 @@ where
     }
 }
 
-/// Shared parse pipeline for [`Valid<T>`] and [`Parsed<T>`]: checks
-/// `Content-Type`, rejects an empty body with `400 invalid_json`, then
-/// deserializes via `serde_path_to_error`. No validation logic.
-// The error is a fully-built `Response`, which is what both callers must hand
-// back to axum as their `Rejection`. Boxing it here would only be unboxed a
-// line later, so the size is the price of the trait's shape, not a fixable
-// mistake.
 #[allow(clippy::result_large_err)]
 async fn parse_json_body<S, T>(req: Request<axum::body::Body>, state: &S) -> Result<T, Response>
 where
@@ -71,7 +126,7 @@ where
 {
     if !content_type_is_json(req.headers()) {
         return Err(ErrorDocument::single(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE.as_u16(),
             "unsupported_media_type",
             "Unsupported Media Type",
             "Content-Type must be application/json or application/vnd.api+json",
@@ -85,7 +140,7 @@ where
 
     if bytes.is_empty() {
         return Err(ErrorDocument::single(
-            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST.as_u16(),
             "invalid_json",
             "Invalid JSON",
             "Request body is empty",
@@ -97,10 +152,6 @@ where
     serde_path_to_error::deserialize(de).map_err(|err| deserialize_error_response(&err))
 }
 
-/// Map a `serde_path_to_error` failure into a JSON:API error response.
-/// Syntax/EOF failures stay `400` (no usable field path); structural data
-/// errors (missing field, wrong type, duplicate field) become `422` with
-/// `source.pointer` set to the offending JSON pointer.
 fn deserialize_error_response(err: &serde_path_to_error::Error<serde_json::Error>) -> Response {
     let path = err.path().to_string();
     let inner = err.inner();
@@ -110,7 +161,7 @@ fn deserialize_error_response(err: &serde_path_to_error::Error<serde_json::Error
 
     match category {
         Category::Syntax | Category::Eof | Category::Io => ErrorDocument::single(
-            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST.as_u16(),
             "invalid_json",
             "Invalid JSON",
             format!("Request body is not valid JSON: {raw_message}"),
@@ -135,23 +186,17 @@ fn deserialize_error_response(err: &serde_path_to_error::Error<serde_json::Error
     }
 }
 
-/// Strip the trailing ` at line N column M` that `serde_json::Error::Display`
-/// appends — useful for end-user-facing detail strings, since column numbers
-/// from a JSON byte offset rarely line up with what the client typed.
 fn strip_position(message: &str) -> &str {
     message
         .split_once(" at line ")
         .map_or(message, |(before, _)| before)
 }
 
-/// Pull the missing field name out of a serde "missing field" error message so
-/// the JSON pointer can include it as a final segment.
 fn parse_missing_field(message: &str) -> Option<&str> {
     let rest = message.strip_prefix("missing field `")?;
     rest.split('`').next()
 }
 
-/// Map a `Category::Data` error to `(code, pointer, detail)`.
 fn classify_data_error(path: &str, message: &str) -> (&'static str, String, String) {
     let base_pointer = path_to_pointer(path);
     if let Some(field) = parse_missing_field(message) {
@@ -202,11 +247,13 @@ fn escape_pointer_segment(segment: &str) -> String {
     out
 }
 
-fn content_type_is_json(headers: &http::HeaderMap) -> bool {
+fn content_type_is_json(headers: &axum::http::HeaderMap) -> bool {
     let Some(ct) = headers.get(header::CONTENT_TYPE) else {
         return false;
     };
-    let Ok(s) = ct.to_str() else { return false };
+    let Ok(s) = ct.to_str() else {
+        return false;
+    };
     let mime = s.split(';').next().unwrap_or("").trim();
     mime.eq_ignore_ascii_case("application/json")
         || mime.eq_ignore_ascii_case("application/vnd.api+json")
@@ -215,14 +262,14 @@ fn content_type_is_json(headers: &http::HeaderMap) -> bool {
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::{Request, StatusCode, header};
+    use kernel::validation::{FieldError, Validate, ValidationErrors};
     use serde::Deserialize;
     use serde_json::Value;
 
-    use super::*;
-    use crate::validation::FieldError;
+    use super::{Parsed, Valid};
 
-    /// Test-only DTO whose `validate()` always fails, regardless of content.
-    /// Used to prove `Parsed<T>` never calls it while `Valid<T>` does.
     #[derive(Debug, Deserialize)]
     struct Thing {
         name: String,
@@ -253,10 +300,9 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// Unwrap the rejection out of a `FromRequest` result. Neither `Valid<T>`
-    /// nor `Parsed<T>` derives `Debug`, so `Result::unwrap_err` isn't
-    /// available directly.
-    fn expect_rejection<T>(result: Result<T, Response>) -> Response {
+    fn expect_rejection<T>(
+        result: Result<T, axum::response::Response>,
+    ) -> axum::response::Response {
         match result {
             Ok(_) => panic!("expected the request to be rejected"),
             Err(response) => response,

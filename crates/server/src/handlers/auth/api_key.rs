@@ -5,12 +5,13 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::auth::{ApiKeyRow, CreateApiKey};
-use kernel::validation::{Document, Valid, resource};
+use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::handlers::auth::inputs::{ApiKeySummary, CreateApiKeyRequest};
 use crate::handlers::auth::principal::Principal;
+use crate::http::{JsonApiRespond, Valid};
 use crate::services::auth::error::AuthError;
 use crate::services::auth::tokens;
 use crate::state::AppState;

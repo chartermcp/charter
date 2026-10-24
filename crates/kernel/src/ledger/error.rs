@@ -25,48 +25,35 @@ impl From<sqlx::Error> for Error {
     }
 }
 
-/// JSON:API response mapping for the read handlers.
-mod response {
-    use crate::validation::{ErrorDocument, codes};
-    use axum::http::StatusCode;
-    use axum::response::{IntoResponse, Response};
-
-    use super::Error;
-
-    impl IntoResponse for Error {
-        fn into_response(self) -> Response {
-            let (status, code, title, detail) = self.parts();
-            ErrorDocument::single(status, code, title, detail).into_response_with(status)
-        }
-    }
-
-    impl Error {
-        fn parts(self) -> (StatusCode, &'static str, &'static str, String) {
-            match self {
-                Self::NotFound => (
-                    StatusCode::NOT_FOUND,
-                    codes::NOT_FOUND,
-                    "Not Found",
-                    "ledger record not found".to_owned(),
-                ),
-                Self::Backend(msg) => {
-                    tracing::error!(error = %msg, "ledger database error");
-                    internal()
-                }
-                Self::Serialize(err) => {
-                    tracing::error!(error = %err, "ledger serialization error");
-                    internal()
-                }
+impl Error {
+    /// HTTP status and JSON:API error parts for delivery adapters.
+    #[must_use]
+    pub fn http_parts(self) -> (u16, &'static str, &'static str, String) {
+        match self {
+            Self::NotFound => (
+                404,
+                crate::validation::codes::NOT_FOUND,
+                "Not Found",
+                "ledger record not found".to_owned(),
+            ),
+            Self::Backend(msg) => {
+                tracing::error!(error = %msg, "ledger database error");
+                (
+                    500,
+                    crate::validation::codes::INTERNAL_ERROR,
+                    "Internal Server Error",
+                    "an internal error occurred".to_owned(),
+                )
+            }
+            Self::Serialize(err) => {
+                tracing::error!(error = %err, "ledger serialization error");
+                (
+                    500,
+                    crate::validation::codes::INTERNAL_ERROR,
+                    "Internal Server Error",
+                    "an internal error occurred".to_owned(),
+                )
             }
         }
-    }
-
-    fn internal() -> (StatusCode, &'static str, &'static str, String) {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            codes::INTERNAL_ERROR,
-            "Internal Server Error",
-            "an internal error occurred".to_owned(),
-        )
     }
 }

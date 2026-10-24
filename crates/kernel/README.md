@@ -34,9 +34,9 @@ adapt.
 
 ## Bounded contexts (inside this crate)
 
-- **Registry** — `registry`, `types`, registry tables under `db`
-- **Records** — `v1` service layer (schema interpreter)
-- **Identity (persistence)** — `db::auth` (application logic stays in `server`)
+- **Registry** — `registry` (ports under `resource` / `field_catalog`, application commands, validate-then-persist services), `types` (`ResourceId` / `FieldId`), registry tables under `db`
+- **Records** — `v1` (`ResourceService` + thin `application` helpers); no HTTP framework deps
+- **Identity (persistence)** — `db::auth` (application logic stays in `server`; ledger stamps use `AuditSubject`)
 - **Delivery / Audit** — `jobs`, webhook metadata, `ledger`
 
 ## No environment reads

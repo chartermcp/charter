@@ -10,6 +10,7 @@ use axum_extra::extract::cookie::SignedCookieJar;
 use kernel::validation::Document;
 use serde_json::{Value, json};
 
+use crate::http::JsonApiRespond;
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;
 use crate::state::AppState;

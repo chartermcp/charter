@@ -120,8 +120,8 @@ enum PermissionsCommand {
         #[arg(long, value_parser = crate::flags::json_array)]
         filters: Option<Value>,
 
-        /// Field-level check predicates, as a JSON array; stored but not
-        /// yet read by any request path — reserved for future use
+        /// Field-level check predicates, as a JSON array. On create/update,
+        /// `eq` checks with a claim or value are written onto the row
         #[arg(long, value_parser = crate::flags::json_array)]
         checks: Option<Value>,
     },

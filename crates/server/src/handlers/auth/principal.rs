@@ -224,8 +224,7 @@ async fn resolve_access_token(auth: &AuthState, token: &str) -> Result<Principal
         AccessTokenError::Invalid | AccessTokenError::Malformed => AuthError::InvalidCredentials,
     })?;
     // Re-read the user so `tv` / ban / role stay authoritative on the live
-    // records path. The one-SQL Runtime still checks `tv` inside its statement
-    // and does not use this helper.
+    // records path.
     let Some(user) = auth.users().get(claims.user_id).await? else {
         return Err(AuthError::InvalidCredentials);
     };

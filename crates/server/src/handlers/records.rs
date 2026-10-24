@@ -6,12 +6,13 @@
 
 use std::collections::HashMap;
 
+use crate::http::{JsonApiRespond, Valid, validation_errors_response};
 use axum::Extension;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, post};
 use kernel::csv_import::{PreviewReport, RowErrors, parse_csv};
 use kernel::v1::list_query;
@@ -21,7 +22,7 @@ use kernel::v1::resource::{
 };
 use kernel::v1::{Action, RequestActor, ResourceContext};
 use kernel::validation::{
-    Document, ErrorDocument, ErrorSource, JsonApiError, Valid, Validate, ValidationErrors, codes,
+    Document, ErrorDocument, ErrorSource, JsonApiError, Validate, ValidationErrors, codes,
     map_db_failure,
 };
 use serde::{Deserialize, Serialize};
@@ -93,7 +94,7 @@ async fn index<S: RecordsState>(
         }) => {
             scope.record_count(data.len());
             let meta = pagination_meta(limit, offset, total);
-            finalize(Value::Array(data), included, Some(meta)).into_response()
+            finalize(Value::Array(data), included, Some(meta)).into_response_with(StatusCode::OK)
         }
         Err(err) => map_error(&scope, err),
     }
@@ -131,7 +132,7 @@ async fn show<S: RecordsState>(
     {
         Ok(ShowResult { data, included }) => {
             scope.record_found(true);
-            finalize(data, included, None).into_response()
+            finalize(data, included, None).into_response_with(StatusCode::OK)
         }
         Err(err) => {
             if matches!(err, ServiceError::NotFound) {
@@ -290,7 +291,7 @@ async fn replace<S: RecordsState>(
     {
         Ok(MutationResult { data }) => {
             scope.record_found(true);
-            Document::new(data).into_response()
+            Document::new(data).into_response_with(StatusCode::OK)
         }
         Err(err) => {
             if matches!(err, ServiceError::NotFound) {
@@ -329,7 +330,7 @@ async fn update<S: RecordsState>(
     {
         Ok(MutationResult { data }) => {
             scope.record_found(true);
-            Document::new(data).into_response()
+            Document::new(data).into_response_with(StatusCode::OK)
         }
         Err(err) => {
             if matches!(err, ServiceError::NotFound) {
@@ -418,7 +419,7 @@ async fn import<S: RecordsState>(
         Ok(Ok(parsed)) => parsed,
         Ok(Err(err)) => {
             return ErrorDocument::single(
-                StatusCode::BAD_REQUEST,
+                StatusCode::BAD_REQUEST.as_u16(),
                 codes::INVALID_CSV,
                 "Bad Request",
                 err.to_string(),
@@ -523,7 +524,7 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
                     "charter.validation.failure"
                 );
             }
-            errors.into_response()
+            validation_errors_response(errors)
         }
         ServiceError::TypeMismatch { resource } => {
             tag(
@@ -532,7 +533,7 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
                 "`data.type` does not match the path resource",
             );
             ErrorDocument::single(
-                StatusCode::CONFLICT,
+                StatusCode::CONFLICT.as_u16(),
                 codes::TYPE_MISMATCH,
                 "Conflict",
                 format!("`data.type` must be `{resource}`"),
@@ -562,7 +563,7 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
         ServiceError::TooManyRows => {
             tag(scope, codes::TOO_MANY_ROWS, "CSV exceeds maximum row count");
             ErrorDocument::single(
-                StatusCode::PAYLOAD_TOO_LARGE,
+                StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
                 codes::TOO_MANY_ROWS,
                 "Payload Too Large",
                 "CSV exceeds maximum row count",
@@ -570,7 +571,8 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
             .into_response_with(StatusCode::PAYLOAD_TOO_LARGE)
         }
         ServiceError::Db(failure) => {
-            let (status, error) = map_db_failure(&failure.as_borrowed());
+            let (code, error) = map_db_failure(&failure.as_borrowed());
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             tag(scope, error.code, &error.detail);
             ErrorDocument {
                 errors: vec![error],
@@ -637,7 +639,7 @@ fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
 
 fn internal_error(detail: &'static str) -> Response {
     ErrorDocument::single(
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
         codes::INTERNAL_ERROR,
         "Internal Server Error",
         detail,
@@ -647,7 +649,7 @@ fn internal_error(detail: &'static str) -> Response {
 
 fn not_found_response() -> Response {
     ErrorDocument::single(
-        StatusCode::NOT_FOUND,
+        StatusCode::NOT_FOUND.as_u16(),
         codes::NOT_FOUND,
         "Not Found",
         "record not found",
@@ -656,8 +658,13 @@ fn not_found_response() -> Response {
 }
 
 fn bad_request(code: &'static str, detail: impl Into<String>) -> Response {
-    ErrorDocument::single(StatusCode::BAD_REQUEST, code, "Bad Request", detail)
-        .into_response_with(StatusCode::BAD_REQUEST)
+    ErrorDocument::single(
+        StatusCode::BAD_REQUEST.as_u16(),
+        code,
+        "Bad Request",
+        detail,
+    )
+    .into_response_with(StatusCode::BAD_REQUEST)
 }
 
 fn preview_response(resource_name: &str, report: &PreviewReport) -> Response {

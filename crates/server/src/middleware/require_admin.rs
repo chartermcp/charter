@@ -5,16 +5,17 @@
 //! Being an operator is the entire decision, so there is no "allowed in but not
 //! permitted" case and no `403` — every failure is the same `401`.
 //!
-//! On success the operator is stashed as a [`kernel::ledger::Actor`], which is how
+//! On success the operator is stashed as a [`kernel::ledger::AuditSubject`], which is how
 //! write handlers record who made a change without depending on this module.
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
-use kernel::ledger::{Actor, Entity};
+use kernel::ledger::{AuditSubject, Entity};
 use kernel::validation::{ErrorDocument, codes};
 
+use crate::http::JsonApiRespond;
 use crate::state::AppState;
 
 /// Role recorded on traces. Fixed, because being an operator isn't a role — it
@@ -43,7 +44,7 @@ pub(crate) async fn require_admin(
         || operator.name.clone(),
         |detail| format!("{} ({detail})", operator.name),
     );
-    let actor = Actor(Entity {
+    let actor = AuditSubject(Entity {
         kind: "admin".to_owned(),
         id: operator.user_id.to_string(),
         label: Some(label),
@@ -60,7 +61,7 @@ pub(crate) async fn require_admin(
 /// openapi variant, which gates on the same credential.
 pub(crate) fn unauthorized() -> Response {
     ErrorDocument::single(
-        StatusCode::UNAUTHORIZED,
+        StatusCode::UNAUTHORIZED.as_u16(),
         codes::UNAUTHENTICATED,
         "Unauthorized",
         "control-plane authentication required",

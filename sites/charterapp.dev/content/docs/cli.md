@@ -757,7 +757,7 @@ Omit any of the four values on a terminal and this asks for them. Under `--json`
 - `ACTION` — Action to grant: create, read, update, or delete
 - `--fields` FIELDS — Fields visible to this role for this action; comma-separated or repeated
 - `--filters` FILTERS — Row-level filter predicates, as a JSON array
-- `--checks` CHECKS — Field-level check predicates, as a JSON array; stored but not yet read by any request path — reserved for future use
+- `--checks` CHECKS — Field-level check predicates, as a JSON array. On create/update, `eq` checks with a claim or value are written onto the row (overriding any client-supplied value)
 
 #### `charter permissions update`
 
@@ -834,7 +834,7 @@ Omit the name, URL, or event pattern on a terminal and this asks for whichever i
 - `--disabled` — Create it without delivering events yet
 - `--headers` HEADERS — Extra request headers, as a JSON object of strings
 - `--retry` RETRY — Retry policy, as a JSON object
-- `--field-ids` FIELD_IDS — Field ids to include, comma-separated or repeated
+- `--field-ids` FIELD_IDS — Field names to keep on `before` / `after` in deliveries (not registry UUIDs); comma-separated or repeated. Omit to send the full record
 
 #### `charter webhooks update`
 
@@ -849,8 +849,8 @@ Change a webhook's URL, pattern, headers, retry policy, or fields
 - `--clear-headers` — Remove the headers
 - `--retry` RETRY — Replacement retry policy, as a JSON object
 - `--clear-retry` — Remove the retry policy
-- `--field-ids` FIELD_IDS — Replacement field ids, comma-separated or repeated
-- `--clear-field-ids` — Remove the field ids
+- `--field-ids` FIELD_IDS — Replacement field names to keep on `before` / `after` (not registry UUIDs); comma-separated or repeated
+- `--clear-field-ids` — Stop trimming deliveries; send the full record again
 
 #### `charter webhooks enable`
 

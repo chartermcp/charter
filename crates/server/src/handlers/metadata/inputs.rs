@@ -1,5 +1,5 @@
 //! Wire-level input types for the `/registry/webhooks` POST/PATCH
-//! endpoints, validated inline via [`Valid`](kernel::validation::Valid).
+//! endpoints, validated inline via [`Valid`](crate::http::Valid).
 //!
 //! Resources/fields/permissions DTOs moved to `crates/types`/`crates/registry`
 //! so the MCP and config-import surfaces share validation; webhooks have no
@@ -120,8 +120,10 @@ mod tests {
     use axum::response::Response;
     use kernel::types::limits::MAX_WEBHOOK_ATTEMPTS;
     use kernel::types::{CreateFieldInput, CreatePermissionInput, CreateResourceInput};
-    use kernel::validation::{Parsed, Validate};
+    use kernel::validation::Validate;
     use serde_json::Value;
+
+    use crate::http::Parsed;
 
     fn valid_retry() -> RetryConfigInput {
         RetryConfigInput {

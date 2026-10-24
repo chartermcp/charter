@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::handlers::auth::principal::Principal;
 use crate::handlers::auth::roles_of;
+use crate::http::JsonApiRespond;
 use crate::services::auth::error::AuthError;
 use crate::state::AppState;
 

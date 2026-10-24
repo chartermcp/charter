@@ -1,6 +1,7 @@
 //! JSON:API error type for the `/api/auth/*` handlers. Codes come from
 //! [`kernel::validation::codes`], the vocabulary every plane shares.
 
+use crate::http::{JsonApiRespond, validation_errors_response};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use kernel::validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
@@ -74,7 +75,7 @@ impl From<argon2::password_hash::Error> for AuthError {
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         if let Self::Validation(errors) = self {
-            return errors.into_response();
+            return validation_errors_response(errors);
         }
 
         // Capture before `self` is consumed by the match below.
@@ -153,14 +154,23 @@ impl AuthError {
             ),
             Self::Password => {
                 tracing::error!("auth handler internal error (password hashing)");
-                map_db_failure(&DbFailure::Internal)
+                mapped_db(&DbFailure::Internal)
             }
             Self::Database(ref err) => {
                 tracing::error!(error = %err, "auth handler database error");
-                map_db_failure(&DbFailure::Internal)
+                mapped_db(&DbFailure::Internal)
             }
         }
     }
+}
+
+fn status_code(code: u16) -> StatusCode {
+    StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+fn mapped_db(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
+    let (code, error) = map_db_failure(failure);
+    (status_code(code), error)
 }
 
 fn simple(

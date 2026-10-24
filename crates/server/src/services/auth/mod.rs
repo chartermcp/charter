@@ -14,6 +14,7 @@ pub(crate) mod credentials;
 pub(crate) mod error;
 pub(crate) mod oauth;
 pub mod password;
+pub(crate) mod sign_in;
 pub(crate) mod throttle;
 pub mod tokens;
 

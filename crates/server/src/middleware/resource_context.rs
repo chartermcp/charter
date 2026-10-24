@@ -14,14 +14,28 @@ use kernel::validation::{ErrorDocument, codes};
 use otel::AuthMethod;
 
 use kernel::v1::{
-    Action, Actor, DbFilterOutcome, RequestActor, ResourceContext, RowScope, action_from_method,
-    filters_to_db, pick_permission, project_fields,
+    Action, Actor, DbFilterOutcome, RequestActor, ResourceContext, RowScope, filters_to_db,
+    pick_permission, project_fields,
 };
 
 use crate::handlers::auth::principal::Principal;
+use crate::http::JsonApiRespond;
 use crate::middleware::resource_cache::LookupError;
 use crate::services::auth::error::AuthError;
 use crate::state::AppState;
+
+/// Map an HTTP verb to the [`Action`] it authorizes, or `None` for verbs with
+/// no CRUD mapping (HEAD, OPTIONS, …).
+#[must_use]
+const fn action_from_method(method: &Method) -> Option<Action> {
+    Some(match *method {
+        Method::GET => Action::Read,
+        Method::POST => Action::Create,
+        Method::PUT | Method::PATCH => Action::Update,
+        Method::DELETE => Action::Delete,
+        _ => return None,
+    })
+}
 
 /// Resolve the resource and permission, and stash them for the handler.
 ///
@@ -45,7 +59,7 @@ pub(crate) async fn resource_context(
 
     let Some(mut action) = action_from_method(req.method()) else {
         return ErrorDocument::single(
-            StatusCode::METHOD_NOT_ALLOWED,
+            StatusCode::METHOD_NOT_ALLOWED.as_u16(),
             codes::METHOD_NOT_ALLOWED,
             "Method Not Allowed",
             "method not allowed",
@@ -67,7 +81,7 @@ pub(crate) async fn resource_context(
         Ok(Some(loaded)) => loaded,
         Ok(None) => {
             return ErrorDocument::single(
-                StatusCode::NOT_FOUND,
+                StatusCode::NOT_FOUND.as_u16(),
                 codes::NOT_FOUND,
                 "Not Found",
                 format!("resource `{resource_param}` does not exist"),
@@ -281,11 +295,9 @@ async fn grant(
         principal.as_ref(),
         &loaded.fields,
     );
-    let actor = principal.as_ref().map(|principal| Actor {
-        user_id: principal.user_id(),
-        role: principal.role().map(str::to_owned),
-        label: principal.label().to_owned(),
-    });
+    let actor = principal
+        .as_ref()
+        .map(crate::handlers::auth::actor::actor_from_principal);
 
     Ok(Authorized {
         ctx: ResourceContext {
@@ -305,14 +317,14 @@ async fn grant(
 fn grant_response(kind: GrantKind, resource_param: &str, action: Action) -> Response {
     match kind {
         GrantKind::NotFound => ErrorDocument::single(
-            StatusCode::NOT_FOUND,
+            StatusCode::NOT_FOUND.as_u16(),
             codes::NOT_FOUND,
             "Not Found",
             format!("resource `{resource_param}` does not exist"),
         )
         .into_response_with(StatusCode::NOT_FOUND),
         GrantKind::ReadOnly => ErrorDocument::single(
-            StatusCode::FORBIDDEN,
+            StatusCode::FORBIDDEN.as_u16(),
             codes::FORBIDDEN,
             "Forbidden",
             format!("resource `{resource_param}` is read-only"),
@@ -320,7 +332,7 @@ fn grant_response(kind: GrantKind, resource_param: &str, action: Action) -> Resp
         .into_response_with(StatusCode::FORBIDDEN),
         GrantKind::Credential(err) => err.into_response(),
         GrantKind::Unauthenticated => ErrorDocument::single(
-            StatusCode::UNAUTHORIZED,
+            StatusCode::UNAUTHORIZED.as_u16(),
             codes::UNAUTHENTICATED,
             "Unauthorized",
             "authentication required",
@@ -343,11 +355,7 @@ fn resolve_row_scope(
     principal: Option<&Principal>,
     fields: &[kernel::db::ResourceField],
 ) -> RowScope {
-    let actor = principal.map(|p| Actor {
-        user_id: p.user_id(),
-        role: p.role().map(str::to_owned),
-        label: p.label().to_owned(),
-    });
+    let actor = principal.map(crate::handlers::auth::actor::actor_from_principal);
     match filters_to_db(filters, actor.as_ref(), fields) {
         DbFilterOutcome::AllowAll => RowScope::AllowAll,
         DbFilterOutcome::MatchNone => RowScope::MatchNone,
@@ -356,8 +364,13 @@ fn resolve_row_scope(
 }
 
 fn forbidden(detail: impl Into<String>) -> Response {
-    ErrorDocument::single(StatusCode::FORBIDDEN, codes::FORBIDDEN, "Forbidden", detail)
-        .into_response_with(StatusCode::FORBIDDEN)
+    ErrorDocument::single(
+        StatusCode::FORBIDDEN.as_u16(),
+        codes::FORBIDDEN,
+        "Forbidden",
+        detail,
+    )
+    .into_response_with(StatusCode::FORBIDDEN)
 }
 
 /// Read-through cache lookup in front of `kernel::db::Resources::find`, deduping
@@ -384,7 +397,7 @@ async fn load_resource(
 
 fn internal_error(detail: &'static str) -> Response {
     ErrorDocument::single(
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
         codes::INTERNAL_ERROR,
         "Internal Server Error",
         detail,

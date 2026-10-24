@@ -5,12 +5,12 @@
 //! per-resource rules and the `resource`/`field` relationships live on the
 //! binding, see `handlers::metadata::resource_fields`.
 
+use crate::http::Parsed;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::FieldRow;
 use kernel::types::{CreateFieldInput, UpdateFieldInput};
-use kernel::validation::Parsed;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -72,7 +72,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Parsed(body): Parsed<CreateFieldInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
@@ -94,7 +94,7 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdateFieldInput>,
 ) -> Result<Document, MetadataError> {
@@ -115,7 +115,7 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();

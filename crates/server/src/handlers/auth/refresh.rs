@@ -9,6 +9,7 @@ use chrono::Utc;
 use kernel::validation::Document;
 use serde_json::{Value, json};
 
+use crate::http::JsonApiRespond;
 use crate::services::auth::access_token::mint_session_access;
 use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;

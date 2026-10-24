@@ -9,13 +9,22 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{FromRef, Path, Query, State};
-use axum::response::IntoResponse;
+use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::get;
 use kernel::ledger::{Error, Ledger, LedgerFilter, LedgerRecord};
-use kernel::validation::{Document, resource};
+use kernel::validation::{Document, ErrorDocument, resource};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::http::JsonApiRespond;
+
+fn ledger_error_response(err: Error) -> Response {
+    let (code, error_code, title, detail) = err.http_parts();
+    let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    ErrorDocument::single(code, error_code, title, detail).into_response_with(status)
+}
 
 /// Read-only routes for `/ledger` (paginated list) and `/ledger/{id}` (show).
 pub(crate) fn routes<S>() -> Router<S>
@@ -85,7 +94,7 @@ fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
 pub(crate) async fn index(
     State(ledger): State<Arc<dyn Ledger>>,
     Query(q): Query<ListQuery>,
-) -> Result<impl IntoResponse, Error> {
+) -> Response {
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = q.offset.unwrap_or(0).max(0);
     let filter = LedgerFilter {
@@ -94,17 +103,26 @@ pub(crate) async fn index(
         subject_id: q.subject_id,
     };
 
-    let rows = ledger.list(&filter, limit, offset).await?;
-    let total = ledger.count(&filter).await?;
+    let rows = match ledger.list(&filter, limit, offset).await {
+        Ok(rows) => rows,
+        Err(err) => return ledger_error_response(err),
+    };
+    let total = match ledger.count(&filter).await {
+        Ok(total) => total,
+        Err(err) => return ledger_error_response(err),
+    };
 
     let data: Vec<Value> = rows.iter().map(to_resource).collect();
-    Ok(Document::new(data).with_meta(pagination_meta(limit, offset, total)))
+    Document::new(data)
+        .with_meta(pagination_meta(limit, offset, total))
+        .into_response_with(StatusCode::OK)
 }
 
-pub(crate) async fn show(
-    State(ledger): State<Arc<dyn Ledger>>,
-    Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, Error> {
-    let row = ledger.get(id).await?.ok_or(Error::NotFound)?;
-    Ok(Document::new(to_resource(&row)))
+pub(crate) async fn show(State(ledger): State<Arc<dyn Ledger>>, Path(id): Path<Uuid>) -> Response {
+    let row = match ledger.get(id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return ledger_error_response(Error::NotFound),
+        Err(err) => return ledger_error_response(err),
+    };
+    Document::new(to_resource(&row)).into_response_with(StatusCode::OK)
 }

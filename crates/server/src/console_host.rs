@@ -38,10 +38,10 @@ use uuid::Uuid;
 
 use crate::handlers::auth::principal::Principal;
 use crate::handlers::auth::principal::principal_from_headers;
-use crate::handlers::auth::sign_in::{PasswordSignIn, establish};
 use crate::handlers::auth::sign_out::{end, jar_from_headers, set_cookie_values};
 use crate::middleware::resource_context::{GrantError, GrantKind, authorize};
 use crate::services::auth::error::AuthError;
+use crate::services::auth::sign_in::{PasswordSignIn, establish};
 use crate::services::auth::tokens;
 use crate::state::AppState;
 

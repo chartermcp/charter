@@ -157,6 +157,7 @@ pub struct ResourceFields {
     db: Arc<dyn Database>,
 }
 
+#[allow(clippy::same_name_method)] // mirrored by registry ports
 impl ResourceFields {
     pub const fn new(db: Arc<dyn Database>) -> Self {
         Self { db }

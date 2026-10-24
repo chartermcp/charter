@@ -7,8 +7,6 @@
 //! in its `DETAIL` line, and a caller whose row filters hide the other row
 //! could otherwise read them back out of the error.
 
-use axum::http::StatusCode;
-
 use crate::validation::codes;
 use crate::validation::error::{ErrorSource, JsonApiError, field_to_pointer};
 
@@ -134,23 +132,23 @@ impl OwnedDbFailure {
 /// caller can fix the body and retry. [`DbFailure::Internal`] is the only `500`,
 /// and its detail says nothing about the cause.
 #[must_use]
-pub fn map_db_failure(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
+pub fn map_db_failure(failure: &DbFailure<'_>) -> (u16, JsonApiError) {
     let code = failure.code();
     let (status, title, detail, pointer) = match *failure {
         DbFailure::Unique { constraint, detail } => (
-            StatusCode::CONFLICT,
+            409_u16,
             "Conflict",
             unique_detail(constraint, detail),
             single_column(detail),
         ),
         DbFailure::ForeignKey { constraint, detail } => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            422_u16,
             "Validation Error",
             foreign_key_detail(constraint, detail),
             single_column(detail),
         ),
         DbFailure::NotNull { column } => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            422_u16,
             "Validation Error",
             column.map_or_else(
                 || "a required value is missing".to_owned(),
@@ -159,7 +157,7 @@ pub fn map_db_failure(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
             column.map(str::to_owned),
         ),
         DbFailure::Check { constraint } => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            422_u16,
             "Validation Error",
             constraint.map_or_else(
                 || "a value violates a check constraint".to_owned(),
@@ -168,13 +166,13 @@ pub fn map_db_failure(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
             None,
         ),
         DbFailure::ReservedName(name) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            422_u16,
             "Validation Error",
             format!("`{name}` is reserved for Charter's own tables"),
             None,
         ),
         DbFailure::Internal => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            500_u16,
             "Internal Server Error",
             "an internal error occurred".to_owned(),
             None,
@@ -184,7 +182,7 @@ pub fn map_db_failure(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
     (
         status,
         JsonApiError {
-            status: status.as_u16().to_string(),
+            status: status.to_string(),
             code,
             title,
             detail,
@@ -266,8 +264,6 @@ fn foreign_key_detail(constraint: Option<&str>, detail: Option<&str>) -> String 
 mod tests {
     use super::{DbFailure, map_db_failure, parse_key_columns};
     use crate::validation::codes;
-    use axum::http::StatusCode;
-
     const UNIQUE_DETAIL: &str = "Key (email)=(victim@example.com) already exists.";
     const FK_DETAIL: &str = r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#;
 
@@ -321,7 +317,7 @@ mod tests {
             constraint: Some("users_email_key"),
             detail: Some(UNIQUE_DETAIL),
         });
-        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(status, 409);
         assert_eq!(error.code, codes::CONFLICT);
         assert_eq!(error.detail, "the value for `email` is already in use");
         assert!(
@@ -366,7 +362,7 @@ mod tests {
             constraint: Some("fk_resource"),
             detail: Some(FK_DETAIL),
         });
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, 422);
         assert_eq!(error.code, codes::FOREIGN_KEY_VIOLATION);
         assert_eq!(
             error.detail,
@@ -380,7 +376,7 @@ mod tests {
         let (status, error) = map_db_failure(&DbFailure::NotNull {
             column: Some("title"),
         });
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, 422);
         assert_eq!(error.code, codes::MISSING_FIELD);
         assert_eq!(error.detail, "`title` is required");
         assert_eq!(
@@ -394,7 +390,7 @@ mod tests {
         let (status, error) = map_db_failure(&DbFailure::Check {
             constraint: Some("positive_amount"),
         });
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, 422);
         assert_eq!(error.code, codes::CHECK_VIOLATION);
         assert!(error.detail.contains("positive_amount"));
     }
@@ -402,7 +398,7 @@ mod tests {
     #[test]
     fn a_reserved_name_is_unprocessable() {
         let (status, error) = map_db_failure(&DbFailure::ReservedName("metadata_users"));
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, 422);
         assert_eq!(error.code, codes::RESERVED_PREFIX);
         assert!(error.detail.contains("metadata_users"));
     }
@@ -410,7 +406,7 @@ mod tests {
     #[test]
     fn an_internal_failure_says_nothing_about_the_cause() {
         let (status, error) = map_db_failure(&DbFailure::Internal);
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status, 500);
         assert_eq!(error.code, codes::INTERNAL_ERROR);
         assert_eq!(error.detail, "an internal error occurred");
     }
@@ -437,7 +433,7 @@ mod tests {
                     constraint: None,
                     detail: None,
                 },
-                StatusCode::CONFLICT,
+                409_u16,
                 codes::CONFLICT,
             ),
             (
@@ -445,35 +441,31 @@ mod tests {
                     constraint: None,
                     detail: None,
                 },
-                StatusCode::UNPROCESSABLE_ENTITY,
+                422_u16,
                 codes::FOREIGN_KEY_VIOLATION,
             ),
             (
                 DbFailure::NotNull { column: None },
-                StatusCode::UNPROCESSABLE_ENTITY,
+                422_u16,
                 codes::MISSING_FIELD,
             ),
             (
                 DbFailure::Check { constraint: None },
-                StatusCode::UNPROCESSABLE_ENTITY,
+                422_u16,
                 codes::CHECK_VIOLATION,
             ),
             (
                 DbFailure::ReservedName("metadata_x"),
-                StatusCode::UNPROCESSABLE_ENTITY,
+                422_u16,
                 codes::RESERVED_PREFIX,
             ),
-            (
-                DbFailure::Internal,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                codes::INTERNAL_ERROR,
-            ),
+            (DbFailure::Internal, 500_u16, codes::INTERNAL_ERROR),
         ];
         for (failure, expected_status, expected_code) in cases {
             let (status, error) = map_db_failure(&failure);
             assert_eq!(status, expected_status);
             assert_eq!(error.code, expected_code);
-            assert_eq!(error.status, expected_status.as_u16().to_string());
+            assert_eq!(error.status, expected_status.to_string());
             assert_eq!(
                 error.code,
                 failure.code(),

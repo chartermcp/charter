@@ -9,7 +9,6 @@ use axum::extract::FromRef;
 use axum_extra::extract::cookie::Key;
 use kernel::db::{Database, Ledger, Pool};
 use kernel::jobs::Queue;
-use kernel::v1::Runtime;
 
 use crate::middleware::resource_cache::ResourceCache;
 use crate::services::auth::config::RuntimeProfile;
@@ -50,9 +49,6 @@ pub struct AppState {
     resources: ResourceCache,
     /// Defaults to `otel::noop()`.
     telemetry: otel::Handle,
-    /// One-SQL `/v1` Runtime (bearer list/show). Direct oneshot tests and
-    /// future kernel growth use this; live HTTP uses [`Self::runtime`].
-    kernel_runtime: Runtime,
 }
 
 impl AppState {
@@ -106,17 +102,15 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), auth_config);
-        let token_key = *auth.token_signing_key();
         Self {
             db,
-            pool: pool.clone(),
+            pool,
             ledger,
             queue,
             auth,
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            kernel_runtime: Runtime::new(pool, token_key),
         }
     }
 
@@ -137,17 +131,15 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env(profile)?);
-        let token_key = *auth.token_signing_key();
         Ok(Self {
             db,
-            pool: pool.clone(),
+            pool,
             ledger,
             queue,
             auth,
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            kernel_runtime: Runtime::new(pool, token_key),
         })
     }
 
@@ -162,17 +154,15 @@ impl AppState {
             Pool::Sqlite(sqlite) => Arc::new(kernel::jobs::SqliteQueue::new(sqlite.clone())),
         };
         let auth = AuthState::new(Arc::clone(&db), config);
-        let token_key = *auth.token_signing_key();
         Self {
             db,
-            pool: pool.clone(),
+            pool,
             ledger,
             queue,
             auth,
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
-            kernel_runtime: Runtime::new(pool, token_key),
         }
     }
 
@@ -277,12 +267,6 @@ impl AppState {
     /// Nested at `/v1` by [`crate::router`].
     pub fn runtime(&self) -> axum::Router {
         crate::router::v1_records_service(self.clone())
-    }
-
-    /// One-SQL bearer list/show Runtime. Independent of the live HTTP mount.
-    #[must_use]
-    pub fn kernel_runtime(&self) -> Runtime {
-        self.kernel_runtime.clone()
     }
 }
 

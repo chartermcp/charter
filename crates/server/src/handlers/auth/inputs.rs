@@ -1,5 +1,5 @@
 //! Request/response DTOs for the `/api/auth/*` surface. Bodies are extracted
-//! with [`kernel::validation::Valid`], so each request DTO implements
+//! with [`crate::http::Valid`], so each request DTO implements
 //! [`kernel::validation::Validate`] for static field checks; dynamic, config-driven
 //! checks stay in the handlers.
 

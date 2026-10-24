@@ -1,23 +1,18 @@
-//! Strict JSON input validation for the HTTP API.
+//! Strict JSON input validation shared by every delivery adapter.
 //!
-//! Parsing (deserialize + drop unknown fields) always happens; validation
-//! (`T::validate()`, aggregated into `ValidationErrors`) is opt-in. Use
-//! [`Valid`] when `T::validate()` can run synchronously against the body
-//! alone; use [`Parsed`] when validation happens elsewhere (e.g. needs a DB
-//! read) and the handler just wants a well-formed, typed body.
+//! Parsing and rule aggregation live here. HTTP extractors and `IntoResponse`
+//! mapping live in `server::http::jsonapi`.
 
 pub mod codes;
 mod db_error;
 mod error;
-mod extractor;
 pub mod rules;
 
 pub use db_error::{DbFailure, OwnedDbFailure, map_db_failure, parse_key_columns};
 pub use error::{
     Document, ErrorDocument, ErrorSource, FieldError, JSONAPI_CONTENT_TYPE, JsonApiError,
-    ParamError, ValidationErrors, resource,
+    ParamError, ValidationErrors, field_to_pointer, path_to_pointer, resource,
 };
-pub use extractor::{Parsed, Valid};
 
 /// Implemented by request-body types to declare their validation rules.
 ///

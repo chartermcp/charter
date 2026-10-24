@@ -11,7 +11,7 @@ mod repository;
 
 pub use activity::{Activity, current_actor, scope_actor};
 pub use error::{Error, Result};
-pub use repository::{Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord};
+pub use repository::{AppendRecord, AuditSubject, Entity, Ledger, LedgerFilter, LedgerRecord};
 
 mod postgres;
 mod sqlite;

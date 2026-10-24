@@ -5,12 +5,12 @@
 //! `secret` is never surfaced — [`AsResource`] builds the attribute map by
 //! hand rather than serializing the row, so the HMAC key cannot leak out.
 
+use crate::http::Valid;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
 use kernel::types::Patch;
-use kernel::validation::Valid;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -103,7 +103,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Valid(body): Valid<CreateWebhookInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
@@ -141,7 +141,7 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
     Valid(body): Valid<UpdateWebhookInput>,
 ) -> Result<Document, MetadataError> {
@@ -187,7 +187,7 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();
@@ -210,7 +210,7 @@ pub(crate) async fn delete(
 /// the ledger.
 async fn record_webhook(
     state: &AppState,
-    actor: &kernel::ledger::Actor,
+    actor: &kernel::ledger::AuditSubject,
     action: &str,
     side: &str,
     row: &WebhookRow,

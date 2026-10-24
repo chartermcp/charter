@@ -5,12 +5,12 @@
 //! layered onto a shared field definition, so each row relates to both its
 //! `resource` and its `field`.
 
+use crate::http::Parsed;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::ResourceField;
 use kernel::types::{AttachFieldInput, UpdateResourceFieldInput};
-use kernel::validation::Parsed;
 use serde_json::json;
 
 use crate::handlers::metadata::error::MetadataError;
@@ -91,7 +91,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn attach(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(resource): Path<String>,
     Parsed(body): Parsed<AttachFieldInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
@@ -111,7 +111,7 @@ pub(crate) async fn attach(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path((resource, field)): Path<(String, String)>,
     Parsed(body): Parsed<UpdateResourceFieldInput>,
 ) -> Result<Document, MetadataError> {
@@ -132,7 +132,7 @@ pub(crate) async fn update(
 
 pub(crate) async fn detach(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path((resource, field)): Path<(String, String)>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();

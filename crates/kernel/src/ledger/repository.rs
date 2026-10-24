@@ -20,14 +20,14 @@ pub struct Entity {
     pub label: Option<String>,
 }
 
-/// The resolved acting principal for a request, carrying the subject
-/// [`Entity`] to stamp on audit records.
+/// Who to stamp on ledger rows as the acting subject.
 ///
-/// An upstream auth layer stashes this in request extensions so handlers in
-/// crates that can't depend on `auth` can name a subject via
-/// `Option<Extension<Actor>>`.
+/// Named separately from the data-plane [`crate::v1::Actor`] so the two
+/// identities stay distinct. An upstream auth layer stashes this in request
+/// extensions so handlers can name a subject via
+/// `Option<Extension<AuditSubject>>`.
 #[derive(Debug, Clone)]
-pub struct Actor(pub Entity);
+pub struct AuditSubject(pub Entity);
 
 /// One immutable audit record to append. `action` is required; everything
 /// else is optional. `idempotency_key` makes the append a safe retry.

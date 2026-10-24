@@ -66,7 +66,7 @@ Lifecycle event names are `{resource}.created`, `{resource}.updated`, `{resource
 `before` and `after` hold the record attributes for the change. Deletes set `after` to null; creates set `before` to null.
 
 > [!INFO]
-> Config may list `fieldIds` to trim the payload. That list is stored but not enforced today. Every delivery still sends the full record.
+> Config may list `fieldIds` to trim `before` / `after` on each delivery. Despite the name, each entry is a **field name** (JSON attribute key), not a registry UUID. When the list is non-empty, Charter keeps `id` plus those keys and drops the rest; omit `fieldIds` (or leave it empty) to send the full record.
 
 ## Delivery headers
 

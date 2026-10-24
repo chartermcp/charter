@@ -6,7 +6,8 @@
 //! `PgPool` and calls `sqlx` directly, bypassing the [`Database`] port, so
 //! those queries emit no `db.*`/`charter.db.*` telemetry — routing them
 //! through the port needs transaction support for `FOR UPDATE SKIP LOCKED`
-//! claiming, which hasn't been done yet.
+//! claiming. Tracked as a consistency follow-up in `docs/architecture.md`
+//! (Unit of work / queue via `Database`).
 
 mod database;
 mod error;
@@ -45,8 +46,8 @@ pub mod testing;
 mod webhooks;
 
 pub use crate::ledger::{
-    Actor, AppendRecord, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger, SqliteLedger,
-    ledger_for_pool,
+    AppendRecord, AuditSubject, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger,
+    SqliteLedger, ledger_for_pool,
 };
 pub use crate::{
     ConnectOptions, DEFAULT_MAX_CONNECTIONS, DEFAULT_SQLITE_URL, Dialect, Error, Pool,

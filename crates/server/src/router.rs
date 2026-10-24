@@ -21,6 +21,7 @@ use kernel::validation::{ErrorDocument, codes};
 
 use crate::handlers::records::records_router;
 use crate::handlers::{admin, auth, health};
+use crate::http::JsonApiRespond;
 use crate::middleware::require_admin::require_admin;
 use crate::middleware::resource_context::resource_context;
 use crate::state::AppState;
@@ -48,7 +49,7 @@ pub fn router(state: AppState) -> Router {
 /// JSON:API 404, replacing axum's default empty `text/plain` body.
 async fn not_found() -> impl IntoResponse {
     ErrorDocument::single(
-        StatusCode::NOT_FOUND,
+        StatusCode::NOT_FOUND.as_u16(),
         codes::NOT_FOUND,
         "Not Found",
         "route not found",
@@ -59,7 +60,7 @@ async fn not_found() -> impl IntoResponse {
 /// JSON:API 405 for an unsupported method on an existing route.
 async fn method_not_allowed() -> impl IntoResponse {
     ErrorDocument::single(
-        StatusCode::METHOD_NOT_ALLOWED,
+        StatusCode::METHOD_NOT_ALLOWED.as_u16(),
         codes::METHOD_NOT_ALLOWED,
         "Method Not Allowed",
         "method not allowed",

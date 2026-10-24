@@ -2,6 +2,7 @@
 //! same JSON:API `ErrorDocument` every other error path in these handlers
 //! produces, instead of axum's plain-text `QueryRejection` body.
 
+use crate::http::JsonApiRespond;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequestParts, Query as AxumQuery};
 use axum::http::request::Parts;

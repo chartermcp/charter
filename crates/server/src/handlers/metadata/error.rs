@@ -4,6 +4,7 @@
 //! (`kernel::v1::ResourceService`), which `handlers::records` maps separately —
 //! though both render database failures through [`kernel::validation::map_db_failure`].
 
+use crate::http::{JsonApiRespond, validation_errors_response};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use kernel::validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
@@ -47,7 +48,7 @@ impl From<kernel::registry::RegistryError> for MetadataError {
 impl IntoResponse for MetadataError {
     fn into_response(self) -> Response {
         if let Self::Validation(errors) = self {
-            return errors.into_response();
+            return validation_errors_response(errors);
         }
 
         let (status, error) = self.into_jsonapi_error();
@@ -75,11 +76,11 @@ impl MetadataError {
             ),
             Self::Database(ref err) => {
                 log_database_error(err);
-                map_db_failure(&db_failure(err))
+                mapped_db(&db_failure(err))
             }
             Self::Json(ref err) => {
                 tracing::error!(error = %err, "json serialization error");
-                map_db_failure(&DbFailure::Internal)
+                mapped_db(&DbFailure::Internal)
             }
             // Handled above by the multi-error envelope; unreachable in practice.
             Self::Validation(errors) => simple(
@@ -90,6 +91,15 @@ impl MetadataError {
             ),
         }
     }
+}
+
+fn status_code(code: u16) -> StatusCode {
+    StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+fn mapped_db(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
+    let (code, error) = map_db_failure(failure);
+    (status_code(code), error)
 }
 
 fn simple(

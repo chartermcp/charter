@@ -4,12 +4,12 @@
 //! Like `fields`, a permission is a child of a resource and carries a
 //! `resource` relationship.
 
+use crate::http::Parsed;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::{PermissionRow, PermissionsFilter};
 use kernel::types::{CreatePermissionInput, UpdatePermissionInput};
-use kernel::validation::Parsed;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -93,7 +93,7 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Parsed(body): Parsed<CreatePermissionInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
@@ -114,7 +114,7 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdatePermissionInput>,
 ) -> Result<Document, MetadataError> {
@@ -135,7 +135,7 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();

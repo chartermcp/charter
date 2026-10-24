@@ -32,7 +32,7 @@ split.
 
 | Context | Owns | Lives today |
 | --- | --- | --- |
-| **Registry** | Resource aggregate (resource + field bindings + permissions), field catalog, schema validation | `kernel::registry`, `kernel::types`, registry rows in `kernel::db` |
+| **Registry** | Resource aggregate (resource + field bindings + permissions), field catalog, schema validation | `kernel::registry` (ports under `registry::resource` / `registry::field_catalog`; services validate-then-persist), `kernel::types` (`ResourceId` / `FieldId`), registry rows in `kernel::db` |
 | **Records** | Interpreting schemas against jsonb records: validate, write, query, sideload | `kernel::v1` (`ResourceService`, actor, context) |
 | **Identity** | Users, sessions, API keys, password/OAuth flows, principal → actor mapping | Persistence in `kernel::db::auth`; application logic in `server::services::auth` / `server::handlers::auth` |
 | **Delivery** | Webhook subscriptions, job queue, retry policy, delivery workers | `kernel::jobs`, webhook metadata; workers in `server::jobs` |
@@ -61,8 +61,10 @@ run. Do not pull `Principal` into `kernel`.
 | HTTP | `crates/server/src/handlers/auth/` (`Principal`, sign-in/up, tokens) |
 | Edge mapping | `crates/server/src/middleware/resource_context.rs` → `Actor` |
 
-Physical crate extraction waits until this seam is stable; document first,
-move later.
+Physical crate extraction waits until this seam is stable; see the crate
+extraction gate below. Mapping helper: `server::handlers::auth::actor::actor_from_principal`.
+Ledger stamps use [`AuditSubject`](../crates/kernel/src/ledger/repository.rs),
+not the data-plane `Actor`.
 
 ### Delivery HTTP boundary
 
@@ -73,6 +75,9 @@ Domain services stay in `kernel`; axum routers live in `server`:
 | Records `/v1` | `kernel::v1::ResourceService`, `LifecycleEvent` | `server::handlers::records` |
 | Ledger read | `kernel::ledger::Ledger` | `server::handlers::ledger` |
 | Registry `/registry` | `kernel::registry::*`, `RegistryAction` | `server::handlers::metadata` |
+
+**Live data plane:** HTTP `/v1` always goes through `ResourceService` (filters,
+checks, sideload, import, webhooks). There is no parallel one-SQL Tower path.
 
 Webhook fan-out takes [`LifecycleEvent`](../crates/kernel/src/v1/lifecycle.rs);
 registry mutations append ledger rows via
@@ -95,10 +100,44 @@ Cross-cutting ports keep infrastructure swappable:
 - `console::ConsoleHost` — SSR UI → server
 - `otel` telemetry handle
 
+Registry aggregate ports (implemented by `kernel::db` façades):
+
+- `kernel::registry::ResourceRepository` / `BindingRepository` / `PermissionRepository`
+- `kernel::registry::FieldCatalog`
+
+Typed IDs at those boundaries: `kernel::types::{ResourceId, FieldId}`.
+
+Application entry points (thin wrappers over validate-then-persist services):
+
+- `kernel::registry::application` — create/update resource, field, permission, attach
+- `kernel::v1::application` — list/get/create/update/replace/delete record helpers
+
+### Consistency
+
+One aggregate save uses one adapter transaction where the db façade already
+does (resource create + data table; CSV import staging). Multi-step registry
+mutations that must be atomic should gain a transaction inside the adapter (or
+a small `UnitOfWork` port) rather than leaking `sqlx::Transaction` into domain.
+Job claim/dequeue still uses native pools in `db::queue` (known telemetry gap);
+route that through `Database`/`Transaction` when claiming needs port coverage.
+
+### Crate extraction gate
+
+Stay a modular monolith until all of the following hold:
+
+1. `kernel` has no HTTP framework deps (done).
+2. Identity seam stays `Principal` (server) → `Actor` (kernel) with
+   `AuditSubject` for ledger stamps (done).
+3. Registry callers go through ports / application entry points, not raw row
+   types as the public domain API (in progress at the edges).
+
+Default: **do not** extract `charter-registry` / `charter-records` / Identity
+crates. Revisit only when a second team or a hard dependency firewall requires
+compiler-enforced crate boundaries.
+
 ## What not to do
 
 - Do not introduce per-tenant typed aggregates for `/v1` records.
-- Do not extract `charter-registry` / `charter-records` crates until module
-  dependency direction is clean (registry free of HTTP; Identity documented and
-  stable).
+- Do not extract `charter-registry` / `charter-records` crates until the
+  extraction gate above is satisfied and module edges are clean.
 - Do not rename every service to `*Aggregate` for ceremony.

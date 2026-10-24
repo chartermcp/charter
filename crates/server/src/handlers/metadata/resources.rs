@@ -3,12 +3,12 @@
 //! construction live in `crates/registry`, shared with the MCP tool surface
 //! and the config importer.
 
+use crate::http::Parsed;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use kernel::db::ResourceRow;
 use kernel::types::{CreateResourceInput, UpdateResourceInput};
-use kernel::validation::Parsed;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -68,15 +68,14 @@ pub(crate) async fn get(
 
 pub(crate) async fn create(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Parsed(body): Parsed<CreateResourceInput>,
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "resources", async {
-        let row = kernel::registry::Resources::new(state.db())
-            .with_activity(crate::audit::http(&state, &actor))
-            .create(body)
-            .await?;
+        let resources = kernel::registry::Resources::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor));
+        let row = kernel::registry::create_resource(&resources, body).await?;
         // Guards the delete-then-recreate-within-TTL race, where a stale
         // entry may sit under the old resource's UUID key, not the name.
         state.resource_cache().invalidate_all();
@@ -89,15 +88,15 @@ pub(crate) async fn create(
 
 pub(crate) async fn update(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
     Parsed(body): Parsed<UpdateResourceInput>,
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "resources", async {
-        let row = kernel::registry::Resources::new(state.db())
-            .with_activity(crate::audit::http(&state, &actor))
-            .update(id, body)
+        let resources = kernel::registry::Resources::new(state.db())
+            .with_activity(crate::audit::http(&state, &actor));
+        let row = kernel::registry::update_resource(&resources, id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;
         // `Resources::find` resolves UUID-or-name, so a name-keyed eviction
@@ -112,7 +111,7 @@ pub(crate) async fn update(
 
 pub(crate) async fn delete(
     State(state): State<AppState>,
-    Extension(actor): Extension<kernel::ledger::Actor>,
+    Extension(actor): Extension<kernel::ledger::AuditSubject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, MetadataError> {
     let telemetry = state.telemetry();

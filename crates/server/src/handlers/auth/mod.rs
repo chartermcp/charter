@@ -3,6 +3,7 @@
 //! [`AuthState`](crate::services::auth::AuthState) directly, and renders a
 //! `kernel::validation::Document` + cookies + status.
 
+pub(crate) mod actor;
 pub(crate) mod api_key;
 pub(crate) mod change_password;
 pub(crate) mod exchange;

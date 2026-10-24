@@ -5,6 +5,7 @@
 
 mod enums;
 mod field;
+mod ids;
 pub mod limits;
 mod patch;
 mod permission;
@@ -13,6 +14,7 @@ mod resource_field;
 
 pub use enums::{Action, FieldType, SqlKind};
 pub use field::{CreateFieldInput, UpdateFieldInput};
+pub use ids::{FieldId, ResourceId};
 pub use patch::Patch;
 pub use permission::{CreatePermissionInput, UpdatePermissionInput};
 pub use resource::{CreateResourceInput, UpdateResourceInput};
