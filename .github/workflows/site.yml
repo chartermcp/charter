@@ -11,11 +11,13 @@ on:
   pull_request:
     paths:
       - "sites/charterapp.dev/**"
+      - "CHANGELOG.md"
       - ".github/workflows/site.yml"
   push:
     branches: [main]
     paths:
       - "sites/charterapp.dev/**"
+      - "CHANGELOG.md"
       - ".github/workflows/site.yml"
 
 permissions:

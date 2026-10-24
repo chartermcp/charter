@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "sites/charterapp.dev/**"
+      - "CHANGELOG.md"
       - ".github/workflows/site-deploy.yml"
   workflow_dispatch:
 
@@ -47,6 +48,9 @@ jobs:
       - name: Install dependencies
         working-directory: sites/charterapp.dev
         run: npm ci
+
+      - name: Sync changelog into site package
+        run: bash sites/charterapp.dev/scripts/sync-changelog.sh
 
       - name: Require Cloudflare secrets
         env:

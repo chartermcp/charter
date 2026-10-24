@@ -5,9 +5,11 @@
 FROM rust:1.99-bookworm AS builder
 WORKDIR /app
 RUN cargo install topcoat-cli --locked
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY assets ./assets
+# content/CHANGELOG.md is synced from the monorepo root before this build
+# (scripts/sync-changelog.sh); the Docker context is this directory only.
 COPY content ./content
 RUN cargo build --release \
   && topcoat asset bundle --release \

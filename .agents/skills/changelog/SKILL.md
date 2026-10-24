@@ -1,19 +1,24 @@
 ---
 name: changelog
-description: Write or update Charter's changelog. Use when adding entries for merged work, preparing a release (moving Unreleased into a version), or editing release notes. Covers CHANGELOG.md (Keep a Changelog 1.1.0) and the matching changelog page on charterapp.dev.
+description: Write or update Charter's changelog. Use when adding entries for merged work, preparing a release (moving Unreleased into a version), or editing release notes. Covers CHANGELOG.md (Keep a Changelog 1.1.0); the charterapp.dev changelog page reads that file.
 ---
 
 # Writing Charter's changelog
 
-Charter's changelog lives in two places that must say the same thing:
+**One source of truth:** `CHANGELOG.md` at the repo root.
 
-1. `CHANGELOG.md` at the repo root. The release workflow copies the
-   `## [X.Y.Z]` section for the tag into the GitHub release notes and fails
-   the release if that section is missing.
-2. `RELEASES` in `sites/charterapp.dev/src/changelog.rs`, rendered at
-   `charterapp.dev/changelog/`. Newest release first.
+- The release workflow copies the `## [X.Y.Z]` section for the tag into the
+  GitHub release notes and fails the release if that section is missing.
+- `sites/charterapp.dev` embeds and parses that same file for
+  `charterapp.dev/changelog/`. Do not duplicate release notes in Rust.
+- Local `cargo` syncs it via `build.rs`. Docker/Wrangler only see the site
+  package directory, so CI and `just site-*` run
+  `sites/charterapp.dev/scripts/sync-changelog.sh` first (writes
+  `content/CHANGELOG.md`, gitignored).
 
-Update both in the same change.
+When a release ships, also bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in
+`sites/charterapp.dev/src/site.rs` so install pills and docs match the latest
+released section (a site test fails if they drift).
 
 ## Format: Keep a Changelog 1.1.0
 
@@ -130,13 +135,9 @@ user-facing effect is unclear, ask instead of guessing.
 
 1. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, and add a new empty
    `## [Unreleased]` above it.
-2. Add a matching `Release` to the top of `RELEASES` in
-   `sites/charterapp.dev/src/changelog.rs`. Use the same summary paragraph and
-   the same sections and bullets, in the same order. Each section is a
-   `Section { title, items }`, and backticks inside the strings render as code.
-3. Bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` (ISO date) in
-   `sites/charterapp.dev/src/site.rs`.
-4. The workspace version bump itself is `just release-prep X.Y.Z` (see
+2. Bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` (ISO date) in
+   `sites/charterapp.dev/src/site.rs` to match that version heading.
+3. The workspace version bump itself is `just release-prep X.Y.Z` (see
    `docs/RELEASING.md`).
 
 ## Check your work
@@ -145,9 +146,6 @@ user-facing effect is unclear, ask instead of guessing.
 # The release workflow's extraction must print the new section's bullets.
 awk -v v="X.Y.Z" 'index($0, "## [" v "]") == 1 { f = 1; next } f && /^## \[/ { exit } f { print }' CHANGELOG.md
 
-# The site still builds cleanly.
-cd sites/charterapp.dev && cargo fmt --check && cargo clippy --all-targets -- -D warnings
+# Site parses CHANGELOG.md and asserts CHARTER_RELEASE matches the latest entry.
+cd sites/charterapp.dev && cargo test -q changelog && cargo fmt --check && cargo clippy --all-targets -- -D warnings
 ```
-
-Then compare `CHANGELOG.md` with `RELEASES` side by side and make sure every
-bullet matches.

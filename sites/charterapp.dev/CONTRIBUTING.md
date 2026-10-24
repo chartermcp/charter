@@ -66,12 +66,12 @@ snaapi/charter. The full deploy notes are in
 | `/docs/mutual-tls-cloudflare/` | Guides: mutual TLS with Cloudflare Authenticated Origin Pulls |
 | `/docs/vps-setup/` | Alias of `/docs/mutual-tls-cloudflare/` (former combined guide) |
 | `/docs/digitalocean-app-platform/` | Guides: DigitalOcean App Platform with managed Postgres |
-| `/changelog/` | Release history, kept in step with the root `CHANGELOG.md` |
+| `/changelog/` | Release history, parsed from the root `CHANGELOG.md` (synced into `content/` for Docker) |
 | `/health` | Container health |
 
 ## Open questions on docs stubs
 
-Each stub page has an **Open questions** block at the top, also listed in its frontmatter. Answer those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). The CLI reference at `content/docs/cli.md` is generated from clap via `charter dump-cli`; after changing CLI flags or help text, run `just site-cli-ref` from the repo root (and `just site-cli-ref-check` to verify). When a release ships, bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` and add the changelog entry.
+Each stub page has an **Open questions** block at the top, also listed in its frontmatter. Answer those before adding API specifics. Commands, flags and output on any page must come from the real binary (`charter --help`, a real `charter dev` run). The CLI reference at `content/docs/cli.md` is generated from clap via `charter dump-cli`; after changing CLI flags or help text, run `just site-cli-ref` from the repo root (and `just site-cli-ref-check` to verify). When a release ships, add the entry to the root `CHANGELOG.md`, then bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `src/site.rs` so install pills match (a site test fails if they drift from the latest changelog section).
 
 ## Design rules (summary)
 

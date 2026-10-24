@@ -50,6 +50,7 @@ sites/charterapp.dev/
   src/                  Topcoat app (pages, layout, docs)
   assets/               CSS, brand, fonts, favicons, OG
   content/docs/         Docs markdown (article source)
+  content/CHANGELOG.md  Copied from repo-root CHANGELOG.md before image build
   Dockerfile            linux/amd64 image for Containers
   worker/src/index.ts      Worker: `/install.sh` + Container proxy
   worker/src/install-sh.ts Shell text for GET /install.sh (curl|sh)
@@ -67,6 +68,9 @@ sites/charterapp.dev/
 
 `mockup/` and `mockup/design-source/` are design references and are not shipped.
 The Docker and Wrangler build context is this directory, not the monorepo root.
+Run `scripts/sync-changelog.sh` (or `just site-sync-changelog`) before
+`wrangler deploy` / `wrangler preview` / `docker build` so `content/CHANGELOG.md`
+is present in that context. GitHub Actions site workflows do this automatically.
 
 ---
 

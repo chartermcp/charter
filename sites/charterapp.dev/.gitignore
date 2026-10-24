@@ -8,3 +8,5 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+# Generated from the monorepo-root CHANGELOG.md (build.rs / sync-changelog.sh).
+/content/CHANGELOG.md

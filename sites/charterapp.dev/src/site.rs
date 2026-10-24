@@ -5,6 +5,10 @@
 pub const CHARTER_RELEASE: &str = "1.0.0-alpha.1";
 
 /// Date `CHARTER_RELEASE` was tagged, ISO 8601 as Keep a Changelog uses.
+/// Must match the latest `## [version] - date` in the root `CHANGELOG.md`
+/// (enforced by `changelog` tests). Not shown in UI; the changelog page reads
+/// the date from that file.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const CHARTER_RELEASE_DATE: &str = "2026-10-16";
 
 /// Shared Download target used by every Download button/link.

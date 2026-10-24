@@ -11,6 +11,8 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
+bash "$ROOT/scripts/sync-changelog.sh"
+
 TAG="${CHARTER_IMAGE_TAG:-charter-site:verify}"
 echo "Building $TAG from Dockerfile (this can take several minutes)..."
 docker build --platform linux/amd64 -t "$TAG" -f Dockerfile .

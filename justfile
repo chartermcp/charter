@@ -142,8 +142,12 @@ site-cli-ref-check:
         exit 1
     fi
 
+# Copy root CHANGELOG.md into the site package (needed before Docker/Wrangler).
+site-sync-changelog:
+    bash {{ site }}/scripts/sync-changelog.sh
+
 # Local Topcoat dev server for the marketing site.
-site-dev:
+site-dev: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
@@ -152,7 +156,7 @@ site-dev:
     topcoat dev
 
 # Release binary + asset bundle for the marketing site.
-site-build:
+site-build: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
@@ -161,7 +165,7 @@ site-build:
     topcoat asset bundle --release
 
 # Fast Wrangler dry-run (Worker bundle only; no Cloudflare auth, no Docker image).
-site-verify:
+site-verify: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
@@ -169,7 +173,7 @@ site-verify:
     npm run cf:verify
 
 # Deploy Worker + Container to Cloudflare (Docker + CLOUDFLARE_API_TOKEN or wrangler login).
-site-deploy:
+site-deploy: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
