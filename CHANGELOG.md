@@ -20,6 +20,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 - `charter import config` and `charter export` now default to `charter.toml`.
   `charter export` still will not replace an existing file.
 
+### Removed
+
+- Removed YAML as a registry config format. `charter import config` and `charter export` read and write TOML only, and a `.yaml` or `.yml` path is refused. The `charter export --format` flag and `CHARTER_EXPORT_FORMAT` are gone.
+
 ### Fixed
 
 - Fixed a bug where `charter.toml` saves weren’t being applied while SQLite was

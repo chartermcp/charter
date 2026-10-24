@@ -1,5 +1,5 @@
-//! Charter registry config: parse the registry format (YAML or TOML), store it
-//! in `resources` / `fields` / `permissions` / `webhooks`, and reconstruct it
+//! Charter registry config: parse the TOML registry format, store it in
+//! `resources` / `fields` / `permissions` / `webhooks`, and reconstruct it
 //! back out.
 //!
 //! Schema/DDL lives in the `db` crate (`crate::db::migrate`); this crate is purely
@@ -31,8 +31,9 @@ pub use store::Store;
 pub enum Error {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("yaml parse error: {0}")]
-    Yaml(#[from] serde_yaml_ng::Error),
+    /// The path ends in `.yaml` or `.yml`. Registry config is TOML.
+    #[error("{path} is YAML; registry config is a .toml file")]
+    YamlUnsupported { path: String },
     #[error("toml parse error: {0}")]
     Toml(#[from] toml::de::Error),
     #[error("toml serialize error: {0}")]
@@ -122,7 +123,7 @@ impl Error {
             }
             Self::Sqlx(_)
             | Self::Io(_)
-            | Self::Yaml(_)
+            | Self::YamlUnsupported { .. }
             | Self::Toml(_)
             | Self::TomlSerialize(_)
             | Self::Json(_)
@@ -141,45 +142,36 @@ impl Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Parse a YAML string into a `Config`. Unknown fields are ignored.
-pub fn from_yaml(s: &str) -> Result<Config> {
-    Ok(serde_yaml_ng::from_str(s)?)
-}
-
 /// Parse a TOML string into a `Config`.
 ///
-/// Accepts the same shape as [`from_yaml`]. TOML has no `null`, so optional
-/// keys are omitted rather than set null; every optional field defaults, so
-/// the two spellings are equivalent.
+/// TOML has no `null`, so optional keys are omitted rather than set null;
+/// every optional field defaults.
 pub fn from_toml(s: &str) -> Result<Config> {
     Ok(toml::from_str(s)?)
 }
 
-/// Read a config file from disk and parse it. A `.toml` extension selects the
-/// TOML parser; everything else (`.yaml`, `.yml`, no extension) is YAML.
+/// Read a TOML config file from disk.
+///
+/// A `.yaml` or `.yml` extension is refused before the file is read.
 pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Config> {
     let path = path.as_ref();
-    let is_toml = path
+    if path
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
-    let s = std::fs::read_to_string(path)?;
-    if is_toml {
-        from_toml(&s)
-    } else {
-        from_yaml(&s)
+        .is_some_and(|e| e.eq_ignore_ascii_case("yaml") || e.eq_ignore_ascii_case("yml"))
+    {
+        return Err(Error::YamlUnsupported {
+            path: path.display().to_string(),
+        });
     }
-}
-
-/// Serialize a `Config` back out to a YAML string.
-pub fn to_yaml(cfg: &Config) -> Result<String> {
-    Ok(serde_yaml_ng::to_string(cfg)?)
+    let s = std::fs::read_to_string(path)?;
+    from_toml(&s)
 }
 
 /// Serialize a `Config` back out to a TOML string.
 ///
-/// TOML has no `null`, so the optional keys YAML would emit as `~` are
-/// omitted instead — [`from_toml`] defaults them back on the way in.
+/// TOML has no `null`, so optional keys are omitted. [`from_toml`] defaults
+/// them back on the way in.
 pub fn to_toml(cfg: &Config) -> Result<String> {
     Ok(toml::to_string_pretty(cfg)?)
 }
@@ -189,73 +181,62 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const SAMPLE_YAML: &str = r#"
-resources:
-  - name: posts
-    description: "Blog posts"
-    enabled: true
-    fields:
-      - field: title
-        required: true
-        sortable: true
-        searchable: true
-        defaultValue: "Untitled"
-        validations:
-          - { rule: minLength, value: 3 }
-          - { rule: maxLength, value: 200 }
-      - field: status
-        required: true
-      - field: author_id
-        required: true
-  - name: users
-    description: "User profiles"
-    readOnly: true
+    const SAMPLE_TOML: &str = r#"
+[[resources]]
+name = "posts"
+description = "Blog posts"
+enabled = true
+fields = [
+  { field = "title", required = true, sortable = true, searchable = true, defaultValue = "Untitled", validations = [{ rule = "minLength", value = 3 }, { rule = "maxLength", value = 200 }] },
+  { field = "status", required = true },
+  { field = "author_id", required = true },
+]
 
-fields:
-  - name: title
-    type: string
-  - name: status
-    type: enum
-    enumValues: [draft, review, published]
-  - name: author_id
-    type: relation
-    relations:
-      resource: users
-      field: id
-      type: many-to-one
-      name: author
+[[resources]]
+name = "users"
+description = "User profiles"
+readOnly = true
 
-permissions:
-  - resourceName: posts
-    role: public
-    action: read
-    fields: [id, title]
-    filters:
-      - { field: status, operator: eq, value: published }
-  - resourceName: posts
-    role: user
-    action: create
-    fields: [title, status, author_id]
-    checks:
-      - { field: author_id, operator: eq, claim: id }
+[[fields]]
+name = "title"
+type = "string"
 
-webhooks:
-  - name: posts-to-slack
-    url: https://hooks.example.com/charter/posts
-    eventPattern: posts.*
-    enabled: true
-    headers:
-      X-Source: charter
-    retryConfig:
-      maxAttempts: 5
-      backoffMultiplier: 2
-      initialDelayMs: 1000
-      maxDelayMs: 300000
+[[fields]]
+name = "status"
+type = "enum"
+enumValues = ["draft", "review", "published"]
+
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "users", field = "id", type = "many-to-one", name = "author" }
+
+[[permissions]]
+resourceName = "posts"
+role = "public"
+action = "read"
+fields = ["id", "title"]
+filters = [{ field = "status", operator = "eq", value = "published" }]
+
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "create"
+fields = ["title", "status", "author_id"]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[webhooks]]
+name = "posts-to-slack"
+url = "https://hooks.example.com/charter/posts"
+eventPattern = "posts.*"
+enabled = true
+headers = { X-Source = "charter" }
+retryConfig = { maxAttempts = 5, backoffMultiplier = 2.0, initialDelayMs = 1000, maxDelayMs = 300000 }
 "#;
 
     #[test]
-    fn parses_sample_yaml() {
-        let cfg = from_yaml(SAMPLE_YAML).expect("parse");
+    fn parses_sample_toml() {
+        let cfg = from_toml(SAMPLE_TOML).expect("parse");
 
         assert_eq!(cfg.resources.len(), 2);
         assert_eq!(cfg.resources[0].name, "posts");
@@ -297,16 +278,8 @@ webhooks:
     }
 
     #[test]
-    fn round_trips_through_yaml() {
-        let cfg = from_yaml(SAMPLE_YAML).expect("parse");
-        let s = to_yaml(&cfg).expect("serialize");
-        let again = from_yaml(&s).expect("reparse");
-        assert_eq!(cfg, again);
-    }
-
-    #[test]
     fn round_trips_through_toml() {
-        let cfg = from_yaml(SAMPLE_YAML).expect("parse");
+        let cfg = from_toml(SAMPLE_TOML).expect("parse");
         let s = to_toml(&cfg).expect("serialize");
         let again = from_toml(&s).expect("reparse");
         assert_eq!(cfg, again);
@@ -316,7 +289,7 @@ webhooks:
     /// trip TOML's values-before-tables ordering rule.
     #[test]
     fn round_trips_the_reference_example_through_toml() {
-        let cfg = from_yaml(include_str!("../../../../examples/config.yaml")).expect("parse yaml");
+        let cfg = from_toml(include_str!("../../../../examples/config.toml")).expect("parse toml");
         let s = to_toml(&cfg).expect("serialize");
         let again = from_toml(&s).expect("reparse");
         assert_eq!(cfg, again);
@@ -324,11 +297,11 @@ webhooks:
 
     #[test]
     fn defaults_apply_when_keys_missing() {
-        let yaml = r"
-resources:
-  - name: posts
-";
-        let cfg = from_yaml(yaml).expect("parse");
+        let toml = r#"
+[[resources]]
+name = "posts"
+"#;
+        let cfg = from_toml(toml).expect("parse");
         let r = &cfg.resources[0];
         assert!(r.enabled, "enabled defaults to true");
         assert!(!r.read_only);
@@ -338,43 +311,41 @@ resources:
 
     #[test]
     fn empty_config_parses() {
-        let cfg = from_yaml("").expect("parse");
+        let cfg = from_toml("").expect("parse");
         assert!(cfg.resources.is_empty());
         assert!(cfg.fields.is_empty());
         assert!(cfg.permissions.is_empty());
         assert!(cfg.webhooks.is_empty());
     }
 
-    /// The two reference examples in `examples/` must describe the same registry.
     #[test]
-    fn toml_example_matches_yaml_example() {
-        let yaml = from_yaml(include_str!("../../../../examples/config.yaml")).expect("parse yaml");
-        let toml = from_toml(include_str!("../../../../examples/config.toml")).expect("parse toml");
-        assert_eq!(yaml, toml);
-    }
-
-    #[test]
-    fn from_path_picks_parser_by_extension() {
+    fn from_path_reads_toml() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        let yaml = from_path(dir.join("config.yaml")).expect("parse yaml path");
-        let toml = from_path(dir.join("config.toml")).expect("parse toml path");
-        assert!(!yaml.resources.is_empty());
-        assert_eq!(yaml, toml);
+        let cfg = from_path(dir.join("config.toml")).expect("parse toml path");
+        assert!(!cfg.resources.is_empty());
     }
 
     #[test]
-    fn webhook_null_fields_parse() {
-        let yaml = r#"
-webhooks:
-  - name: catch-all
-    url: https://audit.example
-    eventPattern: "*"
-    enabled: false
-    headers: null
-    retryConfig: null
-    fieldIds: null
+    fn from_path_refuses_yaml_extensions() {
+        for path in ["charter.yaml", "charter.yml", "CHARTER.YAML"] {
+            let err = from_path(path).expect_err("yaml is refused");
+            assert!(
+                matches!(err, Error::YamlUnsupported { .. }),
+                "{path}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn omitted_webhook_keys_stay_absent() {
+        let toml = r#"
+[[webhooks]]
+name = "catch-all"
+url = "https://audit.example"
+eventPattern = "*"
+enabled = false
 "#;
-        let cfg = from_yaml(yaml).expect("parse");
+        let cfg = from_toml(toml).expect("parse");
         let w = &cfg.webhooks[0];
         assert!(w.headers.is_none());
         assert!(w.retry_config.is_none());

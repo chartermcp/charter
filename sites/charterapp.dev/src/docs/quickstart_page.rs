@@ -123,7 +123,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             <section>
                 <h2>"Load a config"</h2>
                 <p>
-                    "Describe your resources, fields and permissions in a YAML or TOML file, then import it. Without "
+                    "Describe your resources, fields and permissions in a TOML file, then import it. Without "
                     <code>"--apply"</code>
                     " the import is a dry run that only reports what would change."
                 </p>

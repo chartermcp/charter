@@ -1,6 +1,6 @@
 //! Wire DTOs for resources, fields, and permissions.
 //!
-//! Shared by the HTTP metadata API, the MCP tool surface, and the YAML config
+//! Shared by the HTTP metadata API, the MCP tool surface, and the TOML config
 //! importer, along with the range limits in [`limits`].
 
 mod enums;

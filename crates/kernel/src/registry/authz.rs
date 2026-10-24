@@ -336,7 +336,7 @@ fn timestamp_text(value: &Value) -> Option<String> {
     crate::db::is_timestamp_literal(&text).then_some(text)
 }
 
-/// A permission's literals come from hand-authored YAML/JSON, where `"10"` is
+/// A permission's literals come from hand-authored TOML/JSON, where `"10"` is
 /// a common way to write a number, so a numeric string counts.
 fn as_number(value: &Value) -> Option<f64> {
     match value {

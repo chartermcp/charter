@@ -198,7 +198,6 @@ That also means `OTEL_SERVICE_NAME` has no effect, despite being an OTel convent
 | `CHARTER_CONFIG_PATH` | `--path` on `import config`, `--config` on `dev` | `charter.toml` | Registry file to import, and the file `charter dev` mirrors. The flag wins over the variable, and the variable wins over the default. |
 | `CHARTER_EXPORT_PATH` | `--path` on `export` | `charter.toml` | Where `charter export` writes. An existing file is still refused. |
 | `CHARTER_NO_WATCH` | `--no-watch` on `dev` | `false` | Stops `charter dev` from reading or writing the registry file. Same truthy parser as `CHARTER_DISABLE_WORKER`. |
-| `CHARTER_EXPORT_FORMAT` | `--format` on `export` | `toml` | `yaml` or `toml`. |
 
 `charter setup` also reads `PATH`, and `PATHEXT` on Windows, to work out whether the `claude`,
 `codex` and `gemini` CLIs are installed, so it can tailor its registration hints. Neither is

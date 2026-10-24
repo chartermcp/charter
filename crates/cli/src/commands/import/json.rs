@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn config_imported_omits_deleted_when_not_pruning() {
         let doc = ConfigImported {
-            path: "charter.yaml",
+            path: "charter.toml",
             created: 1,
             updated: 0,
             unchanged: 2,

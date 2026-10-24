@@ -404,15 +404,15 @@ fn diff_permissions(file: &[Permission], live: &[Permission]) -> Vec<PermissionE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry_config::from_yaml;
+    use crate::registry_config::from_toml;
 
     fn resource(name: &str, description: &str) -> String {
-        format!("resources:\n  - name: {name}\n    description: {description}\n")
+        format!("[[resources]]\nname = \"{name}\"\ndescription = \"{description}\"\n")
     }
 
     #[test]
     fn an_empty_database_creates_everything_in_the_file() {
-        let file = from_yaml(&resource("posts", "Blog posts")).unwrap();
+        let file = from_toml(&resource("posts", "Blog posts")).unwrap();
         let plan = diff(&file, &Config::default());
 
         assert_eq!(plan.resource_counts().created, 1);
@@ -423,11 +423,11 @@ mod tests {
 
     #[test]
     fn equivalent_configs_have_no_creates_updates_or_orphans() {
-        let cfg = from_yaml(&resource("posts", "Blog posts")).unwrap();
+        let cfg = from_toml(&resource("posts", "Blog posts")).unwrap();
         assert!(configs_equivalent(&cfg, &cfg));
 
-        let live = from_yaml(
-            "resources:\n  - name: posts\n    description: Blog posts\n  - name: drafts\n",
+        let live = from_toml(
+            "[[resources]]\nname = \"posts\"\ndescription = \"Blog posts\"\n\n[[resources]]\nname = \"drafts\"\n",
         )
         .unwrap();
         assert!(!configs_equivalent(&cfg, &live));
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn matching_rows_are_unchanged() {
-        let cfg = from_yaml(&resource("posts", "Blog posts")).unwrap();
+        let cfg = from_toml(&resource("posts", "Blog posts")).unwrap();
         let plan = diff(&cfg, &cfg);
 
         assert_eq!(plan.resource_counts().unchanged, 1);
@@ -446,8 +446,8 @@ mod tests {
 
     #[test]
     fn a_changed_description_is_updated() {
-        let file = from_yaml(&resource("posts", "New copy")).unwrap();
-        let live = from_yaml(&resource("posts", "Old copy")).unwrap();
+        let file = from_toml(&resource("posts", "New copy")).unwrap();
+        let live = from_toml(&resource("posts", "Old copy")).unwrap();
         let plan = diff(&file, &live);
 
         assert_eq!(plan.resource_counts().updated, 1);
@@ -456,9 +456,9 @@ mod tests {
 
     #[test]
     fn a_live_row_missing_from_the_file_would_remain() {
-        let file = from_yaml(&resource("posts", "Blog posts")).unwrap();
-        let live = from_yaml(
-            "resources:\n  - name: posts\n    description: Blog posts\n  - name: drafts\n",
+        let file = from_toml(&resource("posts", "Blog posts")).unwrap();
+        let live = from_toml(
+            "[[resources]]\nname = \"posts\"\ndescription = \"Blog posts\"\n\n[[resources]]\nname = \"drafts\"\n",
         )
         .unwrap();
         let plan = diff(&file, &live);
@@ -475,12 +475,12 @@ mod tests {
 
     #[test]
     fn field_definitions_diff_by_name() {
-        let file = from_yaml(
-            "fields:\n  - name: title\n    type: string\n  - name: body\n    type: text\n",
+        let file = from_toml(
+            "[[fields]]\nname = \"title\"\ntype = \"string\"\n\n[[fields]]\nname = \"body\"\ntype = \"text\"\n",
         )
         .unwrap();
-        let live = from_yaml(
-            "fields:\n  - name: title\n    type: string\n  - name: slug\n    type: string\n",
+        let live = from_toml(
+            "[[fields]]\nname = \"title\"\ntype = \"string\"\n\n[[fields]]\nname = \"slug\"\ntype = \"string\"\n",
         )
         .unwrap();
         let plan = diff(&file, &live);
@@ -492,12 +492,12 @@ mod tests {
 
     #[test]
     fn bindings_and_permissions_diff_by_composite_key() {
-        let file = from_yaml(
-            "resources:\n  - name: posts\n    fields:\n      - field: title\n      - field: body\npermissions:\n  - resourceName: posts\n    role: public\n    action: read\n",
+        let file = from_toml(
+            "[[resources]]\nname = \"posts\"\nfields = [{ field = \"title\" }, { field = \"body\" }]\n\n[[permissions]]\nresourceName = \"posts\"\nrole = \"public\"\naction = \"read\"\n",
         )
         .unwrap();
-        let live = from_yaml(
-            "resources:\n  - name: posts\n    fields:\n      - field: title\n        required: true\n      - field: slug\npermissions:\n  - resourceName: posts\n    role: public\n    action: read\n  - resourceName: posts\n    role: admin\n    action: delete\n",
+        let live = from_toml(
+            "[[resources]]\nname = \"posts\"\nfields = [{ field = \"title\", required = true }, { field = \"slug\" }]\n\n[[permissions]]\nresourceName = \"posts\"\nrole = \"public\"\naction = \"read\"\n\n[[permissions]]\nresourceName = \"posts\"\nrole = \"admin\"\naction = \"delete\"\n",
         )
         .unwrap();
         let plan = diff(&file, &live);
@@ -520,15 +520,15 @@ mod tests {
 
     #[test]
     fn webhooks_diff_by_name() {
-        let file = from_yaml(
-            "webhooks:\n  - name: posts-to-slack\n    url: https://hooks.example/a\n    \
-             eventPattern: posts.*\n",
+        let file = from_toml(
+            "[[webhooks]]\nname = \"posts-to-slack\"\nurl = \"https://hooks.example/a\"\n\
+             eventPattern = \"posts.*\"\n",
         )
         .unwrap();
-        let live = from_yaml(
-            "webhooks:\n  - name: posts-to-slack\n    url: https://hooks.example/a\n    \
-             eventPattern: posts.*\n  - name: audit\n    url: https://hooks.example/b\n    \
-             eventPattern: \"*\"\n",
+        let live = from_toml(
+            "[[webhooks]]\nname = \"posts-to-slack\"\nurl = \"https://hooks.example/a\"\n\
+             eventPattern = \"posts.*\"\n\n[[webhooks]]\nname = \"audit\"\nurl = \
+             \"https://hooks.example/b\"\neventPattern = \"*\"\n",
         )
         .unwrap();
         let plan = diff(&file, &live);

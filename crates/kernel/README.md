@@ -24,7 +24,7 @@ adapt.
 | `types` | Wire DTOs and value objects for registry mutations (`FieldType`, `Action`, `RetryPolicy`, …) |
 | `validation` | Shared validators and JSON:API error shapes |
 | `registry` | Validate-then-persist for resources, fields, bindings, permissions; authz helpers |
-| `registry_config` | YAML/TOML config ↔ DB sync, export, diff |
+| `registry_config` | TOML config ↔ DB sync, export, diff |
 | `db` | `Database` port, row types, repositories, migrations, auth tables |
 | `v1` | Data-plane `ResourceService`, actor/context, query parsing (HTTP handlers live in `server`) |
 | `ledger` | Append-only audit port and backends (HTTP handlers live in `server`) |

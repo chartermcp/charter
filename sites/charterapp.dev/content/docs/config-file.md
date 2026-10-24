@@ -2,12 +2,12 @@
 eyebrow: Define
 title: Config file
 lead: One file describes resources, fields, relations, roles and permissions.
-description: The Charter config file. Import and export resources, fields, permissions and webhooks as TOML or YAML.
+description: The Charter config file. Import and export resources, fields, permissions and webhooks as TOML.
 next_href: /docs/resources/
 next_title: Resources
 ---
 
-The config file is the only copy of your API definition. Charter reads it, applies it to the database, and serves Model Context Protocol (MCP), Representational State Transfer (REST), OpenAPI and docs from that definition. There is no schema version field. The conventional name is `charter.toml`. YAML works too when the path ends in `.yaml` or `.yml`.
+The config file is the only copy of your API definition. Charter reads it, applies it to the database, and serves Model Context Protocol (MCP), Representational State Transfer (REST), OpenAPI and docs from that definition. There is no schema version field. The file is TOML. The conventional name is `charter.toml`. A path ending in `.yaml` or `.yml` is refused.
 
 > [!INFO]
 > Whole-registry import and export are CLI only. The HTTP registry at `/registry/...` is per-entity create, read, update and delete for operators.
@@ -25,14 +25,9 @@ Four top-level arrays. Roles are not a section of their own. Import creates a ro
 
 Keys in the file use camelCase (`resourceName`, `allowAnonymousAccess`, `defaultValue`, `eventPattern`, `retryConfig`).
 
-## Formats
+## Format
 
-`charter import config` picks the parser from the file extension:
-
-- `.toml` → TOML
-- anything else (including `.yaml` / `.yml`) → YAML
-
-`charter export` writes TOML by default. Pass `--format yaml`, or set `CHARTER_EXPORT_FORMAT=yaml`, for YAML. An existing export path is never overwritten. The command fails instead.
+`charter import config` reads TOML. `charter export` writes TOML. An existing export path is never overwritten. The command fails instead.
 
 TOML has no `null`. Omit optional keys rather than writing null. Floats such as `backoffMultiplier` must be written `2.0`, not `2`.
 
@@ -58,7 +53,6 @@ Export the running definition:
 
 ```sh
 charter export
-charter export --path ./charter.yaml --format yaml
 ```
 
 `charter export` still refuses to replace a file that already exists. See the [CLI](/docs/cli/) reference for every flag.
@@ -67,7 +61,7 @@ charter export --path ./charter.yaml --format yaml
 
 `charter dev` keeps `charter.toml` and the database in step. The file is created from the database when it is missing. Saving the file applies it to the database. A resource, field, permission, or webhook added from the CLI, the HTTP API, or MCP is written back into the file.
 
-Pass `--config` to use another path. The format follows the extension. `.toml` is TOML, and anything else is YAML. `CHARTER_CONFIG_PATH` sets this path too, the same variable `charter import config` reads.
+Pass `--config` to use another TOML path. A path ending in `.yaml` or `.yml` is refused. `CHARTER_CONFIG_PATH` sets this path too, the same variable `charter import config` reads.
 
 Pass `--no-watch`, or set `CHARTER_NO_WATCH`, to leave the file alone. `charter serve` does not watch a config file.
 

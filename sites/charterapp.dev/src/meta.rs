@@ -39,7 +39,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         },
         "/docs/config-file" => PageMeta {
             title: "Config file — Charter docs",
-            description: "The Charter config file. Import and export resources, fields, permissions and webhooks as TOML or YAML.",
+            description: "The Charter config file. Import and export resources, fields, permissions and webhooks as TOML.",
         },
         "/docs/resources" => PageMeta {
             title: "Resources — Charter docs",

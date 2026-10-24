@@ -66,7 +66,7 @@ pub(crate) fn binding_input(b: &FieldBinding) -> crate::types::AttachFieldInput 
 /// Renders a `GeneratedFrom` as the JSON shape stored in the
 /// `generated_from` column and checked by
 /// `crate::registry::rules::check_binding_shape`: `source_field` in `snake_case`,
-/// unlike the camelCase `GeneratedFrom` derives for YAML/TOML.
+/// unlike the camelCase `GeneratedFrom` derives for TOML.
 pub(crate) fn generated_from_value(g: &GeneratedFrom) -> Value {
     let mut obj = serde_json::Map::new();
     obj.insert(
@@ -415,16 +415,16 @@ mod tests {
     #[test]
     fn homes_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_yaml(include_str!("../../../../examples/homes.yaml"))
-                .expect("parse yaml");
+            crate::registry_config::from_toml(include_str!("../../../../examples/homes.toml"))
+                .expect("parse toml");
         assert_config_validates(&cfg);
     }
 
     #[test]
     fn config_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_yaml(include_str!("../../../../examples/config.yaml"))
-                .expect("parse yaml");
+            crate::registry_config::from_toml(include_str!("../../../../examples/config.toml"))
+                .expect("parse toml");
         assert_config_validates(&cfg);
     }
 }

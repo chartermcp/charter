@@ -503,26 +503,28 @@ fn event_affects_config(event: &notify::Event, config: &Path) -> bool {
     event.paths.iter().any(|p| p.file_name() == Some(name))
 }
 
-fn is_toml(path: &Path) -> bool {
+fn is_yaml(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
 }
 
 fn parse_config(path: &Path, text: &str) -> kernel::registry_config::Result<Config> {
-    if is_toml(path) {
-        kernel::registry_config::from_toml(text)
-    } else {
-        kernel::registry_config::from_yaml(text)
+    if is_yaml(path) {
+        return Err(kernel::registry_config::Error::YamlUnsupported {
+            path: path.display().to_string(),
+        });
     }
+    kernel::registry_config::from_toml(text)
 }
 
 fn serialize(path: &Path, cfg: &Config) -> kernel::registry_config::Result<String> {
-    if is_toml(path) {
-        kernel::registry_config::to_toml(cfg)
-    } else {
-        kernel::registry_config::to_yaml(cfg)
+    if is_yaml(path) {
+        return Err(kernel::registry_config::Error::YamlUnsupported {
+            path: path.display().to_string(),
+        });
     }
+    kernel::registry_config::to_toml(cfg)
 }
 
 fn read_to_string(path: &Path) -> crate::Result<Option<String>> {
@@ -607,7 +609,7 @@ fn reconcile_failed(path: &Path, err: &kernel::registry_config::Error) -> crate:
             "a field in the database is still bound",
         ),
         kernel::registry_config::Error::Io(_)
-        | kernel::registry_config::Error::Yaml(_)
+        | kernel::registry_config::Error::YamlUnsupported { .. }
         | kernel::registry_config::Error::Toml(_)
         | kernel::registry_config::Error::TomlSerialize(_)
         | kernel::registry_config::Error::Validation { .. }

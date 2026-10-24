@@ -249,13 +249,6 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
     })
 }
 
-/// Convenience: export and serialize directly to a YAML string. See
-/// [`crate::registry_config::Store::export_yaml`] for the public entry point.
-pub(crate) async fn export_yaml(pool: &Pool, telemetry: &otel::Handle) -> Result<String> {
-    let cfg = export(pool, telemetry).await?;
-    Ok(serde_yaml_ng::to_string(&cfg)?)
-}
-
 #[derive(sqlx::FromRow)]
 struct FieldDefRow {
     name: String,

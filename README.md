@@ -22,7 +22,7 @@ charter dev                       # seeds a local admin and prints a curl
 `charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API. If you'd rather skip MCP, use the CLI or import a config file:
 
 ```sh
-charter import config --path examples/config.yaml --apply
+charter import config --path examples/config.toml --apply
 ```
 
 Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files written by `charter setup` (when you switch `.env` to the matching Postgres URL) are for local development only. Do not reuse them outside a laptop or CI sandbox.
@@ -41,7 +41,7 @@ Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files wr
 
 ### One definition, every interface
 
-- Describe resources, fields, validation and permissions in one YAML or TOML file, or build them up from the CLI or MCP
+- Describe resources, fields, validation and permissions in one TOML file, or build them up from the CLI or MCP
 - REST endpoints under `/v1/{resource}` as soon as a resource exists: list, get, create, replace (`PUT`), update (`PATCH`) and delete. Bodies and errors follow JSON:API
 - An OpenAPI 3.1 spec at `/openapi.json` and `/openapi.yaml`, generated from the same definition, so it matches the API
 - Reference docs at `/docs`, with a try-it panel that sends real requests
@@ -77,7 +77,7 @@ Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files wr
 
 ### Config as code
 
-- `charter export` writes the live registry to TOML or YAML, so you can review and commit it
+- `charter export` writes the live registry to TOML, so you can review and commit it
 - `charter import config` checks the whole file before writing anything. A binding to an undeclared field or a permission on a missing resource is reported by name
 - Without `--apply`, an import is a dry run that lists what would be created, updated or left unchanged
 - Every CLI error prints a stable code and exits with a status for its category ([docs/cli-errors.md](docs/cli-errors.md)). `--json` makes output, errors included, machine-readable

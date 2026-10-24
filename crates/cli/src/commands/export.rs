@@ -6,34 +6,14 @@ use crate::output;
 const EXAMPLES: &str = "\
 Examples:
   charter export
-  charter export --path ./charter.yaml --format yaml
+  charter export --path ./out.toml
   CHARTER_EXPORT_PATH=./out.toml charter export";
-
-/// Serialization format for the exported configuration file.
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExportFormat {
-    Yaml,
-    Toml,
-}
-
-impl ExportFormat {
-    /// Serialize `cfg` in this format.
-    fn serialize(
-        self,
-        cfg: &kernel::registry_config::Config,
-    ) -> kernel::registry_config::Result<String> {
-        match self {
-            Self::Yaml => kernel::registry_config::to_yaml(cfg),
-            Self::Toml => kernel::registry_config::to_toml(cfg),
-        }
-    }
-}
 
 /// Export the live configuration to a file
 ///
 /// Reconstructs the resources, fields, permissions, and webhooks currently in
 /// the database named by DATABASE_URL as a TOML configuration file — the
-/// inverse of `charter import config`. Pass --format yaml for YAML instead.
+/// inverse of `charter import config`.
 ///
 /// An existing file is never overwritten: the command fails instead, so a
 /// stale export cannot silently replace a file you meant to keep.
@@ -56,17 +36,6 @@ pub(crate) struct ExportArgs {
         default_value = "charter.toml"
     )]
     pub path: std::path::PathBuf,
-
-    /// Output format
-    // Not an `Option`: the default lives in the clap definition, where
-    // `--help` shows it, rather than in `run`.
-    #[arg(
-        long,
-        value_name = "FORMAT",
-        env = "CHARTER_EXPORT_FORMAT",
-        default_value = "toml"
-    )]
-    pub format: ExportFormat,
 }
 
 impl ExportArgs {
@@ -106,7 +75,7 @@ impl ExportArgs {
                 }
             };
 
-            let contents = match self.format.serialize(&cfg) {
+            let contents = match kernel::registry_config::to_toml(&cfg) {
                 Ok(contents) => contents,
                 Err(e) => {
                     return Err(crate::CliError::new(
@@ -144,8 +113,8 @@ mod tests {
 
     use super::*;
 
-    /// Standalone parser to exercise flag defaults without the whole
-    /// `charter` command tree in the way.
+    /// Standalone parser so these tests don't need the whole `charter`
+    /// command tree.
     #[derive(clap::Parser, Debug)]
     struct OnlyExport {
         #[command(flatten)]
@@ -169,36 +138,15 @@ mod tests {
         );
         assert_eq!(parse(&["export"]).path, expected);
         assert_eq!(
-            parse(&["export", "--path", "other.yaml"]).path,
-            std::path::PathBuf::from("other.yaml")
+            parse(&["export", "--path", "other.toml"]).path,
+            std::path::PathBuf::from("other.toml")
         );
     }
 
     #[test]
-    fn the_format_defaults_to_toml() {
-        assert_eq!(
-            parse(&["export", "--path", "charter.yaml"]).format,
-            ExportFormat::Toml,
-            "the path's extension does not choose the format; the default does"
-        );
-    }
-
-    #[test]
-    fn the_format_flag_overrides_the_default() {
-        assert_eq!(
-            parse(&["export", "--path", "out.txt", "--format", "yaml"]).format,
-            ExportFormat::Yaml
-        );
-    }
-
-    #[test]
-    fn serializes_in_the_requested_format() {
-        let cfg = kernel::registry_config::from_yaml("resources:\n  - name: posts\n").unwrap();
-
-        let yaml = ExportFormat::Yaml.serialize(&cfg).unwrap();
-        assert_eq!(kernel::registry_config::from_yaml(&yaml).unwrap(), cfg);
-
-        let toml = ExportFormat::Toml.serialize(&cfg).unwrap();
+    fn serializes_as_toml() {
+        let cfg = kernel::registry_config::from_toml("[[resources]]\nname = \"posts\"\n").unwrap();
+        let toml = kernel::registry_config::to_toml(&cfg).unwrap();
         assert_eq!(kernel::registry_config::from_toml(&toml).unwrap(), cfg);
     }
 }

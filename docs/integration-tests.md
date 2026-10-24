@@ -17,7 +17,7 @@ required `--features pro`).
 | Postgres | Prefer a migrated database. The old harness used `TEST_DATABASE_URL` or started `postgres:17-alpine` via testcontainers. |
 | SQLite | Some scenarios used an in-memory or file-backed SQLite pool (`sqlite:./charter.db` is the product default). |
 | Binary / server | Run `charter serve` or `charter dev` (or an equivalent HTTP stack) so the paths below resolve. Default listen: `http://127.0.0.1:3000`. |
-| Fixture | [`examples/homes.yaml`](../examples/homes.yaml) — properties / favorites / users registry used by most `/v1` scenarios. |
+| Fixture | [`examples/homes.toml`](../examples/homes.toml) — properties / favorites / users registry used by most `/v1` scenarios. |
 | Roles in homes | Typical signup roles: `public`, `user`, `agent` (see `signup_homes_roles` in the old harness). |
 | Session cookie | Name: `charter_auth_session_token`. Set by sign-up / sign-in (opaque, long-lived refresh material). |
 | Access token | Short-lived PASETO v4.local (`v4.local.…`). Returned in `meta.accessToken` on sign-in / refresh / exchange; optional cookie `charter_access_token` (`Max-Age` ≈ TTL). Prefer `Authorization: Bearer <paseto>` on `/v1`. |
@@ -53,7 +53,7 @@ Response `201`: `data.type` = `apiKey`, plaintext once under `meta.key`.
 Import the homes registry (admin or `charter import config`):
 
 ```sh
-charter import config --path examples/homes.yaml --apply
+charter import config --path examples/homes.toml --apply
 ```
 
 Or equivalent `POST`/`PATCH` under `/registry/*` while authenticated as admin.
@@ -245,7 +245,7 @@ JSON:API CRUD against registry resources. Homes fixture unless noted.
 
 ### `list_read_authorization` (HTTP)
 
-**Setup / resources:** Import `examples/homes.yaml`; roles public / user / agent.
+**Setup / resources:** Import `examples/homes.toml`; roles public / user / agent.
 
 **Requests / steps:**
 
@@ -770,7 +770,7 @@ Admin Bearer. Flat JSON bodies.
 
 ### `the_config_and_http_validators_share_one_attempt_cap` (Non-HTTP)
 
-**Setup / resources:** In-process comparison of YAML/config validator vs HTTP validator constants.
+**Setup / resources:** In-process comparison of the config validator vs HTTP validator constants.
 
 **Procedure:**
 
@@ -1038,7 +1038,7 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 ### `import_homes_registry_loads_resource_graph_on_sqlite` (Non-HTTP)
 
-**Setup / resources:** SQLite + examples/homes.yaml.
+**Setup / resources:** SQLite + examples/homes.toml.
 
 **Procedure:**
 
@@ -1105,7 +1105,7 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 
 ### `an_import_spans_every_registry_table_it_writes` (Non-HTTP)
 
-**Setup / resources:** Postgres pool + otel test Recorder; homes or equivalent YAML.
+**Setup / resources:** Postgres pool + otel test Recorder; homes or an equivalent TOML config.
 
 **Procedure:**
 

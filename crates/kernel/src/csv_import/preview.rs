@@ -216,7 +216,7 @@ mod tests {
         }
     }
 
-    /// Mirrors the `properties` resource shape from `examples/homes.yaml`.
+    /// Mirrors the `properties` resource shape from `examples/homes.toml`.
     fn properties_writable_fields() -> Vec<ResourceField> {
         vec![
             ResourceField {

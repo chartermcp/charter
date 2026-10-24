@@ -16,7 +16,7 @@ use crate::registry_config::{Error, Result};
 const fn error_kind(err: &Error) -> &'static str {
     match err {
         Error::Io(_) => "io",
-        Error::Yaml(_) => "yaml",
+        Error::YamlUnsupported { .. } => "yaml",
         Error::Toml(_) | Error::TomlSerialize(_) => "toml",
         Error::Json(_) => "json",
         Error::UnknownResource(_) => "unknown_resource",

@@ -43,15 +43,10 @@ impl Store {
 
     /// Read the registry tables and reconstruct a [`Config`].
     ///
-    /// The result is deterministic (sorted by name / role / action) so YAML
-    /// diffs stay stable.
+    /// The result is deterministic (sorted by name / role / action) so repeated
+    /// exports of an unchanged registry match.
     pub async fn export(&self) -> Result<Config> {
         export::export(&self.pool, &self.telemetry).await
-    }
-
-    /// Convenience: [`Store::export`] serialized directly to a YAML string.
-    pub async fn export_yaml(&self) -> Result<String> {
-        export::export_yaml(&self.pool, &self.telemetry).await
     }
 
     /// Applies `cfg` to the database: upserts registry rows and creates a data
@@ -105,40 +100,41 @@ impl Store {
 mod tests {
     use super::*;
     use crate::db::{ConnectOptions, connect, migrate};
-    use crate::registry_config::from_yaml;
+    use crate::registry_config::from_toml;
 
-    const POSTS_WITH_BODY: &str = r"
-resources:
-  - name: posts
-    fields:
-      - field: title
-      - field: body
-fields:
-  - name: body
-    type: text
-  - name: title
-    type: string
-";
+    const POSTS_WITH_BODY: &str = r#"
+[[resources]]
+name = "posts"
+fields = [{ field = "title" }, { field = "body" }]
 
-    const POSTS_TITLE_ONLY: &str = r"
-resources:
-  - name: posts
-    fields:
-      - field: title
-fields:
-  - name: title
-    type: string
-";
+[[fields]]
+name = "body"
+type = "text"
 
-    const BINDS_MISSING_FIELD: &str = r"
-resources:
-  - name: posts
-    fields:
-      - field: bio
-fields:
-  - name: title
-    type: string
-";
+[[fields]]
+name = "title"
+type = "string"
+"#;
+
+    const POSTS_TITLE_ONLY: &str = r#"
+[[resources]]
+name = "posts"
+fields = [{ field = "title" }]
+
+[[fields]]
+name = "title"
+type = "string"
+"#;
+
+    const BINDS_MISSING_FIELD: &str = r#"
+[[resources]]
+name = "posts"
+fields = [{ field = "bio" }]
+
+[[fields]]
+name = "title"
+type = "string"
+"#;
 
     async fn memory_store() -> Store {
         let options = ConnectOptions::new("sqlite::memory:").with_max_connections(1);
@@ -154,7 +150,7 @@ fields:
     #[tokio::test]
     async fn an_imported_field_survives_export() {
         let store = memory_store().await;
-        let cfg = from_yaml(POSTS_WITH_BODY).expect("parse");
+        let cfg = from_toml(POSTS_WITH_BODY).expect("parse");
         store.import(&cfg).await.expect("import");
 
         let exported = store.export().await.expect("export");
@@ -166,10 +162,10 @@ fields:
     #[tokio::test]
     async fn reconcile_drops_a_field_definition_the_file_removed() {
         let store = memory_store().await;
-        let cfg = from_yaml(POSTS_WITH_BODY).expect("parse");
+        let cfg = from_toml(POSTS_WITH_BODY).expect("parse");
         store.import(&cfg).await.expect("import");
 
-        let next = from_yaml(POSTS_TITLE_ONLY).expect("parse");
+        let next = from_toml(POSTS_TITLE_ONLY).expect("parse");
         let report = store.reconcile(&next).await.expect("reconcile");
         assert_eq!(report.fields_removed, 1);
         assert_eq!(report.prune.bindings, 1);
@@ -189,11 +185,11 @@ fields:
     #[tokio::test]
     async fn reconcile_refuses_a_binding_to_a_missing_field_without_writing() {
         let store = memory_store().await;
-        let cfg = from_yaml(POSTS_TITLE_ONLY).expect("parse");
+        let cfg = from_toml(POSTS_TITLE_ONLY).expect("parse");
         store.import(&cfg).await.expect("import");
         let before = store.export().await.expect("export");
 
-        let broken = from_yaml(BINDS_MISSING_FIELD).expect("parse");
+        let broken = from_toml(BINDS_MISSING_FIELD).expect("parse");
         let err = store
             .reconcile(&broken)
             .await

@@ -1,15 +1,12 @@
 # ============================================================================
 # Charter Registry — Complete Reference TOML
 # ============================================================================
-# TOML port of `config.yaml` in this directory. The two files describe the
-# identical registry; pick whichever format you prefer. `charter import config` selects
-# the parser from the file extension (`.toml` -> TOML, anything else -> YAML).
+# `charter import config` reads this file. `charter export` writes the same shape.
 #
 # Whole-registry I/O is CLI, not HTTP:
 #   charter import config --path examples/config.toml
 #   charter export --path ./charter.toml
-# CLI export defaults to TOML; pass `--format yaml` or CHARTER_EXPORT_FORMAT=yaml
-# for YAML. HTTP is per-entity CRUD on
+# HTTP is per-entity CRUD on
 # /registry/{resources,fields,permissions,webhooks}.
 #
 # Four top-level sections:
@@ -24,9 +21,8 @@
 # Roles are NOT a top-level section — they are auto-created on import from
 # the `role` values referenced in [[permissions]].
 #
-# TOML notes (differences from the YAML file):
-#   * TOML has no `null`. Where the YAML writes an explicit `null`, simply
-#     OMIT the key — every optional field defaults, so the result is identical.
+# TOML notes:
+#   * TOML has no `null`. Omit an optional key — every optional field defaults.
 #   * Floats and integers are distinct types. `backoffMultiplier` is a float
 #     and must be written `2.0`, not `2`.
 #   * Inside a [[table]] entry, every plain key must appear BEFORE any

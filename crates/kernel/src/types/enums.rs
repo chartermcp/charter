@@ -119,7 +119,7 @@ pub enum SqlKind {
 
 /// The registry's permission-action vocabulary.
 ///
-/// Five variants, not four: `config` (the YAML importer) accepts `import` as
+/// Five variants, not four: `config` (the TOML importer) accepts `import` as
 /// a permission action alongside the CRUD verbs, while the HTTP metadata API
 /// and the MCP tool surface accept only `create`/`read`/`update`/`delete`.
 /// This type carries the union; each caller supplies its own allow-list

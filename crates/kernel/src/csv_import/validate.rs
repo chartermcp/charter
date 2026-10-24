@@ -186,7 +186,7 @@ mod tests {
         }
     }
 
-    /// Mirrors the `properties` resource shape from `examples/homes.yaml`.
+    /// Mirrors the `properties` resource shape from `examples/homes.toml`.
     /// `zip_code` is deliberately required and absent from the CSV headers
     /// below.
     fn properties_writable_fields() -> Vec<ResourceField> {

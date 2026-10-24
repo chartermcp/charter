@@ -37,7 +37,7 @@ Three pillars, with equal weight:
 - Confirmed features (from the approved landing copy): MCP server, one file, REST and OpenAPI, API docs at `/docs`, webhooks, roles and permissions enforced on every interface, validation, reviewed changes, CSV/Excel data import, embedded SQLite or your own DB via `DATABASE_URL`, single binary.
 - Built on standards: JSON:API response shapes, generated OpenAPI, and human-readable docs served next to the API.
 - Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
-- Config format: YAML or TOML (`charter import config` picks by extension; `charter export` writes TOML by default). The site refers to it as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
+- Config format: TOML. `charter import config` reads it and `charter export` writes it. A `.yaml` or `.yml` path is refused. The site refers to the file as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
 - Every Download button points at a single constant (`DOWNLOAD_HREF` in `src/site.rs`).
 - Platforms: Linux x86_64/aarch64 (static musl) and macOS arm64/x86_64. No Windows build. Tarballs and `SHA256SUMS` are on `downloads.charterapp.dev`. The GitHub repo is private: never link to it from the site. Do not claim signing, notarization or SBOMs on the site until a release has shipped them.
 - Docs prose for config file, resources, roles, REST, OpenAPI, webhooks and errors matches the open binary. The admin console remains Pro-only and is not documented as available on release builds.

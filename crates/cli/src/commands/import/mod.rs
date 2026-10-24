@@ -23,9 +23,9 @@ use crate::{output, table};
 const EXAMPLES: &str = "\
 Examples:
   charter import config
-  charter import config --path examples/config.yaml --apply
-  charter import config --path examples/config.yaml --apply --prune --yes
-  CHARTER_CONFIG_PATH=./charter.yaml charter import config --apply
+  charter import config --path examples/config.toml --apply
+  charter import config --path examples/config.toml --apply --prune --yes
+  CHARTER_CONFIG_PATH=./charter.toml charter import config --apply
   charter import excel --path ./sales.xlsx
   charter import excel --path ./sales.xlsx --data
   charter import excel --path ./sales.xlsx --sheet Orders --resource orders --apply --data
@@ -43,7 +43,7 @@ database missing from the file are left alone unless you also pass --prune --yes
 
 /// Import a configuration file or a spreadsheet into the database
 ///
-/// `config` upserts a YAML or TOML registry file. `excel` and `csv` read a
+/// `config` upserts a TOML registry file. `excel` and `csv` read a
 /// spreadsheet instead, creating one resource per sheet (or per CSV file) with
 /// a field per column, and with --data loading the file's rows too.
 ///
@@ -62,7 +62,7 @@ pub(crate) struct ImportArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum ImportCommand {
-    /// Import a YAML or TOML configuration file
+    /// Import a TOML configuration file
     ///
     /// Reads a file describing resources, fields, permissions, and webhooks,
     /// applies the database schema if it isn't already there, then upserts
@@ -76,7 +76,7 @@ enum ImportCommand {
     /// Reports a live diff against the database (created / updated /
     /// unchanged / would-remain) and writes nothing unless --apply is given.
     Config {
-        /// Path to the YAML or TOML configuration file
+        /// Path to the TOML configuration file
         // `--path` and CHARTER_CONFIG_PATH both override the default. Clap's
         // precedence is flag, then env, then this default.
         #[arg(
@@ -784,7 +784,7 @@ mod tests {
         assert!(!apply);
         assert!(!data);
 
-        let args = parse(&["import", "config", "--path", "charter.yaml"]);
+        let args = parse(&["import", "config", "--path", "charter.toml"]);
         let ImportCommand::Config {
             apply, prune, yes, ..
         } = args.command
@@ -806,17 +806,17 @@ mod tests {
             .map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
         assert_eq!(path, expected);
 
-        let args = parse(&["import", "config", "--path", "other.yaml"]);
+        let args = parse(&["import", "config", "--path", "other.toml"]);
         let ImportCommand::Config { path, .. } = args.command else {
             panic!("parsed the config subcommand");
         };
-        assert_eq!(path, PathBuf::from("other.yaml"));
+        assert_eq!(path, PathBuf::from("other.toml"));
     }
 
     #[test]
     fn prune_requires_apply() {
         let err =
-            OnlyImport::try_parse_from(["import", "config", "--path", "charter.yaml", "--prune"])
+            OnlyImport::try_parse_from(["import", "config", "--path", "charter.toml", "--prune"])
                 .expect_err("--prune needs --apply");
         assert_eq!(
             err.kind(),
@@ -831,7 +831,7 @@ mod tests {
             "import",
             "config",
             "--path",
-            "charter.yaml",
+            "charter.toml",
             "--apply",
             "--prune",
         ]);
@@ -855,7 +855,7 @@ mod tests {
             "import",
             "config",
             "--path",
-            "charter.yaml",
+            "charter.toml",
             "--apply",
             "--prune",
             "--yes",
@@ -897,10 +897,10 @@ mod tests {
 
     #[test]
     fn a_config_that_declares_every_resource_and_field_it_references_passes() {
-        let cfg = kernel::registry_config::from_yaml(
-            "resources:\n  - name: posts\n    fields:\n      - field: title\nfields:\n  - name: \
-             title\n    type: string\npermissions:\n  - resourceName: posts\n    role: public\n    \
-             action: read\n",
+        let cfg = kernel::registry_config::from_toml(
+            "[[resources]]\nname = \"posts\"\nfields = [{ field = \"title\" }]\n\n[[fields]]\n\
+             name = \"title\"\ntype = \"string\"\n\n[[permissions]]\nresourceName = \"posts\"\n\
+             role = \"public\"\naction = \"read\"\n",
         )
         .unwrap();
         check_resource_references(&cfg).expect("posts and title are declared");
@@ -911,9 +911,9 @@ mod tests {
     /// database is even reached.
     #[test]
     fn a_config_referencing_an_undeclared_resource_or_field_is_rejected() {
-        let cfg = kernel::registry_config::from_yaml(
-            "resources:\n  - name: posts\n    fields:\n      - field: bio\npermissions:\n  - \
-             resourceName: tags\n    role: public\n    action: read\n",
+        let cfg = kernel::registry_config::from_toml(
+            "[[resources]]\nname = \"posts\"\nfields = [{ field = \"bio\" }]\n\n[[permissions]]\n\
+             resourceName = \"tags\"\nrole = \"public\"\naction = \"read\"\n",
         )
         .unwrap();
         let err = check_resource_references(&cfg).expect_err("bio and tags are undeclared");

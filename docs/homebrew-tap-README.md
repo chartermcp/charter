@@ -41,7 +41,7 @@ charter dev
 - **REST from one definition.** Creating a resource creates its table and full CRUD. Field types include string, text, number, boolean, datetime, timestamp, json, uuid, enum, and relation. Validation is enforced per role.
 - **OpenAPI.** JSON and YAML, generated from the same definition as the API.
 - **Access control.** Role-based permissions, field-level security, and row-level security. Fields such as `owner_id` can be filled from the request. API keys are stored hashed and can expire.
-- **Registry.** Fields are reusable across resources. Soft-delete rows, or disable a resource without dropping its data. Import and export the config as YAML or TOML. Import records from CSV or Excel.
+- **Registry.** Fields are reusable across resources. Soft-delete rows, or disable a resource without dropping its data. Import and export the config as TOML. Import records from CSV or Excel.
 - **Events and webhooks.** Create, update, replace, and delete emit a lifecycle event with before/after state and the actor. Subscriptions match wildcards (`*`, `posts.*`, `*.created`) and retry with backoff.
 - **Background jobs.** A database-backed queue with a queue per job type, retry with backoff, and a lock so a job does not run twice at once.
 - **MCP.** An MCP server is built in. The schema operations it offers (resources, fields, permissions, webhooks) are also on the CLI; records are read over MCP or REST.

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::registry_config::{Error, Result};
 
-/// Top-level config matching the Charter registry YAML format.
+/// Top-level config matching the Charter registry TOML format.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -70,7 +70,7 @@ pub struct Field {
 
 /// Attaches a field definition (by name) onto a resource, carrying the
 /// per-resource rules the old flat `Field` used to hold directly.
-#[expect(clippy::struct_excessive_bools)] // mirrors the binding row 1:1 in YAML & DB
+#[expect(clippy::struct_excessive_bools)] // mirrors the binding row 1:1 in TOML and the database
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldBinding {
@@ -97,7 +97,7 @@ pub use crate::types::FieldType;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedFrom {
-    // Accepts both spellings on the way in: YAML/TOML write `sourceField`
+    // Accepts both spellings on the way in: TOML writes `sourceField`
     // like the rest of the wire format, but `source_field` (snake_case) is
     // what `crate::registry::rules::check_binding_shape` requires in the stored
     // `generated_from` column — `crate::registry_config::convert` renders it that way on the

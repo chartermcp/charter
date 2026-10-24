@@ -163,16 +163,16 @@ Examples:
 
 Import a configuration file or a spreadsheet into the database
 
-`config` upserts a YAML or TOML registry file. `excel` and `csv` read a spreadsheet instead, creating one resource per sheet (or per CSV file) with a field per column, and with --data loading the file's rows too.
+`config` upserts a TOML registry file. `excel` and `csv` read a spreadsheet instead, creating one resource per sheet (or per CSV file) with a field per column, and with --data loading the file's rows too.
 
 Every subcommand reports what it would import and writes nothing until you pass --apply. Spreadsheet dry runs need no database; config previews a live diff against the one named by DATABASE_URL. --apply talks to that database.
 
 ```
 Examples:
   charter import config
-  charter import config --path examples/config.yaml --apply
-  charter import config --path examples/config.yaml --apply --prune --yes
-  CHARTER_CONFIG_PATH=./charter.yaml charter import config --apply
+  charter import config --path examples/config.toml --apply
+  charter import config --path examples/config.toml --apply --prune --yes
+  CHARTER_CONFIG_PATH=./charter.toml charter import config --apply
   charter import excel --path ./sales.xlsx
   charter import excel --path ./sales.xlsx --data
   charter import excel --path ./sales.xlsx --sheet Orders --resource orders --apply --data
@@ -182,7 +182,7 @@ Examples:
 
 #### `charter import config`
 
-Import a YAML or TOML configuration file
+Import a TOML configuration file
 
 Reads a file describing resources, fields, permissions, and webhooks, applies the database schema if it isn't already there, then upserts those definitions. Rows in the database but missing from the file are left alone: this is an upsert, not a sync, and does not delete.
 
@@ -192,7 +192,7 @@ Reports a live diff against the database (created / updated / unchanged / would-
 
 **Flags**
 
-- `--path` PATH (`CHARTER_CONFIG_PATH`) [default: `charter.toml`] — Path to the YAML or TOML configuration file
+- `--path` PATH (`CHARTER_CONFIG_PATH`) [default: `charter.toml`] — Path to the TOML configuration file
 - `--apply` — Upsert the definitions, instead of only reporting them
 - `--prune` — Delete live rows that the file does not name
 - `--yes` — Confirm --prune without prompting
@@ -253,7 +253,7 @@ Examples:
 
 Export the live configuration to a file
 
-Reconstructs the resources, fields, permissions, and webhooks currently in the database named by DATABASE_URL as a TOML configuration file — the inverse of `charter import config`. Pass --format yaml for YAML instead.
+Reconstructs the resources, fields, permissions, and webhooks currently in the database named by DATABASE_URL as a TOML configuration file — the inverse of `charter import config`.
 
 An existing file is never overwritten: the command fails instead, so a stale export cannot silently replace a file you meant to keep.
 
@@ -262,13 +262,11 @@ Use it to capture a running API's definition, check it into version control, or 
 **Flags**
 
 - `--path` PATH (`CHARTER_EXPORT_PATH`) [default: `charter.toml`] — Path of the configuration file to write; must not already exist
-- `--format` FORMAT (`CHARTER_EXPORT_FORMAT`) [default: `toml`] — Output format
-  - possible values: `yaml`, `toml`
 
 ```
 Examples:
   charter export
-  charter export --path ./charter.yaml --format yaml
+  charter export --path ./out.toml
   CHARTER_EXPORT_PATH=./out.toml charter export
 ```
 
