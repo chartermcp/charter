@@ -6,9 +6,13 @@ use otel::DbOperation;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::registry_config::diff::{self, ImportReport, OutcomeCounts, PruneReport};
-use crate::registry_config::pool_sql::{pool_execute, pool_query_as_optional};
-use crate::registry_config::telemetry::{exactly_one, one_if_some, traced};
+use crate::registry_config::diff::{
+    self, ImportReport, OutcomeCounts, PruneReport, ReconcileReport,
+};
+use crate::registry_config::pool_sql::{
+    DbUuid, pool_execute, pool_query_as, pool_query_as_optional,
+};
+use crate::registry_config::telemetry::{exactly_one, len_of, one_if_some, traced};
 use crate::registry_config::types::{Config, Field, FieldBinding, Permission, Resource, Webhook};
 use crate::registry_config::{Error, Result};
 
@@ -83,9 +87,13 @@ const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
        WHERE resource_id = (SELECT id FROM metadata_resources WHERE name = $1)
          AND role = $2
          AND action = $3";
+const SELECT_FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE name = $1";
+const FIELD_BINDING_COUNT_SQL: &str =
+    "SELECT count(*) FROM metadata_resource_fields WHERE field_id = $1";
+const DELETE_FIELD_SQL: &str = "DELETE FROM metadata_fields WHERE id = $1";
 
 type ExistingField = (
-    Uuid,
+    DbUuid,
     String,
     Option<String>,
     Option<String>,
@@ -94,7 +102,7 @@ type ExistingField = (
     Option<Value>,
 );
 type ExistingBinding = (
-    Uuid,
+    DbUuid,
     bool,
     bool,
     bool,
@@ -103,9 +111,9 @@ type ExistingBinding = (
     Option<Value>,
     Option<Value>,
 );
-type ExistingPermission = (Uuid, Value, Option<Value>, Option<Value>);
+type ExistingPermission = (DbUuid, Value, Option<Value>, Option<Value>);
 type ExistingWebhook = (
-    Uuid,
+    DbUuid,
     String,
     String,
     bool,
@@ -113,6 +121,27 @@ type ExistingWebhook = (
     Option<Value>,
     Option<Value>,
 );
+
+/// Upsert `cfg`, drop rows it does not name, then delete unused field definitions.
+///
+/// The reference check and webhook range check run first, so a file that
+/// cannot be applied leaves the database untouched.
+pub(crate) async fn reconcile(
+    pool: &Pool,
+    cfg: &Config,
+    telemetry: &otel::Handle,
+) -> Result<ReconcileReport> {
+    crate::registry_config::check_resource_references(cfg)?;
+    cfg.validate_webhooks()?;
+    let import = import(pool, cfg, telemetry).await?;
+    let prune = prune(pool, cfg, telemetry).await?;
+    let fields_removed = delete_absent_fields(pool, cfg, telemetry).await?;
+    Ok(ReconcileReport {
+        import,
+        prune,
+        fields_removed,
+    })
+}
 
 /// Apply `cfg` to the database. See [`crate::registry_config::Store::import`] for the public
 /// entry point and the full contract.
@@ -338,7 +367,7 @@ async fn upsert_resource(
         .map_err(|e| Error::validation("resource", r.name.clone(), e))?;
 
     #[expect(clippy::type_complexity)]
-    let existing: Option<(Uuid, Option<String>, bool, bool, bool)> = traced(
+    let existing: Option<(DbUuid, Option<String>, bool, bool, bool)> = traced(
         telemetry,
         DbOperation::Select,
         "resources",
@@ -381,6 +410,7 @@ async fn upsert_resource(
             Ok((id, Outcome::Created))
         }
         Some((id, description, enabled, read_only, allow_anonymous_access)) => {
+            let id = Uuid::from(id);
             let unchanged = description == r.description
                 && enabled == r.enabled
                 && read_only == r.read_only
@@ -494,6 +524,7 @@ async fn upsert_field(
             Ok((id, Outcome::Created))
         }
         Some((id, field_type, display_name, description, content_type, db_enum, db_relations)) => {
+            let id = Uuid::from(id);
             let unchanged = field_type == f.ty.as_str()
                 && display_name == f.display_name
                 && description == f.description
@@ -629,6 +660,7 @@ async fn upsert_binding(
             db_validations,
             db_generated,
         )) => {
+            let id = Uuid::from(id);
             let unchanged = required == b.required
                 && sortable == b.sortable
                 && searchable == b.searchable
@@ -751,6 +783,7 @@ async fn upsert_permission(
             Ok((id, Outcome::Created))
         }
         Some((id, db_fields, db_filters, db_checks)) => {
+            let id = Uuid::from(id);
             let unchanged = db_fields == fields
                 && json_eq(db_filters.as_ref(), &filters)
                 && json_eq(db_checks.as_ref(), &checks);
@@ -848,6 +881,7 @@ async fn upsert_webhook(
             Ok((id, Outcome::Created))
         }
         Some((id, url, event_pattern, enabled, db_headers, db_retry, db_fields)) => {
+            let id = Uuid::from(id);
             let unchanged = url == w.url
                 && event_pattern == w.event_pattern
                 && enabled == w.enabled
@@ -1079,6 +1113,88 @@ fn deleted_permission(permission: &diff::PermissionEntry) -> Change {
             }
         }),
     }
+}
+
+/// Delete field definitions the file no longer names, after bindings are gone.
+///
+/// Checks every candidate's binding count before deleting any of them, and
+/// refuses the whole step when one is still attached.
+async fn delete_absent_fields(
+    pool: &Pool,
+    cfg: &Config,
+    telemetry: &otel::Handle,
+) -> Result<usize> {
+    let live = crate::registry_config::export::export(pool, telemetry).await?;
+    let plan = diff::diff(cfg, &live);
+    let mut doomed = Vec::new();
+    for field in plan
+        .fields
+        .iter()
+        .filter(|entry| entry.change == diff::Change::WouldRemain)
+    {
+        let existing: Option<(DbUuid,)> = traced(
+            telemetry,
+            DbOperation::Select,
+            "fields",
+            SELECT_FIELD_ID_SQL,
+            one_if_some,
+            async {
+                let row = pool_query_as_optional!(pool, SELECT_FIELD_ID_SQL, &field.name).await?;
+                Ok(row)
+            },
+        )
+        .await?;
+        let Some((id,)) = existing else {
+            continue;
+        };
+        let id = Uuid::from(id);
+        let counts: Vec<(i64,)> = traced(
+            telemetry,
+            DbOperation::Select,
+            "resource_fields",
+            FIELD_BINDING_COUNT_SQL,
+            len_of,
+            async {
+                let rows = pool_query_as!(pool, FIELD_BINDING_COUNT_SQL, id).await?;
+                Ok(rows)
+            },
+        )
+        .await?;
+        let count = counts.first().map_or(0, |row| row.0);
+        if count > 0 {
+            return Err(Error::FieldStillBound {
+                name: field.name.clone(),
+                count: u64::try_from(count).unwrap_or(u64::MAX),
+            });
+        }
+        doomed.push((id, field.name.clone()));
+    }
+
+    let mut changes = Vec::new();
+    for (id, name) in &doomed {
+        let removed = traced(
+            telemetry,
+            DbOperation::Delete,
+            "fields",
+            DELETE_FIELD_SQL,
+            |removed: &bool| u64::from(*removed),
+            async {
+                let n = pool_execute!(pool, DELETE_FIELD_SQL, id).await?;
+                Ok(n > 0)
+            },
+        )
+        .await?;
+        if removed {
+            changes.push(Change {
+                action: "field.deleted".to_owned(),
+                object: entity("field", *id, Some(name.clone())),
+                data: json!({ "before": { "name": name } }),
+            });
+        }
+    }
+    let removed = changes.len();
+    record_changes(pool, changes, telemetry).await;
+    Ok(removed)
 }
 
 async fn delete_binding(

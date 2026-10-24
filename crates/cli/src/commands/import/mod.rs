@@ -22,7 +22,7 @@ use crate::{output, table};
 /// Example invocations appended to the end of the long help output.
 const EXAMPLES: &str = "\
 Examples:
-  charter import config --path examples/config.yaml
+  charter import config
   charter import config --path examples/config.yaml --apply
   charter import config --path examples/config.yaml --apply --prune --yes
   CHARTER_CONFIG_PATH=./charter.yaml charter import config --apply
@@ -77,10 +77,14 @@ enum ImportCommand {
     /// unchanged / would-remain) and writes nothing unless --apply is given.
     Config {
         /// Path to the YAML or TOML configuration file
-        // `path` has no default, but clap treats an env value as satisfying a
-        // required arg — with CHARTER_CONFIG_PATH set, `charter import config`
-        // runs with no arguments at all.
-        #[arg(long, value_name = "PATH", env = "CHARTER_CONFIG_PATH")]
+        // `--path` and CHARTER_CONFIG_PATH both override the default. Clap's
+        // precedence is flag, then env, then this default.
+        #[arg(
+            long,
+            value_name = "PATH",
+            env = "CHARTER_CONFIG_PATH",
+            default_value = "charter.toml"
+        )]
         path: PathBuf,
 
         /// Upsert the definitions, instead of only reporting them
@@ -680,44 +684,14 @@ impl ImportArgs {
 /// fails the whole import. Caught here to name every offender at once, and to
 /// catch them with no database at all.
 fn check_resource_references(cfg: &kernel::registry_config::Config) -> crate::Result<()> {
-    let declared_resources: std::collections::HashSet<&str> =
-        cfg.resources.iter().map(|r| r.name.as_str()).collect();
-    let declared_fields: std::collections::HashSet<&str> =
-        cfg.fields.iter().map(|f| f.name.as_str()).collect();
-
-    let orphans: Vec<String> = cfg
-        .resources
-        .iter()
-        .flat_map(|r| {
-            r.fields
-                .iter()
-                .filter(|b| !declared_fields.contains(b.field.as_str()))
-                .map(move |b| format!("resource `{}` binds undeclared field `{}`", r.name, b.field))
-        })
-        .chain(
-            cfg.permissions
-                .iter()
-                .filter(|p| !declared_resources.contains(p.resource_name.as_str()))
-                .map(|p| {
-                    format!(
-                        "permission `{}` for role `{}` needs resource `{}`",
-                        p.action.as_str(),
-                        p.role,
-                        p.resource_name
-                    )
-                }),
+    kernel::registry_config::check_resource_references(cfg).map_err(|err| {
+        crate::CliError::new(
+            crate::Code::ImportUndeclaredResource,
+            "the file does not declare every resource it references",
         )
-        .collect();
-
-    if orphans.is_empty() {
-        return Ok(());
-    }
-    Err(crate::CliError::new(
-        crate::Code::ImportUndeclaredResource,
-        "the file does not declare every resource it references",
-    )
-    .with_detail(orphans.join("\n"))
-    .with_step("Add a `[[resources]]` entry for each name above, or drop the reference."))
+        .with_detail(err.details)
+        .with_step("Add a `[[resources]]` entry for each name above, or drop the reference.")
+    })
 }
 
 fn state(enabled: bool) -> String {
@@ -820,6 +794,23 @@ mod tests {
         assert!(!apply, "a config import writes only under --apply too");
         assert!(!prune, "prune is off unless asked for");
         assert!(!yes);
+    }
+
+    #[test]
+    fn config_path_defaults_to_charter_toml_unless_overridden() {
+        let args = parse(&["import", "config"]);
+        let ImportCommand::Config { path, .. } = args.command else {
+            panic!("parsed the config subcommand");
+        };
+        let expected = std::env::var("CHARTER_CONFIG_PATH")
+            .map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
+        assert_eq!(path, expected);
+
+        let args = parse(&["import", "config", "--path", "other.yaml"]);
+        let ImportCommand::Config { path, .. } = args.command else {
+            panic!("parsed the config subcommand");
+        };
+        assert_eq!(path, PathBuf::from("other.yaml"));
     }
 
     #[test]

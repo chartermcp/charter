@@ -5,9 +5,9 @@ use crate::output;
 /// Usage examples shown at the end of `charter export --help`.
 const EXAMPLES: &str = "\
 Examples:
-  charter export --path ./charter.toml
+  charter export
   charter export --path ./charter.yaml --format yaml
-  CHARTER_EXPORT_PATH=./charter.toml charter export";
+  CHARTER_EXPORT_PATH=./out.toml charter export";
 
 /// Serialization format for the exported configuration file.
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,14 @@ impl ExportFormat {
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ExportArgs {
     /// Path of the configuration file to write; must not already exist
-    #[arg(long, value_name = "PATH", env = "CHARTER_EXPORT_PATH")]
+    // `--path` and CHARTER_EXPORT_PATH both override the default. An existing
+    // file is still refused: replacing one is the dev watcher's job.
+    #[arg(
+        long,
+        value_name = "PATH",
+        env = "CHARTER_EXPORT_PATH",
+        default_value = "charter.toml"
+    )]
     pub path: std::path::PathBuf,
 
     /// Output format
@@ -152,6 +159,19 @@ mod tests {
     #[test]
     fn the_derive_is_well_formed() {
         <ExportArgs as clap::Args>::augment_args(clap::Command::new("export")).debug_assert();
+    }
+
+    #[test]
+    fn the_path_defaults_to_charter_toml_unless_overridden() {
+        let expected = std::env::var("CHARTER_EXPORT_PATH").map_or_else(
+            |_| std::path::PathBuf::from("charter.toml"),
+            std::path::PathBuf::from,
+        );
+        assert_eq!(parse(&["export"]).path, expected);
+        assert_eq!(
+            parse(&["export", "--path", "other.yaml"]).path,
+            std::path::PathBuf::from("other.yaml")
+        );
     }
 
     #[test]

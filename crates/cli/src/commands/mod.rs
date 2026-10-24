@@ -1,6 +1,7 @@
 mod admin;
 mod api_keys;
 mod dev;
+mod dev_watch;
 mod dump_cli;
 mod export;
 mod field_index;

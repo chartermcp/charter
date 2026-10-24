@@ -108,6 +108,17 @@ pub struct PruneReport {
     pub webhooks: usize,
 }
 
+/// What [`crate::registry_config::Store::reconcile`] wrote.
+///
+/// `fields_removed` counts field definitions deleted because the file no
+/// longer names them. [`PruneReport`] does not include those.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReconcileReport {
+    pub import: ImportReport,
+    pub prune: PruneReport,
+    pub fields_removed: usize,
+}
+
 impl PruneReport {
     #[must_use]
     pub const fn total(&self) -> usize {
@@ -207,6 +218,13 @@ fn count(changes: impl Iterator<Item = Change>) -> Counts {
         counts.record(change);
     }
     counts
+}
+
+/// True when applying `file` would not create, update, or leave any live row.
+#[must_use]
+pub fn configs_equivalent(file: &Config, live: &Config) -> bool {
+    let totals = diff(file, live).totals();
+    totals.created == 0 && totals.updated == 0 && totals.would_remain == 0
 }
 
 /// Classify every row in `file` against `live`.
@@ -401,6 +419,18 @@ mod tests {
         assert_eq!(plan.totals().would_remain, 0);
         assert_eq!(plan.resources[0].change, Change::Created);
         assert_eq!(plan.resources[0].name, "posts");
+    }
+
+    #[test]
+    fn equivalent_configs_have_no_creates_updates_or_orphans() {
+        let cfg = from_yaml(&resource("posts", "Blog posts")).unwrap();
+        assert!(configs_equivalent(&cfg, &cfg));
+
+        let live = from_yaml(
+            "resources:\n  - name: posts\n    description: Blog posts\n  - name: drafts\n",
+        )
+        .unwrap();
+        assert!(!configs_equivalent(&cfg, &live));
     }
 
     #[test]

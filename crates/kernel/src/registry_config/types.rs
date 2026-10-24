@@ -165,6 +165,15 @@ pub struct RetryConfig {
 }
 
 impl Config {
+    /// True when the file names no resources, fields, permissions, or webhooks.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.resources.is_empty()
+            && self.fields.is_empty()
+            && self.permissions.is_empty()
+            && self.webhooks.is_empty()
+    }
+
     /// Range-check every webhook's `retryConfig`, returning the first value out
     /// of range as [`Error::WebhookRetryConfig`].
     ///

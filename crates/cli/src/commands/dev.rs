@@ -1,4 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use kernel::db::auth::{
@@ -16,7 +17,9 @@ Examples:
   charter dev
   charter dev --port 8080
   charter dev --host 0.0.0.0   # container workflows; needs COOKIE_SIGNING_KEY
-  charter dev --reseed   # rotate the dev admin's password and API key";
+  charter dev --reseed   # rotate the dev admin's password and API key
+  charter dev --no-watch
+  charter dev --config ./api.toml";
 
 /// Refusal message when `APP_ENV` names a production environment.
 const PRODUCTION_REFUSAL: &str = "\
@@ -51,6 +54,12 @@ usually means it's a real deployment rather than a dev database";
 /// admin (a signal a fresh dev database doesn't have), unless --force is
 /// passed. Binding anything but a loopback address needs COOKIE_SIGNING_KEY
 /// set, since the built-in development key is published in Charter's source.
+///
+/// By default the registry file (charter.toml, or --config) stays in step
+/// with the database. A resource, field, permission, or webhook added from
+/// the CLI, the HTTP API, or MCP is written into the file, and saving the
+/// file applies it to the database. Removing a resource from the file drops
+/// that resource's data table. Pass --no-watch to leave the file alone.
 ///
 /// The database comes from DATABASE_URL when set; otherwise
 /// `sqlite:./charter.db`, the same default every other database-backed
@@ -101,6 +110,24 @@ pub(crate) struct DevArgs {
     /// the same as the default first-run seeding.
     #[arg(long)]
     reseed: bool,
+
+    /// Registry file kept in step with the database
+    #[arg(
+        long,
+        value_name = "PATH",
+        env = "CHARTER_CONFIG_PATH",
+        default_value = "charter.toml"
+    )]
+    config: PathBuf,
+
+    /// Do not mirror the registry file and the database
+    #[arg(
+        long,
+        env = "CHARTER_NO_WATCH",
+        value_parser = crate::flags::truthy,
+        default_value_t = false
+    )]
+    no_watch: bool,
 }
 
 impl DevArgs {
@@ -165,6 +192,16 @@ impl DevArgs {
         }
         crate::output::banner(&banner)?;
 
+        let watch = if self.no_watch {
+            None
+        } else {
+            Some(super::dev_watch::start(
+                self.config.clone(),
+                database_url.clone(),
+                ctx.telemetry(),
+            )?)
+        };
+
         Server::new(
             SocketAddr::new(self.host, self.port),
             kernel::db::ConnectOptions::new(database_url),
@@ -194,6 +231,7 @@ impl DevArgs {
         )
         .run()?;
 
+        drop(watch);
         Ok(())
     }
 }
@@ -602,6 +640,29 @@ mod tests {
             public_bind_allowed(host, env(&[("COOKIE_SIGNING_KEY", &"k".repeat(64))])),
             Ok(())
         );
+    }
+
+    #[test]
+    fn watch_is_on_unless_no_watch_is_set() {
+        let matches = <DevArgs as clap::Args>::augment_args(clap::Command::new("dev"))
+            .try_get_matches_from(["dev"])
+            .expect("no required args");
+        let config: &PathBuf = matches.get_one("config").expect("config has a default");
+        let expected = std::env::var("CHARTER_CONFIG_PATH")
+            .map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
+        assert_eq!(config, &expected);
+        let no_watch = std::env::var("CHARTER_NO_WATCH")
+            .ok()
+            .and_then(|value| crate::flags::truthy(&value).ok())
+            .unwrap_or(false);
+        assert_eq!(matches.get_flag("no_watch"), no_watch);
+
+        let matches = <DevArgs as clap::Args>::augment_args(clap::Command::new("dev"))
+            .try_get_matches_from(["dev", "--no-watch", "--config", "api.toml"])
+            .expect("flags parse");
+        assert!(matches.get_flag("no_watch"));
+        let config: &PathBuf = matches.get_one("config").expect("config");
+        assert_eq!(config.as_path(), std::path::Path::new("api.toml"));
     }
 
     #[test]

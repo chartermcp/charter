@@ -32,7 +32,7 @@ Keys in the file use camelCase (`resourceName`, `allowAnonymousAccess`, `default
 - `.toml` → TOML
 - anything else (including `.yaml` / `.yml`) → YAML
 
-`charter export` writes TOML by default. Pass `--format yaml`, or set `CHARTER_EXPORT_FORMAT=yaml`, for YAML. An existing export path is never overwritten; the command fails instead.
+`charter export` writes TOML by default. Pass `--format yaml`, or set `CHARTER_EXPORT_FORMAT=yaml`, for YAML. An existing export path is never overwritten. The command fails instead.
 
 TOML has no `null`. Omit optional keys rather than writing null. Floats such as `backoffMultiplier` must be written `2.0`, not `2`.
 
@@ -52,14 +52,33 @@ charter import config --path examples/config.toml --apply
 
 Rows present in the database but missing from the file stay put unless you also pass `--prune --yes`. That combination deletes those live rows. Without `--apply`, nothing is written.
 
+`charter import config` and `charter export` use `charter.toml` when you leave `--path` off. `--path`, `CHARTER_CONFIG_PATH`, and `CHARTER_EXPORT_PATH` still override that default.
+
 Export the running definition:
 
 ```sh
-charter export --path ./charter.toml
+charter export
 charter export --path ./charter.yaml --format yaml
 ```
 
-You can set `CHARTER_CONFIG_PATH` or `CHARTER_EXPORT_PATH` instead of `--path`. See the [CLI](/docs/cli/) reference for every flag.
+`charter export` still refuses to replace a file that already exists. See the [CLI](/docs/cli/) reference for every flag.
+
+## While `charter dev` is running
+
+`charter dev` keeps `charter.toml` and the database in step. The file is created from the database when it is missing. Saving the file applies it to the database. A resource, field, permission, or webhook added from the CLI, the HTTP API, or MCP is written back into the file.
+
+Pass `--config` to use another path. The format follows the extension. `.toml` is TOML, and anything else is YAML. `CHARTER_CONFIG_PATH` sets this path too, the same variable `charter import config` reads.
+
+Pass `--no-watch`, or set `CHARTER_NO_WATCH`, to leave the file alone. `charter serve` does not watch a config file.
+
+> [!DANGER]
+> Removing a resource from the watched file drops that resource's data table, and the rows in it are deleted.
+
+> [!INFO]
+> When the file and the database already disagree at startup, Charter changes neither side. The next save applies the file. The next database change rewrites the file. Comments and the order of keys are not kept.
+
+> [!WARNING]
+> A file that does not parse is left in place, and the database is not changed.
 
 ## Example
 

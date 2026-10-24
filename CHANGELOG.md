@@ -8,6 +8,25 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- Added support for mirroring `charter.toml` with the live registry while
+  `charter dev` runs. `--no-watch` or `CHARTER_NO_WATCH` turns that off.
+- Added support for dropping a resource’s data table when that resource is
+  deleted from the watched config file.
+
+### Changed
+
+- `charter import config` and `charter export` now default to `charter.toml`.
+  `charter export` still will not replace an existing file.
+
+### Fixed
+
+- Fixed a bug where `charter.toml` saves weren’t being applied while SQLite was
+  writing in the same directory.
+- Fixed a bug where registry import and export weren’t reading SQLite ids
+  stored as text.
+
 ## [1.0.0-alpha.1] - 2026-10-16
 
 The first public alpha of Charter 1.0, and the first release with a changelog,

@@ -13,6 +13,7 @@ mod convert;
 mod diff;
 mod export;
 mod pool_sql;
+mod references;
 mod store;
 mod sync;
 mod telemetry;
@@ -21,8 +22,9 @@ pub mod types;
 pub use self::types::*;
 pub use diff::{
     BindingEntry, Change, Counts, Diff, Entry, ImportReport, OutcomeCounts, PermissionEntry,
-    PruneReport, diff,
+    PruneReport, ReconcileReport, configs_equivalent, diff,
 };
+pub use references::{UndeclaredReferences, check_resource_references};
 pub use store::Store;
 
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +79,13 @@ pub enum Error {
         field: &'static str,
         message: String,
     },
+    /// A binding or permission names a resource or field the same file does
+    /// not declare. `details` is one line per offender.
+    #[error(transparent)]
+    UndeclaredReferences(#[from] UndeclaredReferences),
+    /// A field definition slated for removal is still attached to a resource.
+    #[error("field `{name}` is bound to {count} resource(s); detach it first")]
+    FieldStillBound { name: String, count: u64 },
 }
 
 impl Error {
@@ -123,7 +132,9 @@ impl Error {
             | Self::UnknownAction(_)
             | Self::DanglingForeignKey { .. }
             | Self::Validation { .. }
-            | Self::WebhookRetryConfig { .. } => false,
+            | Self::WebhookRetryConfig { .. }
+            | Self::UndeclaredReferences(_)
+            | Self::FieldStillBound { .. } => false,
         }
     }
 }

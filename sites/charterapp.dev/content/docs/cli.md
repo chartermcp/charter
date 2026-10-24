@@ -70,6 +70,8 @@ The same server as `charter serve`, preconfigured for local work: every surface 
 
 Unlike `charter serve`, this seeds a control-plane operator on a fresh database and prints their password and API key, so the registry is reachable without any further setup. Running it again against the same database leaves that operator alone; pass --reseed to rotate their password and API key instead. It refuses to run when APP_ENV is production, and separately refuses when the database has control-plane admins other than the dev admin (a signal a fresh dev database doesn't have), unless --force is passed. Binding anything but a loopback address needs COOKIE_SIGNING_KEY set, since the built-in development key is published in Charter's source.
 
+By default the registry file (charter.toml, or --config) stays in step with the database. A resource, field, permission, or webhook added from the CLI, the HTTP API, or MCP is written into the file, and saving the file applies it to the database. Removing a resource from the file drops that resource's data table. Pass --no-watch to leave the file alone.
+
 The database comes from DATABASE_URL when set; otherwise `sqlite:./charter.db`, the same default every other database-backed command uses. Use `charter serve` when you need to size the connection pool or the worker threads from the environment, or to turn surfaces off.
 
 **Flags**
@@ -78,6 +80,8 @@ The database comes from DATABASE_URL when set; otherwise `sqlite:./charter.db`, 
 - `-p`, `--port` PORT (`CHARTER_PORT`) [default: `3000`] — Port
 - `--force` — Start even if the database has control-plane admins other than dev@local.host
 - `--reseed` — Rotate the dev admin's credentials
+- `--config` PATH (`CHARTER_CONFIG_PATH`) [default: `charter.toml`] — Registry file kept in step with the database
+- `--no-watch` (`CHARTER_NO_WATCH`) [default: `false`] — Do not mirror the registry file and the database
 
 ```
 Examples:
@@ -85,6 +89,8 @@ Examples:
   charter dev --port 8080
   charter dev --host 0.0.0.0   # container workflows; needs COOKIE_SIGNING_KEY
   charter dev --reseed   # rotate the dev admin's password and API key
+  charter dev --no-watch
+  charter dev --config ./api.toml
 ```
 
 ### `charter work`
@@ -163,7 +169,7 @@ Every subcommand reports what it would import and writes nothing until you pass 
 
 ```
 Examples:
-  charter import config --path examples/config.yaml
+  charter import config
   charter import config --path examples/config.yaml --apply
   charter import config --path examples/config.yaml --apply --prune --yes
   CHARTER_CONFIG_PATH=./charter.yaml charter import config --apply
@@ -186,7 +192,7 @@ Reports a live diff against the database (created / updated / unchanged / would-
 
 **Flags**
 
-- `--path` PATH (`CHARTER_CONFIG_PATH`) (required) — Path to the YAML or TOML configuration file
+- `--path` PATH (`CHARTER_CONFIG_PATH`) [default: `charter.toml`] — Path to the YAML or TOML configuration file
 - `--apply` — Upsert the definitions, instead of only reporting them
 - `--prune` — Delete live rows that the file does not name
 - `--yes` — Confirm --prune without prompting
@@ -255,15 +261,15 @@ Use it to capture a running API's definition, check it into version control, or 
 
 **Flags**
 
-- `--path` PATH (`CHARTER_EXPORT_PATH`) (required) — Path of the configuration file to write; must not already exist
+- `--path` PATH (`CHARTER_EXPORT_PATH`) [default: `charter.toml`] — Path of the configuration file to write; must not already exist
 - `--format` FORMAT (`CHARTER_EXPORT_FORMAT`) [default: `toml`] — Output format
   - possible values: `yaml`, `toml`
 
 ```
 Examples:
-  charter export --path ./charter.toml
+  charter export
   charter export --path ./charter.yaml --format yaml
-  CHARTER_EXPORT_PATH=./charter.toml charter export
+  CHARTER_EXPORT_PATH=./out.toml charter export
 ```
 
 ### `charter mcp`
@@ -285,18 +291,18 @@ Examples:
   charter mcp
 
 Register with a coding agent (from your project directory):
-  claude mcp add charter_api -- charter mcp
-  codex mcp add charter_api -- charter mcp
-  gemini mcp add -s project charter_api -- charter mcp
+  claude mcp add charter -- charter mcp
+  codex mcp add charter -- charter mcp
+  gemini mcp add -s project charter -- charter mcp
 
 With a .env from `charter setup`:
-  claude mcp add charter_api -- charter --env-file .env mcp
+  claude mcp add charter -- charter --env-file .env mcp
 
 Or add this to claude_desktop_config.json:
 
 {
   "mcpServers": {
-    "charter_api": {
+    "charter": {
       "command": "charter",
       "args": ["mcp"]
     }
@@ -757,7 +763,7 @@ Omit any of the four values on a terminal and this asks for them. Under `--json`
 - `ACTION` — Action to grant: create, read, update, or delete
 - `--fields` FIELDS — Fields visible to this role for this action; comma-separated or repeated
 - `--filters` FILTERS — Row-level filter predicates, as a JSON array
-- `--checks` CHECKS — Field-level check predicates, as a JSON array. On create/update, `eq` checks with a claim or value are written onto the row (overriding any client-supplied value)
+- `--checks` CHECKS — Field-level check predicates, as a JSON array. On create/update, `eq` checks with a claim or value are written onto the row
 
 #### `charter permissions update`
 
@@ -834,7 +840,7 @@ Omit the name, URL, or event pattern on a terminal and this asks for whichever i
 - `--disabled` — Create it without delivering events yet
 - `--headers` HEADERS — Extra request headers, as a JSON object of strings
 - `--retry` RETRY — Retry policy, as a JSON object
-- `--field-ids` FIELD_IDS — Field names to keep on `before` / `after` in deliveries (not registry UUIDs); comma-separated or repeated. Omit to send the full record
+- `--field-ids` FIELD_IDS — Field names to keep on before/after in deliveries (not UUIDs)
 
 #### `charter webhooks update`
 
@@ -849,7 +855,7 @@ Change a webhook's URL, pattern, headers, retry policy, or fields
 - `--clear-headers` — Remove the headers
 - `--retry` RETRY — Replacement retry policy, as a JSON object
 - `--clear-retry` — Remove the retry policy
-- `--field-ids` FIELD_IDS — Replacement field names to keep on `before` / `after` (not registry UUIDs); comma-separated or repeated
+- `--field-ids` FIELD_IDS — Replacement field names to keep on before/after (not UUIDs)
 - `--clear-field-ids` — Stop trimming deliveries; send the full record again
 
 #### `charter webhooks enable`

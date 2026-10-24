@@ -167,6 +167,56 @@ impl SqliteParam for &Option<Uuid> {
     }
 }
 
+/// A UUID as Charter stores it: Postgres `uuid`, SQLite dashed text.
+///
+/// sqlx's `Uuid` decode on SQLite only accepts a 16-byte blob. Rows written
+/// by this crate and by `kernel::db` are text, so export has to read that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DbUuid(pub Uuid);
+
+impl From<DbUuid> for Uuid {
+    fn from(value: DbUuid) -> Self {
+        value.0
+    }
+}
+
+impl sqlx::Type<sqlx::Postgres> for DbUuid {
+    fn type_info() -> <sqlx::Postgres as sqlx::Database>::TypeInfo {
+        <Uuid as sqlx::Type<sqlx::Postgres>>::type_info()
+    }
+
+    fn compatible(ty: &<sqlx::Postgres as sqlx::Database>::TypeInfo) -> bool {
+        <Uuid as sqlx::Type<sqlx::Postgres>>::compatible(ty)
+    }
+}
+
+impl sqlx::Type<sqlx::Sqlite> for DbUuid {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+
+    fn compatible(ty: &<sqlx::Sqlite as sqlx::Database>::TypeInfo) -> bool {
+        <String as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DbUuid {
+    fn decode(
+        value: <sqlx::Postgres as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, sqlx::error::BoxDynError> {
+        Ok(Self(<Uuid as sqlx::Decode<sqlx::Postgres>>::decode(value)?))
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for DbUuid {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, sqlx::error::BoxDynError> {
+        let text = <String as sqlx::Decode<sqlx::Sqlite>>::decode(value)?;
+        Ok(Self(Uuid::parse_str(&text)?))
+    }
+}
+
 /// Fetch all rows; each `$bind` is applied on both dialect arms.
 macro_rules! pool_query_as {
     ($pool:expr, $sql:expr $(, $bind:expr)* $(,)?) => {

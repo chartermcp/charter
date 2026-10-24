@@ -139,8 +139,9 @@ The standard `OTEL_EXPORTER_OTLP_*` settings for headers, protocol, timeout and 
 
 - `CHARTER_ENV_FILE` (`--env-file`) picks the env file to load. Set it in the real environment, since setting it inside an env file does nothing
 - `CHARTER_VERBOSE` (`-v`) sets log detail, from `0` to `255`. Each repeat of the flag adds one, while the variable sets the level directly
-- `CHARTER_CONFIG_PATH` (`--path`) is the file `charter import config` reads
-- `CHARTER_EXPORT_PATH` (`--path`) is where `charter export` writes
+- `CHARTER_CONFIG_PATH` (`--path` on `charter import config`, `--config` on `charter dev`) is the registry file. Default `charter.toml`
+- `CHARTER_EXPORT_PATH` (`--path`) is where `charter export` writes. Default `charter.toml`. The command still refuses to replace a file that already exists
 - `CHARTER_EXPORT_FORMAT` (`--format`) is `toml` or `yaml` for `charter export`. Default `toml`
+- `CHARTER_NO_WATCH` (`--no-watch`) stops `charter dev` from keeping the registry file in step with the database. Leave it unset to keep watching on. Set it to `true` to turn watching off
 
 `charter setup` also checks `PATH`, and `PATHEXT` on Windows, to see whether the `claude`, `codex` and `gemini` CLIs are installed.

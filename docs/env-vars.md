@@ -195,8 +195,9 @@ That also means `OTEL_SERVICE_NAME` has no effect, despite being an OTel convent
 | --- | --- | --- | --- |
 | `CHARTER_ENV_FILE` | `--env-file` | `./.env` | Which env file to load. Charter reads it from the real environment only, since it resolves the path before parsing any file. Setting it *inside* an env file does nothing. |
 | `CHARTER_VERBOSE` | `-v`/`--verbose` | `0` | Log verbosity, `0`–`255`. The flag counts repetitions, while the variable is an absolute level. |
-| `CHARTER_CONFIG_PATH` | `--path` on `import config` | none | Config file to import. Because clap treats an env-supplied value as satisfying a required argument, setting this lets `charter import config` run with no flags at all. |
-| `CHARTER_EXPORT_PATH` | `--path` on `export` | none, required | Where `charter export` writes. |
+| `CHARTER_CONFIG_PATH` | `--path` on `import config`, `--config` on `dev` | `charter.toml` | Registry file to import, and the file `charter dev` mirrors. The flag wins over the variable, and the variable wins over the default. |
+| `CHARTER_EXPORT_PATH` | `--path` on `export` | `charter.toml` | Where `charter export` writes. An existing file is still refused. |
+| `CHARTER_NO_WATCH` | `--no-watch` on `dev` | `false` | Stops `charter dev` from reading or writing the registry file. Same truthy parser as `CHARTER_DISABLE_WORKER`. |
 | `CHARTER_EXPORT_FORMAT` | `--format` on `export` | `toml` | `yaml` or `toml`. |
 
 `charter setup` also reads `PATH`, and `PATHEXT` on Windows, to work out whether the `claude`,

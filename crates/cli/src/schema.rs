@@ -363,7 +363,8 @@ mod tests {
             .iter()
             .find(|a| a.long.as_deref() == Some("path"))
             .expect("export --path");
-        assert!(path.required);
+        assert!(!path.required, "charter.toml is the default path");
+        assert_eq!(path.default.as_deref(), Some("charter.toml"));
         assert_eq!(path.env.as_deref(), Some("CHARTER_EXPORT_PATH"));
         assert!(
             path.help

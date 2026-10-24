@@ -6,7 +6,7 @@ use otel::DbOperation;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::registry_config::pool_sql::pool_query_as;
+use crate::registry_config::pool_sql::{DbUuid, pool_query_as};
 use crate::registry_config::telemetry::{len_of, traced};
 use crate::registry_config::types::{
     Action, Config, Field, FieldBinding, FieldType, GeneratedFrom, Permission, Relation, Resource,
@@ -37,7 +37,7 @@ const WEBHOOKS_SQL: &str = r"SELECT name, url, event_pattern, enabled, headers, 
 #[expect(clippy::too_many_lines)] // straight-line query + collect per registry table; splitting would just shuffle SQL
 pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Config> {
     #[expect(clippy::type_complexity)] // one-shot sqlx tuple row; naming it adds no clarity
-    let resource_rows: Vec<(Uuid, String, Option<String>, bool, bool, bool)> = traced(
+    let resource_rows: Vec<(DbUuid, String, Option<String>, bool, bool, bool)> = traced(
         telemetry,
         DbOperation::Select,
         "resources",
@@ -56,6 +56,7 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
     for (index, (id, name, description, enabled, read_only, allow_anonymous_access)) in
         resource_rows.into_iter().enumerate()
     {
+        let id = Uuid::from(id);
         id_to_name.insert(id, name.clone());
         id_to_index.insert(id, index);
         resources.push(Resource {
@@ -122,13 +123,13 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
     .await?;
 
     for row in resource_field_rows {
-        let index =
-            *id_to_index
-                .get(&row.resource_id)
-                .ok_or_else(|| Error::DanglingForeignKey {
-                    table: "resource_fields",
-                    resource_id: row.resource_id,
-                })?;
+        let resource_id = Uuid::from(row.resource_id);
+        let index = *id_to_index
+            .get(&resource_id)
+            .ok_or_else(|| Error::DanglingForeignKey {
+                table: "resource_fields",
+                resource_id,
+            })?;
         let validations: Vec<Value> = row
             .validations
             .as_ref()
@@ -168,11 +169,12 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
 
     let mut permissions = Vec::with_capacity(permission_rows.len());
     for row in permission_rows {
+        let resource_id = Uuid::from(row.resource_id);
         let resource_name = id_to_name
-            .get(&row.resource_id)
+            .get(&resource_id)
             .ok_or_else(|| Error::DanglingForeignKey {
                 table: "permissions",
-                resource_id: row.resource_id,
+                resource_id,
             })?
             .clone();
         let action =
@@ -268,7 +270,7 @@ struct FieldDefRow {
 #[expect(clippy::struct_excessive_bools)] // mirrors the `resource_fields` row 1:1
 #[derive(sqlx::FromRow)]
 struct ResourceFieldRow {
-    resource_id: Uuid,
+    resource_id: DbUuid,
     name: String,
     required: bool,
     sortable: bool,
@@ -281,7 +283,7 @@ struct ResourceFieldRow {
 
 #[derive(sqlx::FromRow)]
 struct PermissionRow {
-    resource_id: Uuid,
+    resource_id: DbUuid,
     role: String,
     action: String,
     fields: Value,
