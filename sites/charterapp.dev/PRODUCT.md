@@ -26,7 +26,7 @@ Three pillars, with equal weight:
 
 ## Operating Context
 
-- Developers evaluate Charter in a terminal. `charter dev` prints the REST, OpenAPI, Docs, LLMs and MCP URLs and the worker queues for a project. The landing terminal copies that banner exactly.
+- Developers evaluate Charter in a terminal. `charter dev` prints the REST, OpenAPI, Docs, LLMs, Admin MCP (`/mcp`) and Resource MCP (`/v1/mcp`) URLs and the worker queues for a project. The landing terminal copies that banner exactly.
 - `charter.toml` lives in the repo next to the code. Changes go through export, a dry-run plan, then import (`charter import config` with `--apply`).
 - Production follows the same shape: deploy the Charter runtime (binary or container image), then apply config. The schema is not baked into a custom image.
 - `charter import config` checks a file before writing, and CLI errors carry codes that can be looked up (`/docs/errors/`).
@@ -34,7 +34,7 @@ Three pillars, with equal weight:
 
 ## Capabilities and Constraints
 
-- Confirmed features (from the approved landing copy): MCP server, one file, REST and OpenAPI, API docs at `/docs`, webhooks, roles and permissions enforced on every interface, validation, reviewed changes, CSV/Excel data import, embedded SQLite or your own DB via `DATABASE_URL`, single binary.
+- Confirmed features (from the approved landing copy): two MCP surfaces (Admin MCP to shape the schema, Resource MCP for end-user record CRUD), one file, REST and OpenAPI, API docs at `/docs`, webhooks, roles and permissions enforced on every interface, validation, reviewed changes, CSV/Excel data import, embedded SQLite or your own DB via `DATABASE_URL`, single binary.
 - Built on standards: JSON:API response shapes, generated OpenAPI, and human-readable docs served next to the API.
 - Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
 - Config format: TOML. `charter import config` reads it and `charter export` writes it. A `.yaml` or `.yml` path is refused. The site refers to the file as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.

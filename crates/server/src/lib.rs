@@ -32,7 +32,7 @@ pub use handlers::metadata::{
 pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
-pub use router::{router, v1_runtime_router};
+pub use router::{router, router_with_v1_extra, v1_runtime_router, v1_runtime_router_with};
 pub use services::auth::PasswordPolicy;
 pub use services::auth::config::{AppEnv, AuthConfig, RuntimeProfile, generate_cookie_signing_key};
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
@@ -88,12 +88,15 @@ impl McpSettings {
     }
 }
 
-/// The `/mcp` tool surface, wired to clear the resource cache when a tool
-/// changes the registry. Gated by `require_admin`: several tools mutate the
-/// schema, so this is not open to unauthenticated callers.
+/// The admin `/mcp` tool surface.
+///
+/// Wired to clear the resource cache when a tool changes the registry. Gated by
+/// `require_admin`: several tools mutate the schema, so this is not open to
+/// unauthenticated callers.
 ///
 /// Separate from `router` so `--no-mcp` can drop just this subtree. See
-/// [`mcp_router_with`] to set [`McpSettings`] explicitly.
+/// [`mcp_router_with`] to set [`McpSettings`] explicitly. Resource MCP lives at
+/// [`mcp_api_router`].
 pub fn mcp_router(state: &AppState) -> Router {
     mcp_router_with(state, McpSettings::from_env())
 }
@@ -112,6 +115,34 @@ pub fn mcp_router_with(state: &AppState, settings: McpSettings) -> Router {
             state.clone(),
             middleware::require_admin::require_admin,
         ))
+}
+
+/// End-user Resource MCP at `/v1/mcp`: record CRUD authenticated as a normal
+/// API principal (Bearer API key or access token), enforcing that user's RBAC.
+///
+/// Returns a router whose routes are relative to `/v1` (i.e. `/mcp` → public
+/// `/v1/mcp`). Merge it into the `/v1` nest ahead of `/{resource}` so the
+/// static path wins.
+pub fn mcp_api_router(state: &AppState) -> Router {
+    let settings = McpSettings::from_env();
+    mcp_api_router_with(state, &settings)
+}
+
+/// [`mcp_api_router`] with explicit [`McpSettings`] (only `strict` is used).
+pub fn mcp_api_router_with(state: &AppState, settings: &McpSettings) -> Router {
+    let allowed_hosts = mcp_server::allowed_hosts_for_base_url(&state.auth().config().base_url);
+    mcp_server::ApiService::with_deps(
+        state.db(),
+        state.ledger(),
+        state.queue(),
+        std::sync::Arc::new(state.webhooks()),
+    )
+    .strict(settings.strict)
+    .to_http(allowed_hosts)
+    .layer(from_fn_with_state(
+        state.clone(),
+        middleware::require_api_principal::require_api_principal,
+    ))
 }
 
 /// Toggles for the optional sub-routers, set from the `serve` flags. Each
@@ -378,7 +409,11 @@ impl Server {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             }
 
-            let mut app = router(state.clone());
+            // Resource MCP must live under the same `/v1` nest as records so
+            // static `/v1/mcp` beats `/{resource}`; pass it into the core router.
+            let mcp_on = self.options.mcp_enabled && !mcp_server::disabled_from_env();
+            let under_v1 = mcp_on.then(|| mcp_api_router(&state));
+            let mut app = router_with_v1_extra(state.clone(), under_v1);
             if self.options.docs_enabled && !docs::disabled_from_env() {
                 app = app.merge(docs::router(state.db(), display_name(), self.version));
             }
@@ -403,7 +438,7 @@ impl Server {
                 app = app.merge(registry_router(state.clone()));
             }
 
-            if self.options.mcp_enabled && !mcp_server::disabled_from_env() {
+            if mcp_on {
                 app = app.merge(mcp_router(&state));
             }
 

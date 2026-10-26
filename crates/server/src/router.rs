@@ -28,8 +28,14 @@ use crate::state::AppState;
 
 /// Assemble the core application router (see module docs for the gating rules).
 pub fn router(state: AppState) -> Router {
+    router_with_v1_extra(state, None)
+}
+
+/// Like [`router`], with an optional router merged under `/v1` ahead of the
+/// records service (Resource MCP at `/v1/mcp`).
+pub fn router_with_v1_extra(state: AppState, under_v1: Option<Router>) -> Router {
     let data_plane = Router::new()
-        .merge(v1_runtime_router(&state))
+        .merge(v1_runtime_router_with(&state, under_v1))
         .nest("/api/auth", auth::router().with_state(state.clone()));
 
     let control_plane = admin::router()
@@ -87,20 +93,28 @@ pub(crate) fn v1_records_service(state: AppState) -> Router {
 
 /// Mount [`AppState::runtime`] at `/v1` (full data-plane parity).
 pub fn v1_runtime_router(state: &AppState) -> Router {
-    Router::new().nest_service("/v1", state.runtime())
+    v1_runtime_router_with(state, None)
+}
+
+/// Like [`v1_runtime_router`], optionally merging `under_v1` first so static
+/// paths (e.g. Resource MCP at `/mcp` → `/v1/mcp`) beat `/{resource}`.
+pub fn v1_runtime_router_with(state: &AppState, under_v1: Option<Router>) -> Router {
+    let inner = under_v1.map_or_else(|| state.runtime(), |extra| extra.merge(state.runtime()));
+    Router::new().nest("/v1", inner)
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
+    use axum::Router;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use kernel::validation::codes;
     use serde_json::Value;
     use tower::ServiceExt;
 
-    use super::{router, v1_runtime_router};
+    use super::{router, v1_runtime_router, v1_runtime_router_with};
     use crate::services::auth::AuthConfig;
     use crate::services::auth::oauth::OAuthProviders;
     use crate::state::AppState;
@@ -247,6 +261,26 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("application/vnd.api+json")
         );
+    }
+
+    #[tokio::test]
+    async fn v1_mcp_static_path_beats_resource_param() {
+        // A bare `/mcp` under `/v1` that 401s without a Bearer token — not the
+        // records 500 from a failed resource lookup for name `mcp`.
+        let under_v1 = Router::new().route(
+            "/mcp",
+            axum::routing::get(|| async { StatusCode::UNAUTHORIZED }),
+        );
+        let app = v1_runtime_router_with(&test_state(), Some(under_v1));
+
+        let request = Request::builder()
+            .method("GET")
+            .uri("/v1/mcp")
+            .body(Body::empty())
+            .expect("build request");
+        let response = app.oneshot(request).await.expect("request completes");
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

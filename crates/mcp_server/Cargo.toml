@@ -43,6 +43,9 @@ uuid = { version = "1", features = ["serde"] }
 # the desugared `async_trait` shape.
 async-trait = "0.1"
 tokio = { version = "1.52.3", features = ["macros", "rt"] }
+# HTTP oneshot helpers for Resource MCP Host allowlist + actor-binding
+# regression tests against `ApiService::to_http`.
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

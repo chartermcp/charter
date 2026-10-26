@@ -90,7 +90,7 @@ though it never sees the flag.
 | `CHARTER_DISABLE_OPENAPI` | `--no-openapi` | `false` | `/openapi.json` and `/openapi.yaml` |
 | `CHARTER_DISABLE_LLMS` | `--no-llms` | `false` | `/llms.txt` and `/llms-full.txt` |
 | `CHARTER_DISABLE_REGISTRY` | `--no-registry` | `false` | the `/registry` registry plane |
-| `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` |
+| `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` and `/v1/mcp` |
 | `CHARTER_DISABLE_CONSOLE` | `--no-console` | `false` | `/console`. Only in the `charter-pro` build; release binaries have no console. |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 
@@ -171,7 +171,8 @@ The three URL overrides exist for staging identity providers and test mocks. Sco
 
 | Variable | Default | Controls |
 | --- | --- | --- |
-| `CHARTER_MCP_ROLE` | unset | The role `get_record` and `list_records` act as when checking permissions. It has no default, so with it unset those two tools refuse rather than read unscoped, and an operator has to name the role they mean. Blank counts as unset. |
+| `CHARTER_MCP_ROLE` | unset | Admin MCP only: the role `get_record` and `list_records` act as when checking permissions. It has no default, so with it unset those two tools refuse rather than read unscoped, and an operator has to name the role they mean. Blank counts as unset. Resource MCP (`charter mcp api` / `/v1/mcp`) ignores this and uses the caller's API principal instead. |
+| `CHARTER_API_KEY` | unset | Resource MCP stdio (`charter mcp api`): plaintext `crt_…` API key or access token for the acting user. Prefer the env over `--api-key` so the secret stays off argv. |
 | `CHARTER_MCP_STRICT` | `false` | Narrows the server to protocol `2026-07-28` and rejects older clients. |
 
 ## Telemetry

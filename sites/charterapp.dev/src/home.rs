@@ -14,41 +14,46 @@ struct Feature {
     body: &'static str,
 }
 
-// MCP, the config file, the database and the single binary are shown as
-// pillars above, so they are not repeated here.
+// The config file, the database and the single binary are shown as pillars
+// above. MCP is called out here as two surfaces: build vs use.
 const FEATURES: &[Feature] = &[
     Feature {
         num: "01",
+        title: "MCP to build, MCP to use",
+        body: "Admin MCP (`charter mcp` / `/mcp`) shapes resources, fields and permissions. Resource MCP (`charter mcp api` / `/v1/mcp`) lets end-user agents create and update records as that user, under the same roles as REST.",
+    },
+    Feature {
+        num: "02",
         title: "REST and OpenAPI",
         body: "Every resource gets REST endpoints and an OpenAPI document built from the same definition, so the spec matches the API.",
     },
     Feature {
-        num: "02",
+        num: "03",
         title: "API docs",
         body: "Reference docs are served at `/docs` and change when the schema changes.",
     },
     Feature {
-        num: "03",
+        num: "04",
         title: "Webhooks",
         body: "Send record events to your own endpoints, with wildcard subscriptions, retries and exponential backoff.",
     },
     Feature {
-        num: "04",
+        num: "05",
         title: "Roles and permissions",
         body: "Set who can read or write each resource. Charter enforces it on every request, through every interface.",
     },
     Feature {
-        num: "05",
+        num: "06",
         title: "Validation",
         body: "`charter import config` checks the whole file before anything is written. A binding to an undeclared field or a permission on a missing resource is reported by name, and every CLI error has a code you can look up.",
     },
     Feature {
-        num: "06",
+        num: "07",
         title: "Reviewed changes",
         body: "Export the live config, edit it, then import. Without `--apply`, an import is a dry run that lists what would be created, updated or left unchanged.",
     },
     Feature {
-        num: "07",
+        num: "08",
         title: "Data import",
         body: "Load records from CSV or Excel files.",
     },
@@ -78,7 +83,7 @@ pub async fn page() -> Result<impl View> {
             <section id="features" class="wrap features" aria-labelledby="features-title">
                 <div class="section-head">
                     <h2 id="features-title">"Once the runtime is up"</h2>
-                    <span class="count">"7 features"<span class="count-arrow" aria-hidden="true">" →"</span></span>
+                    <span class="count">"8 features"<span class="count-arrow" aria-hidden="true">" →"</span></span>
                 </div>
                 <ul class="rail" tabindex="0" aria-label="Once the runtime is up">
                     for feature in FEATURES {
@@ -134,6 +139,7 @@ async fn terminal_demo() -> Result<impl View> {
                     <span class="t-ok">"✓"</span>" Docs      "<span class="t-muted">"http://localhost:3000/docs"</span>"\n"
                     <span class="t-ok">"✓"</span>" LLMs      "<span class="t-muted">"http://localhost:3000/llms.txt"</span>"\n"
                     <span class="t-ok">"✓"</span>" MCP       "<span class="t-bright">"http://localhost:3000/mcp"</span>"\n"
+                    <span class="t-ok">"✓"</span>" MCP API   "<span class="t-bright">"http://localhost:3000/v1/mcp"</span>"\n"
                     <span class="t-ok">"✓"</span>" Worker    "<span class="t-dim">"queues: default, imports, webhooks"</span>"\n\n"
                     "Seeded a control-plane admin (shown once):\n"
                     "  email     "<span class="t-muted">"dev@local.host"</span>"\n"

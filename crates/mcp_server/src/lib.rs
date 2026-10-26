@@ -1,8 +1,11 @@
 //! MCP server exposing the [`kernel::db::Database`] port as tools.
 //!
-//! Both transports live on [`DatabaseService`] itself — [`DatabaseService::as_stdio`]
-//! for a client that spawns `charter mcp` as a child process, and
-//! [`DatabaseService::to_http`] for the `/mcp` mount inside the HTTP server.
+//! Admin surface: [`DatabaseService`] — [`DatabaseService::as_stdio`] for
+//! `charter mcp`, and [`DatabaseService::to_http`] for `/mcp`.
+//!
+//! Resource (end-user) surface: [`ApiService`] — [`ApiService::as_stdio`] for
+//! `charter mcp api`, and [`ApiService::to_http`] (mounted under `/v1` as
+//! `/v1/mcp`).
 
 #![cfg_attr(
     test,
@@ -14,8 +17,13 @@
     )
 )]
 
+mod api;
 mod service;
 
+pub use api::{
+    ApiService, CreateRecordParams, CreateRecordResult, DeleteRecordParams, DeleteRecordResult,
+    UpdateRecordParams, UpdateRecordResult, allowed_hosts_for_base_url, tools as api_tools,
+};
 pub use service::{
     AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams,
     DatabaseService, DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteResult,

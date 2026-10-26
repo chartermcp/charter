@@ -1,12 +1,33 @@
 //! Caller identity for the `/v1` data plane.
 //!
 //! Server auth resolves cookies / API keys into this shape before the
-//! resource middleware stashes it on the request.
+//! resource middleware stashes it on the request. Resource MCP HTTP uses the
+//! same type via [`scope_actor`] so tool handlers see the caller's identity.
+
+use std::future::Future;
 
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::registry::authz::Claims;
+
+tokio::task_local! {
+    static CURRENT_ACTOR: Actor;
+}
+
+/// Run `future` with `actor` visible to [`current_actor`] on this task.
+pub async fn scope_actor<F>(actor: Actor, future: F) -> F::Output
+where
+    F: Future,
+{
+    CURRENT_ACTOR.scope(actor, future).await
+}
+
+/// The [`Actor`] [`scope_actor`] installed on this task, if any.
+#[must_use]
+pub fn current_actor() -> Option<Actor> {
+    CURRENT_ACTOR.try_with(Clone::clone).ok()
+}
 
 /// Whoever is making the request, after credential resolution.
 #[derive(Debug, Clone)]

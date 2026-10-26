@@ -1,17 +1,28 @@
 ---
 eyebrow: Connect
 title: MCP
-lead: Agents shape the schema and read your data over MCP, checked against the same permission rules as REST.
+lead: Agents shape the schema and work with your data over MCP, checked against the same permission rules as REST.
 description: Charter's MCP interface.
 next_href: /docs/rest-api/
 next_title: REST API
 ---
 
-## Transports
+## Two surfaces
 
-`charter mcp` serves MCP over stdio, for a client that launches Charter as a child process: Claude Code, Codex, Gemini CLI or Claude Desktop. It applies the database schema on startup and runs a job worker alongside the session. `charter serve` and `charter dev` serve the same tools over HTTP at `/mcp`.
+Charter exposes two Model Context Protocol (MCP) servers:
 
-## Register a client
+| Surface | stdio | HTTP | Who it acts as |
+| --- | --- | --- | --- |
+| **Admin MCP** | `charter mcp` | `/mcp` | Operator tools; record reads use `CHARTER_MCP_ROLE` |
+| **Resource MCP** | `charter mcp api` | `/v1/mcp` | The user behind your API key or access token |
+
+Admin MCP is for building and operating the API (schema, webhooks, users). Resource MCP is for end-user agents that should only touch records under normal `/v1` permissions.
+
+Both apply the database schema on stdio startup and run a job worker alongside the session. `charter serve` and `charter dev` mount both HTTP paths when MCP is enabled.
+
+## Admin MCP
+
+### Register a client
 
 ```sh
 claude mcp add acme-api -- charter mcp
@@ -19,7 +30,7 @@ codex mcp add acme-api -- charter mcp
 gemini mcp add -s project acme-api -- charter mcp
 ```
 
-For Claude Desktop, add Charter to `mcpServers`:
+For Claude Desktop:
 
 ```json
 {
@@ -32,14 +43,14 @@ For Claude Desktop, add Charter to `mcpServers`:
 }
 ```
 
-## Roles
+### Roles
 
-MCP tool calls carry no per-user identity, so the server acts as one role, set with `CHARTER_MCP_ROLE`. `charter setup` writes `CHARTER_MCP_ROLE=user`. Reads are checked against that role's permissions.
+Admin MCP tool calls carry no per-user identity, so record reads act as one role, set with `CHARTER_MCP_ROLE`. `charter setup` writes `CHARTER_MCP_ROLE=user`. HTTP `/mcp` still requires an operator account.
 
 > [!WARNING]
-> A permission that filters rows by a claim of the caller, such as "rows you own", matches nothing over MCP.
+> A permission that filters rows by a claim of the caller, such as "rows you own", matches nothing over Admin MCP.
 
-## Tools
+### Tools
 
 - Records: `get_record`, `list_records` (filtering, sorting and paging)
 - Resources: `create_resource`, `update_resource`, `delete_resource`
@@ -51,6 +62,49 @@ MCP tool calls carry no per-user identity, so the server acts as one role, set w
 > [!DANGER]
 > Destructive tools such as `delete_resource` drop data for good. They are marked that way for clients that ask for confirmation.
 
+## Resource MCP
+
+Record CRUD only: `get_record`, `list_records`, `create_record`, `update_record`, `delete_record`. No schema, user, or webhook admin tools.
+
+### Auth
+
+Pass a Charter API key (`crt_…`) or a short-lived Bearer access token. Every tool call resolves that credential to a user and enforces that user's role and row filters — the same rules as REST `/v1`. Resource MCP does **not** use `CHARTER_MCP_ROLE`.
+
+### Register a client (stdio)
+
+Put the key in the environment (not on argv) when you can:
+
+```sh
+export CHARTER_API_KEY=crt_…
+claude mcp add acme-api-api -e CHARTER_API_KEY -- charter mcp api
+codex mcp add acme-api-api --env CHARTER_API_KEY -- charter mcp api
+```
+
+Or pass `--api-key` for a one-off session. Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "acme-api-api": {
+      "command": "charter",
+      "args": ["mcp", "api"],
+      "env": {
+        "CHARTER_API_KEY": "crt_…"
+      }
+    }
+  }
+}
+```
+
+### HTTP
+
+Point the client at `https://your-host/v1/mcp` and send `Authorization: Bearer crt_…` (or a Bearer access token). The path stays separate from operator-gated `/mcp`.
+
+Set `CHARTER_BASE_URL` (the same public URL used for OAuth redirects) to your deployment host. Resource MCP's HTTP transport allows that host plus loopback in the `Host` header check; other hosts get `403` (DNS-rebinding guard).
+
+> [!INFO]
+> Claim-scoped filters such as "rows you own" work on Resource MCP, because the call carries a real user id.
+
 ## Compared with the CLI
 
-The CLI covers the same schema operations and more of account management. It can update webhooks and create, update or disable users, which MCP can't do yet. MCP can read records, which the CLI can't. From the command line, use REST for records.
+The CLI covers the same schema operations as Admin MCP and more of account management. Resource MCP is the stdio/HTTP counterpart to REST `/v1` for records.

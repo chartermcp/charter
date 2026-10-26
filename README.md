@@ -31,10 +31,10 @@ Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files wr
 
 ### MCP server
 
-- `charter mcp` serves MCP over stdio; `charter serve` and `charter dev` serve the same tools over HTTP at `/mcp`
+- **Admin MCP:** `charter mcp` (stdio) and HTTP `/mcp` — schema tools plus record reads as `CHARTER_MCP_ROLE` (operator-gated on HTTP)
+- **Resource MCP:** `charter mcp api` (stdio) and HTTP `/v1/mcp` — record CRUD as the user behind `CHARTER_API_KEY` / `--api-key` or a Bearer access token
 - Connect Claude Code, Codex, Gemini CLI or Claude Desktop, describe the API you want, and the agent creates the resources, fields and permissions
-- 21 tools: read records (`get_record`, `list_records`, with filtering, sorting and paging), manage resources, fields, permissions and webhooks, and look up users. The [MCP docs](https://charterapp.dev/docs/mcp/) list them all
-- Tool calls act as the role in `CHARTER_MCP_ROLE` and pass the same permission checks as REST. MCP calls carry no user identity, so a filter like "rows you own" matches nothing over MCP
+- Admin tools manage resources, fields, permissions and webhooks, and look up users. Resource MCP exposes `get_record` / `list_records` / `create_record` / `update_record` / `delete_record` under that user's RBAC. The [MCP docs](https://charterapp.dev/docs/mcp/) list them all
 - Tools that drop data, such as `delete_resource`, are marked destructive so clients that confirm before acting will ask first
 
 > You don't need an LLM to use Charter. Every schema operation MCP exposes is also in the CLI, which adds user and key management and webhook updates. Records are written over REST or loaded from CSV and Excel; REST and MCP both read them. See the [CLI reference](https://charterapp.dev/docs/cli/).

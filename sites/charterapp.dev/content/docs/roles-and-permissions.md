@@ -13,7 +13,7 @@ Conventional names in the examples are `public` (unauthenticated), `user` (any s
 
 ## Operator versus role `admin`
 
-Calling a role `admin` is not enough for operator routes. `/registry/*` and HTTP `/mcp` require an operator account (`admin_since` set). Grant that with `charter admin grant`. Role `admin` still participates in `/v1` permission matching like any other role.
+Calling a role `admin` is not enough for operator routes. `/registry/*` and HTTP `/mcp` (Admin MCP) require an operator account (`admin_since` set). Grant that with `charter admin grant`. Role `admin` still participates in `/v1` permission matching like any other role. Resource MCP at `/v1/mcp` uses a normal API principal, not the operator gate.
 
 ## Three layers
 
@@ -25,7 +25,7 @@ Each permission is one `(resource, role, action)` row in `[[permissions]]` (or v
 | `filters` | read, update, delete | Row-level WHERE clauses |
 | `checks` | create, update | Values Charter injects or enforces on write |
 
-The same permission rows gate REST `/v1`, MCP record reads (as `CHARTER_MCP_ROLE`) and `?include=` sideloads.
+The same permission rows gate REST `/v1`, Admin MCP record reads (as `CHARTER_MCP_ROLE`), Resource MCP record tools (as the caller's user role), and `?include=` sideloads.
 
 ### Filters
 

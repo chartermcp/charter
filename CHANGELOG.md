@@ -10,6 +10,12 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added Resource MCP for end-user record CRUD: `charter mcp api` (stdio) and
+  HTTP `/v1/mcp`, authenticated with a `crt_…` API key or Bearer access token
+  and checked against that user's role and permissions. Admin MCP
+  (`charter mcp` / `/mcp`) still shapes the schema; Resource MCP is for agents
+  that use the API as a normal user. `CHARTER_BASE_URL` hosts are allowed on
+  `/v1/mcp` alongside loopback.
 - Added support for mirroring `charter.toml` with the live registry while
   `charter dev` runs. `--no-watch` or `CHARTER_NO_WATCH` turns that off.
 - Added support for dropping a resource’s data table when that resource is

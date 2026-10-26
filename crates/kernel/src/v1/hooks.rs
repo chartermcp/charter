@@ -14,3 +14,17 @@ pub trait WebhookDispatch: Send + Sync {
     /// Active request trace, stamped onto import jobs and webhook payloads.
     fn trace_context(&self) -> Option<otel::TraceContext>;
 }
+
+/// Discard webhook fan-out. Useful for Resource MCP stdio sessions and tests
+/// that still want record CRUD through [`crate::v1::ResourceService`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopWebhookDispatch;
+
+#[async_trait]
+impl WebhookDispatch for NoopWebhookDispatch {
+    async fn dispatch_event(&self, _event: &LifecycleEvent, _payload: Value) {}
+
+    fn trace_context(&self) -> Option<otel::TraceContext> {
+        None
+    }
+}

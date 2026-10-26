@@ -908,6 +908,22 @@ Streamable HTTP at `/mcp` (MCP client, not plain REST).
 
 - POST /mcp — legacy/non-strict client handshake → rejected
 
+### `v1_mcp_tool_call_with_crt_key_succeeds_authorization` (HTTP)
+
+**Setup / resources:** Resource MCP mounted at `/v1/mcp`; user + `crt_…` key; `widgets` with `user` read; `AuthConfig.base_url` set to a public host.
+
+**Requests / steps:**
+
+- POST /v1/mcp — initialize + tools/call `get_record` with `Authorization: Bearer crt_…` and `Host` matching `base_url` → authorized result (not "authenticated API principal")
+
+### `v1_mcp_rejects_disallowed_host` (HTTP)
+
+**Setup / resources:** Same mount; `base_url` host allowlist.
+
+**Requests / steps:**
+
+- POST /v1/mcp with a `Host` outside the allowlist → 403
+
 ## Console (pro feature)
 
 HTML console at `/console`. Required `--features pro` in the old suite.

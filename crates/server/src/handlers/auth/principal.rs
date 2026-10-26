@@ -159,6 +159,17 @@ async fn reject_if_banned(auth: &AuthState, user: &UserRow) -> Result<(), AuthEr
     Ok(())
 }
 
+/// Resolve a Bearer credential the same way `/v1` does (API key or access token).
+///
+/// Used by Resource MCP (`/v1/mcp`) so tool calls share the data-plane principal
+/// model without accepting session cookies.
+pub(crate) async fn resolve_bearer_for_mcp(
+    auth: &AuthState,
+    plaintext: &str,
+) -> Result<Principal, AuthError> {
+    resolve_bearer(auth, plaintext).await
+}
+
 async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
     if access_token::looks_like_access_token(plaintext) {
         return resolve_access_token(auth, plaintext).await;

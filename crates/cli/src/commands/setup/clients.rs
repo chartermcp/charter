@@ -141,9 +141,9 @@ fn is_build_artifact(path: &Path) -> bool {
         .any(|w| w[0] == "target" && (w[1] == "debug" || w[1] == "release"))
 }
 
-/// Detect installed agent CLIs and print, to stderr, the command that
-/// registers `charter mcp` with each — or a generic config snippet when none
-/// are found. `server_name` is the project slug used as the MCP server id.
+/// Detect installed agent CLIs and print, to stderr, the commands that
+/// register Admin MCP and Resource MCP — or a generic config snippet when
+/// none are found. `server_name` is the project slug used as the MCP server id.
 pub(super) fn report_registration_commands(
     project_dir: &Path,
     server_name: &str,
@@ -171,7 +171,12 @@ pub(super) fn report_registration_commands(
         .collect();
 
     let block = render_block(&found, &env_path, &charter, server_name);
-    output::status(format_args!("{block}"))
+    output::status(format_args!("{block}"))?;
+
+    // Resource MCP needs a user API key; print registration separately so an
+    // operator can wire end-user agents after minting CHARTER_API_KEY.
+    let api_block = render_api_block(&found, &charter, &env_path_str, server_name);
+    output::status(format_args!("{api_block}"))
 }
 
 /// Assemble the printed block from an already-resolved client list, so the
@@ -185,17 +190,66 @@ fn render_block(
     if found.is_empty() {
         return format!(
             "\nNo supported agent CLI found on PATH (looked for claude, codex, gemini).\n\
-             Add this to your MCP client's config by hand:\n\n{}",
+             Add this to your MCP client's config by hand (Admin MCP):\n\n{}",
             indent(&fallback_config(charter, env_path, server_name))
         );
     }
 
-    let mut out = String::from("\nDetected AI coding agents on PATH:\n");
+    let mut out = String::from("\nDetected AI coding agents on PATH — Admin MCP (schema):\n");
     for (label, command) in found {
         let _ = write!(out, "\n  \u{2713} {label}\n      {command}\n");
     }
     out.push_str("\nRun one of the commands above, then ask the agent to build your API.");
     out
+}
+
+fn render_api_block(
+    found: &[(&str, String)],
+    charter: &str,
+    env_path: &str,
+    server_name: &str,
+) -> String {
+    let api_name = format!("{server_name}-api");
+    if found.is_empty() {
+        return format!(
+            "\nResource MCP (record CRUD as your API key) — add after minting CHARTER_API_KEY:\n\n\
+             {}",
+            indent(&fallback_api_config(charter, env_path, &api_name))
+        );
+    }
+
+    let mut out =
+        String::from("\nResource MCP (record CRUD as your API key) — set CHARTER_API_KEY first:\n");
+    for (label, _) in found {
+        let command = match *label {
+            "Claude Code" => format!(
+                "claude mcp add {api_name} -e CHARTER_API_KEY -- {charter} --env-file {env_path} mcp api"
+            ),
+            "Codex CLI" => format!(
+                "codex mcp add {api_name} --env CHARTER_API_KEY -- {charter} --env-file {env_path} mcp api"
+            ),
+            "Gemini CLI" => format!(
+                "gemini mcp add -s project {api_name} -- {charter} --env-file {env_path} mcp api"
+            ),
+            other => format!("{other}: charter --env-file {env_path} mcp api"),
+        };
+        let _ = write!(out, "\n  \u{2713} {label}\n      {command}\n");
+    }
+    out.push_str(
+        "\nMint a key with `charter api-keys create`, export CHARTER_API_KEY, then run a command above.",
+    );
+    out
+}
+
+fn fallback_api_config(charter: &str, env_path: &str, server_name: &str) -> String {
+    let command = json_string(charter);
+    let env = json_string(env_path);
+    let name = json_string(server_name);
+    format!(
+        "{{\n  \"mcpServers\": {{\n    {name}: {{\n      \"command\": {command},\n      \
+         \"args\": [\"--env-file\", {env}, \"mcp\", \"api\"],\n      \
+         \"env\": {{ \"CHARTER_API_KEY\": \"crt_…\" }}\n    }}\n  }}\n}}"
+    )
 }
 
 /// The generic MCP client config, for when no known agent CLI was found.
@@ -352,7 +406,7 @@ mod tests {
         let block = render_block(&found, env_path, "charter", "dublin_rentals");
 
         assert!(
-            block.contains("Detected AI coding agents on PATH:"),
+            block.contains("Detected AI coding agents on PATH — Admin MCP"),
             "{block}"
         );
         assert!(block.contains("✓ Claude Code"), "{block}");
@@ -399,6 +453,19 @@ mod tests {
         assert!(block.contains("\"dublin_rentals\":"), "{block}");
         assert!(
             block.contains("\"args\": [\"--env-file\", \"/abs/.env\", \"mcp\"]"),
+            "{block}"
+        );
+    }
+
+    #[test]
+    fn render_api_block_lists_resource_mcp_commands() {
+        let found = vec![("Claude Code", "unused".to_owned())];
+        let block = render_api_block(&found, "charter", "/abs/.env", "dublin_rentals");
+        assert!(block.contains("Resource MCP"), "{block}");
+        assert!(
+            block.contains(
+                "claude mcp add dublin_rentals-api -e CHARTER_API_KEY -- charter --env-file /abs/.env mcp api"
+            ),
             "{block}"
         );
     }

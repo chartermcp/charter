@@ -14,6 +14,7 @@ pro = ["server/pro"]
 
 [dependencies]
 kernel = { path = "../kernel" }
+base64 = "0.22"
 calamine = { version = "0.35.0", features = ["dates"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

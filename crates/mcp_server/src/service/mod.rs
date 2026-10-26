@@ -33,9 +33,9 @@ use rmcp::{
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-mod dto;
+pub(crate) mod dto;
 mod errors;
-mod query;
+pub(crate) mod query;
 
 pub use dto::{
     AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams,

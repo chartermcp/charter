@@ -63,7 +63,7 @@ Each of these removes routes from the server. They all default to off.
 - `CHARTER_DISABLE_OPENAPI` (`--no-openapi`) removes `/openapi.json` and `/openapi.yaml`
 - `CHARTER_DISABLE_LLMS` (`--no-llms`) removes `/llms.txt` and `/llms-full.txt`
 - `CHARTER_DISABLE_REGISTRY` (`--no-registry`) removes `/registry`
-- `CHARTER_DISABLE_MCP_SERVER` (`--no-mcp`) removes `/mcp`
+- `CHARTER_DISABLE_MCP_SERVER` (`--no-mcp`) removes `/mcp` and `/v1/mcp`
 - `CHARTER_DISABLE_CONSOLE` (`--no-console`) removes `/console`, in builds that include the console
 - `CHARTER_DISABLE_SCHEMA_INIT` (`--no-schema-init`) stops Charter creating tables at startup, for databases you migrate separately. Both `charter serve` and `charter mcp` read it
 
@@ -124,7 +124,8 @@ A provider turns on only when both its client ID and its secret are set. If eith
 
 ## MCP
 
-- `CHARTER_MCP_ROLE` is the role `get_record` and `list_records` use for permission checks. It has no default. While it's unset, those two tools refuse to read anything
+- `CHARTER_MCP_ROLE` is the role Admin MCP `get_record` and `list_records` use for permission checks. It has no default. While it's unset, those two tools refuse to read anything. Resource MCP ignores it and uses `CHARTER_API_KEY` / Bearer auth instead
+- `CHARTER_API_KEY` is the `crt_…` key (or access token) `charter mcp api` acts as. Prefer the env over `--api-key` so the secret stays off the process argv
 - `CHARTER_MCP_STRICT` makes Charter accept only clients on MCP protocol `2026-07-28`. Off by default
 
 ## Telemetry and logs

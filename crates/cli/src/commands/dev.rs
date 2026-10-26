@@ -539,6 +539,7 @@ fn surface_banner(server_url: &str, console: bool) -> String {
     let queues = server::jobs::QUEUES.join(", ");
     let _ = writeln!(banner, "    ✓ LLMs      {server_url}/llms.txt");
     let _ = writeln!(banner, "    ✓ MCP       {server_url}/mcp");
+    let _ = writeln!(banner, "    ✓ MCP API   {server_url}/v1/mcp");
     let _ = writeln!(banner, "    ✓ Worker    queues: {queues}");
     banner
 }
@@ -567,6 +568,13 @@ mod tests {
     fn banner_omits_the_console_when_not_asked() {
         let banner = surface_banner("http://localhost:3000", false);
         assert!(!banner.contains("/console"));
+    }
+
+    #[test]
+    fn banner_lists_admin_and_resource_mcp() {
+        let banner = surface_banner("http://localhost:3000", false);
+        assert!(banner.contains("✓ MCP       http://localhost:3000/mcp"));
+        assert!(banner.contains("✓ MCP API   http://localhost:3000/v1/mcp"));
     }
 
     #[test]
