@@ -9,7 +9,7 @@ next_title: OpenAPI
 
 Charter serves a JSON:API-shaped Representational State Transfer (REST) API for every enabled resource. The same [permissions](/docs/roles-and-permissions/) that gate Model Context Protocol (MCP) apply here.
 
-Prefer `Content-Type: application/vnd.api+json` for document bodies. Registry control-plane routes under `/registry/...` use flat JSON, not JSON:API.
+Prefer `Content-Type: application/vnd.api+json` for document bodies. Registry writes under `/registry/...` take flat JSON; their responses are JSON:API, same as `/v1`.
 
 ## Paths
 
@@ -22,8 +22,25 @@ Prefer `Content-Type: application/vnd.api+json` for document bodies. Registry co
 | `PATCH` | `/v1/{resource}/{id}` | Partial update |
 | `DELETE` | `/v1/{resource}/{id}` | Soft delete |
 | `POST` | `/v1/{resource}/import` | CSV import |
+| `POST` | `/v1/mcp` | Resource MCP (JSON-RPC record tools) |
 
-Auth and account routes live under `/api/auth/...`. Operator registry routes live under `/registry/...`.
+Auth and account routes live under `/api/auth/...`. Operator tools are `POST /mcp` (Admin MCP).
+
+## Registry
+
+Operator routes under `/registry/...` take flat JSON bodies and return JSON:API documents. They require an operator account. The running server's `/docs/registry/...` pages are the try-it reference. The collections are resources, fields, permissions, and webhooks, plus:
+
+| Method | Path | Action |
+| --- | --- | --- |
+| `GET` | `/registry/resources/{resource}/fields` | List fields attached to a resource |
+| `POST` | `/registry/resources/{resource}/fields` | Attach a field (`field` is a definition id or name) |
+| `GET` | `/registry/resources/{resource}/fields/{field}` | Fetch one binding |
+| `PATCH` | `/registry/resources/{resource}/fields/{field}` | Update binding rules (`required`, `sortable`, `searchable`, `unique`) |
+| `DELETE` | `/registry/resources/{resource}/fields/{field}` | Detach a field |
+| `GET` | `/registry/ledger` | List audit rows |
+| `GET` | `/registry/ledger/{id}` | Fetch one audit row |
+
+`{resource}` and `{field}` each accept a UUID or a name. Create the field definition with `POST /registry/fields` before attaching it. The ledger is read-only.
 
 ## Document shape
 

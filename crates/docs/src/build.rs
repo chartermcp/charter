@@ -180,9 +180,18 @@ const REGISTRY_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     (
         "fields",
         "Fields",
-        "Declare the typed attributes of a resource — their type, constraints, \
-         and validation. Every field belongs to a resource.",
+        "Declare reusable field definitions: name, type, and display metadata. \
+         A definition is not on a resource until you attach it under Field bindings.",
         FIELD_REGISTRY_OPS,
+    ),
+    (
+        "resource-fields",
+        "Field bindings",
+        "Attach a field definition to one resource and set the rules that apply \
+         only there: `required`, `sortable`, `searchable`, and `unique`. Create \
+         the definition first under Fields. `{resource}` and `{field}` each \
+         accept a UUID or a name.",
+        RESOURCE_FIELD_REGISTRY_OPS,
     ),
     (
         "permissions",
@@ -198,6 +207,13 @@ const REGISTRY_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
          enqueue signed HTTP deliveries with retry according to each row's \
          retry_config.",
         WEBHOOK_REGISTRY_OPS,
+    ),
+    (
+        "ledger",
+        "Ledger",
+        "Read the append-only audit log. Schema changes, auth events, and \
+         imports append rows. There is no HTTP route that creates or edits them.",
+        LEDGER_REGISTRY_OPS,
     ),
 ];
 
@@ -236,6 +252,53 @@ registry_ops!(
     "/registry/webhooks/{id}"
 );
 
+/// Attach, update, and detach a field on one resource. Not the flat
+/// `/registry/fields` definition CRUD.
+const RESOURCE_FIELD_REGISTRY_OPS: &[AuthOp] = &[
+    (
+        "list",
+        "List",
+        Verb::Get,
+        "/registry/resources/{resource}/fields",
+    ),
+    (
+        "attach",
+        "Attach",
+        Verb::Post,
+        "/registry/resources/{resource}/fields",
+    ),
+    (
+        "fetch",
+        "Fetch",
+        Verb::Get,
+        "/registry/resources/{resource}/fields/{field}",
+    ),
+    (
+        "update",
+        "Update",
+        Verb::Patch,
+        "/registry/resources/{resource}/fields/{field}",
+    ),
+    (
+        "detach",
+        "Detach",
+        Verb::Delete,
+        "/registry/resources/{resource}/fields/{field}",
+    ),
+];
+
+const LEDGER_REGISTRY_OPS: &[AuthOp] = &[
+    ("list", "List", Verb::Get, "/registry/ledger"),
+    ("fetch", "Fetch", Verb::Get, "/registry/ledger/{id}"),
+];
+
+/// The `/docs/mcp` page. Resource MCP is the end-user mount; Admin MCP is
+/// the operator mount.
+const MCP_OPS: &[AuthOp] = &[
+    ("resource", "Resource MCP", Verb::Post, "/v1/mcp"),
+    ("admin", "Admin MCP", Verb::Post, "/mcp"),
+];
+
 /// The set of documented resource names, derived from the spec's path keys
 /// (first segment after `/v1/`, excluding `/registry/*`).
 pub(crate) fn resource_names(spec: &Value) -> Vec<String> {
@@ -244,7 +307,10 @@ pub(crate) fn resource_names(spec: &Value) -> Vec<String> {
         for key in paths.keys() {
             if let Some(rest) = key.strip_prefix("/v1/") {
                 let segment = rest.split('/').next().unwrap_or_default();
-                if !segment.is_empty() && segment != "registry" {
+                // `/v1/mcp` is Resource MCP, a static mount. The router gives
+                // it priority over `/{resource}`, so a collection of that name
+                // is not a documented resource.
+                if !segment.is_empty() && segment != "registry" && segment != "mcp" {
                     names.insert(segment.to_owned());
                 }
             }
@@ -899,6 +965,40 @@ pub(crate) fn registry_toc(page: &AuthPageDoc) -> Vec<TocItem> {
     auth_toc(page)
 }
 
+/// Sidebar entry for the MCP page. `name` is `mcp`, matching `/docs/mcp`.
+pub(crate) fn mcp_nav() -> Vec<NavItem> {
+    vec![NavItem {
+        name: "mcp".to_owned(),
+        label: "MCP".to_owned(),
+        href: "/docs/mcp".to_owned(),
+        active: false,
+    }]
+}
+
+/// Build the page model for `/docs/mcp`.
+pub(crate) fn mcp_page(spec: &Value) -> Option<AuthPageDoc> {
+    let operations: Vec<OperationDoc> = MCP_OPS
+        .iter()
+        .filter_map(|op| auth_operation(spec, op))
+        .collect();
+    if operations.is_empty() {
+        return None;
+    }
+    Some(AuthPageDoc {
+        label: "MCP".to_owned(),
+        intro: "Two Streamable HTTP endpoints. Resource MCP at `/v1/mcp` runs \
+                 record tools as the user behind a `crt_…` key or access token. \
+                 Admin MCP at `/mcp` requires an operator and can change the schema."
+            .to_owned(),
+        operations,
+    })
+}
+
+/// The "On this page" anchors for the MCP page.
+pub(crate) fn mcp_toc(page: &AuthPageDoc) -> Vec<TocItem> {
+    auth_toc(page)
+}
+
 /// Drill to an operation's attributes `properties` map. `container` is
 /// `"responses"` (then `status`) or `"requestBody"` (then `status` is unused).
 fn attributes_props(
@@ -1454,14 +1554,52 @@ mod tests {
             vec![
                 "/docs/registry/resources",
                 "/docs/registry/fields",
+                "/docs/registry/resource-fields",
                 "/docs/registry/permissions",
                 "/docs/registry/webhooks",
+                "/docs/registry/ledger",
             ]
         );
         assert!(
             items.iter().all(|i| i.name.starts_with("registry/")),
             "registry nav names carry a `/` so they can't collide with resources"
         );
+    }
+
+    #[test]
+    fn every_registry_operation_in_the_spec_has_a_docs_page() {
+        let spec = registry_spec();
+        let documented: BTreeSet<(&str, &str)> = REGISTRY_GROUPS
+            .iter()
+            .flat_map(|(.., ops)| ops.iter().map(|(_, _, verb, path)| (verb.key(), *path)))
+            .collect();
+        let paths = spec["paths"].as_object().unwrap();
+        for (path, item) in paths {
+            if !path.starts_with("/registry/") {
+                continue;
+            }
+            let Some(ops) = item.as_object() else {
+                continue;
+            };
+            for verb in ops.keys() {
+                if verb == "parameters" {
+                    continue;
+                }
+                assert!(
+                    documented.contains(&(verb.as_str(), path.as_str())),
+                    "undocumented registry operation {verb} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mcp_page_documents_resource_and_admin_mounts() {
+        let spec = openapi::build_spec(&[], &[], &[], false);
+        let page = mcp_page(&spec).unwrap();
+        let paths: Vec<&str> = page.operations.iter().map(|op| op.path.as_str()).collect();
+        assert_eq!(paths, vec!["/v1/mcp", "/mcp"]);
+        assert!(resource_names(&spec).is_empty());
     }
 
     #[test]

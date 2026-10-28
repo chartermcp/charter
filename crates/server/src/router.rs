@@ -217,6 +217,11 @@ mod tests {
             routes.push(("PATCH", format!("/registry/{resource}/{id}")));
             routes.push(("DELETE", format!("/registry/{resource}/{id}")));
         }
+        routes.push(("GET", format!("/registry/resources/{id}/fields")));
+        routes.push(("POST", format!("/registry/resources/{id}/fields")));
+        routes.push(("GET", format!("/registry/resources/{id}/fields/{id}")));
+        routes.push(("PATCH", format!("/registry/resources/{id}/fields/{id}")));
+        routes.push(("DELETE", format!("/registry/resources/{id}/fields/{id}")));
 
         let app = crate::registry_router(test_state());
         for (method, path) in routes {

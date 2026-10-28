@@ -32,6 +32,7 @@ pub(crate) fn add_registry_paths(paths: &mut Map<String, Value>) {
         entity_paths(paths, &entity);
     }
     resource_fields_paths(paths);
+    ledger_paths(paths);
 }
 
 /// The resource↔field binding paths. Nested under a resource rather than a
@@ -57,6 +58,102 @@ fn resource_fields_paths(paths: &mut Map<String, Value>) {
             "get": get_op(&e),
             "patch": update_op(&e),
             "delete": delete_op(&e),
+        }),
+    );
+}
+
+/// Read-only audit log. Mounted at `/registry/ledger` even when registry CRUD
+/// is present; still operator-only, so it ships with the other registry paths.
+fn ledger_paths(paths: &mut Map<String, Value>) {
+    let resource = resource_object_schema(
+        "ledger",
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string" },
+                "subject": { "description": "Actor: `{type, id, label?}`" },
+                "object": { "description": "Target: `{type, id, label?}`" },
+                "scope": {},
+                "data": {},
+                "context": {},
+                "idempotency_key": { "type": ["string", "null"] },
+                "at": { "type": "string", "format": "date-time" },
+                "created_at": { "type": "string", "format": "date-time" }
+            }
+        }),
+        None,
+    );
+    let example = resource_object_example(
+        "ledger",
+        json!({
+            "action": "created",
+            "subject": { "type": "user", "id": EXAMPLE_RESOURCE_ID },
+            "object": { "type": "resource", "id": EXAMPLE_FIELD_ID },
+            "scope": null,
+            "data": {},
+            "context": {},
+            "idempotency_key": null,
+            "at": EXAMPLE_TIMESTAMP,
+            "created_at": EXAMPLE_TIMESTAMP
+        }),
+        None,
+    );
+    paths.insert(
+        "/registry/ledger".to_owned(),
+        json!({
+            "get": {
+                "summary": "List ledger entries",
+                "description": "Admin-only registry endpoint. Return audit rows, newest first. \
+                    There is no write route: rows are appended by the server.",
+                "tags": [TAG, "ledger"],
+                "security": admin_security(),
+                "parameters": [
+                    { "name": "action", "in": "query", "schema": { "type": "string" } },
+                    { "name": "subject_type", "in": "query", "schema": { "type": "string" } },
+                    { "name": "subject_id", "in": "query", "schema": { "type": "string" } },
+                    {
+                        "name": "_limit",
+                        "in": "query",
+                        "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 }
+                    },
+                    {
+                        "name": "_offset",
+                        "in": "query",
+                        "schema": { "type": "integer", "minimum": 0, "default": 0 }
+                    }
+                ],
+                "responses": {
+                    "200": jsonapi_response(
+                        "A page of ledger entries",
+                        collection_schema(&resource),
+                        json!({ "data": [example] }),
+                    ),
+                    "401": schemas::error_response("Authentication required"),
+                    "403": schemas::error_response("Caller is not an admin"),
+                }
+            }
+        }),
+    );
+    paths.insert(
+        "/registry/ledger/{id}".to_owned(),
+        json!({
+            "parameters": [id_path_parameter()],
+            "get": {
+                "summary": "Fetch a ledger entry",
+                "description": "Admin-only registry endpoint. Return one audit row by id.",
+                "tags": [TAG, "ledger"],
+                "security": admin_security(),
+                "responses": {
+                    "200": jsonapi_response(
+                        "The requested ledger entry",
+                        single_schema(&resource),
+                        json!({ "data": example }),
+                    ),
+                    "401": schemas::error_response("Authentication required"),
+                    "403": schemas::error_response("Caller is not an admin"),
+                    "404": schemas::error_response("No entry with that id"),
+                }
+            }
         }),
     );
 }
@@ -113,7 +210,7 @@ fn entity_paths(paths: &mut Map<String, Value>, e: &Entity) {
 
 fn list_op(e: &Entity) -> Value {
     json!({
-        "summary": format!("List {}", e.key),
+        "summary": summary(e, format!("List {}", e.key), "List attached fields"),
         "description": describe(e, "Return every registry entry."),
         "tags": [TAG, e.key],
         "security": admin_security(),
@@ -131,7 +228,7 @@ fn list_op(e: &Entity) -> Value {
 
 fn create_op(e: &Entity) -> Value {
     json!({
-        "summary": format!("Create a {} entry", e.singular),
+        "summary": summary(e, format!("Create a {} entry", e.singular), "Attach field"),
         "description": describe(e, "Add a new registry entry. The request body is plain JSON; \
             unknown keys are ignored."),
         "tags": [TAG, e.key],
@@ -153,7 +250,7 @@ fn create_op(e: &Entity) -> Value {
 
 fn get_op(e: &Entity) -> Value {
     json!({
-        "summary": format!("Fetch a {} entry", e.singular),
+        "summary": summary(e, format!("Fetch a {} entry", e.singular), "Fetch attached field"),
         "description": describe(e, "Return a single registry entry by id."),
         "tags": [TAG, e.key],
         "security": admin_security(),
@@ -172,7 +269,11 @@ fn get_op(e: &Entity) -> Value {
 
 fn update_op(e: &Entity) -> Value {
     json!({
-        "summary": format!("Update a {} entry", e.singular),
+        "summary": summary(
+            e,
+            format!("Update a {} entry", e.singular),
+            "Update field binding",
+        ),
         "description": describe(e, "Patch a registry entry. Only the keys present in the body are \
             applied; immutable columns (`name`, `resource_id`) are omitted."),
         "tags": [TAG, e.key],
@@ -195,7 +296,7 @@ fn update_op(e: &Entity) -> Value {
 
 fn delete_op(e: &Entity) -> Value {
     json!({
-        "summary": format!("Delete a {} entry", e.singular),
+        "summary": summary(e, format!("Delete a {} entry", e.singular), "Detach field"),
         "description": describe(e, "Remove a registry entry by id."),
         "tags": [TAG, e.key],
         "security": admin_security(),
@@ -209,6 +310,16 @@ fn delete_op(e: &Entity) -> Value {
 }
 
 /// Compose an operation description with the entity's standing note (if any).
+/// Binding operations use domain verbs (attach / detach). Every other
+/// registry entity keeps the generic CRUD summary.
+fn summary(e: &Entity, generic: String, when_binding: &'static str) -> String {
+    if e.key == "resource-fields" {
+        when_binding.to_owned()
+    } else {
+        generic
+    }
+}
+
 fn describe(e: &Entity, body: &str) -> String {
     let mut text = format!("Admin-only registry endpoint. {body}");
     if !e.note.is_empty() {
@@ -370,7 +481,10 @@ fn resource_fields_entity() -> Entity {
     Entity {
         key: "resource-fields",
         singular: "resource field",
-        note: "",
+        note: "POST attaches an existing field definition (created at \
+               `/registry/fields`) to the resource in the path. PATCH changes \
+               that binding's rules. DELETE detaches it. `{resource}` and \
+               `{field}` each accept a UUID or a name.",
         create_schema: json!({
             "type": "object",
             "required": ["field"],
@@ -770,6 +884,8 @@ mod tests {
             "/registry/resources/{resource}/fields/{field}",
             &["get", "patch", "delete"],
         ),
+        ("/registry/ledger", &["get"]),
+        ("/registry/ledger/{id}", &["get"]),
     ];
 
     #[test]

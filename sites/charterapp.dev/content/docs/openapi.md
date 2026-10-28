@@ -16,7 +16,7 @@ Charter builds one OpenAPI 3.1.0 document from the live registry. When you chang
 | `/openapi.json` | JSON |
 | `/openapi.yaml` | YAML |
 
-Both describe the enabled `/v1/...` resource paths, plus auth and related HTTP routes that ship with the binary.
+Both describe the enabled `/v1/...` resource paths, auth, `POST /v1/mcp` (Resource MCP), `POST /mcp` (Admin MCP), and the other HTTP routes that ship with the binary.
 
 Add registry (operator) paths with a query flag. The caller must present an admin credential:
 

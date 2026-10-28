@@ -28,6 +28,7 @@
 
 mod admin;
 mod auth;
+mod mcp;
 mod metadata;
 mod schemas;
 mod spec;

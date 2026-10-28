@@ -217,9 +217,15 @@ pub(crate) fn render_llms_txt(
     out.push('\n');
     push_link(
         &mut out,
-        "MCP server",
+        "Resource MCP",
+        &abs(base, "/docs/mcp"),
+        "Streamable HTTP at POST /v1/mcp. Record tools, authenticated as the API user",
+    );
+    push_link(
+        &mut out,
+        "Admin MCP",
         &abs(base, "/mcp"),
-        "Streamable HTTP MCP tool surface for agents (admin-authenticated)",
+        "Streamable HTTP MCP for operators (schema tools, admin-authenticated)",
     );
     for item in build::registry_nav() {
         push_link(
@@ -531,7 +537,9 @@ mod tests {
         assert!(body.contains("[Things](https://api.example.com/docs/things)"));
         assert!(body.contains("## Authentication"));
         assert!(body.contains("## Optional"));
-        assert!(body.contains("/mcp"));
+        assert!(body.contains("[Resource MCP](https://api.example.com/docs/mcp)"));
+        assert!(body.contains("POST /v1/mcp"));
+        assert!(body.contains("[Admin MCP](https://api.example.com/mcp)"));
         assert!(
             body.contains("[Registry: Resources](https://api.example.com/docs/registry/resources)")
         );

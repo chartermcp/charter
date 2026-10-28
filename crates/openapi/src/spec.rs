@@ -35,6 +35,12 @@ pub fn build_spec(
         crate::metadata::add_registry_paths(&mut paths);
     }
 
+    // Resource MCP (`/v1/mcp`) and Admin MCP (`/mcp`) are part of the default
+    // server. A resource literally named `mcp` loses every `/v1/mcp*` path
+    // here — `nest_service("/mcp")` under `/v1` owns the whole prefix, so
+    // leftover `/{id}` and `/import` would not match the running server.
+    crate::mcp::add_mcp_paths(&mut paths);
+
     // Auth is mounted unconditionally by the api crate, so always in the spec.
     crate::auth::add_auth_paths(&mut paths);
 
@@ -1089,7 +1095,8 @@ mod tests {
 
     #[test]
     fn disabled_resources_are_omitted() {
-        // `/api/auth/*` paths are always present, so check specifically for `/v1/*`.
+        // `/api/auth/*` and Resource MCP at `/v1/mcp` are always present.
+        // A disabled resource must not add its own `/v1/{name}` paths.
         let r = resource("disabled_thing", false, false);
         let spec = build_spec(&[r], &[], &[], false);
         assert!(
@@ -1097,7 +1104,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .keys()
-                .any(|k| k.starts_with("/v1/"))
+                .any(|k| { k.starts_with("/v1/") && k != "/v1/mcp" })
         );
     }
 

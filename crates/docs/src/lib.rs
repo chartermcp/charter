@@ -56,7 +56,7 @@ use kernel::db::Database;
 use topcoat::router::tower::TowerService;
 use topcoat::runtime::RouterBuilderRuntimeExt;
 
-use crate::pages::{auth_page, docs_layout, landing, registry_page, resource_page};
+use crate::pages::{auth_page, docs_layout, landing, mcp_page, registry_page, resource_page};
 use crate::prepare::prepare_call;
 use crate::state::DocsState;
 
@@ -80,6 +80,7 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
         .layout(docs_layout)
         .page(landing)
         .page(auth_page)
+        .page(mcp_page)
         .page(registry_page)
         .page(resource_page)
         .route(prepare_call)

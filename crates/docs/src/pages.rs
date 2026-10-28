@@ -48,6 +48,7 @@ pub(crate) async fn docs_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let current = current_key(&path);
     let resources = mark(build::nav(&loaded.spec), current.as_deref());
     let auth = mark(build::auth_nav(), current.as_deref());
+    let mcp = mark(build::mcp_nav(), current.as_deref());
     let registry = mark(build::registry_nav(), current.as_deref());
     let toc = toc_for(loaded, &path);
     let title = if display_name.is_empty() {
@@ -94,6 +95,7 @@ pub(crate) async fn docs_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                             if !resources.is_empty() {
                                 nav_group(label: "Resources", items: &resources)
                             }
+                            nav_group(label: "MCP", items: &mcp)
                             nav_group(label: "Registry", items: &registry)
                         )
                     )
@@ -231,9 +233,15 @@ pub(crate) async fn landing(cx: &Cx) -> Result<impl View> {
             <section id="administration" class="flex flex-col gap-3">
                 <h2 class="text-lg font-semibold">"Administration"</h2>
                 <p>
-                    "The admin (registry) endpoints under "
+                    "The admin endpoints under "
                     <code>"/registry"</code>
-                    " define the resources, fields, permissions, and webhooks the API exposes. They require an admin bearer token."
+                    " define resources, field definitions, the bindings that attach a field to a resource, permissions, webhooks, and the audit ledger. They require an admin bearer token. "
+                    <a href="/docs/mcp" class="underline">"MCP"</a>
+                    " serves record tools at "
+                    <code>"POST /v1/mcp"</code>
+                    " and operator tools at "
+                    <code>"POST /mcp"</code>
+                    "."
                 </p>
                 <div class="grid gap-3 sm:grid-cols-2">
                     for item in &registry {
@@ -266,6 +274,30 @@ pub(crate) async fn auth_page(cx: &Cx) -> Result<impl View> {
                 (StatusCode::NOT_FOUND)
                 <h1 class="text-2xl font-semibold">"Not found"</h1>
                 <p class="mt-2 text-muted-foreground">(message)</p>
+            }
+        }
+    })
+}
+
+#[page("/docs/mcp")]
+pub(crate) async fn mcp_page(cx: &Cx) -> Result<impl View> {
+    let loaded = request_loaded(cx).await.map_err(lift)?;
+    let doc = build::mcp_page(&loaded.spec);
+    Ok(view! {
+        if let Some(doc) = doc {
+            <div class="flex flex-col gap-6">
+                page_heading(section: "MCP", title: doc.label.as_str())
+                <p class="text-muted-foreground">(doc.intro.as_str())</p>
+                #[key(op.id.as_str())]
+                for op in &doc.operations {
+                    operation_card(op: op)
+                }
+            </div>
+        } else {
+            {
+                (StatusCode::NOT_FOUND)
+                <h1 class="text-2xl font-semibold">"Not found"</h1>
+                <p class="mt-2 text-muted-foreground">"MCP is not documented."</p>
             }
         }
     })
@@ -558,6 +590,9 @@ fn toc_for(loaded: &Loaded, path: &str) -> Vec<TocItem> {
     if let Some(slug) = rest.strip_prefix("registry/") {
         return build::registry_page(&loaded.spec, slug)
             .map_or(Vec::new(), |doc| build::registry_toc(&doc));
+    }
+    if rest == "mcp" {
+        return build::mcp_page(&loaded.spec).map_or(Vec::new(), |doc| build::mcp_toc(&doc));
     }
     build::resource_doc(&loaded.spec, &loaded.resources, &loaded.fields, &rest)
         .map_or(Vec::new(), |doc| build::resource_toc(&doc))

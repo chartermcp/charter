@@ -68,7 +68,9 @@ Optional metadata on a definition: `displayName`, `description`, and `contentTyp
 
 ## Bindings
 
-Each resource lists the fields it uses, with per-resource rules:
+Each resource lists the fields it uses. Over HTTP, an operator attaches one with `POST /registry/resources/{resource}/fields` (`field` is the definition's id or name). `GET` lists the bindings. `PATCH` and `DELETE` on `/registry/resources/{resource}/fields/{field}` update the rules or detach the field. `{resource}` and `{field}` each accept a UUID or a name.
+
+Per-resource rules:
 
 | Property | Meaning |
 | --- | --- |

@@ -10,7 +10,7 @@ next_title: Resources
 The config file is the only copy of your API definition. Charter reads it, applies it to the database, and serves Model Context Protocol (MCP), Representational State Transfer (REST), OpenAPI and docs from that definition. There is no schema version field. The file is TOML. The conventional name is `charter.toml`. A path ending in `.yaml` or `.yml` is refused.
 
 > [!INFO]
-> Whole-registry import and export are CLI only. The HTTP registry at `/registry/...` is per-entity create, read, update and delete for operators.
+> Whole-registry import and export are CLI only. The HTTP registry at `/registry/...` is per-entity create, read, update and delete for operators, including the routes that attach a field to a resource. `/registry/ledger` is read-only.
 
 ## Sections
 
