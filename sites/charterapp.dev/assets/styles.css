@@ -480,8 +480,122 @@ a:hover { color: var(--text); }
   .docs-nav-menu > .docs-nav-groups { display: flex !important; }
 }
 
+/* Hidden pricing page — two-column plan cards, then the home closing CTA */
+.pricing-page {
+  padding-top: 96px;
+  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 88px;
+}
+.pricing-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 40rem;
+}
+.pricing-hero h1 {
+  margin: 0;
+  font-size: clamp(40px, 5vw, 56px);
+  line-height: 1.05;
+  font-weight: 600;
+  letter-spacing: -1.4px;
+}
+.pricing-hero .lead {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.pricing-plans {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 20px;
+  align-items: start;
+}
+.pricing-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 32px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pricing-plan-featured {
+  border-color: var(--line-strong);
+  padding: 32px 28px;
+}
+.pricing-plan h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+.pricing-price {
+  margin: 0;
+  font-size: clamp(40px, 4.5vw, 52px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+.pricing-audience {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.pricing-plan .btn {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  text-align: center;
+}
+.pricing-features {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pricing-feature {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.pricing-feature p { margin: 0; }
+.pricing-feature-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.pricing-check {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-top: 1px;
+  color: var(--ok);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (min-width: 801px) {
+  .pricing-audience { min-height: 4.35em; }
+}
+@media (max-width: 800px) {
+  .pricing-plans { grid-template-columns: 1fr; }
+}
 /* Mobile */
 @media (max-width: 640px) {
+  .pricing-page { padding-top: 56px; padding-bottom: 0; gap: 56px; }
+  .pricing-hero .lead { font-size: 16px; }
   .pillar-copy h2 { font-size: 28px; }
   .pillars { padding-bottom: 80px; }
   .proof { margin: 0 -8px; }

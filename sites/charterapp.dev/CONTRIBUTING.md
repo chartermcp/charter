@@ -67,6 +67,7 @@ snaapi/charter. The full deploy notes are in
 | `/docs/vps-setup/` | Alias of `/docs/mutual-tls-cloudflare/` (former combined guide) |
 | `/docs/digitalocean-app-platform/` | Guides: DigitalOcean App Platform with managed Postgres |
 | `/changelog/` | Release history, parsed from the root `CHANGELOG.md` (synced into `content/` for Docker) |
+| `/pricing/` | Hidden plan comparison — no header/footer/docs nav link; `noindex, nofollow` |
 | `/health` | Container health |
 
 ## Open questions on docs stubs

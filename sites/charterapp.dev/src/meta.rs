@@ -3,12 +3,23 @@
 pub struct PageMeta {
     pub title: &'static str,
     pub description: &'static str,
+    /// When set, layout emits `<meta name="robots" content=…>`.
+    pub robots: Option<&'static str>,
+}
+
+const fn page(title: &'static str, description: &'static str) -> PageMeta {
+    PageMeta {
+        title,
+        description,
+        robots: None,
+    }
 }
 
 /// Meta for paths that match no page.
 pub const NOT_FOUND: PageMeta = PageMeta {
     title: "Page not found — Charter",
     description: "This page does not exist.",
+    robots: Some("noindex"),
 };
 
 /// `None` when no page serves `path`.
@@ -17,82 +28,84 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
     let path = if path.is_empty() { "/" } else { path };
 
     let meta = match path {
-        "/" => PageMeta {
-            title: "Charter — An API runtime built for MCP",
-            description: "One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you.",
+        "/" => page(
+            "Charter — An API runtime built for MCP",
+            "One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you.",
+        ),
+        "/changelog" => page("Changelog — Charter", "Charter releases and their notes."),
+        "/pricing" => PageMeta {
+            title: "Pricing — Charter",
+            description: "Charter plans: Free and Pro. No public list prices yet.",
+            robots: Some("noindex, nofollow"),
         },
-        "/changelog" => PageMeta {
-            title: "Changelog — Charter",
-            description: "Charter releases and their notes.",
-        },
-        "/docs" | "/docs/why-charter" => PageMeta {
-            title: "Why Charter — Charter docs",
-            description: "Why Charter: an API runtime built for MCP.",
-        },
-        "/docs/install" => PageMeta {
-            title: "Install — Charter docs",
-            description: "Install Charter with the install script, Homebrew or the container image.",
-        },
-        "/docs/quickstart" => PageMeta {
-            title: "Quickstart — Charter docs",
-            description: "Set up Charter, run it locally and make your first request.",
-        },
-        "/docs/config-file" => PageMeta {
-            title: "Config file — Charter docs",
-            description: "The Charter config file. Import and export resources, fields, permissions and webhooks as TOML.",
-        },
-        "/docs/resources" => PageMeta {
-            title: "Resources — Charter docs",
-            description: "Charter resources, fields, relations, validation and system columns.",
-        },
-        "/docs/roles-and-permissions" => PageMeta {
-            title: "Roles and permissions — Charter docs",
-            description: "Roles, three-layer permissions, and how to authenticate API calls in Charter.",
-        },
-        "/docs/mcp" => PageMeta {
-            title: "MCP — Charter docs",
-            description: "Run Charter as an MCP server and see the tools it offers.",
-        },
-        "/docs/rest-api" => PageMeta {
-            title: "REST API — Charter docs",
-            description: "Charter's JSON:API REST surface, query filters, pagination and soft delete.",
-        },
-        "/docs/cli" => PageMeta {
-            title: "CLI — Charter docs",
-            description: "Every Charter CLI command, with its global flags.",
-        },
-        "/docs/openapi" => PageMeta {
-            title: "OpenAPI — Charter docs",
-            description: "Where Charter serves OpenAPI 3.1 and how to include registry paths.",
-        },
-        "/docs/webhooks" => PageMeta {
-            title: "Webhooks — Charter docs",
-            description: "Charter webhook subscriptions, event names, payloads and delivery headers.",
-        },
-        "/docs/errors" => PageMeta {
-            title: "Errors — Charter docs",
-            description: "Charter error shapes on REST, the CLI and MCP.",
-        },
-        "/docs/environment-variables" => PageMeta {
-            title: "Environment variables — Charter docs",
-            description: "Environment variables Charter reads at runtime.",
-        },
-        "/docs/docker" => PageMeta {
-            title: "Deploy with Docker — Charter docs",
-            description: "Run Charter and Postgres with Docker Compose.",
-        },
-        "/docs/install-on-ubuntu" => PageMeta {
-            title: "Install on Ubuntu — Charter docs",
-            description: "Install and run Charter on an Ubuntu server with systemd.",
-        },
-        "/docs/mutual-tls-cloudflare" | "/docs/vps-setup" => PageMeta {
-            title: "Mutual TLS with Cloudflare — Charter docs",
-            description: "Configure mutual TLS between Cloudflare and Charter with Authenticated Origin Pulls.",
-        },
-        "/docs/digitalocean-app-platform" => PageMeta {
-            title: "DigitalOcean App Platform — Charter docs",
-            description: "Deploy Charter on DigitalOcean App Platform with a managed Postgres database.",
-        },
+        "/docs" | "/docs/why-charter" => page(
+            "Why Charter — Charter docs",
+            "Why Charter: an API runtime built for MCP.",
+        ),
+        "/docs/install" => page(
+            "Install — Charter docs",
+            "Install Charter with the install script, Homebrew or the container image.",
+        ),
+        "/docs/quickstart" => page(
+            "Quickstart — Charter docs",
+            "Set up Charter, run it locally and make your first request.",
+        ),
+        "/docs/config-file" => page(
+            "Config file — Charter docs",
+            "The Charter config file. Import and export resources, fields, permissions and webhooks as TOML.",
+        ),
+        "/docs/resources" => page(
+            "Resources — Charter docs",
+            "Charter resources, fields, relations, validation and system columns.",
+        ),
+        "/docs/roles-and-permissions" => page(
+            "Roles and permissions — Charter docs",
+            "Roles, three-layer permissions, and how to authenticate API calls in Charter.",
+        ),
+        "/docs/mcp" => page(
+            "MCP — Charter docs",
+            "Run Charter as an MCP server and see the tools it offers.",
+        ),
+        "/docs/rest-api" => page(
+            "REST API — Charter docs",
+            "Charter's JSON:API REST surface, query filters, pagination and soft delete.",
+        ),
+        "/docs/cli" => page(
+            "CLI — Charter docs",
+            "Every Charter CLI command, with its global flags.",
+        ),
+        "/docs/openapi" => page(
+            "OpenAPI — Charter docs",
+            "Where Charter serves OpenAPI 3.1 and how to include registry paths.",
+        ),
+        "/docs/webhooks" => page(
+            "Webhooks — Charter docs",
+            "Charter webhook subscriptions, event names, payloads and delivery headers.",
+        ),
+        "/docs/errors" => page(
+            "Errors — Charter docs",
+            "Charter error shapes on REST, the CLI and MCP.",
+        ),
+        "/docs/environment-variables" => page(
+            "Environment variables — Charter docs",
+            "Environment variables Charter reads at runtime.",
+        ),
+        "/docs/docker" => page(
+            "Deploy with Docker — Charter docs",
+            "Run Charter and Postgres with Docker Compose.",
+        ),
+        "/docs/install-on-ubuntu" => page(
+            "Install on Ubuntu — Charter docs",
+            "Install and run Charter on an Ubuntu server with systemd.",
+        ),
+        "/docs/mutual-tls-cloudflare" | "/docs/vps-setup" => page(
+            "Mutual TLS with Cloudflare — Charter docs",
+            "Configure mutual TLS between Cloudflare and Charter with Authenticated Origin Pulls.",
+        ),
+        "/docs/digitalocean-app-platform" => page(
+            "DigitalOcean App Platform — Charter docs",
+            "Deploy Charter on DigitalOcean App Platform with a managed Postgres database.",
+        ),
         _ => return None,
     };
     Some(meta)

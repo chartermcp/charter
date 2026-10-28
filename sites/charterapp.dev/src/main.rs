@@ -12,6 +12,7 @@ mod install_method;
 mod layout;
 mod meta;
 mod not_found;
+mod pricing;
 mod site;
 
 use topcoat::{

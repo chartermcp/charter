@@ -23,6 +23,7 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let og_image = absolute_url("/og.png");
     let og_title = meta.title;
     let og_description = meta.description;
+    let robots = meta.robots;
 
     Ok(view! {
         <!DOCTYPE html>
@@ -35,9 +36,10 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <meta name="theme-color" content="#0F0A16" media="(prefers-color-scheme: dark)">
                 <meta name="theme-color" content="#F6F2F9" media="(prefers-color-scheme: light)">
                 <meta name="theme-color" content="#0F0A16">
-                if missing {
-                    <meta name="robots" content="noindex">
-                } else {
+                if let Some(content) = robots {
+                    <meta name="robots" content=(content)>
+                }
+                if !missing {
                     <link rel="canonical" href=(canonical.as_str())>
                 }
                 <meta property="og:type" content="website">

@@ -313,6 +313,9 @@ Text tabs for Install script / Homebrew / Container on Install and Quickstart. N
 ### Next-page link (docs)
 A full-width outlined row: a 1px Plum Line Strong border, 12px corners and 20×24px padding. It holds a mono "Next" kicker, an 18px/500 title and a Signal Red arrow. On hover the border lightens to Dusk Gray.
 
+### Pricing page (hidden)
+`/pricing/` is a marketing page under `.pricing-page`: hero, two top-aligned plan cards, then the same closing CTA as the home page. Free is the narrower card. Pro is wider, with a Plum Line Strong border, and repeats Free’s features before its own. Each card puts the plan name above a large price word (Free or Contact), a full-width button, and a check list. No nav link; page meta sets `noindex, nofollow`. No list prices — Free / Contact only.
+
 ## Do's and Don'ts
 
 ### Do:

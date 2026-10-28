@@ -96,26 +96,34 @@ pub async fn page() -> Result<impl View> {
                 </ul>
             </section>
 
-            <section class="wrap cta">
-                <picture>
-                    <source media="(prefers-color-scheme: light)" srcset=(MARK_ON_LIGHT)>
-                    <img
-                        class="brand-mark"
-                        src=(MARK_ON_DARK)
-                        width="56"
-                        height="56"
-                        alt=""
-                        aria-hidden="true"
-                    >
-                </picture>
-                <h2>"Bring your own schema."</h2>
-                <p>"One binary serves REST, OpenAPI, docs, llms.txt and MCP from it."</p>
-                <div class="actions">
-                    <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
-                </div>
-                <p class="then">"then run "<code>"charter dev"</code></p>
-            </section>
+            closing_cta()
         </main>
+    })
+}
+
+/// Closing band shared by the home page and `/pricing/`.
+#[component]
+pub async fn closing_cta() -> Result<impl View> {
+    Ok(view! {
+        <section class="wrap cta">
+            <picture>
+                <source media="(prefers-color-scheme: light)" srcset=(MARK_ON_LIGHT)>
+                <img
+                    class="brand-mark"
+                    src=(MARK_ON_DARK)
+                    width="56"
+                    height="56"
+                    alt=""
+                    aria-hidden="true"
+                >
+            </picture>
+            <h2>"Bring your own schema."</h2>
+            <p>"One binary serves REST, OpenAPI, docs, llms.txt and MCP from it."</p>
+            <div class="actions">
+                <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
+            </div>
+            <p class="then">"then run "<code>"charter dev"</code></p>
+        </section>
     })
 }
 
