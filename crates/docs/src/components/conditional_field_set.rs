@@ -1,8 +1,6 @@
-use topcoat::{
-    Result,
-    runtime::Expr,
-    view::{Attributes, Child, View, attributes, component, view},
-};
+use topcoat::Result;
+use topcoat::runtime::Expr;
+use topcoat::view::{Attributes, Child, View, attributes, component, view};
 
 use super::field::field_set;
 

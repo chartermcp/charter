@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, Child, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
 /// Classes for a card with vertically stacked sections. Each section supplies its own
 /// horizontal padding so other content can span the full width.

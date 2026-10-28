@@ -1,4 +1,4 @@
-use super::*;
+use super::{KeyCommand, ServiceAccountArgs, ServiceAccountCommand};
 
 /// Standalone parser to exercise the derive without the whole `charter`
 /// command tree in the way.

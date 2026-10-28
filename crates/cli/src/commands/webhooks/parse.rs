@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use super::*;
+use super::{WebhooksArgs, WebhooksCommand};
 
 /// Standalone parser so the tests don't pull in the whole `charter` tree.
 #[derive(clap::Parser, Debug)]

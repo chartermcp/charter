@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, Child, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
 /// Classes that align label content and reflect the disabled state of a nearby or
 /// nested control.

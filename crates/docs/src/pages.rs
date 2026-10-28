@@ -279,6 +279,7 @@ pub(crate) async fn auth_page(cx: &Cx) -> Result<impl View> {
     })
 }
 
+/// `/docs/mcp`, or a not-found page when the spec has no MCP operations.
 #[page("/docs/mcp")]
 pub(crate) async fn mcp_page(cx: &Cx) -> Result<impl View> {
     let loaded = request_loaded(cx).await.map_err(lift)?;

@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, Child, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, Child, View, class, component, view};
 
 /// A bordered, scrollable block of preformatted text.
 ///

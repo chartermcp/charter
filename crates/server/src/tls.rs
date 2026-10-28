@@ -370,7 +370,8 @@ mod tests {
         IsCa, Issuer, KeyPair, KeyUsagePurpose,
     };
     use rustls::ClientConfig;
-    use rustls::pki_types::{ServerName, pem::PemObject};
+    use rustls::pki_types::ServerName;
+    use rustls::pki_types::pem::PemObject;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio_rustls::TlsConnector;

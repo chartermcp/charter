@@ -1,4 +1,4 @@
-use super::*;
+use super::{RolesArgs, RolesCommand};
 
 #[derive(clap::Parser, Debug)]
 struct OnlyRoles {

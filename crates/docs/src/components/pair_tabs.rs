@@ -1,9 +1,7 @@
-use topcoat::{
-    Result,
-    context::Cx,
-    runtime::{Event, signal},
-    view::{Child, View, attributes, component, view},
-};
+use topcoat::Result;
+use topcoat::context::Cx;
+use topcoat::runtime::{Event, signal};
+use topcoat::view::{Child, View, attributes, component, view};
 
 use super::tabs::{tabs, tabs_content, tabs_list, tabs_trigger};
 

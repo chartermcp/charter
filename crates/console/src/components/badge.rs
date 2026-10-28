@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, Child, Class, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, Child, Class, StaticClass, View, class, component, view};
 
 /// The visual style of a [`badge`].
 ///

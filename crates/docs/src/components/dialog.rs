@@ -1,8 +1,6 @@
-use topcoat::{
-    Result,
-    runtime::Expr,
-    view::{Attributes, Child, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::runtime::Expr;
+use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
 /// Classes for the overlay that covers the viewport.
 ///

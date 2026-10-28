@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use super::*;
+use super::{AdminArgs, AdminCommand, KeyCommand, Partial};
 
 fn input(text: &str) -> Cursor<Vec<u8>> {
     Cursor::new(text.as_bytes().to_vec())

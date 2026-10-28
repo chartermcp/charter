@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, PromotedStr, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, PromotedStr, StaticClass, View, class, component, view};
 
 /// The direction a [`separator`] runs in.
 ///

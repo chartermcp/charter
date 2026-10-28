@@ -1,9 +1,8 @@
-use topcoat::{
-    Result,
-    context::Cx,
-    icon::{IconData, icon, iconify::iconify_icon},
-    view::{Attributes, Child, StaticClass, View, attributes, class, component, view},
-};
+use topcoat::Result;
+use topcoat::context::Cx;
+use topcoat::icon::iconify::iconify_icon;
+use topcoat::icon::{IconData, icon};
+use topcoat::view::{Attributes, Child, StaticClass, View, attributes, class, component, view};
 
 /// Classes for the select control, with space for a custom dropdown arrow.
 const SELECT: StaticClass = class!(

@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, StaticClass, View, class, component, view};
 
 /// Classes for a pulsing placeholder with a muted background.
 const SKELETON: StaticClass = class!("animate-pulse rounded-md bg-foreground/10");

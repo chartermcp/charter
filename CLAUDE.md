@@ -43,12 +43,13 @@ Do not report a task as done if any of these fail.
 ### Ownership & Cloning
 
 - MUST call `.clone()` explicitly on non-`Copy` types; avoid hidden or implicit clones.
+- Clone only when a real copy is required. Borrow when the caller can lend the value. The rest of the style rules live in [.agents/skills/rust-ddd/references/style.md](.agents/skills/rust-ddd/references/style.md).
 
 ### Control Flow
 
 - MUST use pattern matching exhaustively; avoid wildcard `_` fallbacks where explicit handling is safer.
 - Prefer `if let` and `while let` for single-pattern matching.
-- Use iterators and combinators over manual `for` / `while` loops when it reads more clearly.
+- Use iterators and combinators over manual `for` / `while` loops when it reads more clearly. A long combinator chain, a chain in a `for` header, or `for_each` loses to a `for` loop.
 
 ### Dependencies
 

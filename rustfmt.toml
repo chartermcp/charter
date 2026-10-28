@@ -1,0 +1,7 @@
+# Charter reading of the Google Rust style guide.
+# See .agents/skills/rust-ddd/references/style.md.
+#
+# imports_granularity, hex_literal_case, and format_macro_matchers are still
+# unstable on Rust 1.98 stable rustfmt: cargo fmt warns and ignores them.
+# Apply those three by hand until this toolchain accepts them.
+max_width = 100

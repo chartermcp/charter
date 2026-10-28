@@ -17,18 +17,12 @@ use kernel::v1::{
     WriteEnvelope, authorize_for_actor, create_record, delete_record, get_record, list_records,
     update_record,
 };
-use rmcp::{
-    ErrorData, Json, ServerHandler,
-    handler::server::wrapper::Parameters,
-    model::{Extensions, ProtocolVersion},
-    serve_server, tool, tool_handler, tool_router,
-    transport::{
-        stdio,
-        streamable_http_server::{
-            StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
-        },
-    },
-};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{Extensions, ProtocolVersion};
+use rmcp::transport::stdio;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, Json, ServerHandler, serve_server, tool, tool_handler, tool_router};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 

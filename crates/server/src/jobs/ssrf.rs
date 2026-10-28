@@ -33,7 +33,7 @@ const fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
     }
     // 100.64.0.0/10, the shared/CGNAT range: not covered by `is_private()`.
     let octets = v4.octets();
-    octets[0] == 100 && (octets[1] & 0xC0) == 0x40
+    octets[0] == 100 && (octets[1] & 0xc0) == 0x40
 }
 
 fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {

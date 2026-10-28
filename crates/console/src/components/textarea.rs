@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, Child, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
 /// Classes for a textarea that grows with its content. Browsers without content sizing
 /// support keep the minimum height and scroll.

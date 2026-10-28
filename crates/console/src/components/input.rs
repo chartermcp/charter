@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, StaticClass, View, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, StaticClass, View, class, component, view};
 
 /// Classes for the input's dimensions, border, and interaction states.
 const INPUT: StaticClass = class!(

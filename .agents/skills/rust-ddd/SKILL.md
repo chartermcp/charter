@@ -1,10 +1,11 @@
 ---
 name: rust-ddd
 description: >-
-  Domain-Driven Design for Rust: bounded contexts, aggregates, value objects,
-  ports/adapters (hexagonal), use cases, and Cargo layout. Use when designing,
-  scaffolding, or reviewing Rust backends with DDD, clean/hexagonal architecture,
-  CQRS, domain events, or repository traits.
+  Domain-Driven Design and Rust style for this repo: bounded contexts,
+  aggregates, value objects, ports/adapters, and the Charter reading of the
+  Google Rust style guide. Use when designing, scaffolding, or reviewing Rust
+  backends, or when checking formatting, imports, module layout, ownership,
+  or API shape.
 paths:
   - "**/*.rs"
   - "**/Cargo.toml"
@@ -34,6 +35,16 @@ Synthesized from common Rust DDD practice and public examples
 - Do not force event sourcing, CQRS buses, or a DDD crate unless the user asks
 - Do not split crates/modules before a second bounded context exists
 - Do not put repositories on non-root entities
+
+## Style
+
+Formatting, imports, ownership, and API shape: [references/style.md](references/style.md).
+
+When that file disagrees with something else, stop at the first match:
+
+1. Workspace clippy and `CLAUDE.md` (stricter: no `unwrap` / `expect` outside tests).
+2. The dependency rule and layouts in this skill (async ports stay; do not flatten crates).
+3. The [Google Rust style guide](https://google.github.io/styleguide/rustguide.html).
 
 ---
 
@@ -115,6 +126,7 @@ For aggregate-oriented folder layouts and naming, see
 
 - Newtype wrappers (`Email(String)`, `Money { amount, currency }`)
 - Validate in `TryFrom` / `parse` constructors; no public invalid state
+- Pair `parse` with `FromStr` so callers can use the standard trait
 - Equality by **value**; prefer `Copy`/`Clone` when cheap
 - No identity, no lifecycle
 
@@ -131,6 +143,14 @@ impl Email {
         Ok(Self(s.to_ascii_lowercase()))
     }
     pub fn as_str(&self) -> &str { &self.0 }
+}
+
+impl std::str::FromStr for Email {
+    type Err = DomainError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
 }
 ```
 
@@ -190,6 +210,9 @@ pub trait OrderRepository: Send + Sync {
     async fn save(&self, order: &mut Order) -> Result<(), PortError>;
 }
 ```
+
+Async ports stay. The Chromium ban on `async` / `.await` does not apply here;
+see [references/style.md](references/style.md).
 
 Also common ports: `Clock`, `IdGenerator`, `EventDispatcher`, `UnitOfWork` (if
 multi-aggregate transactions are truly required).
@@ -282,6 +305,7 @@ Do not add a DDD framework by default.
 4. Add application use case against port traits.
 5. Implement adapter + thin interface.
 6. Wire in bootstrap; run `cargo test` / `cargo clippy`.
+7. Check formatting, imports, and API shape against [references/style.md](references/style.md).
 
 When scaffolding, prefer the smallest layout that preserves the dependency rule.
 Detailed patterns and anti-patterns: [references/patterns.md](references/patterns.md).

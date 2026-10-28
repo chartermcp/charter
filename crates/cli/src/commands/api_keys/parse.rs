@@ -1,4 +1,4 @@
-use super::*;
+use super::{ApiKeysArgs, ApiKeysCommand};
 
 #[derive(clap::Parser, Debug)]
 struct OnlyApiKeys {

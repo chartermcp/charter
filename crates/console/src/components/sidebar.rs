@@ -1,17 +1,16 @@
-use topcoat::{
-    Result,
-    icon::{icon, iconify::iconify_icon},
-    runtime::Expr,
-    view::{Attributes, Child, Class, StaticClass, View, attributes, class, component, view},
+use topcoat::Result;
+use topcoat::icon::icon;
+use topcoat::icon::iconify::iconify_icon;
+use topcoat::runtime::Expr;
+use topcoat::view::{
+    Attributes, Child, Class, StaticClass, View, attributes, class, component, view,
 };
 
-use super::{
-    button::{ButtonSize, ButtonVariant, button},
-    input::input,
-    separator::separator,
-    sheet::{SheetSide, sheet, sheet_content},
-    skeleton::skeleton,
-};
+use super::button::{ButtonSize, ButtonVariant, button};
+use super::input::input;
+use super::separator::separator;
+use super::sheet::{SheetSide, sheet, sheet_content};
+use super::skeleton::skeleton;
 
 /// The edge of the page occupied by a sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

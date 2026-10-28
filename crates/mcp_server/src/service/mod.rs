@@ -18,18 +18,12 @@ use axum::Router;
 use kernel::db::{Database, Record, ResourceField};
 use kernel::registry::authz::{self, Action};
 use kernel::registry::{Fields, Permissions, RegistryError, ResourceFields, Resources};
-use rmcp::{
-    ErrorData, Json, ServerHandler,
-    handler::server::wrapper::Parameters,
-    model::ProtocolVersion,
-    serve_server, tool, tool_handler, tool_router,
-    transport::{
-        stdio,
-        streamable_http_server::{
-            StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
-        },
-    },
-};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::ProtocolVersion;
+use rmcp::transport::stdio;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, Json, ServerHandler, serve_server, tool, tool_handler, tool_router};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 

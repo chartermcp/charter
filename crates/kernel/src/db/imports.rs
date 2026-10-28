@@ -2,7 +2,8 @@
 //! `POST /v1/{resource}/import` request passes validation; `csv_import_rows`
 //! holds one row per validated CSV row, read by the queue worker in slices.
 
-use std::{fmt::Write as _, sync::Arc};
+use std::fmt::Write as _;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

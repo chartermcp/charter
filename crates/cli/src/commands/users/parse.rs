@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use super::*;
+use super::{UsersArgs, UsersCommand};
 
 #[derive(clap::Parser, Debug)]
 struct OnlyUsers {

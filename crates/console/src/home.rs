@@ -2,7 +2,8 @@
 
 use topcoat::Result;
 use topcoat::context::{Cx, app_context};
-use topcoat::icon::{icon, iconify::iconify_icon};
+use topcoat::icon::icon;
+use topcoat::icon::iconify::iconify_icon;
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;

@@ -1,7 +1,5 @@
-use topcoat::{
-    Result,
-    view::{Attributes, Child, StaticClass, View, attributes, class, component, view},
-};
+use topcoat::Result;
+use topcoat::view::{Attributes, Child, StaticClass, View, attributes, class, component, view};
 
 use super::label::label;
 

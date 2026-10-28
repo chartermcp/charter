@@ -1,8 +1,7 @@
-use topcoat::{
-    Result,
-    icon::{icon, iconify::iconify_icon},
-    view::{Attributes, Child, View, attributes, class, component, view},
-};
+use topcoat::Result;
+use topcoat::icon::icon;
+use topcoat::icon::iconify::iconify_icon;
+use topcoat::view::{Attributes, Child, View, attributes, class, component, view};
 
 /// Navigation links showing the path to the current page.
 ///

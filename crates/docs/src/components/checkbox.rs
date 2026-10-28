@@ -1,8 +1,7 @@
-use topcoat::{
-    Result,
-    icon::{icon, iconify::iconify_icon},
-    view::{Attributes, StaticClass, View, attributes, class, component, view},
-};
+use topcoat::Result;
+use topcoat::icon::icon;
+use topcoat::icon::iconify::iconify_icon;
+use topcoat::view::{Attributes, StaticClass, View, attributes, class, component, view};
 
 /// Classes for the native checkbox input and its checked state.
 const CHECKBOX: StaticClass = class!(

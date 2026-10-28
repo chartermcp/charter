@@ -1569,11 +1569,15 @@ mod tests {
     #[test]
     fn every_registry_operation_in_the_spec_has_a_docs_page() {
         let spec = registry_spec();
-        let documented: BTreeSet<(&str, &str)> = REGISTRY_GROUPS
-            .iter()
-            .flat_map(|(.., ops)| ops.iter().map(|(_, _, verb, path)| (verb.key(), *path)))
-            .collect();
-        let paths = spec["paths"].as_object().unwrap();
+        let mut documented = BTreeSet::new();
+        for (_, _, _, ops) in REGISTRY_GROUPS {
+            for (_, _, verb, path) in *ops {
+                documented.insert((verb.key(), *path));
+            }
+        }
+        let paths = spec["paths"]
+            .as_object()
+            .expect("OpenAPI document has a paths object");
         for (path, item) in paths {
             if !path.starts_with("/registry/") {
                 continue;
@@ -1596,7 +1600,7 @@ mod tests {
     #[test]
     fn mcp_page_documents_resource_and_admin_mounts() {
         let spec = openapi::build_spec(&[], &[], &[], false);
-        let page = mcp_page(&spec).unwrap();
+        let page = mcp_page(&spec).expect("default spec documents both MCP mounts");
         let paths: Vec<&str> = page.operations.iter().map(|op| op.path.as_str()).collect();
         assert_eq!(paths, vec!["/v1/mcp", "/mcp"]);
         assert!(resource_names(&spec).is_empty());
