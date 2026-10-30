@@ -18,3 +18,19 @@ pub struct Record {
     pub deleted_at: Option<DateTime<Utc>>,
     pub data: Value,
 }
+
+/// One parent row from a resource read, plus each include join in plan order.
+/// A missing join (null foreign key, deleted row, or out of scope) is `None`.
+#[derive(Debug, Clone)]
+pub struct ReadRow {
+    pub record: Record,
+    pub included: Vec<Option<Record>>,
+}
+
+/// Page returned by a resource read. `total` is the unpaged match count for a
+/// list, and the number of rows for a show.
+#[derive(Debug, Clone)]
+pub struct ReadPage {
+    pub rows: Vec<ReadRow>,
+    pub total: i64,
+}

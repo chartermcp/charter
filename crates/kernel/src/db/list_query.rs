@@ -2,6 +2,8 @@
 //! `?field__op=value&_sort=...&_limit=...` grammar and turned into
 //! parameterized SQL by [`crate::db::query`].
 
+use uuid::Uuid;
+
 /// How a field's JSONB value should be cast in SQL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
@@ -176,6 +178,47 @@ impl Default for DbListQuery {
             offset: 0,
         }
     }
+}
+
+/// One `LEFT JOIN` folded into a [`DbRead`].
+#[derive(Debug, Clone)]
+pub struct DbInclude {
+    /// SQL alias (`i0`, `i1`, …).
+    pub alias: String,
+    /// Target resource table.
+    pub table: String,
+    /// Alias of the row that holds the foreign key. [`Self::ROOT_PARENT`] for
+    /// the resource being read.
+    pub parent: String,
+    /// JSON key on `parent` storing the foreign key.
+    pub fk_field: String,
+    /// Row-scope predicates on the joined table. Ignored when `blocked`.
+    pub filters: Vec<DbFilter>,
+    /// Scope matches nothing; the join predicate is never true.
+    pub blocked: bool,
+    /// JSON keys kept from the joined row.
+    pub fields: Vec<String>,
+}
+
+impl DbInclude {
+    /// Alias of the resource row a read starts from.
+    pub const ROOT_PARENT: &'static str = "p";
+}
+
+/// A resource list or show, rendered as one statement.
+#[derive(Debug, Clone)]
+pub struct DbRead {
+    pub filters: Vec<DbFilter>,
+    pub sort: Option<DbSort>,
+    pub limit: i64,
+    pub offset: i64,
+    /// JSON keys kept on the parent row.
+    pub fields: Vec<String>,
+    pub includes: Vec<DbInclude>,
+    /// Set for show. A list leaves this empty.
+    pub id: Option<Uuid>,
+    /// A list computes `total` in the same statement. Show does not.
+    pub with_total: bool,
 }
 
 /// Whitelist check for any field name inlined into a SQL fragment like

@@ -7,7 +7,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::db::{DatabaseError, DatabaseResult, DbFilter, DbListQuery, Record};
+use crate::db::{
+    DatabaseError, DatabaseResult, DbFilter, DbListQuery, DbRead, ReadPage, ReadRow, Record,
+};
 
 /// DML surface over tables in the standard shape, agnostic to the backing store.
 ///
@@ -53,6 +55,57 @@ pub trait Database: Send + Sync {
     /// Count rows: `None` counts every live row; `Some` counts rows matching the
     /// query's `filters` (ignoring its limit/offset/sort).
     async fn count(&self, table: &str, filter: Option<&DbListQuery>) -> DatabaseResult<i64>;
+
+    /// One statement for a resource list or show: filters, sort, paging, sparse
+    /// fields, include joins, and (for a list) the unpaged total.
+    ///
+    /// Postgres and SQLite override this with a single statement. The default
+    /// serves a read that has no includes by calling [`Self::list`] or
+    /// [`Self::get`], so a test double does not have to build SQL. Includes
+    /// still require the override: a join cannot be faked from those methods.
+    async fn read(&self, table: &str, query: &DbRead) -> DatabaseResult<ReadPage> {
+        if !query.includes.is_empty() {
+            return Err(DatabaseError::Internal(
+                "resource reads with includes are not implemented for this database".to_owned(),
+            ));
+        }
+        if query.with_total {
+            let list_query = DbListQuery {
+                filters: query.filters.clone(),
+                sort: query.sort.clone(),
+                limit: query.limit,
+                offset: query.offset,
+            };
+            let rows = self.list(table, &list_query).await?;
+            let total = self.count(table, Some(&list_query)).await?;
+            return Ok(ReadPage {
+                rows: rows
+                    .into_iter()
+                    .map(|record| ReadRow {
+                        record,
+                        included: Vec::new(),
+                    })
+                    .collect(),
+                total,
+            });
+        }
+        let Some(id) = query.id else {
+            return Err(DatabaseError::Internal(
+                "show read is missing an id".to_owned(),
+            ));
+        };
+        let rows = self
+            .get(table, id, &query.filters)
+            .await?
+            .into_iter()
+            .map(|record| ReadRow {
+                record,
+                included: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        let total = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        Ok(ReadPage { rows, total })
+    }
 
     /// Replace a live row's `data` wholesale. `None` when no live row in
     /// `scope` has that id.

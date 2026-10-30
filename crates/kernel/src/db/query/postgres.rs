@@ -4,42 +4,48 @@
 //! whitelist-checks and binds every value as a sqlx parameter — no path from
 //! raw user input into a SQL fragment.
 
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
 use crate::db::list_query::is_safe_field_name;
+
 use crate::db::list_query::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
+    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead, DbSort,
+    FieldKind,
 };
 
-use crate::db::{DatabaseError as Error, DatabaseResult as Result, Record, safe_table_name};
+use crate::db::{
+    DatabaseError as Error, DatabaseResult as Result, ReadPage, ReadRow, Record, safe_table_name,
+};
 
 /// `(data->>'name')` with the appropriate cast appended.
 ///
-/// Every cast but text is guarded by what the stored value actually is, so a row
-/// holding `"10"` where the schema says `number` — or `"tomorrow"` where it says
-/// `datetime` — compares as NULL (matching nothing) instead of aborting the whole
-/// statement with a cast error. The timestamp guard asks the jsonpath engine
-/// whether the value reads as a datetime, which is the check that agrees with
-/// what `::timestamptz` accepts; its `silent` argument turns a failure into NULL.
-fn field_accessor(name: &str, kind: FieldKind) -> String {
+/// `data` is the SQL expression for the JSON column (`data`, `p.data`,
+/// `i0.data`). Every cast but text is guarded by what the stored value actually
+/// is, so a row holding `"10"` where the schema says `number` — or `"tomorrow"`
+/// where it says `datetime` — compares as NULL (matching nothing) instead of
+/// aborting the whole statement with a cast error. The timestamp guard asks the
+/// jsonpath engine whether the value reads as a datetime, which is the check
+/// that agrees with what `::timestamptz` accepts; its `silent` argument turns a
+/// failure into NULL.
+fn field_accessor(data: &str, name: &str, kind: FieldKind) -> String {
     match kind {
-        FieldKind::Text => text_accessor(name),
+        FieldKind::Text => text_accessor(data, name),
         FieldKind::Number => format!(
-            "(CASE WHEN jsonb_typeof(data->'{name}') = 'number' \
-             THEN (data->>'{name}')::numeric END)"
+            "(CASE WHEN jsonb_typeof({data}->'{name}') = 'number' \
+             THEN ({data}->>'{name}')::numeric END)"
         ),
         FieldKind::Boolean => format!(
-            "(CASE WHEN jsonb_typeof(data->'{name}') = 'boolean' \
-             THEN (data->>'{name}')::boolean END)"
+            "(CASE WHEN jsonb_typeof({data}->'{name}') = 'boolean' \
+             THEN ({data}->>'{name}')::boolean END)"
         ),
         // The jsonpath `.datetime()` test also accepts a bare time like
         // `12:34:56`, which `::timestamptz` refuses, so the value has to start
         // with a four-digit year as well.
         FieldKind::Timestamp => format!(
-            "(CASE WHEN jsonb_path_exists(data, '$.\"{name}\".datetime()', '{{}}', true) \
-             AND (data->>'{name}') ~ '^[0-9]{{4}}-' \
-             THEN (data->>'{name}')::timestamptz END)"
+            "(CASE WHEN jsonb_path_exists({data}, '$.\"{name}\".datetime()', '{{}}', true) \
+             AND ({data}->>'{name}') ~ '^[0-9]{{4}}-' \
+             THEN ({data}->>'{name}')::timestamptz END)"
         ),
     }
 }
@@ -47,8 +53,8 @@ fn field_accessor(name: &str, kind: FieldKind) -> String {
 /// The field's text form, with no cast. What a `LIKE`/`ILIKE` compares against:
 /// a typed accessor would hand Postgres `numeric ~~* text` and fail the whole
 /// statement.
-fn text_accessor(name: &str) -> String {
-    format!("(data->>'{name}')")
+fn text_accessor(data: &str, name: &str) -> String {
+    format!("({data}->>'{name}')")
 }
 
 /// SQL cast suffix applied to `text[]` bindings for `IN` / `NIN`.
@@ -79,24 +85,32 @@ const fn scalar_cast_for(kind: FieldKind) -> &'static str {
 /// but wrong: a scalar bound where `Nin` expects a list would compile to
 /// `<> ALL(ARRAY[])`, which is unconditionally true and would return every
 /// row instead of the filtered set.
-fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result<()> {
+fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -> Result<()> {
     qb.push(" AND ");
 
     match filter.op {
         // An absent key and a stored JSON `null` are the same "no value" here,
         // and `is_not_null` is exactly this negated.
         DbFilterOp::IsNull => {
-            qb.push("(NOT (data ? '")
+            qb.push("(NOT (")
+                .push(data)
+                .push(" ? '")
                 .push(&filter.field)
-                .push("') OR data->'")
+                .push("') OR ")
+                .push(data)
+                .push("->'")
                 .push(&filter.field)
                 .push("' = 'null'::jsonb)");
             return Ok(());
         }
         DbFilterOp::IsNotNull => {
-            qb.push("(data ? '")
+            qb.push("(")
+                .push(data)
+                .push(" ? '")
                 .push(&filter.field)
-                .push("' AND data->'")
+                .push("' AND ")
+                .push(data)
+                .push("->'")
                 .push(&filter.field)
                 .push("' <> 'null'::jsonb)");
             return Ok(());
@@ -119,9 +133,9 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result<()>
     // A pattern match reads the value as text whatever the field's declared
     // type says, so it never takes the typed accessor.
     let accessor = if filter.op.is_pattern() {
-        text_accessor(&filter.field)
+        text_accessor(data, &filter.field)
     } else {
-        field_accessor(&filter.field, filter.kind)
+        field_accessor(data, &filter.field, filter.kind)
     };
     qb.push(&accessor);
 
@@ -209,12 +223,28 @@ fn push_list(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result<()> {
     Ok(())
 }
 
-fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort) {
-    qb.push(field_accessor(&sort.field, sort.kind));
+fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort, data: &str) {
+    qb.push(field_accessor(data, &sort.field, sort.kind));
     match sort.direction {
         DbDirection::Asc => qb.push(" ASC NULLS LAST"),
         DbDirection::Desc => qb.push(" DESC NULLS LAST"),
     };
+}
+
+/// List sort, once for the limited page and again after the joins.
+///
+/// A window rank over `filtered` would sort every match before `LIMIT`.
+fn push_page_order(
+    qb: &mut QueryBuilder<Postgres>,
+    sort: Option<&DbSort>,
+    data: &str,
+    created_at: &str,
+) {
+    if let Some(sort) = sort {
+        push_sort(qb, sort, data);
+    } else {
+        qb.push(created_at).push(" DESC");
+    }
 }
 
 /// Append every clause in `filters` as ` AND <predicate>`.
@@ -222,9 +252,9 @@ fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort) {
 /// The single place a [`DbFilter`] becomes SQL: list, count, get-by-id,
 /// update, delete, and the pre-write scope check all render through it, so a
 /// row a read can see is exactly a row a write can reach.
-fn push_filters(qb: &mut QueryBuilder<Postgres>, filters: &[DbFilter]) -> Result<()> {
+fn push_filters(qb: &mut QueryBuilder<Postgres>, filters: &[DbFilter], data: &str) -> Result<()> {
     for filter in filters {
-        push_filter(qb, filter)?;
+        push_filter(qb, filter, data)?;
     }
     Ok(())
 }
@@ -263,11 +293,11 @@ pub(crate) async fn run_list(
     if !ids.is_empty() {
         qb.push(" AND id = ANY(").push_bind(ids.to_vec()).push(")");
     }
-    push_filters(&mut qb, &opts.filters)?;
+    push_filters(&mut qb, &opts.filters, "data")?;
 
     qb.push(" ORDER BY ");
     if let Some(sort) = &opts.sort {
-        push_sort(&mut qb, sort);
+        push_sort(&mut qb, sort, "data");
     } else {
         qb.push("created_at DESC");
     }
@@ -290,7 +320,7 @@ pub(crate) async fn run_count(pool: &sqlx::PgPool, table: &str, opts: &DbListQue
         r#"SELECT COUNT(*) FROM "{t}" WHERE deleted_at IS NULL"#
     ));
 
-    push_filters(&mut qb, &opts.filters)?;
+    push_filters(&mut qb, &opts.filters, "data")?;
 
     let (count,): (i64,) = qb.build_query_as().fetch_one(pool).await?;
     Ok(count)
@@ -311,7 +341,7 @@ pub(crate) async fn run_update(
     qb.push_bind(data.clone());
     qb.push(", updated_at = now() WHERE id = ").push_bind(id);
     qb.push(" AND deleted_at IS NULL");
-    push_filters(&mut qb, scope)?;
+    push_filters(&mut qb, scope, "data")?;
     qb.push(" RETURNING id, created_at, updated_at, deleted_at, data");
 
     let row = qb.build_query_as::<Record>().fetch_optional(pool).await?;
@@ -331,7 +361,7 @@ pub(crate) async fn run_delete(
     let mut qb = QueryBuilder::<Postgres>::new(format!(r#"UPDATE "{t}" SET deleted_at = now()"#));
     qb.push(" WHERE id = ").push_bind(id);
     qb.push(" AND deleted_at IS NULL");
-    push_filters(&mut qb, scope)?;
+    push_filters(&mut qb, scope, "data")?;
 
     let result = qb.build().execute(pool).await?;
     Ok(result.rows_affected() > 0)
@@ -352,7 +382,7 @@ pub(crate) async fn run_scope_admits(
     let mut qb = QueryBuilder::<Postgres>::new("SELECT EXISTS (SELECT 1 FROM (SELECT ");
     qb.push_bind(candidate.to_string());
     qb.push("::jsonb AS data) t WHERE TRUE");
-    push_filters(&mut qb, scope)?;
+    push_filters(&mut qb, scope, "data")?;
     qb.push(")");
 
     let (admitted,): (bool,) = qb.build_query_as().fetch_one(pool).await?;
@@ -382,12 +412,214 @@ pub(crate) async fn run_scope_rejects_any(
     let mut qb = QueryBuilder::<Postgres>::new("SELECT MIN(e.ord) FROM jsonb_array_elements(");
     qb.push_bind(packed);
     qb.push("::jsonb) WITH ORDINALITY AS e(data, ord) WHERE (TRUE");
-    push_filters(&mut qb, scope)?;
+    push_filters(&mut qb, scope, "data")?;
     qb.push(") IS NOT TRUE");
 
     let (first,): (Option<i64>,) = qb.build_query_as().fetch_one(pool).await?;
     // `WITH ORDINALITY` counts from one; callers index from zero.
     Ok(first.map(|ord| usize::try_from(ord.saturating_sub(1)).unwrap_or(usize::MAX)))
+}
+
+/// Eight-four-four-four-twelve hex, the only shape we will cast to `uuid`.
+const UUID_RE: &str =
+    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+
+fn push_key_list(qb: &mut QueryBuilder<Postgres>, fields: &[String]) {
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            qb.push(", ");
+        }
+        qb.push("'").push(field.as_str()).push("'");
+    }
+}
+
+/// JSON object of only `fields`, read from the raw `data` expression. An empty
+/// list projects `{}` so a role with no readable attributes returns no keys.
+fn push_projection(qb: &mut QueryBuilder<Postgres>, data: &str, fields: &[String]) {
+    if fields.is_empty() {
+        qb.push("'{}'::jsonb");
+        return;
+    }
+    qb.push("COALESCE((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(");
+    qb.push(data);
+    qb.push(") AS e(key, value) WHERE e.key IN (");
+    push_key_list(qb, fields);
+    qb.push(")), '{}'::jsonb)");
+}
+
+fn parent_alias(parent: &str, with_total: bool) -> &str {
+    if with_total && parent == DbInclude::ROOT_PARENT {
+        "page"
+    } else {
+        parent
+    }
+}
+
+fn push_fk(qb: &mut QueryBuilder<Postgres>, child: &str, parent_data: &str, fk_field: &str) {
+    qb.push(child)
+        .push(".id = (CASE WHEN (")
+        .push(parent_data)
+        .push("->>'")
+        .push(fk_field)
+        .push("') ~ '")
+        .push(UUID_RE)
+        .push("' THEN (")
+        .push(parent_data)
+        .push("->>'")
+        .push(fk_field)
+        .push("')::uuid END)");
+}
+
+fn push_join(qb: &mut QueryBuilder<Postgres>, include: &DbInclude, with_total: bool) -> Result<()> {
+    let table = safe_table_name(&include.table);
+    qb.push(" LEFT JOIN \"")
+        .push(&table)
+        .push("\" AS ")
+        .push(&include.alias);
+    if include.blocked {
+        qb.push(" ON 1=0");
+        return Ok(());
+    }
+    let parent = parent_alias(&include.parent, with_total);
+    let parent_data = format!("{parent}.data");
+    qb.push(" ON ")
+        .push(parent)
+        .push(".id IS NOT NULL AND ")
+        .push(&include.alias)
+        .push(".deleted_at IS NULL AND ");
+    push_fk(qb, &include.alias, &parent_data, &include.fk_field);
+    let child_data = format!("{}.data", include.alias);
+    push_filters(qb, &include.filters, &child_data)?;
+    Ok(())
+}
+
+fn push_include_columns(qb: &mut QueryBuilder<Postgres>, include: &DbInclude) {
+    let alias = &include.alias;
+    qb.push(", ")
+        .push(alias)
+        .push(".id, ")
+        .push(alias)
+        .push(".created_at, ")
+        .push(alias)
+        .push(".updated_at, ")
+        .push(alias)
+        .push(".deleted_at, ");
+    let data = format!("{alias}.data");
+    push_projection(qb, &data, &include.fields);
+}
+
+/// Build the single statement for a resource list (`with_total`) or show.
+pub(crate) fn build_read(table: &str, read: &DbRead) -> Result<QueryBuilder<Postgres>> {
+    super::check_read(read)?;
+    let table = safe_table_name(table);
+    if read.with_total {
+        let mut qb = QueryBuilder::<Postgres>::new(
+            "WITH filtered AS (SELECT p.id, p.created_at, p.updated_at, p.deleted_at, p.data FROM \"",
+        );
+        qb.push(&table);
+        qb.push("\" AS p WHERE p.deleted_at IS NULL");
+        push_filters(&mut qb, &read.filters, "p.data")?;
+        qb.push(
+            "), totals AS (SELECT COUNT(*)::bigint AS total FROM filtered), page AS (SELECT id, created_at, updated_at, deleted_at, data FROM filtered ORDER BY ",
+        );
+        push_page_order(&mut qb, read.sort.as_ref(), "data", "created_at");
+        qb.push(" LIMIT ").push_bind(read.limit);
+        qb.push(" OFFSET ").push_bind(read.offset);
+        qb.push(
+            ") SELECT totals.total, page.id, page.created_at, page.updated_at, page.deleted_at, ",
+        );
+        push_projection(&mut qb, "page.data", &read.fields);
+        for include in &read.includes {
+            push_include_columns(&mut qb, include);
+        }
+        qb.push(" FROM totals LEFT JOIN page ON 1=1");
+        for include in &read.includes {
+            push_join(&mut qb, include, true)?;
+        }
+        qb.push(" ORDER BY ");
+        push_page_order(&mut qb, read.sort.as_ref(), "page.data", "page.created_at");
+        return Ok(qb);
+    }
+
+    let id = read
+        .id
+        .ok_or_else(|| Error::Internal("show read is missing an id".to_owned()))?;
+    let mut qb =
+        QueryBuilder::<Postgres>::new("SELECT p.id, p.created_at, p.updated_at, p.deleted_at, ");
+    push_projection(&mut qb, "p.data", &read.fields);
+    for include in &read.includes {
+        push_include_columns(&mut qb, include);
+    }
+    qb.push(" FROM \"").push(&table).push("\" AS p");
+    for include in &read.includes {
+        push_join(&mut qb, include, false)?;
+    }
+    qb.push(" WHERE p.deleted_at IS NULL AND p.id = ")
+        .push_bind(id);
+    push_filters(&mut qb, &read.filters, "p.data")?;
+    if let Some(sort) = &read.sort {
+        qb.push(" ORDER BY ");
+        push_sort(&mut qb, sort, "p.data");
+    }
+    qb.push(" LIMIT ").push_bind(1_i64);
+    Ok(qb)
+}
+
+fn record_at(row: &sqlx::postgres::PgRow, offset: usize) -> Result<Option<Record>> {
+    let id: Option<Uuid> = row.try_get(offset)?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(Some(Record {
+        id,
+        created_at: row.try_get(offset + 1)?,
+        updated_at: row.try_get(offset + 2)?,
+        deleted_at: row.try_get(offset + 3)?,
+        data: row.try_get(offset + 4)?,
+    }))
+}
+
+fn included_at(
+    row: &sqlx::postgres::PgRow,
+    offset: usize,
+    count: usize,
+) -> Result<Vec<Option<Record>>> {
+    let mut included = Vec::with_capacity(count);
+    for index in 0..count {
+        included.push(record_at(row, offset + index * 5)?);
+    }
+    Ok(included)
+}
+
+/// Execute [`build_read`] and split the parent row from each include join.
+pub(crate) async fn run_read(pool: &sqlx::PgPool, table: &str, read: &DbRead) -> Result<ReadPage> {
+    let rows = build_read(table, read)?.build().fetch_all(pool).await?;
+    if read.with_total {
+        let Some(first) = rows.first() else {
+            return Err(Error::Internal(
+                "resource read returned no total".to_owned(),
+            ));
+        };
+        let total: i64 = first.try_get(0)?;
+        let mut page = Vec::new();
+        for row in &rows {
+            if let Some(record) = record_at(row, 1)? {
+                let included = included_at(row, 6, read.includes.len())?;
+                page.push(ReadRow { record, included });
+            }
+        }
+        return Ok(ReadPage { rows: page, total });
+    }
+
+    let mut page = Vec::new();
+    for row in &rows {
+        if let Some(record) = record_at(row, 0)? {
+            let included = included_at(row, 5, read.includes.len())?;
+            page.push(ReadRow { record, included });
+        }
+    }
+    let total = i64::try_from(page.len()).unwrap_or(i64::MAX);
+    Ok(ReadPage { rows: page, total })
 }
 
 #[cfg(test)]
@@ -400,7 +632,7 @@ mod tests {
 
     fn rendered(filter: &DbFilter) -> String {
         let mut builder = qb();
-        push_filter(&mut builder, filter).expect("filter renders");
+        push_filter(&mut builder, filter, "data").expect("filter renders");
         builder.into_sql().as_str().to_owned()
     }
 
@@ -420,7 +652,7 @@ mod tests {
             FieldKind::Text,
             DbFilterValue::Text("draft".to_owned()),
         );
-        assert!(push_filter(&mut qb(), &f).is_err());
+        assert!(push_filter(&mut qb(), &f, "data").is_err());
     }
 
     #[test]
@@ -430,7 +662,7 @@ mod tests {
             FieldKind::Text,
             DbFilterValue::Text("draft".to_owned()),
         );
-        assert!(push_filter(&mut qb(), &f).is_err());
+        assert!(push_filter(&mut qb(), &f, "data").is_err());
     }
 
     #[test]
@@ -440,13 +672,13 @@ mod tests {
             FieldKind::Text,
             DbFilterValue::List(vec!["draft".to_owned()]),
         );
-        assert!(push_filter(&mut qb(), &f).is_err());
+        assert!(push_filter(&mut qb(), &f, "data").is_err());
     }
 
     #[test]
     fn eq_with_none_value_errors_instead_of_binding_null() {
         let f = filter(DbFilterOp::Eq, FieldKind::Text, DbFilterValue::None);
-        assert!(push_filter(&mut qb(), &f).is_err());
+        assert!(push_filter(&mut qb(), &f, "data").is_err());
     }
 
     #[test]
@@ -456,7 +688,7 @@ mod tests {
             FieldKind::Text,
             DbFilterValue::List(vec!["draft".to_owned(), "archived".to_owned()]),
         );
-        assert!(push_filter(&mut qb(), &f).is_ok());
+        assert!(push_filter(&mut qb(), &f, "data").is_ok());
     }
 
     #[test]
@@ -466,7 +698,7 @@ mod tests {
             FieldKind::Text,
             DbFilterValue::Text("draft".to_owned()),
         );
-        assert!(push_filter(&mut qb(), &f).is_ok());
+        assert!(push_filter(&mut qb(), &f, "data").is_ok());
     }
 
     #[test]
@@ -572,5 +804,134 @@ mod tests {
             value: DbFilterValue::Text("draft".to_owned()),
         };
         assert!(check_field_names(std::slice::from_ref(&f)).is_err());
+    }
+
+    fn sample_read(with_total: bool) -> DbRead {
+        DbRead {
+            filters: vec![filter(
+                DbFilterOp::Eq,
+                FieldKind::Text,
+                DbFilterValue::Text("draft".to_owned()),
+            )],
+            sort: Some(DbSort {
+                field: "title".to_owned(),
+                kind: FieldKind::Text,
+                direction: DbDirection::Asc,
+            }),
+            limit: 10,
+            offset: 5,
+            fields: vec!["title".to_owned(), "status".to_owned()],
+            includes: vec![
+                DbInclude {
+                    alias: "i0".to_owned(),
+                    table: "users".to_owned(),
+                    parent: DbInclude::ROOT_PARENT.to_owned(),
+                    fk_field: "author_id".to_owned(),
+                    filters: vec![DbFilter {
+                        field: "owner_id".to_owned(),
+                        kind: FieldKind::Text,
+                        op: DbFilterOp::Eq,
+                        value: DbFilterValue::Text("abc".to_owned()),
+                    }],
+                    blocked: false,
+                    fields: vec!["name".to_owned()],
+                },
+                DbInclude {
+                    alias: "i1".to_owned(),
+                    table: "teams".to_owned(),
+                    parent: "i0".to_owned(),
+                    fk_field: "team_id".to_owned(),
+                    filters: Vec::new(),
+                    blocked: false,
+                    fields: vec!["name".to_owned()],
+                },
+            ],
+            id: None,
+            with_total,
+        }
+    }
+
+    fn read_sql(read: &DbRead) -> String {
+        build_read("posts", read)
+            .expect("read renders")
+            .into_sql()
+            .as_str()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_list_is_one_statement_with_filters_sort_page_fields_includes_and_total() {
+        let sql = read_sql(&sample_read(true));
+        assert!(!sql.contains(';'), "{sql}");
+        assert!(sql.contains("totals"), "{sql}");
+        assert!(sql.contains("p.data"), "{sql}");
+        assert!(!sql.contains("ROW_NUMBER"), "{sql}");
+        assert!(
+            sql.contains("FROM filtered ORDER BY (data->>'title') ASC NULLS LAST"),
+            "{sql}"
+        );
+        assert!(
+            sql.ends_with("ORDER BY (page.data->>'title') ASC NULLS LAST"),
+            "{sql}"
+        );
+        assert!(sql.contains("LIMIT"), "{sql}");
+        assert!(sql.contains("OFFSET"), "{sql}");
+        assert!(sql.contains("jsonb_each(page.data)"), "{sql}");
+        assert!(sql.contains("'title'"), "{sql}");
+        assert!(sql.contains("LEFT JOIN \"users\" AS i0"), "{sql}");
+        assert!(sql.contains("LEFT JOIN \"teams\" AS i1"), "{sql}");
+        assert!(sql.contains("page.data->>'author_id'"), "{sql}");
+        assert!(sql.contains("i0.data->>'team_id'"), "{sql}");
+    }
+
+    #[test]
+    fn a_list_without_a_sort_orders_the_page_by_created_at() {
+        let mut read = sample_read(true);
+        read.sort = None;
+        let sql = read_sql(&read);
+        assert!(!sql.contains("ROW_NUMBER"), "{sql}");
+        assert!(
+            sql.contains("FROM filtered ORDER BY created_at DESC"),
+            "{sql}"
+        );
+        assert!(sql.ends_with("ORDER BY page.created_at DESC"), "{sql}");
+    }
+
+    #[test]
+    fn a_show_adds_the_id_predicate_and_has_no_count() {
+        let mut read = sample_read(false);
+        read.id = Some(Uuid::nil());
+        let sql = read_sql(&read);
+        assert!(!sql.contains(';'), "{sql}");
+        assert!(!sql.contains("totals"), "{sql}");
+        assert!(!sql.contains("ROW_NUMBER"), "{sql}");
+        assert!(sql.contains("p.id = "), "{sql}");
+        assert!(sql.contains("LIMIT"), "{sql}");
+        assert!(sql.contains("jsonb_each(p.data)"), "{sql}");
+        assert!(sql.contains("LEFT JOIN \"users\" AS i0"), "{sql}");
+    }
+
+    #[test]
+    fn an_include_scope_filter_is_qualified_with_the_join_alias() {
+        let sql = read_sql(&sample_read(true));
+        assert!(sql.contains("i0.data"), "{sql}");
+        assert!(sql.contains("owner_id"), "{sql}");
+        assert!(!sql.contains("(data->>'owner_id')"), "{sql}");
+    }
+
+    #[test]
+    fn a_blocked_include_join_matches_nothing() {
+        let mut read = sample_read(true);
+        read.includes[0].blocked = true;
+        let sql = read_sql(&read);
+        assert!(sql.contains("LEFT JOIN \"users\" AS i0 ON 1=0"), "{sql}");
+        assert!(!sql.contains("owner_id"), "{sql}");
+    }
+
+    #[test]
+    fn a_field_name_that_is_not_an_identifier_is_rejected_before_it_is_inlined() {
+        let mut read = sample_read(true);
+        read.fields = vec!["status'; DROP TABLE x --".to_owned()];
+        assert!(build_read("posts", &read).is_err());
     }
 }

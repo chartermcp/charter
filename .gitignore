@@ -8,6 +8,10 @@
 # Local SBOMs from `just sbom` / cargo-cyclonedx.
 /*.cdx.json
 .env
+# Local SQLite databases (`charter dev` defaults to ./charter.db).
+*.db
+*.db-shm
+*.db-wal
 lcov.info
 target/llvm-cov*
 

@@ -14,8 +14,8 @@ use sqlx::{AssertSqlSafe, Column, Executor, Row, SqlitePool, TypeInfo, ValueRef}
 use uuid::Uuid;
 
 use crate::db::{
-    Database, DatabaseError, DatabaseResult as Result, DbFilter, DbListQuery, Record, Transaction,
-    safe_table_name,
+    Database, DatabaseError, DatabaseResult as Result, DbFilter, DbListQuery, DbRead, ReadPage,
+    Record, Transaction, safe_table_name,
 };
 
 const fn error_kind(err: &DatabaseError) -> &'static str {
@@ -435,6 +435,30 @@ impl Database for Sqlite {
         }
         self.telemetry.record_db_query(&DbQueryMetric {
             operation: DbOperation::Count,
+            table: Some(table),
+            duration: started.elapsed(),
+        });
+        out
+    }
+
+    async fn read(&self, table: &str, query: &DbRead) -> Result<ReadPage> {
+        let scope = self.telemetry.db_span(DbOperation::Select, Some(table));
+        let started = Instant::now();
+
+        let out = scope
+            .run(crate::db::query::sqlite::run_read(&self.pool, table, query))
+            .await;
+
+        match &out {
+            Ok(page) => {
+                scope.db_rows(u64::try_from(page.rows.len()).unwrap_or(u64::MAX));
+            }
+            Err(err) => {
+                scope.error(error_kind(err), &err.to_string());
+            }
+        }
+        self.telemetry.record_db_query(&DbQueryMetric {
+            operation: DbOperation::Select,
             table: Some(table),
             duration: started.elapsed(),
         });

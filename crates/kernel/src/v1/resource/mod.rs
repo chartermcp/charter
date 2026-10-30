@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use crate::csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
 use crate::db::{
-    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, Entity, Record,
-    ResourceField, Resources,
+    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, DbRead, Entity,
+    Record, ResourceField, Resources,
 };
 use crate::jobs::{Queue, QueueExt};
 use crate::ledger::Ledger;
@@ -201,32 +201,35 @@ impl ResourceService {
         };
         db_opts.filters.extend_from_slice(scope);
 
-        // Independent reads — run concurrently instead of two round-trips.
-        let list = async {
-            self.db.list(resource_name, &db_opts).await.map_err(|err| {
-                tracing::error!(error = %err, resource = %resource_name, "list failed");
-                ServiceError::Internal {
-                    detail: "failed to list records",
-                }
-            })
+        let planned = self.plan_includes(ctx, actor, opts).await?;
+        let read = DbRead {
+            filters: db_opts.filters,
+            sort: db_opts.sort,
+            limit: db_opts.limit,
+            offset: db_opts.offset,
+            fields: field_names(&attribute_fields),
+            includes: planned.iter().map(|item| item.join.clone()).collect(),
+            id: None,
+            with_total: true,
         };
-        let count = async {
-            self.db
-                .count(resource_name, Some(&db_opts))
-                .await
-                .map_err(|err| {
-                    tracing::error!(error = %err, resource = %resource_name, "count failed");
-                    ServiceError::Internal {
-                        detail: "failed to count records",
-                    }
-                })
-        };
-        let (rows, total) = tokio::try_join!(list, count)?;
-
-        let sideload = self.resolve_includes(ctx, actor, opts, &rows).await?;
-        let data: Vec<Value> = rows
+        let page = self.db.read(resource_name, &read).await.map_err(|err| {
+            tracing::error!(error = %err, resource = %resource_name, "list failed");
+            ServiceError::Internal {
+                detail: "failed to list records",
+            }
+        })?;
+        let sideload = sideload::assemble(&page.rows, &planned);
+        let data: Vec<Value> = page
+            .rows
             .into_iter()
-            .map(|r| build_object(resource_name, r, &attribute_fields, &sideload.by_parent))
+            .map(|row| {
+                build_object(
+                    resource_name,
+                    row.record,
+                    &attribute_fields,
+                    &sideload.by_parent,
+                )
+            })
             .collect();
 
         Ok(ListResult {
@@ -234,14 +237,14 @@ impl ResourceService {
             included: sideload.included,
             limit: opts.limit,
             offset: opts.offset,
-            total,
+            total: page.total,
         })
     }
 
     /// Fetch a single record as a JSON:API resource object, projected to the
-    /// caller-allowed fields, with any requested `?include=` sideloads. A row
-    /// the permission's `filters` reject is reported as `NotFound`, same as a
-    /// missing id, so existence isn't leaked.
+    /// caller-allowed fields (narrowed by `?fields=` when present), with any
+    /// requested `?include=` sideloads. A row the permission's `filters` reject
+    /// is reported as `NotFound`, same as a missing id, so existence isn't leaked.
     pub async fn show(
         &self,
         ctx: &ResourceContext,
@@ -255,9 +258,22 @@ impl ResourceService {
         let Some(scope) = scope_of(ctx) else {
             return Err(ServiceError::NotFound);
         };
-        let row = match self.db.get(resource_name, id, scope).await {
-            Ok(Some(row)) => row,
-            Ok(None) => return Err(ServiceError::NotFound),
+        let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
+        let planned = self.plan_includes(ctx, actor, opts).await?;
+        let mut filters = scope.to_vec();
+        filters.extend(opts.filters.iter().cloned());
+        let read = DbRead {
+            filters,
+            sort: opts.sort.clone(),
+            limit: 1,
+            offset: 0,
+            fields: field_names(&attribute_fields),
+            includes: planned.iter().map(|item| item.join.clone()).collect(),
+            id: Some(id),
+            with_total: false,
+        };
+        let page = match self.db.read(resource_name, &read).await {
+            Ok(page) => page,
             Err(err) => {
                 tracing::error!(error = %err, resource = %resource_name, id = %id, "get failed");
                 return Err(ServiceError::Internal {
@@ -265,39 +281,37 @@ impl ResourceService {
                 });
             }
         };
-
-        let sideload = self
-            .resolve_includes(ctx, actor, opts, std::slice::from_ref(&row))
-            .await?;
-        let data = build_object(resource_name, row, &ctx.allowed_fields, &sideload.by_parent);
+        let Some(row) = page.rows.into_iter().next() else {
+            return Err(ServiceError::NotFound);
+        };
+        let sideload = sideload::assemble(std::slice::from_ref(&row), &planned);
+        let data = build_object(
+            resource_name,
+            row.record,
+            &attribute_fields,
+            &sideload.by_parent,
+        );
         Ok(ShowResult {
             data,
             included: sideload.included,
         })
     }
 
-    async fn resolve_includes(
+    async fn plan_includes(
         &self,
         ctx: &ResourceContext,
         actor: Option<&Actor>,
         opts: &ListOptions,
-        rows: &[Record],
-    ) -> Result<sideload::Sideload, ServiceError> {
-        if opts.include.is_empty() {
-            return Ok(sideload::Sideload {
-                by_parent: HashMap::new(),
-                included: Vec::new(),
-            });
-        }
-        // Call the resolver even when `rows` is empty so include-permission
-        // validation still runs, yielding 400 rather than a silent 200 [].
-        match sideload::resolve(self, ctx, actor, rows, &opts.include, &ctx.role).await {
-            Ok(s) => Ok(s),
+    ) -> Result<Vec<sideload::PlannedInclude>, ServiceError> {
+        // Plan even when the page may be empty so a bad include is a 400
+        // rather than a silent empty list.
+        match sideload::plan(self, ctx, actor, &opts.include, &ctx.role).await {
+            Ok(planned) => Ok(planned),
             Err(sideload::SideloadError::BadRequest(errors)) => {
                 Err(ServiceError::BadParams(errors))
             }
             Err(sideload::SideloadError::Internal(detail)) => {
-                tracing::error!(detail = %detail, "include resolve failed");
+                tracing::error!(detail = %detail, "include plan failed");
                 Err(ServiceError::Internal {
                     detail: "failed to resolve includes",
                 })
@@ -821,6 +835,10 @@ fn build_object(
         map.insert("relationships".to_owned(), Value::Object(rels.clone()));
     }
     obj
+}
+
+fn field_names(fields: &[ResourceField]) -> Vec<String> {
+    fields.iter().map(|field| field.name.clone()).collect()
 }
 
 /// Narrow `allowed_fields` to those requested via `?fields=...`, preserving
