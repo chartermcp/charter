@@ -9,53 +9,52 @@ use topcoat::{
 };
 
 struct Feature {
-    num: &'static str,
     title: &'static str,
     body: &'static str,
 }
 
-// The config file, the database and the single binary are shown as pillars
-// above. MCP is called out here as two surfaces: build vs use.
+// Pillars above cover MCP, the config file, and permissions.
+// Each row here names one further capability.
 const FEATURES: &[Feature] = &[
     Feature {
-        num: "01",
-        title: "MCP to build, MCP to use",
-        body: "Admin MCP (`charter mcp` / `/mcp`) shapes resources, fields and permissions. Resource MCP (`charter mcp api` / `/v1/mcp`) lets end-user agents create and update records as that user, under the same roles as REST.",
+        title: "Docs and OpenAPI",
+        body: "Defining a resource adds it to the reference at `/docs`, including the try-it panel, and to one OpenAPI 3.1 document at `/openapi.json` and `/openapi.yaml`. `/llms.txt` and `/llms-full.txt` are that same reference for agents. They update when resources or fields change.",
     },
     Feature {
-        num: "02",
-        title: "REST and OpenAPI",
-        body: "Every resource gets REST endpoints and an OpenAPI document built from the same definition, so the spec matches the API.",
+        title: "CLI",
+        body: "`charter resources` and `charter fields` manage the schema. `charter export` writes `charter.toml`. `charter import config` reads it back. `charter users`, service accounts, and API keys manage callers. `charter migrate`, `charter health`, and `charter work` manage the database, readiness, and queues. Every CLI error prints a stable code.",
     },
     Feature {
-        num: "03",
-        title: "API docs",
-        body: "Reference docs are served at `/docs` and change when the schema changes.",
+        title: "Database",
+        body: "Creating a resource creates its table, with `id`, timestamps, `deleted_at`, and a JSON `data` column for field values. `charter migrate` applies Charter's schema migrations. `charter dev` and `charter serve` apply them on startup.",
     },
     Feature {
-        num: "04",
+        title: "Queues",
+        body: "Charter has queues named `default`, `imports`, and `webhooks`. `charter dev` and `charter serve` run the worker in the same process. `charter work` runs it alone, and several workers can share a queue. Retries use exponential backoff. A job that runs out of attempts stays as a failed job.",
+    },
+    Feature {
+        title: "Disable a resource",
+        body: "`charter resources disable`, or `enabled = false` in config, takes that resource's routes offline. The definition and the rows stay. `readOnly` blocks writes and leaves reads up.",
+    },
+    Feature {
+        title: "One SQL lookup",
+        body: "Reading a resource, with no included relations, runs as one SQL query.",
+    },
+    Feature {
         title: "Webhooks",
-        body: "Send record events to your own endpoints, with wildcard subscriptions, retries and exponential backoff.",
+        body: "A record change emits `{resource}.created`, `.updated`, `.replaced`, or `.deleted`. Subscriptions take wildcards such as `*`, `posts.*`, and `*.created`. Delivery is a queued job, with per-webhook retry settings, custom headers, and an optional field list.",
     },
     Feature {
-        num: "05",
-        title: "Roles and permissions",
-        body: "Set who can read or write each resource. Charter enforces it on every request, through every interface.",
+        title: "Config check",
+        body: "`charter import config` checks the whole file before it writes. A binding to an undeclared field, or a permission on a missing resource, is reported by name.",
     },
     Feature {
-        num: "06",
-        title: "Validation",
-        body: "`charter import config` checks the whole file before anything is written. A binding to an undeclared field or a permission on a missing resource is reported by name, and every CLI error has a code you can look up.",
-    },
-    Feature {
-        num: "07",
         title: "Reviewed changes",
-        body: "Export the live config, edit it, then import. Without `--apply`, an import is a dry run that lists what would be created, updated or left unchanged.",
+        body: "`charter export` writes the live config. An import without `--apply` lists what would be created, updated, or left unchanged.",
     },
     Feature {
-        num: "08",
         title: "Data import",
-        body: "Load records from CSV or Excel files.",
+        body: "`charter import csv` and `charter import excel` infer resources and fields from headers or sheets. `--data` loads the rows. `POST /v1/{resource}/import` accepts a CSV. A large file loads as batches on the imports queue.",
     },
 ];
 
@@ -68,8 +67,12 @@ pub async fn page() -> Result<impl View> {
                     <span class="release-pill-stage">"Alpha"</span>
                     (format!("v{CHARTER_RELEASE}"))
                 </a>
-                <h1>"An API runtime built for MCP"</h1>
-                <p class="lead">"One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you."</p>
+                <h1>"An API Runtime built for MCP"</h1>
+                <div class="callout">
+                    <h2>"Stop hand-writing your API."</h2>
+                    <p>"Agents spend fewer tokens and get the same endpoints every time."</p>
+                </div>
+                <p class="lead">"Describe resources and fields. Apply a config file to the runtime when you want the API to change. Charter serves the API, together with reference docs and an OpenAPI spec."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>
@@ -83,12 +86,10 @@ pub async fn page() -> Result<impl View> {
             <section id="features" class="wrap features" aria-labelledby="features-title">
                 <div class="section-head">
                     <h2 id="features-title">"Once the runtime is up"</h2>
-                    <span class="count">"8 features"<span class="count-arrow" aria-hidden="true">" →"</span></span>
                 </div>
-                <ul class="rail" tabindex="0" aria-label="Once the runtime is up">
+                <ul class="feature-list" aria-label="Once the runtime is up">
                     for feature in FEATURES {
-                        <li class="card">
-                            <span class="num">(feature.num)</span>
+                        <li class="feature">
                             <h3>(feature.title)</h3>
                             <p>inline_view(runs: inlines(feature.body))</p>
                         </li>
@@ -117,8 +118,9 @@ pub async fn closing_cta() -> Result<impl View> {
                     aria-hidden="true"
                 >
             </picture>
-            <h2>"Bring your own schema."</h2>
-            <p>"One binary serves REST, OpenAPI, docs, llms.txt and MCP from it."</p>
+            <h2>"Describe resources. Apply the file."</h2>
+            <p>"Put them in "<code>"charter.toml"</code>" if you want them in version control. Apply that file to the runtime, and Charter serves the API, together with reference docs and an OpenAPI spec."</p>
+            <p>"The same "<code>"charter"</code>" binary runs local development and production."</p>
             <div class="actions">
                 <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
             </div>
@@ -171,41 +173,27 @@ async fn pillars() -> Result<impl View> {
         <section class="wrap pillars" aria-label="Why Charter">
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"MCP comes first."</h2>
+                    <h2>"MCP to build, MCP to serve."</h2>
                     <p>
-                        "Charter was designed for agents and people from the start. MCP, REST and the CLI act on the same resources and the same permission rules, so the record an agent reads over MCP is the record your API returns."
+                        "Admin MCP ("<code>"charter mcp"</code>" and "<code>"/mcp"</code>") creates resources, fields, and permissions. Resource MCP ("<code>"charter mcp api"</code>" and "<code>"/v1/mcp"</code>") is the server that agents call to read and write records, under the same roles as REST."
                     </p>
                 </div>
                 <div class="proof">
-                    <div class="proof-bar">"One record, two interfaces"</div>
+                    <div class="proof-bar">"Admin MCP, then Resource MCP"</div>
                     <pre tabindex="0">
-                        <span class="t-dim">"# MCP  tools/call get_record"</span>"\n"
-                        "{ \"table\": \"properties\", \"id\": \"a712dcba-…\" }\n"
-                        <span class="t-dim">"→"</span>" {\n"
-                        "    \"found\": true,\n"
-                        "    \"record\": {\n"
-                        "      \"id\": "<span class="t-bright">"\"a712dcba-…\""</span>",\n"
-                        "      \"data\": { \"title\": "<span class="t-muted">"\"Craftsman bungalow\""</span>", \"price\": "<span class="t-muted">"485000"</span>", \"status\": "<span class="t-muted">"\"active\""</span>" }\n"
-                        "    }\n"
-                        "  }\n\n"
-                        <span class="t-dim">"# REST"</span>"\n"
-                        "GET /v1/properties/a712dcba-…\n"
-                        <span class="t-dim">"→"</span>" {\n"
-                        "    \"data\": {\n"
-                        "      \"type\": "<span class="t-bright">"\"properties\""</span>",\n"
-                        "      \"id\": "<span class="t-bright">"\"a712dcba-…\""</span>",\n"
-                        "      \"attributes\": { \"title\": "<span class="t-muted">"\"Craftsman bungalow\""</span>", \"price\": "<span class="t-muted">"485000"</span>", \"status\": "<span class="t-muted">"\"active\""</span>" }\n"
-                        "    }\n"
-                        "  }"
+                        <span class="t-dim">"# Admin MCP  tools/call create_resource"</span>"\n"
+                        "{ \"name\": "<span class="t-bright">"\"properties\""</span>", \"description\": "<span class="t-muted">"\"Real estate property listings\""</span>" }\n\n"
+                        <span class="t-dim">"# Resource MCP  tools/call get_record"</span>"\n"
+                        "{ \"table\": "<span class="t-bright">"\"properties\""</span>", \"id\": "<span class="t-muted">"\"a712dcba-…\""</span>" }"
                     </pre>
                 </div>
             </article>
 
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"One file is the whole API."</h2>
+                    <h2>"Apply a config file to change the API."</h2>
                     <p>
-                        "Resources, fields, validation and permissions live in "<code>"charter.toml"</code>". Charter reads it and serves the API. There are no models or controllers to keep in step."
+                        "Resources, fields, and permissions can live in one "<code>"charter.toml"</code>". Put that file in version control if you want, or leave it alone. Apply it to the runtime, and the API updates. The same definition fills reference docs and an OpenAPI spec at "<code>"/docs"</code>", "<code>"/openapi.json"</code>", "<code>"/openapi.yaml"</code>", and "<code>"/llms.txt"</code>"."
                     </p>
                 </div>
                 <div class="proof">
@@ -236,28 +224,21 @@ async fn pillars() -> Result<impl View> {
 
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"Deploy the runtime. Apply the schema."</h2>
+                    <h2>"Roles and permissions."</h2>
                     <p>
-                        "Charter starts on an embedded SQLite database. Set "<code>"DATABASE_URL"</code>" to use your own. Deploy the same binary to any container host, Kubernetes included, then apply your config. Your schema is never baked into an image."
+                        "A permission gives one role one action on one resource. It can limit which fields that role may read or write, and which rows match the caller. REST and MCP both enforce those rules on every request."
                     </p>
                 </div>
-                <div class="envs">
-                    <div class="env">
-                        <h3>"On your laptop"</h3>
-                        <dl>
-                            <dt>"binary"</dt><dd>"charter"</dd>
-                            <dt>"config"</dt><dd>"charter.toml"</dd>
-                            <dt>"database"</dt><dd class="differs">"embedded SQLite"</dd>
-                        </dl>
-                    </div>
-                    <div class="env">
-                        <h3>"In production"</h3>
-                        <dl>
-                            <dt>"binary"</dt><dd>"charter"</dd>
-                            <dt>"config"</dt><dd class="differs">"applied"</dd>
-                            <dt>"database"</dt><dd class="differs">"DATABASE_URL"</dd>
-                        </dl>
-                    </div>
+                <div class="proof">
+                    <div class="proof-bar">"charter.toml"</div>
+                    <pre tabindex="0">
+                        <span class="t-muted">"[[permissions]]"</span>"\n"
+                        "resourceName = "<span class="t-bright">"\"properties\""</span>"\n"
+                        "role = "<span class="t-bright">"\"agent\""</span>"\n"
+                        "action = "<span class="t-bright">"\"update\""</span>"\n"
+                        "fields = ["<span class="t-bright">"\"title\", \"price\", \"status\""</span>"]\n"
+                        "filters = [{ field = "<span class="t-bright">"\"listed_by\""</span>", operator = "<span class="t-bright">"\"eq\""</span>", claim = "<span class="t-bright">"\"id\""</span>" }]"
+                    </pre>
                 </div>
             </article>
         </section>

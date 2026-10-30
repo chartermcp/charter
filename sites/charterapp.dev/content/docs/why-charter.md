@@ -1,42 +1,49 @@
 ---
 eyebrow: Get started
 title: Why Charter
-lead: An API runtime built for MCP. One config file, one binary, every interface your API needs.
-description: Why Charter: an API runtime built for MCP.
+lead: Model Context Protocol (MCP) to build the API, and an automatic MCP server for the resources you define.
+description: Build the API over MCP. Charter has an automatic MCP server for the resources you define.
 next_href: /docs/install/
 next_title: Install
 ---
 
 ## The problem
 
-Most API tools make you write the same thing several times. A new resource means a database model, validation, a route for each operation, a response shape and permission rules, usually copied from the last resource and edited by hand. When a field changes, every copy has to change with it.
+Most API tools make you write the same thing several times. A new resource means a database model, validation, a route for each operation, a response shape, and permission rules, usually copied from the last resource and edited by hand. When a field changes, every copy has to change with it.
 
-That made sense when people wrote endpoints one at a time. It makes less sense now that agents call APIs too.
+Agents now call APIs too. An agent can use the API when the API lists its resources, fields, and permissions.
 
-## MCP first
+## MCP to build, MCP to serve
 
-Agents now read and write data through APIs as often as people do, and they work best when an API describes itself completely. So we asked what an API would look like if it were designed for agents and people from the start.
+Charter exposes two Model Context Protocol (MCP) servers.
 
-Charter is our answer. MCP comes first, and REST and the CLI are built on the same definition.
+Admin MCP (`charter mcp` and `/mcp`) is how you build the API. It creates resources, fields, and permissions.
 
-## One config file, one binary
+Resource MCP (`charter mcp api` and `/v1/mcp`) is the automatic server for those resources. An end-user agent reads and writes records as that user, under the same roles as the Representational State Transfer (REST) API.
 
-You describe your resources once, in a single config file: fields, relations, validation and who can do what. Charter reads that file and serves the API. There are no generated models or controllers to keep in step.
+## Apply a config file
 
-In production you deploy the same Charter binary you run locally, on its own or in a container, and then apply your config. Your schema is never baked into an image. What you test on your laptop is what runs in production.
+You can describe resources, fields, validation, and permissions in one `charter.toml`. Put that file in version control if you want, or skip the file and change the API from the CLI or MCP. When you have a file, apply it to the runtime, and the API updates.
 
-## Built on standards
+## Stop hand-writing your API.
 
-Charter doesn't invent its own formats. It uses the ones your tools and agents already read.
+Agents spend fewer tokens and get the same endpoints every time.
+
+The same definition fills in the reference docs and an OpenAPI spec. The human reference is `/docs`. The spec is one OpenAPI 3.1 document at `/openapi.json` and `/openapi.yaml`. `/llms.txt` and `/llms-full.txt` are that same reference for agents. They update when resources or fields change.
 
 ```cards
-JSON:API|Every resource returns records, relationships and errors in the same shape.
-OpenAPI|A spec generated from your config that agents and tooling read directly.
-Docs|Reference docs served next to the API, plus an llms.txt for agents.
+JSON:API|Every resource returns records, relationships, and errors in the same shape.
+Docs and OpenAPI|Reference docs at /docs, one OpenAPI 3.1 document at /openapi.json and /openapi.yaml, and /llms.txt for agents.
 ```
 
-## One set of resources, three ways in
+## Roles and permissions
 
-Charter ships as a CLI as well as a server. MCP, the REST API and the CLI all act on the same resources, so a record an agent creates over MCP shows up in the next API response and in the CLI.
+A permission gives one role one action on one resource. It lists the fields that role may read or write, and it can limit rows to the caller. REST and MCP both check that permission on every request.
 
-There is nothing to keep in sync, because there is only one copy of your API: the config file.
+## The same records
+
+MCP, REST, and the command-line interface (CLI) act on the same resources. A record an agent creates over Resource MCP shows up in the next API response and in the CLI.
+
+A config file is optional. When you use one, applying it is how you change the API.
+
+The same `charter` binary runs local development and production.

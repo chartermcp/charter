@@ -29,8 +29,8 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
 
     let meta = match path {
         "/" => page(
-            "Charter — An API runtime built for MCP",
-            "One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you.",
+            "Charter — An API Runtime built for MCP",
+            "MCP to build the API, and an automatic MCP server for the resources you define. Describe resources and fields. Apply a config file to the runtime when you want the API to change.",
         ),
         "/changelog" => page("Changelog — Charter", "Charter releases and their notes."),
         "/pricing" => PageMeta {
@@ -40,7 +40,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         },
         "/docs" | "/docs/why-charter" => page(
             "Why Charter — Charter docs",
-            "Why Charter: an API runtime built for MCP.",
+            "Build the API over MCP. Charter has an automatic MCP server for the resources you define.",
         ),
         "/docs/install" => page(
             "Install — Charter docs",

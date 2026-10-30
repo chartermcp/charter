@@ -12,17 +12,19 @@ Backend developers building APIs that both agents and people call. They need an 
 
 ## Product Purpose
 
-Charter is an API runtime built for MCP. You describe resources once in `charter.toml` (fields, relations, validation, roles and permissions), and one binary serves MCP, REST, an OpenAPI document and reference docs from that definition. The admin console is only in the separate pro build, not in release binaries.
+Charter is an API runtime. You build the API over MCP, and Charter has an automatic MCP server for the resources you define. Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want, then apply it to the runtime to change the API. Charter serves the API from that definition, with reference docs and an OpenAPI spec. The admin console is only in the separate pro build, not in release binaries.
 
 charterapp.dev is the marketing site and docs for Charter. It is in launch mode for the 1.0 alpha (current release: `1.0.0-alpha.1`, set once in `CHARTER_RELEASE` in `src/site.rs`). Success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
 
 ## Positioning
 
-Three pillars, with equal weight:
+Three pillars:
 
-1. **MCP comes first.** Charter was designed for agents and people from the start. REST, the CLI and OpenAPI are built on the same definition rather than added as separate layers.
-2. **One file, nothing generated.** `charter.toml` is the only copy of the API. There are no generated models or controllers that can drift out of step with each other.
-3. **Deploy the runtime, apply the config.** One binary from laptop to production. Run it on a container host, then apply your config. The schema is never baked into an image. It starts on embedded SQLite, and `DATABASE_URL` points it at your own database.
+1. **MCP to build, MCP to serve.** Admin MCP (`charter mcp`, `/mcp`) shapes resources, fields, and permissions. Resource MCP (`charter mcp api`, `/v1/mcp`) is the automatic MCP server for those resources. Agents call records under the same roles as REST.
+2. **Apply a config file.** Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want. Apply it to the runtime to change the API. The same definition fills reference docs and an OpenAPI spec at `/docs`, `/openapi.json`, `/openapi.yaml`, and `/llms.txt`.
+3. **Roles and permissions.** A permission gives one role one action on one resource, with field lists and row filters. REST and MCP enforce it on every request.
+
+The feature section then lists, in order: docs and OpenAPI as one item, the CLI, database tables and schema migrations, queues, disabling a resource, one-SQL resource reads, webhooks, config checks, dry-run imports, and CSV or Excel import. It is a title-and-body inventory with hairline rows, not equal cards, and there is no feature count. The same `charter` binary for local development and production is one sentence in the closing band, not a pillar.
 
 ## Operating Context
 
@@ -34,8 +36,8 @@ Three pillars, with equal weight:
 
 ## Capabilities and Constraints
 
-- Confirmed features (from the approved landing copy): two MCP surfaces (Admin MCP to shape the schema, Resource MCP for end-user record CRUD), one file, REST and OpenAPI, API docs at `/docs`, webhooks, roles and permissions enforced on every interface, validation, reviewed changes, CSV/Excel data import, embedded SQLite or your own DB via `DATABASE_URL`, single binary.
-- Built on standards: JSON:API response shapes, generated OpenAPI, and human-readable docs served next to the API.
+- Confirmed features (from the landing copy): Admin MCP to shape the schema, Resource MCP for record access, an optional `charter.toml` you can version-control and apply to change the API, REST, reference docs and an OpenAPI spec as one feature (`/docs`, `/openapi.json`, `/openapi.yaml`, `/llms.txt`), roles and permissions, a CLI, resource tables plus `charter migrate`, queues, disabling a resource, one-SQL resource reads, webhooks, config checks, dry-run import, CSV and Excel import. The same binary for local development and production is mentioned once, at the end.
+- Built on standards: JSON:API response shapes, and reference docs with a generated OpenAPI spec served next to the API.
 - Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
 - Config format: TOML. `charter import config` reads it and `charter export` writes it. A `.yaml` or `.yml` path is refused. The site refers to the file as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
 - Every Download button points at a single constant (`DOWNLOAD_HREF` in `src/site.rs`).
@@ -44,8 +46,8 @@ Three pillars, with equal weight:
 
 ## Brand Commitments
 
-- Name: **Charter**. Tagline: "An API runtime built for MCP." Supporting line: "One config file, one binary, every interface your API needs."
-- Voice: plain, factual and specific. Short declarative sentences that say what the product does, with no hype words. The approved copy in `mockup/site/` is the source of truth for wording.
+- Name: **Charter**. Tagline: "An API Runtime built for MCP." Supporting line: "Describe resources and fields. Apply a config file to the runtime when you want the API to change." Callout: "Stop hand-writing your API." Then: "Agents spend fewer tokens and get the same endpoints every time."
+- Voice: plain, factual and specific. Short declarative sentences that say what the product does, with no hype words. Homepage wording lives in `src/home.rs`. Why Charter lives in `content/docs/why-charter.md`.
 - Brand marks: `mockup/brand/` → `assets/brand/` (mark on dark, mark on light, app icon). Use the SVGs as they are.
 - Navigation is Docs, Changelog and Download. There is no GitHub link.
 
@@ -66,4 +68,4 @@ Three pillars, with equal weight:
 ## Accessibility & Inclusion
 
 - Visible focus on every interactive element. The logo has an `aria-label`, and decorative SVGs are `aria-hidden`.
-- At 375px wide the page must not scroll sideways. Wide content (the feature rail and the terminal) scrolls inside its own box.
+- At 375px wide the page must not scroll sideways. Wide content such as the terminal scrolls inside its own box.

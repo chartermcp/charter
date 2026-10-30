@@ -1,6 +1,6 @@
 ---
 name: Charter
-description: An API runtime built for MCP. One config file, one binary. Agents and people call the same API, over MCP or REST, with OpenAPI, docs and llms.txt generated for you.
+description: MCP to build the API, and an automatic MCP server for the resources you define. Describe resources and fields. Apply a config file to the runtime when you want the API to change.
 colors:
   signal-red: "#E5483B"
   signal-red-deep: "#C93A2E"
@@ -127,11 +127,10 @@ components:
   button-small:
     rounded: "{rounded.sm}"
     padding: "10px 16px"
-  feature-card:
-    backgroundColor: "{colors.plum-surface}"
-    rounded: "{rounded.xl}"
-    padding: "28px 24px"
-    width: "min(320px, 82%)"
+  feature-row:
+    padding: "28px 0"
+    titleWidth: "11rem"
+    gap: "16px 40px"
   button-ghost-hover:
     backgroundColor: "{colors.nav-hover}"
     textColor: "{colors.bone-white}"
@@ -172,7 +171,7 @@ components:
 
 **Creative North Star: "The Signal Lamp"**
 
-Charter's site is a dark, warm room with one small light on. The ground is Midnight Plum, a near-black with a violet cast. In the top-left corner a single soft red glow warms it, like a lamp left on at a late working session. Everything else is quiet: hairline plum rules, muted gray prose, and Geist set tight and confident. Against that, Signal Red appears only in small marks: the terminal's status dot, the `$` prompt, the feature numerals, the docs eyebrow, the "next" arrow and the focus ring. These read as status lights, and they mean something because there are so few of them.
+Charter's site is a dark, warm room with one small light on. The ground is Midnight Plum, a near-black with a violet cast. In the top-left corner a single soft red glow warms it, like a lamp left on at a late working session. Everything else is quiet: hairline plum rules, muted gray prose, and Geist set tight and confident. Against that, Signal Red appears only in small marks: the terminal's status dot, the `$` prompt, the hero callout, the docs eyebrow, the "next" arrow and the focus ring. These read as status lights, and they mean something because there are so few of them.
 
 The mood is warm, nocturnal and focused. Pages are spacious and unhurried, with 96 to 136px between sections, one idea per band and plenty of dark around the important parts. A second, softer Signal Glow sits behind the first so surfaces read warmer against Midnight Plum. Signal Red still appears only as marks. The real product is the hero object. A terminal session running `charter dev` takes the place an illustration usually would, and in this system it is the main piece of imagery.
 
@@ -191,7 +190,7 @@ There is also a light theme, applied automatically through `prefers-color-scheme
 A violet-tinted near-black with zinc grays for text and one hot red-orange signal.
 
 ### Primary
-- **Signal Red** (`signal-red`): the system's single accent, used in the same value in both themes. It marks the terminal status dot, the `$` prompt, the feature card numerals (`01`–`07`), docs eyebrows, the labels on the standards cards, the next-page arrow and the 2px focus outline. It always appears as a small mark.
+- **Signal Red** (`signal-red`): the system's single accent, used in the same value in both themes. It marks the terminal status dot, the `$` prompt, the hero callout, docs eyebrows, the labels on the standards cards, the next-page arrow and the 2px focus outline. It always appears as a small mark.
 - **Signal Red Deep** (`signal-red-deep`): the light-theme text form of the accent (`--accent-text`). It is used for numerals, eyebrows, labels and arrows on light grounds, where full Signal Red only reaches 3.95:1. Dots, the prompt and the focus ring keep Signal Red.
 - **Signal Selection** (`signal-selection`): text-selection highlight, Signal Red at 32% alpha (22% in light mode).
 - **Signal Glow** (`signal-glow`): Signal Red at 15% alpha (12% in light mode), the primary radial wash on `body` (1200×620px at 12% / -8%, fading out by 72%).
@@ -199,13 +198,13 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 
 ### Neutral (dark theme, default)
 - **Midnight Plum** (`midnight-plum`): the page ground.
-- **Plum Surface** (`plum-surface`): one step up (`#1C1529`). Used for the terminal, feature cards, standards cards, docs notes and the changelog empty state.
-- **Plum Line** (`plum-line`): the default hairline. It goes on card and terminal borders, the header rule, the footer rule and the dividers between article sections.
-- **Plum Line Strong** (`plum-line-strong`): a more emphatic hairline, used for ghost-button borders, the next-page link and the rail scrollbar thumb.
+- **Plum Surface** (`plum-surface`): one step up (`#1C1529`). Used for the terminal, standards cards, docs notes and the changelog empty state.
+- **Plum Line** (`plum-line`): the default hairline. It goes on terminal borders, feature-row dividers, the header rule, the footer rule and the dividers between article sections.
+- **Plum Line Strong** (`plum-line-strong`): a more emphatic hairline, used for ghost-button borders and the next-page link.
 - **Bone White** (`bone-white`): headings, active navigation, the bright terminal text and the primary button fill.
 - **Pale Zinc** (`pale-zinc`): docs lead paragraphs and note text, a little brighter than body text.
-- **Fog Gray** (`fog-gray`): body prose, links at rest, card descriptions and the hero lead.
-- **Dusk Gray** (`dusk-gray`): the faintest text, kept at or above 4.5:1 on both ground and surface. Used for the footer, docs nav group labels, the feature count, the "Next" kicker and dim terminal output.
+- **Fog Gray** (`fog-gray`): body prose, links at rest, feature descriptions and the hero lead.
+- **Dusk Gray** (`dusk-gray`): the faintest text, kept at or above 4.5:1 on both ground and surface. Used for the footer, docs nav group labels, the "Next" kicker and dim terminal output.
 - **Terminal Green** (`terminal-green`): only for the `✓` success ticks in terminal output.
 - **Note colors** (`--info`, `--warning`, `--danger`): used only by docs notes. Note Periwinkle (`note-periwinkle`, light `note-periwinkle-deep`) is info, Note Amber (`note-amber`, light `note-amber-deep`) is warning, and danger is Note Red (`note-red`) in the dark theme and Signal Red Deep in the light one. Note Red is a lighter Signal Red so the label passes 4.5:1 on the tinted surface. Each passes 4.5:1 on its own note in both themes.
 - **Ink Black** (`ink-black`): the text on the primary button.
@@ -237,7 +236,7 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 - **Display** (600, `clamp(42px, 6.2vw, 72px)`, 1.03, -0.03em tracking, balanced wrapping): the landing hero headline only, capped at 900px wide. The tracking is in em units so it stays proportional at the 42px minimum.
 - **Headline** (600, `clamp(36px, 5vw, 52px)`, 1.05, -1.6px): docs article titles. The closing CTA uses `clamp(36px, 4vw, 44px)` / -1.2px.
 - **Section title** (600, `clamp(28px, 3.2vw, 36px)`, -0.8px): landing section heads and pillar claims.
-- **Title** (600, 26px, 1.2, -0.6px): docs article `h2`s. Feature card titles are 18px at weight 500.
+- **Title** (600, 26px, 1.2, -0.6px): docs article `h2`s. Feature row titles are 18px at weight 600.
 - **Lead** (400, 24px on the landing page, 22px in docs, 1.5): the paragraph that follows a headline, at most 580px wide on the landing page.
 - **Body** (400, 18px, 1.55): docs prose in a 720px article column. Cards and the CTA use a tighter 18px / 1.3.
 - **UI** (500, 16px): nav, buttons and the footer.
@@ -249,20 +248,20 @@ A violet-tinted near-black with zinc grays for text and one hot red-orange signa
 
 ## Layout
 
-There is a single centered column with a 1120px maximum width and 24px side gutters on every page. Landing sections stack vertically with large breathing room: the hero starts 104px from the top (56px bottom so the terminal can sit higher), pillars and features close around 120–136px, and the CTA uses 112px top / 136px bottom. The landing hero copy stack (release pill, H1, lead, CTAs) is centered so it balances over the full-width terminal below; other landing bands and docs still align left. The closing CTA stays centered.
+There is a single centered column with a 1120px maximum width and 24px side gutters on every page. Landing sections stack vertically with large breathing room and hairline rules between bands. The hero starts about 112px from the top; the terminal is the only bordered object on the landing page; pillars, features, and the CTA use space and hairlines instead of equal cards. The landing hero copy stack (release pill, H1, callout, lead, CTAs) is centered so it balances over the full-width terminal below; other landing bands and docs still align left. The closing CTA stays centered.
 
 Docs use a two-part flex layout: a 220–260px sidebar nav and an article column of up to 720px, separated by a 56px gap. When space runs out, the layout wraps to a single column.
 
-The features list changes form with the input. From 900px up it is a wrapping grid (`repeat(auto-fill, minmax(240px, 1fr))`), so every feature is visible at once. Below 900px it is a horizontal snap rail of `min(320px, 82%)` cards that scrolls inside its own box, fades over its last 28px to show there is more, and can take keyboard focus. The "→" in the feature count appears only in the rail form. At 640px and below, section padding tightens (hero 56px top, sections 88px bottom). The terminal widens 8px into the gutters and uses 11px mono with tighter padding so the `charter dev` banner (including the wrapped `curl` example) fits at 375px. At 375px wide the page itself never scrolls sideways (`overflow-x: clip` on `html` and `body`). Wide content such as the feature rail scrolls internally; the hero terminal is authored to avoid horizontal scroll at that width. Below 480px the wordmark is hidden and only the mark remains in the header.
+Pillars and features both read as inventories: a claim or title, then supporting detail, separated by hairline rules. On desktop each pillar is claim left and proof right; the proof uses the terminal surface for contrast and drops the outer border. The features band is denser: title on the left (about 11rem) and body on the right. Below 860px both stack. At 640px and below, section padding tightens. The terminal widens 8px into the gutters and uses 11px mono with tighter padding so the `charter dev` banner (including the wrapped `curl` example) fits at 375px. At 375px wide the page itself never scrolls sideways (`overflow-x: clip` on `html` and `body`). The hero terminal is authored to avoid horizontal scroll at that width. Below 480px the wordmark is hidden and only the mark remains in the header.
 
 ## Elevation & Depth
 
-The system is flat. No shadows appear anywhere. Depth comes from two tones, Midnight Plum for the ground and Plum Surface for objects, with a 1px Plum Line around each object. A stronger line (Plum Line Strong) marks things you can act on, such as ghost buttons and the next-page link. The only atmospheric depth is the pair of Signal Glow radials behind the hero: the main lamp and a quieter wash in the opposite corner. It never becomes a full purple gradient.
+The system is flat. No shadows appear anywhere. Depth comes from two tones, Midnight Plum for the ground and Plum Surface for objects. On the landing page, a 1px Plum Line belongs to the header rule, section hairlines, and the hero terminal frame; proof panels use surface contrast without an outer border. A stronger line (Plum Line Strong) marks things you can act on, such as ghost buttons and the next-page link. The only atmospheric depth is the pair of Signal Glow radials behind the hero: the main lamp and a quieter wash in the opposite corner. It never becomes a full purple gradient.
 
 ## Shapes
 
 Corners are gently rounded on a small stepped scale. The larger the object, the rounder its corners:
-- 14px for the terminal and feature cards.
+- 14px for the terminal.
 - 12px for docs callouts, standards cards and the next-page link.
 - 10px for buttons, 8px for small buttons and nav items.
 - 6px for the focus ring.
@@ -281,8 +280,8 @@ Buttons are solid or outlined, with no gradient, shadow or motion.
 - Every Download button links to the one shared `DOWNLOAD_HREF`.
 
 ### Cards / Containers
-- **Feature card:** Plum Surface with a 1px Plum Line border, 14px corners and 28×24px padding. It has a minimum height of 210px and a vertical stack with a 10px gap: a Signal Red mono numeral, then an 18px/500 title, then an 18px Fog Gray description.
-- **Standards card (docs):** the same recipe on a smaller scale, with 12px corners, 20px padding and a Signal Red mono label. These sit in an auto-fit grid with columns of at least 200px.
+- **Feature row:** no card chrome. A two-column row with an 18px/600 title on the left and 17px/1.55 Fog Gray body on the right, capped around 62ch. Hairline Plum Line rules separate the rows. Space does the grouping; borders do not box each item.
+- **Standards card (docs):** Plum Surface with a 1px Plum Line border, 12px corners, 20px padding and a Signal Red mono label. These sit in an auto-fit grid with columns of at least 200px.
 - **Docs note:** a collapsible `<details>`, open unless the markdown asks otherwise. One note color drives everything: the surface is tinted with it (8% over Plum Surface, 6% in light), the border mixes 35% of it into Plum Line, and the 18px stroke icon and 12px uppercase mono label take it outright. Icons are a circled "i" for info, a triangle for warning and an octagon for danger, each with an exclamation or dot, drawn as CSS masks. The summary row is 14×20px with a Fog Gray chevron at the right, and the 16px Pale Zinc body indents to line up with the label. Draft pages open with a warning note. Notes are the one place a tone color fills an area, and only as a faint tint.
 - **Empty state:** Plum Surface, 12px corners, a Plum Line border and Fog Gray text.
 
@@ -301,11 +300,10 @@ The hero object of the system: a real `charter dev` session, matching the CLI ba
 - Below 340px it scrolls horizontally inside its own frame, which can take keyboard focus.
 
 ### Pillar (landing)
-The three positioning claims each get a two-column band: the claim on the left (5fr) and the proof on the right (7fr), with a 56px gap and a 1px Plum Line between bands.
-- **Copy:** a 32px/600 headline (-0.025em, balanced wrapping) over 18px Fog Gray body text capped at 44ch. Inline `code` is set in Geist Mono in Bone White. On desktop the copy column stays in view (`top: 32px`) while the proof scrolls past.
-- **Proof panel:** uses the same `--terminal-*` tokens as the terminal, so it is dark in both themes. It has 14px corners, a 12px mono caption bar with no status dot (the dot belongs to the hero terminal), and 13px/1.7 mono content. Comments are dim, structural keys use the terminal foreground, and values are bright.
-- **Environment comparison:** two side-by-side blocks on Plum Surface, each a mono definition list. The one value that differs between them is in `--accent-text`, which is Signal Red pointing at the only change.
-- Below 860px each band stacks into one column. Below 640px the proof panels widen 8px into the gutters and drop to 12px type.
+The three positioning claims each get a hairline-separated band. On desktop the claim sits on the left (5fr) and the proof on the right (7fr), with a 56px gap. On narrower widths the claim stacks above the proof.
+- **Copy:** a weight-600 headline over Fog Gray body text. Inline `code` is set in Geist Mono in Bone White. On desktop the copy column stays in view (`top: 32px`) while the proof scrolls past.
+- **Proof panel:** uses the same `--terminal-*` tokens as the terminal, so it is dark in both themes. Contrast comes from the surface, not an outer border. A 12px mono caption sits above the code, with no status dot (the dot belongs to the hero terminal). Comments are dim, structural keys use the terminal foreground, and values are bright.
+- Below 640px the proof panels widen 8px into the gutters and drop to 12px type.
 
 ### Install-method tabs (docs)
 Text tabs for Install script / Homebrew / Container on Install and Quickstart. Not pills: a flex row under a hairline, 16px/500 labels in Fog Gray, Bone White + weight 600 when selected, with a 2px Signal Red underline. Focus uses the global 2px Signal Red ring. Preference is stored in the `charter_install` cookie; SSR paints the matching panel, and a small vanilla script switches panels without hydration.
