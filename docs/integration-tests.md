@@ -14,8 +14,7 @@ required `--features pro`).
 
 | Resource | Detail |
 | --- | --- |
-| Postgres | Prefer a migrated database. The old harness used `TEST_DATABASE_URL` or started `postgres:17-alpine` via testcontainers. |
-| SQLite | Some scenarios used an in-memory or file-backed SQLite pool (`sqlite:./charter.db` is the product default). |
+| Postgres | Required. Prefer a migrated database. The old harness used `TEST_DATABASE_URL` or started `postgres:17-alpine` via testcontainers. Local product path: `charter setup` + `charter dev` (Compose Postgres). |
 | Binary / server | Run `charter serve` or `charter dev` (or an equivalent HTTP stack) so the paths below resolve. Default listen: `http://127.0.0.1:3000`. |
 | Fixture | [`examples/homes.toml`](../examples/homes.toml) — properties / favorites / users registry used by most `/v1` scenarios. |
 | Roles in homes | Typical signup roles: `public`, `user`, `agent` (see `signup_homes_roles` in the old harness). |
@@ -1034,61 +1033,19 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 - GET /console/access/users — operator OK; reader denied
 
-## SQLite dual-backend and Tower
+## Tower / in-process router
+
+Historical cookbook rows named `*_on_sqlite` exercised the same assertions
+against an in-memory SQLite pool. SQLite is no longer supported; re-run those
+checks on Postgres (or keep the Postgres Tower variants below).
 
 ### `migrate_schema_crud_queue_and_complete_query` (Non-HTTP)
 
-**Setup / resources:** In-memory SQLite via migrate.
+**Setup / resources:** Migrated Postgres pool.
 
 **Procedure:**
 
 - Migrate; create resource + DDL; insert/list/count/filter/sort/scope/update/soft-delete; queue enqueue/claim
-
-### `auth_signup_stack_on_sqlite` (Non-HTTP)
-
-**Setup / resources:** SQLite pool.
-
-**Procedure:**
-
-- Users / accounts / sessions / API keys CRUD at the DB layer (auth stack portability)
-
-### `import_homes_registry_loads_resource_graph_on_sqlite` (Non-HTTP)
-
-**Setup / resources:** SQLite + examples/homes.toml.
-
-**Procedure:**
-
-- Import registry; assert properties fields + permissions graph
-
-### `http_homes_registry_list_filter_sort_on_sqlite` (HTTP)
-
-**Setup / resources:** File-backed SQLite HTTP server; homes imported; agent session.
-
-**Requests / steps:**
-
-- GET /v1/properties — anon → 401
-- GET /v1/properties?price__gte=…&status__eq=active&_sort=price&_limit=10
-- GET /v1/properties?address__contains=main&_sort=title
-- GET /v1/properties/{id}
-
-### `http_owner_filter_hides_foreign_id_on_sqlite` (HTTP)
-
-**Setup / resources:** SQLite HTTP; owner-scoped `owned_notes_sqlite`.
-
-**Requests / steps:**
-
-- GET /v1/owned_notes_sqlite — foreign ids hidden
-- GET/DELETE /v1/owned_notes_sqlite/{foreign} → 404
-- Own id visible/deletable
-
-### `role_scoped_bearer_list_and_show_on_sqlite` (Non-HTTP)
-
-**Setup / resources:** In-process Tower `ServiceExt` against SQLite router (no TCP).
-
-**Procedure:**
-
-- Bearer list/show with role scope — same assertions as HTTP
-- Prefer PASETO Bearer (from exchange/refresh); opaque `crt_` remains accepted
 
 ### `role_scoped_bearer_list_and_show_on_postgres` (Non-HTTP)
 
@@ -1096,7 +1053,8 @@ HTML console at `/console`. Required `--features pro` in the old suite.
 
 **Procedure:**
 
-- Same as SQLite Tower variant
+- Bearer list/show with role scope — same assertions as HTTP
+- Prefer PASETO Bearer (from exchange/refresh); opaque `crt_` remains accepted
 
 ### `http_router_serves_v1_bearer_reads_and_writes` (HTTP)
 
@@ -1393,21 +1351,29 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 - GET /boom → 500
 - GET /healthz still → 200
 
-### `health_without_database_url_reports_the_sqlite_default` (Mixed)
+### `health_without_database_url_errors` (Mixed)
 
 **Setup / resources:** Unset DATABASE_URL.
 
 **Requests / steps:**
 
-- charter health — reports sqlite default path
+- charter health — fails with `config.missing_env` and points at `charter setup` / Compose
 
-### `migrate_without_database_url_creates_the_sqlite_default` (Non-HTTP)
+### `migrate_without_database_url_errors` (Non-HTTP)
 
 **Setup / resources:** Unset DATABASE_URL; temp cwd.
 
 **Procedure:**
 
-- charter migrate — creates sqlite:./charter.db (or configured default)
+- charter migrate — fails with `config.missing_env` (DATABASE_URL required)
+
+### `dev_without_database_url_starts_compose_postgres` (Mixed)
+
+**Setup / resources:** Unset DATABASE_URL; `compose.yaml` from `charter setup`; Docker available.
+
+**Procedure:**
+
+- charter dev — derives Compose URL, runs `docker compose up -d postgres`, migrates, seeds admin
 
 ## Index by former source file
 
@@ -1451,7 +1417,7 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 | `schema_lifecycle.rs` | 9 migrate/reset/status scenarios |
 | `service_account_keys.rs` | `service_account_key_lifecycle` |
 | `spreadsheet_import.rs` | `inferred_config_creates_the_resource_and_staged_rows_land_in_its_table` |
-| `sqlite_smoke.rs` | 5 SQLite smoke scenarios |
+| `sqlite_smoke.rs` | (removed with SQLite support; was 5 smoke scenarios) |
 | `startup_policy.rs` | 10 CLI/startup scenarios |
 | `token_exchange.rs` | `token_exchange` |
 | `access_token_flow.rs` | `access_token_http_flow`, `access_token_runtime_honors_token_version` |

@@ -162,7 +162,7 @@ enum LikeTok {
 }
 
 /// Tokenize a SQL LIKE pattern. `\` escapes the next character (including
-/// `%`, `_`, and `\`), matching Postgres and SQLite `ESCAPE '\'` used with
+/// `%`, `_`, and `\`), matching Postgres `ESCAPE '\'` used with
 /// [`crate::db::escape_like_pattern`].
 fn tokenize_like(pattern: &str) -> Vec<LikeTok> {
     let mut out = Vec::with_capacity(pattern.len());

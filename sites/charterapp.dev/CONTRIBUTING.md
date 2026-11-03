@@ -59,6 +59,7 @@ snaapi/charter. The full deploy notes are in
 | --- | --- |
 | `/` | Landing |
 | `/docs/`, `/docs/why-charter/` | Why Charter |
+| `/docs/requirements/` | Get started: Postgres, `DATABASE_URL`, database role privileges |
 | `/docs/<slug>/` | Docs pages (install, quickstart, guides, …) |
 | `/docs/realtime/` | Connect: Server-Sent Events on resource GETs |
 | `/docs/webhooks/` | Connect: outbound webhook delivery |

@@ -1,4 +1,4 @@
-//! DDL helpers and dialect-aware [`SchemaManager`] implementations.
+//! DDL helpers and [`SchemaManager`] for Postgres resource tables.
 
 #![allow(clippy::same_name_method)] // SchemaManager mirrors inherent Manager API
 #![allow(clippy::use_self)] // inherent UFCS from trait impls must name the type
@@ -6,17 +6,14 @@
 use std::fmt::Write as _;
 
 use async_trait::async_trait;
-use sqlx::{AssertSqlSafe, PgPool, SqlitePool};
+use sqlx::{AssertSqlSafe, PgPool};
 
-use crate::db::{
-    Error, Pool, RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, STANDARD_COLUMNS_SQLITE,
-    safe_table_name,
-};
+use crate::db::{Error, Pool, RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, safe_table_name};
 
 /// Object-safe DDL/admin surface over a resource data table.
 ///
-/// Implemented by [`Manager`] (Postgres) and [`SqliteManager`]. Prefer
-/// [`schema_manager`] when the caller only has a [`Pool`].
+/// Implemented by [`Manager`]. Prefer [`schema_manager`] when the caller only
+/// has a [`Pool`].
 #[async_trait]
 pub trait SchemaManager: Send + Sync {
     /// Create the table with the standard shape if it doesn't exist.
@@ -34,8 +31,7 @@ pub trait SchemaManager: Send + Sync {
     /// Create a btree index on the given columns if missing.
     async fn ensure_index(&self, table: &str, columns: &[&str], unique: bool) -> Result<String>;
 
-    /// Create a GIN index over `data` (Postgres). On SQLite this is a no-op
-    /// that returns an empty name — SQLite has no GIN equivalent here.
+    /// Create a GIN index over `data`.
     async fn ensure_data_gin_index(&self, table: &str) -> Result<String>;
 
     /// Btree expression index on a single top-level JSON key.
@@ -56,13 +52,10 @@ pub trait SchemaManager: Send + Sync {
     fn data_key_index_name(&self, table: &str, key: &str) -> String;
 }
 
-/// Build a dialect-appropriate [`SchemaManager`] for `pool`.
+/// Build a [`SchemaManager`] for `pool`.
 #[must_use]
 pub fn schema_manager(pool: &Pool) -> Box<dyn SchemaManager> {
-    match pool {
-        Pool::Postgres(pg) => Box::new(Manager::new(pg.clone())),
-        Pool::Sqlite(sqlite) => Box::new(SqliteManager::new(sqlite.clone())),
-    }
+    Box::new(Manager::new(pool.as_postgres().clone()))
 }
 
 /// Sanitize `name`, refusing anything that lands in Charter's own namespace.
@@ -103,19 +96,6 @@ pub(crate) fn create_table_sql(safe: &str) -> String {
     )
 }
 
-/// SQLite variant of [`create_table_sql`]: TEXT PK/timestamps/JSON blob.
-pub(crate) fn create_table_sql_sqlite(safe: &str) -> String {
-    format!(
-        r#"CREATE TABLE IF NOT EXISTS "{safe}" (
-            id          TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6)))),
-            created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-            updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-            deleted_at  TEXT,
-            data        TEXT NOT NULL DEFAULT '{{}}'
-        )"#
-    )
-}
-
 /// Index name and the SQL creating it, for the GIN index over `data`.
 /// `safe` must already have been through `safe_table_name`.
 pub(crate) fn data_gin_index_sql(safe: &str) -> (String, String) {
@@ -146,27 +126,6 @@ pub(crate) fn data_key_index_sql(table: &str, key: &str, unique: bool) -> Result
     };
     let sql = format!(
         r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}')){partial}"#
-    );
-    Ok((index_name, sql))
-}
-
-/// SQLite variant of [`data_key_index_sql`] using `json_extract`.
-pub(crate) fn data_key_index_sql_sqlite(
-    table: &str,
-    key: &str,
-    unique: bool,
-) -> Result<(String, String)> {
-    let safe_table = safe_table_name(table);
-    let escaped_key = escape_sql_literal(key)?;
-    let index_name = Manager::data_key_index_name(table, key);
-    let unique_kw = if unique { "UNIQUE " } else { "" };
-    let partial = if unique {
-        " WHERE deleted_at IS NULL"
-    } else {
-        ""
-    };
-    let sql = format!(
-        r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" (json_extract(data, '$.{escaped_key}')){partial}"#
     );
     Ok((index_name, sql))
 }
@@ -424,164 +383,9 @@ impl SchemaManager for Manager {
     }
 }
 
-/// SQLite DDL/admin surface, parallel to [`Manager`].
-#[derive(Debug, Clone)]
-pub struct SqliteManager {
-    pool: SqlitePool,
-}
-
-impl SqliteManager {
-    pub const fn new(pool: SqlitePool) -> Self {
-        Self { pool }
-    }
-
-    pub const fn pool(&self) -> &SqlitePool {
-        &self.pool
-    }
-}
-
-#[async_trait]
-impl SchemaManager for SqliteManager {
-    async fn ensure_table(&self, name: &str) -> Result<String> {
-        let safe = safe_resource_table(name)?;
-        sqlx::query(AssertSqlSafe(create_table_sql_sqlite(&safe)))
-            .execute(&self.pool)
-            .await?;
-        Ok(safe)
-    }
-
-    async fn drop_table(&self, name: &str) -> Result<()> {
-        let safe = safe_resource_table(name)?;
-        let sql = format!(r#"DROP TABLE IF EXISTS "{safe}""#);
-        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
-        Ok(())
-    }
-
-    async fn table_exists(&self, name: &str) -> Result<bool> {
-        let safe = safe_table_name(name);
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM sqlite_master
-                 WHERE type = 'table' AND name = ?
-             )",
-        )
-        .bind(&safe)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(exists)
-    }
-
-    async fn table_is_current(&self, name: &str) -> Result<bool> {
-        use sqlx::Row;
-
-        let safe = safe_table_name(name);
-        let info_rows = sqlx::query(AssertSqlSafe(format!(r#"PRAGMA table_info("{safe}")"#)))
-            .fetch_all(&self.pool)
-            .await?;
-        if info_rows.is_empty() {
-            return Ok(false);
-        }
-
-        let mut columns: Vec<(String, String)> = Vec::with_capacity(info_rows.len());
-        for row in &info_rows {
-            let col_name: String = row.try_get("name")?;
-            let col_type: String = row.try_get("type")?;
-            columns.push((col_name, col_type));
-        }
-
-        for (expected_col, expected_ty) in STANDARD_COLUMNS_SQLITE {
-            let Some((_, actual)) = columns.iter().find(|(c, _)| c == expected_col) else {
-                return Ok(false);
-            };
-            // SQLite type names are case-insensitive; normalize for compare.
-            if !actual.eq_ignore_ascii_case(expected_ty) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    async fn ensure_index(&self, table: &str, columns: &[&str], unique: bool) -> Result<String> {
-        let safe_table = safe_table_name(table);
-        let safe_cols: Vec<String> = columns.iter().map(|c| safe_table_name(c)).collect();
-        let cols_quoted = safe_cols
-            .iter()
-            .map(|c| format!(r#""{c}""#))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let index_name = safe_table_name(&format!("idx_{safe_table}_{}", safe_cols.join("_")));
-        let unique_kw = if unique { "UNIQUE " } else { "" };
-        let sql = format!(
-            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ({cols_quoted})"#
-        );
-        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
-        Ok(index_name)
-    }
-
-    async fn ensure_data_gin_index(&self, _table: &str) -> Result<String> {
-        // No GIN on SQLite; empty name signals the no-op to callers.
-        Ok(String::new())
-    }
-
-    async fn ensure_data_key_index(&self, table: &str, key: &str, unique: bool) -> Result<String> {
-        let (index_name, sql) = data_key_index_sql_sqlite(table, key, unique)?;
-        if unique {
-            sqlx::query(AssertSqlSafe(drop_data_key_index_sql(table, key)))
-                .execute(&self.pool)
-                .await?;
-        }
-        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
-        Ok(index_name)
-    }
-
-    async fn drop_data_key_index(&self, table: &str, key: &str) -> Result<()> {
-        sqlx::query(AssertSqlSafe(drop_data_key_index_sql(table, key)))
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
-    async fn ensure_data_path_index(
-        &self,
-        table: &str,
-        path: &[&str],
-        unique: bool,
-    ) -> Result<String> {
-        if path.is_empty() {
-            return Err(Error::InvalidJsonKey(
-                "path must have at least one segment".into(),
-            ));
-        }
-        let safe_table = safe_table_name(table);
-
-        // json_extract(data, '$.a.b.leaf')
-        let mut json_path = String::from("$");
-        for segment in path {
-            let escaped = escape_sql_literal(segment)?;
-            #[expect(clippy::expect_used)] // invariant: write! to String never fails
-            {
-                write!(json_path, ".{escaped}").expect("write! to String cannot fail");
-            }
-        }
-
-        let suffix = path.join("_");
-        let index_name = safe_table_name(&format!("idx_{safe_table}_data_{suffix}"));
-        let unique_kw = if unique { "UNIQUE " } else { "" };
-        let sql = format!(
-            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" (json_extract(data, '{json_path}'))"#
-        );
-        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
-        Ok(index_name)
-    }
-
-    fn data_key_index_name(&self, table: &str, key: &str) -> String {
-        Manager::data_key_index_name(table, key)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Manager, data_key_index_sql_sqlite, escape_sql_literal};
+    use super::{Manager, escape_sql_literal};
 
     // `ensure_data_key_index`/`drop_data_key_index` both delegate to
     // `data_key_index_name`, so pinning its output guards against them ever
@@ -592,14 +396,6 @@ mod tests {
             Manager::data_key_index_name("posts", "slug"),
             "idx_posts_data_slug"
         );
-    }
-
-    #[test]
-    fn sqlite_data_key_index_uses_json_extract() {
-        let (name, sql) = data_key_index_sql_sqlite("posts", "slug", false).unwrap();
-        assert_eq!(name, "idx_posts_data_slug");
-        assert!(sql.contains("json_extract(data, '$.slug')"), "{sql}");
-        assert!(!sql.contains("->>"), "{sql}");
     }
 
     #[test]

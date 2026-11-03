@@ -148,7 +148,7 @@ mod tests {
             .acquire_timeout(Duration::from_millis(50))
             .connect_lazy("postgres://u:p@127.0.0.1:1/never")
             .expect("connect_lazy never performs I/O");
-        AppState::with_auth_config(kernel::db::Pool::Postgres(pg), test_auth_config())
+        AppState::with_auth_config(kernel::db::Pool::new(pg), test_auth_config())
     }
 
     async fn body_json(response: axum::response::Response) -> Value {

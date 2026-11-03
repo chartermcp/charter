@@ -1,9 +1,8 @@
 //! Low-level row access for the background-job queue.
 //!
-//! High-level dispatch / worker semantics live in the `queue` crate; this
+//! High-level dispatch / worker semantics live in the `jobs` crate; this
 //! module exposes the primitive queries (`enqueue`, `claim`, `complete`,
-//! `fail`) the worker loop builds on. Postgres `claim` uses
-//! `FOR UPDATE SKIP LOCKED`; SQLite uses `BEGIN IMMEDIATE` (see [`sqlite`]).
+//! `fail`) the worker loop builds on. `claim` uses `FOR UPDATE SKIP LOCKED`.
 
 #![allow(clippy::same_name_method)] // JobStore/BatchesStore mirror inherent Postgres APIs
 #![allow(clippy::use_self)] // inherent UFCS from trait impls must name the type
@@ -15,11 +14,8 @@ use uuid::Uuid;
 
 use crate::db::Result;
 
-mod sqlite;
-pub use sqlite::{SqliteBatches, SqliteJobs};
-
-/// Worker-facing job claim / complete / fail surface, shared by Postgres and
-/// SQLite backends so the `queue` crate worker can stay dialect-agnostic.
+/// Worker-facing job claim / complete / fail surface so the worker can stay
+/// store-agnostic in tests.
 #[async_trait::async_trait]
 pub trait JobStore: Send + Sync {
     /// Atomically reserve the next runnable job from any of `queues`.

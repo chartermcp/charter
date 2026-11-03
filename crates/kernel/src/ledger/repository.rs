@@ -87,12 +87,6 @@ pub(crate) const FILTER_CLAUSE: &str = "WHERE ($1::text IS NULL OR action = $1)
        AND ($2::text IS NULL OR subject->>'type' = $2)
        AND ($3::text IS NULL OR subject->>'id' = $3)";
 
-/// SQLite variant of [`FILTER_CLAUSE`]: no `::text` casts (SQLite rejects them).
-/// `->>'…'` works via JSON1.
-pub(crate) const SQLITE_FILTER_CLAUSE: &str = "WHERE ($1 IS NULL OR action = $1)
-       AND ($2 IS NULL OR subject->>'type' = $2)
-       AND ($3 IS NULL OR subject->>'id' = $3)";
-
 /// Append-only audit-record store, agnostic to the backing store. Writes are
 /// idempotent on `idempotency_key`; records are never updated or deleted.
 #[async_trait::async_trait]

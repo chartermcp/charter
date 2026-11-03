@@ -153,10 +153,8 @@ impl AppState {
         let telemetry = otel::noop();
         let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
         let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
-        let queue: Arc<dyn Queue> = match &pool {
-            Pool::Postgres(pg) => Arc::new(kernel::jobs::PostgresQueue::new(pg.clone())),
-            Pool::Sqlite(sqlite) => Arc::new(kernel::jobs::SqliteQueue::new(sqlite.clone())),
-        };
+        let queue: Arc<dyn Queue> =
+            Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
         let auth = AuthState::new(Arc::clone(&db), config);
         Self {
             db,

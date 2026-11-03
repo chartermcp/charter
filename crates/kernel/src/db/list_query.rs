@@ -273,7 +273,7 @@ pub fn validate_like_pattern(raw: &str) -> Result<(), String> {
 }
 
 /// Escape LIKE/ILIKE wildcards (`%`, `_`, `\`) so a caller-supplied value is
-/// treated as a literal substring under `ESCAPE '\'` (Postgres and SQLite).
+/// treated as a literal substring under `ESCAPE '\'` on Postgres.
 ///
 /// Shared by the HTTP and MCP filter parsers — this SQL-injection-adjacent
 /// logic has exactly one home.

@@ -22,29 +22,56 @@ fn required(
 
 /// The database connection URL that every database-backed subcommand needs.
 ///
-/// Accepts `postgres://…` / `postgresql://…` / `sqlite:…`. An unset or empty
-/// `DATABASE_URL` falls back to [`kernel::db::DEFAULT_SQLITE_URL`].
+/// Accepts `postgres://…` / `postgresql://…`. An unset or empty
+/// `DATABASE_URL` is an error — run `charter setup` or set the URL explicitly.
 ///
 /// # Errors
 ///
-/// Returns an error when `DATABASE_URL` is set to a non-Unicode value.
+/// Returns an error when `DATABASE_URL` is unset, empty, or non-Unicode.
 pub(crate) fn database_url() -> crate::Result<String> {
     database_url_from(|key| std::env::var(key))
 }
 
-/// Resolve `DATABASE_URL` from `lookup`, falling back to the SQLite default
-/// when the variable is unset or empty. Injected so tests can drive it without
+/// Resolve `DATABASE_URL` from `lookup`. Injected so tests can drive it without
 /// mutating process globals.
 fn database_url_from(
     lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> crate::Result<String> {
     match lookup("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => Ok(url),
-        Ok(_) | Err(std::env::VarError::NotPresent) => {
-            Ok(kernel::db::DEFAULT_SQLITE_URL.to_owned())
-        }
+        Ok(_) | Err(std::env::VarError::NotPresent) => Err(crate::CliError::new(
+            crate::Code::ConfigMissingEnv,
+            "DATABASE_URL is not set".to_owned(),
+        )
+        .with_step("Run `charter setup` to write a local `.env` and `compose.yaml`.")
+        .with_step("Or export `DATABASE_URL=postgres://user:pass@host:5432/db`.")
+        .with_step("For local Compose Postgres: `docker compose up -d postgres`.")),
         Err(std::env::VarError::NotUnicode(_)) => required("DATABASE_URL", lookup),
     }
+}
+
+/// `DATABASE_URL` when set and non-empty; `None` when unset or blank.
+///
+/// Used by `charter dev`, which can derive a Compose URL when the env is
+/// missing. Other commands use [`database_url`].
+pub(crate) fn optional_database_url() -> crate::Result<Option<String>> {
+    optional_database_url_from(|key| std::env::var(key))
+}
+
+fn optional_database_url_from(
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> crate::Result<Option<String>> {
+    match lookup("DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => Ok(Some(url)),
+        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => required("DATABASE_URL", lookup).map(Some),
+    }
+}
+
+/// Compose-style local Postgres URL for `slug` (`postgres://slug:slug@localhost:5432/slug`).
+#[must_use]
+pub(crate) fn local_compose_database_url(slug: &str) -> String {
+    format!("postgres://{slug}:{slug}@localhost:5432/{slug}")
 }
 
 /// An API / project display name reduced to an identifier usable as an MCP
@@ -111,20 +138,12 @@ pub(crate) fn env_number<T: std::str::FromStr>(
 
 const DEFAULT_PG_PORT: u16 = 5432;
 
-/// A short label for a connection URL (host/db or sqlite file path).
+/// A short label for a connection URL (host/db).
 ///
 /// Hand-parsed rather than using driver options, so the label reflects the
 /// URL given rather than filled-in defaults; userinfo is dropped so a
 /// password in `DATABASE_URL` never reaches the terminal.
 pub(crate) fn connection_label(url: &str) -> String {
-    let scheme = url
-        .split_once(':')
-        .map_or("", |(scheme, _)| scheme)
-        .to_ascii_lowercase();
-    if scheme == "sqlite" {
-        return sqlite_path_label(url);
-    }
-
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
     let (authority, database) = rest.split_once('/').unwrap_or((rest, ""));
@@ -140,18 +159,6 @@ pub(crate) fn connection_label(url: &str) -> String {
     match port {
         Some(port) if port != DEFAULT_PG_PORT => format!("{host}:{port}/{database}"),
         _ => format!("{host}/{database}"),
-    }
-}
-
-/// File path portion of a `sqlite:` / `sqlite://` URL for display.
-fn sqlite_path_label(url: &str) -> String {
-    let rest = url.split_once(':').map_or(url, |(_, rest)| rest);
-    let rest = rest.strip_prefix("//").unwrap_or(rest);
-    let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
-    if rest.is_empty() {
-        "sqlite".to_owned()
-    } else {
-        rest.to_owned()
     }
 }
 
@@ -173,6 +180,23 @@ fn split_host_port(value: &str) -> (&str, Option<u16>) {
     port.strip_prefix(':')
         .and_then(|port| port.parse().ok())
         .map_or((value, None), |port| (host, Some(port)))
+}
+
+/// True when `url` targets loopback Postgres (Compose-friendly auto-start).
+#[must_use]
+pub(crate) fn is_loopback_postgres_url(url: &str) -> bool {
+    let Ok(()) = kernel::require_postgres_url(url) else {
+        return false;
+    };
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
+    let authority = rest
+        .split_once('/')
+        .map_or(rest, |(authority, _)| authority);
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let (host, _) = split_host_port(host);
+    let host = host.trim_matches(|c| c == '[' || c == ']');
+    matches!(host, "" | "localhost" | "127.0.0.1" | "::1")
 }
 
 /// The failure every database-backed command shares, named so the operator
@@ -230,24 +254,22 @@ mod tests {
     }
 
     #[test]
-    fn database_url_falls_back_when_unset() {
-        let url = database_url_from(absent).unwrap();
-
-        assert_eq!(url, kernel::db::DEFAULT_SQLITE_URL);
+    fn database_url_errors_when_unset() {
+        let err = database_url_from(absent).unwrap_err();
+        assert_eq!(err.code(), crate::Code::ConfigMissingEnv);
+        assert!(err.to_string().contains("DATABASE_URL"), "{err}");
     }
 
     #[test]
-    fn database_url_falls_back_when_empty() {
-        let url = database_url_from(|_| Ok(String::new())).unwrap();
-
-        assert_eq!(url, kernel::db::DEFAULT_SQLITE_URL);
+    fn database_url_errors_when_empty() {
+        let err = database_url_from(|_| Ok(String::new())).unwrap_err();
+        assert_eq!(err.code(), crate::Code::ConfigMissingEnv);
     }
 
     #[test]
-    fn database_url_falls_back_when_whitespace_only() {
-        let url = database_url_from(|_| Ok("   ".to_owned())).unwrap();
-
-        assert_eq!(url, kernel::db::DEFAULT_SQLITE_URL);
+    fn database_url_errors_when_whitespace_only() {
+        let err = database_url_from(|_| Ok("   ".to_owned())).unwrap_err();
+        assert_eq!(err.code(), crate::Code::ConfigMissingEnv);
     }
 
     #[test]
@@ -255,6 +277,33 @@ mod tests {
         let url = database_url_from(|_| Ok("postgres://localhost/db".to_owned())).unwrap();
 
         assert_eq!(url, "postgres://localhost/db");
+    }
+
+    #[test]
+    fn optional_database_url_is_none_when_unset() {
+        assert_eq!(optional_database_url_from(absent).unwrap(), None);
+    }
+
+    #[test]
+    fn local_compose_database_url_matches_setup_template() {
+        assert_eq!(
+            local_compose_database_url("dublin_rentals"),
+            "postgres://dublin_rentals:dublin_rentals@localhost:5432/dublin_rentals"
+        );
+    }
+
+    #[test]
+    fn loopback_postgres_urls_are_detected() {
+        assert!(is_loopback_postgres_url(
+            "postgres://charter:charter@localhost:5432/charter"
+        ));
+        assert!(is_loopback_postgres_url(
+            "postgresql://u:p@127.0.0.1:5432/db"
+        ));
+        assert!(!is_loopback_postgres_url(
+            "postgres://u:p@db.internal:5432/db"
+        ));
+        assert!(!is_loopback_postgres_url("sqlite:./charter.db"));
     }
 
     #[test]
@@ -322,13 +371,6 @@ mod tests {
             "localhost/postgres"
         );
         assert_eq!(connection_label("nonsense"), "nonsense/postgres");
-    }
-
-    #[test]
-    fn connection_label_shows_sqlite_file_paths() {
-        assert_eq!(connection_label("sqlite:./charter.db"), "./charter.db");
-        assert_eq!(connection_label("sqlite:charter.db"), "charter.db");
-        assert_eq!(connection_label("sqlite::memory:"), ":memory:");
     }
 
     #[test]

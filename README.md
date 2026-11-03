@@ -6,17 +6,15 @@ Charter is a CLI-first API runtime. One binary runs local development and produc
 
 ## Getting started
 
-You need a recent Rust toolchain. For local work, SQLite is enough, or you can
-run Postgres with Docker Compose. Every database-backed command defaults to
-`sqlite:./charter.db` when `DATABASE_URL` is unset.
+You need a recent Rust toolchain and Docker (for local Postgres). `charter setup`
+writes a Compose Postgres `DATABASE_URL` and `compose.yaml`; `charter dev`
+starts that Postgres service when it is not already up. Other database-backed
+commands require `DATABASE_URL`.
 
 ```sh
 just install                      # fast local binary; just install-release for the small CI build
-charter setup --yes               # .env (SQLite), compose.yaml, .gitignore
-charter dev                       # seeds a local admin and prints a curl
-# optional Postgres later:
-# docker compose up -d
-# set DATABASE_URL=postgres://… in .env to match compose.yaml
+charter setup --yes               # .env (Postgres URL), compose.yaml, .gitignore
+charter dev                       # starts Compose Postgres if needed, seeds admin, prints a curl
 ```
 
 `charter setup` also prints the command that registers the MCP server with any agent CLI it finds on `PATH` (`claude`, `codex`, `gemini`). Run one of those, then ask the agent to build your API. If you'd rather skip MCP, use the CLI or import a config file:
@@ -25,7 +23,7 @@ charter dev                       # seeds a local admin and prints a curl
 charter import config --path examples/config.toml --apply
 ```
 
-Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files written by `charter setup` (when you switch `.env` to the matching Postgres URL) are for local development only. Do not reuse them outside a laptop or CI sandbox.
+Credentials in files written by `charter setup` (and in the root `compose.yaml` when you use that stack) are for local development only. Do not reuse them outside a laptop or CI sandbox.
 
 ## Features
 
@@ -115,7 +113,7 @@ Credentials in the root `compose.yaml` (`pguser` / `pgpassword`) and in files wr
 - A database-backed queue, embedded in `charter serve` / `charter dev` or run on its own with `charter work`
 - Separate queues per job type: `default`, `imports`, `webhooks`
 - Retries with exponential backoff. Jobs that run out of attempts are kept as failed jobs instead of being dropped
-- Several workers can share a queue without running a job twice (`FOR UPDATE SKIP LOCKED` on Postgres, `BEGIN IMMEDIATE` on SQLite)
+- Several workers can share a queue without running a job twice (`FOR UPDATE SKIP LOCKED`)
 - Built-in jobs for CSV/Excel import batches and webhook delivery
 
 ## Website
@@ -132,7 +130,7 @@ Charter has OpenTelemetry support built in. Every request gets a trace span tagg
 
 ## Deployment
 
-Charter is written in Rust and ships as a single static binary. Postgres is the production database; SQLite works for local `charter dev`. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
+Charter is written in Rust and ships as a single static binary. Postgres is the database for local development and production. Everything else is configured through environment variables or flags. It runs well in a container but doesn't require one.
 
 Release builds install from the Homebrew tap, and alpha and beta releases are published there too. The cask downloads the size-optimized tarball from `downloads.charterapp.dev`, not from GitHub.
 

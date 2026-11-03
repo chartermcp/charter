@@ -25,7 +25,7 @@ Every command below comes from the live `charter` binary. Hidden tooling command
 
 Run the production API server
 
-Serves the REST API, the OpenAPI document, the docs page, the llms.txt endpoints, and the MCP endpoint from a single process, backed by the database named by DATABASE_URL (postgres://… or sqlite:…), read from the environment or ./.env. When DATABASE_URL is unset, uses sqlite:./charter.db.
+Serves the REST API, the OpenAPI document, the docs page, the llms.txt endpoints, and the MCP endpoint from a single process, backed by the database named by DATABASE_URL (postgres://…), read from the environment or ./.env. DATABASE_URL is required.
 
 Every surface is enabled by default; the --no-* flags turn individual ones off. For local work reach for `charter dev`, which enables everything and prints the URLs on startup.
 
@@ -56,7 +56,7 @@ Examples:
     --tls-client-ca /path/to/client-ca.pem --health-addr 127.0.0.1:3001
 
 Environment:
-  DATABASE_URL                  Postgres or SQLite URL [default: sqlite:./charter.db]
+  DATABASE_URL                  Postgres URL (required)
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]
@@ -72,7 +72,7 @@ Unlike `charter serve`, this seeds a control-plane operator on a fresh database 
 
 By default the registry file (charter.toml, or --config) stays in step with the database. A resource, field, permission, or webhook added from the CLI, the HTTP API, or MCP is written into the file, and saving the file applies it to the database. Removing a resource from the file drops that resource's data table. Pass --no-watch to leave the file alone.
 
-The database comes from DATABASE_URL when set; otherwise `sqlite:./charter.db`, the same default every other database-backed command uses. Use `charter serve` when you need to size the connection pool or the worker threads from the environment, or to turn surfaces off.
+The database comes from DATABASE_URL when set; otherwise a Compose Postgres URL is derived from CHARTER_API_NAME (or the project slug) and `docker compose up -d postgres` is run when needed. Use `charter serve` when you need to size the connection pool or the worker threads from the environment, or to turn surfaces off.
 
 **Flags**
 
@@ -101,7 +101,7 @@ Claims jobs from the queues below and runs them, until interrupted. Every first-
 
 Run this as its own process alongside `charter serve --no-worker` when job throughput should scale independently of HTTP throughput; several workers can share the same queues without ever processing a job twice. `charter serve` (worker on by default) and `charter dev` run the same worker in-process instead, which is enough for a single-process deployment.
 
-Applies the database schema first, the same way `charter serve` does (safe to re-run). The database comes from DATABASE_URL when set; otherwise sqlite:./charter.db.
+Applies the database schema first, the same way `charter serve` does (safe to re-run). The database comes from DATABASE_URL (required).
 
 **Flags**
 
@@ -120,7 +120,7 @@ Examples:
 
 Apply the database schema
 
-Applies any pending schema migrations to the database named by DATABASE_URL (or sqlite:./charter.db when unset), tracked in the metadata_migrations table. Safe to re-run: already-applied migrations are skipped.
+Applies any pending schema migrations to the database named by DATABASE_URL (required), tracked in the metadata_migrations table. Safe to re-run: already-applied migrations are skipped.
 
 --reset is only for starting over: it drops every Charter-managed table and rebuilds the schema from scratch, destroying all data in them.
 
@@ -142,7 +142,7 @@ Examples:
 
 Check that Charter is configured to run
 
-Reports the effective database target (from DATABASE_URL, or the SQLite default when unset), with --connect that the database on the other end actually answers, and with --migrations that the schema is up to date. Exits non-zero when the connection check fails.
+Reports the effective database target from DATABASE_URL (required), with --connect that the database on the other end actually answers, and with --migrations that the schema is up to date. Exits non-zero when the connection check fails.
 
 This is what the container image's HEALTHCHECK runs: the distroless image has no shell or curl, so the binary has to probe on its own behalf.
 
@@ -232,7 +232,7 @@ Reports what it would create and writes nothing unless --apply is given.
 
 Set up a new Charter project
 
-Writes a .env with a SQLite database URL, signing key, and MCP role; an optional compose.yaml with Postgres and a Grafana/OTel stack for later; and a .gitignore that keeps the .env out of git. Prompts for an API name, offers to start a git repository, and prints the command that registers the MCP server with any agent CLI found on this machine. Does not ask you to choose a database — SQLite is the default; Compose is there when you want Postgres.
+Writes a .env with a Compose Postgres DATABASE_URL, signing key, and MCP role; a compose.yaml with Postgres and a Grafana/OTel stack; and a .gitignore that keeps the .env out of git. Prompts for an API name, offers to start a git repository, and prints the command that registers the MCP server with any agent CLI found on this machine. `charter dev` starts Compose Postgres when needed.
 
 Safe to re-run: a file that already exists is left alone and reported as skipped, unless --force is given. Run charter dev next.
 

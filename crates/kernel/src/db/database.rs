@@ -1,7 +1,7 @@
 //! The backend-agnostic [`Database`] port: the DML surface HTTP handlers depend
 //! on instead of a concrete client.
 //!
-//! Implemented by [`crate::db::Postgres`] and [`crate::db::Sqlite`].
+//! Implemented by [`crate::db::Postgres`].
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -23,9 +23,6 @@ use crate::db::{
 /// out at each call site so skipping the scope is a visible decision.
 #[async_trait::async_trait]
 pub trait Database: Send + Sync {
-    /// Which SQL dialect this backend speaks.
-    fn dialect(&self) -> crate::Dialect;
-
     /// Round-trip a trivial connectivity check; backs the readiness probe.
     async fn ping(&self) -> DatabaseResult<()>;
 
@@ -59,10 +56,10 @@ pub trait Database: Send + Sync {
     /// One statement for a resource list or show: filters, sort, paging, sparse
     /// fields, include joins, and (for a list) the unpaged total.
     ///
-    /// Postgres and SQLite override this with a single statement. The default
-    /// serves a read that has no includes by calling [`Self::list`] or
-    /// [`Self::get`], so a test double does not have to build SQL. Includes
-    /// still require the override: a join cannot be faked from those methods.
+    /// Postgres overrides this with a single statement. The default serves a
+    /// read that has no includes by calling [`Self::list`] or [`Self::get`],
+    /// so a test double does not have to build SQL. Includes still require the
+    /// override: a join cannot be faked from those methods.
     async fn read(&self, table: &str, query: &DbRead) -> DatabaseResult<ReadPage> {
         if !query.includes.is_empty() {
             return Err(DatabaseError::Internal(
@@ -145,12 +142,10 @@ pub trait Database: Send + Sync {
     }
 
     /// Run a parameterized statement, returning each result row as one JSON
-    /// value (object or scalar). On Postgres, statements typically project a
-    /// single `jsonb` column (`SELECT to_jsonb(t) …`); on SQLite the backend
-    /// rewrites that shape and builds the value in Rust. Deserialize via
-    /// [`DatabaseExt::query_as`]. `params` bind positionally, never
-    /// interpolated; identifiers from user input must go through
-    /// [`crate::db::safe_table_name`].
+    /// value (object or scalar). Statements typically project a single `jsonb`
+    /// column (`SELECT to_jsonb(t) …`). Deserialize via [`DatabaseExt::query_as`].
+    /// `params` bind positionally, never interpolated; identifiers from user
+    /// input must go through [`crate::db::safe_table_name`].
     async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 
     /// Begin a transaction; dropping the handle without [`Transaction::commit`]
@@ -162,9 +157,6 @@ pub trait Database: Send + Sync {
 /// [`Database::execute`], and is `Send` (held across `.await`) but not `Sync`.
 #[async_trait::async_trait]
 pub trait Transaction: Send {
-    /// Which SQL dialect this transaction's backend speaks.
-    fn dialect(&self) -> crate::Dialect;
-
     /// Same contract as [`Database::execute`], but inside this transaction.
     async fn execute(&mut self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>>;
 

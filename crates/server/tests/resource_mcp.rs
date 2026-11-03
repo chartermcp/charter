@@ -111,7 +111,7 @@ async fn v1_mcp_tool_call_with_crt_key_succeeds_authorization() {
     // Public deployment host — must be on the MCP Host allowlist derived from
     // base_url (not only loopback).
     let state = server::AppState::with_auth_config(
-        kernel::db::Pool::Postgres(db.pool.clone()),
+        kernel::db::Pool::new(db.pool.clone()),
         test_auth_config("https://api.example.com"),
     );
     let base_url = spawn_with_resource_mcp(state).await;
@@ -227,7 +227,7 @@ async fn v1_mcp_tool_call_rejects_other_users_crt_key_on_session() {
     };
 
     let state = server::AppState::with_auth_config(
-        kernel::db::Pool::Postgres(db.pool.clone()),
+        kernel::db::Pool::new(db.pool.clone()),
         test_auth_config("https://api.example.com"),
     );
     let base_url = spawn_with_resource_mcp(state).await;
@@ -342,7 +342,7 @@ async fn v1_mcp_rejects_disallowed_host() {
     let api_key = mint_api_key(&db.pool, user_id).await;
 
     let state = server::AppState::with_auth_config(
-        kernel::db::Pool::Postgres(db.pool.clone()),
+        kernel::db::Pool::new(db.pool.clone()),
         test_auth_config("https://api.example.com"),
     );
     let base_url = spawn_with_resource_mcp(state).await;
@@ -379,7 +379,7 @@ async fn v1_mcp_rejects_disallowed_host() {
 async fn v1_mcp_requires_bearer() {
     let db = start_db().await;
     let state = server::AppState::with_auth_config(
-        kernel::db::Pool::Postgres(db.pool.clone()),
+        kernel::db::Pool::new(db.pool.clone()),
         test_auth_config("http://localhost:3000"),
     );
     let base_url = spawn_with_resource_mcp(state).await;

@@ -91,8 +91,8 @@ fn merge_source(source: &str, extra: Value) -> Value {
     Value::Object(context)
 }
 
-/// Used by the unit tests below; kept crate-visible so the registry sqlite
-/// test can share the error-swallowing contract without a second fake.
+/// Used by the unit tests below; kept crate-visible so registry tests can
+/// share the error-swallowing contract without a second fake.
 #[cfg(test)]
 pub(crate) struct RecordingLedger {
     pub records: std::sync::Mutex<Vec<AppendRecord>>,

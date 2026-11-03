@@ -30,7 +30,6 @@ pub mod validation;
 
 pub use boot::Kernel;
 pub use connect::{
-    ConnectOptions, DEFAULT_MAX_CONNECTIONS, DEFAULT_SQLITE_URL, Dialect, Error, Pool,
-    RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, STANDARD_COLUMNS_SQLITE, connect,
-    dialect_for_url,
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RESERVED_TABLE_PREFIX, Result,
+    STANDARD_COLUMNS, connect, require_postgres_url,
 };

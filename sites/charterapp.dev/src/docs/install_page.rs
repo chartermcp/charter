@@ -120,10 +120,10 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
                 </details>
             </section>
 
-            <a href="/docs/quickstart/" class="next">
+            <a href="/docs/requirements/" class="next">
                 <span>
                     <span class="kicker">"Next"</span>
-                    <span class="title">"Quickstart"</span>
+                    <span class="title">"Requirements"</span>
                 </span>
                 <span class="arrow" aria-hidden="true">"→"</span>
             </a>

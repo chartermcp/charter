@@ -66,11 +66,13 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     <code>"charter setup"</code>
                     " writes a "
                     <code>".env"</code>
-                    " (SQLite database, signing key, MCP role), a "
+                    " (Compose Postgres URL, signing key, MCP role), a "
                     <code>".gitignore"</code>
-                    " and an optional "
+                    ", and a "
                     <code>"compose.yaml"</code>
-                    " for Postgres later. It is safe to re-run. It skips any file that already exists unless you pass "
+                    " with Postgres. "
+                    <code>"charter dev"</code>
+                    " starts that Postgres service when it is not already up. It is safe to re-run. It skips any file that already exists unless you pass "
                     <code>"--force"</code>
                     "."
                 </p>

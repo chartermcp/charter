@@ -5,7 +5,7 @@ use crate::db::Pool;
 use crate::registry_config::types::Config;
 use crate::registry_config::{ImportReport, PruneReport, ReconcileReport, Result, export, sync};
 
-/// Reads and writes registry config against Postgres or SQLite. The only part
+/// Reads and writes registry config against Postgres. The only part
 /// of this crate that touches a database; parsing is all free functions.
 ///
 /// Telemetry does nothing until [`Store::with_telemetry`] supplies a handle.
@@ -99,7 +99,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{ConnectOptions, connect, migrate};
+    use crate::Pool;
     use crate::registry_config::from_toml;
 
     const POSTS_WITH_BODY: &str = r#"
@@ -136,11 +136,13 @@ name = "title"
 type = "string"
 "#;
 
-    async fn memory_store() -> Store {
-        let options = ConnectOptions::new("sqlite::memory:").with_max_connections(1);
-        let pool = connect(&options).await.expect("sqlite memory");
-        migrate(&pool).await.expect("migrate");
-        Store::new(pool)
+    async fn postgres_store() -> Option<(crate::db::testing::PrivateDatabase, Store)> {
+        let url = crate::db::testing::configured_database_url()?;
+        let private = crate::db::testing::connect_private(&url, 5)
+            .await
+            .expect("private database");
+        let store = Store::new(Pool::new(private.pool().clone()));
+        Some((private, store))
     }
 
     fn field_names(cfg: &Config) -> Vec<&str> {
@@ -149,7 +151,10 @@ type = "string"
 
     #[tokio::test]
     async fn an_imported_field_survives_export() {
-        let store = memory_store().await;
+        let Some((_guard, store)) = postgres_store().await else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
         let cfg = from_toml(POSTS_WITH_BODY).expect("parse");
         store.import(&cfg).await.expect("import");
 
@@ -161,7 +166,10 @@ type = "string"
 
     #[tokio::test]
     async fn reconcile_drops_a_field_definition_the_file_removed() {
-        let store = memory_store().await;
+        let Some((_guard, store)) = postgres_store().await else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
         let cfg = from_toml(POSTS_WITH_BODY).expect("parse");
         store.import(&cfg).await.expect("import");
 
@@ -184,7 +192,10 @@ type = "string"
 
     #[tokio::test]
     async fn reconcile_refuses_a_binding_to_a_missing_field_without_writing() {
-        let store = memory_store().await;
+        let Some((_guard, store)) = postgres_store().await else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
         let cfg = from_toml(POSTS_TITLE_ONLY).expect("parse");
         store.import(&cfg).await.expect("import");
         let before = store.export().await.expect("export");

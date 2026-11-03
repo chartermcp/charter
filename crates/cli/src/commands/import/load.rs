@@ -116,10 +116,8 @@ pub(super) async fn stage(
         .collect();
     let batch_count = jobs.len();
 
-    let queue: Arc<dyn kernel::jobs::Queue> = match pool {
-        kernel::db::Pool::Postgres(pg) => Arc::new(kernel::jobs::PostgresQueue::new(pg.clone())),
-        kernel::db::Pool::Sqlite(sq) => Arc::new(kernel::jobs::SqliteQueue::new(sq.clone())),
-    };
+    let queue: Arc<dyn kernel::jobs::Queue> =
+        Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
     let dispatched = queue
         .dispatch_batch(
             &format!("import:{resource_name}"),

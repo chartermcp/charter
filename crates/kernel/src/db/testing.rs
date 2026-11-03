@@ -247,7 +247,7 @@ pub async fn connect_private(database_url: &str, max_connections: u32) -> Result
             return Err(err.into());
         }
     };
-    if let Err(err) = migrate(&Pool::Postgres(pool.clone())).await {
+    if let Err(err) = migrate(&Pool::new(pool.clone())).await {
         pool.close().await;
         drop(terminate_and_drop(&mut lock, &name).await);
         close_lock(lock).await;
@@ -329,7 +329,7 @@ async fn ensure_migrated(database_url: &str) -> Result<()> {
         .acquire_timeout(Duration::from_secs(10))
         .connect(database_url)
         .await?;
-    let migrated = migrate(&Pool::Postgres(pool.clone())).await;
+    let migrated = migrate(&Pool::new(pool.clone())).await;
     pool.close().await;
     migrated?;
     migrated_urls()

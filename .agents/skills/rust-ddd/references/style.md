@@ -64,7 +64,7 @@ Suggested order: kernel domain, then `mcp_server`, then one CLI command group.
 
 - `crates/kernel/src/v1/resource/mod.rs` (`ResourceService`)
 - `crates/kernel/src/registry_config/mod.rs`
-- `crates/kernel/src/db/sqlite/mod.rs`
+- `crates/kernel/src/db/postgres.rs`
 - `crates/kernel/src/db/queue/mod.rs`
 - `crates/mcp_server/src/service/mod.rs` (`DatabaseService`)
 - `crates/mcp_server/src/api/mod.rs`

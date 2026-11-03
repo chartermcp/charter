@@ -93,7 +93,7 @@ registry read models; they must not own schema rules.
 
 Cross-cutting ports keep infrastructure swappable:
 
-- `kernel::db::Database` — DML for Postgres and SQLite
+- `kernel::db::Database` — DML for Postgres
 - `kernel::ledger::Ledger` — audit append/read
 - `kernel::jobs::Queue` — background work
 - `kernel::v1::WebhookDispatch` — fan-out after record mutations

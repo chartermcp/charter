@@ -25,6 +25,11 @@ pub const NAV: &[NavGroup] = &[
                 slug: "install",
             },
             NavLink {
+                href: "/docs/requirements/",
+                label: "Requirements",
+                slug: "requirements",
+            },
+            NavLink {
                 href: "/docs/quickstart/",
                 label: "Quickstart",
                 slug: "quickstart",

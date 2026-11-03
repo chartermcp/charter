@@ -13,14 +13,13 @@ permissions), not to customer jsonb records. See
 
 Every database-backed surface (HTTP, CLI, MCP, config import) must share one
 validation and persistence path so rules cannot drift. `kernel` holds that
-path, plus the ports (`Database`, `Ledger`, `Queue`) that Postgres and SQLite
-adapt.
+path, plus the ports (`Database`, `Ledger`, `Queue`) that Postgres adapts.
 
 ## Modules
 
 | Module | Responsibility |
 | --- | --- |
-| `connect` / `boot` | Pool, dialect, `ConnectOptions`, `Kernel` composition helper |
+| `connect` / `boot` | Pool, `ConnectOptions`, `Kernel` composition helper |
 | `types` | Wire DTOs and value objects for registry mutations (`FieldType`, `Action`, `RetryPolicy`, …) |
 | `validation` | Shared validators and JSON:API error shapes |
 | `registry` | Validate-then-persist for resources, fields, bindings, permissions; authz helpers |
@@ -54,7 +53,7 @@ registry / v1 / auth repos
    Database / Ledger / Queue   ← ports (traits)
         │
         ▼
-   Postgres / Sqlite           ← adapters
+   Postgres                    ← adapter
 ```
 
 ## Usage (connect)

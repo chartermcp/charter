@@ -1,8 +1,9 @@
 # Environment variable reference
 
 Every setting Charter reads from the environment, where it reads it, and what happens when it is unset.
-Nothing here is required for local use: when `DATABASE_URL` is unset, every database-backed
-command falls back to SQLite (`sqlite:./charter.db`).
+For local work, run `charter setup` (writes a Compose Postgres `DATABASE_URL`) then `charter
+dev` (starts Compose Postgres when needed). Other database-backed commands require
+`DATABASE_URL`.
 
 `charter` loads an env file before it parses arguments, then reads `std::env` as usual. A variable
 already set in the real environment wins over the same key in the file, so exporting in your shell
@@ -37,16 +38,14 @@ only applies when the flag is absent. Each row lists its flag so the two stay co
 
 ## Database
 
-Read by every subcommand that touches the database. Postgres (`postgres://` /
-`postgresql://`) and SQLite (`sqlite:`) are both supported; Postgres is the
-production path, SQLite is the zero-config default for local and single-process
-work.
+Read by every subcommand that touches the database. Only Postgres
+(`postgres://` / `postgresql://`) is supported.
 
 | Variable | Default | Controls |
 | --- | --- | --- |
-| `DATABASE_URL` | `sqlite:./charter.db` | Connection URL, e.g. `postgres://user:pass@host:5432/db` or `sqlite:./charter.db`. It has no flag, because a URL may carry credentials and those should not land in shell history or `ps`. Unset or empty falls back to the SQLite default. |
+| `DATABASE_URL` | unset (required except `charter dev`) | Connection URL, e.g. `postgres://user:pass@host:5432/db`. It has no flag, because a URL may carry credentials and those should not land in shell history or `ps`. `charter setup` writes a Compose-matching URL. `charter dev` derives one and starts Compose Postgres when unset; every other database-backed command errors. |
 | `DATABASE_MAX_CONNECTIONS` | `10` | Pool size. `charter serve` only. |
-| `CHARTER_STATEMENT_TIMEOUT_MS` | unset | Postgres `statement_timeout` applied to pooled connections. Ignored for SQLite. `charter serve` only. |
+| `CHARTER_STATEMENT_TIMEOUT_MS` | unset | Postgres `statement_timeout` applied to pooled connections. `charter serve` only. |
 
 ## Server
 

@@ -54,7 +54,7 @@ Then follow the [Quickstart](/docs/quickstart/): run `charter setup`, then `char
 
 systemd is the process manager on Ubuntu Server. It starts Charter on boot and restarts it if it exits. See [systemd unit file basics](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html).
 
-Create `/etc/charter/charter.env` with mode `600`, owned by `charter`. Put at least `DATABASE_URL` there, plus any other runtime settings from [Environment variables](/docs/environment-variables/).
+Create `/etc/charter/charter.env` with mode `600`, owned by `charter`. Put at least `DATABASE_URL` there, plus any other runtime settings from [Environment variables](/docs/environment-variables/). The database role behind that URL needs the privileges in [Requirements](/docs/requirements/).
 
 `/etc/systemd/system/charter.service`:
 

@@ -9,7 +9,7 @@ next_title: Errors
 
 ## How they load
 
-You don't need to set anything for local use. With an empty environment, `charter dev` uses SQLite at `./charter.db` and listens on `127.0.0.1:3000`.
+For local use, run `charter setup` then `charter dev`. Setup writes a Compose Postgres `DATABASE_URL` into `.env`. If that variable is still unset, `charter dev` derives a matching URL and starts Compose Postgres when needed, then listens on `127.0.0.1:3000`.
 
 Before it parses arguments, `charter` loads one env file. It takes the path given to `--env-file`, then `CHARTER_ENV_FILE`, then `./.env` if that exists. A variable already set in your shell beats the same key in the file.
 
@@ -32,9 +32,11 @@ Many variables have a matching command-line flag, shown in brackets below. If yo
 
 ## Database
 
-- `DATABASE_URL` is the connection URL, starting `postgres://`, `postgresql://` or `sqlite:`. Default `sqlite:./charter.db`. It has no flag, which keeps credentials out of shell history and `ps`
+- `DATABASE_URL` is the Postgres connection URL, starting `postgres://` or `postgresql://`. Required for every database-backed command except `charter dev`, which can derive a Compose URL when it is unset. It has no flag, which keeps credentials out of shell history and `ps`
 - `DATABASE_MAX_CONNECTIONS` sizes the connection pool. Default `10`. Only `charter serve` reads it
-- `CHARTER_STATEMENT_TIMEOUT_MS` sets a Postgres `statement_timeout` on pooled connections. Unset by default, and SQLite ignores it. Only `charter serve` reads it
+- `CHARTER_STATEMENT_TIMEOUT_MS` sets a Postgres `statement_timeout` on pooled connections. Unset by default. Only `charter serve` reads it
+
+Postgres version, connection checklist, and the privileges the database role needs: [Requirements](/docs/requirements/).
 
 ## Server
 

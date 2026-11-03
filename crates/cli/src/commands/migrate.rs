@@ -10,9 +10,8 @@ Examples:
 /// Apply the database schema
 ///
 /// Applies any pending schema migrations to the database named by
-/// DATABASE_URL (or sqlite:./charter.db when unset), tracked in the
-/// metadata_migrations table. Safe to re-run: already-applied migrations are
-/// skipped.
+/// DATABASE_URL (required), tracked in the metadata_migrations table. Safe to
+/// re-run: already-applied migrations are skipped.
 ///
 /// --reset is only for starting over: it drops every Charter-managed table
 /// and rebuilds the schema from scratch, destroying all data in them.

@@ -1,59 +1,45 @@
 //! Pool, structured database errors, and connect.
 
-//! Shared persistence kernel: [`Pool`] (Postgres or SQLite), the structured
+//! Shared persistence kernel: [`Pool`] (Postgres), the structured
 //! [`Error`] type, and [`connect`]. Reads no environment variables itself —
 //! callers resolve [`ConnectOptions`] and pass it in.
 
-use std::path::Path;
 use std::time::Duration;
 
+use sqlx::PgPool;
 use sqlx::error::ErrorKind;
 use sqlx::postgres::{PgConnectOptions, PgDatabaseError, PgPoolOptions};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{PgPool, SqlitePool};
 
-/// Which SQL dialect a [`Pool`] / connection URL selects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dialect {
-    Postgres,
-    Sqlite,
-}
-
-/// Open connection pool for either supported backend.
+/// Open Postgres connection pool.
 ///
-/// Selected at runtime from the `DATABASE_URL` scheme — see [`connect`].
+/// Selected at runtime from a `postgres://` / `postgresql://` `DATABASE_URL`
+/// — see [`connect`].
 #[derive(Debug, Clone)]
-pub enum Pool {
-    Postgres(PgPool),
-    Sqlite(SqlitePool),
-}
+pub struct Pool(PgPool);
 
 impl Pool {
-    /// Dialect of this pool.
+    /// Wrap an existing Postgres pool.
     #[must_use]
-    pub const fn dialect(&self) -> Dialect {
-        match self {
-            Self::Postgres(_) => Dialect::Postgres,
-            Self::Sqlite(_) => Dialect::Sqlite,
-        }
+    pub const fn new(pool: PgPool) -> Self {
+        Self(pool)
     }
 
-    /// Borrow the Postgres pool when this is one.
+    /// Borrow the underlying Postgres pool.
     #[must_use]
-    pub const fn as_postgres(&self) -> Option<&PgPool> {
-        match self {
-            Self::Postgres(pool) => Some(pool),
-            Self::Sqlite(_) => None,
-        }
+    pub const fn as_postgres(&self) -> &PgPool {
+        &self.0
     }
+}
 
-    /// Borrow the SQLite pool when this is one.
-    #[must_use]
-    pub const fn as_sqlite(&self) -> Option<&SqlitePool> {
-        match self {
-            Self::Postgres(_) => None,
-            Self::Sqlite(pool) => Some(pool),
-        }
+impl From<PgPool> for Pool {
+    fn from(pool: PgPool) -> Self {
+        Self(pool)
+    }
+}
+
+impl AsRef<PgPool> for Pool {
+    fn as_ref(&self) -> &PgPool {
+        &self.0
     }
 }
 
@@ -88,8 +74,8 @@ pub enum Error {
     /// message, so they don't have to misfile it as a driver-level `Sqlx` variant.
     #[error("{0}")]
     Internal(String),
-    /// `DATABASE_URL` used a scheme other than `postgres`/`postgresql`/`sqlite`.
-    #[error("unsupported DATABASE_URL scheme `{0}` (expected postgres, postgresql, or sqlite)")]
+    /// `DATABASE_URL` used a scheme other than `postgres`/`postgresql`.
+    #[error("unsupported DATABASE_URL scheme `{0}` (expected postgres or postgresql)")]
     UnsupportedScheme(String),
 }
 
@@ -107,7 +93,6 @@ fn classify_error(err: sqlx::Error) -> Error {
     let Some(db_err) = err.as_database_error() else {
         return Error::Sqlx(err);
     };
-    // Prefer Postgres detail when present; SQLite still exposes kind().
     let pg = db_err.try_downcast_ref::<PgDatabaseError>();
     let constraint = pg
         .and_then(|p| p.constraint())
@@ -134,15 +119,6 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
     ("data", "jsonb"),
 ];
 
-/// Canonical column affinities for SQLite resource tables (`PRAGMA table_info`).
-pub const STANDARD_COLUMNS_SQLITE: &[(&str, &str)] = &[
-    ("id", "TEXT"),
-    ("created_at", "TEXT"),
-    ("updated_at", "TEXT"),
-    ("deleted_at", "TEXT"),
-    ("data", "TEXT"),
-];
-
 /// The prefix on every table Charter creates for itself. Resource data tables
 /// are named verbatim, so this is what keeps the two namespaces apart.
 pub const RESERVED_TABLE_PREFIX: &str = "metadata_";
@@ -150,21 +126,18 @@ pub const RESERVED_TABLE_PREFIX: &str = "metadata_";
 /// Pool size used when [`ConnectOptions`] doesn't override it.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 
-/// Default file URL used when `DATABASE_URL` is unset.
-pub const DEFAULT_SQLITE_URL: &str = "sqlite:./charter.db";
-
 /// Everything [`connect`] needs to open a pool. Callers resolve these
 /// (`charter serve` from env vars, tests from a container URL) and pass
 /// the result in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectOptions {
-    /// Connection URL (`postgres://…` / `postgresql://…` / `sqlite:…`).
+    /// Connection URL (`postgres://…` / `postgresql://…`).
     pub url: String,
     /// Maximum pooled connections.
     pub max_connections: u32,
     /// Postgres `statement_timeout` in milliseconds, applied to every
     /// connection in the pool. `None` leaves the server's own default in
-    /// effect (usually no timeout). Ignored for SQLite.
+    /// effect (usually no timeout).
     pub statement_timeout_ms: Option<u64>,
     /// How long opening the first connection may take before giving up.
     /// `None` leaves sqlx's default (30 seconds) in effect.
@@ -191,7 +164,7 @@ impl ConnectOptions {
 
     /// Cap how long a single statement may run before Postgres cancels it —
     /// a backstop against runaway queries (e.g. deep-offset pagination)
-    /// holding a connection indefinitely. No effect on SQLite.
+    /// holding a connection indefinitely.
     #[must_use]
     pub const fn with_statement_timeout_ms(mut self, statement_timeout_ms: u64) -> Self {
         self.statement_timeout_ms = Some(statement_timeout_ms);
@@ -220,19 +193,18 @@ impl From<String> for ConnectOptions {
     }
 }
 
-/// Which backend `url` selects, from its scheme.
+/// Reject non-Postgres URL schemes before sqlx parses the connection string.
 ///
 /// # Errors
 ///
-/// [`Error::UnsupportedScheme`] when the scheme is not postgres/postgresql/sqlite.
-pub fn dialect_for_url(url: &str) -> Result<Dialect> {
+/// [`Error::UnsupportedScheme`] when the scheme is not postgres/postgresql.
+pub fn require_postgres_url(url: &str) -> Result<()> {
     let scheme = url
         .split_once(':')
         .map_or("", |(scheme, _)| scheme)
         .to_ascii_lowercase();
     match scheme.as_str() {
-        "postgres" | "postgresql" => Ok(Dialect::Postgres),
-        "sqlite" => Ok(Dialect::Sqlite),
+        "postgres" | "postgresql" => Ok(()),
         other => Err(Error::UnsupportedScheme(other.to_owned())),
     }
 }
@@ -240,10 +212,8 @@ pub fn dialect_for_url(url: &str) -> Result<Dialect> {
 /// Open a pool from explicit [`ConnectOptions`]. The returned pool is cheap
 /// to clone and shared by Manager / Database / queue / ledger backends.
 pub async fn connect(options: &ConnectOptions) -> Result<Pool> {
-    match dialect_for_url(&options.url)? {
-        Dialect::Postgres => connect_postgres(options).await.map(Pool::Postgres),
-        Dialect::Sqlite => connect_sqlite(options).await.map(Pool::Sqlite),
-    }
+    require_postgres_url(&options.url)?;
+    connect_postgres(options).await.map(Pool::new)
 }
 
 async fn connect_postgres(options: &ConnectOptions) -> Result<PgPool> {
@@ -261,71 +231,6 @@ async fn connect_postgres(options: &ConnectOptions) -> Result<PgPool> {
         .connect_with(connect_options)
         .await
         .map_err(Into::into)
-}
-
-async fn connect_sqlite(options: &ConnectOptions) -> Result<SqlitePool> {
-    ensure_sqlite_parent_dir(&options.url)?;
-
-    let connect_options: SqliteConnectOptions = options.url.parse()?;
-    let connect_options = connect_options.create_if_missing(true).foreign_keys(true);
-
-    let mut pool_options = SqlitePoolOptions::new().max_connections(options.max_connections);
-    if let Some(connect_timeout) = options.connect_timeout {
-        pool_options = pool_options.acquire_timeout(connect_timeout);
-    }
-
-    // WAL lets readers proceed while a writer holds the lock — still one
-    // writer, which matches Charter's single-process SQLite model.
-    pool_options = pool_options.after_connect(|conn, _meta| {
-        Box::pin(async move {
-            sqlx::query("PRAGMA journal_mode = WAL")
-                .execute(&mut *conn)
-                .await?;
-            Ok(())
-        })
-    });
-
-    pool_options
-        .connect_with(connect_options)
-        .await
-        .map_err(Into::into)
-}
-
-/// Create parent directories for a file-backed SQLite URL when needed.
-fn ensure_sqlite_parent_dir(url: &str) -> Result<()> {
-    let Some(path) = sqlite_file_path(url) else {
-        return Ok(());
-    };
-    if path == Path::new(":memory:") || path.as_os_str().is_empty() {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && !parent.exists()
-    {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            Error::Internal(format!(
-                "could not create directory for SQLite database `{}`: {err}",
-                parent.display()
-            ))
-        })?;
-    }
-    Ok(())
-}
-
-/// Extract a filesystem path from a `sqlite:` / `sqlite://` URL, or `None`
-/// for memory / empty URLs.
-fn sqlite_file_path(url: &str) -> Option<&Path> {
-    let rest = url
-        .strip_prefix("sqlite://")
-        .or_else(|| url.strip_prefix("sqlite:"))?;
-    let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
-    if rest.is_empty() || rest == ":memory:" || rest == "//:memory:" {
-        return None;
-    }
-    // `sqlite:///abs/path` → `/abs/path`; `sqlite://./rel` / `sqlite:./rel` → `./rel`
-    let path = rest.strip_prefix("//").unwrap_or(rest);
-    Some(Path::new(path))
 }
 
 #[cfg(test)]
@@ -374,39 +279,16 @@ mod tests {
     }
 
     #[test]
-    fn dialect_for_url_recognizes_supported_schemes() {
-        assert_eq!(
-            dialect_for_url("postgres://localhost/db").unwrap(),
-            Dialect::Postgres
-        );
-        assert_eq!(
-            dialect_for_url("postgresql://localhost/db").unwrap(),
-            Dialect::Postgres
-        );
-        assert_eq!(
-            dialect_for_url("sqlite:./charter.db").unwrap(),
-            Dialect::Sqlite
-        );
-        assert_eq!(
-            dialect_for_url("sqlite://./charter.db").unwrap(),
-            Dialect::Sqlite
-        );
+    fn require_postgres_url_accepts_supported_schemes() {
+        assert!(require_postgres_url("postgres://localhost/db").is_ok());
+        assert!(require_postgres_url("postgresql://localhost/db").is_ok());
         assert!(matches!(
-            dialect_for_url("mysql://localhost/db"),
+            require_postgres_url("sqlite:./charter.db"),
             Err(Error::UnsupportedScheme(_))
         ));
-    }
-
-    #[test]
-    fn sqlite_file_path_extracts_relative_and_absolute() {
-        assert_eq!(
-            sqlite_file_path("sqlite:./charter.db"),
-            Some(Path::new("./charter.db"))
-        );
-        assert_eq!(
-            sqlite_file_path("sqlite:///tmp/charter.db"),
-            Some(Path::new("/tmp/charter.db"))
-        );
-        assert_eq!(sqlite_file_path("sqlite::memory:"), None);
+        assert!(matches!(
+            require_postgres_url("mysql://localhost/db"),
+            Err(Error::UnsupportedScheme(_))
+        ));
     }
 }

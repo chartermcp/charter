@@ -284,9 +284,14 @@ mod tests {
 
     #[tokio::test]
     async fn create_with_activity_appends_one_ledger_row() {
-        let sqlite = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let pool = crate::Pool::Sqlite(sqlite);
-        crate::db::migrate(&pool).await.unwrap();
+        let Some(url) = crate::db::testing::configured_database_url() else {
+            eprintln!("skipping: TEST_DATABASE_URL not set");
+            return;
+        };
+        let private = crate::db::testing::connect_private(&url, 5)
+            .await
+            .expect("private database");
+        let pool = crate::Pool::new(private.pool().clone());
         let db = crate::db::database_for_pool(&pool, otel::noop());
         let ledger = crate::ledger::ledger_for_pool(&pool, otel::noop());
         let activity = crate::ledger::Activity::new(

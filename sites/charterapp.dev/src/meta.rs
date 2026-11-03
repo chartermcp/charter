@@ -46,6 +46,10 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             "Install — Charter docs",
             "Install Charter with the install script, Homebrew or the container image.",
         ),
+        "/docs/requirements" => page(
+            "Requirements — Charter docs",
+            "Postgres, DATABASE_URL, and the database role privileges Charter needs to run.",
+        ),
         "/docs/quickstart" => page(
             "Quickstart — Charter docs",
             "Set up a project, run charter dev, apply charter.toml, and connect an operator agent.",
@@ -120,6 +124,7 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
     match path {
         "/docs" | "/docs/why-charter" => Some("why-charter"),
         "/docs/install" => Some("install"),
+        "/docs/requirements" => Some("requirements"),
         "/docs/quickstart" => Some("quickstart"),
         "/docs/config-file" => Some("config-file"),
         "/docs/resources" => Some("resources"),

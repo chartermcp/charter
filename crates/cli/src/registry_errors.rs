@@ -114,7 +114,7 @@ pub(crate) fn render_database_error(
             Code::ConfigInvalidEnv,
             format!("unsupported DATABASE_URL scheme `{scheme}`"),
         )
-        .with_step("Use a postgres://, postgresql://, or sqlite: URL."),
+        .with_step("Use a postgres:// or postgresql:// URL."),
     }
 }
 
@@ -354,7 +354,7 @@ mod tests {
         let kernel::db::Error::UnsupportedScheme(scheme) =
             result.expect_err("unsupported scheme must fail to connect")
         else {
-            panic!("expected UnsupportedScheme for a non-postgres/sqlite url");
+            panic!("expected UnsupportedScheme for a non-postgres url");
         };
         assert_eq!(scheme, "not-postgres");
 

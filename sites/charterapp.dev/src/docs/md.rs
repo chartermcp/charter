@@ -598,6 +598,26 @@ mod tests {
     }
 
     #[test]
+    fn parses_requirements_guide() {
+        let src = include_str!("../../content/docs/requirements.md");
+        let doc = parse(src);
+        assert_eq!(doc.title, "Requirements");
+        assert!(!doc.draft);
+        assert!(doc.open_questions.is_empty());
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Database role privileges")
+        );
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Database connection")
+        );
+        assert_eq!(doc.next_href.as_deref(), Some("/docs/quickstart/"));
+    }
+
+    #[test]
     fn parses_install_on_ubuntu_guide() {
         let src = include_str!("../../content/docs/install-on-ubuntu.md");
         let doc = parse(src);

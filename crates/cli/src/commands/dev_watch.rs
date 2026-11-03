@@ -2,7 +2,7 @@
 //!
 //! Database edits (CLI, HTTP, MCP) are noticed by re-exporting the registry.
 //! File edits are noticed by a directory watcher filtered to the config path
-//! (so sibling SQLite WAL traffic does not reset debounce), with the same
+//! (so sibling file noise does not reset debounce), with the same
 //! export poll as a backstop. The loop remembers the last text it wrote so
 //! its own save does not apply again.
 
@@ -753,33 +753,15 @@ mod tests {
         assert!(event_affects_config(&event, config));
     }
 
-    #[tokio::test]
-    async fn a_resource_created_in_the_registry_is_a_file_write() {
-        let options = kernel::db::ConnectOptions::new("sqlite::memory:").with_max_connections(1);
-        let pool = kernel::db::connect(&options).await.expect("sqlite");
-        kernel::db::migrate(&pool).await.expect("migrate");
-        let db = kernel::db::database_for_pool(&pool, otel::noop());
-        kernel::registry::Resources::new(db)
-            .create(kernel::types::CreateResourceInput {
-                name: "posts".to_owned(),
-                description: None,
-                enabled: Some(true),
-                read_only: None,
-                allow_anonymous_access: None,
-            })
-            .await
-            .expect("create resource");
-
-        let store = kernel::registry_config::Store::new(pool);
-        let cfg = store.export().await.expect("export");
-        let db_text = kernel::registry_config::to_toml(&cfg).expect("toml");
-        assert!(db_text.contains("posts"), "{db_text}");
+    #[test]
+    fn a_registry_export_that_differs_from_the_file_is_a_file_write() {
+        let db_text = "[[resources]]\nname = \"posts\"\n";
         assert_eq!(
             tick_action(&TickInput {
                 file_changed: false,
                 file_text: Some(""),
                 file_parses: true,
-                db_text: &db_text,
+                db_text,
                 last_written: "",
                 last_seen_file: "",
             }),

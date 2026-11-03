@@ -16,6 +16,7 @@ This guide runs the Charter container image and a Postgres database with Docker 
 
 - [Docker Engine](https://docs.docker.com/engine/install/)
 - [Docker Compose](https://docs.docker.com/compose/install/) (the `docker compose` plugin)
+- A Postgres database Charter can own (this Compose file includes one). Role privileges and `DATABASE_URL` shape: [Requirements](/docs/requirements/).
 
 Confirm both:
 

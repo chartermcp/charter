@@ -800,10 +800,6 @@ mod tests {
 
     #[async_trait::async_trait]
     impl kernel::db::Database for UnreachableDb {
-        fn dialect(&self) -> kernel::db::Dialect {
-            kernel::db::Dialect::Postgres
-        }
-
         async fn ping(&self) -> kernel::db::DatabaseResult<()> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }

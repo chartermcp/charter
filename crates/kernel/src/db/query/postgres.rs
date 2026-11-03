@@ -167,7 +167,7 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -
             push_scalar(qb, filter, cast)?;
         }
         DbFilterOp::Like => {
-            // Explicit ESCAPE matches `escape_like_pattern` and SQLite's clause
+            // Explicit ESCAPE matches `escape_like_pattern`
             // (Postgres already defaults to `\`, but keep the dialects aligned).
             qb.push(" LIKE ");
             push_scalar(qb, filter, "")?;

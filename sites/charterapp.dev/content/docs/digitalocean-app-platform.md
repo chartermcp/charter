@@ -24,7 +24,7 @@ DigitalOcean documents [deploying from container images](https://docs.digitaloce
 - Pick the same datacenter region you will use for the app
 - Keep trusted sources enabled. You will add the App Platform app (and temporarily your laptop) in the steps below
 
-Copy the connection string from the cluster Overview when you need it for local admin work. Default connection details use `sslmode=require`. See [DigitalOcean's Postgres connection guide](https://docs.digitalocean.com/products/databases/postgresql/how-to/connect/).
+Copy the connection string from the cluster Overview when you need it for local admin work. Default connection details use `sslmode=require`. See [DigitalOcean's Postgres connection guide](https://docs.digitalocean.com/products/databases/postgresql/how-to/connect/). Charter's Postgres version floor and role privileges: [Requirements](/docs/requirements/).
 
 > [!INFO]
 > App Platform also offers a small **dev database** inside the app. Prefer a managed cluster when the data needs backups, scaling, or a longer lifetime.

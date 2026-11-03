@@ -61,7 +61,7 @@ async fn collection_sse_sends_snapshot_then_created_event() {
     let user_id = seed_user(pool).await;
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
-    let state = server::AppState::new(kernel::db::Pool::Postgres(pool.clone()), LOCAL_PROFILE)
+    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE)
         .expect("auth config from env");
     let base_url = spawn(state).await;
 

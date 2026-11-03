@@ -2,10 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::db::{
-    Batches, BatchesStore, Database, Dialect, JobStore, Jobs, Pool, Postgres, Sqlite,
-    SqliteBatches, SqliteJobs,
-};
+use crate::db::{Batches, BatchesStore, Database, JobStore, Jobs, Pool, Postgres};
 use crate::ledger::Ledger;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -18,7 +15,6 @@ use crate::jobs::job::{Job, JobContext};
 use crate::jobs::postgres::PostgresQueue;
 use crate::jobs::queue::Queue;
 use crate::jobs::registry::Registry;
-use crate::jobs::sqlite::SqliteQueue;
 
 /// Hard upper bound on how long a single attempt may take before it becomes
 /// claimable again by another worker.
@@ -106,61 +102,27 @@ impl Worker {
         } = self;
 
         let ledger = crate::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
-
-        match pool.dialect() {
-            Dialect::Postgres => {
-                let pg = pool
-                    .as_postgres()
-                    .cloned()
-                    .ok_or_else(|| crate::db::Error::Internal("expected postgres pool".into()))?;
-                let jobs: Arc<dyn JobStore> = Arc::new(Jobs::new(pg.clone()));
-                let batches: Arc<dyn BatchesStore> = Arc::new(Batches::new(pg.clone()));
-                let queue_handle: Arc<dyn Queue> = Arc::new(PostgresQueue::new(pg.clone()));
-                let db: Arc<dyn Database> =
-                    Arc::new(Postgres::new(pg).with_telemetry(Arc::clone(&telemetry)));
-                run_loop(
-                    jobs,
-                    batches,
-                    queue_handle,
-                    db,
-                    Arc::clone(&ledger),
-                    queues,
-                    concurrency,
-                    visibility_secs,
-                    worker_id,
-                    registry,
-                    telemetry,
-                    shutdown,
-                )
-                .await
-            }
-            Dialect::Sqlite => {
-                let sqlite = pool
-                    .as_sqlite()
-                    .cloned()
-                    .ok_or_else(|| crate::db::Error::Internal("expected sqlite pool".into()))?;
-                let jobs: Arc<dyn JobStore> = Arc::new(SqliteJobs::new(sqlite.clone()));
-                let batches: Arc<dyn BatchesStore> = Arc::new(SqliteBatches::new(sqlite.clone()));
-                let queue_handle: Arc<dyn Queue> = Arc::new(SqliteQueue::new(sqlite.clone()));
-                let db: Arc<dyn Database> =
-                    Arc::new(Sqlite::new(sqlite).with_telemetry(Arc::clone(&telemetry)));
-                run_loop(
-                    jobs,
-                    batches,
-                    queue_handle,
-                    db,
-                    ledger,
-                    queues,
-                    concurrency,
-                    visibility_secs,
-                    worker_id,
-                    registry,
-                    telemetry,
-                    shutdown,
-                )
-                .await
-            }
-        }
+        let pg = pool.as_postgres().clone();
+        let jobs: Arc<dyn JobStore> = Arc::new(Jobs::new(pg.clone()));
+        let batches: Arc<dyn BatchesStore> = Arc::new(Batches::new(pg.clone()));
+        let queue_handle: Arc<dyn Queue> = Arc::new(PostgresQueue::new(pg.clone()));
+        let db: Arc<dyn Database> =
+            Arc::new(Postgres::new(pg).with_telemetry(Arc::clone(&telemetry)));
+        run_loop(
+            jobs,
+            batches,
+            queue_handle,
+            db,
+            ledger,
+            queues,
+            concurrency,
+            visibility_secs,
+            worker_id,
+            registry,
+            telemetry,
+            shutdown,
+        )
+        .await
     }
 }
 

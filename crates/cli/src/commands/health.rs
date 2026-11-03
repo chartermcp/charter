@@ -15,10 +15,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Check that Charter is configured to run
 ///
-/// Reports the effective database target (from DATABASE_URL, or the SQLite
-/// default when unset), with --connect that the database on the other end
-/// actually answers, and with --migrations that the schema is up to date.
-/// Exits non-zero when the connection check fails.
+/// Reports the effective database target from DATABASE_URL (required), with
+/// --connect that the database on the other end actually answers, and with
+/// --migrations that the schema is up to date. Exits non-zero when the
+/// connection check fails.
 ///
 /// This is what the container image's HEALTHCHECK runs: the distroless image
 /// has no shell or curl, so the binary has to probe on its own behalf.

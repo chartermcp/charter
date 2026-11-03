@@ -16,7 +16,7 @@ Examples:
     --tls-client-ca /path/to/client-ca.pem --health-addr 127.0.0.1:3001
 
 Environment:
-  DATABASE_URL                  Postgres or SQLite URL [default: sqlite:./charter.db]
+  DATABASE_URL                  Postgres URL (required)
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]";
@@ -33,7 +33,7 @@ Examples:
     --tls-client-ca /path/to/client-ca.pem --health-addr 127.0.0.1:3001
 
 Environment:
-  DATABASE_URL                  Postgres or SQLite URL [default: sqlite:./charter.db]
+  DATABASE_URL                  Postgres URL (required)
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]
@@ -43,8 +43,8 @@ Environment:
 ///
 /// Serves the REST API, the OpenAPI document, the docs page, the llms.txt
 /// endpoints, and the MCP endpoint from a single process, backed by the
-/// database named by DATABASE_URL (postgres://… or sqlite:…), read from the
-/// environment or ./.env. When DATABASE_URL is unset, uses sqlite:./charter.db.
+/// database named by DATABASE_URL (postgres://…), read from the environment
+/// or ./.env. DATABASE_URL is required.
 ///
 /// Every surface is enabled by default; the --no-* flags turn individual ones
 /// off. For local work reach for `charter dev`, which enables everything and

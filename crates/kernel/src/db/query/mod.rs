@@ -5,7 +5,6 @@
 //! raw user input into a SQL fragment.
 
 pub(crate) mod postgres;
-pub(crate) mod sqlite;
 
 pub(crate) use postgres::{
     run_count, run_delete, run_list, run_scope_admits, run_scope_rejects_any, run_update,

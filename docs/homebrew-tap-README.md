@@ -32,7 +32,7 @@ charter setup --yes
 charter dev
 ```
 
-`charter setup --yes` writes a local `.env` that uses SQLite. `charter dev` listens on `http://127.0.0.1:3000`, seeds a local admin, and prints a `curl` example. Postgres is the production database: set `DATABASE_URL` when you want it.
+`charter setup --yes` writes a local `.env` with a Compose Postgres `DATABASE_URL` and a `compose.yaml`. `charter dev` starts that Postgres service when needed, listens on `http://127.0.0.1:3000`, seeds a local admin, and prints a `curl` example.
 
 `charter setup` also prints the command that registers the MCP server with an agent CLI it finds on `PATH`.
 

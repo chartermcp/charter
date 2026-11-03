@@ -10,6 +10,8 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added a Requirements docs page for Postgres, `DATABASE_URL`, and the database
+  role privileges Charter needs.
 - Added Server-Sent Events on `GET /v1/{resource}` and `GET /v1/{resource}/{id}`
   when `Accept` prefers `text/event-stream`. The stream sends a JSON:API
   `snapshot` event, then lifecycle events with the same payload shape as
@@ -29,10 +31,16 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - `charter import config` and `charter export` now default to `charter.toml`.
   `charter export` still will not replace an existing file.
+- `charter setup` now writes a Compose Postgres `DATABASE_URL` (matching
+  `compose.yaml`) instead of a SQLite URL. `charter dev` starts Compose
+  Postgres when `DATABASE_URL` is unset or a local Compose URL is unreachable.
+  Every other database-backed command requires an explicit `DATABASE_URL`.
 
 ### Removed
 
 - Removed YAML as a registry config format. `charter import config` and `charter export` read and write TOML only, and a `.yaml` or `.yml` path is refused. The `charter export --format` flag and `CHARTER_EXPORT_FORMAT` are gone.
+- Removed SQLite support. `sqlite:` `DATABASE_URL` values and the
+  `sqlite:./charter.db` default are gone; Charter uses Postgres only.
 
 ### Fixed
 

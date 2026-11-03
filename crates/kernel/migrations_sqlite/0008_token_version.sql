@@ -1,5 +1,0 @@
--- Access-token version for PASETO `tv` checks. Bumped on ban, role change,
--- password change, and sign-out-all so outstanding access tokens fail closed
--- without a separate auth round-trip.
-ALTER TABLE metadata_users
-    ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0;

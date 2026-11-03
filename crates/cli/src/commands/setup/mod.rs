@@ -30,15 +30,17 @@ const FALLBACK_SLUG: &str = "charter";
 
 /// Set up a new Charter project
 ///
-/// Writes a .env with a SQLite database URL, signing key, and MCP role; an
-/// optional compose.yaml with Postgres and a Grafana/OTel stack for later; and
-/// a .gitignore that keeps the .env out of git. Prompts for an API name, offers
+/// Writes a .env with a Compose Postgres DATABASE_URL, signing key, and MCP
+/// role; a compose.yaml with Postgres and a Grafana/OTel stack; and a
+/// .gitignore that keeps the .env out of git. Prompts for an API name, offers
 /// to start a git repository, and prints the command that registers the MCP
-/// server with any agent CLI found on this machine. Does not ask you to choose
-/// a database — SQLite is the default; Compose is there when you want Postgres.
+/// server with any agent CLI found on this machine.
 ///
 /// Safe to re-run: a file that already exists is left alone and reported as
-/// skipped, unless --force is given. Run charter dev next.
+/// skipped, unless --force is given. Run charter dev next (it starts Postgres
+/// from compose.yaml when needed).
+// clap prints these doc comments as help text, so no backticks.
+#[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct SetupArgs {
@@ -74,26 +76,34 @@ impl SetupArgs {
         let name = resolve_name(yes, default_name(&project_dir).as_deref())?;
         let slug = slug(&name);
 
-        write_file(
+        let wrote_compose = write_file(
             &project_dir,
             COMPOSE_FILE,
             &templates::render_compose(&slug),
             self.force,
         )?;
-        write_file(
+        let database_url = database_url_for_env(&project_dir, &slug, wrote_compose)?;
+        let wrote_env = write_file(
             &project_dir,
             ENV_FILE,
-            &templates::render_env(&name, &slug),
+            &templates::render_env(&name, &database_url),
             self.force,
         )?;
+        if wrote_compose && !wrote_env {
+            output::warn(format_args!(
+                "{COMPOSE_FILE} was written with Postgres credentials for `{slug}`, but \
+                 {ENV_FILE} already exists — make sure DATABASE_URL matches that service"
+            ))?;
+        }
         ignore_env_file(&project_dir)?;
 
         if clients::on_path("docker") {
             output::status(format_args!("docker found"))?;
         } else {
             output::warn(format_args!(
-                "docker not found on PATH — compose.yaml was written for optional \
-                 Postgres later; install Docker if you want to run it"
+                "docker not found on PATH — `charter dev` needs Docker to start \
+                 Compose Postgres; install Docker, or point DATABASE_URL at a \
+                 reachable Postgres"
             ))?;
         }
 
@@ -191,6 +201,37 @@ fn slug(name: &str) -> String {
     crate::settings::slug_name(name)
 }
 
+/// Prefer credentials already in `compose.yaml` when that file was skipped, so a
+/// newly written `.env` still authenticates against the Postgres `charter dev`
+/// will start.
+fn database_url_for_env(project_dir: &Path, slug: &str, wrote_compose: bool) -> Result<String> {
+    if wrote_compose {
+        return Ok(crate::settings::local_compose_database_url(slug));
+    }
+    let compose_path = project_dir.join(COMPOSE_FILE);
+    let contents = fs::read_to_string(&compose_path).map_err(|err| {
+        crate::CliError::new(
+            crate::Code::FileUnreadable,
+            format!("could not read {}", compose_path.display()),
+        )
+        .with_detail(err.to_string())
+    })?;
+    if let Some(creds) = templates::compose_postgres_from(&contents) {
+        let url = creds.database_url();
+        if url != crate::settings::local_compose_database_url(slug) {
+            output::status(format_args!(
+                "Reusing Postgres credentials from existing {COMPOSE_FILE} for {ENV_FILE}"
+            ))?;
+        }
+        return Ok(url);
+    }
+    output::warn(format_args!(
+        "could not read POSTGRES_* from existing {COMPOSE_FILE}; \
+         writing DATABASE_URL for `{slug}` — confirm it matches the running service"
+    ))?;
+    Ok(crate::settings::local_compose_database_url(slug))
+}
+
 /// Keep the generated `.env` — which holds the database password — out of git,
 /// adding to an existing .gitignore rather than replacing it.
 fn ignore_env_file(dir: &Path) -> Result<()> {
@@ -276,13 +317,11 @@ fn print_next_steps(path_arg: Option<&Path>, project_dir: &Path, cwd: &Path) -> 
         Some(path) if project_dir != cwd => format!("  cd {}\n", path.display()),
         _ => String::new(),
     };
-    // SQLite is ready immediately; Compose Postgres is optional. `charter mcp`
-    // and `charter dev` both apply the schema on startup, so `charter migrate`
-    // isn't a step a new project has to take.
+    // `charter dev` starts Compose Postgres when needed and applies the schema
+    // on startup, so `charter migrate` isn't a step a new project has to take.
     output::status(format_args!(
         "\nNext steps:\n{cd}  charter dev\n\n\
-         Optional Postgres later:\n  docker compose up -d\n  \
-         # then set DATABASE_URL in .env to the postgres:// URL matching compose.yaml"
+         (`charter dev` starts Compose Postgres from compose.yaml when it is not already up.)"
     ))
 }
 
@@ -377,6 +416,37 @@ mod tests {
         let contents = fs::read_to_string(dir.join(GITIGNORE_FILE)).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(contents, original);
+    }
+
+    #[test]
+    fn database_url_reuses_credentials_from_a_skipped_compose_file() {
+        let dir = scratch_dir("env-reuses-compose");
+        fs::write(
+            dir.join(COMPOSE_FILE),
+            templates::render_compose("existing_slug"),
+        )
+        .unwrap();
+
+        let url = database_url_for_env(&dir, "new_slug", false).unwrap();
+
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            url,
+            "postgres://existing_slug:existing_slug@localhost:5432/existing_slug"
+        );
+    }
+
+    #[test]
+    fn database_url_uses_the_new_slug_when_compose_was_written() {
+        let dir = scratch_dir("env-new-compose");
+
+        let url = database_url_for_env(&dir, "fresh_slug", true).unwrap();
+
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            url,
+            "postgres://fresh_slug:fresh_slug@localhost:5432/fresh_slug"
+        );
     }
 
     #[test]

@@ -176,14 +176,8 @@ impl McpArgs {
 
             let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
             let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
-            let queue: Arc<dyn kernel::jobs::Queue> = match &pool {
-                kernel::db::Pool::Postgres(pg) => {
-                    Arc::new(kernel::jobs::PostgresQueue::new(pg.clone()))
-                }
-                kernel::db::Pool::Sqlite(sqlite) => {
-                    Arc::new(kernel::jobs::SqliteQueue::new(sqlite.clone()))
-                }
-            };
+            let queue: Arc<dyn kernel::jobs::Queue> =
+                Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
 
             let actor = resolve_actor(Arc::clone(&db), &credential).await?;
 
