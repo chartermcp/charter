@@ -131,28 +131,59 @@ pub fn docker_dev() -> String {
     )
 }
 
-pub fn docker_import() -> String {
-    format!(
-        "docker run --rm {} {} import config --path charter.toml",
-        docker_work_prefix(),
-        docker_image()
-    )
-}
-
-pub fn docker_import_apply() -> String {
-    format!(
-        "docker run --rm {} {} import config --path charter.toml --apply",
-        docker_work_prefix(),
-        docker_image()
-    )
-}
-
 pub fn docker_mcp() -> String {
     format!(
-        "docker run --rm -i {} {} mcp",
+        "docker run --rm -i {} {} --env-file .env mcp",
         docker_work_prefix(),
         docker_image()
     )
+}
+
+pub fn compose_up() -> &'static str {
+    "docker compose up -d"
+}
+
+/// Install-method tabs plus the script / Homebrew / container install commands.
+/// Shared by Install and Quickstart so both pages stay in sync.
+#[component]
+pub async fn install_commands(selected: InstallMethod) -> Result<impl View> {
+    let pin = curl_pin();
+    let pull = docker_pull();
+    Ok(view! {
+        install_method_tabs(selected: selected)
+
+        install_panel(method: InstallMethod::Script, selected: selected, primary: true,
+            <p>
+                "The script picks the build for your platform, checks it against the release's "
+                <code>"SHA256SUMS"</code>
+                " and installs it to "
+                <code>"~/.local/bin"</code>
+                "."
+            </p>
+            doc_code(code: curl_latest().to_owned())
+            <p>
+                "Pin a version with "
+                <code>"CHARTER_VERSION"</code>
+                ", or change the target directory with "
+                <code>"CHARTER_INSTALL_DIR"</code>
+                "."
+            </p>
+            doc_code(code: pin)
+        )
+
+        install_panel(method: InstallMethod::Brew, selected: selected, primary: true,
+            doc_code(code: brew_install().to_owned())
+        )
+
+        install_panel(method: InstallMethod::Container, selected: selected, primary: true,
+            <p>
+                "Prereleases are published under their exact version. "
+                <code>"latest"</code>
+                " only moves for stable releases."
+            </p>
+            doc_code(code: pull)
+        )
+    })
 }
 
 /// Tablist for the three install channels. Pair with [`install_panel`] regions.
@@ -275,15 +306,14 @@ mod tests {
     #[test]
     fn container_work_runs_as_host_user() {
         let prefix = "--user \"$(id -u):$(id -g)\"";
-        for snippet in [
-            docker_setup(),
-            docker_dev(),
-            docker_import(),
-            docker_import_apply(),
-            docker_mcp(),
-        ] {
+        for snippet in [docker_setup(), docker_dev(), docker_mcp()] {
             assert!(snippet.contains(prefix), "expected host uid in {snippet}");
         }
+    }
+
+    #[test]
+    fn container_mcp_loads_project_env() {
+        assert!(docker_mcp().contains("--env-file .env mcp"));
     }
 
     #[test]

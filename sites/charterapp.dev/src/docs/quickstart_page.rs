@@ -1,9 +1,9 @@
-//! Quickstart with install-method panels (PATH vs docker run).
+//! Quickstart with shared install commands and install-method panels.
 
 use crate::assets::INSTALL_METHOD_JS;
 use crate::install_method::{
-    InstallMethod, doc_code, docker_dev, docker_import, docker_import_apply, docker_mcp,
-    docker_setup, install_method_tabs, install_panel, read_from_request,
+    InstallMethod, compose_up, doc_code, docker_dev, docker_mcp, docker_setup, install_commands,
+    install_panel, read_from_request,
 };
 use crate::site::CHARTER_RELEASE;
 use topcoat::{
@@ -18,36 +18,46 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
     let selected = read_from_request(cx);
     let setup = "mkdir acme-api && cd acme-api\ncharter setup --yes".to_owned();
     let setup_docker = format!("mkdir acme-api && cd acme-api\n{}", docker_setup());
+    let compose = compose_up().to_owned();
     let run = "charter dev".to_owned();
     let run_docker = docker_dev();
     let banner = format!(
         "  Charter v{CHARTER_RELEASE} (dev)\n    ✓ REST      http://localhost:3000/v1\n    ✓ OpenAPI   http://localhost:3000/openapi.json\n    ✓ Docs      http://localhost:3000/docs\n    ✓ LLMs      http://localhost:3000/llms.txt\n    ✓ MCP       http://localhost:3000/mcp\n    ✓ MCP API   http://localhost:3000/v1/mcp\n    ✓ Worker    queues: default, imports, webhooks"
     );
-    let import = "charter import config --path charter.toml\ncharter import config --path charter.toml --apply".to_owned();
-    let import_docker = format!("{}\n{}", docker_import(), docker_import_apply());
-    let curl = "curl -H \"authorization: Bearer $CHARTER_KEY\" http://localhost:3000/v1/properties"
-        .to_owned();
-    let mcp = "claude mcp add acme-api -- charter mcp\ncodex mcp add acme-api -- charter mcp\ngemini mcp add -s project acme-api -- charter mcp"
+    let mcp = "claude mcp add acme-api -- charter --env-file .env mcp\ncodex mcp add acme-api -- charter --env-file .env mcp\ngemini mcp add -s project acme-api -- charter --env-file .env mcp"
         .to_owned();
     let mcp_cmd = docker_mcp();
     let mcp_docker = format!(
         "claude mcp add acme-api -- {mcp_cmd}\ncodex mcp add acme-api -- {mcp_cmd}\ngemini mcp add -s project acme-api -- {mcp_cmd}"
     );
+    let mcp_desktop = "{\n  \"mcpServers\": {\n    \"acme-api\": {\n      \"command\": \"charter\",\n      \"args\": [\"--env-file\", \".env\", \"mcp\"]\n    }\n  }\n}"
+        .to_owned();
+    let example_prompt = "Build a small library API with Charter Admin MCP.\n\nResources:\n- books: title (required, searchable), author (required), isbn (unique string), published_year (number), available (boolean, default true)\n- loans: book_id (relation to books), borrower_name (required), borrowed_at (datetime), returned_at (optional datetime)\n\nPermissions:\n- role librarian: full create, read, update, and delete on books and loans\n- role member: read books; create and read loans\n\nCreate the resources, fields, and permissions with the MCP tools. Do not write application code. When you finish, summarize what you created."
+        .to_owned();
 
     Ok(view! {
         <article class="article">
             <span class="eyebrow">"Get started"</span>
             <h1>"Quickstart"</h1>
-            <p class="lead">"Set up a project, run "<code>"charter dev"</code>", apply "<code>"charter.toml"</code>", and connect an operator agent with "<code>"charter mcp"</code>"."</p>
+            <p class="lead">"Install Charter, start a local project, connect an operator agent, and commit the "<code>"charter.toml"</code>" it writes."</p>
 
-            install_method_tabs(selected: selected)
+            <section>
+                <h2>"Install"</h2>
+                <p>
+                    "Install the Charter runtime first. The same steps live on the "
+                    <a href="/docs/install/">"Install"</a>
+                    " page."
+                </p>
+                install_commands(selected: selected)
+            </section>
+
             <p
                 class="install-method-lead"
                 data-install-lead=""
                 data-install-method="container"
                 if selected != InstallMethod::Container { hidden="" }
             >
-                "These commands run through the container image as your host user, with the project directory mounted at "
+                "From here, container commands run through the image as your host user, with the project directory mounted at "
                 <code>"/work"</code>
                 ". "
                 <code>"charter setup"</code>
@@ -61,7 +71,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </p>
 
             <section>
-                <h2>"Set up a project"</h2>
+                <h2>"Set up the project"</h2>
                 <p>
                     <code>"charter setup"</code>
                     " writes a "
@@ -70,30 +80,51 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     <code>".gitignore"</code>
                     ", and a "
                     <code>"compose.yaml"</code>
-                    " with Postgres. "
-                    <code>"charter dev"</code>
-                    " starts that Postgres service when it is not already up. It is safe to re-run. It skips any file that already exists unless you pass "
+                    " with Postgres. It is safe to re-run. It skips any file that already exists unless you pass "
                     <code>"--force"</code>
                     "."
                 </p>
-                install_panel(method: InstallMethod::Script, selected: selected, primary: true,
+                install_panel(method: InstallMethod::Script, selected: selected, primary: false,
                     doc_code(code: setup.clone())
                 )
-                install_panel(method: InstallMethod::Brew, selected: selected, primary: true,
+                install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
                     doc_code(code: setup.clone())
                 )
-                install_panel(method: InstallMethod::Container, selected: selected, primary: true,
+                install_panel(method: InstallMethod::Container, selected: selected, primary: false,
                     doc_code(code: setup_docker)
                 )
                 <p>
-                    "If it finds Claude Code, Codex or Gemini CLI on your "
+                    "Start Compose so Postgres is ready:"
+                </p>
+                doc_code(code: compose)
+                <details class="note note-info" open="">
+                    <summary class="note-summary">
+                        <span class="note-icon" aria-hidden="true"></span>
+                        <span class="note-label">"Info"</span>
+                        <span class="note-chevron" aria-hidden="true"></span>
+                    </summary>
+                    <div class="note-body">
+                        <p>
+                            <code>"charter dev"</code>
+                            " also runs "
+                            <code>"docker compose up -d postgres"</code>
+                            " when Postgres is not already up. Starting Compose yourself is optional."
+                        </p>
+                    </div>
+                </details>
+                <p>
+                    "If setup finds Claude Code, Codex, or Gemini CLI on your "
                     <code>"PATH"</code>
                     ", it prints the command that registers Charter with that agent."
                 </p>
             </section>
 
             <section>
-                <h2>"Run it"</h2>
+                <h2>"Run Charter"</h2>
+                <p>
+                    <code>"charter dev"</code>
+                    " starts every local surface and creates the first operator account."
+                </p>
                 install_panel(method: InstallMethod::Script, selected: selected, primary: false,
                     doc_code(code: run.clone())
                 )
@@ -112,7 +143,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     </summary>
                     <div class="note-body">
                         <p>
-                            "On the first run it also seeds a control-plane admin, "
+                            "On the first run it seeds a control-plane admin, "
                             <code>"dev@local.host"</code>
                             ", and prints its password and API key once. Pass "
                             <code>"--reseed"</code>
@@ -123,42 +154,11 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Load a config"</h2>
-                <p>
-                    "Describe your resources, fields and permissions in a TOML file, then import it. Without "
-                    <code>"--apply"</code>
-                    " the import is a dry run that only reports what would change."
-                </p>
-                install_panel(method: InstallMethod::Script, selected: selected, primary: false,
-                    doc_code(code: import.clone())
-                )
-                install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
-                    doc_code(code: import.clone())
-                )
-                install_panel(method: InstallMethod::Container, selected: selected, primary: false,
-                    doc_code(code: import_docker)
-                )
-            </section>
-
-            <section>
-                <h2>"Make a request"</h2>
-                <p>
-                    "Use the API key "
-                    <code>"charter dev"</code>
-                    " printed. Records are served as JSON:API under "
-                    <code>"/v1/{resource}"</code>
-                    ", and the key's role needs a "
-                    <code>"read"</code>
-                    " permission on the resource."
-                </p>
-                doc_code(code: curl)
-            </section>
-
-            <section>
                 <h2>"Connect an agent"</h2>
                 <p>
+                    "Register the Admin Model Context Protocol (MCP) server with your operator client. "
                     <code>"charter mcp"</code>
-                    " runs the MCP server over stdio for a client that launches it. Register it with your agent:"
+                    " runs over stdio for a client that launches it."
                 </p>
                 install_panel(method: InstallMethod::Script, selected: selected, primary: false,
                     doc_code(code: mcp.clone())
@@ -170,9 +170,63 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     doc_code(code: mcp_docker)
                 )
                 <p>
-                    "Then ask the agent to design your API. The "
+                    "For Claude Desktop, add this to "
+                    <code>"claude_desktop_config.json"</code>
+                    ":"
+                </p>
+                doc_code(code: mcp_desktop)
+                <p>
+                    "Paste a prompt like this into the client and let the agent build the API with Admin MCP tools. The "
                     <a href="/docs/mcp/">"MCP"</a>
-                    " page lists the tools it gets."
+                    " page lists every tool."
+                </p>
+                doc_code(code: example_prompt)
+            </section>
+
+            <section>
+                <h2>"View the API"</h2>
+                <p>
+                    "Open the live docs and OpenAPI document while "
+                    <code>"charter dev"</code>
+                    " is running:"
+                </p>
+                <ul>
+                    <li>
+                        <a href="http://localhost:3000/docs">"http://localhost:3000/docs"</a>
+                        " — try-it forms for your resources"
+                    </li>
+                    <li>
+                        <a href="http://localhost:3000/openapi.json">"http://localhost:3000/openapi.json"</a>
+                        " — the OpenAPI specification ("
+                        <a href="http://localhost:3000/openapi.yaml">"YAML"</a>
+                        " too)"
+                    </li>
+                </ul>
+                <p>
+                    "See "
+                    <a href="/docs/openapi/">"OpenAPI"</a>
+                    " for import into other tools."
+                </p>
+            </section>
+
+            <section>
+                <h2>"Review and commit"</h2>
+                <p>
+                    "While "
+                    <code>"charter dev"</code>
+                    " is running, it keeps "
+                    <code>"charter.toml"</code>
+                    " and the database in step. The file is created when it is missing. Changes from MCP, the CLI, or the HTTP API are written back into it."
+                </p>
+                <p>
+                    "Open "
+                    <code>"charter.toml"</code>
+                    ", check the resources, fields, and permissions the agent added, then commit it with the rest of the project. That file is the API definition your repository needs."
+                </p>
+                <p>
+                    "More on the format: "
+                    <a href="/docs/config-file/">"Config file"</a>
+                    "."
                 </p>
             </section>
 
