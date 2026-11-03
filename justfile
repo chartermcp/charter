@@ -86,13 +86,12 @@ dist-stage TARGET ARCH:
 fmt:
     cargo fmt --all
 
-# Formatting check + clippy lints (no tests).
+# Formatting check + clippy lints (no tests). Default features, then pro
+# (pkg/feature form so workspace members get pro when they are the compile root).
 lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy -p charter --features pro --all-targets --locked -- -D warnings
-    cargo clippy -p cli --features pro --all-targets --locked -- -D warnings
-    cargo clippy -p server --features pro --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked --features charter/pro,cli/pro,server/pro -- -D warnings
 
 # Fast local gate: formatting, lints, and tests must all pass.
 [parallel]
@@ -102,8 +101,7 @@ ok: lint test
 # (override with CARGO_BUILD_JOBS or `just test <jobs>`).
 test jobs=env_var_or_default("CARGO_BUILD_JOBS", "2"):
     cargo nextest run --workspace --locked --build-jobs {{ jobs }}
-    cargo nextest run -p charter --features pro --locked --build-jobs {{ jobs }}
-    cargo nextest run -p cli --features pro --locked --build-jobs {{ jobs }}
+    cargo nextest run --workspace --locked --features charter/pro,cli/pro --build-jobs {{ jobs }}
 
 # Full PR gate (run before opening a PR): fmt check, clippy, then the test suite.
 ci: lint test

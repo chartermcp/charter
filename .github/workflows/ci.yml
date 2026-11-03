@@ -10,8 +10,8 @@ on:
       - ".github/workflows/site-deploy.yml"
       - ".github/workflows/site-preview.yml"
       - ".github/workflows/site-preview-cleanup.yml"
-  # Also on main: `save-if` below writes the cache only from there, so these
-  # runs are what every PR restores from.
+  # Also on main: rust-cache save-if on the test job writes only from there, so
+  # these runs are what every PR restores from.
   push:
     branches: [main]
     # release.yml's guard mirrors this list to find the commit CI covered.
@@ -38,13 +38,41 @@ env:
   # Transient registry/network blips shouldn't read as a red build.
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  # Keep at 2 in the job env so Swatinem/rust-cache keeps matching main's
+  # ci-nodebug key (it hashes CARGO_*). Compile steps raise parallelism below
+  # after the cache restore, once free-disk has made headroom.
+  CARGO_BUILD_JOBS: "2"
 
 jobs:
-  check:
-    name: just ci
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Keep the ephemeral GITHUB_TOKEN out of .git/config so no later step
+          # (including a cargo build script) can reuse it to push.
+          persist-credentials: false
+      - name: Setup
+        uses: ./.github/actions/rust-ci-setup
+        with:
+          tools: just
+          # Only the test job writes the shared cache on main (avoids a dual
+          # save race on the same ci-nodebug key).
+          save-cache: "false"
+      - name: just lint
+        run: |
+          export CARGO_BUILD_JOBS=4
+          just lint
+
+  test:
+    name: test
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     services:
       postgres:
         image: postgres:17-alpine
@@ -59,56 +87,31 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
     env:
       # crates/server/tests (and kernel db::testing) use this when set.
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/charter_test
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_BUILD_JOBS: "2"
-
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          # Keep the ephemeral GITHUB_TOKEN out of .git/config so no later step
-          # (including a cargo build script) can reuse it to push.
           persist-credentials: false
-
-      # Installed via the runner's preinstalled rustup rather than a
-      # third-party action: one fewer link in the trust chain, and the version
-      # pin is a single diffable line. Keep it in step with release.yml and
-      # main-artifacts.yml.
-      # Keep both lines below on the same version — `rustup default` on a
-      # toolchain that wasn't installed above silently fetches it *without*
-      # rustfmt/clippy, which breaks `just lint` in a confusing way.
-      - name: Install Rust 1.98.0 (rustfmt, clippy)
-        run: |
-          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
-          rustup default 1.98.0
-
-      # Cache restores are safe on PR runs: GitHub scopes cache writes to the
-      # writing branch, with read-only fallback to the base branch, so a PR
-      # branch can never poison what main restores. We still only *save* on main
-      # so a flood of PR branches can't evict useful entries.
-      - name: Cache cargo/target
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Setup
+        uses: ./.github/actions/rust-ci-setup
         with:
-          # Named rather than derived from the job, so renaming or splitting the
-          # job later doesn't silently start from a cold cache.
-          # Debug info is off for this job, so do not restore a line-tables cache
-          # and then write a second copy of every artifact beside it.
-          shared-key: ci-nodebug
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          # A failing test on main still leaves the dependency build cached.
-          cache-on-failure: true
+          tools: just,nextest
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: just test
+        # justfile arg sets nextest --build-jobs without changing the rust-cache key.
+        run: just test 4
 
-      - name: Install just, nextest
-        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
-        with:
-          tool: just,nextest
-
-      - name: just ci
+  # Stable check name for branch protection; wall clock is max(lint, test).
+  ci:
+    name: just ci
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    if: ${{ always() }}
+    steps:
+      - name: Require lint and test
         run: |
-          df -h /
-          just ci
+          test "${{ needs.lint.result }}" = "success"
+          test "${{ needs.test.result }}" = "success"

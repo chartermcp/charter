@@ -242,7 +242,8 @@ jobs:
       - name: Cache cargo/target
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          shared-key: ci
+          # Same key CI's test job writes on main (ci-nodebug = debug=0 artifacts).
+          shared-key: ci-nodebug
           save-if: false
 
       # Embeds the dependency list into the binary so consumers can reconstruct

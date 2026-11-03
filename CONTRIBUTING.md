@@ -84,14 +84,15 @@ The pieces, if you want them separately:
 ```sh
 just build       # fast local binary (target/fast/charter)
 just build-release  # size-optimized binary, same profile CI ships
-just lint        # cargo fmt --all --check
-                 # cargo clippy --workspace --all-targets --locked -- -D warnings
-just test        # cargo nextest run --workspace --locked
+just lint        # cargo fmt --all --check + clippy (default and pro)
+just test        # cargo nextest (default and pro feature sets)
 ```
 
 `cargo test` without nextest is not what CI runs. Prefer `just test` / `just ok`.
 
-CI runs `just ci` on every pull request, so a failure here is a failure there.
+On every pull request, GitHub Actions runs `just lint` and `just test` as
+parallel jobs, then a `just ci` umbrella check that requires both. Locally,
+`just ci` still runs them in sequence; `just ok` runs them in parallel.
 
 ## Code conventions
 

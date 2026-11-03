@@ -1,4 +1,5 @@
-# Keep in step with ci.yml, release.yml, and main-artifacts.yml.
+# Keep in step with release.yml / main-artifacts.yml (RUST_VERSION) and
+# .github/actions/rust-ci-setup (installs this file).
 [toolchain]
 channel = "1.98.0"
 components = ["rustfmt", "clippy"]

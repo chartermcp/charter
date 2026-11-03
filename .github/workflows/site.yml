@@ -71,9 +71,6 @@ jobs:
           cache: npm
           cache-dependency-path: sites/charterapp.dev/package-lock.json
 
-      - name: cargo check (charter-site)
-        run: cargo check --locked
-
       - name: cargo build (charter-site)
         run: cargo build --locked
 
