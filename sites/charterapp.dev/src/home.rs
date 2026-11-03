@@ -18,23 +18,23 @@ struct Feature {
 const FEATURES: &[Feature] = &[
     Feature {
         title: "Docs and OpenAPI",
-        body: "Defining a resource adds it to the reference at `/docs`, including the try-it panel, and to one OpenAPI 3.1 document at `/openapi.json` and `/openapi.yaml`. `/llms.txt` and `/llms-full.txt` are that same reference for agents. They update when resources or fields change.",
+        body: "Define a resource and `/docs`, OpenAPI, and `/llms.txt` update with it.",
     },
     Feature {
         title: "CLI",
-        body: "`charter resources` and `charter fields` manage the schema. `charter export` writes `charter.toml`. `charter import config` reads it back. `charter users`, service accounts, and API keys manage callers. `charter migrate`, `charter health`, and `charter work` manage the database, readiness, and queues. Every CLI error prints a stable code.",
+        body: "Manage the schema, callers, database, and queues from one `charter` binary. Errors print a stable code.",
     },
     Feature {
         title: "Database",
-        body: "Creating a resource creates its table, with `id`, timestamps, `deleted_at`, and a JSON `data` column for field values. `charter migrate` applies Charter's schema migrations. `charter dev` and `charter serve` apply them on startup.",
+        body: "Create a resource and Charter creates its table. Migrations apply on `charter migrate` and on startup.",
     },
     Feature {
         title: "Queues",
-        body: "Charter has queues named `default`, `imports`, and `webhooks`. `charter dev` and `charter serve` run the worker in the same process. `charter work` runs it alone, and several workers can share a queue. Retries use exponential backoff. A job that runs out of attempts stays as a failed job.",
+        body: "Jobs run on named queues in-process or via `charter work`. Exhausted retries leave a failed job.",
     },
     Feature {
         title: "Disable a resource",
-        body: "`charter resources disable`, or `enabled = false` in config, takes that resource's routes offline. The definition and the rows stay. `readOnly` blocks writes and leaves reads up.",
+        body: "Disable a resource and its routes go offline. The definition and rows stay.",
     },
     Feature {
         title: "One SQL lookup",
@@ -42,19 +42,19 @@ const FEATURES: &[Feature] = &[
     },
     Feature {
         title: "Webhooks",
-        body: "A record change emits `{resource}.created`, `.updated`, `.replaced`, or `.deleted`. Subscriptions take wildcards such as `*`, `posts.*`, and `*.created`. Delivery is a queued job, with per-webhook retry settings, custom headers, and an optional field list.",
+        body: "A record change queues delivery. Subscribe with wildcards; set retries, headers, and which fields ship.",
     },
     Feature {
         title: "Config check",
-        body: "`charter import config` checks the whole file before it writes. A binding to an undeclared field, or a permission on a missing resource, is reported by name.",
+        body: "Import checks the whole file first. Bad bindings and permissions are reported by name.",
     },
     Feature {
         title: "Reviewed changes",
-        body: "`charter export` writes the live config. An import without `--apply` lists what would be created, updated, or left unchanged.",
+        body: "Export writes the live config. An import without `--apply` shows the plan first.",
     },
     Feature {
         title: "Data import",
-        body: "`charter import csv` and `charter import excel` infer resources and fields from headers or sheets. `--data` loads the rows. `POST /v1/{resource}/import` accepts a CSV. A large file loads as batches on the imports queue.",
+        body: "CSV or Excel import can infer the schema and load rows. Large files batch on the imports queue.",
     },
 ];
 
@@ -118,8 +118,7 @@ pub async fn closing_cta() -> Result<impl View> {
                 >
             </picture>
             <h2>"Deploy the runtime. Apply the file."</h2>
-            <p>"Describe resources and fields in "<code>"charter.toml"</code>". "<code>"charter export"</code>" writes the live definition. "<code>"charter import config"</code>" applies it."</p>
-            <p>"The same "<code>"charter"</code>" binary, and the container image, run "<code>"charter dev"</code>" for local development and "<code>"charter serve"</code>" in production."</p>
+            <p>"Describe the API in "<code>"charter.toml"</code>", then apply it. The same binary runs "<code>"charter dev"</code>" locally and "<code>"charter serve"</code>" in production."</p>
             <div class="actions">
                 <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
             </div>
@@ -174,7 +173,7 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"MCP to build, MCP to serve."</h2>
                     <p>
-                        "Operators use Admin MCP ("<code>"charter mcp"</code>" and "<code>"/mcp"</code>") to create resources, fields, permissions, and webhooks, and to list users. End-user agents use Resource MCP ("<code>"charter mcp api"</code>" and "<code>"/v1/mcp"</code>") to read and write records, under the same roles as REST."
+                        "Shape the schema over Admin MCP. Agents then call those resources over Resource MCP, under the same roles as REST."
                     </p>
                 </div>
                 <div class="proof">
@@ -192,7 +191,7 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"Apply a config file to change the API."</h2>
                     <p>
-                        "Resources, fields, and permissions can live in one "<code>"charter.toml"</code>". "<code>"charter export"</code>" writes the live definition. "<code>"charter import config"</code>" reads it, and an import without "<code>"--apply"</code>" lists what would change. While "<code>"charter dev"</code>" is running, saving the file applies it. The same definition fills "<code>"/docs"</code>", "<code>"/openapi.json"</code>", "<code>"/openapi.yaml"</code>", and "<code>"/llms.txt"</code>"."
+                        "Put resources, fields, and permissions in "<code>"charter.toml"</code>". Apply it, and the live API, docs, and OpenAPI update together."
                     </p>
                 </div>
                 <div class="proof">
@@ -225,7 +224,7 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"Roles and permissions."</h2>
                     <p>
-                        "A permission gives one role one action on one resource. It can limit which fields that role may read or write, and which rows match the caller. REST and MCP both enforce those rules on every request."
+                        "Give a role one action on one resource, with field and row limits. REST and MCP enforce it on every request."
                     </p>
                 </div>
                 <div class="proof">
