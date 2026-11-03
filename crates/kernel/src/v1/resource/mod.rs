@@ -18,7 +18,7 @@ use crate::jobs::{Queue, QueueExt};
 use crate::ledger::Ledger;
 use crate::v1::actor::Actor;
 use crate::v1::context::{ResourceContext, RowScope};
-use crate::v1::hooks::WebhookDispatch;
+use crate::v1::hooks::{LifecycleBroadcast, LifecycleNotice, WebhookDispatch};
 use crate::v1::import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 use crate::v1::lifecycle::{LifecycleEvent, RecordVerb};
 use crate::v1::list_query::ListOptions;
@@ -88,6 +88,8 @@ pub struct ResourceService {
     pub queue: Arc<dyn Queue>,
     /// Fans record mutations out to matching webhooks.
     pub webhooks: Arc<dyn WebhookDispatch>,
+    /// Process-local fan-out for Server-Sent Events on resource GETs.
+    pub broadcast: Arc<dyn LifecycleBroadcast>,
     pub resources: Resources,
     pub csv_imports: CsvImports,
     pub csv_import_rows: CsvImportRows,
@@ -160,6 +162,7 @@ impl ResourceService {
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
         webhooks: Arc<dyn WebhookDispatch>,
+        broadcast: Arc<dyn LifecycleBroadcast>,
     ) -> Self {
         let resources = Resources::new(Arc::clone(&db));
         let csv_imports = CsvImports::new(Arc::clone(&db));
@@ -169,6 +172,7 @@ impl ResourceService {
             ledger,
             queue,
             webhooks,
+            broadcast,
             resources,
             csv_imports,
             csv_import_rows,
@@ -680,6 +684,13 @@ impl ResourceService {
             "actor": actor_payload,
             "trace": trace,
         });
+        if let Ok(record_id) = Uuid::parse_str(&entity.id) {
+            self.broadcast.publish(LifecycleNotice {
+                event: lifecycle.clone(),
+                record_id,
+                payload: payload.clone(),
+            });
+        }
         self.webhooks.dispatch_event(&lifecycle, payload).await;
     }
 

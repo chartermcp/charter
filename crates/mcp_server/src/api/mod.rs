@@ -62,18 +62,20 @@ impl ApiService {
             Arc::new(NoopLedger),
             Arc::new(NoopQueue),
             Arc::new(NoopWebhookDispatch),
+            Arc::new(kernel::v1::NoopLifecycleBroadcast),
         )
     }
 
-    /// Same as [`Self::new`] but with real ledger/queue/webhook deps (HTTP serve).
+    /// Same as [`Self::new`] but with real ledger/queue/webhook/SSE deps (HTTP serve).
     pub fn with_deps(
         db: Arc<dyn Database>,
         ledger: Arc<dyn Ledger>,
         queue: Arc<dyn Queue>,
         webhooks: Arc<dyn kernel::v1::WebhookDispatch>,
+        broadcast: Arc<dyn kernel::v1::LifecycleBroadcast>,
     ) -> Self {
         Self {
-            records: ResourceService::new(db, ledger, queue, webhooks),
+            records: ResourceService::new(db, ledger, queue, webhooks, broadcast),
             actor: None,
             strict: false,
         }

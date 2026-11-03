@@ -78,6 +78,10 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             "OpenAPI — Charter docs",
             "Where Charter serves OpenAPI 3.1 and how to include registry paths.",
         ),
+        "/docs/realtime" => page(
+            "Realtime — Charter docs",
+            "Charter Server-Sent Events on resource GETs, Accept negotiation, snapshot and lifecycle events.",
+        ),
         "/docs/webhooks" => page(
             "Webhooks — Charter docs",
             "Charter webhook subscriptions, event names, payloads and delivery headers.",
@@ -124,6 +128,7 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/rest-api" => Some("rest-api"),
         "/docs/cli" => Some("cli"),
         "/docs/openapi" => Some("openapi"),
+        "/docs/realtime" => Some("realtime"),
         "/docs/webhooks" => Some("webhooks"),
         "/docs/errors" => Some("errors"),
         "/docs/environment-variables" => Some("environment-variables"),

@@ -49,6 +49,8 @@ pub struct AppState {
     resources: ResourceCache,
     /// Defaults to `otel::noop()`.
     telemetry: otel::Handle,
+    /// Process-local lifecycle bus for Server-Sent Events on resource GETs.
+    lifecycle_bus: crate::services::lifecycle_bus::SharedLifecycleBus,
 }
 
 impl AppState {
@@ -111,6 +113,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
+            lifecycle_bus: Arc::new(crate::services::lifecycle_bus::LifecycleEventBus::new()),
         }
     }
 
@@ -140,6 +143,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
+            lifecycle_bus: Arc::new(crate::services::lifecycle_bus::LifecycleEventBus::new()),
         })
     }
 
@@ -163,6 +167,7 @@ impl AppState {
             control_plane_auth: Arc::new(LocalAdminAuth),
             resources: ResourceCache::new(),
             telemetry,
+            lifecycle_bus: Arc::new(crate::services::lifecycle_bus::LifecycleEventBus::new()),
         }
     }
 
@@ -262,6 +267,13 @@ impl AppState {
         crate::services::webhook::WebhookService::new(self.db(), self.queue(), self.telemetry())
     }
 
+    /// Process-local lifecycle bus for Resource MCP (same bus as REST SSE).
+    pub(crate) fn shared_lifecycle_bus(
+        &self,
+    ) -> crate::services::lifecycle_bus::SharedLifecycleBus {
+        Arc::clone(&self.lifecycle_bus)
+    }
+
     /// Full-parity `/v1` Tower service (`kernel::v1` handlers + `resource_context`).
     ///
     /// Nested at `/v1` by [`crate::router`].
@@ -276,12 +288,18 @@ impl crate::handlers::records::RecordsState for AppState {
     }
 
     fn resource_service(&self) -> kernel::v1::ResourceService {
+        let lifecycle = Arc::clone(&self.lifecycle_bus);
         kernel::v1::ResourceService::new(
             self.db(),
             self.ledger(),
             self.queue(),
             Arc::new(self.webhooks()),
+            lifecycle,
         )
+    }
+
+    fn lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus {
+        Arc::clone(&self.lifecycle_bus)
     }
 }
 

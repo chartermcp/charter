@@ -24,6 +24,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 csv_import = { path = "../csv_import" }
 docs = { path = "../docs" }
+futures-util = "0.3"
 hmac = "0.12"
 mcp_server = { path = "../mcp_server" }
 otel = { path = "../otel" }
@@ -54,7 +55,8 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 subtle = "2"
 thiserror = "2"
 time = "0.3"
-tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = [
     "logging",
     "ring",
@@ -68,6 +70,7 @@ x509-parser = "0.18"
 
 [dev-dependencies]
 kernel = { path = "../kernel", features = ["testing"] }
+futures-util = "0.3"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cookie = { version = "0.18", features = ["signed"] }
@@ -76,6 +79,7 @@ reqwest = { version = "0.12", default-features = false, features = [
     "cookies",
     "json",
     "rustls-tls",
+    "stream",
 ] }
 ring = "0.17"
 serde_json = "1"

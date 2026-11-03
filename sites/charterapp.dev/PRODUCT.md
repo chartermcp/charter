@@ -24,7 +24,7 @@ Three pillars:
 2. **Apply a config file.** Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want. Apply it to the runtime to change the API. The same definition fills reference docs and an OpenAPI spec at `/docs`, `/openapi.json`, `/openapi.yaml`, and `/llms.txt`.
 3. **Roles and permissions.** A permission gives one role one action on one resource, with field lists and row filters. REST and MCP enforce it on every request.
 
-The feature section then lists, in order: docs and OpenAPI as one item, the CLI, database tables and schema migrations, queues, disabling a resource, one-SQL resource reads, webhooks, config checks, dry-run imports, and CSV or Excel import. It is a title-and-body inventory with hairline rows, not equal cards, and there is no feature count. The same `charter` binary for local development and production is one sentence in the closing band, not a pillar.
+The feature section then lists, in order: docs and OpenAPI as one item, the CLI, database tables and schema migrations, queues, disabling a resource, one-SQL resource reads, webhooks, realtime Server-Sent Events on resource GETs, config checks, dry-run imports, and CSV or Excel import. It is a title-and-body inventory with hairline rows, not equal cards, and there is no feature count. The same `charter` binary for local development and production is one sentence in the closing band, not a pillar.
 
 ## Operating Context
 
@@ -36,13 +36,13 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 
 ## Capabilities and Constraints
 
-- Confirmed features (from the landing copy): Admin MCP to shape the schema, Resource MCP for record access, an optional `charter.toml` you can version-control and apply to change the API, REST, reference docs and an OpenAPI spec as one feature (`/docs`, `/openapi.json`, `/openapi.yaml`, `/llms.txt`), roles and permissions, a CLI, resource tables plus `charter migrate`, queues, disabling a resource, one-SQL resource reads, webhooks, config checks, dry-run import, CSV and Excel import. The same binary for local development and production is mentioned once, at the end.
+- Confirmed features (from the landing copy): Admin MCP to shape the schema, Resource MCP for record access, an optional `charter.toml` you can version-control and apply to change the API, REST, reference docs and an OpenAPI spec as one feature (`/docs`, `/openapi.json`, `/openapi.yaml`, `/llms.txt`), roles and permissions, a CLI, resource tables plus `charter migrate`, queues, disabling a resource, one-SQL resource reads, webhooks, realtime Server-Sent Events on the same resource GET paths (`Accept: text/event-stream`), config checks, dry-run import, CSV and Excel import. The same binary for local development and production is mentioned once, at the end.
 - Built on standards: JSON:API response shapes, and reference docs with a generated OpenAPI spec served next to the API.
 - Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
 - Config format: TOML. `charter import config` reads it and `charter export` writes it. A `.yaml` or `.yml` path is refused. The site refers to the file as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
 - Every Download button points at a single constant (`DOWNLOAD_HREF` in `src/site.rs`).
 - Platforms: Linux x86_64/aarch64 (static musl) and macOS arm64/x86_64. No Windows build. Tarballs and `SHA256SUMS` are on `downloads.charterapp.dev`. The GitHub repo is private: never link to it from the site. Do not claim signing, notarization or SBOMs on the site until a release has shipped them.
-- Docs prose for config file, resources, roles, REST, OpenAPI, webhooks and errors matches the open binary. The admin console remains Pro-only and is not documented as available on release builds.
+- Docs prose for config file, resources, roles, REST, OpenAPI, realtime, webhooks and errors matches the open binary. The admin console remains Pro-only and is not documented as available on release builds.
 
 ## Brand Commitments
 
@@ -55,7 +55,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 
 - Approved landing and docs reference: `mockup/site/index.html`, `mockup/site/docs.html`.
 - Terminal demo of `charter dev` output (landing page).
-- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, Define (config, resources, roles), Connect (MCP, REST, OpenAPI, webhooks), Manage (CLI), Guides and Reference pages are written against the open binary.
+- Docs prose in `content/docs/`. Why Charter, Install, Quickstart, Define (config, resources, roles), Connect (MCP, REST, OpenAPI, realtime, webhooks), Manage (CLI), Guides and Reference pages are written against the open binary.
 - **None yet:** testimonials, customer logos, benchmarks, pricing. Do not fabricate any of these. The changelog follows the root `CHANGELOG.md`.
 
 ## Product Principles

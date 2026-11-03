@@ -9,7 +9,7 @@ next_title: CLI
 
 Webhooks POST a JSON payload to a URL you choose when a record is created, updated, replaced or deleted. Delivery runs on the `webhooks` job queue. `charter serve`, `charter dev` and `charter work` process that queue.
 
-There is no Server-Sent Events stream endpoint. Outbound HTTP webhooks are the event path in the open product.
+For an in-process stream on the same GET paths as JSON:API, see [Realtime](/docs/realtime/) (Server-Sent Events). Webhooks remain the outbound HTTP path when another service should receive events.
 
 ## Define a subscription
 

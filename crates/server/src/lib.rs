@@ -136,6 +136,7 @@ pub fn mcp_api_router_with(state: &AppState, settings: &McpSettings) -> Router {
         state.ledger(),
         state.queue(),
         std::sync::Arc::new(state.webhooks()),
+        state.shared_lifecycle_bus(),
     )
     .strict(settings.strict)
     .to_http(allowed_hosts)

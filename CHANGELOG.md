@@ -10,6 +10,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added Server-Sent Events on `GET /v1/{resource}` and `GET /v1/{resource}/{id}`
+  when `Accept` prefers `text/event-stream`. The stream sends a JSON:API
+  `snapshot` event, then lifecycle events with the same payload shape as
+  webhooks. Paths stay the same as JSON:API; only the header changes.
 - Added Resource MCP for end-user record CRUD: `charter mcp api` (stdio) and
   HTTP `/v1/mcp`, authenticated with a `crt_…` API key or Bearer access token
   and checked against that user's role and permissions. Admin MCP
@@ -32,6 +36,16 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- Fixed Server-Sent Events list filters so `contains` / `starts_with` /
+  `ends_with` match the same ILIKE patterns as JSON:API GET, `neq` / `nin`
+  treat missing or null attributes like SQL, out-of-scope `before` / `after`
+  images are redacted to null, the stream subscribes before the snapshot read,
+  and Resource MCP writes on `charter serve` publish to the same process-local
+  bus as REST.
+- Fixed SQLite list filters to use `ESCAPE '\'` with `contains` / `starts_with` /
+  `ends_with` / `like` / `ilike` so snapshot rows agree with SSE matching when
+  the needle includes `%`, `_`, or `\`, and replaced the SSE LIKE matcher with
+  a linear-time scan so wildcard-dense `like` filters cannot stall a worker.
 - Fixed a bug where `charter.toml` saves weren’t being applied while SQLite was
   writing in the same directory.
 - Fixed a bug where registry import and export weren’t reading SQLite ids

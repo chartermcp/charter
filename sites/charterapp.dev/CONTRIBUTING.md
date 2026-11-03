@@ -60,6 +60,7 @@ snaapi/charter. The full deploy notes are in
 | `/` | Landing |
 | `/docs/`, `/docs/why-charter/` | Why Charter |
 | `/docs/<slug>/` | Docs pages (install, quickstart, guides, …) |
+| `/docs/realtime/` | Connect: Server-Sent Events on resource GETs |
 | `/docs/webhooks/` | Connect: outbound webhook delivery |
 | `/docs/docker/` | Guides: Deploy Charter with Docker Compose |
 | `/docs/install-on-ubuntu/` | Guides: install Charter on Ubuntu with systemd |

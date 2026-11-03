@@ -3,8 +3,8 @@ eyebrow: Connect
 title: OpenAPI
 lead: An OpenAPI document generated from your config so the spec matches the API.
 description: Where Charter serves OpenAPI 3.1 and how to include registry paths.
-next_href: /docs/webhooks/
-next_title: Webhooks
+next_href: /docs/realtime/
+next_title: Realtime
 ---
 
 Charter builds one OpenAPI 3.1.0 document from the live registry. When you change resources or fields, the next request to the spec endpoints sees the update. There is no separate per-resource spec URL.

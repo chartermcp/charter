@@ -165,18 +165,39 @@ fn list_operation(
     fields: &[&ResourceField],
     resource: &ResourceRow,
 ) -> Value {
-    let parameters = list_query_parameters(fields);
+    let mut parameters = list_query_parameters(fields);
+    parameters.insert(0, accept_parameter());
     json!({
         "summary": format!("List {resource_name}"),
-        "description": list_description(resource_name, resource),
+        "description": format!(
+            "{} With `Accept: text/event-stream`, the same path opens a \
+             Server-Sent Events stream: a `snapshot` event with this JSON:API \
+             collection, then `{resource}.created|updated|replaced|deleted` \
+             lifecycle events (same payload shape as webhooks).",
+            list_description(resource_name, resource),
+            resource = resource_name
+        ),
         "tags": [tag],
         "parameters": parameters,
         "responses": {
             "200": {
-                "description": format!("A page of {resource_name} records as a JSON:API document"),
+                "description": "JSON:API collection, or an SSE stream when Accept prefers \
+                     text/event-stream",
                 "content": {
                     schemas::JSONAPI_MEDIA_TYPE: {
                         "schema": collection_response_schema(resource_name, fields)
+                    },
+                    "text/event-stream": {
+                        "schema": { "type": "string", "format": "binary" },
+                        "examples": {
+                            "sse": {
+                                "summary": "Snapshot then lifecycle events",
+                                "value": format!(
+                                    "event: snapshot\ndata: {{\"data\":[]}}\n\n\
+                                     event: {resource_name}.created\ndata: {{\"event\":\"{resource_name}.created\"}}\n\n"
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -190,23 +211,51 @@ fn list_operation(
 fn show_operation(resource_name: &str, tag: &str, fields: &[&ResourceField]) -> Value {
     json!({
         "summary": format!("Fetch a single {resource_name} by id"),
+        "description": format!(
+            "Fetch one {resource_name}. With `Accept: text/event-stream`, opens \
+             a Server-Sent Events stream for that id: a `snapshot` event with \
+             the JSON:API resource, then lifecycle events for the same record."
+        ),
         "tags": [tag],
         "parameters": [
+            accept_parameter(),
             id_path_parameter(),
             include_parameter(fields),
         ],
         "responses": {
             "200": {
-                "description": format!("A single {resource_name} record"),
+                "description": "JSON:API resource, or an SSE stream when Accept prefers \
+                     text/event-stream",
                 "content": {
                     schemas::JSONAPI_MEDIA_TYPE: {
                         "schema": single_response_schema(resource_name, fields)
+                    },
+                    "text/event-stream": {
+                        "schema": { "type": "string", "format": "binary" }
                     }
                 }
             },
             "401": error_ref("Authentication required"),
             "403": error_ref("Caller is not permitted to read this resource"),
             "404": error_ref("No record with this id"),
+        }
+    })
+}
+
+fn accept_parameter() -> Value {
+    json!({
+        "name": "Accept",
+        "in": "header",
+        "required": false,
+        "description": "Omit or send `application/vnd.api+json` for a JSON:API \
+            document. Send `text/event-stream` (or prefer it via `q`) for a \
+            Server-Sent Events stream on the same path.",
+        "schema": {
+            "type": "string",
+            "enum": [
+                "application/vnd.api+json",
+                "text/event-stream"
+            ]
         }
     })
 }

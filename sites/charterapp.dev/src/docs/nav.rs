@@ -70,6 +70,11 @@ pub const NAV: &[NavGroup] = &[
                 slug: "openapi",
             },
             NavLink {
+                href: "/docs/realtime/",
+                label: "Realtime",
+                slug: "realtime",
+            },
+            NavLink {
                 href: "/docs/webhooks/",
                 label: "Webhooks",
                 slug: "webhooks",

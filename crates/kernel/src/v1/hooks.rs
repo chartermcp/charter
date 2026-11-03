@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::v1::lifecycle::LifecycleEvent;
 
@@ -27,4 +28,29 @@ impl WebhookDispatch for NoopWebhookDispatch {
     fn trace_context(&self) -> Option<otel::TraceContext> {
         None
     }
+}
+
+/// In-process notice for Server-Sent Events subscribers on resource GETs.
+#[derive(Debug, Clone)]
+pub struct LifecycleNotice {
+    pub event: LifecycleEvent,
+    pub record_id: Uuid,
+    /// Same JSON shape as webhook delivery bodies.
+    pub payload: Value,
+}
+
+/// Process-local fan-out of lifecycle notices (SSE). Implemented by the
+/// server's in-memory bus; MCP stdio and unit tests use [`NoopLifecycleBroadcast`].
+pub trait LifecycleBroadcast: Send + Sync {
+    /// Publish a notice to every current subscriber. Lagging subscribers may
+    /// skip events; the bus does not buffer for reconnect/`Last-Event-ID`.
+    fn publish(&self, notice: LifecycleNotice);
+}
+
+/// Discard SSE fan-out.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopLifecycleBroadcast;
+
+impl LifecycleBroadcast for NoopLifecycleBroadcast {
+    fn publish(&self, _notice: LifecycleNotice) {}
 }

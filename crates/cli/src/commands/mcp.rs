@@ -207,12 +207,17 @@ impl McpArgs {
                     .await
             });
 
-            let session =
-                ApiService::with_deps(db, ledger, queue, Arc::new(kernel::v1::NoopWebhookDispatch))
-                    .with_actor(actor)
-                    .strict(mcp_server::strict_from_env())
-                    .as_stdio()
-                    .await;
+            let session = ApiService::with_deps(
+                db,
+                ledger,
+                queue,
+                Arc::new(kernel::v1::NoopWebhookDispatch),
+                Arc::new(kernel::v1::NoopLifecycleBroadcast),
+            )
+            .with_actor(actor)
+            .strict(mcp_server::strict_from_env())
+            .as_stdio()
+            .await;
 
             let _ = shutdown_tx.send(());
             match worker.await {

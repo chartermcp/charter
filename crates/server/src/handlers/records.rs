@@ -11,7 +11,7 @@ use axum::Extension;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use kernel::csv_import::{PreviewReport, RowErrors, parse_csv};
@@ -38,6 +38,8 @@ pub(crate) trait RecordsState: Clone + Send + Sync + 'static {
     fn records_telemetry(&self) -> otel::Handle;
     /// Dynamic record data-plane service.
     fn resource_service(&self) -> ResourceService;
+    /// Process-local lifecycle bus for Server-Sent Events.
+    fn lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus;
 }
 
 /// Relative-path `/v1` records tree for [`Router::nest_service`].
@@ -64,10 +66,15 @@ where
 /// `GET /v1/{resource}` — lists records as a JSON:API collection, honoring
 /// the `?_limit/_offset/_sort/fields/field__op=value/include=` query grammar
 /// and projecting attributes to the role-allowed fields.
+///
+/// With `Accept: text/event-stream`, the same URI opens a Server-Sent Events
+/// stream: a `snapshot` event with that collection document, then lifecycle
+/// notices for the resource.
 async fn index<S: RecordsState>(
     State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
     Extension(RequestActor(actor)): Extension<RequestActor>,
+    headers: HeaderMap,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
     let opts = match list_query::parse(&raw, &ctx) {
@@ -78,6 +85,10 @@ async fn index<S: RecordsState>(
         }
     };
 
+    let wants_sse = super::records_sse::prefers_event_stream(&headers);
+    // Subscribe before the snapshot read so mutations during the query still
+    // reach the live half of the stream.
+    let sse_rx = wants_sse.then(|| state.lifecycle_bus().subscribe());
     let scope = state
         .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
@@ -94,7 +105,11 @@ async fn index<S: RecordsState>(
         }) => {
             scope.record_count(data.len());
             let meta = pagination_meta(limit, offset, total);
-            finalize(Value::Array(data), included, Some(meta)).into_response_with(StatusCode::OK)
+            let doc = finalize(Value::Array(data), included, Some(meta));
+            if let Some(rx) = sse_rx {
+                return super::records_sse::resource_sse_response(rx, &ctx, &opts, &doc, None);
+            }
+            doc.into_response_with(StatusCode::OK)
         }
         Err(err) => map_error(&scope, err),
     }
@@ -103,10 +118,13 @@ async fn index<S: RecordsState>(
 /// `GET /v1/{resource}/{id}` — fetches a single record as a JSON:API
 /// resource, projected to caller-allowed fields. Accepts the same
 /// `?include=` grammar as `index`.
+///
+/// With `Accept: text/event-stream`, opens an SSE stream scoped to that id.
 async fn show<S: RecordsState>(
     State(state): State<S>,
     Extension(ctx): Extension<ResourceContext>,
     Extension(RequestActor(actor)): Extension<RequestActor>,
+    headers: HeaderMap,
     Path((_, id)): Path<(String, Uuid)>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Response {
@@ -118,6 +136,8 @@ async fn show<S: RecordsState>(
         }
     };
 
+    let wants_sse = super::records_sse::prefers_event_stream(&headers);
+    let sse_rx = wants_sse.then(|| state.lifecycle_bus().subscribe());
     let scope = state
         .records_telemetry()
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
@@ -132,7 +152,11 @@ async fn show<S: RecordsState>(
     {
         Ok(ShowResult { data, included }) => {
             scope.record_found(true);
-            finalize(data, included, None).into_response_with(StatusCode::OK)
+            let doc = finalize(data, included, None);
+            if let Some(rx) = sse_rx {
+                return super::records_sse::resource_sse_response(rx, &ctx, &opts, &doc, Some(id));
+            }
+            doc.into_response_with(StatusCode::OK)
         }
         Err(err) => {
             if matches!(err, ServiceError::NotFound) {

@@ -3,4 +3,5 @@
 
 pub(crate) mod auth;
 pub(crate) mod control_plane;
+pub(crate) mod lifecycle_bus;
 pub(crate) mod webhook;

@@ -11,13 +11,15 @@ Charter serves a JSON:API-shaped Representational State Transfer (REST) API for 
 
 Prefer `Content-Type: application/vnd.api+json` for document bodies. Registry writes under `/registry/...` take flat JSON; their responses are JSON:API, same as `/v1`.
 
+`GET /v1/{resource}` and `GET /v1/{resource}/{id}` also speak Server-Sent Events when `Accept` prefers `text/event-stream`. Same URI; see [Realtime](/docs/realtime/).
+
 ## Paths
 
 | Method | Path | Action |
 | --- | --- | --- |
-| `GET` | `/v1/{resource}` | List |
+| `GET` | `/v1/{resource}` | List (or SSE stream) |
 | `POST` | `/v1/{resource}` | Create |
-| `GET` | `/v1/{resource}/{id}` | Retrieve |
+| `GET` | `/v1/{resource}/{id}` | Retrieve (or SSE stream) |
 | `PUT` | `/v1/{resource}/{id}` | Replace |
 | `PATCH` | `/v1/{resource}/{id}` | Partial update |
 | `DELETE` | `/v1/{resource}/{id}` | Soft delete |

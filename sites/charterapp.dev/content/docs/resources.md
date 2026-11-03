@@ -19,6 +19,7 @@ Defining a resource gives you:
 - An entry in the generated OpenAPI document
 - An audit ledger entry for every mutation
 - Matching webhooks when you subscribe to lifecycle events
+- Server-Sent Events on the same GET paths when `Accept` prefers `text/event-stream`
 
 Manage resources with `charter import config`, or with `charter resources` and `charter fields`. There is no admin console in the open release binary.
 
@@ -116,4 +117,5 @@ relations = { resource = "users", field = "id", type = "many-to-one", name = "au
 
 - [Roles and permissions](/docs/roles-and-permissions/) for who can read or write each field and row
 - [REST API](/docs/rest-api/) for list filters, sort and include
+- [Realtime](/docs/realtime/) for Server-Sent Events on resource GETs
 - [Webhooks](/docs/webhooks/) for outbound events on create, update and delete

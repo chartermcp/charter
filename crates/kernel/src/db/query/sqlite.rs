@@ -125,8 +125,12 @@ fn push_filter(qb: &mut QueryBuilder<Sqlite>, filter: &DbFilter, data: &str) -> 
             push_scalar(qb, filter)?;
         }
         DbFilterOp::Like => {
+            // Match Postgres / `escape_like_pattern`: `\` escapes `%`, `_`, `\`.
+            // SQLite has no default LIKE escape; without this, `contains` needles
+            // that include those characters disagree with Server-Sent Events matching.
             qb.push(" LIKE ");
             push_scalar(qb, filter)?;
+            qb.push(" ESCAPE '\\'");
         }
         DbFilterOp::ILike
         | DbFilterOp::Contains
@@ -134,7 +138,7 @@ fn push_filter(qb: &mut QueryBuilder<Sqlite>, filter: &DbFilter, data: &str) -> 
         | DbFilterOp::EndsWith => {
             qb.push(" LIKE ");
             push_scalar(qb, filter)?;
-            qb.push(" COLLATE NOCASE");
+            qb.push(" ESCAPE '\\' COLLATE NOCASE");
         }
         DbFilterOp::In => {
             push_in(qb, filter, false)?;
@@ -654,6 +658,7 @@ mod tests {
             DbFilterValue::Text("%foo%".to_owned()),
         ));
         assert!(sql.contains("LIKE"), "{sql}");
+        assert!(sql.contains("ESCAPE '\\'"), "{sql}");
         assert!(sql.contains("COLLATE NOCASE"), "{sql}");
         assert!(!sql.contains("ILIKE"), "{sql}");
     }

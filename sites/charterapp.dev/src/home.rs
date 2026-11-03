@@ -45,6 +45,10 @@ const FEATURES: &[Feature] = &[
         body: "A record change queues delivery. Subscribe with wildcards; set retries, headers, and which fields ship.",
     },
     Feature {
+        title: "Realtime",
+        body: "The same resource GET paths stream Server-Sent Events when `Accept` prefers `text/event-stream`: a JSON:API snapshot, then lifecycle events.",
+    },
+    Feature {
         title: "Config check",
         body: "Import checks the whole file first. Bad bindings and permissions are reported by name.",
     },

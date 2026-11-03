@@ -167,8 +167,11 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -
             push_scalar(qb, filter, cast)?;
         }
         DbFilterOp::Like => {
+            // Explicit ESCAPE matches `escape_like_pattern` and SQLite's clause
+            // (Postgres already defaults to `\`, but keep the dialects aligned).
             qb.push(" LIKE ");
             push_scalar(qb, filter, "")?;
+            qb.push(" ESCAPE '\\'");
         }
         DbFilterOp::ILike
         | DbFilterOp::Contains
@@ -179,6 +182,7 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -
             // takes no cast of its own.
             qb.push(" ILIKE ");
             push_scalar(qb, filter, "")?;
+            qb.push(" ESCAPE '\\'");
         }
         DbFilterOp::In => {
             qb.push(" = ANY(");
@@ -770,6 +774,7 @@ mod tests {
             DbFilterValue::Text("%06%".to_owned()),
         ));
         assert!(sql.contains("ILIKE $1"), "{sql}");
+        assert!(sql.contains("ESCAPE '\\'"), "{sql}");
         assert!(!sql.contains("$1::timestamptz"), "{sql}");
     }
 

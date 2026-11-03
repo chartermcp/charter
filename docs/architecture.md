@@ -35,7 +35,7 @@ split.
 | **Registry** | Resource aggregate (resource + field bindings + permissions), field catalog, schema validation | `kernel::registry` (ports under `registry::resource` / `registry::field_catalog`; services validate-then-persist), `kernel::types` (`ResourceId` / `FieldId`), registry rows in `kernel::db` |
 | **Records** | Interpreting schemas against jsonb records: validate, write, query, sideload | `kernel::v1` (`ResourceService`, actor, context) |
 | **Identity** | Users, sessions, API keys, password/OAuth flows, principal → actor mapping | Persistence in `kernel::db::auth`; application logic in `server::services::auth` / `server::handlers::auth` |
-| **Delivery** | Webhook subscriptions, job queue, retry policy, delivery workers | `kernel::jobs`, webhook metadata; workers in `server::jobs` |
+| **Delivery** | Webhook subscriptions, job queue, retry policy, delivery workers; process-local SSE fan-out for resource GETs | `kernel::jobs`, webhook metadata; workers in `server::jobs`; `LifecycleBroadcast` / `LifecycleEventBus` |
 | **Audit** | Append-only ledger of mutations | `kernel::ledger` |
 | **Observability** | Traces, metrics, logs | `otel` crate |
 

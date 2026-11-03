@@ -5,6 +5,7 @@
 
 mod actor;
 pub mod application;
+mod attr_filter;
 mod authorize;
 mod context;
 mod hooks;
@@ -19,9 +20,13 @@ pub use application::{
     actor_ref, create_record, delete_record, get_record, list_records, replace_record,
     update_record,
 };
+pub use attr_filter::attributes_match_filters;
 pub use authorize::{AuthorizeError, authorize_for_actor};
 pub use context::{Action, ResourceContext, RowScope};
-pub use hooks::{NoopWebhookDispatch, WebhookDispatch};
+pub use hooks::{
+    LifecycleBroadcast, LifecycleNotice, NoopLifecycleBroadcast, NoopWebhookDispatch,
+    WebhookDispatch,
+};
 pub use import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 pub use lifecycle::{LifecycleEvent, RecordVerb};
 pub use list_query::{ListOptions, parse};
