@@ -1,6 +1,6 @@
 # Charter site
 
-The marketing site and docs for Charter, an API runtime built for MCP.
+The marketing site and docs for Charter, the API runtime built for MCP.
 
 It lives in the [snaapi/charter](https://github.com/snaapi/charter) monorepo at
 `sites/charterapp.dev/`. It is built with Topcoat (Rust SSR) and deployed to

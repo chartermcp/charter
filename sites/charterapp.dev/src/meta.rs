@@ -29,8 +29,8 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
 
     let meta = match path {
         "/" => page(
-            "Charter — An API Runtime built for MCP",
-            "MCP to build the API, and an automatic MCP server for the resources you define. Describe resources and fields. Apply a config file to the runtime when you want the API to change.",
+            "Charter — The API runtime built for MCP",
+            "Apply charter.toml. MCP, REST, docs, and OpenAPI come with the runtime.",
         ),
         "/changelog" => page("Changelog — Charter", "Charter releases and their notes."),
         "/pricing" => PageMeta {
@@ -40,7 +40,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         },
         "/docs" | "/docs/why-charter" => page(
             "Why Charter — Charter docs",
-            "Build the API over MCP. Charter has an automatic MCP server for the resources you define.",
+            "The API runtime built for MCP. Deploy it, then apply a config file. Operators and end-user agents each get an MCP server.",
         ),
         "/docs/install" => page(
             "Install — Charter docs",
@@ -48,7 +48,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         ),
         "/docs/quickstart" => page(
             "Quickstart — Charter docs",
-            "Set up Charter, run it locally and make your first request.",
+            "Set up a project, run charter dev, apply charter.toml, and connect an operator agent.",
         ),
         "/docs/config-file" => page(
             "Config file — Charter docs",
@@ -64,7 +64,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         ),
         "/docs/mcp" => page(
             "MCP — Charter docs",
-            "Run Charter as an MCP server and see the tools it offers.",
+            "Operators use Admin MCP. End-user agents use Resource MCP, under the same roles as REST.",
         ),
         "/docs/rest-api" => page(
             "REST API — Charter docs",

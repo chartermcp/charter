@@ -1,7 +1,7 @@
 ---
 eyebrow: Connect
 title: MCP
-lead: Agents shape the schema and work with your data over MCP, checked against the same permission rules as REST.
+lead: Operators build the API with Admin MCP, and end-user agents read and write records with Resource MCP under the same roles as REST.
 description: Charter's MCP interface.
 next_href: /docs/rest-api/
 next_title: REST API

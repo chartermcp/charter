@@ -29,7 +29,7 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
         <article class="article">
             <span class="eyebrow">"Get started"</span>
             <h1>"Install"</h1>
-            <p class="lead">"Charter is one static binary for Linux and macOS."</p>
+            <p class="lead">"Install the Charter runtime: a static binary for Linux and macOS, or the container image."</p>
 
             <section>
                 <h2>"Install"</h2>

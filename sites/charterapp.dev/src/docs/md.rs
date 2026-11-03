@@ -578,11 +578,15 @@ mod tests {
         let src = include_str!("../../content/docs/why-charter.md");
         let doc = parse(src);
         assert_eq!(doc.title, "Why Charter");
-        assert!(doc.sections.iter().any(|s| s.title == "Built on standards"));
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Stop hand-writing your API.")
+        );
         let cards = doc
             .sections
             .iter()
-            .find(|s| s.title == "Built on standards")
+            .find(|s| s.title == "Stop hand-writing your API.")
             .unwrap()
             .blocks
             .iter()
@@ -590,7 +594,7 @@ mod tests {
                 Block::Cards(c) => Some(c.len()),
                 _ => None,
             });
-        assert_eq!(cards, Some(3));
+        assert_eq!(cards, Some(2));
     }
 
     #[test]

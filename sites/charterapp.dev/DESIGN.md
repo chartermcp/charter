@@ -1,6 +1,6 @@
 ---
 name: Charter
-description: MCP to build the API, and an automatic MCP server for the resources you define. Describe resources and fields. Apply a config file to the runtime when you want the API to change.
+description: The API runtime built for MCP. One runtime. Apply a config file. MCP, REST, docs, and OpenAPI come with it.
 colors:
   signal-red: "#E5483B"
   signal-red-deep: "#C93A2E"

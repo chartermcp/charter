@@ -30,8 +30,8 @@ struct Feature {
 
 const FREE_FEATURES: &[Feature] = &[
     Feature {
-        name: "API engine",
-        blurb: "MCP to build the API, and an automatic MCP server for its resources. Apply charter.toml to change the API. Reference docs, an OpenAPI spec, users, and permissions included.",
+        name: "API runtime",
+        blurb: "Admin MCP for operators and Resource MCP for end-user agents, plus REST, reference docs, OpenAPI, users, and permissions.",
     },
     Feature {
         name: "Terminal console",

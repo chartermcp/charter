@@ -1,7 +1,7 @@
 ---
 eyebrow: Get started
 title: Quickstart
-lead: Set up a project, run Charter locally and connect an agent.
+lead: Set up a project, run charter dev, apply charter.toml, and connect an operator agent with charter mcp.
 description: Get started with Charter.
 next_href: /docs/config-file/
 next_title: Config file

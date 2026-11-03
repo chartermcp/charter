@@ -12,7 +12,7 @@ Backend developers building APIs that both agents and people call. They need an 
 
 ## Product Purpose
 
-Charter is an API runtime. You build the API over MCP, and Charter has an automatic MCP server for the resources you define. Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want, then apply it to the runtime to change the API. Charter serves the API from that definition, with reference docs and an OpenAPI spec. The admin console is only in the separate pro build, not in release binaries.
+Charter is the API runtime built for MCP. You build the API over MCP, and Charter has an automatic MCP server for the resources you define. Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want, then apply it to the runtime to change the API. Charter serves the API from that definition, with reference docs and an OpenAPI spec. The admin console is only in the separate pro build, not in release binaries.
 
 charterapp.dev is the marketing site and docs for Charter. It is in launch mode for the 1.0 alpha (current release: `1.0.0-alpha.1`, set once in `CHARTER_RELEASE` in `src/site.rs`). Success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
 
@@ -46,7 +46,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 
 ## Brand Commitments
 
-- Name: **Charter**. Tagline: "An API Runtime built for MCP." Supporting line: "Describe resources and fields. Apply a config file to the runtime when you want the API to change." Callout: "Stop hand-writing your API." Then: "Agents spend fewer tokens and get the same endpoints every time."
+- Name: **Charter**. Tagline: "The API runtime built for MCP." Callout: "One runtime." Supporting line: "Apply a config file. MCP, REST, docs, and OpenAPI come with it."
 - Voice: plain, factual and specific. Short declarative sentences that say what the product does, with no hype words. Homepage wording lives in `src/home.rs`. Why Charter lives in `content/docs/why-charter.md`.
 - Brand marks: `mockup/brand/` → `assets/brand/` (mark on dark, mark on light, app icon). Use the SVGs as they are.
 - Navigation is Docs, Changelog and Download. There is no GitHub link.

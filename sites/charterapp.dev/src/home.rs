@@ -67,12 +67,11 @@ pub async fn page() -> Result<impl View> {
                     <span class="release-pill-stage">"Alpha"</span>
                     (format!("v{CHARTER_RELEASE}"))
                 </a>
-                <h1>"An API Runtime built for MCP"</h1>
+                <h1>"The API runtime built for MCP"</h1>
                 <div class="callout">
-                    <h2>"Stop hand-writing your API."</h2>
-                    <p>"Agents spend fewer tokens and get the same endpoints every time."</p>
+                    <h2>"One runtime."</h2>
                 </div>
-                <p class="lead">"Describe resources and fields. Apply a config file to the runtime when you want the API to change. Charter serves the API, together with reference docs and an OpenAPI spec."</p>
+                <p class="lead">"Apply "<code>"charter.toml"</code>". MCP, REST, docs, and OpenAPI come with it."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>
@@ -118,9 +117,9 @@ pub async fn closing_cta() -> Result<impl View> {
                     aria-hidden="true"
                 >
             </picture>
-            <h2>"Describe resources. Apply the file."</h2>
-            <p>"Put them in "<code>"charter.toml"</code>" if you want them in version control. Apply that file to the runtime, and Charter serves the API, together with reference docs and an OpenAPI spec."</p>
-            <p>"The same "<code>"charter"</code>" binary runs local development and production."</p>
+            <h2>"Deploy the runtime. Apply the file."</h2>
+            <p>"Describe resources and fields in "<code>"charter.toml"</code>". "<code>"charter export"</code>" writes the live definition. "<code>"charter import config"</code>" applies it."</p>
+            <p>"The same "<code>"charter"</code>" binary, and the container image, run "<code>"charter dev"</code>" for local development and "<code>"charter serve"</code>" in production."</p>
             <div class="actions">
                 <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
             </div>
@@ -175,7 +174,7 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"MCP to build, MCP to serve."</h2>
                     <p>
-                        "Admin MCP ("<code>"charter mcp"</code>" and "<code>"/mcp"</code>") creates resources, fields, and permissions. Resource MCP ("<code>"charter mcp api"</code>" and "<code>"/v1/mcp"</code>") is the server that agents call to read and write records, under the same roles as REST."
+                        "Operators use Admin MCP ("<code>"charter mcp"</code>" and "<code>"/mcp"</code>") to create resources, fields, permissions, and webhooks, and to list users. End-user agents use Resource MCP ("<code>"charter mcp api"</code>" and "<code>"/v1/mcp"</code>") to read and write records, under the same roles as REST."
                     </p>
                 </div>
                 <div class="proof">
@@ -193,7 +192,7 @@ async fn pillars() -> Result<impl View> {
                 <div class="pillar-copy">
                     <h2>"Apply a config file to change the API."</h2>
                     <p>
-                        "Resources, fields, and permissions can live in one "<code>"charter.toml"</code>". Put that file in version control if you want, or leave it alone. Apply it to the runtime, and the API updates. The same definition fills reference docs and an OpenAPI spec at "<code>"/docs"</code>", "<code>"/openapi.json"</code>", "<code>"/openapi.yaml"</code>", and "<code>"/llms.txt"</code>"."
+                        "Resources, fields, and permissions can live in one "<code>"charter.toml"</code>". "<code>"charter export"</code>" writes the live definition. "<code>"charter import config"</code>" reads it, and an import without "<code>"--apply"</code>" lists what would change. While "<code>"charter dev"</code>" is running, saving the file applies it. The same definition fills "<code>"/docs"</code>", "<code>"/openapi.json"</code>", "<code>"/openapi.yaml"</code>", and "<code>"/llms.txt"</code>"."
                     </p>
                 </div>
                 <div class="proof">

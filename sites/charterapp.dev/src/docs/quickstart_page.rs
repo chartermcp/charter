@@ -21,7 +21,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
     let run = "charter dev".to_owned();
     let run_docker = docker_dev();
     let banner = format!(
-        "  Charter v{CHARTER_RELEASE} (dev)\n    ✓ REST      http://localhost:3000/v1\n    ✓ OpenAPI   http://localhost:3000/openapi.json\n    ✓ Docs      http://localhost:3000/docs\n    ✓ LLMs      http://localhost:3000/llms.txt\n    ✓ MCP       http://localhost:3000/mcp\n    ✓ Worker    queues: default, imports, webhooks"
+        "  Charter v{CHARTER_RELEASE} (dev)\n    ✓ REST      http://localhost:3000/v1\n    ✓ OpenAPI   http://localhost:3000/openapi.json\n    ✓ Docs      http://localhost:3000/docs\n    ✓ LLMs      http://localhost:3000/llms.txt\n    ✓ MCP       http://localhost:3000/mcp\n    ✓ MCP API   http://localhost:3000/v1/mcp\n    ✓ Worker    queues: default, imports, webhooks"
     );
     let import = "charter import config --path charter.toml\ncharter import config --path charter.toml --apply".to_owned();
     let import_docker = format!("{}\n{}", docker_import(), docker_import_apply());
@@ -38,7 +38,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
         <article class="article">
             <span class="eyebrow">"Get started"</span>
             <h1>"Quickstart"</h1>
-            <p class="lead">"Set up a project, run Charter locally and connect an agent."</p>
+            <p class="lead">"Set up a project, run "<code>"charter dev"</code>", apply "<code>"charter.toml"</code>", and connect an operator agent with "<code>"charter mcp"</code>"."</p>
 
             install_method_tabs(selected: selected)
             <p
