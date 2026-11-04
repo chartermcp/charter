@@ -10,6 +10,17 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added an OpenTelemetry docs guide for exporting traces, metrics, and logs to
+  an OTLP endpoint, and listed OpenTelemetry on the homepage feature grid.
+- Added a Laravel-shaped outbound mail stack (`MAIL_MAILER` = `smtp` | `log`)
+  with a `mail` queue job for invitation delivery.
+- Added Pro organizations, membership, email invitations, and org-scoped OIDC
+  SSO under `/api/orgs`, with console pages, `charter org` CLI, and
+  `CHARTER_DISABLE_ORGANIZATIONS`, `CHARTER_DISABLE_INVITATIONS`, and
+  `CHARTER_DISABLE_SSO` (default on).
+- Documented organizations, invitations, SSO, and mail on charterapp.dev; Pro
+  pricing now lists organizations and invitations (control plane removed until
+  that feature ships).
 - Added a Requirements docs page for Postgres, `DATABASE_URL`, and the database
   role privileges Charter needs.
 - Added Server-Sent Events on `GET /v1/{resource}` and `GET /v1/{resource}/{id}`
@@ -44,6 +55,12 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- Fixed org SSO so callback redirects honor trusted origins (or same-site
+  relative paths), IdP emails must be verified and on the provider domain list,
+  operator accounts cannot be linked through SSO, and OIDC discovery/token/
+  userinfo requests refuse non-public URLs.
+- Fixed invitation resend so accepted invitations are rejected and a failed
+  token update does not queue a useless email.
 - Fixed Server-Sent Events list filters so `contains` / `starts_with` /
   `ends_with` match the same ILIKE patterns as JSON:API GET, `neq` / `nin`
   treat missing or null attributes like SQL, out-of-scope `before` / `after`

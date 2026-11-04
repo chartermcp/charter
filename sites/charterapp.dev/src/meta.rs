@@ -30,7 +30,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
     let meta = match path {
         "/" => page(
             "Charter — The API runtime built for MCP",
-            "Apply charter.toml. MCP, REST, docs, and OpenAPI come with the runtime.",
+            "Apply charter.toml. MCP, REST, docs, OpenAPI, and OpenTelemetry come with the runtime.",
         ),
         "/changelog" => page("Changelog — Charter", "Charter releases and their notes."),
         "/pricing" => PageMeta {
@@ -78,6 +78,22 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
             "CLI — Charter docs",
             "Every Charter CLI command, with its global flags.",
         ),
+        "/docs/organizations" => page(
+            "Organizations — Charter docs",
+            "Platform organizations and membership on the Pro binary.",
+        ),
+        "/docs/invitations" => page(
+            "Invitations — Charter docs",
+            "Invite people to a Pro organization by email.",
+        ),
+        "/docs/sso" => page(
+            "SSO — Charter docs",
+            "Organization-scoped OpenID Connect single sign-on on Pro.",
+        ),
+        "/docs/mail" => page(
+            "Mail — Charter docs",
+            "Outbound email settings for invitations (SMTP or log).",
+        ),
         "/docs/openapi" => page(
             "OpenAPI — Charter docs",
             "Where Charter serves OpenAPI 3.1 and how to include registry paths.",
@@ -97,6 +113,10 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         "/docs/environment-variables" => page(
             "Environment variables — Charter docs",
             "Environment variables Charter reads at runtime.",
+        ),
+        "/docs/opentelemetry" => page(
+            "OpenTelemetry — Charter docs",
+            "Export Charter traces, metrics, and logs to an OTLP endpoint.",
         ),
         "/docs/docker" => page(
             "Deploy with Docker — Charter docs",
@@ -132,11 +152,16 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         "/docs/mcp" => Some("mcp"),
         "/docs/rest-api" => Some("rest-api"),
         "/docs/cli" => Some("cli"),
+        "/docs/organizations" => Some("organizations"),
+        "/docs/invitations" => Some("invitations"),
+        "/docs/sso" => Some("sso"),
         "/docs/openapi" => Some("openapi"),
         "/docs/realtime" => Some("realtime"),
         "/docs/webhooks" => Some("webhooks"),
         "/docs/errors" => Some("errors"),
         "/docs/environment-variables" => Some("environment-variables"),
+        "/docs/mail" => Some("mail"),
+        "/docs/opentelemetry" => Some("opentelemetry"),
         "/docs/docker" => Some("docker"),
         "/docs/install-on-ubuntu" => Some("install-on-ubuntu"),
         "/docs/mutual-tls-cloudflare" | "/docs/vps-setup" => Some("mutual-tls-cloudflare"),

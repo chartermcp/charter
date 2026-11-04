@@ -14,7 +14,9 @@ Source brief: Paid Features (Oct 2026). The hidden `/pricing/` page lists Free a
 | [003](003-web-console.md) | Pro | Web Console — browser admin UI |
 | [004](004-multi-user-collaboration.md) | Pro | Multi-user collaboration on one deployment |
 | [005](005-control-plane.md) | Pro | Control plane across deployments |
-| [006](006-sso.md) | Pro | Single sign-on for the console |
+| [006](006-sso.md) | Pro | Single sign-on for the console (OIDC) |
+| [015](015-organizations.md) | Pro | Organizations and membership |
+| [016](016-invitations.md) | Pro | Organization invitations (email) |
 | [007](007-identity-federation.md) | Enterprise | Identity federation (OIDC and SAML) |
 | [008](008-governance-compliance.md) | Enterprise | Governance and compliance reporting |
 | [009](009-air-gapped-licensing.md) | Enterprise | Air-gapped licensing (offline-first, never fail-closed) |

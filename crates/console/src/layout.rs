@@ -40,6 +40,7 @@ enum Nav {
     Roles,
     Permissions,
     Users,
+    Organizations,
     Audit,
     Logs,
     Settings,
@@ -51,8 +52,9 @@ pub(crate) async fn console_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View>
     let state: &ConsoleState = app_context(cx);
     let display_name = state.display_name.clone();
     let version = state.version;
+    let show_organizations = state.org_features.organizations;
     let path = uri(cx).path().trim_end_matches('/').to_owned();
-    let signing_in = path == "/console/sign-in";
+    let guest = path == "/console/sign-in" || path == "/console/invitations/accept";
     let title = if display_name.is_empty() {
         "Console".to_owned()
     } else {
@@ -61,7 +63,7 @@ pub(crate) async fn console_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View>
     let bits = usize::BITS.to_string();
 
     let viewer = state.host.viewer(headers(cx)).await.map_err(lift)?;
-    if !signing_in && viewer.is_none() {
+    if !guest && viewer.is_none() {
         return Err(redirect("/console/sign-in").into());
     }
 
@@ -74,7 +76,7 @@ pub(crate) async fn console_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View>
     let crumbs = breadcrumbs(&path);
 
     let brand = display_name.clone();
-    if signing_in {
+    if guest {
         Ok(guest_document(cx, title, bits, slot).boxed())
     } else {
         Ok(shell_document(
@@ -88,6 +90,7 @@ pub(crate) async fn console_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View>
                 email,
                 role,
                 version,
+                show_organizations,
             },
             slot,
         )
@@ -104,6 +107,7 @@ struct Shell {
     email: String,
     role: Option<String>,
     version: &'static str,
+    show_organizations: bool,
 }
 
 fn resources_section(path: &str) -> bool {
@@ -119,6 +123,10 @@ fn active_nav(path: &str) -> Nav {
     }
     if resources_section(path) {
         return Nav::Resources;
+    }
+    if path == "/console/access/organizations" || path.starts_with("/console/access/organizations/")
+    {
+        return Nav::Organizations;
     }
     match path {
         "/console/mcp" => Nav::Mcp,
@@ -183,6 +191,10 @@ fn breadcrumbs(path: &str) -> Vec<Crumb> {
             label: "Users".to_owned(),
             href: None,
         }),
+        "/console/access/organizations" => crumbs.push(Crumb {
+            label: "Organizations".to_owned(),
+            href: None,
+        }),
         "/console/monitor/audit" => crumbs.push(Crumb {
             label: "Audit".to_owned(),
             href: None,
@@ -206,7 +218,18 @@ fn breadcrumbs(path: &str) -> Vec<Crumb> {
             });
         }
         _ => {
-            if let Some(rest) = path.strip_prefix("/console/registry/") {
+            if let Some(rest) = path.strip_prefix("/console/access/organizations/") {
+                if !rest.is_empty() && !rest.contains('/') {
+                    crumbs.push(Crumb {
+                        label: "Organizations".to_owned(),
+                        href: Some("/console/access/organizations".to_owned()),
+                    });
+                    crumbs.push(Crumb {
+                        label: rest.to_owned(),
+                        href: None,
+                    });
+                }
+            } else if let Some(rest) = path.strip_prefix("/console/registry/") {
                 if !rest.is_empty() && !rest.contains('/') {
                     crumbs.push(Crumb {
                         label: "Resources".to_owned(),
@@ -297,6 +320,7 @@ fn shell_document(cx: &Cx, shell: Shell, slot: Slot<'_>) -> impl View {
         email,
         role,
         version,
+        show_organizations,
     } = shell;
 
     view! { cx =>
@@ -324,7 +348,7 @@ fn shell_document(cx: &Cx, shell: Shell, slot: Slot<'_>) -> impl View {
                             )
                             sidebar_content(
                                 manage_nav(nav: nav)
-                                access_nav(nav: nav)
+                                access_nav(nav: nav, show_organizations: show_organizations)
                                 monitor_nav(nav: nav)
                                 configure_nav(nav: nav)
                             )
@@ -415,11 +439,12 @@ async fn manage_nav(nav: Nav) -> Result<impl View> {
 }
 
 #[component]
-async fn access_nav(nav: Nav) -> Result<impl View> {
+async fn access_nav(nav: Nav, show_organizations: bool) -> Result<impl View> {
     let keys = nav == Nav::Keys;
     let roles = nav == Nav::Roles;
     let permissions = nav == Nav::Permissions;
     let users = nav == Nav::Users;
+    let organizations = nav == Nav::Organizations;
     Ok(view! {
         sidebar_group(
             group_label(text: "Access")
@@ -457,6 +482,16 @@ async fn access_nav(nav: Nav) -> Result<impl View> {
                             <span>"Users"</span>
                         )
                     )
+                    if show_organizations {
+                        sidebar_menu_item(
+                            sidebar_menu_button(
+                                href: Some("/console/access/organizations"),
+                                active: organizations,
+                                icon(data: iconify_icon!("lucide:building-2"))
+                                <span>"Organizations"</span>
+                            )
+                        )
+                    }
                 )
             )
         )

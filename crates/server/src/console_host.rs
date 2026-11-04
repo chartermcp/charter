@@ -11,15 +11,18 @@ use chrono::{DateTime, Utc};
 use console::{
     ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags,
     FieldIssue, FieldSettings, FormField, ImportRun, InputKind, McpPage, McpTool, NamedId,
-    NewField, NewResource, PermissionDraft, PermissionItem, PermissionsPage, RecordForm,
-    RecordList, RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField,
-    SchemaResource, SessionUpdate, SettingItem, UserItem, Viewer, WebhookItem,
+    NewField, NewResource, OrgDetail, OrgInvitationItem, OrgItem, OrgMemberItem, OrgSsoDraft,
+    OrgSsoItem, PermissionDraft, PermissionItem, PermissionsPage, RecordForm, RecordList,
+    RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField, SchemaResource,
+    SessionUpdate, SettingItem, UserItem, Viewer, WebhookItem,
 };
 use kernel::db::DatabaseExt;
-use kernel::db::auth::CreateApiKey;
-use kernel::db::auth::UserRow;
-use kernel::db::{PermissionRow, PermissionsFilter, ResourceRow, Webhooks};
-use kernel::db::{ResourceField, ResourceWithRelations, Resources};
+use kernel::db::auth::{Accounts, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
+use kernel::db::{
+    CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, Invitations, Members,
+    OrgRole, Organizations, PermissionRow, PermissionsFilter, ResourceField, ResourceRow,
+    ResourceWithRelations, Resources, SsoProviders, Webhooks,
+};
 use kernel::ledger::{LedgerFilter, LedgerRecord};
 use kernel::registry::Permissions;
 use kernel::registry::{
@@ -39,23 +42,29 @@ use uuid::Uuid;
 use crate::handlers::auth::principal::Principal;
 use crate::handlers::auth::principal::principal_from_headers;
 use crate::handlers::auth::sign_out::{end, jar_from_headers, set_cookie_values};
+use crate::handlers::orgs::{hash_token, new_invite_token, slugify};
 use crate::middleware::resource_context::{GrantError, GrantKind, authorize};
+use crate::pro_features::ProFeatures;
 use crate::services::auth::error::AuthError;
+use crate::services::auth::password;
 use crate::services::auth::sign_in::{PasswordSignIn, establish};
 use crate::services::auth::tokens;
+use crate::services::mail::OrganizationInvite;
 use crate::state::AppState;
 
 const PAGE: i64 = 25;
 const LIST_LIMIT: i64 = 100;
+const INVITE_TTL_DAYS: i64 = 7;
 
 /// The pro console's view of [`AppState`].
 pub(crate) struct ConsoleService {
     state: AppState,
+    features: ProFeatures,
 }
 
 impl ConsoleService {
-    pub(crate) const fn new(state: AppState) -> Self {
-        Self { state }
+    pub(crate) const fn new(state: AppState, features: ProFeatures) -> Self {
+        Self { state, features }
     }
 
     fn service(&self) -> ResourceService {
@@ -872,6 +881,469 @@ impl ConsoleHost for ConsoleService {
         self.require_operator(headers).await?;
         Ok(settings_of(self.state.auth().config()))
     }
+
+    async fn organizations(&self, headers: &HeaderMap) -> Result<Vec<OrgItem>, ConsoleError> {
+        if !self.features.organizations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let principal = require_principal(&self.state, headers).await?;
+        if principal.user().is_admin() {
+            let rows = Organizations::new(self.state.db())
+                .list(LIST_LIMIT, 0)
+                .await
+                .map_err(|err| query_failed(&err))?;
+            return Ok(rows.into_iter().map(org_item).collect());
+        }
+        let memberships = Members::new(self.state.db())
+            .list_for_user(principal.user().id)
+            .await
+            .map_err(|err| query_failed(&err))?;
+        let orgs = Organizations::new(self.state.db());
+        let mut items = Vec::with_capacity(memberships.len());
+        for membership in memberships {
+            if let Some(org) = orgs
+                .get(membership.org_id)
+                .await
+                .map_err(|err| query_failed(&err))?
+            {
+                items.push(org_item(org));
+            }
+        }
+        Ok(items)
+    }
+
+    async fn create_organization(
+        &self,
+        headers: &HeaderMap,
+        name: &str,
+        slug: Option<&str>,
+    ) -> Result<OrgItem, ConsoleError> {
+        if !self.features.organizations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let principal = self.require_operator(headers).await?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ConsoleError::Invalid("Name is required.".to_owned()));
+        }
+        let slug = slug
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| slugify(name), str::to_owned);
+        let org = Organizations::new(self.state.db())
+            .create(CreateOrganization {
+                name: name.to_owned(),
+                slug,
+            })
+            .await
+            .map_err(|err| query_failed(&err))?;
+        if let Err(err) = Members::new(self.state.db())
+            .create(CreateMember {
+                org_id: org.id,
+                user_id: principal.user().id,
+                org_role: OrgRole::Owner,
+            })
+            .await
+        {
+            tracing::warn!(error = %err, "failed to add creator as org owner");
+        }
+        Ok(org_item(org))
+    }
+
+    async fn organization(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+    ) -> Result<OrgDetail, ConsoleError> {
+        if !self.features.organizations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let org_id = parse_uuid(org_id)?;
+        let principal = require_org_access(&self.state, headers, org_id, false).await?;
+        let org = Organizations::new(self.state.db())
+            .get(org_id)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .ok_or(ConsoleError::NotFound)?;
+        let can_manage = if principal.user().is_admin() {
+            true
+        } else {
+            Members::new(self.state.db())
+                .get(org_id, principal.user().id)
+                .await
+                .map_err(|err| query_failed(&err))?
+                .and_then(|member| member.role())
+                .is_some_and(OrgRole::can_manage)
+        };
+        let member_rows = Members::new(self.state.db())
+            .list_for_org(org_id)
+            .await
+            .map_err(|err| query_failed(&err))?;
+        let users = Users::new(self.state.db());
+        let mut members = Vec::with_capacity(member_rows.len());
+        for row in member_rows {
+            let user = users
+                .get(row.user_id)
+                .await
+                .map_err(|err| query_failed(&err))?;
+            let (name, email) = match user {
+                Some(user) => (user.name, user.email),
+                None => ("Unknown".to_owned(), String::new()),
+            };
+            members.push(OrgMemberItem {
+                user_id: row.user_id.to_string(),
+                name,
+                email,
+                role: row.org_role,
+            });
+        }
+        let invitations = if can_manage && self.features.invitations {
+            Invitations::new(self.state.db())
+                .list_pending_for_org(org_id)
+                .await
+                .map_err(|err| query_failed(&err))?
+                .into_iter()
+                .map(|invite| OrgInvitationItem {
+                    id: invite.id.to_string(),
+                    email: invite.email,
+                    role: invite.org_role,
+                    expires: invite.expires_at.format("%Y-%m-%d").to_string(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sso = if can_manage && self.features.sso {
+            SsoProviders::new(self.state.db())
+                .get_for_org(org_id)
+                .await
+                .map_err(|err| query_failed(&err))?
+                .map(|row| OrgSsoItem {
+                    issuer: row.issuer,
+                    client_id: row.client_id,
+                    domains: row.domains.join(", "),
+                    enabled: row.enabled,
+                })
+        } else {
+            None
+        };
+        Ok(OrgDetail {
+            org: org_item(org),
+            members,
+            invitations,
+            sso,
+            can_manage,
+            can_invite: can_manage && self.features.invitations,
+            can_sso: can_manage && self.features.sso,
+        })
+    }
+
+    async fn invite_to_organization(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        email: &str,
+        role: &str,
+    ) -> Result<(), ConsoleError> {
+        if !self.features.organizations || !self.features.invitations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let org_id = parse_uuid(org_id)?;
+        let principal = require_org_access(&self.state, headers, org_id, true).await?;
+        let email = email.trim().to_ascii_lowercase();
+        if email.is_empty() || !email.contains('@') {
+            return Err(ConsoleError::Invalid(
+                "A valid email is required.".to_owned(),
+            ));
+        }
+        let role = match role.trim() {
+            "" => OrgRole::Member,
+            raw => match OrgRole::parse(raw) {
+                Some(OrgRole::Owner) => {
+                    return Err(ConsoleError::Invalid("Cannot invite as owner.".to_owned()));
+                }
+                Some(role) => role,
+                None => {
+                    return Err(ConsoleError::Invalid(
+                        "Role must be admin or member.".to_owned(),
+                    ));
+                }
+            },
+        };
+        let org = Organizations::new(self.state.db())
+            .get(org_id)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .ok_or(ConsoleError::NotFound)?;
+        let token = new_invite_token();
+        let token_hash = hash_token(&token);
+        let expires_at = Utc::now() + chrono::Duration::days(INVITE_TTL_DAYS);
+        let invite = Invitations::new(self.state.db())
+            .create(CreateInvitation {
+                org_id,
+                email: email.clone(),
+                org_role: role,
+                token_hash,
+                invited_by: Some(principal.user().id),
+                expires_at,
+            })
+            .await
+            .map_err(|err| query_failed(&err))?;
+        queue_invite_email(
+            &self.state,
+            &org.name,
+            &invite.email,
+            role.as_str(),
+            &token,
+            expires_at,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn resend_invitation(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        invitation_id: &str,
+    ) -> Result<(), ConsoleError> {
+        if !self.features.organizations || !self.features.invitations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let org_id = parse_uuid(org_id)?;
+        let invitation_id = parse_uuid(invitation_id)?;
+        require_org_access(&self.state, headers, org_id, true).await?;
+        let invites = Invitations::new(self.state.db());
+        let invite = invites
+            .get(invitation_id)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .filter(|row| row.org_id == org_id)
+            .ok_or(ConsoleError::NotFound)?;
+        if !invite.is_pending(Utc::now()) {
+            return Err(ConsoleError::Invalid(
+                "Invitation is not pending.".to_owned(),
+            ));
+        }
+        let org = Organizations::new(self.state.db())
+            .get(org_id)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .ok_or(ConsoleError::NotFound)?;
+        let token = new_invite_token();
+        let token_hash = hash_token(&token);
+        let expires_at = Utc::now() + chrono::Duration::days(INVITE_TTL_DAYS);
+        if invites
+            .update_token(invitation_id, &token_hash, expires_at)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .is_none()
+        {
+            return Err(ConsoleError::Invalid(
+                "Invitation is not pending.".to_owned(),
+            ));
+        }
+        queue_invite_email(
+            &self.state,
+            &org.name,
+            &invite.email,
+            &invite.org_role,
+            &token,
+            expires_at,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn revoke_invitation(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        invitation_id: &str,
+    ) -> Result<(), ConsoleError> {
+        if !self.features.organizations || !self.features.invitations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let org_id = parse_uuid(org_id)?;
+        let invitation_id = parse_uuid(invitation_id)?;
+        require_org_access(&self.state, headers, org_id, true).await?;
+        match Invitations::new(self.state.db())
+            .revoke(invitation_id)
+            .await
+            .map_err(|err| query_failed(&err))?
+        {
+            Some(row) if row.org_id == org_id => Ok(()),
+            _ => Err(ConsoleError::NotFound),
+        }
+    }
+
+    async fn save_organization_sso(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        draft: OrgSsoDraft,
+    ) -> Result<(), ConsoleError> {
+        if !self.features.organizations || !self.features.sso {
+            return Err(ConsoleError::Forbidden);
+        }
+        let org_id = parse_uuid(org_id)?;
+        require_org_access(&self.state, headers, org_id, true).await?;
+        let issuer = draft.issuer.trim().to_owned();
+        let client_id = draft.client_id.trim().to_owned();
+        let client_secret = draft.client_secret.trim().to_owned();
+        if issuer.is_empty() || client_id.is_empty() || client_secret.is_empty() {
+            return Err(ConsoleError::Invalid(
+                "Issuer, client ID, and client secret are required.".to_owned(),
+            ));
+        }
+        let domains: Vec<String> = draft
+            .domains
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        if draft.enabled && domains.is_empty() {
+            return Err(ConsoleError::Invalid(
+                "Add at least one email domain before enabling SSO.".to_owned(),
+            ));
+        }
+        SsoProviders::new(self.state.db())
+            .upsert(CreateSsoProvider {
+                org_id,
+                issuer,
+                client_id,
+                client_secret,
+                domains,
+                enabled: draft.enabled,
+            })
+            .await
+            .map_err(|err| query_failed(&err))?;
+        Ok(())
+    }
+
+    async fn delete_organization_sso(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+    ) -> Result<(), ConsoleError> {
+        if !self.features.organizations || !self.features.sso {
+            return Err(ConsoleError::Forbidden);
+        }
+        let org_id = parse_uuid(org_id)?;
+        require_org_access(&self.state, headers, org_id, true).await?;
+        if SsoProviders::new(self.state.db())
+            .delete_for_org(org_id)
+            .await
+            .map_err(|err| query_failed(&err))?
+        {
+            Ok(())
+        } else {
+            Err(ConsoleError::NotFound)
+        }
+    }
+
+    async fn accept_invitation(
+        &self,
+        token: &str,
+        name: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<(), ConsoleError> {
+        if !self.features.invitations {
+            return Err(ConsoleError::Forbidden);
+        }
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(ConsoleError::Invalid("Token is required.".to_owned()));
+        }
+        let token_hash = hash_token(token);
+        let invites = Invitations::new(self.state.db());
+        let invite = invites
+            .find_by_token_hash(&token_hash)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .ok_or(ConsoleError::NotFound)?;
+        if !invite.is_pending(Utc::now()) {
+            return Err(ConsoleError::Invalid(
+                "Invitation is expired, revoked, or already accepted.".to_owned(),
+            ));
+        }
+        let role = invite.role().unwrap_or(OrgRole::Member);
+        let users = Users::new(self.state.db());
+        let existing = users
+            .find_by_email(&invite.email)
+            .await
+            .map_err(|err| query_failed(&err))?;
+        let user = if let Some(user) = existing {
+            user
+        } else {
+            let wants_password = password
+                .map(str::trim)
+                .is_some_and(|value| !value.is_empty());
+            if wants_password && !self.state.auth().config().password_policy.signup_enabled {
+                return Err(ConsoleError::Invalid(
+                    "Password signup is disabled.".to_owned(),
+                ));
+            }
+            let name = name
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map_or_else(
+                    || invite.email.split('@').next().unwrap_or("user").to_owned(),
+                    str::to_owned,
+                );
+            let created = users
+                .create(CreateUser {
+                    name,
+                    email: invite.email.clone(),
+                    email_verified: Some(true),
+                    image: None,
+                    role: Some(self.state.auth().config().default_role.clone()),
+                })
+                .await
+                .map_err(|err| query_failed(&err))?;
+            if let Some(pwd) = password.map(str::trim).filter(|value| !value.is_empty()) {
+                let hash =
+                    password::hash(pwd).map_err(|err| ConsoleError::Invalid(err.to_string()))?;
+                Accounts::new(self.state.db())
+                    .create(CreateAccount {
+                        user_id: created.id,
+                        account_id: created.id.to_string(),
+                        provider_id: "credential".to_owned(),
+                        password: Some(hash),
+                        access_token: None,
+                        refresh_token: None,
+                        id_token: None,
+                        access_token_expires_at: None,
+                        refresh_token_expires_at: None,
+                        scope: None,
+                    })
+                    .await
+                    .map_err(|err| query_failed(&err))?;
+            }
+            created
+        };
+        if Members::new(self.state.db())
+            .get(invite.org_id, user.id)
+            .await
+            .map_err(|err| query_failed(&err))?
+            .is_none()
+        {
+            Members::new(self.state.db())
+                .create(CreateMember {
+                    org_id: invite.org_id,
+                    user_id: user.id,
+                    org_role: role,
+                })
+                .await
+                .map_err(|err| query_failed(&err))?;
+        }
+        invites
+            .mark_accepted(invite.id)
+            .await
+            .map_err(|err| query_failed(&err))?;
+        Ok(())
+    }
 }
 
 /// Build the console router for `state`.
@@ -879,8 +1351,18 @@ pub fn console_router(
     state: AppState,
     display_name: String,
     version: &'static str,
+    features: ProFeatures,
 ) -> axum::Router {
-    console::router(Arc::new(ConsoleService::new(state)), display_name, version)
+    console::router(
+        Arc::new(ConsoleService::new(state, features)),
+        display_name,
+        version,
+        console::OrgFeatures {
+            organizations: features.organizations,
+            invitations: features.invitations,
+            sso: features.sso,
+        },
+    )
 }
 
 /// Whether `CHARTER_DISABLE_CONSOLE` asks for the console to stay unmounted.
@@ -1115,6 +1597,65 @@ fn oauth_providers(providers: &crate::services::auth::oauth::OAuthProviders) -> 
 fn query_failed(err: &dyn std::fmt::Display) -> ConsoleError {
     tracing::error!(error = %err, "console query failed");
     ConsoleError::Unavailable
+}
+
+fn parse_uuid(raw: &str) -> Result<Uuid, ConsoleError> {
+    Uuid::parse_str(raw.trim()).map_err(|_| ConsoleError::NotFound)
+}
+
+fn org_item(org: kernel::db::OrganizationRow) -> OrgItem {
+    OrgItem {
+        id: org.id.to_string(),
+        name: org.name,
+        slug: org.slug,
+    }
+}
+
+async fn require_org_access(
+    state: &AppState,
+    headers: &HeaderMap,
+    org_id: Uuid,
+    manage: bool,
+) -> Result<Principal, ConsoleError> {
+    let principal = require_principal(state, headers).await?;
+    if principal.user().is_admin() {
+        return Ok(principal);
+    }
+    let member = Members::new(state.db())
+        .get(org_id, principal.user().id)
+        .await
+        .map_err(|err| query_failed(&err))?
+        .ok_or(ConsoleError::Forbidden)?;
+    let role = member.role().ok_or(ConsoleError::Forbidden)?;
+    if manage && !role.can_manage() {
+        return Err(ConsoleError::Forbidden);
+    }
+    Ok(principal)
+}
+
+async fn queue_invite_email(
+    state: &AppState,
+    org_name: &str,
+    email: &str,
+    role: &str,
+    token: &str,
+    expires_at: DateTime<Utc>,
+) -> Result<(), ConsoleError> {
+    let accept_url = format!(
+        "{}/console/invitations/accept?token={token}",
+        state.auth().config().base_url.trim_end_matches('/')
+    );
+    let mailable = OrganizationInvite {
+        to_email: email.to_owned(),
+        org_name: org_name.to_owned(),
+        org_role: role.to_owned(),
+        accept_url,
+        expires_at: expires_at.to_rfc3339(),
+    };
+    state.mailer().queue(&mailable).await.map_err(|err| {
+        tracing::error!(error = %err, "failed to queue invite email");
+        ConsoleError::Unavailable
+    })
 }
 
 fn viewer_of(principal: &Principal) -> Viewer {

@@ -618,6 +618,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_mail_and_org_guides() {
+        let mail = parse(include_str!("../../content/docs/mail.md"));
+        assert_eq!(mail.title, "Mail");
+        assert!(mail.sections.iter().any(|s| s.title == "Choose a mailer"));
+
+        let orgs = parse(include_str!("../../content/docs/organizations.md"));
+        assert_eq!(orgs.title, "Organizations");
+
+        let invites = parse(include_str!("../../content/docs/invitations.md"));
+        assert_eq!(invites.title, "Invitations");
+
+        let sso = parse(include_str!("../../content/docs/sso.md"));
+        assert_eq!(sso.title, "SSO");
+        assert_eq!(sso.next_href.as_deref(), Some("/docs/mail/"));
+    }
+
+    #[test]
+    fn parses_opentelemetry_guide() {
+        let doc = parse(include_str!("../../content/docs/opentelemetry.md"));
+        assert_eq!(doc.title, "OpenTelemetry");
+        assert!(!doc.draft);
+        assert!(
+            doc.sections
+                .iter()
+                .any(|s| s.title == "Step 2: Set the export endpoint")
+        );
+        assert_eq!(
+            doc.next_href.as_deref(),
+            Some("/docs/environment-variables/")
+        );
+    }
+
+    #[test]
     fn parses_install_on_ubuntu_guide() {
         let src = include_str!("../../content/docs/install-on-ubuntu.md");
         let doc = parse(src);

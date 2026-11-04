@@ -26,10 +26,12 @@ mod components;
 mod home;
 mod host;
 mod import;
+mod invitations;
 mod keys;
 mod layout;
 mod logs;
 mod mcp;
+mod organizations;
 mod page_chrome;
 mod permissions;
 mod records;
@@ -55,7 +57,8 @@ use topcoat::runtime::RouterBuilderRuntimeExt;
 pub use host::{
     ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags,
     FieldIssue, FieldSettings, FormField, ImportRun, InputKind, McpPage, McpTool, NamedId,
-    NewField, NewResource, PermissionDraft, PermissionItem, PermissionsPage, RecordForm,
+    NewField, NewResource, OrgDetail, OrgFeatures, OrgInvitationItem, OrgItem, OrgMemberItem,
+    OrgSsoDraft, OrgSsoItem, PermissionDraft, PermissionItem, PermissionsPage, RecordForm,
     RecordList, RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField,
     SchemaResource, SessionUpdate, SettingItem, UserItem, Viewer, WebhookItem, disables,
 };
@@ -68,12 +71,18 @@ use state::ConsoleState;
 ///
 /// Styles and the Topcoat runtime are embedded in the binary and served from
 /// `/console/assets`. There is no asset directory beside the executable.
-pub fn router(host: Arc<dyn ConsoleHost>, display_name: String, version: &'static str) -> Router {
+pub fn router(
+    host: Arc<dyn ConsoleHost>,
+    display_name: String,
+    version: &'static str,
+    org_features: OrgFeatures,
+) -> Router {
     let topcoat = topcoat::router::Router::builder()
         .app_context(ConsoleState {
             host,
             display_name,
             version,
+            org_features,
         })
         .layout(layout::console_layout)
         .page(sign_in::sign_in_page)
@@ -91,6 +100,12 @@ pub fn router(host: Arc<dyn ConsoleHost>, display_name: String, version: &'stati
         .page(roles::roles_page)
         .page(permissions::permissions_page)
         .page(users::users_page)
+        .page(organizations::organizations_page)
+        .page(organizations::organization_page)
+        .page(organizations::organizations_submit)
+        .page(organizations::organization_submit)
+        .page(invitations::accept_page)
+        .page(invitations::accept_submit)
         .page(audit::audit_page)
         .page(logs::logs_page)
         .page(settings::settings_page)

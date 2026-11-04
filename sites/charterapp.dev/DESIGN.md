@@ -1,6 +1,6 @@
 ---
 name: Charter
-description: The API runtime built for MCP. One runtime. Apply a config file. MCP, REST, docs, and OpenAPI come with it.
+description: The API runtime built for MCP. One runtime. Apply a config file. MCP, REST, docs, OpenAPI, and OpenTelemetry come with it.
 colors:
   signal-red: "#E5483B"
   signal-red-deep: "#C93A2E"

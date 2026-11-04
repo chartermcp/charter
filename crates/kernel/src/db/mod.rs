@@ -32,6 +32,7 @@ pub mod auth;
 mod fields;
 mod imports;
 mod manager;
+pub mod orgs;
 mod permissions;
 mod query;
 pub mod queue;
@@ -56,6 +57,11 @@ pub use imports::{
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
 };
 pub use manager::{Manager, SchemaManager, needs_data_key_index, schema_manager};
+pub use orgs::{
+    CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, InvitationRow,
+    Invitations, MemberRow, Members, OrgRole, OrganizationRow, Organizations, SsoProviderRow,
+    SsoProviders, UpdateOrganization,
+};
 pub use permissions::{
     CreatePermission, PermissionRow, Permissions, PermissionsFilter, UpdatePermission,
 };

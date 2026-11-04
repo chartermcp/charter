@@ -37,7 +37,10 @@ Environment:
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]
-  CHARTER_DISABLE_CONSOLE       Leave /console unmounted (1, true, on, yes)";
+  CHARTER_DISABLE_CONSOLE       Leave /console unmounted (1, true, on, yes)
+  CHARTER_DISABLE_ORGANIZATIONS Leave /api/orgs unmounted (1, true, on, yes)
+  CHARTER_DISABLE_INVITATIONS   Disable invitation create/accept (1, true, on, yes)
+  CHARTER_DISABLE_SSO           Disable org OIDC SSO (1, true, on, yes)";
 
 /// Run the production API server
 ///
@@ -114,6 +117,21 @@ pub(crate) struct ServeArgs {
     #[cfg(feature = "pro")]
     #[arg(long, env = "CHARTER_DISABLE_CONSOLE", value_parser = crate::flags::truthy)]
     no_console: bool,
+
+    /// Disable platform organizations
+    #[cfg(feature = "pro")]
+    #[arg(long, env = "CHARTER_DISABLE_ORGANIZATIONS", value_parser = crate::flags::truthy)]
+    no_organizations: bool,
+
+    /// Disable organization invitations
+    #[cfg(feature = "pro")]
+    #[arg(long, env = "CHARTER_DISABLE_INVITATIONS", value_parser = crate::flags::truthy)]
+    no_invitations: bool,
+
+    /// Disable org-scoped OIDC SSO
+    #[cfg(feature = "pro")]
+    #[arg(long, env = "CHARTER_DISABLE_SSO", value_parser = crate::flags::truthy)]
+    no_sso: bool,
 
     /// Disable the in-process background job worker
     ///
@@ -207,6 +225,12 @@ impl ServeArgs {
                 health_addr,
                 #[cfg(feature = "pro")]
                 console_enabled: !self.no_console,
+                #[cfg(feature = "pro")]
+                organizations_enabled: !self.no_organizations,
+                #[cfg(feature = "pro")]
+                invitations_enabled: !self.no_invitations,
+                #[cfg(feature = "pro")]
+                sso_enabled: !self.no_sso,
             },
         )
         .run()?;

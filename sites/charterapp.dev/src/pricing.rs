@@ -49,16 +49,20 @@ const PRO_ONLY: &[Feature] = &[
         blurb: "Browser admin UI. Not in the free release binary.",
     },
     Feature {
-        name: "Multi-user collaboration",
-        blurb: "Shared access for a team on the same deployment.",
+        name: "Organizations",
+        blurb: "Group people on one deployment with org roles for owners, admins, and members.",
     },
     Feature {
-        name: "Control plane",
-        blurb: "Central management across deployments.",
+        name: "Invitations",
+        blurb: "Invite teammates by email; Charter delivers the accept link over SMTP.",
+    },
+    Feature {
+        name: "Multi-user collaboration",
+        blurb: "Shared access with org membership and roles on the same deployment.",
     },
     Feature {
         name: "SSO",
-        blurb: "Single sign-on for the console.",
+        blurb: "OIDC single sign-on for the console, scoped to an organization.",
     },
 ];
 
@@ -79,7 +83,7 @@ const PLANS: &[Plan] = &[
     Plan {
         name: "Pro",
         price: "Contact",
-        audience: "Teams that need the Web Console, collaboration, a control plane, and SSO.",
+        audience: "Teams that need the Web Console, organizations, invitations, and SSO.",
         cta_label: "Contact",
         cta_href: CONTACT_HREF,
         cta_class: "btn btn-primary",

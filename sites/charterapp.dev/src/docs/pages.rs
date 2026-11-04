@@ -58,6 +58,30 @@ pub async fn cli() -> Result<impl View> {
     Ok(view! { article_from_doc(doc: doc) })
 }
 
+#[page("/docs/organizations/")]
+pub async fn organizations() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/organizations.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
+#[page("/docs/invitations/")]
+pub async fn invitations() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/invitations.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
+#[page("/docs/sso/")]
+pub async fn sso() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/sso.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
+#[page("/docs/mail/")]
+pub async fn mail() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/mail.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
 #[page("/docs/openapi/")]
 pub async fn openapi() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/openapi.md"));
@@ -91,6 +115,12 @@ pub async fn requirements() -> Result<impl View> {
 #[page("/docs/environment-variables/")]
 pub async fn environment_variables() -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/environment-variables.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
+#[page("/docs/opentelemetry/")]
+pub async fn opentelemetry() -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/opentelemetry.md"));
     Ok(view! { article_from_doc(doc: doc) })
 }
 

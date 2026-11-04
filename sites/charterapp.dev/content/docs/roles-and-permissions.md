@@ -70,7 +70,7 @@ filters = [{ field = "author_id", operator = "eq", claim = "id" }]
 
 ## Authenticating requests
 
-Charter is a single instance. There is no organization or multi-tenant container. Users live in `metadata_users`.
+On the free binary, Charter is one instance: users live in `metadata_users` with no organization container. The Pro binary can add organizations, invitations, and organization-scoped OpenID Connect (OIDC) single sign-on (SSO). See [Organizations](/docs/organizations/). Permission claims on `/v1` still resolve only `id` (the caller's user UUID).
 
 Pass a credential on every `/v1` call:
 

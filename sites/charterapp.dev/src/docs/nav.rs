@@ -88,15 +88,37 @@ pub const NAV: &[NavGroup] = &[
     },
     NavGroup {
         label: Some("Manage"),
-        links: &[NavLink {
-            href: "/docs/cli/",
-            label: "CLI",
-            slug: "cli",
-        }],
+        links: &[
+            NavLink {
+                href: "/docs/cli/",
+                label: "CLI",
+                slug: "cli",
+            },
+            NavLink {
+                href: "/docs/organizations/",
+                label: "Organizations",
+                slug: "organizations",
+            },
+            NavLink {
+                href: "/docs/invitations/",
+                label: "Invitations",
+                slug: "invitations",
+            },
+            NavLink {
+                href: "/docs/sso/",
+                label: "SSO",
+                slug: "sso",
+            },
+        ],
     },
     NavGroup {
         label: Some("Guides"),
         links: &[
+            NavLink {
+                href: "/docs/opentelemetry/",
+                label: "OpenTelemetry",
+                slug: "opentelemetry",
+            },
             NavLink {
                 href: "/docs/docker/",
                 label: "Deploy with Docker",
@@ -126,6 +148,11 @@ pub const NAV: &[NavGroup] = &[
                 href: "/docs/environment-variables/",
                 label: "Environment variables",
                 slug: "environment-variables",
+            },
+            NavLink {
+                href: "/docs/mail/",
+                label: "Mail",
+                slug: "mail",
             },
             NavLink {
                 href: "/docs/errors/",

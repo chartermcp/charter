@@ -91,6 +91,9 @@ though it never sees the flag.
 | `CHARTER_DISABLE_REGISTRY` | `--no-registry` | `false` | the `/registry` registry plane |
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` and `/v1/mcp` |
 | `CHARTER_DISABLE_CONSOLE` | `--no-console` | `false` | `/console`. Only in the `charter-pro` build; release binaries have no console. |
+| `CHARTER_DISABLE_ORGANIZATIONS` | `--no-organizations` | `false` | `/api/orgs`. Pro only. When off, invitations and org SSO are forced off too. |
+| `CHARTER_DISABLE_INVITATIONS` | `--no-invitations` | `false` | Invitation create/accept/resend. Pro only; requires organizations. |
+| `CHARTER_DISABLE_SSO` | `--no-sso` | `false` | Org OIDC SSO settings and `/api/orgs/sso/*`. Pro only; requires organizations. |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 
 ## Control plane
@@ -148,6 +151,29 @@ client secret are set. Either half missing leaves it off, with no warning.
 
 The three URL overrides exist for staging identity providers and test mocks. Scopes are fixed.
 
+## Mail
+
+Outbound email for invitations (and future verification). Laravel-shaped: pick a
+mailer, set a global From, and configure that transport. The `mail` queue
+delivers via [`MailSendJob`](../crates/server/src/jobs/mail_send.rs).
+
+| Variable | Default | Controls |
+| --- | --- | --- |
+| `MAIL_MAILER` | `log` | `smtp` or `log`. `log` writes to tracing (local default). |
+| `MAIL_FROM_ADDRESS` | unset | Required when `MAIL_MAILER=smtp`. |
+| `MAIL_FROM_NAME` | `Charter` | Display name on the From header when an address is set. |
+| `MAIL_URL` | unset | Optional SMTP DSN (`smtp://` or `smtps://`). When set, it wins over the discrete host variables. |
+| `MAIL_HOST` | `127.0.0.1` | SMTP host when `MAIL_URL` is unset. |
+| `MAIL_PORT` | `587` | SMTP port. |
+| `MAIL_USERNAME` | unset | SMTP username. |
+| `MAIL_PASSWORD` | unset | SMTP password. |
+| `MAIL_SCHEME` | `auto` | `smtp`, `smtps`, or `auto` (smtps when the port is 465). |
+| `MAIL_EHLO_DOMAIN` | host of `CHARTER_BASE_URL` when set | SMTP EHLO / HELO domain. |
+
+Production Pro installs with invitations enabled must use `MAIL_MAILER=smtp` with a
+valid From and SMTP settings, or `charter serve` refuses to start. Native SES API
+is not a v1 driver; point `MAIL_*` at an SES SMTP endpoint if needed.
+
 ## Webhooks
 
 | Variable | Default | Controls |
@@ -175,6 +201,8 @@ The three URL overrides exist for staging identity providers and test mocks. Sco
 | `CHARTER_MCP_STRICT` | `false` | Narrows the server to protocol `2026-07-28` and rejects older clients. |
 
 ## Telemetry
+
+Public setup guide: [OpenTelemetry](https://charterapp.dev/docs/opentelemetry/).
 
 | Variable | Default | Controls |
 | --- | --- | --- |

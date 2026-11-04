@@ -67,6 +67,9 @@ Each of these removes routes from the server. They all default to off.
 - `CHARTER_DISABLE_REGISTRY` (`--no-registry`) removes `/registry`
 - `CHARTER_DISABLE_MCP_SERVER` (`--no-mcp`) removes `/mcp` and `/v1/mcp`
 - `CHARTER_DISABLE_CONSOLE` (`--no-console`) removes `/console`, in builds that include the console
+- `CHARTER_DISABLE_ORGANIZATIONS` (`--no-organizations`) removes `/api/orgs` on Pro builds (also turns off invitations and org SSO)
+- `CHARTER_DISABLE_INVITATIONS` (`--no-invitations`) disables invitation create/accept on Pro builds
+- `CHARTER_DISABLE_SSO` (`--no-sso`) disables org OIDC SSO on Pro builds
 - `CHARTER_DISABLE_SCHEMA_INIT` (`--no-schema-init`) stops Charter creating tables at startup, for databases you migrate separately. Both `charter serve` and `charter mcp` read it
 
 ## Environment and signing keys
@@ -107,6 +110,18 @@ A provider turns on only when both its client ID and its secret are set. If eith
 - `AUTH_GITHUB_CLIENT_ID` and `AUTH_GITHUB_CLIENT_SECRET` turn on GitHub sign-in
 - `AUTH_GOOGLE_AUTH_URL`, `AUTH_GOOGLE_TOKEN_URL` and `AUTH_GOOGLE_USERINFO_URL` point Google sign-in at different endpoints, such as a staging or test identity provider. GitHub has the same three, starting `AUTH_GITHUB_`
 
+## Mail
+
+Outbound email for organization invitations. Choose a mailer, set a From address, and configure that transport.
+
+- `MAIL_MAILER` — `smtp` or `log` (default; writes to logs)
+- `MAIL_FROM_ADDRESS` — required when `MAIL_MAILER=smtp`
+- `MAIL_FROM_NAME` — defaults to `Charter`
+- `MAIL_URL` — optional SMTP DSN; when set, wins over the host variables
+- `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SCHEME`, `MAIL_EHLO_DOMAIN` — SMTP settings
+
+Production Pro installs with invitations enabled need `MAIL_MAILER=smtp` and a valid From, or the server will not start.
+
 ## Webhooks
 
 - `CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS` lets webhooks reach loopback, private and link-local addresses, which Charter blocks by default
@@ -131,6 +146,8 @@ A provider turns on only when both its client ID and its secret are set. If eith
 - `CHARTER_MCP_STRICT` makes Charter accept only clients on MCP protocol `2026-07-28`. Off by default
 
 ## Telemetry and logs
+
+Step-by-step export setup: [OpenTelemetry](/docs/opentelemetry/).
 
 - `OTEL_EXPORTER_OTLP_ENDPOINT` sends traces, metrics and logs to this OpenTelemetry endpoint. When it's unset, logs only go to stderr. If the exporter fails to start, Charter logs a warning and keeps running
 - `RUST_LOG` sets log filters, such as `info,charter_server=debug`. The default is `info`, or `debug` with `-v` and `trace` with `-vv`. A valid `RUST_LOG` overrides `-v`. Charter ignores an invalid one

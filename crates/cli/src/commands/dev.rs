@@ -230,6 +230,12 @@ impl DevArgs {
                 health_addr: None,
                 #[cfg(feature = "pro")]
                 console_enabled: true,
+                #[cfg(feature = "pro")]
+                organizations_enabled: !server::organizations_disabled_from_env(),
+                #[cfg(feature = "pro")]
+                invitations_enabled: !server::invitations_disabled_from_env(),
+                #[cfg(feature = "pro")]
+                sso_enabled: !server::sso_disabled_from_env(),
             },
         )
         .run()?;

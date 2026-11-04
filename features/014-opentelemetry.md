@@ -3,7 +3,7 @@
 | Metadata | Value |
 | --- | --- |
 | ID | 014 |
-| Status | Decided |
+| Status | Done |
 | Plan | Charter |
 | Tags | observability, free |
 

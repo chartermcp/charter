@@ -12,6 +12,8 @@ mod import;
 pub(crate) mod keys;
 mod mcp;
 mod migrate;
+#[cfg(feature = "pro")]
+mod org;
 mod permissions;
 mod resources;
 mod roles;
@@ -32,6 +34,8 @@ pub(crate) use health::HealthArgs;
 pub(crate) use import::ImportArgs;
 pub(crate) use mcp::McpArgs;
 pub(crate) use migrate::MigrateArgs;
+#[cfg(feature = "pro")]
+pub(crate) use org::OrgArgs;
 pub(crate) use permissions::PermissionsArgs;
 pub(crate) use resources::ResourcesArgs;
 pub(crate) use roles::RolesArgs;

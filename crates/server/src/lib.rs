@@ -18,6 +18,8 @@ mod handlers;
 mod http;
 pub mod jobs;
 mod middleware;
+#[cfg(feature = "pro")]
+pub mod pro_features;
 mod router;
 mod services;
 mod state;
@@ -32,12 +34,21 @@ pub use handlers::metadata::{
 pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
+#[cfg(feature = "pro")]
+pub use pro_features::{
+    ProFeatures, invitations_disabled_from_env, organizations_disabled_from_env,
+    sso_disabled_from_env,
+};
 pub use router::{router, router_with_v1_extra, v1_runtime_router, v1_runtime_router_with};
 pub use services::auth::PasswordPolicy;
 pub use services::auth::config::{AppEnv, AuthConfig, RuntimeProfile, generate_cookie_signing_key};
 pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};
 pub use services::control_plane::{ControlPlaneAuth, LocalAdminAuth, Operator, Unauthorized};
+pub use services::mail::{
+    Address, Body, Envelope, MailConfig, MailConfigError, MailError, Mailable, Mailer, MailerKind,
+    OrganizationInvite, OutboundMessage, SmtpConfig,
+};
 pub use state::{AppState, Backends};
 pub use tls::{ClientCertificate, TlsConfig, TlsConfigError};
 
@@ -189,6 +200,15 @@ pub struct ServerOptions {
     /// the pro build.
     #[cfg(feature = "pro")]
     pub console_enabled: bool,
+    /// Platform organizations. Cleared by `--no-organizations`. Pro only.
+    #[cfg(feature = "pro")]
+    pub organizations_enabled: bool,
+    /// Organization invitations. Cleared by `--no-invitations`. Pro only.
+    #[cfg(feature = "pro")]
+    pub invitations_enabled: bool,
+    /// Org-scoped OIDC SSO. Cleared by `--no-sso`. Pro only.
+    #[cfg(feature = "pro")]
+    pub sso_enabled: bool,
 }
 
 impl Default for ServerOptions {
@@ -208,6 +228,12 @@ impl Default for ServerOptions {
             health_addr: None,
             #[cfg(feature = "pro")]
             console_enabled: true,
+            #[cfg(feature = "pro")]
+            organizations_enabled: true,
+            #[cfg(feature = "pro")]
+            invitations_enabled: true,
+            #[cfg(feature = "pro")]
+            sso_enabled: true,
         }
     }
 }
@@ -444,8 +470,21 @@ impl Server {
             }
 
             #[cfg(feature = "pro")]
-            if self.options.console_enabled && !console_disabled_from_env() {
-                app = app.merge(console_router(state.clone(), display_name(), self.version));
+            {
+                let features = ProFeatures::new(
+                    self.options.organizations_enabled && !organizations_disabled_from_env(),
+                    self.options.invitations_enabled && !invitations_disabled_from_env(),
+                    self.options.sso_enabled && !sso_disabled_from_env(),
+                );
+                if self.options.console_enabled && !console_disabled_from_env() {
+                    app = app.merge(console_router(
+                        state.clone(),
+                        display_name(),
+                        self.version,
+                        features,
+                    ));
+                }
+                app = mount_pro_org_routes(app, features, &state, profile.app_env)?;
             }
 
             // Outermost, after every merge, so it applies to every route:
@@ -587,6 +626,32 @@ impl Server {
 /// `"CHARTER API"`, matching `.env.example`).
 fn display_name() -> String {
     std::env::var("CHARTER_API_NAME").unwrap_or_else(|_| "Charter API".to_owned())
+}
+
+/// Mount `/api/orgs` when organizations are enabled; refuse production invites without SMTP.
+#[cfg(feature = "pro")]
+fn mount_pro_org_routes(
+    mut app: Router,
+    features: ProFeatures,
+    state: &AppState,
+    app_env: AppEnv,
+) -> std::io::Result<Router> {
+    if features.invitations
+        && matches!(app_env, AppEnv::Production)
+        && !state.mailer().config().supports_invitations()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invitations require MAIL_MAILER=smtp with MAIL_FROM_ADDRESS in production",
+        ));
+    }
+    if features.organizations {
+        app = app.nest(
+            "/api/orgs",
+            handlers::orgs::router(features).with_state(state.clone()),
+        );
+    }
+    Ok(app)
 }
 
 /// Resolve once `rx` sees the shutdown flag set.

@@ -14,6 +14,7 @@ use crate::middleware::resource_cache::ResourceCache;
 use crate::services::auth::config::RuntimeProfile;
 use crate::services::auth::{AuthConfig, AuthState};
 use crate::services::control_plane::{ControlPlaneAuth, LocalAdminAuth};
+use crate::services::mail::Mailer;
 
 /// The infrastructure ports the application is built on.
 ///
@@ -51,6 +52,8 @@ pub struct AppState {
     telemetry: otel::Handle,
     /// Process-local lifecycle bus for Server-Sent Events on resource GETs.
     lifecycle_bus: crate::services::lifecycle_bus::SharedLifecycleBus,
+    /// Outbound mailer (smtp / log).
+    mailer: Mailer,
 }
 
 impl AppState {
@@ -104,6 +107,8 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), auth_config);
+        let mailer = crate::services::mail::mailer_from_env(Arc::clone(&queue))
+            .unwrap_or_else(|_| fallback_log_mailer(Arc::clone(&queue)));
         Self {
             db,
             pool,
@@ -114,6 +119,7 @@ impl AppState {
             resources: ResourceCache::new(),
             telemetry,
             lifecycle_bus: Arc::new(crate::services::lifecycle_bus::LifecycleEventBus::new()),
+            mailer,
         }
     }
 
@@ -134,6 +140,7 @@ impl AppState {
             telemetry,
         } = backends;
         let auth = AuthState::new(Arc::clone(&db), AuthConfig::from_env(profile)?);
+        let mailer = crate::services::mail::mailer_from_env(Arc::clone(&queue))?;
         Ok(Self {
             db,
             pool,
@@ -144,6 +151,7 @@ impl AppState {
             resources: ResourceCache::new(),
             telemetry,
             lifecycle_bus: Arc::new(crate::services::lifecycle_bus::LifecycleEventBus::new()),
+            mailer,
         })
     }
 
@@ -156,6 +164,8 @@ impl AppState {
         let queue: Arc<dyn Queue> =
             Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
         let auth = AuthState::new(Arc::clone(&db), config);
+        let mailer = crate::services::mail::mailer_from_env(Arc::clone(&queue))
+            .unwrap_or_else(|_| fallback_log_mailer(Arc::clone(&queue)));
         Self {
             db,
             pool,
@@ -166,6 +176,7 @@ impl AppState {
             resources: ResourceCache::new(),
             telemetry,
             lifecycle_bus: Arc::new(crate::services::lifecycle_bus::LifecycleEventBus::new()),
+            mailer,
         }
     }
 
@@ -265,6 +276,19 @@ impl AppState {
         crate::services::webhook::WebhookService::new(self.db(), self.queue(), self.telemetry())
     }
 
+    /// The outbound mailer.
+    #[must_use]
+    pub const fn mailer(&self) -> &Mailer {
+        &self.mailer
+    }
+
+    /// Replace the mailer (tests).
+    #[must_use]
+    pub fn with_mailer(mut self, mailer: Mailer) -> Self {
+        self.mailer = mailer;
+        self
+    }
+
     /// Process-local lifecycle bus for Resource MCP (same bus as REST SSE).
     pub(crate) fn shared_lifecycle_bus(
         &self,
@@ -299,6 +323,20 @@ impl crate::handlers::records::RecordsState for AppState {
     fn lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus {
         Arc::clone(&self.lifecycle_bus)
     }
+}
+
+fn fallback_log_mailer(queue: Arc<dyn Queue>) -> Mailer {
+    use crate::services::mail::transport::LogTransport;
+    use crate::services::mail::{Address, MailConfig, MailerKind};
+    Mailer::new(
+        MailConfig {
+            mailer: MailerKind::Log,
+            from: Some(Address::with_name("noreply@localhost", "Charter")),
+            smtp: None,
+        },
+        Arc::new(LogTransport),
+        queue,
+    )
 }
 
 /// Load [`AuthConfig`] from the environment, translating a validation

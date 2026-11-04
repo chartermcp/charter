@@ -49,6 +49,10 @@ const FEATURES: &[Feature] = &[
         body: "The same resource GET paths stream Server-Sent Events when `Accept` prefers `text/event-stream`: a JSON:API snapshot, then lifecycle events.",
     },
     Feature {
+        title: "OpenTelemetry",
+        body: "Set `OTEL_EXPORTER_OTLP_ENDPOINT` and Charter exports traces, metrics, and logs for HTTP and database work. [Set up export](/docs/opentelemetry/).",
+    },
+    Feature {
         title: "Config check",
         body: "Import checks the whole file first. Bad bindings and permissions are reported by name.",
     },
@@ -75,7 +79,7 @@ pub async fn page() -> Result<impl View> {
                 <div class="callout">
                     <h2>"One runtime."</h2>
                 </div>
-                <p class="lead">"Apply "<code>"charter.toml"</code>". MCP, REST, docs, and OpenAPI come with it."</p>
+                <p class="lead">"Apply "<code>"charter.toml"</code>". MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."</p>
                 <div class="actions">
                     <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>

@@ -293,6 +293,71 @@ pub struct SettingItem {
     pub value: String,
 }
 
+/// Which Pro organization features the console may show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OrgFeatures {
+    pub organizations: bool,
+    pub invitations: bool,
+    pub sso: bool,
+}
+
+/// One organization in the console list.
+#[derive(Debug, Clone)]
+pub struct OrgItem {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+}
+
+/// One membership row on an org detail page.
+#[derive(Debug, Clone)]
+pub struct OrgMemberItem {
+    pub user_id: String,
+    pub name: String,
+    pub email: String,
+    pub role: String,
+}
+
+/// A pending invitation.
+#[derive(Debug, Clone)]
+pub struct OrgInvitationItem {
+    pub id: String,
+    pub email: String,
+    pub role: String,
+    pub expires: String,
+}
+
+/// Org-scoped OIDC settings (secret never included).
+#[derive(Debug, Clone)]
+pub struct OrgSsoItem {
+    pub issuer: String,
+    pub client_id: String,
+    pub domains: String,
+    pub enabled: bool,
+}
+
+/// Full org detail for the console.
+#[derive(Debug, Clone)]
+pub struct OrgDetail {
+    pub org: OrgItem,
+    pub members: Vec<OrgMemberItem>,
+    pub invitations: Vec<OrgInvitationItem>,
+    pub sso: Option<OrgSsoItem>,
+    pub can_manage: bool,
+    pub can_invite: bool,
+    pub can_sso: bool,
+}
+
+/// Fields to create or replace an org SSO provider.
+#[derive(Debug, Clone)]
+pub struct OrgSsoDraft {
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub domains: String,
+    pub enabled: bool,
+}
+
 /// `Set-Cookie` header values from sign-in or sign-out.
 #[derive(Debug, Clone)]
 pub struct SessionUpdate {
@@ -475,6 +540,72 @@ pub trait ConsoleHost: Send + Sync + 'static {
 
     /// Process settings, with secrets left out. Operators only.
     async fn settings(&self, headers: &HeaderMap) -> Result<Vec<SettingItem>, ConsoleError>;
+
+    /// Organizations the caller can see (all for operators; memberships otherwise).
+    async fn organizations(&self, headers: &HeaderMap) -> Result<Vec<OrgItem>, ConsoleError>;
+
+    /// Create an organization. Operators only.
+    async fn create_organization(
+        &self,
+        headers: &HeaderMap,
+        name: &str,
+        slug: Option<&str>,
+    ) -> Result<OrgItem, ConsoleError>;
+
+    /// Org detail with members, invitations, and SSO when enabled.
+    async fn organization(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+    ) -> Result<OrgDetail, ConsoleError>;
+
+    /// Invite by email. Managers only when invitations are on.
+    async fn invite_to_organization(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        email: &str,
+        role: &str,
+    ) -> Result<(), ConsoleError>;
+
+    /// Resend a pending invitation email.
+    async fn resend_invitation(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        invitation_id: &str,
+    ) -> Result<(), ConsoleError>;
+
+    /// Revoke a pending invitation.
+    async fn revoke_invitation(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        invitation_id: &str,
+    ) -> Result<(), ConsoleError>;
+
+    /// Save org SSO settings.
+    async fn save_organization_sso(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+        draft: OrgSsoDraft,
+    ) -> Result<(), ConsoleError>;
+
+    /// Remove org SSO settings.
+    async fn delete_organization_sso(
+        &self,
+        headers: &HeaderMap,
+        org_id: &str,
+    ) -> Result<(), ConsoleError>;
+
+    /// Accept an invitation token (creates/links the user when needed).
+    async fn accept_invitation(
+        &self,
+        token: &str,
+        name: Option<&str>,
+        password: Option<&str>,
+    ) -> Result<(), ConsoleError>;
 }
 
 /// Whether `value` asks for the console to be left unmounted.
