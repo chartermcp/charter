@@ -402,6 +402,14 @@ a:hover { color: var(--text); }
   font-family: var(--font-mono); font-size: 14px; line-height: 1.7; color: var(--terminal-fg);
 }
 .doc-code code { font-size: inherit; color: inherit; padding: 0; border: 0; border-radius: 0; background: none; overflow-wrap: normal; }
+/* Syntect tokens → terminal palette (stays dark in both themes) */
+.doc-code .tok-comment { color: var(--terminal-dim); }
+.doc-code .tok-string { color: var(--terminal-ok); }
+.doc-code .tok-constant { color: var(--terminal-bright); }
+.doc-code .tok-keyword { color: var(--accent); }
+.doc-code .tok-function { color: var(--terminal-bright); font-weight: 500; }
+.doc-code .tok-type { color: var(--terminal-muted); }
+.doc-code .tok-punct { color: var(--terminal-muted); }
 
 /* Install-method tabs: text tabs with underline, not pills */
 .install-tabs { margin: 0 0 20px; }

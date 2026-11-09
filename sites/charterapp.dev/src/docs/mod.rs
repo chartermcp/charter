@@ -1,4 +1,5 @@
 pub(crate) mod article;
+pub(crate) mod highlight;
 mod install_page;
 pub(crate) mod md;
 mod nav;

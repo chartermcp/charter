@@ -1,6 +1,7 @@
 //! Install-method tabs: script, Homebrew, or container. Cookie selects the
 //! active panel on Install and Quickstart.
 
+use crate::docs::highlight::{self, Token};
 use crate::site::CHARTER_RELEASE;
 use topcoat::{
     Result,
@@ -160,7 +161,7 @@ pub async fn install_commands(selected: InstallMethod) -> Result<impl View> {
                 <code>"~/.local/bin"</code>
                 "."
             </p>
-            doc_code(code: curl_latest().to_owned())
+            doc_code(code: curl_latest().to_owned(), lang: Some("sh"))
             <p>
                 "Pin a version with "
                 <code>"CHARTER_VERSION"</code>
@@ -168,11 +169,11 @@ pub async fn install_commands(selected: InstallMethod) -> Result<impl View> {
                 <code>"CHARTER_INSTALL_DIR"</code>
                 "."
             </p>
-            doc_code(code: pin)
+            doc_code(code: pin, lang: Some("sh"))
         )
 
         install_panel(method: InstallMethod::Brew, selected: selected, primary: true,
-            doc_code(code: brew_install().to_owned())
+            doc_code(code: brew_install().to_owned(), lang: Some("sh"))
         )
 
         install_panel(method: InstallMethod::Container, selected: selected, primary: true,
@@ -181,7 +182,7 @@ pub async fn install_commands(selected: InstallMethod) -> Result<impl View> {
                 <code>"latest"</code>
                 " only moves for stable releases."
             </p>
-            doc_code(code: pull)
+            doc_code(code: pull, lang: Some("sh"))
         )
     })
 }
@@ -251,11 +252,27 @@ pub async fn install_panel(
     })
 }
 
-/// Code fence styled like docs markdown.
+/// Code fence styled like docs markdown. Pass a fence language (`sh`, `json`,
+/// …) for highlighting, or `None` for plain mono text.
 #[component]
-pub async fn doc_code(code: String) -> Result<impl View> {
+pub async fn doc_code(code: String, lang: Option<&'static str>) -> Result<impl View> {
+    let tokens = highlight::tokens(lang, &code);
     Ok(view! {
-        <pre class="doc-code" tabindex="0"><code>(code)</code></pre>
+        <pre class="doc-code" tabindex="0"><code>
+            doc_code_tokens(tokens: tokens)
+        </code></pre>
+    })
+}
+
+#[component]
+async fn doc_code_tokens(tokens: Vec<Token>) -> Result<impl View> {
+    Ok(view! {
+        for token in tokens {
+            match token.class {
+                Some(class) => { <span class=(class)>(token.text)</span> }
+                None => { (token.text) }
+            }
+        }
     })
 }
 

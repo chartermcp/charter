@@ -29,7 +29,10 @@ pub enum Block {
         headers: Vec<Vec<Inline>>,
         rows: Vec<Vec<Vec<Inline>>>,
     },
-    Code(String),
+    Code {
+        lang: Option<String>,
+        code: String,
+    },
     Cards(Vec<(String, String)>),
     Note(Note),
 }
@@ -431,7 +434,8 @@ pub fn parse(source: &str) -> DocFile {
             continue;
         }
 
-        if line.trim().starts_with("```") {
+        if let Some(info) = line.trim().strip_prefix("```") {
+            let lang = fence_lang(info);
             let mut code = Vec::new();
             for code_line in lines.by_ref() {
                 if code_line.trim() == "```" {
@@ -440,7 +444,10 @@ pub fn parse(source: &str) -> DocFile {
                 code.push(code_line);
             }
             if let Some(section) = current.as_mut() {
-                section.blocks.push(Block::Code(code.join("\n")));
+                section.blocks.push(Block::Code {
+                    lang,
+                    code: code.join("\n"),
+                });
             }
             continue;
         }
@@ -543,6 +550,16 @@ pub fn parse(source: &str) -> DocFile {
     }
 
     doc
+}
+
+/// First token of a fence info string (`sh`, `toml title=…` → `sh` / `toml`).
+fn fence_lang(info: &str) -> Option<String> {
+    let token = info.split_whitespace().next().unwrap_or("");
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_ascii_lowercase())
+    }
 }
 
 fn split_frontmatter(source: &str) -> (std::collections::HashMap<String, String>, &str) {
@@ -944,7 +961,24 @@ mod tests {
     fn parses_fences_and_lists() {
         let doc = parse("---\ntitle: T\n---\n## S\n\n```sh\ncharter dev\n```\n\n- one\n- `two`\n");
         let blocks = &doc.sections[0].blocks;
-        assert!(matches!(&blocks[0], Block::Code(code) if code == "charter dev"));
+        assert!(matches!(
+            &blocks[0],
+            Block::Code { lang: Some(lang), code } if lang == "sh" && code == "charter dev"
+        ));
         assert!(matches!(&blocks[1], Block::List(ListKind::Unordered, items) if items.len() == 2));
+    }
+
+    #[test]
+    fn keeps_fence_language_and_allows_bare_fences() {
+        let doc = parse("---\ntitle: T\n---\n## S\n\n```TOML\na = 1\n```\n\n```\nplain\n```\n");
+        let blocks = &doc.sections[0].blocks;
+        assert!(matches!(
+            &blocks[0],
+            Block::Code { lang: Some(lang), code } if lang == "toml" && code == "a = 1"
+        ));
+        assert!(matches!(
+            &blocks[1],
+            Block::Code { lang: None, code } if code == "plain"
+        ));
     }
 }

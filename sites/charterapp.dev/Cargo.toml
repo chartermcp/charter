@@ -14,3 +14,4 @@ path = "src/main.rs"
 [dependencies]
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros"] }
 topcoat = "0.10.0"
+two-face = { version = "0.5.2", default-features = false, features = ["syntect-onig"] }

@@ -1,3 +1,4 @@
+use super::highlight::{self, Token};
 use super::md::{Block, DocFile, Inline, Level, ListItem, ListKind, Note, NoteBlock, Tone};
 use super::nav::{self, NAV};
 use crate::meta::docs_slug;
@@ -132,8 +133,8 @@ async fn block_view(block: Block) -> Result<impl View> {
             Block::Table { headers, rows } => {
                 table_view(headers: headers, rows: rows)
             }
-            Block::Code(code) => {
-                <pre class="doc-code" tabindex="0"><code>(code)</code></pre>
+            Block::Code { lang, code } => {
+                code_view(lang: lang, code: code)
             }
             Block::Note(note) => {
                 note_view(note: note)
@@ -272,6 +273,29 @@ async fn table_view(headers: Vec<Vec<Inline>>, rows: Vec<Vec<Vec<Inline>>>) -> R
                 </tbody>
             </table>
         </div>
+    })
+}
+
+/// Fenced code with optional syntect highlighting.
+#[component]
+async fn code_view(lang: Option<String>, code: String) -> Result<impl View> {
+    let tokens = highlight::tokens(lang.as_deref(), &code);
+    Ok(view! {
+        <pre class="doc-code" tabindex="0"><code>
+            highlighted_tokens(tokens: tokens)
+        </code></pre>
+    })
+}
+
+#[component]
+async fn highlighted_tokens(tokens: Vec<Token>) -> Result<impl View> {
+    Ok(view! {
+        for token in tokens {
+            match token.class {
+                Some(class) => { <span class=(class)>(token.text)</span> }
+                None => { (token.text) }
+            }
+        }
     })
 }
 

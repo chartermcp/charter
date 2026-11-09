@@ -61,13 +61,13 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
                     ", and the install script checks the download against them. Check the install with:"
                 </p>
                 install_panel(method: InstallMethod::Script, selected: selected, primary: false,
-                    doc_code(code: version_cli.clone())
+                    doc_code(code: version_cli.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
-                    doc_code(code: version_cli.clone())
+                    doc_code(code: version_cli.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Container, selected: selected, primary: false,
-                    doc_code(code: version_docker)
+                    doc_code(code: version_docker, lang: Some("sh"))
                 )
             </section>
 

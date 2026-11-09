@@ -85,18 +85,18 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     "."
                 </p>
                 install_panel(method: InstallMethod::Script, selected: selected, primary: false,
-                    doc_code(code: setup.clone())
+                    doc_code(code: setup.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
-                    doc_code(code: setup.clone())
+                    doc_code(code: setup.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Container, selected: selected, primary: false,
-                    doc_code(code: setup_docker)
+                    doc_code(code: setup_docker, lang: Some("sh"))
                 )
                 <p>
                     "Start Compose so Postgres is ready:"
                 </p>
-                doc_code(code: compose)
+                doc_code(code: compose, lang: Some("sh"))
                 <details class="note note-info" open="">
                     <summary class="note-summary">
                         <span class="note-icon" aria-hidden="true"></span>
@@ -126,15 +126,15 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     " starts every local surface and creates the first operator account."
                 </p>
                 install_panel(method: InstallMethod::Script, selected: selected, primary: false,
-                    doc_code(code: run.clone())
+                    doc_code(code: run.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
-                    doc_code(code: run.clone())
+                    doc_code(code: run.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Container, selected: selected, primary: false,
-                    doc_code(code: run_docker)
+                    doc_code(code: run_docker, lang: Some("sh"))
                 )
-                doc_code(code: banner)
+                doc_code(code: banner, lang: None)
                 <details class="note note-info" open="">
                     <summary class="note-summary">
                         <span class="note-icon" aria-hidden="true"></span>
@@ -161,26 +161,26 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
                     " runs over stdio for a client that launches it."
                 </p>
                 install_panel(method: InstallMethod::Script, selected: selected, primary: false,
-                    doc_code(code: mcp.clone())
+                    doc_code(code: mcp.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
-                    doc_code(code: mcp.clone())
+                    doc_code(code: mcp.clone(), lang: Some("sh"))
                 )
                 install_panel(method: InstallMethod::Container, selected: selected, primary: false,
-                    doc_code(code: mcp_docker)
+                    doc_code(code: mcp_docker, lang: Some("sh"))
                 )
                 <p>
                     "For Claude Desktop, add this to "
                     <code>"claude_desktop_config.json"</code>
                     ":"
                 </p>
-                doc_code(code: mcp_desktop)
+                doc_code(code: mcp_desktop, lang: Some("json"))
                 <p>
                     "Paste a prompt like this into the client and let the agent build the API with Admin MCP tools. The "
                     <a href="/docs/mcp/">"MCP"</a>
                     " page lists every tool."
                 </p>
-                doc_code(code: example_prompt)
+                doc_code(code: example_prompt, lang: None)
             </section>
 
             <section>
