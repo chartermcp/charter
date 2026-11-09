@@ -533,8 +533,20 @@ jobs:
 
       - name: Install Rust ${{ env.RUST_VERSION }}
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
+          # rust-toolchain.toml lists rustfmt and clippy. GoReleaser then runs
+          # `rustup target add` for every build, and that sync installs
+          # rustfmt-preview on top of cargo-fmt and fails. The binary jobs
+          # avoid it by adding their target in this shell first, so GoReleaser's
+          # add is a no-op. Do the same here for all four release targets.
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --component rustfmt \
+            --component clippy
           rustup default "$RUST_VERSION"
+          rustup target add \
+            x86_64-unknown-linux-musl \
+            aarch64-unknown-linux-musl \
+            aarch64-apple-darwin \
+            x86_64-apple-darwin
 
       # GoReleaser's Rust builder checks for these even when
       # CHARTER_PREBUILT_DIR stages binaries built on the other runners.
