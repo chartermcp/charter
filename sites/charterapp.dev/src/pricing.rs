@@ -1,7 +1,7 @@
 //! Hidden `/pricing/` — reachable by URL, omitted from nav, noindex.
 
 use crate::home::closing_cta;
-use crate::site::DOWNLOAD_HREF;
+use crate::site::INSTALL_HREF;
 use topcoat::{
     Result,
     router::page,
@@ -73,8 +73,8 @@ const PLANS: &[Plan] = &[
         name: "Free",
         price: "Free",
         audience: "Individuals and personal projects.",
-        cta_label: "Download",
-        cta_href: DOWNLOAD_HREF,
+        cta_label: "Install",
+        cta_href: INSTALL_HREF,
         cta_class: "btn btn-ghost",
         card_class: "pricing-plan",
         features: FREE_FEATURES,

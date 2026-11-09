@@ -40,7 +40,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 - Built on standards: JSON:API response shapes, and reference docs with a generated OpenAPI spec served next to the API.
 - Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
 - Config format: TOML. `charter import config` reads it and `charter export` writes it. A `.yaml` or `.yml` path is refused. The site refers to the file as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
-- Every Download button points at a single constant (`DOWNLOAD_HREF` in `src/site.rs`).
+- Every Install button points at a single constant (`INSTALL_HREF` in `src/site.rs`).
 - Platforms: Linux x86_64/aarch64 (static musl) and macOS arm64/x86_64. No Windows build. Tarballs and `SHA256SUMS` are on `downloads.charterapp.dev`. The GitHub repo is private: never link to it from the site. Do not claim signing, notarization or SBOMs on the site until a release has shipped them.
 - Docs prose for config file, resources, roles, REST, OpenAPI, realtime, webhooks and errors matches the open binary. The admin console remains Pro-only and is not documented as available on release builds.
 
@@ -49,7 +49,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 - Name: **Charter**. Tagline: "The API runtime built for MCP." Callout: "One runtime." Supporting line: "Apply a config file. MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."
 - Voice: plain, factual and specific. Short declarative sentences that say what the product does, with no hype words. Homepage wording lives in `src/home.rs`: each pillar, feature, and closing CTA keeps its headline and a short cause→effect support line; proof blocks and docs carry the detail. Why Charter lives in `content/docs/why-charter.md`.
 - Brand marks: `mockup/brand/` → `assets/brand/` (mark on dark, mark on light, app icon). Use the SVGs as they are.
-- Navigation is Docs, Changelog and Download. There is no GitHub link.
+- Navigation is Docs, Changelog and Install. There is no GitHub link.
 
 ## Evidence on Hand
 
@@ -63,7 +63,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 1. **One definition, every interface.** Any surface that shows MCP, REST, CLI or OpenAPI should make clear that they all come from the same config.
 2. **Show the real thing.** Prefer actual `charter.toml`, terminal output and responses over abstract claims.
 3. **No invented specifics.** Install commands, flags, versions and output are copied from the real binary. Anything unconfirmed stays marked as open, not filled in with guesses.
-4. **Get developers to a running API.** Every page should lead toward Download or the next docs step.
+4. **Get developers to a running API.** Every page should lead toward Install or the next docs step.
 
 ## Accessibility & Inclusion
 

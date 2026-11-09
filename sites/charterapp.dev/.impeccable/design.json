@@ -310,8 +310,8 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Inverted solid; the one primary action (Download).",
-      "html": "<a href=\"#\" class=\"ds-btn-primary\">Download</a>",
+      "description": "Inverted solid; the one primary action (Install).",
+      "html": "<a href=\"#\" class=\"ds-btn-primary\">Install</a>",
       "css": ".ds-btn-primary{display:inline-block;padding:14px 22px;border-radius:10px;font-family:var(--font-sans);font-size:16px;font-weight:500;text-decoration:none;background:var(--text);color:var(--ink)}.ds-btn-primary:hover{background:var(--btn-primary-hover);color:var(--ink)}.ds-btn-primary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}"
     },
     {
@@ -326,8 +326,8 @@
       "name": "Header Nav",
       "kind": "nav",
       "refersTo": "nav",
-      "description": "Docs, Changelog, Download; muted at rest, bright when current.",
-      "html": "<nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Docs</a><a href=\"#\">Changelog</a><a href=\"#\">Download</a></nav>",
+      "description": "Docs, Changelog, Install; muted at rest, bright when current.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Docs</a><a href=\"#\">Changelog</a><a href=\"#\">Install</a></nav>",
       "css": ".ds-nav{display:flex;gap:20px;font-family:var(--font-sans);font-size:16px}.ds-nav a{color:var(--text-muted);text-decoration:none}.ds-nav a:hover,.ds-nav a[aria-current=page]{color:var(--text)}.ds-nav a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}"
     },
     {

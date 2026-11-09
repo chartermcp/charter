@@ -1,7 +1,7 @@
 use crate::assets::{MARK_ON_DARK, MARK_ON_LIGHT};
 use crate::docs::article::inline_view;
 use crate::docs::md::inlines;
-use crate::site::{CHARTER_RELEASE, DOWNLOAD_HREF};
+use crate::site::{CHARTER_RELEASE, INSTALL_HREF};
 use topcoat::{
     Result,
     router::page,
@@ -81,7 +81,7 @@ pub async fn page() -> Result<impl View> {
                 </div>
                 <p class="lead">"Apply "<code>"charter.toml"</code>". MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."</p>
                 <div class="actions">
-                    <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
+                    <a href=(INSTALL_HREF) class="btn btn-primary">"Install"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>
                 </div>
             </section>
@@ -128,7 +128,7 @@ pub async fn closing_cta() -> Result<impl View> {
             <h2>"Deploy the runtime. Apply the file."</h2>
             <p>"Describe the API in "<code>"charter.toml"</code>", then apply it. The same binary runs "<code>"charter dev"</code>" locally and "<code>"charter serve"</code>" in production."</p>
             <div class="actions">
-                <a href=(DOWNLOAD_HREF) class="btn btn-primary">"Download"</a>
+                <a href=(INSTALL_HREF) class="btn btn-primary">"Install"</a>
             </div>
             <p class="then">"then run "<code>"charter dev"</code></p>
         </section>

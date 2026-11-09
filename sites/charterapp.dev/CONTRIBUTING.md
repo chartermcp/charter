@@ -8,7 +8,7 @@
 | Brand marks | `mockup/brand/` → `assets/brand/` | Use SVGs as-is |
 | CSS tokens | `:root` in `assets/styles.css` | Keep token names (`--bg`, `--surface`, …) |
 | Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail. Notes are `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]` followed by `>` lines; add `-` after `]` to start one collapsed. For voice and linking, follow the `docs-writer` skill (`.agents/skills/docs-writer/`) |
-| Download links | `src/site.rs` → `DOWNLOAD_HREF` | One constant for every Download button |
+| Install links | `src/site.rs` → `INSTALL_HREF` | One constant for every Install button |
 | Deploy / domain | `wrangler.jsonc`, `DEPLOY-CLOUDFLARE.md` | Production: `https://charterapp.dev` |
 | Hosting knobs | `HOST`, `PORT`, `SITE_ORIGIN` | Configurable; defaults suit Containers |
 
@@ -80,7 +80,7 @@ Each stub page has an **Open questions** block at the top, also listed in its fr
 
 - Tokens only: bg `#0F0A16`, surface `#191223`, line `#2A2038`, line-strong `#3F3154`, accent `#E5483B`
 - Geist + Geist Mono; nav/buttons/footer 16px; mockup copy
-- No GitHub link; nav = Docs, Changelog, Download
+- No GitHub link; nav = Docs, Changelog, Install
 - 375px: no page sideways scroll; feature rail + terminal scroll in-box
 - Below 480px: hide wordmark
 - Focus: 2px red outline; logo `aria-label`; decorative SVGs `aria-hidden`

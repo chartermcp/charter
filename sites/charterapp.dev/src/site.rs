@@ -11,8 +11,8 @@ pub const CHARTER_RELEASE: &str = "1.0.0-alpha.2";
 #[cfg_attr(not(test), allow(dead_code))]
 pub const CHARTER_RELEASE_DATE: &str = "2026-11-09";
 
-/// Shared Download target used by every Download button/link.
-pub const DOWNLOAD_HREF: &str = "/docs/install/";
+/// Shared Install target used by every Install button/link.
+pub const INSTALL_HREF: &str = "/docs/install/";
 
 /// Production origin for absolute OG URLs when `SITE_ORIGIN` is unset.
 pub const DEFAULT_SITE_ORIGIN: &str = "https://charterapp.dev";

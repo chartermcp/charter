@@ -8,6 +8,11 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed the charterapp.dev Download buttons, nav CTA, and footer link to
+  Install. They still point at `/docs/install/`.
+
 ## [1.0.0-alpha.2] - 2026-11-09
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

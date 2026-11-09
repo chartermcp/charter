@@ -277,7 +277,7 @@ Buttons are solid or outlined, with no gradient, shadow or motion.
 - **Hover:** in dark mode the fill brightens to Pure White. In light mode it deepens to Ink Black.
 - **Ghost:** a transparent fill with Bone White text and a 1px Plum Line Strong border, at the same size as the primary. On hover the border lightens to Dusk Gray and a 3% wash fills the button.
 - **Focus:** a 2px Signal Red outline offset by 3px, with a 6px radius, on every focusable element (`:focus-visible`), not only links.
-- Every Download button links to the one shared `DOWNLOAD_HREF`.
+- Every Install button links to the one shared `INSTALL_HREF`.
 
 ### Cards / Containers
 - **Feature row:** no card chrome. A two-column row with an 18px/600 title on the left and 17px/1.55 Fog Gray body on the right, capped around 62ch. Hairline Plum Line rules separate the rows. Space does the grouping; borders do not box each item.
@@ -286,7 +286,7 @@ Buttons are solid or outlined, with no gradient, shadow or motion.
 - **Empty state:** Plum Surface, 12px corners, a Plum Line border and Fog Gray text.
 
 ### Navigation
-- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Docs, Changelog, Download) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page.
+- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Docs, Changelog, Install) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page.
 - **Docs sidebar:** groups have mono uppercase Dusk Gray labels. Items are 15px with 6×10px padding and 8px corners. Hover adds a 3% white wash and the active item a 6% white wash, with weight 500 and Bone White text.
 - **Footer:** Dusk Gray text above a 1px top rule, with a 20px brand mark at 55% opacity.
 

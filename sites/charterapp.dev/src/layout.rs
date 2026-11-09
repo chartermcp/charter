@@ -4,7 +4,7 @@ use crate::assets::{
 };
 use crate::meta::{NOT_FOUND, meta_for_path};
 use crate::not_found::not_found_page;
-use crate::site::{DOWNLOAD_HREF, absolute_url};
+use crate::site::{INSTALL_HREF, absolute_url};
 use topcoat::{
     Result,
     context::Cx,
@@ -99,7 +99,7 @@ async fn site_header(path: &str) -> Result<impl View> {
                         href="/changelog/"
                         if changelog_current { aria-current="page" }
                     >"Changelog"</a>
-                    <a href=(DOWNLOAD_HREF) class="btn btn-sm btn-primary">"Download"</a>
+                    <a href=(INSTALL_HREF) class="btn btn-sm btn-primary">"Install"</a>
                 </nav>
             </div>
         </header>
@@ -137,7 +137,7 @@ async fn site_footer() -> Result<impl View> {
                 <nav aria-label="Footer">
                     <a href="/docs/">"Docs"</a>
                     <a href="/changelog/">"Changelog"</a>
-                    <a href=(DOWNLOAD_HREF)>"Download"</a>
+                    <a href=(INSTALL_HREF)>"Install"</a>
                 </nav>
             </div>
         </footer>

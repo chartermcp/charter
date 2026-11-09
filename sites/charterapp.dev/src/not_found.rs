@@ -1,6 +1,6 @@
 //! Site-wide 404: a catch-all route plus the page the root layout shows for it.
 
-use crate::site::DOWNLOAD_HREF;
+use crate::site::INSTALL_HREF;
 use topcoat::{
     Result,
     router::{StatusCode, not_found},
@@ -24,7 +24,7 @@ pub async fn not_found_page(path: &str) -> Result<impl View> {
                 <nav class="not-found-links" aria-label="Suggested pages">
                     <a href="/" class="btn btn-primary">"Home"</a>
                     <a href="/docs/" class="btn btn-ghost">"Docs"</a>
-                    <a href=(DOWNLOAD_HREF) class="btn btn-ghost">"Download"</a>
+                    <a href=(INSTALL_HREF) class="btn btn-ghost">"Install"</a>
                 </nav>
             </div>
         </main>
