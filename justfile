@@ -13,17 +13,17 @@ default:
 install:
     cargo install --path . --locked --profile fast
 
-# Fast local charter-pro into ~/.cargo/bin.
+# Fast local charter (pro features) into ~/.cargo/bin.
 install-pro:
-    cargo install --path . --locked --profile fast --bin charter-pro --features pro
+    cargo install --path . --locked --profile fast --bin charter --features pro
 
 # Size-optimized charter into ~/.cargo/bin. Same profile CI ships.
 install-release:
     cargo install --path . --locked
 
-# Size-optimized charter-pro into ~/.cargo/bin.
+# Size-optimized charter (pro features) into ~/.cargo/bin.
 install-pro-release:
-    cargo install --path . --locked --bin charter-pro --features pro
+    cargo install --path . --locked --bin charter --features pro
 
 # Fast local binary (target/fast/charter).
 build:
