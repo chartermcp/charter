@@ -1,14 +1,8 @@
+include!("../icon_stage.rs");
+
 fn main() {
     stage_icons();
     compile_css();
-}
-
-#[allow(clippy::panic)]
-fn stage_icons() {
-    topcoat::icon::iconify::BuildConfig::new()
-        .icon_set("lucide")
-        .stage()
-        .unwrap_or_else(|err| panic!("stage lucide icons: {err}"));
 }
 
 #[allow(clippy::panic)]
