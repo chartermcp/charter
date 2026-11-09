@@ -14,7 +14,7 @@ Backend developers building APIs that both agents and people call. They need an 
 
 Charter is the API runtime built for MCP. You build the API over MCP, and Charter has an automatic MCP server for the resources you define. Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want, then apply it to the runtime to change the API. Charter serves the API from that definition, with reference docs and an OpenAPI spec. The admin console is only in the separate pro build, not in release binaries.
 
-charterapp.dev is the marketing site and docs for Charter. It is in launch mode for the 1.0 alpha (current release: `1.0.0-alpha.1`, set once in `CHARTER_RELEASE` in `src/site.rs`). Success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
+charterapp.dev is the marketing site and docs for Charter. It is in launch mode for the 1.0 alpha (current release: `1.0.0-alpha.2`, set once in `CHARTER_RELEASE` in `src/site.rs`). Success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
 
 ## Positioning
 

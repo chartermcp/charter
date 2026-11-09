@@ -15,7 +15,7 @@ const INSTALL_SH_TEMPLATE = `#!/bin/sh
 #
 # Optional environment:
 #   CHARTER_INSTALL_DIR  Install directory (default: ~/.local/bin)
-#   CHARTER_VERSION      Pin a version (e.g. 1.0.0-alpha.1); skips latest.json
+#   CHARTER_VERSION      Pin a version (e.g. 1.0.0-alpha.2); skips latest.json
 #   CHARTER_BASE_URL     Override CDN base (default: ${BASE_URL_PLACEHOLDER})
 
 set -eu

@@ -5,6 +5,8 @@
 # Release-job staging. Gitignored so GoReleaser's dirty-tree check ignores them.
 /prebuilt
 /sboms
+/incoming
+/release-notes.md
 # Local SBOMs from `just sbom` / cargo-cyclonedx.
 /*.cdx.json
 .env

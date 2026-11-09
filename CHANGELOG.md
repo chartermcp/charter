@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+## [1.0.0-alpha.2] - 2026-11-09
+
+Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
+
 ### Added
 
 - Added an OpenTelemetry docs guide for exporting traces, metrics, and logs to

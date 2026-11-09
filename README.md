@@ -2,7 +2,7 @@
 
 Charter is a CLI-first API runtime. One binary runs local development and production. You define your resources, their fields, and your validation rules, and Charter generates the REST API, an OpenAPI spec, human-readable docs, roles, and permissions from that one definition. There are no hand-written controllers and no endpoint boilerplate, so the schema and the docs can't drift apart. It works the same whether a person or an AI agent is driving it.
 
-> **Status: 1.0.0-alpha.1.** This is the first public alpha. The config format, the REST and MCP surfaces and the CLI may still change before 1.0.0, and there is no compatibility promise until then. See [CHANGELOG.md](CHANGELOG.md).
+> **Status: 1.0.0-alpha.2.** This is a public alpha. The config format, the REST and MCP surfaces and the CLI may still change before 1.0.0, and there is no compatibility promise until then. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Getting started
 
@@ -139,7 +139,7 @@ brew tap snaapi/charter
 brew install --cask charter
 ```
 
-Without Homebrew (set `CHARTER_VERSION=1.0.0-alpha.1` to pin a version):
+Without Homebrew (set `CHARTER_VERSION=1.0.0-alpha.2` to pin a version):
 
 ```sh
 curl -fsSL https://charterapp.dev/install.sh | sh
@@ -148,7 +148,7 @@ curl -fsSL https://charterapp.dev/install.sh | sh
 Container image (prereleases only get their exact version tag; `latest` tracks stable releases):
 
 ```sh
-docker pull ghcr.io/snaapi/charter:1.0.0-alpha.1
+docker pull ghcr.io/snaapi/charter:1.0.0-alpha.2
 ```
 
 Release builds don't include the admin console; it's part of the separate `charter-pro` build.

@@ -4,7 +4,7 @@ Charter is a CLI-first API runtime. You define resources, fields, and validation
 
 **Product:** https://www.snaapi.co/products/charter
 
-**Status:** 1.0.0-alpha.1, the first public alpha. The config format and interfaces may still change before 1.0.0.
+**Status:** 1.0.0-alpha.2, a public alpha. The config format and interfaces may still change before 1.0.0.
 
 ## Install
 
