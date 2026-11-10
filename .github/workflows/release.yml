@@ -8,9 +8,12 @@
 #   3. a multi-arch image on GHCR, assembled from those same binaries, plus a
 #      Syft SBOM covering the base image layers cargo-cyclonedx cannot see
 #   4. a GoReleaser publish: GitHub Release (tarballs, per-target `.cdx.json`
-#      SBOMs, SHA256SUMS, cosign signatures). Homebrew cask push is off until
-#      HOMEBREW_TAP_GITHUB_TOKEN is configured (see docs/RELEASING.md).
-#   5. the same signed dist tree on Cloudflare R2 (`downloads.charterapp.dev`)
+#      SBOMs, SHA256SUMS, cosign signatures). The Homebrew cask is rendered
+#      and not pushed (`skip_upload: true`)
+#   5. the same signed dist tree on Cloudflare R2 (`downloads.charterapp.dev`),
+#      then a check that the public URLs return 200
+#   6. the Homebrew cask commit on snaapi/homebrew-charter, only after that
+#      check and only for a promoted tag (stable, alpha, beta)
 #
 # GitHub Attestations (`actions/attest`, `actions/attest-build-provenance`) are
 # deliberately omitted: that feature is unavailable on the private snaapi org
@@ -28,11 +31,14 @@
 #     blog post or from memory.
 #   - Credentials are mostly ephemeral: the job-scoped GITHUB_TOKEN and OIDC
 #     identity tokens. Cosign signs keyless, so there is no private key to leak.
-#     The long-lived exceptions are confined to the `release` job: the R2
-#     upload (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT_URL` /
-#     `R2_BUCKET`). Those secrets must never be referenced from `binaries` or
-#     any other job. Apple signing and the Homebrew tap token are not wired
-#     yet; see docs/RELEASING.md.
+#     The long-lived exceptions are confined to the `release` job:
+#     the R2 upload (`R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` /
+#     `R2_ENDPOINT_URL` / `R2_BUCKET`) and `HOMEBREW_TAP_GITHUB_TOKEN` (a PAT
+#     that can push snaapi/homebrew-charter; GITHUB_TOKEN cannot). The tap
+#     token is referenced only by the cask step that runs after the public
+#     URL check. Those secrets must never be referenced from `binaries` or
+#     any other job.
+#     Apple Developer ID signing is not wired yet; see docs/RELEASING.md.
 #   - `permissions` is empty at the top level and widened per job, so the
 #     binary builds never see a token that can write packages or contents.
 #   - The tag name reaches `run:` blocks through `env:`, never as a `${{ }}`
@@ -465,31 +471,37 @@ jobs:
 
     steps:
       # fetch-depth 0 so GoReleaser can see the tag and write the changelog.
-      # Credentials stay off: the GitHub Release uses GITHUB_TOKEN below.
+      # Credentials stay off. The GitHub Release uses GITHUB_TOKEN in the
+      # GoReleaser step. The tap push is a later step and uses
+      # HOMEBREW_TAP_GITHUB_TOKEN. GITHUB_TOKEN cannot push to another
+      # repository.
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # Fail closed before publishing. A missing R2 secret must not leave a
-      # GitHub Release whose download URLs point nowhere, or a Rekor entry for
-      # a release that will not ship. Homebrew tap push is separate and off.
+      # Fail closed before publishing. A missing tap token or R2 secret must
+      # not leave a GitHub Release whose Homebrew cask points nowhere, or a
+      # Rekor entry for a release that will not ship.
       - name: Require publish secrets
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
         run: |
           missing=
           [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} R2_ACCESS_KEY_ID"
           [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || missing="${missing} R2_SECRET_ACCESS_KEY"
           [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} R2_ENDPOINT_URL"
           [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
+          [ -n "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ] || missing="${missing} HOMEBREW_TAP_GITHUB_TOKEN"
           if [ -n "$missing" ]; then
             echo "Missing required repository secrets:${missing}" >&2
             echo "Configure them on snaapi/charter before pushing a release tag." >&2
+            echo "HOMEBREW_TAP_GITHUB_TOKEN needs contents:write on snaapi/homebrew-charter." >&2
             exit 1
           fi
 
@@ -609,17 +621,17 @@ jobs:
           # Otherwise GoReleaser picks among every tag on HEAD, which can be a
           # stray bare tag on the same commit.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
-          CHARTER_PROMOTE: ${{ needs.guard.outputs.promote }}
           GITHUB_TOKEN: ${{ github.token }}
           CHARTER_PREBUILT_DIR: ${{ github.workspace }}/prebuilt
 
-      # Mirror the signed artifacts to Cloudflare R2 under <tag>/ so
-      # https://downloads.charterapp.dev/vX.Y.Z/… matches the Homebrew cask.
-      # Copy an explicit set: dist/ also holds metadata.json, which is not a
-      # release artifact. GoReleaser's S3 publisher can report success when
-      # the credentials are wrong, so this step is the upload. Stable tags also
-      # refresh latest.json last (curl|sh resolves via that manifest; the
-      # installer script itself is served by the charterapp.dev Worker).
+      # Mirror the signed artifacts to Cloudflare R2 at the bucket root:
+      # vX.Y.Z/… and latest.json. https://downloads.charterapp.dev/vX.Y.Z/…
+      # matches the Homebrew cask. Copy an explicit set: dist/ also holds
+      # metadata.json, which is not a release artifact. GoReleaser's S3
+      # publisher can report success when the credentials are wrong, so this
+      # step is the upload. Promoted tags refresh latest.json last (curl|sh
+      # resolves via that manifest; the installer script itself is served by
+      # the charterapp.dev Worker).
       - name: Upload release artifacts to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -643,9 +655,53 @@ jobs:
             exit 1
           fi
           (cd publish && sha256sum --check --ignore-missing SHA256SUMS)
-          aws s3 cp publish/ "s3://${R2_BUCKET}/${TAG}/" --recursive
+
+          # Keys are <tag>/… and latest.json on the bucket root. Two secret
+          # shapes nest every object under a folder named like the bucket:
+          # an endpoint of https://<account>.r2.cloudflarestorage.com/<bucket>,
+          # and a bucket value of "<bucket>/<bucket>". Virtual-hosted S3
+          # requests against R2 do the same by repeating the bucket in the path.
+          endpoint="${AWS_ENDPOINT_URL%/}"
+          case "$endpoint" in
+            https://*|http://*) ;;
+            *)
+              echo "R2_ENDPOINT_URL must be https://<accountid>.r2.cloudflarestorage.com with no path" >&2
+              exit 1
+              ;;
+          esac
+          scheme="${endpoint%%://*}"
+          rest="${endpoint#*://}"
+          host="${rest%%/*}"
+          bucket="${R2_BUCKET%%/*}"
+          bucket="${bucket%/}"
+          if [ -z "$bucket" ] || [ -z "$host" ]; then
+            echo "R2_BUCKET must be the bucket name and R2_ENDPOINT_URL the account host" >&2
+            exit 1
+          fi
+          if [ "$rest" != "$host" ]; then
+            echo "R2_ENDPOINT_URL included a path; using ${scheme}://${host} so keys are not nested under ${bucket}/."
+          fi
+          if [ "$R2_BUCKET" != "$bucket" ]; then
+            echo "R2_BUCKET included a key prefix; uploading into ${bucket} at the bucket root."
+          fi
+          export AWS_ENDPOINT_URL="${scheme}://${host}"
+          aws configure set default.s3.addressing_style path
+
+          aws s3 cp publish/ "s3://${bucket}/${TAG}/" --recursive --endpoint-url "$AWS_ENDPOINT_URL"
           public_base="https://downloads.charterapp.dev/${TAG}/"
-          echo "Uploaded publish/ to s3://${R2_BUCKET}/${TAG}/ (public: ${public_base})"
+          echo "Uploaded publish/ to s3://${bucket}/${TAG}/ (public: ${public_base})"
+
+          probe_public() {
+            url="$1"
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$url" || true)
+            if [ "$code" != "200" ]; then
+              echo "public download URL returned HTTP ${code}: ${url}" >&2
+              echo "The object must be at the bucket root, not under ${bucket}/." >&2
+              exit 1
+            fi
+            echo "Public URL ok: ${url}"
+          }
+          probe_public "${public_base}SHA256SUMS"
 
           # Only promoted tags (stable, alpha, beta) become what install.sh
           # resolves; an rc stays reachable only by pinning CHARTER_VERSION.
@@ -680,6 +736,67 @@ jobs:
               json.dump(manifest, f, indent=2)
               f.write("\n")
           PY
-          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" \
-            --content-type application/json
-          echo "Updated s3://${R2_BUCKET}/latest.json"
+          aws s3 cp latest.json "s3://${bucket}/latest.json" \
+            --content-type application/json \
+            --endpoint-url "$AWS_ENDPOINT_URL"
+          echo "Updated s3://${bucket}/latest.json"
+          probe_public "https://downloads.charterapp.dev/latest.json"
+
+      # GoReleaser writes dist/homebrew/Casks/charter.rb with skip_upload set,
+      # so the tap is still unchanged. Push only after the public URLs above
+      # returned 200, and only for a promoted tag. An rc leaves the cask alone.
+      - name: Publish Homebrew cask
+        if: needs.guard.outputs.promote == 'true'
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          cask="dist/homebrew/Casks/charter.rb"
+          if [ ! -f "$cask" ]; then
+            echo "missing ${cask}; GoReleaser did not render the cask" >&2
+            exit 1
+          fi
+          urls=$(grep -oE 'https://downloads\.charterapp\.dev/[^" ]+' "$cask" | sort -u)
+          if [ -z "$urls" ]; then
+            echo "cask has no downloads.charterapp.dev URLs" >&2
+            exit 1
+          fi
+          # GoReleaser rewrites the version in the cask to Ruby #{version}.
+          # curl treats # as a fragment, so probing the file text requests
+          # .../v and never the object. Substitute the release version first.
+          version="${TAG#v}"
+          if [ -z "$version" ] || [ "$version" = "$TAG" ]; then
+            echo "release tag must look like vX.Y.Z (got ${TAG})" >&2
+            exit 1
+          fi
+          for raw in $urls; do
+            url="${raw//\#{version\}/$version}"
+            case "$url" in
+              *'#{'*)
+                echo "cask URL still has a Ruby interpolation: ${raw}" >&2
+                exit 1
+                ;;
+            esac
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$url" || true)
+            if [ "$code" != "200" ]; then
+              echo "refusing to update the tap; ${url} returned HTTP ${code}" >&2
+              exit 1
+            fi
+            echo "cask URL ok: ${url}"
+          done
+          work=$(mktemp -d)
+          export GH_TOKEN="$HOMEBREW_TAP_GITHUB_TOKEN"
+          gh auth setup-git
+          git clone --depth 1 https://github.com/snaapi/homebrew-charter.git "$work"
+          mkdir -p "$work/Casks"
+          cp "$cask" "$work/Casks/charter.rb"
+          git -C "$work" config user.name "github-actions[bot]"
+          git -C "$work" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$work" add Casks/charter.rb
+          if git -C "$work" diff --cached --quiet; then
+            echo "Casks/charter.rb already matches ${TAG}"
+            exit 0
+          fi
+          git -C "$work" commit -m "charter ${TAG}"
+          git -C "$work" push origin HEAD:main
