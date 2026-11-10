@@ -692,9 +692,11 @@ dependencies = [
  "crossterm",
  "csv_import",
  "kernel",
+ "license",
  "mcp_server",
  "notify",
  "otel",
+ "reqwest",
  "serde",
  "serde_json",
  "server",
@@ -2225,6 +2227,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "license"
+version = "1.0.0-alpha.2"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "pasetors",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "license_signer"
+version = "1.0.0-alpha.2"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "hmac 0.12.1",
+ "license",
+ "reqwest",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3198,6 +3230,7 @@ dependencies = [
  "bytes",
  "cookie",
  "cookie_store",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",

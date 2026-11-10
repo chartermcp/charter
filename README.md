@@ -151,7 +151,7 @@ Container image (prereleases only get their exact version tag; `latest` tracks s
 docker pull ghcr.io/snaapi/charter:1.0.0-alpha.2
 ```
 
-Release builds don't include the admin console; it's part of the separate `charter-pro` build.
+The admin console, organizations, invitations, and SSO turn on when a license key checks out. Without one, those routes stay off.
 
 ## Further reading
 

@@ -9,7 +9,7 @@
 
 ## Description
 
-Browser admin UI for Charter. Ships in the commercial `charter-pro` binary. Not in the free release binary.
+Browser admin UI for Charter. Included in the binary and mounted when a license key allows it.
 
 ## Business benefit
 

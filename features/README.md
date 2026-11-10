@@ -19,7 +19,7 @@ Source brief: Paid Features (Oct 2026). The hidden `/pricing/` page lists Free a
 | [016](016-invitations.md) | Pro | Organization invitations (email) |
 | [007](007-identity-federation.md) | Enterprise | Identity federation (OIDC and SAML) |
 | [008](008-governance-compliance.md) | Enterprise | Governance and compliance reporting |
-| [009](009-air-gapped-licensing.md) | Enterprise | Air-gapped licensing (offline-first, never fail-closed) |
+| [009](009-air-gapped-licensing.md) | Enterprise | Air-gapped licensing (signed key, offline check, grace period) |
 | [010](010-support-slas.md) | Enterprise | Support and SLAs |
 | [011](011-premium-connectors.md) | Coming soon | Premium connectors |
 | [012](012-managed-hosting.md) | Coming soon | Managed hosting |

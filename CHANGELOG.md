@@ -8,8 +8,17 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- Added `charter license set` and `CHARTER_LICENSE_KEY`. The web console,
+  organizations, invitations, and SSO stay off until a signed license key is
+  accepted, and an accepted key keeps those features on through its grace
+  period when the license server cannot be reached.
+
 ### Changed
 
+- `charter` is now the only binary. Paid features ship in that binary and turn
+  on from a license key.
 - Renamed the charterapp.dev Download buttons, nav CTA, and footer link to
   Install. They still point at `/docs/install/`.
 

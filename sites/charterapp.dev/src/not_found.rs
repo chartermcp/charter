@@ -3,6 +3,7 @@
 use crate::site::INSTALL_HREF;
 use topcoat::{
     Result,
+    context::Cx,
     router::{StatusCode, not_found},
     view::{View, component, view},
 };
@@ -13,7 +14,7 @@ not_found!("/");
 
 /// Body for any request that ends in a not-found error.
 #[component]
-pub async fn not_found_page(path: &str) -> Result<impl View> {
+pub async fn not_found_page(cx: &Cx, path: &str) -> Result<impl View> {
     Ok(view! {
         (StatusCode::NOT_FOUND)
         <main>

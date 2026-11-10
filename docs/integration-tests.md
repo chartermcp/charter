@@ -6,7 +6,7 @@ Rust harness (`TestApp`) and the scenario binaries are gone; crate-local tests
 under `crates/*/tests/` remain.
 
 **Counts at removal:** 46 scenario files, 136 test functions (13 console tests
-required `--features pro`).
+ran against a build with the console compiled in).
 
 ## Shared setup
 
@@ -925,7 +925,7 @@ Streamable HTTP at `/mcp` (MCP client, not plain REST).
 
 ## Console (pro feature)
 
-HTML console at `/console`. Required `--features pro` in the old suite.
+HTML console at `/console`. Mounted when the server options enable it.
 
 ### `sign_in_sets_the_session_cookie` (HTTP)
 

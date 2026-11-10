@@ -3,12 +3,10 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-#[cfg(feature = "pro")]
-use crate::commands::OrgArgs;
 use crate::commands::{
     AdminArgs, ApiKeysArgs, DevArgs, DumpCliArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs,
-    McpArgs, MigrateArgs, PermissionsArgs, ResourcesArgs, RolesArgs, ServeArgs, ServiceAccountArgs,
-    SetupArgs, UsersArgs, WebhooksArgs, WorkArgs,
+    LicenseArgs, McpArgs, MigrateArgs, OrgArgs, PermissionsArgs, ResourcesArgs, RolesArgs,
+    ServeArgs, ServiceAccountArgs, SetupArgs, UsersArgs, WebhooksArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -83,8 +81,8 @@ pub(crate) enum Command {
     Users(UsersArgs),
     ApiKeys(ApiKeysArgs),
     Roles(RolesArgs),
-    #[cfg(feature = "pro")]
     Org(OrgArgs),
+    License(LicenseArgs),
     DumpCli(DumpCliArgs),
 }
 

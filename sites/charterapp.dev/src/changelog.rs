@@ -5,6 +5,7 @@ use crate::docs::md::inlines;
 use std::sync::OnceLock;
 use topcoat::{
     Result,
+    context::Cx,
     router::page,
     view::{View, component, view},
 };
@@ -155,7 +156,7 @@ fn flush_item(section: &mut Option<Section>, item: &mut Option<String>) {
 }
 
 #[page("/changelog/")]
-pub async fn page() -> Result<impl View> {
+pub async fn page(cx: &Cx) -> Result<impl View> {
     let (latest, previous) = releases()
         .split_first()
         .map_or((None, &[][..]), |(l, p)| (Some(l), p));
@@ -216,7 +217,7 @@ pub async fn page() -> Result<impl View> {
 }
 
 #[component]
-async fn release_entry(release: &'static Release) -> Result<impl View> {
+async fn release_entry(cx: &Cx, release: &'static Release) -> Result<impl View> {
     Ok(view! {
         <div class="release">
             <h2 class="release-version">(format!("[{}] - {}", release.version, release.date))</h2>

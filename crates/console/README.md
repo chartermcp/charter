@@ -23,4 +23,4 @@ Pages:
 
 `/console/assets/style.css` and `/console/assets/runtime.js` are compiled into the binary. The site does not read an asset directory next to the executable.
 
-The console is part of the `charter-pro` binary (`--features pro`). `charter serve` on that build mounts it by default. Turn it off with `--no-console` or `CHARTER_DISABLE_CONSOLE` (`1`, `true`, `on`, or `yes`), including for `charter dev`.
+The console is in the `charter` binary. `charter serve` mounts it when a license key allows it. Turn it off with `--no-console` or `CHARTER_DISABLE_CONSOLE` (`1`, `true`, `on`, or `yes`), including for `charter dev`.

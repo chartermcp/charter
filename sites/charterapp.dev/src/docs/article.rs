@@ -24,7 +24,7 @@ pub async fn docs_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 }
 
 #[component]
-async fn docs_sidebar(current: &str) -> Result<impl View> {
+async fn docs_sidebar(cx: &Cx, current: &str) -> Result<impl View> {
     let current_label = nav::label_for_slug(current);
     Ok(view! {
         <nav class="docs-nav" aria-label="Docs">
@@ -61,7 +61,7 @@ async fn docs_sidebar(current: &str) -> Result<impl View> {
 }
 
 #[component]
-pub async fn article_from_doc(doc: DocFile) -> Result<impl View> {
+pub async fn article_from_doc(cx: &Cx, doc: DocFile) -> Result<impl View> {
     let has_questions = !doc.open_questions.is_empty();
     let has_next = doc.next_href.is_some() && doc.next_title.is_some();
     let next_href = doc.next_href.clone().unwrap_or_default();
@@ -106,7 +106,7 @@ pub async fn article_from_doc(doc: DocFile) -> Result<impl View> {
 }
 
 #[component]
-async fn section_view(section: super::md::Section) -> Result<impl View> {
+async fn section_view(cx: &Cx, section: super::md::Section) -> Result<impl View> {
     Ok(view! {
         <section>
             <h2>(section.title.as_str())</h2>
@@ -118,7 +118,7 @@ async fn section_view(section: super::md::Section) -> Result<impl View> {
 }
 
 #[component]
-async fn block_view(block: Block) -> Result<impl View> {
+async fn block_view(cx: &Cx, block: Block) -> Result<impl View> {
     Ok(view! {
         match block {
             Block::Heading(level, text) => {
@@ -165,7 +165,7 @@ fn draft_note() -> Note {
 
 /// A `<details>` callout; the icon comes from CSS so each tone's class picks it.
 #[component]
-async fn note_view(note: Note) -> Result<impl View> {
+async fn note_view(cx: &Cx, note: Note) -> Result<impl View> {
     let (class, label) = match note.tone {
         Tone::Info => ("note note-info", "Info"),
         Tone::Warning => ("note note-warning", "Warning"),
@@ -200,7 +200,7 @@ async fn note_view(note: Note) -> Result<impl View> {
 }
 
 #[component]
-async fn heading_view(level: Level, runs: Vec<Inline>) -> Result<impl View> {
+async fn heading_view(cx: &Cx, level: Level, runs: Vec<Inline>) -> Result<impl View> {
     Ok(view! {
         match level {
             Level::H3 => { <h3>inline_view(runs: runs)</h3> }
@@ -212,7 +212,7 @@ async fn heading_view(level: Level, runs: Vec<Inline>) -> Result<impl View> {
 }
 
 #[component]
-async fn list_view(kind: ListKind, items: Vec<ListItem>) -> Result<impl View> {
+async fn list_view(cx: &Cx, kind: ListKind, items: Vec<ListItem>) -> Result<impl View> {
     Ok(view! {
         match kind {
             ListKind::Unordered => {
@@ -234,7 +234,7 @@ async fn list_view(kind: ListKind, items: Vec<ListItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn list_item_view(item: ListItem) -> Result<impl View> {
+async fn list_item_view(cx: &Cx, item: ListItem) -> Result<impl View> {
     let has_children = !item.children.is_empty();
     Ok(view! {
         <li>
@@ -251,7 +251,11 @@ async fn list_item_view(item: ListItem) -> Result<impl View> {
 }
 
 #[component]
-async fn table_view(headers: Vec<Vec<Inline>>, rows: Vec<Vec<Vec<Inline>>>) -> Result<impl View> {
+async fn table_view(
+    cx: &Cx,
+    headers: Vec<Vec<Inline>>,
+    rows: Vec<Vec<Vec<Inline>>>,
+) -> Result<impl View> {
     Ok(view! {
         <div class="doc-table-wrap">
             <table>
@@ -278,7 +282,7 @@ async fn table_view(headers: Vec<Vec<Inline>>, rows: Vec<Vec<Vec<Inline>>>) -> R
 
 /// Fenced code with optional syntect highlighting.
 #[component]
-async fn code_view(lang: Option<String>, code: String) -> Result<impl View> {
+async fn code_view(cx: &Cx, lang: Option<String>, code: String) -> Result<impl View> {
     let tokens = highlight::tokens(lang.as_deref(), &code);
     Ok(view! {
         <pre class="doc-code" tabindex="0"><code>
@@ -288,7 +292,7 @@ async fn code_view(lang: Option<String>, code: String) -> Result<impl View> {
 }
 
 #[component]
-async fn highlighted_tokens(tokens: Vec<Token>) -> Result<impl View> {
+async fn highlighted_tokens(cx: &Cx, tokens: Vec<Token>) -> Result<impl View> {
     Ok(view! {
         for token in tokens {
             match token.class {
@@ -302,7 +306,7 @@ async fn highlighted_tokens(tokens: Vec<Token>) -> Result<impl View> {
 /// Paragraph text with `backticked` spans as `<code>`, `**bold**` as
 /// `<strong>`, `*italic*` as `<em>`, and `[label](href)` as anchors.
 #[component]
-pub(crate) async fn inline_view(runs: Vec<Inline>) -> Result<impl View> {
+pub(crate) async fn inline_view(cx: &Cx, runs: Vec<Inline>) -> Result<impl View> {
     Ok(view! {
         for run in runs {
             match run {

@@ -5,23 +5,6 @@ use std::path::Path;
 /// Usage examples and env settings appended to `serve --help`. Only the
 /// settings with no flag are listed; everything else is documented inline
 /// on its own flag as clap's `[env: NAME=…]` fallback.
-#[cfg(not(feature = "pro"))]
-const EXAMPLES: &str = "\
-Examples:
-  charter serve
-  charter serve --port 8080
-  charter serve --no-docs --no-mcp --no-llms
-  charter serve --no-worker
-  charter serve --tls-cert /path/to/cert.pem --tls-key /path/to/key.pem \\
-    --tls-client-ca /path/to/client-ca.pem --health-addr 127.0.0.1:3001
-
-Environment:
-  DATABASE_URL                  Postgres URL (required)
-  DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
-  CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
-  CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]";
-
-#[cfg(feature = "pro")]
 const EXAMPLES: &str = "\
 Examples:
   charter serve
@@ -114,22 +97,18 @@ pub(crate) struct ServeArgs {
     no_schema_init: bool,
 
     /// Disable the console
-    #[cfg(feature = "pro")]
     #[arg(long, env = "CHARTER_DISABLE_CONSOLE", value_parser = crate::flags::truthy)]
     no_console: bool,
 
     /// Disable platform organizations
-    #[cfg(feature = "pro")]
     #[arg(long, env = "CHARTER_DISABLE_ORGANIZATIONS", value_parser = crate::flags::truthy)]
     no_organizations: bool,
 
     /// Disable organization invitations
-    #[cfg(feature = "pro")]
     #[arg(long, env = "CHARTER_DISABLE_INVITATIONS", value_parser = crate::flags::truthy)]
     no_invitations: bool,
 
     /// Disable org-scoped OIDC SSO
-    #[cfg(feature = "pro")]
     #[arg(long, env = "CHARTER_DISABLE_SSO", value_parser = crate::flags::truthy)]
     no_sso: bool,
 
@@ -202,6 +181,12 @@ impl ServeArgs {
         }
 
         let (tls, health_addr) = self.resolve_tls()?;
+        let paid = super::license::paid_features(
+            self.no_console,
+            self.no_organizations,
+            self.no_invitations,
+            self.no_sso,
+        )?;
 
         Server::new(
             SocketAddr::new(self.host, self.port),
@@ -223,14 +208,10 @@ impl ServeArgs {
                 app_env: server::AppEnv::Unspecified,
                 tls,
                 health_addr,
-                #[cfg(feature = "pro")]
-                console_enabled: !self.no_console,
-                #[cfg(feature = "pro")]
-                organizations_enabled: !self.no_organizations,
-                #[cfg(feature = "pro")]
-                invitations_enabled: !self.no_invitations,
-                #[cfg(feature = "pro")]
-                sso_enabled: !self.no_sso,
+                console_enabled: paid.console,
+                organizations_enabled: paid.organizations,
+                invitations_enabled: paid.invitations,
+                sso_enabled: paid.sso,
             },
         )
         .run()?;
@@ -511,26 +492,15 @@ mod tests {
     }
 
     #[test]
-    fn help_mentions_the_console_only_on_the_pro_build() {
+    fn help_mentions_the_console_switches() {
         let help = serve_help();
-        if cfg!(feature = "pro") {
-            assert!(
-                help.contains("--no-console"),
-                "pro serve help should document --no-console"
-            );
-            assert!(
-                help.contains("CHARTER_DISABLE_CONSOLE"),
-                "pro serve help should document CHARTER_DISABLE_CONSOLE"
-            );
-        } else {
-            assert!(
-                !help.contains("--no-console"),
-                "oss serve help should not document --no-console"
-            );
-            assert!(
-                !help.contains("CHARTER_DISABLE_CONSOLE"),
-                "oss serve help should not document CHARTER_DISABLE_CONSOLE"
-            );
-        }
+        assert!(
+            help.contains("--no-console"),
+            "serve help should document --no-console"
+        );
+        assert!(
+            help.contains("CHARTER_DISABLE_CONSOLE"),
+            "serve help should document CHARTER_DISABLE_CONSOLE"
+        );
     }
 }

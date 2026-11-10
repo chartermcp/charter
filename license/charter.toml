@@ -1,0 +1,137 @@
+# License server. Import with:
+#   charter import config --path license/charter.toml --apply
+#
+# People sign up with Charter's own users. Stripe checkout metadata carries
+# user_id, email, and plan. The signer writes the rows below. A person reads
+# their own license and copies `token` into `charter license set`.
+
+[[resources]]
+name = "customers"
+description = "Paying Charter accounts"
+enabled = true
+fields = [
+  { field = "user_id", required = true, sortable = true, searchable = false, unique = true },
+  { field = "email", required = true, sortable = true, searchable = true, unique = false },
+  { field = "plan", required = true, sortable = true, searchable = false, unique = false },
+  { field = "stripe_customer_id", required = false, sortable = false, searchable = false, unique = true },
+]
+
+[[resources]]
+name = "licenses"
+description = "Signed license keys"
+enabled = true
+fields = [
+  { field = "license_id", required = true, sortable = false, searchable = false, unique = true },
+  { field = "user_id", required = true, sortable = true, searchable = false, unique = true },
+  { field = "email", required = true, sortable = true, searchable = true, unique = false },
+  { field = "org_id", required = false, sortable = false, searchable = false, unique = false },
+  { field = "plan", required = true, sortable = true, searchable = false, unique = false },
+  { field = "features", required = true, sortable = false, searchable = false, unique = false },
+  { field = "token", required = true, sortable = false, searchable = false, unique = false },
+  { field = "expires_at", required = true, sortable = true, searchable = false, unique = false },
+  { field = "grace_until", required = true, sortable = true, searchable = false, unique = false },
+  { field = "stripe_customer_id", required = false, sortable = false, searchable = false, unique = false },
+]
+
+[[fields]]
+name = "user_id"
+type = "uuid"
+
+[[fields]]
+name = "email"
+type = "string"
+contentType = "email"
+
+[[fields]]
+name = "plan"
+type = "string"
+
+[[fields]]
+name = "stripe_customer_id"
+type = "string"
+
+[[fields]]
+name = "license_id"
+type = "uuid"
+
+[[fields]]
+name = "org_id"
+type = "uuid"
+
+[[fields]]
+name = "features"
+type = "json"
+
+[[fields]]
+name = "token"
+type = "text"
+
+[[fields]]
+name = "expires_at"
+type = "datetime"
+
+[[fields]]
+name = "grace_until"
+type = "datetime"
+
+[[permissions]]
+resourceName = "customers"
+role = "user"
+action = "read"
+fields = ["id", "user_id", "email", "plan", "stripe_customer_id"]
+filters = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "licenses"
+role = "user"
+action = "read"
+fields = ["id", "license_id", "user_id", "email", "org_id", "plan", "features", "token", "expires_at", "grace_until", "stripe_customer_id"]
+filters = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "customers"
+role = "admin"
+action = "create"
+fields = ["user_id", "email", "plan", "stripe_customer_id"]
+
+[[permissions]]
+resourceName = "customers"
+role = "admin"
+action = "read"
+fields = ["id", "user_id", "email", "plan", "stripe_customer_id"]
+
+[[permissions]]
+resourceName = "customers"
+role = "admin"
+action = "update"
+fields = ["user_id", "email", "plan", "stripe_customer_id"]
+
+[[permissions]]
+resourceName = "customers"
+role = "admin"
+action = "delete"
+fields = []
+
+[[permissions]]
+resourceName = "licenses"
+role = "admin"
+action = "create"
+fields = ["license_id", "user_id", "email", "org_id", "plan", "features", "token", "expires_at", "grace_until", "stripe_customer_id"]
+
+[[permissions]]
+resourceName = "licenses"
+role = "admin"
+action = "read"
+fields = ["id", "license_id", "user_id", "email", "org_id", "plan", "features", "token", "expires_at", "grace_until", "stripe_customer_id"]
+
+[[permissions]]
+resourceName = "licenses"
+role = "admin"
+action = "update"
+fields = ["license_id", "user_id", "email", "org_id", "plan", "features", "token", "expires_at", "grace_until", "stripe_customer_id"]
+
+[[permissions]]
+resourceName = "licenses"
+role = "admin"
+action = "delete"
+fields = []

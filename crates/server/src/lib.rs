@@ -12,13 +12,11 @@
 )]
 
 mod audit;
-#[cfg(feature = "pro")]
 mod console_host;
 mod handlers;
 mod http;
 pub mod jobs;
 mod middleware;
-#[cfg(feature = "pro")]
 pub mod pro_features;
 mod router;
 mod services;
@@ -26,7 +24,6 @@ mod state;
 mod telemetry;
 mod tls;
 
-#[cfg(feature = "pro")]
 pub use console_host::{console_disabled_from_env, console_router};
 pub use handlers::metadata::{
     disabled_from_env as metadata_disabled_from_env, router as metadata_router,
@@ -34,7 +31,6 @@ pub use handlers::metadata::{
 pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
-#[cfg(feature = "pro")]
 pub use pro_features::{
     ProFeatures, invitations_disabled_from_env, organizations_disabled_from_env,
     sso_disabled_from_env,
@@ -196,18 +192,13 @@ pub struct ServerOptions {
     /// Plaintext bind address serving only `GET /healthz`. Required when
     /// [`Self::tls`] is set; ignored otherwise.
     pub health_addr: Option<SocketAddr>,
-    /// Mounts the `/console` site. Cleared by `--no-console`. Present only on
-    /// the pro build.
-    #[cfg(feature = "pro")]
+    /// Mounts the `/console` site when the license allows it.
     pub console_enabled: bool,
-    /// Platform organizations. Cleared by `--no-organizations`. Pro only.
-    #[cfg(feature = "pro")]
+    /// Platform organizations. Requires a license, and organizations not disabled.
     pub organizations_enabled: bool,
-    /// Organization invitations. Cleared by `--no-invitations`. Pro only.
-    #[cfg(feature = "pro")]
+    /// Organization invitations. Requires a license and organizations.
     pub invitations_enabled: bool,
-    /// Org-scoped OIDC SSO. Cleared by `--no-sso`. Pro only.
-    #[cfg(feature = "pro")]
+    /// Org-scoped OIDC SSO. Requires a license and organizations.
     pub sso_enabled: bool,
 }
 
@@ -226,14 +217,11 @@ impl Default for ServerOptions {
             app_env: AppEnv::Unspecified,
             tls: None,
             health_addr: None,
-            #[cfg(feature = "pro")]
-            console_enabled: true,
-            #[cfg(feature = "pro")]
-            organizations_enabled: true,
-            #[cfg(feature = "pro")]
-            invitations_enabled: true,
-            #[cfg(feature = "pro")]
-            sso_enabled: true,
+            // Paid routes stay off until the CLI passes a checked license.
+            console_enabled: false,
+            organizations_enabled: false,
+            invitations_enabled: false,
+            sso_enabled: false,
         }
     }
 }
@@ -469,7 +457,6 @@ impl Server {
                 app = app.merge(mcp_router(&state));
             }
 
-            #[cfg(feature = "pro")]
             {
                 let features = ProFeatures::new(
                     self.options.organizations_enabled && !organizations_disabled_from_env(),
@@ -629,7 +616,6 @@ fn display_name() -> String {
 }
 
 /// Mount `/api/orgs` when organizations are enabled; refuse production invites without SMTP.
-#[cfg(feature = "pro")]
 fn mount_pro_org_routes(
     mut app: Router,
     features: ProFeatures,

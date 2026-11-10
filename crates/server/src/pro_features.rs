@@ -1,7 +1,7 @@
 //! Pro runtime feature toggles (organizations, invitations, SSO).
 //!
-//! Compiled only into `charter-pro`. Each feature defaults on; operators opt
-//! out with `CHARTER_DISABLE_*` or `--no-*` on `serve`.
+//! The CLI turns these on from a checked license. Operators can still force
+//! a feature off with `CHARTER_DISABLE_*` or `--no-*` on `serve`.
 
 /// Whether a disable env/flag value is truthy (`1`/`true`/`on`/`yes`).
 #[must_use]

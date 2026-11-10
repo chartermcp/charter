@@ -2,7 +2,7 @@
 eyebrow: Manage
 title: Invitations
 lead: Invite people to a Pro organization by email.
-description: How organization invitations work on charter-pro, including mail and accept.
+description: How organization invitations work, including mail and accept.
 next_href: /docs/sso/
 next_title: SSO
 ---

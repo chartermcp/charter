@@ -4,7 +4,9 @@
 
 FROM rust:1.99-bookworm AS builder
 WORKDIR /app
-RUN cargo install topcoat-cli --locked
+# Match the topcoat crate. A newer CLI writes an asset bundle this
+# runtime does not serve, and every page comes back as 500.
+RUN cargo install topcoat-cli --version 0.12.0 --locked
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY assets ./assets

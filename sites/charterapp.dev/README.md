@@ -16,7 +16,7 @@ the root `just site-*` recipes.
 just site-dev                 # topcoat asset bundle + topcoat dev
 # or:
 cd sites/charterapp.dev
-cargo install topcoat-cli     # once
+cargo install topcoat-cli@0.12.0 --locked     # once, same release as the topcoat crate
 topcoat asset bundle
 topcoat dev                   # http://127.0.0.1:3000 or PORT
 ```

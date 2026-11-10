@@ -5,6 +5,8 @@ members = [
     "crates/console",
     "crates/docs",
     "crates/kernel",
+    "crates/license",
+    "crates/license_signer",
     "crates/openapi",
     "crates/otel",
     "crates/server",
@@ -17,6 +19,8 @@ default-members = [
     "crates/console",
     "crates/docs",
     "crates/kernel",
+    "crates/license",
+    "crates/license_signer",
     "crates/openapi",
     "crates/otel",
     "crates/server",
@@ -114,20 +118,12 @@ redundant_pub_crate = "allow"
 
 # The binary loads the env file and hands off; everything else lives in `cli`.
 # It needs no other dependency — not even clap, since `cli::run` owns the parse.
-[features]
-pro = ["cli/pro"]
-
 [dependencies]
 cli = { path = "crates/cli" }
 
 [[bin]]
 name = "charter"
 path = "src/main.rs"
-
-[[bin]]
-name = "charter-pro"
-path = "src/main.rs"
-required-features = ["pro"]
 
 # Profiles are workspace-level and only take effect in the root manifest. Kept
 # last, and after every lint table, so an appended key lands here rather than

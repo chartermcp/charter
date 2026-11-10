@@ -2,7 +2,7 @@
 eyebrow: Manage
 title: SSO
 lead: Sign in to the console through your organization’s OpenID Connect provider.
-description: Configure org-scoped OIDC single sign-on on charter-pro.
+description: Configure org-scoped OIDC single sign-on.
 next_href: /docs/mail/
 next_title: Mail
 ---

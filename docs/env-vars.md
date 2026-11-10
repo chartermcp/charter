@@ -90,10 +90,10 @@ though it never sees the flag.
 | `CHARTER_DISABLE_LLMS` | `--no-llms` | `false` | `/llms.txt` and `/llms-full.txt` |
 | `CHARTER_DISABLE_REGISTRY` | `--no-registry` | `false` | the `/registry` registry plane |
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` and `/v1/mcp` |
-| `CHARTER_DISABLE_CONSOLE` | `--no-console` | `false` | `/console`. Only in the `charter-pro` build; release binaries have no console. |
-| `CHARTER_DISABLE_ORGANIZATIONS` | `--no-organizations` | `false` | `/api/orgs`. Pro only. When off, invitations and org SSO are forced off too. |
-| `CHARTER_DISABLE_INVITATIONS` | `--no-invitations` | `false` | Invitation create/accept/resend. Pro only; requires organizations. |
-| `CHARTER_DISABLE_SSO` | `--no-sso` | `false` | Org OIDC SSO settings and `/api/orgs/sso/*`. Pro only; requires organizations. |
+| `CHARTER_DISABLE_CONSOLE` | `--no-console` | `false` | `/console`. Requires a license key. |
+| `CHARTER_DISABLE_ORGANIZATIONS` | `--no-organizations` | `false` | `/api/orgs`. Requires a license. When off, invitations and org SSO are forced off too. |
+| `CHARTER_DISABLE_INVITATIONS` | `--no-invitations` | `false` | Invitation create/accept/resend. Requires a license and organizations. |
+| `CHARTER_DISABLE_SSO` | `--no-sso` | `false` | Org OIDC SSO settings and `/api/orgs/sso/*`. Requires a license and organizations. |
 | `CHARTER_DISABLE_SCHEMA_INIT` | `--no-schema-init` | `false` | the startup `CREATE TABLE IF NOT EXISTS` pass. Assumes an already-migrated database. Applies to `serve` and `mcp`. |
 
 ## Control plane

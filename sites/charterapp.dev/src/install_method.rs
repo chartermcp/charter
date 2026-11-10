@@ -147,7 +147,7 @@ pub fn compose_up() -> &'static str {
 /// Install-method tabs plus the script / Homebrew / container install commands.
 /// Shared by Install and Quickstart so both pages stay in sync.
 #[component]
-pub async fn install_commands(selected: InstallMethod) -> Result<impl View> {
+pub async fn install_commands(cx: &Cx, selected: InstallMethod) -> Result<impl View> {
     let pin = curl_pin();
     let pull = docker_pull();
     Ok(view! {
@@ -189,7 +189,7 @@ pub async fn install_commands(selected: InstallMethod) -> Result<impl View> {
 
 /// Tablist for the three install channels. Pair with [`install_panel`] regions.
 #[component]
-pub async fn install_method_tabs(selected: InstallMethod) -> Result<impl View> {
+pub async fn install_method_tabs(cx: &Cx, selected: InstallMethod) -> Result<impl View> {
     Ok(view! {
         <div class="install-tabs" data-install-tabs="">
             <div role="tablist" aria-label="Install method" class="install-tablist">
@@ -202,7 +202,7 @@ pub async fn install_method_tabs(selected: InstallMethod) -> Result<impl View> {
 }
 
 #[component]
-async fn tab_button(method: InstallMethod, selected: InstallMethod) -> Result<impl View> {
+async fn tab_button(cx: &Cx, method: InstallMethod, selected: InstallMethod) -> Result<impl View> {
     let is_selected = method == selected;
     let id = format!("install-tab-{}", method.as_str());
     let controls = format!("install-panel-{}", method.as_str());
@@ -228,6 +228,7 @@ async fn tab_button(method: InstallMethod, selected: InstallMethod) -> Result<im
 /// `aria-controls` (one primary panel set per page).
 #[component]
 pub async fn install_panel(
+    cx: &Cx,
     method: InstallMethod,
     selected: InstallMethod,
     primary: bool,
@@ -255,7 +256,7 @@ pub async fn install_panel(
 /// Code fence styled like docs markdown. Pass a fence language (`sh`, `json`,
 /// …) for highlighting, or `None` for plain mono text.
 #[component]
-pub async fn doc_code(code: String, lang: Option<&'static str>) -> Result<impl View> {
+pub async fn doc_code(cx: &Cx, code: String, lang: Option<&'static str>) -> Result<impl View> {
     let tokens = highlight::tokens(lang, &code);
     Ok(view! {
         <pre class="doc-code" tabindex="0"><code>
@@ -265,7 +266,7 @@ pub async fn doc_code(code: String, lang: Option<&'static str>) -> Result<impl V
 }
 
 #[component]
-async fn doc_code_tokens(tokens: Vec<Token>) -> Result<impl View> {
+async fn doc_code_tokens(cx: &Cx, tokens: Vec<Token>) -> Result<impl View> {
     Ok(view! {
         for token in tokens {
             match token.class {

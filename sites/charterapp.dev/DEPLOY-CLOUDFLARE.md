@@ -29,7 +29,7 @@ deploying the container image does.
 
 1. A Cloudflare account with both Workers and Containers enabled.
 2. Docker (or a compatible engine), which `wrangler deploy` uses to build the image.
-3. Rust 1.99+, pinned by this package's `rust-toolchain.toml`. Topcoat 0.10 needs edition 2024.
+3. Rust 1.99+, pinned by this package's `rust-toolchain.toml`. Topcoat 0.12 needs edition 2024.
 4. Node 22+ for Wrangler.
 5. Auth, one of the following. Never commit tokens.
    - `npm run cf:login`, which runs `npx wrangler login`
@@ -93,7 +93,7 @@ topcoat dev                   # or: npm run dev
 
 Open http://127.0.0.1:8080, or whichever port Topcoat prints.
 
-Install the CLI once with `cargo install topcoat-cli`.
+Install the matching CLI once with `cargo install topcoat-cli@0.12.0 --locked`.
 
 ---
 
@@ -399,7 +399,7 @@ commit `.dev.vars`, `.env` or API tokens.
 | `wrangler whoami` fails | Expected without login. `npm run cf:verify` works without auth, which only deploy needs. |
 | 502 from Worker | Usually a cold start. Check the Containers dashboard logs and `/health` in the image. |
 | Unstyled HTML locally | Run `topcoat asset bundle`, then restart so `AssetBundle::load` finds `assets/`. |
-| Rust edition errors | Topcoat 0.10 needs rustc 1.99+ (see the site's `rust-toolchain.toml`). |
+| Rust edition errors | Topcoat 0.12 needs rustc 1.99+ (see the site's `rust-toolchain.toml`). |
 | Custom domain error | Check that the zone is on the account and the `charterapp.dev` routes are in `wrangler.jsonc`. |
 | Accidental app workspace build | Don't add this package to the root `Cargo.toml` members. |
 

@@ -13,17 +13,17 @@ default:
 install:
     cargo install --path . --locked --profile fast
 
-# Fast local charter (pro features) into ~/.cargo/bin.
+# Same binary as `install`. Paid features turn on from a license key.
 install-pro:
-    cargo install --path . --locked --profile fast --bin charter --features pro
+    cargo install --path . --locked --profile fast --bin charter
 
 # Size-optimized charter into ~/.cargo/bin. Same profile CI ships.
 install-release:
     cargo install --path . --locked
 
-# Size-optimized charter (pro features) into ~/.cargo/bin.
+# Same binary as `install-release`. Paid features turn on from a license key.
 install-pro-release:
-    cargo install --path . --locked --bin charter --features pro
+    cargo install --path . --locked --bin charter
 
 # Fast local binary (target/fast/charter).
 build:
@@ -86,12 +86,10 @@ dist-stage TARGET ARCH:
 fmt:
     cargo fmt --all
 
-# Formatting check + clippy lints (no tests). Default features, then pro
-# (pkg/feature form so workspace members get pro when they are the compile root).
+# Formatting check + clippy lints (no tests).
 lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy --workspace --all-targets --locked --features charter/pro,cli/pro,server/pro -- -D warnings
 
 # Fast local gate: formatting, lints, and tests must all pass.
 [parallel]
@@ -101,7 +99,6 @@ ok: lint test
 # (override with CARGO_BUILD_JOBS or `just test <jobs>`).
 test jobs=env_var_or_default("CARGO_BUILD_JOBS", "2"):
     cargo nextest run --workspace --locked --build-jobs {{ jobs }}
-    cargo nextest run --workspace --locked --features charter/pro,cli/pro --build-jobs {{ jobs }}
 
 # Full PR gate (run before opening a PR): fmt check, clippy, then the test suite.
 ci: lint test
@@ -149,7 +146,10 @@ site-dev: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
-    command -v topcoat >/dev/null 2>&1 || cargo install topcoat-cli --locked
+    # A different CLI writes a bundle this runtime does not serve.
+    if ! topcoat --version 2>/dev/null | grep -qx 'topcoat 0.12.0'; then
+        cargo install topcoat-cli --version 0.12.0 --locked --force
+    fi
     topcoat asset bundle
     topcoat dev
 
@@ -158,7 +158,10 @@ site-build: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
-    command -v topcoat >/dev/null 2>&1 || cargo install topcoat-cli --locked
+    # A different CLI writes a bundle this runtime does not serve.
+    if ! topcoat --version 2>/dev/null | grep -qx 'topcoat 0.12.0'; then
+        cargo install topcoat-cli --version 0.12.0 --locked --force
+    fi
     cargo build --release --locked
     topcoat asset bundle --release
 

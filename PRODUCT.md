@@ -20,7 +20,7 @@ The schema is the API. There are no hand-written controllers, so the registry, t
 
 ## Operating Context
 
-`charter dev` and `charter serve` mount the console by default on the pro build. The same session cookie, record authorization, and operator check as the HTTP API apply. `CHARTER_DISABLE_CONSOLE` or `--no-console` leaves it unmounted.
+`charter dev` and `charter serve` mount the console when a license key allows it. The same session cookie, record authorization, and operator check as the HTTP API apply. `CHARTER_DISABLE_CONSOLE` or `--no-console` leaves it unmounted.
 
 ## Capabilities and Constraints
 

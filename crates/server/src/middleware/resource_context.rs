@@ -152,16 +152,12 @@ pub(crate) enum GrantKind {
     Credential(AuthError),
     Unauthenticated,
     NoRole,
-    NoPermission {
-        role: String,
-    },
-    #[cfg(feature = "pro")]
+    NoPermission { role: String },
     Internal,
 }
 
 /// Load `resource_param`, then apply enabled, read-only, credential, role, and
 /// permission checks in that order.
-#[cfg(feature = "pro")]
 pub(crate) async fn authorize(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -343,7 +339,6 @@ fn grant_response(kind: GrantKind, resource_param: &str, action: Action) -> Resp
             "role `{role}` may not {} `{resource_param}`",
             action.as_str()
         )),
-        #[cfg(feature = "pro")]
         GrantKind::Internal => internal_error("failed to load resource"),
     }
 }

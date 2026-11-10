@@ -18,6 +18,7 @@ mod site;
 use topcoat::{
     Result,
     asset::{AssetBundle, RouterBuilderAssetExt},
+    context::Cx,
     router::{RouterBuilderDiscoverExt, module_router, route},
 };
 
@@ -45,12 +46,12 @@ async fn main() {
 }
 
 #[route(GET "/health")]
-async fn health() -> Result<&'static str> {
+async fn health(cx: &Cx) -> Result<&'static str> {
     Ok("ok")
 }
 
 #[route(GET "/icon-192.png")]
-async fn icon_192() -> Result<([(&'static str, &'static str); 2], &'static [u8])> {
+async fn icon_192(cx: &Cx) -> Result<([(&'static str, &'static str); 2], &'static [u8])> {
     Ok((
         [
             ("content-type", "image/png"),
@@ -61,7 +62,7 @@ async fn icon_192() -> Result<([(&'static str, &'static str); 2], &'static [u8])
 }
 
 #[route(GET "/icon-512.png")]
-async fn icon_512() -> Result<([(&'static str, &'static str); 2], &'static [u8])> {
+async fn icon_512(cx: &Cx) -> Result<([(&'static str, &'static str); 2], &'static [u8])> {
     Ok((
         [
             ("content-type", "image/png"),
@@ -72,7 +73,7 @@ async fn icon_512() -> Result<([(&'static str, &'static str); 2], &'static [u8])
 }
 
 #[route(GET "/og.png")]
-async fn og_png() -> Result<([(&'static str, &'static str); 2], &'static [u8])> {
+async fn og_png(cx: &Cx) -> Result<([(&'static str, &'static str); 2], &'static [u8])> {
     Ok((
         [
             ("content-type", "image/png"),

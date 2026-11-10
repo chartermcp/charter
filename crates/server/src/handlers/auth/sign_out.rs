@@ -2,7 +2,6 @@
 //! signed cookie, always 200. `{ "data": null, "meta": { "success": true } }`.
 
 use axum::extract::State;
-#[cfg(feature = "pro")]
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -43,13 +42,11 @@ pub(crate) async fn end(
 }
 
 /// Build a jar from the caller's `Cookie` header.
-#[cfg(feature = "pro")]
 pub(crate) fn jar_from_headers(state: &AppState, headers: &HeaderMap) -> SignedCookieJar {
     SignedCookieJar::from_headers(headers, state.auth().cookie_key())
 }
 
 /// `Set-Cookie` header values carried by `jar`.
-#[cfg(feature = "pro")]
 pub(crate) fn set_cookie_values(jar: SignedCookieJar) -> Vec<String> {
     jar.into_response()
         .headers()

@@ -1,10 +1,8 @@
 //! Ledger subjects for a request that already knows who is acting.
 
-#[cfg(feature = "pro")]
 use kernel::ledger::Entity;
 use kernel::ledger::{Activity, AuditSubject};
 
-#[cfg(feature = "pro")]
 use crate::handlers::auth::principal::Principal;
 use crate::state::AppState;
 
@@ -19,7 +17,6 @@ pub(crate) fn http(state: &AppState, actor: &AuditSubject) -> Activity {
 }
 
 /// Console and other surfaces that hold a [`Principal`] rather than an [`AuditSubject`].
-#[cfg(feature = "pro")]
 pub(crate) fn for_principal(
     state: &AppState,
     principal: &Principal,

@@ -12,7 +12,7 @@ Backend developers building APIs that both agents and people call. They need an 
 
 ## Product Purpose
 
-Charter is the API runtime built for MCP. You build the API over MCP, and Charter has an automatic MCP server for the resources you define. Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want, then apply it to the runtime to change the API. Charter serves the API from that definition, with reference docs and an OpenAPI spec. The admin console is only in the separate pro build, not in release binaries.
+Charter is the API runtime built for MCP. You build the API over MCP, and Charter has an automatic MCP server for the resources you define. Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want, then apply it to the runtime to change the API. Charter serves the API from that definition, with reference docs and an OpenAPI spec. The admin console is in the binary and mounts when a license key allows it.
 
 charterapp.dev is the marketing site and docs for Charter. It is in launch mode for the 1.0 alpha (current release: `1.0.0-alpha.2`, set once in `CHARTER_RELEASE` in `src/site.rs`). Success means a visitor downloads Charter and runs `charter dev`. The docs then carry them from install to a working API.
 
@@ -38,7 +38,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 
 - Confirmed features (from the landing copy): Admin MCP to shape the schema, Resource MCP for record access, an optional `charter.toml` you can version-control and apply to change the API, REST, reference docs and an OpenAPI spec as one feature (`/docs`, `/openapi.json`, `/openapi.yaml`, `/llms.txt`), roles and permissions, a CLI, resource tables plus `charter migrate`, queues, disabling a resource, one-SQL resource reads, webhooks, realtime Server-Sent Events on the same resource GET paths (`Accept: text/event-stream`), config checks, dry-run import, CSV and Excel import. The same binary for local development and production is mentioned once, at the end.
 - Built on standards: JSON:API response shapes, and reference docs with a generated OpenAPI spec served next to the API.
-- Site stack: Topcoat 0.10 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
+- Site stack: Topcoat 0.12 (Rust SSR), deployed to Cloudflare Containers at `https://charterapp.dev`. Static HTML/CSS is preferred, and marketing pages get no hydration.
 - Config format: TOML. `charter import config` reads it and `charter export` writes it. A `.yaml` or `.yml` path is refused. The site refers to the file as `charter.toml`. The TOML excerpt on the landing page has been checked with `charter import config`.
 - Every Install button points at a single constant (`INSTALL_HREF` in `src/site.rs`).
 - Platforms: Linux x86_64/aarch64 (static musl) and macOS arm64/x86_64. No Windows build. Tarballs and `SHA256SUMS` are on `downloads.charterapp.dev`. The GitHub repo is private: never link to it from the site. Do not claim signing, notarization or SBOMs on the site until a release has shipped them.

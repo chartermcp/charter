@@ -4,6 +4,7 @@ use crate::docs::md::inlines;
 use crate::site::{CHARTER_RELEASE, INSTALL_HREF};
 use topcoat::{
     Result,
+    context::Cx,
     router::page,
     view::{View, component, view},
 };
@@ -67,7 +68,7 @@ const FEATURES: &[Feature] = &[
 ];
 
 #[page("/")]
-pub async fn page() -> Result<impl View> {
+pub async fn page(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <main>
             <section class="wrap hero">
@@ -111,7 +112,7 @@ pub async fn page() -> Result<impl View> {
 
 /// Closing band shared by the home page and `/pricing/`.
 #[component]
-pub async fn closing_cta() -> Result<impl View> {
+pub async fn closing_cta(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <section class="wrap cta">
             <picture>
@@ -136,7 +137,7 @@ pub async fn closing_cta() -> Result<impl View> {
 }
 
 #[component]
-async fn terminal_demo() -> Result<impl View> {
+async fn terminal_demo(cx: &Cx) -> Result<impl View> {
     // Shape matches `crates/cli/src/commands/dev.rs` surface_banner +
     // credentials_block. Secrets are fake placeholders, not live values.
     // Version tracks CHARTER_RELEASE (same as the hero Alpha pill).
@@ -174,7 +175,7 @@ async fn terminal_demo() -> Result<impl View> {
 }
 
 #[component]
-async fn pillars() -> Result<impl View> {
+async fn pillars(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <section class="wrap pillars" aria-label="Why Charter">
             <article class="pillar">

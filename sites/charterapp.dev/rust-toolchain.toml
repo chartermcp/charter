@@ -1,4 +1,4 @@
-# Site package only — app root stays on 1.98.0. Topcoat 0.10 needs 1.99+.
+# Site package only — app root stays on 1.98.0. Topcoat 0.12 needs 1.99+.
 [toolchain]
 channel = "1.99.0"
 components = ["rustfmt", "clippy"]

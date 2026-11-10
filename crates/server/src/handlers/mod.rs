@@ -4,7 +4,6 @@ pub(crate) mod health;
 pub(crate) mod ledger;
 pub(crate) mod metadata;
 pub(crate) mod openapi;
-#[cfg(feature = "pro")]
 pub(crate) mod orgs;
 pub(crate) mod records;
 pub(crate) mod records_sse;

@@ -80,7 +80,7 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 }
 
 #[component]
-async fn site_header(path: &str) -> Result<impl View> {
+async fn site_header(cx: &Cx, path: &str) -> Result<impl View> {
     let docs_current = path.starts_with("/docs");
     let changelog_current = path.starts_with("/changelog");
     Ok(view! {
@@ -108,7 +108,7 @@ async fn site_header(path: &str) -> Result<impl View> {
 
 /// Mark that follows system light/dark via `<picture>` (on-light / on-dark SVGs).
 #[component]
-async fn brand_mark(size: u32) -> Result<impl View> {
+async fn brand_mark(cx: &Cx, size: u32) -> Result<impl View> {
     let size_str = size.to_string();
     Ok(view! {
         <picture>
@@ -126,7 +126,7 @@ async fn brand_mark(size: u32) -> Result<impl View> {
 }
 
 #[component]
-async fn site_footer() -> Result<impl View> {
+async fn site_footer(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <footer class="site-footer">
             <div class="wrap">

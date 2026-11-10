@@ -2,7 +2,7 @@
 eyebrow: Manage
 title: Organizations
 lead: Group people on a Pro deployment with owners, admins, and members.
-description: Platform organizations on charter-pro, membership roles, and how to turn the feature off.
+description: Platform organizations, membership roles, and how to turn the feature off.
 next_href: /docs/invitations/
 next_title: Invitations
 ---
@@ -11,7 +11,7 @@ Organizations are a Pro feature. They live on one Charter deployment (not as `/v
 
 ## Turn it on or off
 
-Organizations are on by default in `charter-pro`. To leave `/api/orgs` unmounted:
+Organizations mount when the license key allows them. To leave `/api/orgs` unmounted:
 
 ```sh
 CHARTER_DISABLE_ORGANIZATIONS=1 charter serve

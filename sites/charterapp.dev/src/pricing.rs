@@ -4,6 +4,7 @@ use crate::home::closing_cta;
 use crate::site::INSTALL_HREF;
 use topcoat::{
     Result,
+    context::Cx,
     router::page,
     view::{View, component, view},
 };
@@ -46,7 +47,7 @@ const FREE_FEATURES: &[Feature] = &[
 const PRO_ONLY: &[Feature] = &[
     Feature {
         name: "Web Console",
-        blurb: "Browser admin UI. Not in the free release binary.",
+        blurb: "Browser admin UI. Mounted when a license key allows it.",
     },
     Feature {
         name: "Organizations",
@@ -94,7 +95,7 @@ const PLANS: &[Plan] = &[
 ];
 
 #[page("/pricing/")]
-pub async fn page() -> Result<impl View> {
+pub async fn page(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         <main>
             <div class="wrap pricing-page">
@@ -131,7 +132,7 @@ pub async fn page() -> Result<impl View> {
 }
 
 #[component]
-async fn feature_item(feature: &Feature) -> Result<impl View> {
+async fn feature_item(cx: &Cx, feature: &Feature) -> Result<impl View> {
     Ok(view! {
         <li class="pricing-feature">
             <svg class="pricing-check" viewBox="0 0 20 20" aria-hidden="true">

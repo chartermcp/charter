@@ -21,3 +21,6 @@ target/llvm-cov*
 .idea
 .impeccable/config.local.json
 .impeccable/hook.cache.json
+
+# Local license-signer private key. The matching public key is embedded.
+license/signing-key.dev

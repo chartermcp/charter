@@ -14,7 +14,7 @@
 
 ## Stack
 
-- **Topcoat 0.10** (Rust SSR). Install the CLI with `cargo install topcoat-cli`.
+- **Topcoat 0.12** (Rust SSR). Install the matching CLI with `cargo install topcoat-cli@0.12.0 --locked`.
 - **Cloudflare Containers** via Wrangler. A Worker proxies requests to the Topcoat image.
 - Static HTML and CSS where possible. Geist is self-hosted with `font-display: swap`, and marketing pages get no hydration.
 

@@ -79,8 +79,8 @@ pub fn run() -> Result<()> {
         Command::Users(args) => args.run(&ctx),
         Command::ApiKeys(args) => args.run(&ctx),
         Command::Roles(args) => args.run(&ctx),
-        #[cfg(feature = "pro")]
         Command::Org(args) => args.run(&ctx),
+        Command::License(args) => args.run(),
         Command::DumpCli(args) => args.run(&Cli::command()),
     };
 

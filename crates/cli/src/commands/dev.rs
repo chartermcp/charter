@@ -156,8 +156,13 @@ impl DevArgs {
         let outcome = bootstrap_dev_admin(&database_url, self.reseed, self.force)?;
 
         let server_url = format!("http://{}:{}", url_host(self.host), self.port);
-        let console = cfg!(feature = "pro") && !console_disabled();
-        let mut banner = surface_banner(&server_url, console);
+        let paid = super::license::paid_features(
+            console_disabled(),
+            server::organizations_disabled_from_env(),
+            server::invitations_disabled_from_env(),
+            server::sso_disabled_from_env(),
+        )?;
+        let mut banner = surface_banner(&server_url, paid.console);
 
         match outcome {
             DevAdminOutcome::Seeded(creds) => {
@@ -228,14 +233,10 @@ impl DevArgs {
                 app_env: server::AppEnv::Development,
                 tls: None,
                 health_addr: None,
-                #[cfg(feature = "pro")]
-                console_enabled: true,
-                #[cfg(feature = "pro")]
-                organizations_enabled: !server::organizations_disabled_from_env(),
-                #[cfg(feature = "pro")]
-                invitations_enabled: !server::invitations_disabled_from_env(),
-                #[cfg(feature = "pro")]
-                sso_enabled: !server::sso_disabled_from_env(),
+                console_enabled: paid.console,
+                organizations_enabled: paid.organizations,
+                invitations_enabled: paid.invitations,
+                sso_enabled: paid.sso,
             },
         )
         .run()?;
@@ -553,14 +554,8 @@ fn surface_banner(server_url: &str, console: bool) -> String {
     banner
 }
 
-#[cfg(feature = "pro")]
 fn console_disabled() -> bool {
     server::console_disabled_from_env()
-}
-
-#[cfg(not(feature = "pro"))]
-const fn console_disabled() -> bool {
-    false
 }
 
 #[cfg(test)]
