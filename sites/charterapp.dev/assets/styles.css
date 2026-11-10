@@ -271,6 +271,7 @@ a:hover { color: var(--text); }
 .site-footer .copy { display: flex; align-items: center; gap: 10px; }
 .site-footer .copy .brand-mark { display: block; width: 20px; height: 20px; opacity: 0.55; }
 .site-footer nav { display: flex; gap: 20px; flex-wrap: wrap; }
+.site-footer a[aria-current="page"] { color: var(--text); }
 
 /* Docs */
 .docs-layout { padding-top: 48px; padding-bottom: 96px; display: flex; flex-wrap: wrap; gap: 56px; align-items: flex-start; }

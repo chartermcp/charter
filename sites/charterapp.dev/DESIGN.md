@@ -286,9 +286,9 @@ Buttons are solid or outlined, with no gradient, shadow or motion.
 - **Empty state:** Plum Surface, 12px corners, a Plum Line border and Fog Gray text.
 
 ### Navigation
-- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Docs, Changelog, Install) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page.
+- **Header:** the brand mark (44px) with the 23px/600 wordmark on the left. Nav links on the right (Documentation, Install) are 16px, Fog Gray at rest and Bone White on hover or when they are the current page. Documentation links to `/docs/`.
 - **Docs sidebar:** groups have mono uppercase Dusk Gray labels. Items are 15px with 6×10px padding and 8px corners. Hover adds a 3% white wash and the active item a 6% white wash, with weight 500 and Bone White text.
-- **Footer:** Dusk Gray text above a 1px top rule, with a 20px brand mark at 55% opacity.
+- **Footer:** Dusk Gray text above a 1px top rule, with a 20px brand mark at 55% opacity. Links are Documentation, Changelog and Install. The current page is Bone White.
 
 ### Terminal (signature component)
 The hero object of the system: a real `charter dev` session, matching the CLI banner in `crates/cli` (surfaces, seeded admin block, example curl, startup logs). Marketing may use clearly fake placeholder secrets in the credential lines.

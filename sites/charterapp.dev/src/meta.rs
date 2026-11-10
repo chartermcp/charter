@@ -169,3 +169,15 @@ pub fn docs_slug(path: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::meta_for_path;
+
+    #[test]
+    fn pricing_is_hidden_from_search() {
+        let meta = meta_for_path("/pricing/").expect("pricing meta");
+        assert_eq!(meta.title, "Pricing — Charter");
+        assert_eq!(meta.robots, Some("noindex, nofollow"));
+    }
+}

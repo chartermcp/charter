@@ -80,7 +80,7 @@ Each stub page has an **Open questions** block at the top, also listed in its fr
 
 - Tokens only: bg `#0F0A16`, surface `#191223`, line `#2A2038`, line-strong `#3F3154`, accent `#E5483B`
 - Geist + Geist Mono; nav/buttons/footer 16px; mockup copy
-- No GitHub link; nav = Docs, Changelog, Install
+- No GitHub link; header nav = Documentation (`/docs/`), Install; footer includes Changelog
 - 375px: no page sideways scroll; feature rail + terminal scroll in-box
 - Below 480px: hide wordmark
 - Focus: 2px red outline; logo `aria-label`; decorative SVGs `aria-hidden`

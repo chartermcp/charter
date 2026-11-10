@@ -49,7 +49,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 - Name: **Charter**. Tagline: "The API runtime built for MCP." Callout: "One runtime." Supporting line: "Apply a config file. MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."
 - Voice: plain, factual and specific. Short declarative sentences that say what the product does, with no hype words. Homepage wording lives in `src/home.rs`: each pillar, feature, and closing CTA keeps its headline and a short cause→effect support line; proof blocks and docs carry the detail. Why Charter lives in `content/docs/why-charter.md`.
 - Brand marks: `mockup/brand/` → `assets/brand/` (mark on dark, mark on light, app icon). Use the SVGs as they are.
-- Navigation is Docs, Changelog and Install. There is no GitHub link.
+- Header navigation is Documentation and Install. The Documentation link goes to `/docs/`. Changelog is in the footer. `/pricing/` stays reachable by URL and is omitted from navigation. There is no GitHub link.
 
 ## Evidence on Hand
 

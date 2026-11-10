@@ -73,7 +73,7 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                     },
                     (slot)
                 )
-                site_footer()
+                site_footer(path: path.as_str())
             </body>
         </html>
     })
@@ -82,7 +82,6 @@ pub async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 #[component]
 async fn site_header(cx: &Cx, path: &str) -> Result<impl View> {
     let docs_current = path.starts_with("/docs");
-    let changelog_current = path.starts_with("/changelog");
     Ok(view! {
         <header class="site-header">
             <div class="wrap">
@@ -94,11 +93,7 @@ async fn site_header(cx: &Cx, path: &str) -> Result<impl View> {
                     <a
                         href="/docs/"
                         if docs_current { aria-current="page" }
-                    >"Docs"</a>
-                    <a
-                        href="/changelog/"
-                        if changelog_current { aria-current="page" }
-                    >"Changelog"</a>
+                    >"Documentation"</a>
                     <a href=(INSTALL_HREF) class="btn btn-sm btn-primary">"Install"</a>
                 </nav>
             </div>
@@ -126,7 +121,8 @@ async fn brand_mark(cx: &Cx, size: u32) -> Result<impl View> {
 }
 
 #[component]
-async fn site_footer(cx: &Cx) -> Result<impl View> {
+async fn site_footer(cx: &Cx, path: &str) -> Result<impl View> {
+    let changelog_current = path.starts_with("/changelog");
     Ok(view! {
         <footer class="site-footer">
             <div class="wrap">
@@ -135,8 +131,11 @@ async fn site_footer(cx: &Cx) -> Result<impl View> {
                     "© 2026 Snaapi LLC"
                 </span>
                 <nav aria-label="Footer">
-                    <a href="/docs/">"Docs"</a>
-                    <a href="/changelog/">"Changelog"</a>
+                    <a href="/docs/">"Documentation"</a>
+                    <a
+                        href="/changelog/"
+                        if changelog_current { aria-current="page" }
+                    >"Changelog"</a>
                     <a href=(INSTALL_HREF)>"Install"</a>
                 </nav>
             </div>

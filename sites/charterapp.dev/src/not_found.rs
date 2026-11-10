@@ -24,7 +24,7 @@ pub async fn not_found_page(cx: &Cx, path: &str) -> Result<impl View> {
                 <p>"Nothing lives at "<code>(path)</code>". The link may be out of date, or the page may have moved."</p>
                 <nav class="not-found-links" aria-label="Suggested pages">
                     <a href="/" class="btn btn-primary">"Home"</a>
-                    <a href="/docs/" class="btn btn-ghost">"Docs"</a>
+                    <a href="/docs/" class="btn btn-ghost">"Documentation"</a>
                     <a href=(INSTALL_HREF) class="btn btn-ghost">"Install"</a>
                 </nav>
             </div>
