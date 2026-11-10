@@ -8,12 +8,18 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+## [1.0.0-alpha.3] - 2026-11-10
+
+Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
+
 ### Added
 
 - Added `charter license set` and `CHARTER_LICENSE_KEY`. The web console,
   organizations, invitations, and SSO stay off until a signed license key is
   accepted, and an accepted key keeps those features on through its grace
   period when the license server cannot be reached.
+- Added Homebrew cask publishing for stable, alpha, and beta releases
+  (`brew tap snaapi/charter` then `brew install --cask charter`).
 
 ### Changed
 
@@ -21,6 +27,13 @@ Before 1.0.0 there is no compatibility promise between releases.
   on from a license key.
 - Renamed the charterapp.dev Download buttons, nav CTA, and footer link to
   Install. They still point at `/docs/install/`.
+- Renamed the Docs nav label to Documentation, and moved Changelog to the
+  footer. The header now shows Documentation and Install.
+
+### Fixed
+
+- Fixed release downloads so `latest.json` and versioned tarballs publish at
+  the download host root that `curl | sh` and the Homebrew cask request.
 
 ## [1.0.0-alpha.2] - 2026-11-09
 
