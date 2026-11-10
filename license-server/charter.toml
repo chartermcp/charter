@@ -1,5 +1,5 @@
 # License server. Import with:
-#   charter import config --path license/charter.toml --apply
+#   charter import config --path license-server/charter.toml --apply
 #
 # People sign up with Charter's own users. Stripe checkout metadata carries
 # user_id, email, and plan. The signer writes the rows below. A person reads

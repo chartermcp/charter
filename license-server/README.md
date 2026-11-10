@@ -6,7 +6,7 @@ The `charter` command does not create keys. A person copies the `token` from the
 
 ## Records
 
-`license/charter.toml` defines two resources:
+`license-server/charter.toml` defines two resources:
 
 - `customers` is the paying account: Charter user id, email, plan, and Stripe customer id. A signed-in user can read only their own row.
 - `licenses` is the issued key. The `token` field is a PASETO v4.public token. PASETO means Platform-Agnostic Security Tokens. Version 4 public mode is an Ed25519 signature the binary can check without a shared secret. The token names that user, the plan, and the dates.
@@ -14,7 +14,7 @@ The `charter` command does not create keys. A person copies the `token` from the
 Import it into the license deployment:
 
 ```sh
-charter import config --path license/charter.toml --apply
+charter import config --path license-server/charter.toml --apply
 ```
 
 Create an admin API key on that deployment and give it to the signer as `CHARTER_LICENSE_API_KEY`. Customers read their own license with their Charter session.

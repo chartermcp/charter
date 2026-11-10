@@ -34,6 +34,9 @@ Still a public alpha. The config format, the REST and MCP surfaces, and the CLI 
 
 - Fixed release downloads so `latest.json` and versioned tarballs publish at
   the download host root that `curl | sh` and the Homebrew cask request.
+- Fixed a macOS path collision between the Apache `LICENSE` file and the
+  license server project directory that broke darwin release builds. The
+  project now lives at `license-server/`.
 
 ## [1.0.0-alpha.2] - 2026-11-09
 

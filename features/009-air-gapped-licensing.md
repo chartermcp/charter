@@ -11,7 +11,7 @@
 
 One Charter binary. Paid features turn on when the process has a license key that we signed. The check works offline. A missing or bad key leaves the process running on the free tier. A key that still verifies keeps paid features on through a grace period when the license server cannot be reached.
 
-`charter` and `charter-pro` are one binary. Paid routes stay unmounted until `charter license set` stores a key that checks out. The license Charter project is `license/charter.toml`. The signer is `charter-license-signer`. A live Stripe account and the production private key are still deployment setup.
+`charter` and `charter-pro` are one binary. Paid routes stay unmounted until `charter license set` stores a key that checks out. The license Charter project is `license-server/charter.toml`. The signer is `charter-license-signer`. A live Stripe account and the production private key are still deployment setup.
 
 ## Business benefit
 
@@ -42,7 +42,7 @@ PASETO v4.local is not the format. That mode encrypts with a shared secret, and 
 
 The signer writes the token onto a `licenses` record through that Charter server's API, using a service account. Signup, the customer record, and the stored license are ordinary Charter data. The account page shows the key, and the person can copy it again later. A replayed payment webhook updates the existing license for that user.
 
-`license/charter.toml` is the import for that deployment:
+`license-server/charter.toml` is the import for that deployment:
 
 - `customers` holds the paying account, the Charter user, the Stripe customer id, and the plan. Row access is limited to that user.
 - `licenses` holds the user id, org id, plan, features, expiry, grace, and the PASETO string.
@@ -62,5 +62,5 @@ Enterprise air-gap: the account page lets someone download the token and carry i
 ## Where it lives
 
 - `charter license set` stores a pasted key. `charter serve` checks it at startup.
-- `license/charter.toml` is the license server's resources.
+- `license-server/charter.toml` is the license server's resources.
 - `charter-license-signer` checks the Stripe webhook and writes the token.
