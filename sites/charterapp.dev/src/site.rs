@@ -2,14 +2,14 @@
 
 /// Charter release the site describes. The site is its own crate, so this is
 /// bumped by hand alongside the workspace version.
-pub const CHARTER_RELEASE: &str = "1.0.0-alpha.3";
+pub const CHARTER_RELEASE: &str = "1.0.0-alpha.4";
 
 /// Date `CHARTER_RELEASE` was tagged, ISO 8601 as Keep a Changelog uses.
 /// Must match the latest `## [version] - date` in the root `CHANGELOG.md`
 /// (enforced by `changelog` tests). Not shown in UI; the changelog page reads
 /// the date from that file.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const CHARTER_RELEASE_DATE: &str = "2026-11-10";
+pub const CHARTER_RELEASE_DATE: &str = "2026-11-12";
 
 /// Shared Install target used by every Install button/link.
 pub const INSTALL_HREF: &str = "/docs/install/";
