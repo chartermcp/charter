@@ -66,6 +66,7 @@ pub fn run() -> Result<()> {
         Command::Work(args) => args.run(&ctx),
         Command::Migrate(args) => args.run(&ctx),
         Command::Health(args) => args.run(&ctx),
+        Command::Upgrade(args) => args.run(&ctx),
         Command::Import(args) => args.run(&ctx),
         Command::Setup(args) => args.run(&ctx),
         Command::Export(args) => args.run(&ctx),

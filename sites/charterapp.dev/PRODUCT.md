@@ -32,7 +32,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 - `charter.toml` lives in the repo next to the code. Changes go through export, a dry-run plan, then import (`charter import config` with `--apply`).
 - Production follows the same shape: deploy the Charter runtime (binary or container image), then apply config. The schema is not baked into a custom image.
 - `charter import config` checks a file before writing, and CLI errors carry codes that can be looked up (`/docs/errors/`).
-- Install channels: `curl -fsSL https://charterapp.dev/install.sh | sh`, `brew install --cask snaapi/charter/charter`, and `ghcr.io/snaapi/charter:<version>`. Alpha and beta tags update the install script and Homebrew; Docker `latest` waits for a stable release.
+- Install channels: `curl -fsSL https://charterapp.dev/install.sh | sh`, `brew install --cask snaapi/charter/charter`, and `ghcr.io/snaapi/charter:<version>`. `charter upgrade` updates a script install from `downloads.charterapp.dev/latest.json`; Homebrew stays on `brew upgrade --cask charter`. Alpha and beta tags update the install script and Homebrew; Docker `latest` waits for a stable release.
 
 ## Capabilities and Constraints
 

@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- Added `charter upgrade`. With no version it reads `https://downloads.charterapp.dev/latest.json` and replaces this binary when that release is newer. Pass a version, such as `charter upgrade 1.2.0`, to install that release instead. The command chooses the Linux or macOS archive for this machine and checks `SHA256SUMS` before replacing the binary. A Homebrew install is left for `brew upgrade --cask charter`.
+
 ## [1.0.0-alpha.3] - 2026-11-10
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

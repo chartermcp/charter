@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use crate::commands::{
     AdminArgs, ApiKeysArgs, DevArgs, DumpCliArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs,
     LicenseArgs, McpArgs, MigrateArgs, OrgArgs, PermissionsArgs, ResourcesArgs, RolesArgs,
-    ServeArgs, ServiceAccountArgs, SetupArgs, UsersArgs, WebhooksArgs, WorkArgs,
+    ServeArgs, ServiceAccountArgs, SetupArgs, UpgradeArgs, UsersArgs, WebhooksArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -65,6 +65,7 @@ pub(crate) enum Command {
     Work(WorkArgs),
     Migrate(MigrateArgs),
     Health(HealthArgs),
+    Upgrade(UpgradeArgs),
     Import(ImportArgs),
     Setup(SetupArgs),
     Export(ExportArgs),

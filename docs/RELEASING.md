@@ -124,6 +124,12 @@ not from R2. The script fetches `https://downloads.charterapp.dev/latest.json`
 and the matching tarball. Editing the installer means changing that TypeScript
 module and deploying the site (`just site-deploy` / `site-deploy.yml`).
 
+`charter upgrade` reads that same `latest.json`. With no argument it installs
+the published release when that version is newer than the running binary.
+`charter upgrade 1.2.0` installs that version. Both choose the archive for the
+current operating system and architecture and check `SHA256SUMS` before
+replacing the binary. A Homebrew cask is left for `brew upgrade --cask charter`.
+
 Old host `https://downloads.chartermcp.com/vX.Y.Z/…` should 301 to
 `https://downloads.charterapp.dev/vX.Y.Z/…` (Cloudflare Redirect Rule;
 configured outside this repo).

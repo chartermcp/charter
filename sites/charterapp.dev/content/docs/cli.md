@@ -39,6 +39,10 @@ Every surface is enabled by default; the --no-* flags turn individual ones off. 
 - `--no-registry` (`CHARTER_DISABLE_REGISTRY`) — Disable the /registry registry endpoints
 - `--no-mcp` (`CHARTER_DISABLE_MCP_SERVER`) — Disable the /mcp MCP server endpoint
 - `--no-schema-init` (`CHARTER_DISABLE_SCHEMA_INIT`) — Skip applying the database schema on startup
+- `--no-console` (`CHARTER_DISABLE_CONSOLE`) — Disable the console
+- `--no-organizations` (`CHARTER_DISABLE_ORGANIZATIONS`) — Disable platform organizations
+- `--no-invitations` (`CHARTER_DISABLE_INVITATIONS`) — Disable organization invitations
+- `--no-sso` (`CHARTER_DISABLE_SSO`) — Disable org-scoped OIDC SSO
 - `--no-worker` (`CHARTER_DISABLE_WORKER`) [default: `false`] — Disable the in-process background job worker
 - `--worker-concurrency` N (`CHARTER_WORKER_CONCURRENCY`) [default: `4`] — Max in-flight jobs for the embedded worker; ignored with --no-worker
 - `--tls-cert` PATH_OR_PEM (`CHARTER_TLS_CERT`) — Server certificate chain (file path or PEM); requires --tls-key
@@ -51,6 +55,7 @@ Examples:
   charter serve
   charter serve --port 8080
   charter serve --no-docs --no-mcp --no-llms
+  charter serve --no-console
   charter serve --no-worker
   charter serve --tls-cert /path/to/cert.pem --tls-key /path/to/key.pem \
     --tls-client-ca /path/to/client-ca.pem --health-addr 127.0.0.1:3001
@@ -60,6 +65,10 @@ Environment:
   DATABASE_MAX_CONNECTIONS      Pool size [default: 10]
   CHARTER_HTTP_WORKERS          HTTP worker threads [default: available cores]
   CHARTER_STATEMENT_TIMEOUT_MS  Postgres statement_timeout in ms [default: none]
+  CHARTER_DISABLE_CONSOLE       Leave /console unmounted (1, true, on, yes)
+  CHARTER_DISABLE_ORGANIZATIONS Leave /api/orgs unmounted (1, true, on, yes)
+  CHARTER_DISABLE_INVITATIONS   Disable invitation create/accept (1, true, on, yes)
+  CHARTER_DISABLE_SSO           Disable org OIDC SSO (1, true, on, yes)
 ```
 
 ### `charter dev`
@@ -159,6 +168,29 @@ Examples:
   charter --env-file=prod.env health --connect
 ```
 
+### `charter upgrade`
+
+Replace this charter binary with a published release
+
+With no version, fetches https://downloads.charterapp.dev/latest.json and installs that release when it is newer than this binary. Pass a version to install that release instead, including an older one.
+
+The archive is chosen for this machine: Linux musl or macOS, x86_64 or aarch64. SHA256SUMS is checked before the running binary is replaced. Homebrew installs are left alone.
+
+CHARTER_DOWNLOADS_URL overrides the download origin. It is not CHARTER_BASE_URL, which is the API's public address.
+
+**Flags**
+
+- `VERSION` — Version to install, such as 1.2.0 or v1.2.0
+
+```
+Examples:
+  charter upgrade
+  charter upgrade 1.2.0
+  charter upgrade v1.2.0
+  charter upgrade --json
+  CHARTER_DOWNLOADS_URL=https://downloads.example charter upgrade
+```
+
 ### `charter import`
 
 Import a configuration file or a spreadsheet into the database
@@ -232,9 +264,9 @@ Reports what it would create and writes nothing unless --apply is given.
 
 Set up a new Charter project
 
-Writes a .env with a Compose Postgres DATABASE_URL, signing key, and MCP role; a compose.yaml with Postgres and a Grafana/OTel stack; and a .gitignore that keeps the .env out of git. Prompts for an API name, offers to start a git repository, and prints the command that registers the MCP server with any agent CLI found on this machine. `charter dev` starts Compose Postgres when needed.
+Writes a .env with a Compose Postgres DATABASE_URL, signing key, and MCP role; a compose.yaml with Postgres and a Grafana/OTel stack; and a .gitignore that keeps the .env out of git. Prompts for an API name, offers to start a git repository, and prints the command that registers the MCP server with any agent CLI found on this machine.
 
-Safe to re-run: a file that already exists is left alone and reported as skipped, unless --force is given. Run charter dev next.
+Safe to re-run: a file that already exists is left alone and reported as skipped, unless --force is given. Run charter dev next (it starts Postgres from compose.yaml when needed).
 
 **Flags**
 
@@ -272,13 +304,11 @@ Examples:
 
 ### `charter mcp`
 
-Run the MCP server over stdio
+Run an MCP server over stdio
 
-Exposes the database as MCP tools on stdin and stdout, for a client that launches charter as a child process — Claude Desktop, Claude Code, or the MCP Inspector.
+Without a subcommand, serves the admin/operator tool surface (schema plus data reads as CHARTER_MCP_ROLE). `charter mcp api` serves the end-user Resource MCP: record CRUD as the principal named by CHARTER_API_KEY or --api-key (a crt_… key or Bearer access token).
 
-Applies the database schema on startup (safe to re-run), and runs a background job worker alongside the session, so a client that only ever launches this command still gets a complete Charter: no separate `charter migrate`, and no queue that fills up with nothing to drain it.
-
-stdout carries JSON-RPC and nothing else; the startup banner goes to stderr, and only when a terminal is attached. `charter serve` exposes the same tools over HTTP at /mcp instead.
+stdout carries JSON-RPC and nothing else; the startup banner goes to stderr, and only when a terminal is attached. `charter serve` exposes admin tools at /mcp and Resource MCP at /v1/mcp.
 
 **Flags**
 
@@ -287,26 +317,46 @@ stdout carries JSON-RPC and nothing else; the startup banner goes to stderr, and
 ```
 Examples:
   charter mcp
+  charter mcp api --api-key "$CHARTER_API_KEY"
 
-Register with a coding agent (from your project directory):
+Admin MCP (schema tools) — register with a coding agent:
   claude mcp add charter -- charter mcp
   codex mcp add charter -- charter mcp
   gemini mcp add -s project charter -- charter mcp
 
+Resource MCP (record CRUD as your API key):
+  claude mcp add charter-api -e CHARTER_API_KEY -- charter mcp api
+  codex mcp add charter-api --env CHARTER_API_KEY -- charter mcp api
+  gemini mcp add -s project charter-api -- charter mcp api
+
 With a .env from `charter setup`:
   claude mcp add charter -- charter --env-file .env mcp
+  claude mcp add charter-api -e CHARTER_API_KEY -- charter --env-file .env mcp api
 
-Or add this to claude_desktop_config.json:
+Or add this to claude_desktop_config.json for Resource MCP:
 
 {
   "mcpServers": {
-    "charter": {
+    "charter-api": {
       "command": "charter",
-      "args": ["mcp"]
+      "args": ["mcp", "api"],
+      "env": {
+        "CHARTER_API_KEY": "crt_…"
+      }
     }
   }
 }
 ```
+
+#### `charter mcp api`
+
+Resource MCP: record CRUD as an API principal
+
+Authenticates with `CHARTER_API_KEY` or `--api-key` (a crt_… API key, or a short-lived access token). Every tool call enforces that user's role and permissions — the same rules as REST /v1. No schema or admin tools.
+
+**Flags**
+
+- `--api-key` API_KEY (`CHARTER_API_KEY`) — API key (crt_…) or access token for the Resource MCP principal
 
 ### `charter service-account`
 
@@ -1037,6 +1087,67 @@ Show one role
 **Flags**
 
 - `ROLE` (required) — Role name
+
+### `charter org`
+
+Manage organizations
+
+```
+Examples:
+  charter org ls
+  charter org create --name Acme --slug acme
+  charter org view acme
+```
+
+#### `charter org ls`
+
+List organizations
+
+**Flags**
+
+- `--limit` LIMIT [default: `100`]
+- `--offset` OFFSET [default: `0`]
+
+#### `charter org create`
+
+Create an organization
+
+**Flags**
+
+- `--name` NAME (required)
+- `--slug` SLUG
+
+#### `charter org view`
+
+Show one organization by id or slug
+
+**Flags**
+
+- `ID_OR_SLUG` (required)
+
+### `charter license`
+
+Store or refresh the license key from the account page.
+
+The key is created on the website after signup and payment. This command checks the signature and stores the key. It does not generate one.
+
+```
+Examples:
+  charter license set v4.public.example
+  charter license refresh
+```
+
+#### `charter license set`
+
+Check a license key and store it
+
+**Flags**
+
+- `TOKEN` — The license key. Omit to use `CHARTER_LICENSE_KEY`
+
+#### `charter license refresh`
+
+Re-read this license from the license server
 
 ## Reading records
 

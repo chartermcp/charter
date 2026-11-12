@@ -103,6 +103,8 @@ pub enum Code {
     /// A prompt could not be run.
     PromptFailed,
 
+    /// `charter upgrade` will not replace a binary another installer owns.
+    UpgradePackageManager,
     /// A development-only command was run against a production environment.
     RuntimeProductionRefused,
     /// Rendering output as JSON failed.
@@ -152,6 +154,7 @@ impl Code {
         Self::PromptCancelled,
         Self::PromptInputEnded,
         Self::PromptFailed,
+        Self::UpgradePackageManager,
         Self::RuntimeProductionRefused,
         Self::RuntimeSerializationFailed,
         Self::RuntimeInternal,
@@ -200,6 +203,7 @@ impl Code {
             Self::PromptCancelled => "prompt.cancelled",
             Self::PromptInputEnded => "prompt.input_ended",
             Self::PromptFailed => "prompt.failed",
+            Self::UpgradePackageManager => "upgrade.package_manager",
             Self::RuntimeProductionRefused => "runtime.production_refused",
             Self::RuntimeSerializationFailed => "runtime.serialization_failed",
             Self::RuntimeInternal => "runtime.internal",
@@ -226,7 +230,9 @@ impl Code {
             | Self::ConfigInvalidFile
             | Self::ConfigInvalidTls => 5,
 
-            Self::ArgsConfirmationRequired | Self::RuntimeProductionRefused => 6,
+            Self::ArgsConfirmationRequired
+            | Self::UpgradePackageManager
+            | Self::RuntimeProductionRefused => 6,
 
             Self::PromptCancelled | Self::PromptInputEnded => 7,
 

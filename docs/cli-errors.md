@@ -53,7 +53,7 @@ emit no JSON on success but can still fail.
 | `3` | Not found | A name or id matched nothing. |
 | `4` | Conflict | Something already exists, or changed underneath the command. |
 | `5` | Config | The environment or a config file is wrong. |
-| `6` | Refused | A confirmation is required, or the command will not run here. |
+| `6` | Refused | A confirmation is required, the command will not run here, or another installer owns this binary. |
 | `7` | Cancelled | Someone cancelled at a prompt. |
 
 Everything that fails exits non-zero, so `if charter ...; then` keeps working regardless of
@@ -166,6 +166,14 @@ Interactive wizards.
 | `prompt.cancelled` | 7 | The person answering cancelled. | The CLI wrote nothing. |
 | `prompt.input_ended` | 7 | Input ended before every question was answered, usually because a pipe ran dry. | Pass the arguments on the command line instead. `--json` never prompts. |
 | `prompt.failed` | 1 | A prompt could not be run at all. | The detail carries the cause. |
+
+### `upgrade.*`
+
+Replacing the running binary.
+
+| Code | Exit | Fires when | What to do |
+| --- | --- | --- | --- |
+| `upgrade.package_manager` | 6 | `charter upgrade` found a Homebrew-managed binary. Replacing that file would drift from the cask. | Run `brew upgrade --cask charter`. |
 
 ### `runtime.*`
 

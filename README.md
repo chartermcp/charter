@@ -145,6 +145,8 @@ Without Homebrew (set `CHARTER_VERSION=1.0.0-alpha.2` to pin a version):
 curl -fsSL https://charterapp.dev/install.sh | sh
 ```
 
+Update that install in place with `charter upgrade`. Add a version (`charter upgrade 1.2.0`) to install that release instead of whatever `latest.json` currently points at. Homebrew installs stay on `brew upgrade --cask charter`.
+
 Container image (prereleases only get their exact version tag; `latest` tracks stable releases):
 
 ```sh

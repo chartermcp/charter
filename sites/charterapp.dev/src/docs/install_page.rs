@@ -2,7 +2,8 @@
 
 use crate::assets::INSTALL_METHOD_JS;
 use crate::install_method::{
-    InstallMethod, doc_code, docker_version, install_commands, install_panel, read_from_request,
+    InstallMethod, doc_code, docker_pull, docker_version, install_commands, install_panel,
+    read_from_request,
 };
 use crate::site::CHARTER_RELEASE;
 use topcoat::{
@@ -17,6 +18,9 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
     let selected = read_from_request(cx);
     let version_cli = "charter --version".to_owned();
     let version_docker = docker_version();
+    let upgrade_script = format!("charter upgrade\ncharter upgrade {CHARTER_RELEASE}");
+    let upgrade_brew = "brew upgrade --cask charter".to_owned();
+    let upgrade_docker = docker_pull();
     let alpha = format!(
         "{CHARTER_RELEASE} is the first public alpha. The config format, the REST and MCP surfaces and the CLI may still change before 1.0.0."
     );
@@ -69,6 +73,29 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
                 install_panel(method: InstallMethod::Container, selected: selected, primary: false,
                     doc_code(code: version_docker, lang: Some("sh"))
                 )
+            </section>
+
+            <section>
+                <h2>"Upgrade"</h2>
+                <p>
+                    "Upgrade a binary install in place. With no version, Charter reads "
+                    <code>"latest.json"</code>
+                    " and installs that release when it is newer than the one you are running. Pass a version to install that release instead."
+                </p>
+                install_panel(method: InstallMethod::Script, selected: selected, primary: false,
+                    doc_code(code: upgrade_script, lang: Some("sh"))
+                )
+                install_panel(method: InstallMethod::Brew, selected: selected, primary: false,
+                    doc_code(code: upgrade_brew, lang: Some("sh"))
+                )
+                install_panel(method: InstallMethod::Container, selected: selected, primary: false,
+                    doc_code(code: upgrade_docker, lang: Some("sh"))
+                )
+                <p>
+                    "A script install picks the Linux or macOS archive for this machine and checks "
+                    <code>"SHA256SUMS"</code>
+                    " before it replaces the binary. Homebrew and container installs stay on those tools."
+                </p>
             </section>
 
             <section>
