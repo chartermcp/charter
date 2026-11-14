@@ -20,6 +20,7 @@ use crate::registry::rules::check_binding_shape;
 /// Validate-then-persist wrapper over [`crate::db::ResourceFields`].
 #[derive(Clone)]
 pub struct ResourceFields {
+    db: Arc<dyn Database>,
     repo: crate::db::ResourceFields,
     fields: crate::db::Fields,
     resources: crate::db::Resources,
@@ -29,6 +30,7 @@ pub struct ResourceFields {
 impl ResourceFields {
     pub fn new(db: Arc<dyn Database>) -> Self {
         Self {
+            db: Arc::clone(&db),
             repo: crate::db::ResourceFields::new(Arc::clone(&db)),
             fields: crate::db::Fields::new(Arc::clone(&db)),
             resources: crate::db::Resources::new(db),
@@ -137,6 +139,18 @@ impl ResourceFields {
                 field.id,
             ))
             .await?;
+        if let Some(rel) = row.relation() {
+            crate::registry::relation_provision::provision_after_attach(
+                self.db.as_ref(),
+                &self.fields,
+                &self.resources,
+                &self.repo,
+                &resource.resource.name,
+                &row,
+                &rel,
+            )
+            .await?;
+        }
         let label = Some(format!("{}.{}", resource.resource.name, row.name));
         audit::wrote(
             self.audit.as_ref(),

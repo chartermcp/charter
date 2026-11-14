@@ -587,10 +587,11 @@ fn included_at(
     row: &sqlx::postgres::PgRow,
     offset: usize,
     count: usize,
-) -> Result<Vec<Option<Record>>> {
+) -> Result<Vec<Vec<Record>>> {
     let mut included = Vec::with_capacity(count);
     for index in 0..count {
-        included.push(record_at(row, offset + index * 5)?);
+        let slot = record_at(row, offset + index * 5)?.map_or_else(Vec::new, |record| vec![record]);
+        included.push(slot);
     }
     Ok(included)
 }

@@ -45,7 +45,8 @@ pub const GENERATED_TRANSFORMS: &[&str] =
     &["slug", "lowercase", "uppercase", "trim", "prefix", "suffix"];
 
 /// Relation cardinalities the include resolver and write path support.
-pub const RELATION_CARDINALITIES: &[&str] = &["many-to-one"];
+pub const RELATION_CARDINALITIES: &[&str] =
+    &["many-to-one", "one-to-one", "one-to-many", "many-to-many"];
 
 /// Permission `filters` operators the row-level evaluator understands.
 pub const FILTER_OPERATORS: &[&str] = &[
@@ -82,16 +83,24 @@ pub fn is_standard_column(name: &str) -> bool {
 /// and deleting the resource would drop it. Compared case-insensitively so it
 /// still holds if the lowercase check is ever relaxed.
 pub fn not_reserved_table_prefix(name: &str) -> Result<(), (&'static str, String)> {
-    if name
-        .to_ascii_lowercase()
-        .starts_with(crate::db::RESERVED_TABLE_PREFIX)
-    {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with(crate::db::RESERVED_TABLE_PREFIX) {
         return Err((
             "reserved_prefix",
             format!(
                 "must not start with `{}`; that prefix is reserved for Charter's own tables, \
                  and a resource using it would share their storage",
                 crate::db::RESERVED_TABLE_PREFIX
+            ),
+        ));
+    }
+    if lower.starts_with(crate::db::RELATION_JUNCTION_PREFIX) {
+        return Err((
+            "reserved_prefix",
+            format!(
+                "must not start with `{}`; that prefix is reserved for Charter-managed \
+                 many-to-many junction tables",
+                crate::db::RELATION_JUNCTION_PREFIX
             ),
         ));
     }
@@ -132,13 +141,6 @@ pub fn check_field_shape(
                         "relations.resource",
                         "required",
                         "relations.resource is required for relation fields",
-                    );
-                }
-                if obj.get("field").and_then(Value::as_str).is_none() {
-                    v.push(
-                        "relations.field",
-                        "required",
-                        "relations.field is required for relation fields",
                     );
                 }
                 match obj.get("field").and_then(Value::as_str) {
@@ -360,7 +362,13 @@ mod tests {
 
     #[test]
     fn not_reserved_table_prefix_rejects_charters_namespace() {
-        for name in ["metadata_users", "metadata_", "Metadata_users"] {
+        for name in [
+            "metadata_users",
+            "metadata_",
+            "Metadata_users",
+            "rel_posts__tags",
+            "rel_",
+        ] {
             let (code, _) = super::not_reserved_table_prefix(name).expect_err(name);
             assert_eq!(code, "reserved_prefix", "{name}");
         }
@@ -368,7 +376,7 @@ mod tests {
 
     #[test]
     fn not_reserved_table_prefix_accepts_names_outside_it() {
-        for name in ["posts", "metadata", "_metadata_users"] {
+        for name in ["posts", "metadata", "_metadata_users", "relations"] {
             assert!(super::not_reserved_table_prefix(name).is_ok(), "{name}");
         }
     }
@@ -423,11 +431,11 @@ mod tests {
     }
 
     #[test]
-    fn relation_missing_field() {
+    fn relation_missing_field_is_allowed() {
         let mut v = Validator::new();
         let relations = json!({ "resource": "users", "type": "many-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert_eq!(errs(v), vec![("relations.field".to_owned(), "required")]);
+        assert!(errs(v).is_empty());
     }
 
     #[test]
@@ -450,25 +458,35 @@ mod tests {
     }
 
     #[test]
-    fn relation_rejects_one_to_many_until_supported() {
+    fn relation_accepts_one_to_one() {
         let mut v = Validator::new();
-        let relations = json!({ "resource": "users", "field": "id", "type": "one-to-many" });
+        let relations = json!({ "resource": "profiles", "type": "one-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert_eq!(
-            errs(v),
-            vec![("relations.type".to_owned(), "invalid_value")]
-        );
+        assert!(errs(v).is_empty());
     }
 
     #[test]
-    fn relation_rejects_many_to_many_until_supported() {
+    fn relation_accepts_one_to_many() {
         let mut v = Validator::new();
-        let relations = json!({ "resource": "users", "field": "id", "type": "many-to-many" });
+        let relations = json!({ "resource": "posts", "type": "one-to-many" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert_eq!(
-            errs(v),
-            vec![("relations.type".to_owned(), "invalid_value")]
-        );
+        assert!(errs(v).is_empty());
+    }
+
+    #[test]
+    fn relation_accepts_many_to_many() {
+        let mut v = Validator::new();
+        let relations = json!({ "resource": "tags", "type": "many-to-many" });
+        check_field_shape(&mut v, "relation", None, Some(&relations));
+        assert!(errs(v).is_empty());
+    }
+
+    #[test]
+    fn relation_defaults_missing_field_to_id() {
+        let mut v = Validator::new();
+        let relations = json!({ "resource": "users", "type": "many-to-one" });
+        check_field_shape(&mut v, "relation", None, Some(&relations));
+        assert!(errs(v).is_empty());
     }
 
     #[test]

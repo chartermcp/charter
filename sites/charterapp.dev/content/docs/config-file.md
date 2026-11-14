@@ -96,7 +96,7 @@ displayName = "Title"
 [[fields]]
 name = "author_id"
 type = "relation"
-relations = { resource = "users", field = "id", type = "many-to-one", name = "author" }
+relations = { resource = "users", type = "many-to-one", name = "author" }
 
 [[permissions]]
 resourceName = "posts"

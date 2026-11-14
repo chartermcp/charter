@@ -1,17 +1,16 @@
 //! Include planner for JSON:API `?include=`. Walks the parsed [`IncludeTree`]
-//! and turns each relation into a `LEFT JOIN` the resource read runs in the
-//! same statement as the parent rows. Applies the same read-permission and
-//! row-filter checks as the parent endpoint, including `claim`-based filters
-//! resolved against the caller's [`Actor`](crate::v1::Actor).
+//! and turns each relation into a join or a post-fetch to-many load.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::db::{Cardinality, DbInclude, ReadRow, ResourceField, ResourceWithRelations};
+use crate::db::{Cardinality, DbFilter, DbInclude, ReadRow, ResourceField, ResourceWithRelations};
 use crate::validation::{ParamError, codes};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::{ResourceService, filters, pick_permission, project_fields, to_resource_object};
+use super::{
+    ResourceService, filters, pick_permission, project_fields, relations, to_resource_object,
+};
 use crate::v1::actor::Actor;
 use crate::v1::context::{Action, ResourceContext};
 use crate::v1::include_query::IncludeTree;
@@ -30,9 +29,21 @@ pub(super) enum SideloadError {
     Internal(String),
 }
 
-/// One planned join plus the metadata [`assemble`] needs to build the response.
+/// One planned include plus the metadata [`assemble`] needs to build the response.
 pub(super) struct PlannedInclude {
-    pub(super) join: DbInclude,
+    /// Present for to-one (forward FK) joins folded into the parent SQL read.
+    pub(super) join: Option<DbInclude>,
+    pub(super) cardinality: Cardinality,
+    /// Resource that owns the relation field (root or intermediate).
+    pub(super) source_resource: String,
+    /// When set, to-many loads use ids from this earlier include slot.
+    pub(super) parent_include_index: Option<usize>,
+    /// Row-scope filters for the target (also stored on `join` for to-one).
+    pub(super) scope_filters: Vec<DbFilter>,
+    /// Scope matches nothing; to-many loads return empty.
+    pub(super) blocked: bool,
+    /// Source field used for to-many post-fetch.
+    pub(super) source_field: ResourceField,
     pub(super) target_type: String,
     pub(super) relation_name: String,
     pub(super) allowed_fields: Vec<ResourceField>,
@@ -72,6 +83,7 @@ pub(super) async fn plan(
             parent_alias: DbInclude::ROOT_PARENT.to_owned(),
             subtree: include.clone(),
             is_root: true,
+            parent_include_index: None,
         }];
         while let Some(frame) = stack.pop() {
             let mut children = Vec::new();
@@ -94,6 +106,91 @@ pub(super) async fn plan(
     Ok(planned)
 }
 
+/// SQL joins for to-one includes, in the same order as [`PlannedInclude`] entries
+/// that have a join.
+#[must_use]
+pub(super) fn join_list(plan: &[PlannedInclude]) -> Vec<DbInclude> {
+    plan.iter().filter_map(|item| item.join.clone()).collect()
+}
+
+/// After the parent SQL read, expand join slots to plan order and load to-many.
+pub(super) async fn materialize_includes(
+    service: &ResourceService,
+    source_resource: &str,
+    rows: &mut [ReadRow],
+    plan: &[PlannedInclude],
+) -> Result<(), SideloadError> {
+    // Map SQL join results (only to-one) onto full plan-sized slots.
+    for row in rows.iter_mut() {
+        let joins = std::mem::take(&mut row.included);
+        let mut join_iter = joins.into_iter();
+        let mut slots = Vec::with_capacity(plan.len());
+        for planned in plan {
+            if planned.join.is_some() {
+                slots.push(join_iter.next().unwrap_or_default());
+            } else {
+                slots.push(Vec::new());
+            }
+        }
+        row.included = slots;
+    }
+
+    for (index, planned) in plan.iter().enumerate() {
+        if !planned.cardinality.is_to_many() {
+            continue;
+        }
+        let fields: Vec<String> = planned
+            .allowed_fields
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        // Collect parent ids from the correct resource (root or nested to-one).
+        let mut parent_ids: Vec<Uuid> = Vec::new();
+        for row in rows.iter() {
+            match planned.parent_include_index {
+                Some(nested_include) => {
+                    for record in row.included.get(nested_include).into_iter().flatten() {
+                        parent_ids.push(record.id);
+                    }
+                }
+                None => parent_ids.push(row.record.id),
+            }
+        }
+        parent_ids.sort_unstable();
+        parent_ids.dedup();
+        let loaded = relations::load_to_many_records(
+            service.db.as_ref(),
+            &service.resources,
+            &planned.source_resource,
+            &parent_ids,
+            &planned.source_field,
+            &fields,
+            &planned.scope_filters,
+            planned.blocked,
+        )
+        .await
+        .map_err(SideloadError::Internal)?;
+        for row in rows.iter_mut() {
+            let mut related = Vec::new();
+            match planned.parent_include_index {
+                Some(nested_include) => {
+                    for record in row.included.get(nested_include).into_iter().flatten() {
+                        if let Some(children) = loaded.get(&record.id) {
+                            related.extend(children.iter().cloned());
+                        }
+                    }
+                }
+                None => {
+                    related = loaded.get(&row.record.id).cloned().unwrap_or_default();
+                }
+            }
+            row.included[index] = related;
+        }
+    }
+    let _ = source_resource;
+    Ok(())
+}
+
 /// Build `relationships` and the deduped `included` list from one read.
 pub(super) fn assemble(rows: &[ReadRow], plan: &[PlannedInclude]) -> Sideload {
     let mut sideload = Sideload {
@@ -103,33 +200,46 @@ pub(super) fn assemble(rows: &[ReadRow], plan: &[PlannedInclude]) -> Sideload {
     let mut seen: HashSet<(String, Uuid)> = HashSet::new();
     for row in rows {
         for (index, planned) in plan.iter().enumerate() {
-            let matched = row.included.get(index).and_then(Option::as_ref);
+            let matched = row.included.get(index).cloned().unwrap_or_default();
             if planned.is_root {
-                let linkage = matched.map_or_else(
-                    || json!({ "data": null }),
-                    |record| {
-                        json!({
-                            "data": {
+                let linkage = if planned.cardinality.is_to_many() {
+                    let data: Vec<Value> = matched
+                        .iter()
+                        .map(|record| {
+                            json!({
                                 "type": planned.target_type,
                                 "id": record.id.to_string(),
-                            }
+                            })
                         })
-                    },
-                );
+                        .collect();
+                    json!({ "data": data })
+                } else {
+                    matched.first().map_or_else(
+                        || json!({ "data": null }),
+                        |record| {
+                            json!({
+                                "data": {
+                                    "type": planned.target_type,
+                                    "id": record.id.to_string(),
+                                }
+                            })
+                        },
+                    )
+                };
                 sideload
                     .by_parent
                     .entry(row.record.id)
                     .or_default()
                     .insert(planned.relation_name.clone(), linkage);
             }
-            if let Some(record) = matched
-                && seen.insert((planned.target_type.clone(), record.id))
-            {
-                sideload.included.push(to_resource_object(
-                    &planned.target_type,
-                    record.clone(),
-                    &planned.allowed_fields,
-                ));
+            for record in matched {
+                if seen.insert((planned.target_type.clone(), record.id)) {
+                    sideload.included.push(to_resource_object(
+                        &planned.target_type,
+                        record,
+                        &planned.allowed_fields,
+                    ));
+                }
             }
         }
     }
@@ -143,6 +253,8 @@ struct Frame {
     subtree: IncludeTree,
     /// Root relations emit `relationships`. Nested ones only fill `included`.
     is_root: bool,
+    /// Plan index of the to-one include that produced this frame's rows.
+    parent_include_index: Option<usize>,
 }
 
 enum StepError {
@@ -179,7 +291,8 @@ async fn plan_relation(
                 "include {relation_name:?} is not a readable relation of {:?}",
                 frame.type_name
             )))
-        })?;
+        })?
+        .clone();
 
     if field.field_type != "relation" {
         return Err(StepError::Bad(bad(format!(
@@ -195,12 +308,17 @@ async fn plan_relation(
         )))
     })?;
 
-    if rel.cardinality != Cardinality::ManyToOne {
-        return Err(StepError::Bad(bad(format!(
-            "relation {relation_name:?} of {:?} has unsupported cardinality \
-             (v1 only supports many-to-one)",
-            frame.type_name
-        ))));
+    match &rel.cardinality {
+        Cardinality::ManyToOne
+        | Cardinality::OneToOne
+        | Cardinality::OneToMany
+        | Cardinality::ManyToMany => {}
+        Cardinality::Unknown(other) => {
+            return Err(StepError::Bad(bad(format!(
+                "relation {relation_name:?} of {:?} has unsupported cardinality `{other}`",
+                frame.type_name
+            ))));
+        }
     }
 
     let target_type = rel.resource.as_str();
@@ -229,13 +347,6 @@ async fn plan_relation(
     })?;
     let allowed = project_fields(&target.fields, &perm.fields);
 
-    // Always read the FK from the attribute key (`field.name`), not the
-    // include path segment. Top-level aliases are remapped to field names when
-    // the include tree is built, but nested segments keep their alias form
-    // until resolved here.
-    let fk_field = field.name.clone();
-    // The target's own row scope is pushed into the join: a sideload must not
-    // widen what the role can read. `MatchNone` still emits a null linkage.
     let (blocked, scope_filters) =
         match filters::filters_to_db(perm.filters.as_ref(), walk.actor, &target.fields) {
             filters::DbFilterOutcome::AllowAll => (false, Vec::new()),
@@ -247,21 +358,41 @@ async fn plan_relation(
     let alias_index = *walk.aliases;
     *walk.aliases += 1;
     let alias = format!("i{alias_index}");
+
+    let join = rel.cardinality.stores_local_fk().then(|| DbInclude {
+        alias: alias.clone(),
+        table: target_owned.clone(),
+        parent: frame.parent_alias.clone(),
+        fk_field: field.name.clone(),
+        filters: scope_filters.clone(),
+        blocked,
+        fields,
+    });
+
+    let plan_index = walk.planned.len();
     walk.planned.push(PlannedInclude {
-        join: DbInclude {
-            alias: alias.clone(),
-            table: target_owned.clone(),
-            parent: frame.parent_alias.clone(),
-            fk_field,
-            filters: scope_filters,
-            blocked,
-            fields,
-        },
+        join,
+        cardinality: rel.cardinality.clone(),
+        source_resource: frame.type_name.clone(),
+        parent_include_index: frame.parent_include_index,
+        scope_filters,
+        blocked,
+        source_field: field,
         target_type: target_owned.clone(),
         relation_name: relation_name.to_owned(),
         allowed_fields: allowed.clone(),
         is_root: frame.is_root,
     });
+
+    // Nested includes under to-many are not supported in this pass.
+    if rel.cardinality.is_to_many() {
+        if !subtree.is_empty() {
+            return Err(StepError::Bad(bad(format!(
+                "nested include under to-many relation {relation_name:?} is not supported"
+            ))));
+        }
+        return Ok(None);
+    }
 
     if subtree.is_empty() {
         return Ok(None);
@@ -272,33 +403,8 @@ async fn plan_relation(
         parent_alias: alias,
         subtree: subtree.clone(),
         is_root: false,
+        parent_include_index: Some(plan_index),
     }))
-}
-
-#[cfg(test)]
-fn extract_fk(raw: Option<&Value>, parent_id: Uuid, field: &str) -> Option<Uuid> {
-    let value = raw?;
-    if value.is_null() {
-        return None;
-    }
-    if let Some(s) = value.as_str() {
-        return Uuid::parse_str(s).ok().or_else(|| {
-            tracing::warn!(
-                relation = %field,
-                parent_id = %parent_id,
-                raw = %s,
-                "FK value is not a valid UUID; treating as null",
-            );
-            None
-        });
-    }
-    tracing::warn!(
-        relation = %field,
-        parent_id = %parent_id,
-        shape = ?value,
-        "FK value has unsupported shape; treating as null",
-    );
-    None
 }
 
 fn bad(detail: String) -> ParamError {
@@ -315,42 +421,9 @@ mod tests {
     use serde_json::{Value, json};
     use uuid::Uuid;
 
-    use crate::db::{DbInclude, ReadRow, Record, ResourceField};
+    use crate::db::{Cardinality, DbInclude, ReadRow, Record, ResourceField};
 
-    use super::{PlannedInclude, assemble, extract_fk};
-
-    // Row-filter matching is covered by `super::filters`. These tests cover
-    // foreign-key parsing and turning joined rows into a JSON:API sideload.
-
-    #[test]
-    fn extract_fk_reads_a_valid_uuid_string() {
-        let id = Uuid::new_v4();
-        let raw = json!(id.to_string());
-        assert_eq!(extract_fk(Some(&raw), Uuid::nil(), "author"), Some(id));
-    }
-
-    #[test]
-    fn extract_fk_treats_a_null_value_as_no_relation() {
-        let raw = json!(null);
-        assert_eq!(extract_fk(Some(&raw), Uuid::nil(), "author"), None);
-    }
-
-    #[test]
-    fn extract_fk_treats_a_missing_key_as_no_relation() {
-        assert_eq!(extract_fk(None, Uuid::nil(), "author"), None);
-    }
-
-    #[test]
-    fn extract_fk_treats_a_non_uuid_string_as_no_relation() {
-        let raw = json!("not-a-uuid");
-        assert_eq!(extract_fk(Some(&raw), Uuid::nil(), "author"), None);
-    }
-
-    #[test]
-    fn extract_fk_treats_an_unsupported_shape_as_no_relation() {
-        let raw = json!(42);
-        assert_eq!(extract_fk(Some(&raw), Uuid::nil(), "author"), None);
-    }
+    use super::{PlannedInclude, assemble};
 
     fn attribute(name: &str) -> ResourceField {
         let now = Utc::now();
@@ -388,9 +461,14 @@ mod tests {
         }
     }
 
-    fn planned(relation: &str, target: &str, is_root: bool) -> PlannedInclude {
+    fn planned(relation: &str, target: &str, is_root: bool, to_many: bool) -> PlannedInclude {
+        let cardinality = if to_many {
+            Cardinality::OneToMany
+        } else {
+            Cardinality::ManyToOne
+        };
         PlannedInclude {
-            join: DbInclude {
+            join: Some(DbInclude {
                 alias: "i0".to_owned(),
                 table: target.to_owned(),
                 parent: DbInclude::ROOT_PARENT.to_owned(),
@@ -398,7 +476,13 @@ mod tests {
                 filters: Vec::new(),
                 blocked: false,
                 fields: vec!["name".to_owned()],
-            },
+            }),
+            cardinality,
+            source_resource: "posts".to_owned(),
+            parent_include_index: None,
+            scope_filters: Vec::new(),
+            blocked: false,
+            source_field: attribute(relation),
             target_type: target.to_owned(),
             relation_name: relation.to_owned(),
             allowed_fields: vec![attribute("name")],
@@ -418,20 +502,20 @@ mod tests {
         let rows = vec![
             ReadRow {
                 record: record(parent_a, json!({})),
-                included: vec![Some(user_row.clone()), Some(team_row.clone())],
+                included: vec![vec![user_row.clone()], vec![team_row.clone()]],
             },
             ReadRow {
                 record: record(parent_b, json!({})),
-                included: vec![Some(user_row), Some(team_row)],
+                included: vec![vec![user_row], vec![team_row]],
             },
             ReadRow {
                 record: record(parent_c, json!({})),
-                included: vec![None, None],
+                included: vec![vec![], vec![]],
             },
         ];
         let plan = vec![
-            planned("author_id", "users", true),
-            planned("team_id", "teams", false),
+            planned("author_id", "users", true, false),
+            planned("team_id", "teams", false, false),
         ];
 
         let sideload = assemble(&rows, &plan);
@@ -450,5 +534,24 @@ mod tests {
             "projection drops keys the role cannot read"
         );
         assert_eq!(sideload.included[1]["type"], "teams");
+    }
+
+    #[test]
+    fn assemble_emits_to_many_linkage_arrays() {
+        let parent = Uuid::new_v4();
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let rows = vec![ReadRow {
+            record: record(parent, json!({})),
+            included: vec![vec![
+                record(a, json!({"name": "one"})),
+                record(b, json!({"name": "two"})),
+            ]],
+        }];
+        let plan = vec![planned("posts", "posts", true, true)];
+        let sideload = assemble(&rows, &plan);
+        let data = &sideload.by_parent[&parent]["posts"]["data"];
+        assert!(data.is_array());
+        assert_eq!(data.as_array().unwrap().len(), 2);
     }
 }

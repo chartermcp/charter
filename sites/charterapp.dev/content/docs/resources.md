@@ -102,16 +102,38 @@ Unknown rule names are rejected. There is no built-in `email` or `url` validator
 
 ## Relations
 
-A relation field stores the `id` of a record in another resource. The only cardinality is `many-to-one`.
+A relation field links records across resources. You declare the cardinality in config; Charter creates the storage (foreign keys, uniqueness, and junction tables) for you.
+
+| `type` | Meaning | Write shape |
+| --- | --- | --- |
+| `many-to-one` | Many records point at one target | UUID string on this resource |
+| `one-to-one` | Same as many-to-one, with uniqueness enforced | UUID string on this resource |
+| `one-to-many` | One parent has many children | Array of child UUIDs on the parent (Charter keeps the foreign key on the child) |
+| `many-to-many` | Either side links to many on the other | Array of UUIDs (Charter keeps a hidden junction table) |
 
 ```toml
 [[fields]]
 name = "author_id"
 type = "relation"
-relations = { resource = "users", field = "id", type = "many-to-one", name = "author" }
+relations = { resource = "users", type = "many-to-one", name = "author" }
+
+[[fields]]
+name = "profile_id"
+type = "relation"
+relations = { resource = "profiles", type = "one-to-one", name = "profile" }
+
+[[fields]]
+name = "posts"
+type = "relation"
+relations = { resource = "posts", type = "one-to-many", name = "posts" }
+
+[[fields]]
+name = "tags"
+type = "relation"
+relations = { resource = "tags", type = "many-to-many", name = "tags" }
 ```
 
-`name` is the optional alias for `?include=` on REST (for example `?include=author`). Without it, clients include by the field name.
+`field` defaults to `id` when omitted. `name` is the optional alias for `?include=` on REST (for example `?include=author`). Without it, clients include by the field name.
 
 ## Where next
 

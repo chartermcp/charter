@@ -30,6 +30,6 @@ pub mod validation;
 
 pub use boot::Kernel;
 pub use connect::{
-    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RESERVED_TABLE_PREFIX, Result,
-    STANDARD_COLUMNS, connect, require_postgres_url,
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RELATION_JUNCTION_PREFIX,
+    RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, connect, require_postgres_url,
 };

@@ -82,6 +82,11 @@ fn slugify(s: &str) -> String {
 
 /// Type-shape + declared-rule checks for one field value already present.
 pub fn validate_field_value(v: &mut Validator, field: &ResourceField, value: &Value) {
+    if field.field_type == "relation" {
+        validate_relation_value(v, field, value);
+        apply_declared_validations(v, field.name.as_str(), field.validations.as_ref(), value);
+        return;
+    }
     validate_named_value(
         v,
         field.name.as_str(),
@@ -91,6 +96,44 @@ pub fn validate_field_value(v: &mut Validator, field: &ResourceField, value: &Va
         field.validations.as_ref(),
         value,
     );
+}
+
+fn validate_relation_value(v: &mut Validator, field: &ResourceField, value: &Value) {
+    let name = field.name.as_str();
+    let to_many = field
+        .relation()
+        .is_some_and(|rel| rel.cardinality.is_to_many());
+    if to_many {
+        let Some(items) = value.as_array() else {
+            v.push(name, "invalid_type", "must be an array of UUID strings");
+            return;
+        };
+        for (i, item) in items.iter().enumerate() {
+            let Some(s) = item.as_str() else {
+                v.push(
+                    format!("{name}[{i}]"),
+                    "invalid_type",
+                    "must be a UUID string",
+                );
+                continue;
+            };
+            if Uuid::parse_str(s).is_err() {
+                v.push(
+                    format!("{name}[{i}]"),
+                    "invalid_uuid",
+                    "must be a valid UUID",
+                );
+            }
+        }
+        return;
+    }
+    let Some(s) = value.as_str() else {
+        v.push(name, "invalid_type", "must be a UUID string");
+        return;
+    };
+    if Uuid::parse_str(s).is_err() {
+        v.push(name, "invalid_uuid", "must be a valid UUID");
+    }
 }
 
 /// Same as [`validate_field_value`] for callers that don't have a `ResourceField`.

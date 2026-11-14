@@ -198,6 +198,10 @@ pub enum SortDirection {
     Desc,
 }
 
+fn default_relation_field() -> String {
+    "id".to_owned()
+}
+
 /// Target of a `relation`-typed field's relationship.
 ///
 /// Shaped as its own object (rather than a raw JSON blob) so the tool schema
@@ -207,9 +211,10 @@ pub enum SortDirection {
 pub struct RelationParam {
     /// Name of the resource this field relates to.
     pub resource: String,
-    /// Target field on the related resource. Must be `"id"`.
+    /// Target field on the related resource. Defaults to `"id"`.
+    #[serde(default = "default_relation_field")]
     pub field: String,
-    /// Cardinality of the relationship. v1 accepts `"many-to-one"` only.
+    /// Cardinality: `many-to-one`, `one-to-one`, `one-to-many`, or `many-to-many`.
     #[serde(rename = "type")]
     pub cardinality: String,
 }

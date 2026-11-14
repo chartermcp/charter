@@ -271,12 +271,19 @@ pub(crate) async fn import(
                 continue;
             };
             if needs_jsonb_key_index(b, field) {
+                let unique = b.unique
+                    || field
+                        .relations
+                        .as_ref()
+                        .is_some_and(|rel| rel.ty == "one-to-one");
                 manager
-                    .ensure_data_key_index(&r.name, &b.field, b.unique)
+                    .ensure_data_key_index(&r.name, &b.field, unique)
                     .await?;
             }
         }
     }
+
+    crate::registry::relation_provision::provision_from_config(pool, cfg, manager.as_ref()).await?;
 
     Ok(report)
 }
@@ -347,8 +354,19 @@ async fn record_changes(pool: &Pool, changes: Vec<Change>, telemetry: &otel::Han
     }
 }
 
-const fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
-    crate::db::needs_data_key_index(b.sortable, b.unique, field.ty.as_str())
+fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
+    if field.ty.as_str() == "relation" {
+        return matches!(
+            field.relations.as_ref().map(|r| r.ty.as_str()),
+            Some("many-to-one" | "one-to-one")
+        );
+    }
+    let unique = b.unique
+        || field
+            .relations
+            .as_ref()
+            .is_some_and(|rel| rel.ty == "one-to-one");
+    crate::db::needs_data_key_index(b.sortable, unique, field.ty.as_str())
 }
 
 fn json_eq(stored: Option<&Value>, desired: &Value) -> bool {

@@ -123,6 +123,9 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
 /// are named verbatim, so this is what keeps the two namespaces apart.
 pub const RESERVED_TABLE_PREFIX: &str = "metadata_";
 
+/// Prefix for Charter-managed many-to-many junction tables. Not a user resource.
+pub const RELATION_JUNCTION_PREFIX: &str = "rel_";
+
 /// Pool size used when [`ConnectOptions`] doesn't override it.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 

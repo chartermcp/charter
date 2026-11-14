@@ -61,7 +61,7 @@ Credentials in files written by `charter setup` (and in the root `compose.yaml` 
 - Validation rules: `minLength`, `maxLength`, `integer`, `min`, `max`, `pattern`. Every failing field is reported in one response
 - `required`, `unique` (a duplicate returns `409`), and default values
 - Generated values: derive a field from another with `slug`, `lowercase`, `uppercase`, `trim`, `prefix` or `suffix`
-- Many-to-one relations: the target record must exist when the field is written
+- Relations: `many-to-one`, `one-to-one`, `one-to-many`, and `many-to-many`. Related records must exist when a relation is written; Charter provisions unique indexes, inverse foreign keys, and junction tables from the cardinality
 - Define a field once and attach it to any number of resources, with `required`, `unique`, `sortable` and `searchable` set per resource
 - Each resource gets its own database table when it is created. Sortable and searchable fields get an index
 - Deletes are soft: a deleted record returns `404` but stays in the table

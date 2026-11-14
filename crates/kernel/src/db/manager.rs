@@ -48,6 +48,17 @@ pub trait SchemaManager: Send + Sync {
         unique: bool,
     ) -> Result<String>;
 
+    /// Create a `rel_` junction table in the standard resource shape.
+    async fn ensure_junction_table(&self, name: &str) -> Result<String>;
+
+    /// Partial unique index on a junction pair of jsonb FK keys.
+    async fn ensure_junction_pair_unique(
+        &self,
+        table: &str,
+        left_key: &str,
+        right_key: &str,
+    ) -> Result<String>;
+
     /// Index name shared by ensure/drop data-key index helpers.
     fn data_key_index_name(&self, table: &str, key: &str) -> String;
 }
@@ -107,6 +118,11 @@ pub(crate) fn data_gin_index_sql(safe: &str) -> (String, String) {
 /// Whether a field needs a btree index over its jsonb key. The single
 /// definition of the rule: the CLI, the config importer, and `Fields`
 /// provisioning all defer to this so they can't drift.
+///
+/// Relation fields that store a local FK (`many-to-one` / `one-to-one`) still
+/// pass `field_type = "relation"` here; callers must skip virtual
+/// (`one-to-many` / `many-to-many`) relations via
+/// [`crate::db::relation_needs_data_key_index`] before calling this.
 #[must_use]
 pub const fn needs_data_key_index(sortable: bool, unique: bool, field_type: &str) -> bool {
     unique || sortable || matches!(field_type.as_bytes(), b"relation")
@@ -297,6 +313,46 @@ impl Manager {
         safe_table_name(&format!("idx_{safe_table}_data_{key}"))
     }
 
+    /// Create a many-to-many junction table in the standard resource shape.
+    ///
+    /// `name` must already use [`RELATION_JUNCTION_PREFIX`]; user resources
+    /// cannot claim that prefix.
+    pub async fn ensure_junction_table(&self, name: &str) -> Result<String> {
+        let safe = safe_table_name(name);
+        if !safe.starts_with(crate::db::RELATION_JUNCTION_PREFIX) {
+            return Err(Error::Internal(format!(
+                "junction table `{safe}` must start with `{}`",
+                crate::db::RELATION_JUNCTION_PREFIX
+            )));
+        }
+        if safe.starts_with(RESERVED_TABLE_PREFIX) {
+            return Err(Error::ReservedTableName(safe));
+        }
+        sqlx::query(AssertSqlSafe(create_table_sql(&safe)))
+            .execute(&self.pool)
+            .await?;
+        Ok(safe)
+    }
+
+    /// Partial unique index on two jsonb FK keys of a junction table.
+    pub async fn ensure_junction_pair_unique(
+        &self,
+        table: &str,
+        left_key: &str,
+        right_key: &str,
+    ) -> Result<String> {
+        let safe_table = safe_table_name(table);
+        let left = escape_sql_literal(left_key)?;
+        let right = escape_sql_literal(right_key)?;
+        let index_name =
+            safe_table_name(&format!("idx_{safe_table}_{left_key}_{right_key}_unique"));
+        let sql = format!(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{left}'), (data->>'{right}')) WHERE deleted_at IS NULL"#
+        );
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
+        Ok(index_name)
+    }
+
     /// Btree expression index on a nested jsonb path extracted as text.
     /// `["address", "city"]` indexes `data->'address'->>'city'`. Returns
     /// `InvalidJsonKey` if `path` is empty or any segment is empty.
@@ -376,6 +432,19 @@ impl SchemaManager for Manager {
         unique: bool,
     ) -> Result<String> {
         Manager::ensure_data_path_index(self, table, path, unique).await
+    }
+
+    async fn ensure_junction_table(&self, name: &str) -> Result<String> {
+        Manager::ensure_junction_table(self, name).await
+    }
+
+    async fn ensure_junction_pair_unique(
+        &self,
+        table: &str,
+        left_key: &str,
+        right_key: &str,
+    ) -> Result<String> {
+        Manager::ensure_junction_pair_unique(self, table, left_key, right_key).await
     }
 
     fn data_key_index_name(&self, table: &str, key: &str) -> String {

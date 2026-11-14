@@ -234,10 +234,18 @@ impl ResourceFields {
                 DatabaseError::Internal("binding vanished right after insert".to_owned())
             })?;
 
-        if crate::db::needs_data_key_index(row.sortable, row.is_unique, &row.field_type) {
+        let index_unique = row.is_unique
+            || row
+                .relation()
+                .is_some_and(|rel| matches!(rel.cardinality, crate::db::Cardinality::OneToOne));
+        let wants_relation_index = row
+            .relation()
+            .is_some_and(|rel| crate::db::relation_needs_data_key_index(&rel.cardinality));
+        if crate::db::needs_data_key_index(row.sortable, index_unique, &row.field_type)
+            && (row.field_type != "relation" || wants_relation_index)
+        {
             let table = self.resource_name(row.resource_id).await?;
-            let (_, sql) =
-                crate::db::manager::data_key_index_sql(&table, &row.name, row.is_unique)?;
+            let (_, sql) = crate::db::manager::data_key_index_sql(&table, &row.name, index_unique)?;
             self.db.execute(&sql, &[]).await?;
         }
         Ok(row)

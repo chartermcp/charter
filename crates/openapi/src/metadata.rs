@@ -418,7 +418,7 @@ fn fields_entity() -> Entity {
                 "enum_values": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Required when `type` is `enum`" },
                 "relations": {
                     "type": ["object", "null"],
-                    "description": "Required when `type` is `relation`. Object keys: `resource` (target resource name), `field` (must be `id` in v1), `type` (must be `many-to-one`), optional `name` (alias for `?include=`)."
+                    "description": "Required when `type` is `relation`. Object keys: `resource` (target resource name), `field` (defaults to `id`), `type` (`many-to-one`, `one-to-one`, `one-to-many`, or `many-to-many`), optional `name` (alias for `?include=`)."
                 }
             }
         }),

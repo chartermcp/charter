@@ -92,7 +92,7 @@ pub enum Error {
 impl Error {
     /// Builds [`Error::Validation`] from a `validate_shape` failure, tagged
     /// with the entity kind and name it belongs to.
-    fn validation(
+    pub(crate) fn validation(
         kind: &'static str,
         name: impl Into<String>,
         source: crate::validation::ValidationErrors,

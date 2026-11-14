@@ -475,12 +475,7 @@ fn property_doc(
     let mut constraints = constraints(schema);
     if let Some(rel) = field.and_then(ResourceField::relation) {
         "relation".clone_into(&mut type_label);
-        let cardinality = match &rel.cardinality {
-            kernel::db::Cardinality::ManyToOne => "many-to-one",
-            kernel::db::Cardinality::OneToMany => "one-to-many",
-            kernel::db::Cardinality::ManyToMany => "many-to-many",
-            kernel::db::Cardinality::Unknown(other) => other.as_str(),
-        };
+        let cardinality = rel.cardinality.as_str();
         constraints.push(format!("\u{2192} {} ({cardinality})", rel.resource));
         let include_as = rel.name.as_deref().unwrap_or(name);
         constraints.push(format!("include as {include_as}"));

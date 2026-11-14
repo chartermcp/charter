@@ -25,6 +25,7 @@ pub mod authz;
 pub mod field_catalog;
 mod fields;
 mod permissions;
+pub mod relation_provision;
 pub mod resource;
 mod resource_fields;
 mod resources;

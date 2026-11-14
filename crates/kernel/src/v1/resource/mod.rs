@@ -212,16 +212,35 @@ impl ResourceService {
             limit: db_opts.limit,
             offset: db_opts.offset,
             fields: field_names(&attribute_fields),
-            includes: planned.iter().map(|item| item.join.clone()).collect(),
+            includes: sideload::join_list(&planned),
             id: None,
             with_total: true,
         };
-        let page = self.db.read(resource_name, &read).await.map_err(|err| {
+        let mut page = self.db.read(resource_name, &read).await.map_err(|err| {
             tracing::error!(error = %err, resource = %resource_name, "list failed");
             ServiceError::Internal {
                 detail: "failed to list records",
             }
         })?;
+        sideload::materialize_includes(self, resource_name, &mut page.rows, &planned)
+            .await
+            .map_err(|err| match err {
+                sideload::SideloadError::BadRequest(errors) => ServiceError::BadParams(errors),
+                sideload::SideloadError::Internal(detail) => {
+                    tracing::error!(detail = %detail, "include materialize failed");
+                    ServiceError::Internal {
+                        detail: "failed to resolve includes",
+                    }
+                }
+            })?;
+        self.hydrate_virtual_relation_attrs(
+            resource_name,
+            &mut page.rows,
+            &attribute_fields,
+            actor,
+            &ctx.role,
+        )
+        .await?;
         let sideload = sideload::assemble(&page.rows, &planned);
         let data: Vec<Value> = page
             .rows
@@ -272,11 +291,11 @@ impl ResourceService {
             limit: 1,
             offset: 0,
             fields: field_names(&attribute_fields),
-            includes: planned.iter().map(|item| item.join.clone()).collect(),
+            includes: sideload::join_list(&planned),
             id: Some(id),
             with_total: false,
         };
-        let page = match self.db.read(resource_name, &read).await {
+        let mut page = match self.db.read(resource_name, &read).await {
             Ok(page) => page,
             Err(err) => {
                 tracing::error!(error = %err, resource = %resource_name, id = %id, "get failed");
@@ -285,6 +304,25 @@ impl ResourceService {
                 });
             }
         };
+        sideload::materialize_includes(self, resource_name, &mut page.rows, &planned)
+            .await
+            .map_err(|err| match err {
+                sideload::SideloadError::BadRequest(errors) => ServiceError::BadParams(errors),
+                sideload::SideloadError::Internal(detail) => {
+                    tracing::error!(detail = %detail, "include materialize failed");
+                    ServiceError::Internal {
+                        detail: "failed to resolve includes",
+                    }
+                }
+            })?;
+        self.hydrate_virtual_relation_attrs(
+            resource_name,
+            &mut page.rows,
+            &attribute_fields,
+            actor,
+            &ctx.role,
+        )
+        .await?;
         let Some(row) = page.rows.into_iter().next() else {
             return Err(ServiceError::NotFound);
         };
@@ -299,6 +337,71 @@ impl ResourceService {
             data,
             included: sideload.included,
         })
+    }
+
+    /// Fill one-to-many / many-to-many attribute arrays so GET matches write shape.
+    async fn hydrate_virtual_relation_attrs(
+        &self,
+        resource_name: &str,
+        rows: &mut [crate::db::ReadRow],
+        attribute_fields: &[ResourceField],
+        actor: Option<&Actor>,
+        role: &str,
+    ) -> Result<(), ServiceError> {
+        let virtual_fields: Vec<&ResourceField> = attribute_fields
+            .iter()
+            .filter(|f| f.relation().is_some_and(|rel| rel.cardinality.is_to_many()))
+            .collect();
+        if virtual_fields.is_empty() {
+            return Ok(());
+        }
+        for row in rows.iter_mut() {
+            let mut data = match &row.record.data {
+                Value::Object(map) => map.clone(),
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::String(_)
+                | Value::Array(_) => Map::new(),
+            };
+            for field in &virtual_fields {
+                let Some(rel) = field.relation() else {
+                    continue;
+                };
+                let (blocked, scope) =
+                    relations::related_read_scope(&self.resources, &rel.resource, role, actor)
+                        .await
+                        .map_err(|detail| {
+                            tracing::error!(detail = %detail, field = %field.name, "hydrate scope");
+                            ServiceError::Internal {
+                                detail: "failed to load related ids",
+                            }
+                        })?;
+                let ids = relations::related_ids_for_field(
+                    self.db.as_ref(),
+                    &self.resources,
+                    resource_name,
+                    row.record.id,
+                    field,
+                    &scope,
+                    blocked,
+                )
+                .await
+                .map_err(|detail| {
+                    tracing::error!(detail = %detail, field = %field.name, "hydrate relation ids");
+                    ServiceError::Internal {
+                        detail: "failed to load related ids",
+                    }
+                })?;
+                let values: Vec<Value> = ids
+                    .into_iter()
+                    .map(|id| Value::String(id.to_string()))
+                    .collect();
+                data.insert(field.name.clone(), Value::Array(values));
+            }
+            row.record.data = Value::Object(data);
+        }
+        Ok(())
     }
 
     async fn plan_includes(
@@ -348,6 +451,10 @@ impl ResourceService {
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &projected)
             .await
             .map_err(ServiceError::Validation)?;
+        let virtuals = crate::registry::relation_provision::split_virtual_relations(
+            &ctx.allowed_fields,
+            &mut projected,
+        );
 
         let candidate = Value::Object(projected);
         self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
@@ -355,6 +462,17 @@ impl ResourceService {
 
         match self.db.insert(resource_name, &candidate).await {
             Ok(record) => {
+                relations::sync_relation_sets(
+                    self.db.as_ref(),
+                    &self.resources,
+                    resource_name,
+                    record.id,
+                    &ctx.allowed_fields,
+                    &virtuals,
+                    actor,
+                )
+                .await
+                .map_err(ServiceError::Validation)?;
                 self.record_mutation(
                     RecordVerb::Created,
                     actor,
@@ -416,6 +534,20 @@ impl ResourceService {
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
             .map_err(ServiceError::Validation)?;
+        let mut virtuals = crate::registry::relation_provision::split_virtual_relations(
+            &ctx.allowed_fields,
+            &mut merged,
+        );
+        // Replace clears to-many sets omitted from the body.
+        for field in &ctx.allowed_fields {
+            if field
+                .relation()
+                .is_some_and(|rel| rel.cardinality.is_to_many())
+                && !virtuals.contains_key(&field.name)
+            {
+                virtuals.insert(field.name.clone(), Value::Array(Vec::new()));
+            }
+        }
 
         // The pre-image was already in scope (`load_writable_row`); this stops
         // the write moving the row *out* of it.
@@ -430,6 +562,17 @@ impl ResourceService {
             .await
         {
             Ok(Some(record)) => {
+                relations::sync_relation_sets(
+                    self.db.as_ref(),
+                    &self.resources,
+                    resource_name,
+                    record.id,
+                    &ctx.allowed_fields,
+                    &virtuals,
+                    actor,
+                )
+                .await
+                .map_err(ServiceError::Validation)?;
                 self.record_mutation(
                     RecordVerb::Replaced,
                     actor,
@@ -489,6 +632,10 @@ impl ResourceService {
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
             .map_err(ServiceError::Validation)?;
+        let virtuals = crate::registry::relation_provision::split_virtual_relations(
+            &ctx.allowed_fields,
+            &mut merged,
+        );
 
         let candidate = Value::Object(merged);
         self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
@@ -501,6 +648,17 @@ impl ResourceService {
             .await
         {
             Ok(Some(record)) => {
+                relations::sync_relation_sets(
+                    self.db.as_ref(),
+                    &self.resources,
+                    resource_name,
+                    record.id,
+                    &ctx.allowed_fields,
+                    &virtuals,
+                    actor,
+                )
+                .await
+                .map_err(ServiceError::Validation)?;
                 self.record_mutation(
                     RecordVerb::Updated,
                     actor,
@@ -849,7 +1007,14 @@ fn build_object(
 }
 
 fn field_names(fields: &[ResourceField]) -> Vec<String> {
-    fields.iter().map(|field| field.name.clone()).collect()
+    fields
+        .iter()
+        .filter(|field| match field.relation() {
+            Some(rel) => rel.cardinality.stores_local_fk(),
+            None => true,
+        })
+        .map(|field| field.name.clone())
+        .collect()
 }
 
 /// Narrow `allowed_fields` to those requested via `?fields=...`, preserving

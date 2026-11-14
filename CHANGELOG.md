@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- Relation fields accept `one-to-one`, `one-to-many`, and `many-to-many` in addition to `many-to-one`. Charter provisions uniqueness, inverse foreign keys, and hidden junction tables from the declared cardinality so config authors do not choose storage details.
+
 ## [1.0.0-alpha.4] - 2026-11-12
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

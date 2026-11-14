@@ -352,7 +352,7 @@ fn relation_fields(prefix: &str, resources: &[String]) -> Vec<FormField> {
         (
             "relations.type",
             "Cardinality",
-            "v1 only supports many-to-one",
+            "many-to-one, one-to-one, one-to-many, or many-to-many",
         ),
         (
             "relations.name",
@@ -916,7 +916,15 @@ mod tests {
         let target = find_field(&form, "body:relations.field").expect("field");
         assert_eq!(target.options, vec!["id".to_owned()]);
         let cardinality = find_field(&form, "body:relations.type").expect("cardinality");
-        assert_eq!(cardinality.options, vec!["many-to-one".to_owned()]);
+        assert_eq!(
+            cardinality.options,
+            vec![
+                "many-to-one".to_owned(),
+                "one-to-one".to_owned(),
+                "one-to-many".to_owned(),
+                "many-to-many".to_owned(),
+            ]
+        );
         assert_eq!(cardinality.shown_for, Some("relation"));
         let include_name = find_field(&form, "body:relations.name").expect("include name");
         assert_eq!(include_name.shown_for, Some("relation"));

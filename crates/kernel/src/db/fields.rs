@@ -31,13 +31,40 @@ pub struct FieldRow {
 }
 
 /// Cardinality declared by a `relation`-typed field. `Unknown` carries the raw
-/// value through for diagnostics; the v1 resolver only accepts `ManyToOne`.
+/// value through for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cardinality {
     ManyToOne,
+    OneToOne,
     OneToMany,
     ManyToMany,
     Unknown(String),
+}
+
+impl Cardinality {
+    /// True when this resource stores a single foreign-key UUID in `data`.
+    #[must_use]
+    pub const fn stores_local_fk(&self) -> bool {
+        matches!(self, Self::ManyToOne | Self::OneToOne)
+    }
+
+    /// True when linkage is a JSON:API to-many list.
+    #[must_use]
+    pub const fn is_to_many(&self) -> bool {
+        matches!(self, Self::OneToMany | Self::ManyToMany)
+    }
+
+    /// Wire label used in `relations.type` and `OpenAPI`.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::ManyToOne => "many-to-one",
+            Self::OneToOne => "one-to-one",
+            Self::OneToMany => "one-to-many",
+            Self::ManyToMany => "many-to-many",
+            Self::Unknown(other) => other.as_str(),
+        }
+    }
 }
 
 /// Typed view of a field's `relations` JSON. Built by [`relation_config`].
@@ -62,9 +89,15 @@ pub(crate) fn relation_config(
     }
     let obj = relations?.as_object()?;
     let resource = obj.get("resource")?.as_str()?.to_owned();
-    let field = obj.get("field")?.as_str()?.to_owned();
+    // Target field defaults to `id` when omitted in config or older rows.
+    let field = obj
+        .get("field")
+        .and_then(Value::as_str)
+        .unwrap_or("id")
+        .to_owned();
     let cardinality = match obj.get("type").and_then(Value::as_str) {
         Some("many-to-one") => Cardinality::ManyToOne,
+        Some("one-to-one") => Cardinality::OneToOne,
         Some("one-to-many") => Cardinality::OneToMany,
         Some("many-to-many") => Cardinality::ManyToMany,
         Some(other) => Cardinality::Unknown(other.to_owned()),
@@ -337,6 +370,23 @@ mod tests {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
                 cardinality: Cardinality::ManyToOne,
+                name: None,
+            })
+        );
+    }
+
+    #[test]
+    fn defaults_missing_field_to_id_and_parses_one_to_one() {
+        let f = relation_row(
+            "relation",
+            Some(json!({ "resource": "profiles", "type": "one-to-one" })),
+        );
+        assert_eq!(
+            f.relation(),
+            Some(RelationConfig {
+                resource: "profiles".to_owned(),
+                field: "id".to_owned(),
+                cardinality: Cardinality::OneToOne,
                 name: None,
             })
         );

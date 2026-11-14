@@ -982,12 +982,7 @@ fn apply_relation_metadata(schema: &mut Value, field: &ResourceField) {
 }
 
 fn cardinality_label(cardinality: &Cardinality) -> &str {
-    match cardinality {
-        Cardinality::ManyToOne => "many-to-one",
-        Cardinality::OneToMany => "one-to-many",
-        Cardinality::ManyToMany => "many-to-many",
-        Cardinality::Unknown(other) => other.as_str(),
-    }
+    cardinality.as_str()
 }
 
 /// Translate the per-field `validations` array into JSON Schema constraints.

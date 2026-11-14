@@ -36,6 +36,7 @@ pub mod orgs;
 mod permissions;
 mod query;
 pub mod queue;
+mod relation_support;
 mod resource_fields;
 mod resources;
 mod schema;
@@ -48,8 +49,8 @@ pub use crate::ledger::{
     ledger_for_pool,
 };
 pub use crate::{
-    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RESERVED_TABLE_PREFIX, Result,
-    STANDARD_COLUMNS, connect,
+    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RELATION_JUNCTION_PREFIX,
+    RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, connect,
 };
 pub use fields::{Cardinality, CreateField, FieldRow, Fields, RelationConfig, UpdateField};
 pub use imports::{
@@ -57,6 +58,7 @@ pub use imports::{
     CsvImportRows, CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,
 };
 pub use manager::{Manager, SchemaManager, needs_data_key_index, schema_manager};
+pub(crate) use manager::{create_table_sql, data_gin_index_sql, data_key_index_sql};
 pub use orgs::{
     CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, InvitationRow,
     Invitations, MemberRow, Members, OrgRole, OrganizationRow, Organizations, SsoProviderRow,
@@ -67,6 +69,10 @@ pub use permissions::{
 };
 pub use queue::{
     BatchRow, Batches, BatchesStore, ClaimedJob, CreateBatch, EnqueueJob, JobRow, JobStore, Jobs,
+};
+pub use relation_support::{
+    inverse_fk_field, junction_fk_keys, junction_source_key, junction_table_name,
+    junction_target_key, relation_needs_data_key_index, self_edge_ordered_ids,
 };
 pub use resource_fields::{
     AttachField, ResourceField, ResourceFieldRow, ResourceFields, ResourceFieldsFilter,

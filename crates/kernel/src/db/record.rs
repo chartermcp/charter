@@ -19,12 +19,12 @@ pub struct Record {
     pub data: Value,
 }
 
-/// One parent row from a resource read, plus each include join in plan order.
-/// A missing join (null foreign key, deleted row, or out of scope) is `None`.
+/// One parent row from a resource read, plus each include in plan order.
+/// To-one joins contribute zero or one record; to-many contributes many.
 #[derive(Debug, Clone)]
 pub struct ReadRow {
     pub record: Record,
-    pub included: Vec<Option<Record>>,
+    pub included: Vec<Vec<Record>>,
 }
 
 /// Page returned by a resource read. `total` is the unpaged match count for a

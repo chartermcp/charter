@@ -161,13 +161,13 @@ type = "uuid"
 name = "metadata"
 type = "json"
 
-# resource — target resource name;  field — target field on that resource
-# type ∈ many-to-one (v1)
+# resource — target resource name; field defaults to id
+# type ∈ many-to-one | one-to-one | one-to-many | many-to-many
 # name — optional alias used by ?include=author
 [[fields]]
 name = "author_id"
 type = "relation"
-relations = { resource = "users", field = "id", type = "many-to-one", name = "author" }
+relations = { resource = "users", type = "many-to-one", name = "author" }
 
 [[fields]]
 name = "post_id"

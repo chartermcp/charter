@@ -111,10 +111,16 @@ pub struct GeneratedFrom {
     pub suffix: Option<String>,
 }
 
+fn default_relation_field() -> String {
+    "id".to_owned()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Relation {
     pub resource: String,
+    /// Target field on the related resource. Defaults to `id`.
+    #[serde(default = "default_relation_field")]
     pub field: String,
     #[serde(rename = "type")]
     pub ty: String,
