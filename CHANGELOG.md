@@ -15,6 +15,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- Resource MCP reports unique, foreign-key, not-null, and check failures as invalid parameters, with the same wording as REST and without the stored value. They were a generic internal error.
 - Fixed a bug where `charter import config --apply` reported database failures as `config.invalid_file`.
 - Create, replace, and update responses now include one-to-many and many-to-many id arrays, matching a following GET.
 - OpenAPI and `/docs` now show those id arrays on create, replace, update, and get. Retrieve and list examples include a `relationships` object for `?include=`, with an array of links for to-many relations.

@@ -2,7 +2,7 @@
 
 use kernel::db::DatabaseError;
 use kernel::registry::RegistryError;
-use kernel::validation::{DbFailure, map_db_failure};
+use kernel::validation::{DbFailure, OwnedDbFailure, map_db_failure};
 use rmcp::ErrorData;
 use serde_json::{Value, json};
 
@@ -25,6 +25,20 @@ pub(crate) fn db_error(table: &str, err: &DatabaseError) -> ErrorData {
         DatabaseError::Backend(source) => map_driver_error(Some(table), source),
         DatabaseError::Internal(message) => map_internal(Some(table), message),
     }
+}
+
+/// Map a record-write constraint failure the same way REST does.
+///
+/// [`kernel::v1::ServiceError::Db`] already holds the classified failure.
+/// Constraint cases are `invalid_params` and omit Postgres `DETAIL` values.
+/// An unclassified failure stays a generic internal error.
+pub(crate) fn record_db_error(failure: &OwnedDbFailure) -> ErrorData {
+    let borrowed = failure.as_borrowed();
+    if matches!(borrowed, DbFailure::Internal) {
+        return query_failed();
+    }
+    let (_status, error) = map_db_failure(&borrowed);
+    ErrorData::invalid_params(error.detail, None)
 }
 
 /// Map a [`kernel::db::Error`] the same way as [`db_error`].
@@ -171,7 +185,7 @@ mod tests {
     use serde_json::Value;
     use sqlx::error::{DatabaseError as SqlxDatabaseError, ErrorKind};
 
-    use super::{RegistryError, db_error, kernel_db_error, registry_error};
+    use super::{RegistryError, db_error, kernel_db_error, record_db_error, registry_error};
 
     const DETAIL_VALUE: &str = "victim@example.com";
     const UNIQUE_DETAIL: &str = "Key (email)=(victim@example.com) already exists.";
@@ -230,6 +244,28 @@ mod tests {
         fn kind(&self) -> ErrorKind {
             ErrorKind::Other
         }
+    }
+
+    #[test]
+    fn a_record_write_unique_violation_is_invalid_params_without_the_value() {
+        let err = record_db_error(&kernel::validation::OwnedDbFailure::Unique {
+            constraint: Some("kilns_name_unique".to_owned()),
+            detail: Some(UNIQUE_DETAIL.to_owned()),
+        });
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            err.message.as_ref(),
+            "the value for `email` is already in use"
+        );
+        assert_hides(&err, DETAIL_VALUE);
+        assert_hides(&err, "already exists.");
+    }
+
+    #[test]
+    fn a_record_write_internal_failure_stays_internal() {
+        let err = record_db_error(&kernel::validation::OwnedDbFailure::Internal);
+        assert_eq!(err.code, ErrorCode::INTERNAL_ERROR);
+        assert_eq!(err.message.as_ref(), QUERY_FAILED);
     }
 
     #[test]

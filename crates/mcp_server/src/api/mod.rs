@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::service::dto::{
     GetRecordParams, GetRecordResult, ListRecordsParams, ListRecordsResult, RecordOut,
 };
-use crate::service::errors::kernel_db_error;
+use crate::service::errors::{kernel_db_error, record_db_error};
 use crate::service::query::{authorize_list_params, build_query};
 
 mod dto;
@@ -511,10 +511,10 @@ fn service_error(err: ServiceError) -> ErrorData {
         ServiceError::TypeMismatch { resource } => {
             ErrorData::invalid_params(format!("`data.type` must be `{resource}`"), None)
         }
+        ServiceError::Db(failure) => record_db_error(&failure),
         ServiceError::RowValidation(_)
         | ServiceError::EmptyCsv
         | ServiceError::TooManyRows
-        | ServiceError::Db(_)
         | ServiceError::Internal { .. } => ErrorData::internal_error(err.to_string(), None),
     }
 }
