@@ -1,5 +1,7 @@
 //! Minimal markdown → article blocks for docs (no MDX runtime).
 
+use std::collections::HashSet;
+
 #[derive(Debug)]
 pub struct DocFile {
     pub eyebrow: String,
@@ -17,12 +19,18 @@ pub struct DocFile {
 #[derive(Debug)]
 pub struct Section {
     pub title: String,
+    /// Stable fragment id for `#…` links (`slugify` of the title, uniquified).
+    pub id: String,
     pub blocks: Vec<Block>,
 }
 
 #[derive(Debug)]
 pub enum Block {
-    Heading(Level, Vec<Inline>),
+    Heading {
+        level: Level,
+        text: Vec<Inline>,
+        id: String,
+    },
     Paragraph(Vec<Inline>),
     List(ListKind, Vec<ListItem>),
     Table {
@@ -250,6 +258,61 @@ fn heading(line: &str) -> Option<(Level, &str)> {
     Some((level, text.trim()))
 }
 
+/// Visible text of inline runs, for heading slugs (code, links, emphasis included).
+pub fn plain_text(runs: &[Inline]) -> String {
+    let mut out = String::new();
+    for run in runs {
+        match run {
+            Inline::Text(text)
+            | Inline::Code(text)
+            | Inline::Strong(text)
+            | Inline::Emphasis(text) => out.push_str(text),
+            Inline::Link { text, .. } => out.push_str(text),
+        }
+    }
+    out
+}
+
+/// Lowercase ASCII slug: letters and digits kept, runs of space/`-`/`_` become
+/// one hyphen, other punctuation dropped. Empty input becomes `section`.
+pub fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    let mut pending_hyphen = false;
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            if pending_hyphen && !out.is_empty() {
+                out.push('-');
+            }
+            pending_hyphen = false;
+            out.push(c.to_ascii_lowercase());
+        } else if c.is_whitespace() || c == '-' || c == '_' {
+            pending_hyphen = true;
+        }
+    }
+    if out.is_empty() {
+        "section".to_owned()
+    } else {
+        out
+    }
+}
+
+/// First free id for `slugify(text)`: bare, then `-1`, `-2`, … against `used`.
+fn allocate_id(text: &str, used: &mut HashSet<String>) -> String {
+    let base = slugify(text);
+    let mut n = 0u32;
+    loop {
+        let id = if n == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{n}")
+        };
+        if used.insert(id.clone()) {
+            return id;
+        }
+        n += 1;
+    }
+}
+
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
@@ -403,6 +466,12 @@ pub fn parse(source: &str) -> DocFile {
             .collect();
     }
 
+    let mut used_ids = HashSet::new();
+    // Rendered before sections when present; reserve so a matching ## doesn't collide.
+    if !doc.open_questions.is_empty() {
+        used_ids.insert("open-questions".to_owned());
+    }
+
     let mut current: Option<Section> = None;
     let mut lines = body.lines().peekable();
 
@@ -411,8 +480,11 @@ pub fn parse(source: &str) -> DocFile {
             if let Some(section) = current.take() {
                 doc.sections.push(section);
             }
+            let title = title.trim().to_owned();
+            let id = allocate_id(&title, &mut used_ids);
             current = Some(Section {
-                title: title.trim().to_owned(),
+                title,
+                id,
                 blocks: Vec::new(),
             });
             continue;
@@ -458,7 +530,9 @@ pub fn parse(source: &str) -> DocFile {
 
         if let Some((level, title)) = heading(line.trim()) {
             if let Some(section) = current.as_mut() {
-                section.blocks.push(Block::Heading(level, inlines(title)));
+                let text = inlines(title);
+                let id = allocate_id(&plain_text(&text), &mut used_ids);
+                section.blocks.push(Block::Heading { level, text, id });
             }
             continue;
         }
@@ -834,11 +908,60 @@ mod tests {
         let doc = parse("---\ntitle: T\n---\n## S\n\ntext\n### `charter dev`\n##### deep\n");
         let blocks = &doc.sections[0].blocks;
         assert_eq!(doc.sections.len(), 1);
+        assert_eq!(doc.sections[0].id, "s");
         assert!(matches!(&blocks[0], Block::Paragraph(_)));
-        assert!(
-            matches!(&blocks[1], Block::Heading(Level::H3, runs) if runs == &[Inline::Code("charter dev".to_owned())])
-        );
-        assert!(matches!(&blocks[2], Block::Heading(Level::H5, _)));
+        assert!(matches!(
+            &blocks[1],
+            Block::Heading { level: Level::H3, text, id }
+                if text == &[Inline::Code("charter dev".to_owned())] && id == "charter-dev"
+        ));
+        assert!(matches!(
+            &blocks[2],
+            Block::Heading {
+                level: Level::H5,
+                id,
+                ..
+            } if id == "deep"
+        ));
+    }
+
+    #[test]
+    fn slugify_lowercases_and_hyphenates() {
+        assert_eq!(slugify("Set up the project"), "set-up-the-project");
+        assert_eq!(slugify("`charter serve`"), "charter-serve");
+        assert_eq!(slugify("TLS / mTLS"), "tls-mtls");
+        assert_eq!(slugify("  "), "section");
+    }
+
+    #[test]
+    fn duplicate_headings_get_numeric_suffixes() {
+        let doc = parse("---\ntitle: T\n---\n## Install\n\n### Steps\n\n## Install\n\n### Steps\n");
+        assert_eq!(doc.sections[0].id, "install");
+        assert_eq!(doc.sections[1].id, "install-1");
+        assert!(matches!(
+            &doc.sections[0].blocks[0],
+            Block::Heading { id, .. } if id == "steps"
+        ));
+        assert!(matches!(
+            &doc.sections[1].blocks[0],
+            Block::Heading { id, .. } if id == "steps-1"
+        ));
+    }
+
+    #[test]
+    fn allocates_past_a_natural_slug_that_matches_a_suffix() {
+        // "Foo" → foo; second "Foo" → foo-1; "Foo 1" slugifies to foo-1 too,
+        // so the next free id is foo-1-1 (not a second claim on foo-1).
+        let doc = parse("---\ntitle: T\n---\n## Foo\n\n## Foo\n\n## Foo 1\n");
+        assert_eq!(doc.sections[0].id, "foo");
+        assert_eq!(doc.sections[1].id, "foo-1");
+        assert_eq!(doc.sections[2].id, "foo-1-1");
+    }
+
+    #[test]
+    fn open_questions_reserves_its_fragment_id() {
+        let doc = parse("---\ntitle: T\nopen_questions: one\n---\n## Open questions\n\nbody\n");
+        assert_eq!(doc.sections[0].id, "open-questions-1");
     }
 
     #[test]
@@ -888,7 +1011,13 @@ mod tests {
             "---\ntitle: T\n---\n## S\n\n### Linux\n\n| Connection | Address |\n| --- | --- |\n| Host to Charter | `localhost:3000` |\n| Charter to API | `api:3001` |\n",
         );
         let blocks = &doc.sections[0].blocks;
-        assert!(matches!(&blocks[0], Block::Heading(Level::H3, _)));
+        assert!(matches!(
+            &blocks[0],
+            Block::Heading {
+                level: Level::H3,
+                ..
+            }
+        ));
         let Block::Table { headers, rows } = &blocks[1] else {
             panic!("expected a table, got {:?}", blocks[1]);
         };

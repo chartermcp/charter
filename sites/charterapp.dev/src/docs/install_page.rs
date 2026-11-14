@@ -1,5 +1,6 @@
 //! Install docs page with method tabs (script / brew / container).
 
+use super::article::section_heading;
 use crate::assets::INSTALL_METHOD_JS;
 use crate::install_method::{
     InstallMethod, doc_code, docker_pull, docker_version, install_commands, install_panel,
@@ -33,12 +34,12 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
             <p class="lead">"Install the Charter runtime: a static binary for Linux and macOS, or the container image."</p>
 
             <section>
-                <h2>"Install"</h2>
+                section_heading(id: "install", title: "Install")
                 install_commands(selected: selected)
             </section>
 
             <section>
-                <h2>"Platforms"</h2>
+                section_heading(id: "platforms", title: "Platforms")
                 <ul>
                     <li>"Linux x86_64 and aarch64, statically linked against musl"</li>
                     <li>"macOS Apple silicon and Intel"</li>
@@ -56,7 +57,7 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Verify"</h2>
+                section_heading(id: "verify", title: "Verify")
                 <p>
                     "Each release's tarballs and "
                     <code>"SHA256SUMS"</code>
@@ -76,7 +77,7 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Upgrade"</h2>
+                section_heading(id: "upgrade", title: "Upgrade")
                 <p>
                     "Upgrade a binary install in place. With no version, Charter reads "
                     <code>"latest.json"</code>
@@ -99,7 +100,7 @@ pub async fn install(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Alpha status"</h2>
+                section_heading(id: "alpha-status", title: "Alpha status")
                 <details class="note note-warning" open="">
                     <summary class="note-summary">
                         <span class="note-icon" aria-hidden="true"></span>

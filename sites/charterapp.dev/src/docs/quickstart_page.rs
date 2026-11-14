@@ -1,5 +1,6 @@
 //! Quickstart with shared install commands and install-method panels.
 
+use super::article::section_heading;
 use crate::assets::INSTALL_METHOD_JS;
 use crate::install_method::{
     InstallMethod, compose_up, doc_code, docker_dev, docker_mcp, docker_setup, install_commands,
@@ -42,7 +43,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             <p class="lead">"Install Charter, start a local project, connect an operator agent, and commit the "<code>"charter.toml"</code>" it writes."</p>
 
             <section>
-                <h2>"Install"</h2>
+                section_heading(id: "install", title: "Install")
                 <p>
                     "Install the Charter runtime first. The same steps live on the "
                     <a href="/docs/install/">"Install"</a>
@@ -71,7 +72,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </p>
 
             <section>
-                <h2>"Set up the project"</h2>
+                section_heading(id: "set-up-the-project", title: "Set up the project")
                 <p>
                     <code>"charter setup"</code>
                     " writes a "
@@ -120,7 +121,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Run Charter"</h2>
+                section_heading(id: "run-charter", title: "Run Charter")
                 <p>
                     <code>"charter dev"</code>
                     " starts every local surface and creates the first operator account."
@@ -154,7 +155,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Connect an agent"</h2>
+                section_heading(id: "connect-an-agent", title: "Connect an agent")
                 <p>
                     "Register the Admin Model Context Protocol (MCP) server with your operator client. "
                     <code>"charter mcp"</code>
@@ -184,7 +185,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"View the API"</h2>
+                section_heading(id: "view-the-api", title: "View the API")
                 <p>
                     "Open the live docs and OpenAPI document while "
                     <code>"charter dev"</code>
@@ -210,7 +211,7 @@ pub async fn quickstart(cx: &Cx) -> Result<impl View> {
             </section>
 
             <section>
-                <h2>"Review and commit"</h2>
+                section_heading(id: "review-and-commit", title: "Review and commit")
                 <p>
                     "While "
                     <code>"charter dev"</code>

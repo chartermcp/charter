@@ -79,7 +79,7 @@ pub async fn article_from_doc(cx: &Cx, doc: DocFile) -> Result<impl View> {
 
             if has_questions {
                 <section>
-                    <h2>"Open questions"</h2>
+                    section_heading(id: "open-questions", title: "Open questions")
                     <ul>
                         for q in doc.open_questions {
                             <li>(q)</li>
@@ -109,7 +109,7 @@ pub async fn article_from_doc(cx: &Cx, doc: DocFile) -> Result<impl View> {
 async fn section_view(cx: &Cx, section: super::md::Section) -> Result<impl View> {
     Ok(view! {
         <section>
-            <h2>(section.title.as_str())</h2>
+            section_heading(id: section.id.as_str(), title: section.title.as_str())
             for block in section.blocks {
                 block_view(block: block)
             }
@@ -121,8 +121,8 @@ async fn section_view(cx: &Cx, section: super::md::Section) -> Result<impl View>
 async fn block_view(cx: &Cx, block: Block) -> Result<impl View> {
     Ok(view! {
         match block {
-            Block::Heading(level, text) => {
-                heading_view(level: level, runs: text)
+            Block::Heading { level, text, id } => {
+                heading_view(level: level, runs: text, id: id)
             }
             Block::Paragraph(text) => {
                 <p>inline_view(runs: text)</p>
@@ -199,14 +199,47 @@ async fn note_view(cx: &Cx, note: Note) -> Result<impl View> {
     })
 }
 
+/// Section `h2` with a fragment id and hover `#` permalink.
 #[component]
-async fn heading_view(cx: &Cx, level: Level, runs: Vec<Inline>) -> Result<impl View> {
+pub(crate) async fn section_heading(cx: &Cx, id: &str, title: &str) -> Result<impl View> {
+    let href = format!("#{id}");
+    Ok(view! {
+        <h2 id=(id)>
+            (title)
+            <a class="heading-anchor" href=(href.as_str()) aria-label="Link to this section">"#"</a>
+        </h2>
+    })
+}
+
+#[component]
+async fn heading_view(cx: &Cx, level: Level, runs: Vec<Inline>, id: String) -> Result<impl View> {
+    let href = format!("#{id}");
     Ok(view! {
         match level {
-            Level::H3 => { <h3>inline_view(runs: runs)</h3> }
-            Level::H4 => { <h4>inline_view(runs: runs)</h4> }
-            Level::H5 => { <h5>inline_view(runs: runs)</h5> }
-            Level::H6 => { <h6>inline_view(runs: runs)</h6> }
+            Level::H3 => {
+                <h3 id=(id.as_str())>
+                    inline_view(runs: runs)
+                    <a class="heading-anchor" href=(href.as_str()) aria-label="Link to this section">"#"</a>
+                </h3>
+            }
+            Level::H4 => {
+                <h4 id=(id.as_str())>
+                    inline_view(runs: runs)
+                    <a class="heading-anchor" href=(href.as_str()) aria-label="Link to this section">"#"</a>
+                </h4>
+            }
+            Level::H5 => {
+                <h5 id=(id.as_str())>
+                    inline_view(runs: runs)
+                    <a class="heading-anchor" href=(href.as_str()) aria-label="Link to this section">"#"</a>
+                </h5>
+            }
+            Level::H6 => {
+                <h6 id=(id.as_str())>
+                    inline_view(runs: runs)
+                    <a class="heading-anchor" href=(href.as_str()) aria-label="Link to this section">"#"</a>
+                </h6>
+            }
         }
     })
 }
