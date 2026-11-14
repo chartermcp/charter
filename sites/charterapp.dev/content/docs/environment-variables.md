@@ -62,7 +62,7 @@ Each TLS value is either a file path or the PEM text itself. Charter treats anyt
 Each of these removes routes from the server. They all default to off.
 
 - `CHARTER_DISABLE_DOCS` (`--no-docs`) removes `/docs`
-- `CHARTER_DISABLE_OPENAPI` (`--no-openapi`) removes `/openapi.json` and `/openapi.yaml`
+- `CHARTER_DISABLE_OPENAPI` (`--no-openapi`) removes `/openapi.json`, `/openapi.yaml`, and `/.well-known/api-catalog`
 - `CHARTER_DISABLE_LLMS` (`--no-llms`) removes `/llms.txt` and `/llms-full.txt`
 - `CHARTER_DISABLE_REGISTRY` (`--no-registry`) removes `/registry`
 - `CHARTER_DISABLE_MCP_SERVER` (`--no-mcp`) removes `/mcp` and `/v1/mcp`

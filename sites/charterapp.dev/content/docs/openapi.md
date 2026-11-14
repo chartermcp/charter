@@ -15,8 +15,17 @@ Charter builds one OpenAPI 3.1.0 document from the live registry. When you chang
 | --- | --- |
 | `/openapi.json` | JSON |
 | `/openapi.yaml` | YAML |
+| `/.well-known/api-catalog` | API catalog (linkset) |
 
-Both describe the enabled `/v1/...` resource paths, auth, `POST /v1/mcp` (Resource MCP), `POST /mcp` (Admin MCP), and the other HTTP routes that ship with the binary.
+Both spec paths describe the enabled `/v1/...` resource paths, auth, `POST /v1/mcp` (Resource MCP), `POST /mcp` (Admin MCP), and the other HTTP routes that ship with the binary.
+
+`GET /.well-known/api-catalog` returns this server's [API catalog](https://www.rfc-editor.org/rfc/rfc9727). The document is `application/linkset+json`. The anchor is the base URL plus `/v1`. `service-desc` links to `/openapi.json` and `/openapi.yaml`. When docs are enabled, `service-doc` links to `/docs`. When `/llms.txt` is enabled, `service-meta` links to it. Every link is absolute and uses `CHARTER_BASE_URL`. `HEAD` on the same path returns a `Link` header:
+
+```
+Link: </.well-known/api-catalog>; rel="api-catalog"
+```
+
+No credential is required. The catalog does not include registry paths. Those stay on `/openapi.json?registry=true`.
 
 Add registry (operator) paths with a query flag. The caller must present an admin credential:
 
@@ -26,7 +35,7 @@ Add registry (operator) paths with a query flag. The caller must present an admi
 
 ## Disable
 
-Turn the endpoints off with `--no-openapi` or `CHARTER_DISABLE_OPENAPI`. See [Environment variables](/docs/environment-variables/) and the [CLI](/docs/cli/) reference.
+Turn the spec and the API catalog off with `--no-openapi` or `CHARTER_DISABLE_OPENAPI`. See [Environment variables](/docs/environment-variables/) and the [CLI](/docs/cli/) reference.
 
 ## Using the spec
 

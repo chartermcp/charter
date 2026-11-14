@@ -445,7 +445,13 @@ impl Server {
             // Outside the auth/resource middleware so probes and client
             // generators can read the schema without credentials.
             if self.options.openapi_enabled && !handlers::openapi::disabled_from_env() {
-                app = app.merge(handlers::openapi::router(state.clone()));
+                app = app.merge(handlers::openapi::router_with(
+                    state.clone(),
+                    handlers::openapi::CatalogCompanions {
+                        docs: self.options.docs_enabled && !docs::disabled_from_env(),
+                        llms: self.options.llms_enabled && !docs::llms_disabled_from_env(),
+                    },
+                ));
             }
 
             // Pre-gated (`require_admin`), like the `ledger` plane in `router()`.

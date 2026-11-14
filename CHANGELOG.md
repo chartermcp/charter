@@ -10,6 +10,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added `GET /.well-known/api-catalog`, a linkset that points clients at `/openapi.json` and `/openapi.yaml`. `HEAD` on that path returns a `Link` header with `rel="api-catalog"`. `/docs` and `/llms.txt` appear in the linkset only when those routes are on. `--no-openapi` removes the catalog with the spec.
 - Relation fields accept `one-to-one`, `one-to-many`, and `many-to-many` in addition to `many-to-one`. Charter provisions uniqueness, inverse foreign keys, and hidden junction tables from the declared cardinality so config authors do not choose storage details.
 
 ### Fixed

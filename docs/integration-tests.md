@@ -810,6 +810,7 @@ Admin Bearer. Flat JSON bodies.
 - GET /docs/assets/try.js
 - GET /llms.txt and /llms-full.txt
 - GET /openapi.json and /openapi.yaml
+- GET /.well-known/api-catalog — linkset pointing at those two documents; HEAD carries `Link: </.well-known/api-catalog>; rel="api-catalog"`
 - Auth for try-it: sign-up + token as needed
 
 ### `cors_reflects_only_a_trusted_origin` (HTTP)
@@ -827,7 +828,7 @@ Admin Bearer. Flat JSON bodies.
 
 **Requests / steps:**
 
-- GET /docs, /openapi.json, /llms.txt → 404
+- GET /docs, /openapi.json, /llms.txt, /.well-known/api-catalog → 404
 
 ### `openapi_spec_matches_live_handlers` (HTTP)
 

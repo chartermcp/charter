@@ -86,7 +86,7 @@ though it never sees the flag.
 | Variable | Flag | Default | Unmounts |
 | --- | --- | --- | --- |
 | `CHARTER_DISABLE_DOCS` | `--no-docs` | `false` | `/docs` and its assets |
-| `CHARTER_DISABLE_OPENAPI` | `--no-openapi` | `false` | `/openapi.json` and `/openapi.yaml` |
+| `CHARTER_DISABLE_OPENAPI` | `--no-openapi` | `false` | `/openapi.json`, `/openapi.yaml`, and `/.well-known/api-catalog` |
 | `CHARTER_DISABLE_LLMS` | `--no-llms` | `false` | `/llms.txt` and `/llms-full.txt` |
 | `CHARTER_DISABLE_REGISTRY` | `--no-registry` | `false` | the `/registry` registry plane |
 | `CHARTER_DISABLE_MCP_SERVER` | `--no-mcp` | `false` | `/mcp` and `/v1/mcp` |

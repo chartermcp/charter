@@ -41,7 +41,7 @@ Credentials in files written by `charter setup` (and in the root `compose.yaml` 
 
 - Describe resources, fields, validation and permissions in one TOML file, or build them up from the CLI or MCP
 - REST endpoints under `/v1/{resource}` as soon as a resource exists: list, get, create, replace (`PUT`), update (`PATCH`) and delete. Bodies and errors follow JSON:API
-- An OpenAPI 3.1 spec at `/openapi.json` and `/openapi.yaml`, generated from the same definition, so it matches the API
+- An OpenAPI 3.1 spec at `/openapi.json` and `/openapi.yaml`, generated from the same definition, so it matches the API. `GET /.well-known/api-catalog` links to both
 - Reference docs at `/docs`, with a try-it panel that sends real requests
 - `/llms.txt` and `/llms-full.txt`: the same reference as Markdown for agents
 - Each surface can be switched off with a flag or env var ([docs/env-vars.md](docs/env-vars.md))
