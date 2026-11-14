@@ -180,6 +180,21 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
     if let Some(cached) = auth.cache.get(&hashed).await
         && cached.expires_at > Utc::now()
     {
+        // A disable or revoke from another process has to stick immediately.
+        let key = match auth.api_keys().get(cached.key_id).await? {
+            Some(key) if key.enabled => key,
+            Some(_) | None => {
+                auth.cache.invalidate_by_key_id(cached.key_id).await;
+                return Err(AuthError::InvalidCredentials);
+            }
+        };
+        if let Some(expires_at) = key.expires_at
+            && expires_at <= Utc::now()
+        {
+            auth.cache.invalidate_by_key_id(cached.key_id).await;
+            return Err(AuthError::SessionExpired);
+        }
+
         // Re-read: the cached UserRow is a snapshot, so a ban or a revoked
         // `admin_since` set after insert would otherwise keep working until
         // the 60s TTL.
@@ -313,11 +328,38 @@ pub(crate) const fn access_token_auth_method(claims: &AccessClaims) -> otel::Aut
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
     use axum::http::HeaderMap;
     use axum::http::header::COOKIE;
+    use chrono::Utc;
+    use kernel::db::Database;
+    use kernel::db::DatabaseError;
+    use kernel::db::DatabaseResult;
+    use kernel::db::DbFilter;
+    use kernel::db::DbListQuery;
+    use kernel::db::Record;
+    use kernel::db::Transaction;
+    use kernel::db::auth::ApiKeyRow;
+    use kernel::db::auth::UserRow;
+    use serde::Serialize;
+    use serde_json::Value;
+    use uuid::Uuid;
 
+    use super::Principal;
+    use super::resolve_bearer;
     use super::session_cookie_sent;
+    use crate::services::auth::AuthConfig;
+    use crate::services::auth::AuthState;
+    use crate::services::auth::PasswordPolicy;
     use crate::services::auth::cookies::SESSION_COOKIE_NAME;
+    use crate::services::auth::error::AuthError;
+    use crate::services::auth::oauth::OAuthProviders;
+    use crate::services::auth::tokens;
 
     fn headers_with_cookie(value: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -343,5 +385,252 @@ mod tests {
         assert!(session_cookie_sent(&headers_with_cookie(&format!(
             "a=1; {SESSION_COOKIE_NAME}=x; b=2"
         ))));
+    }
+
+    // Hash lookup honors `enabled`, matching `find_by_hash`. Get by id returns
+    // the row either way, so a cache hit can see a flipped flag.
+    struct ApiKeyDb {
+        plaintext: String,
+        user_id: Uuid,
+        user: Mutex<UserRow>,
+        key: Mutex<ApiKeyRow>,
+        find_by_hash_calls: AtomicUsize,
+        get_by_id_calls: AtomicUsize,
+    }
+
+    impl ApiKeyDb {
+        fn new() -> Self {
+            let now = Utc::now();
+            let user_id = Uuid::from_u128(1);
+            let key_id = Uuid::from_u128(2);
+            let plaintext = "crt_cached_key".to_owned();
+            let user = UserRow {
+                id: user_id,
+                name: "Cached User".to_owned(),
+                email: "cached@example.com".to_owned(),
+                email_verified: true,
+                image: None,
+                created_at: now,
+                updated_at: now,
+                role: Some("user".to_owned()),
+                banned: None,
+                ban_reason: None,
+                ban_expires: None,
+                admin_since: None,
+                token_version: 0,
+            };
+            let key = ApiKeyRow {
+                id: key_id,
+                name: None,
+                token_prefix: "crt_ca".to_owned(),
+                token_hash: tokens::hash_api_key(&plaintext),
+                user_id,
+                enabled: true,
+                expires_at: None,
+                last_request: None,
+                request_count: 0,
+                created_at: now,
+                updated_at: now,
+            };
+            Self {
+                plaintext,
+                user_id,
+                user: Mutex::new(user),
+                key: Mutex::new(key),
+                find_by_hash_calls: AtomicUsize::new(0),
+                get_by_id_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn disable(&self) {
+            self.key.lock().expect("key lock").enabled = false;
+        }
+    }
+
+    fn test_auth_config() -> AuthConfig {
+        AuthConfig {
+            cookie_signing_key: vec![0; 64],
+            token_signing_key: [0; 32],
+            session_ttl: Duration::from_secs(60),
+            access_token_ttl: Duration::from_secs(900),
+            cookie_secure: false,
+            email_password_enabled: true,
+            require_email_verification: false,
+            default_role: "user".to_owned(),
+            base_url: "http://localhost:3000".to_owned(),
+            trusted_origins: Vec::new(),
+            password_policy: PasswordPolicy::default(),
+            providers: OAuthProviders::default(),
+            trusted_proxies: Vec::new(),
+        }
+    }
+
+    fn unused_db() -> DatabaseError {
+        DatabaseError::Internal("not used by resolve_bearer".to_owned())
+    }
+
+    // `AuthState::new` wants `Arc<dyn Database>`. Cloning through that type
+    // does not infer, so coerce from the concrete `Arc` instead.
+    fn database_port(store: Arc<ApiKeyDb>) -> Arc<dyn Database> {
+        store
+    }
+
+    fn json_row(row: &impl Serialize) -> Vec<Value> {
+        vec![serde_json::to_value(row).expect("row serializes to json")]
+    }
+
+    fn uuid_param(params: &[Value]) -> DatabaseResult<Uuid> {
+        let Some(raw) = params.first().and_then(Value::as_str) else {
+            return Err(DatabaseError::Internal(
+                "expected a uuid parameter".to_owned(),
+            ));
+        };
+        Uuid::parse_str(raw).map_err(|err| DatabaseError::Internal(err.to_string()))
+    }
+
+    #[async_trait::async_trait]
+    impl Database for ApiKeyDb {
+        async fn ping(&self) -> DatabaseResult<()> {
+            Err(unused_db())
+        }
+
+        async fn insert(&self, _table: &str, _data: &Value) -> DatabaseResult<Record> {
+            Err(unused_db())
+        }
+
+        async fn get(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<Option<Record>> {
+            Err(unused_db())
+        }
+
+        async fn list(&self, _table: &str, _query: &DbListQuery) -> DatabaseResult<Vec<Record>> {
+            Err(unused_db())
+        }
+
+        async fn list_by_ids(
+            &self,
+            _table: &str,
+            _ids: &[Uuid],
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<Vec<Record>> {
+            Err(unused_db())
+        }
+
+        async fn count(&self, _table: &str, _filter: Option<&DbListQuery>) -> DatabaseResult<i64> {
+            Err(unused_db())
+        }
+
+        async fn update(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _data: &Value,
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<Option<Record>> {
+            Err(unused_db())
+        }
+
+        async fn delete(
+            &self,
+            _table: &str,
+            _id: Uuid,
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<bool> {
+            Err(unused_db())
+        }
+
+        async fn scope_admits(
+            &self,
+            _candidate: &Value,
+            _scope: &[DbFilter],
+        ) -> DatabaseResult<bool> {
+            Err(unused_db())
+        }
+
+        async fn execute(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<Value>> {
+            if sql.contains("token_hash") {
+                self.find_by_hash_calls.fetch_add(1, Ordering::Relaxed);
+                let key = self.key.lock().expect("key lock").clone();
+                let Some(hash) = params.first().and_then(Value::as_str) else {
+                    return Err(DatabaseError::Internal(
+                        "find_by_hash is missing a hash param".to_owned(),
+                    ));
+                };
+                if key.enabled && key.token_hash == hash {
+                    return Ok(json_row(&key));
+                }
+                return Ok(Vec::new());
+            }
+
+            if sql.contains("last_request") {
+                return Ok(vec![Value::Null]);
+            }
+
+            if sql.contains("metadata_api_keys") {
+                self.get_by_id_calls.fetch_add(1, Ordering::Relaxed);
+                let key = self.key.lock().expect("key lock").clone();
+                if key.id == uuid_param(params)? {
+                    return Ok(json_row(&key));
+                }
+                return Ok(Vec::new());
+            }
+
+            if sql.contains("metadata_users") {
+                let user = self.user.lock().expect("user lock").clone();
+                if user.id == uuid_param(params)? {
+                    return Ok(json_row(&user));
+                }
+                return Ok(Vec::new());
+            }
+
+            Err(DatabaseError::Internal(format!(
+                "unexpected sql in bearer test double: {sql}"
+            )))
+        }
+
+        async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>> {
+            Err(unused_db())
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_bearer_rejects_a_key_disabled_after_it_was_cached() {
+        let store = Arc::new(ApiKeyDb::new());
+        let auth = AuthState::new(database_port(Arc::clone(&store)), test_auth_config());
+        let hashed = tokens::hash_api_key(&store.plaintext);
+
+        let principal = resolve_bearer(&auth, &store.plaintext)
+            .await
+            .expect("enabled key authenticates");
+        assert_eq!(principal.user_id(), store.user_id);
+        assert!(matches!(principal, Principal::ApiKey { .. }));
+        assert!(auth.cache.get(&hashed).await.is_some());
+        assert_eq!(store.find_by_hash_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(store.get_by_id_calls.load(Ordering::Relaxed), 0);
+
+        store.disable();
+
+        let err = resolve_bearer(&auth, &store.plaintext)
+            .await
+            .expect_err("a disabled cached key must be rejected");
+        assert!(matches!(err, AuthError::InvalidCredentials));
+        assert_eq!(
+            store.find_by_hash_calls.load(Ordering::Relaxed),
+            1,
+            "the disabled key must be rejected from the cache, not a new hash lookup"
+        );
+        assert_eq!(
+            store.get_by_id_calls.load(Ordering::Relaxed),
+            1,
+            "the cache hit must load the key by id"
+        );
+        assert!(
+            auth.cache.get(&hashed).await.is_none(),
+            "the disabled key's cache entry must be dropped"
+        );
     }
 }

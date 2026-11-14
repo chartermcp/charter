@@ -194,8 +194,7 @@ pub(super) async fn set_banned(
         note(
             json,
             format_args!(
-                "Disabled `{}`. Their keys stop authenticating within 60s \
-                 (the auth cache TTL).",
+                "Disabled `{}`. Their keys stop authenticating immediately.",
                 updated.email
             ),
         )?;

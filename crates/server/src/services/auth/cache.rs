@@ -1,8 +1,6 @@
-//! In-process bearer-token verification cache: it saves the key lookup, not
-//! the user lookup — `resolve_bearer` re-reads the owner on every hit so a ban
-//! or a revoked grant takes effect at once. Tracks two paths: hashed token →
-//! cached entry (the primary lookup), and `key_id` → hashed token (lets a
-//! revoked key be invalidated by row id without ever seeing the plaintext).
+//! In-process bearer-token verification cache. `resolve_bearer` re-reads the
+//! key on every hit so a disable or revoke from another process sticks
+//! immediately, and re-reads the user so a ban does too.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

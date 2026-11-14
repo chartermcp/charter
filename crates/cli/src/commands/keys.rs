@@ -166,7 +166,7 @@ pub(crate) async fn handle_key_revoke(
     crate::audit::api_key_id(activity, id).await;
     note(
         json,
-        format_args!("Revoked key {id}. It stops authenticating within 60s (the auth cache TTL)."),
+        format_args!("Revoked key {id}. It stops authenticating immediately."),
     )?;
     if json {
         crate::json::print(&KeyRevoked { id })?;

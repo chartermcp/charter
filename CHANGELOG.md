@@ -20,6 +20,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 - OpenAPI and `/docs` now show those id arrays on create, replace, update, and get. Retrieve and list examples include a `relationships` object for `?include=`, with an array of links for to-many relations.
 - The reference config grants role `admin` explicit read, update, and delete permissions. That role has no implicit bypass on `/v1`.
 
+### Security
+
+- Fixed a vulnerability where a revoked or disabled API key kept working for up to 60 seconds.
+
 ## [1.0.0-alpha.4] - 2026-11-12
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
