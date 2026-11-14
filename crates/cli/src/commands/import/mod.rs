@@ -8,6 +8,7 @@
 //! All three report what they would import and write nothing until `--apply`
 //! says to.
 
+mod config_error;
 mod infer;
 mod json;
 mod load;
@@ -64,17 +65,18 @@ pub(crate) struct ImportArgs {
 enum ImportCommand {
     /// Import a TOML configuration file
     ///
-    /// Reads a file describing resources, fields, permissions, and webhooks,
-    /// applies the database schema if it isn't already there, then upserts
-    /// those definitions. Rows in the database but missing from the file are
+    /// Compares the file to the live database and writes nothing unless
+    /// --apply is given. The report lists created, updated, unchanged, and
+    /// would-remain rows.
+    ///
+    /// With --apply, the database schema is applied if it isn't already
+    /// there, then the file's resources, fields, permissions, and webhooks
+    /// are upserted. Rows in the database but missing from the file are
     /// left alone: this is an upsert, not a sync, and does not delete.
     ///
     /// Re-running with an edited file creates or updates the rows the file
     /// names. Removing a resource, field, permission, or webhook from the
     /// file does not take it off the live API unless you also pass --prune.
-    ///
-    /// Reports a live diff against the database (created / updated /
-    /// unchanged / would-remain) and writes nothing unless --apply is given.
     Config {
         /// Path to the TOML configuration file
         // `--path` and CHARTER_CONFIG_PATH both override the default. Clap's
@@ -229,11 +231,7 @@ impl ImportArgs {
         };
 
         let cfg = kernel::registry_config::from_path(path_str).map_err(|e| {
-            crate::CliError::new(
-                crate::Code::ConfigInvalidFile,
-                format!("could not load the config at {path_str}"),
-            )
-            .with_detail(e.to_string())
+            config_error::render_config_error(e, format!("could not load the config at {path_str}"))
         })?;
         check_resource_references(&cfg)?;
 
@@ -288,20 +286,15 @@ impl ImportArgs {
             // `import` was invoked to produce.
             output::status(format_args!("Database schema initialized"))?;
             let imported = store.import(&cfg).await.map_err(|e| {
-                crate::CliError::new(
-                    crate::Code::ConfigInvalidFile,
-                    "could not apply the configuration",
-                )
-                .with_detail(e.to_string())
+                config_error::render_config_error(e, "could not apply the configuration")
             })?;
 
             let deleted = if prune {
                 Some(store.prune(&cfg).await.map_err(|e| {
-                    crate::CliError::new(
-                        crate::Code::ConfigInvalidFile,
+                    config_error::render_config_error(
+                        e,
                         "could not prune rows missing from the file",
                     )
-                    .with_detail(e.to_string())
                 })?)
             } else {
                 None
@@ -531,11 +524,10 @@ impl ImportArgs {
                 .import(&cfg)
                 .await
                 .map_err(|e| {
-                    crate::CliError::new(
-                        crate::Code::ConfigInvalidFile,
+                    config_error::render_config_error(
+                        e,
                         "could not apply the inferred configuration",
                     )
-                    .with_detail(e.to_string())
                 })?;
 
             // After the import above, so the data tables the rows go into
@@ -685,12 +677,10 @@ impl ImportArgs {
 /// catch them with no database at all.
 fn check_resource_references(cfg: &kernel::registry_config::Config) -> crate::Result<()> {
     kernel::registry_config::check_resource_references(cfg).map_err(|err| {
-        crate::CliError::new(
-            crate::Code::ImportUndeclaredResource,
+        config_error::render_config_error(
+            kernel::registry_config::Error::UndeclaredReferences(err),
             "the file does not declare every resource it references",
         )
-        .with_detail(err.details)
-        .with_step("Add a `[[resources]]` entry for each name above, or drop the reference.")
     })
 }
 
@@ -879,6 +869,16 @@ mod tests {
         let help = config.render_long_help().to_string();
         let lower = help.to_ascii_lowercase();
 
+        let preview = help
+            .find("writes nothing")
+            .expect("the default is a preview that writes nothing");
+        let schema = help
+            .find("database schema")
+            .expect("applying the schema is described after the preview");
+        assert!(
+            preview < schema,
+            "preview-by-default must be the first paragraph:\n{help}"
+        );
         assert!(lower.contains("upsert"), "{help}");
         assert!(
             help.contains("left alone") || lower.contains("does not delete"),

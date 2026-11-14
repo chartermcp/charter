@@ -216,11 +216,11 @@ Examples:
 
 Import a TOML configuration file
 
-Reads a file describing resources, fields, permissions, and webhooks, applies the database schema if it isn't already there, then upserts those definitions. Rows in the database but missing from the file are left alone: this is an upsert, not a sync, and does not delete.
+Compares the file to the live database and writes nothing unless --apply is given. The report lists created, updated, unchanged, and would-remain rows.
+
+With --apply, the database schema is applied if it isn't already there, then the file's resources, fields, permissions, and webhooks are upserted. Rows in the database but missing from the file are left alone: this is an upsert, not a sync, and does not delete.
 
 Re-running with an edited file creates or updates the rows the file names. Removing a resource, field, permission, or webhook from the file does not take it off the live API unless you also pass --prune.
-
-Reports a live diff against the database (created / updated / unchanged / would-remain) and writes nothing unless --apply is given.
 
 **Flags**
 

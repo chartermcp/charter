@@ -15,6 +15,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- Fixed a bug where `charter import config --apply` reported database failures as `config.invalid_file`.
 - Create, replace, and update responses now include one-to-many and many-to-many id arrays, matching a following GET.
 - OpenAPI and `/docs` now show those id arrays on create, replace, update, and get. Retrieve and list examples include a `relationships` object for `?include=`, with an array of links for to-many relations.
 - The reference config grants role `admin` explicit read, update, and delete permissions. That role has no implicit bypass on `/v1`.
