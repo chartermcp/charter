@@ -72,6 +72,8 @@ Do not report a task as done if any of these fail.
 
 Prefer tests that exercise real behavior through public APIs over private internals when that is practical. The former workspace HTTP/Postgres suite was removed; its scenarios are documented as an HTTP/procedure cookbook in [docs/integration-tests.md](docs/integration-tests.md).
 
+For **live** multi-user API QA against a running `charter` binary (Compose Postgres, custom schemas, permission probes, follow-up fix PRs), invoke the [`qa-e2e`](.agents/skills/qa-e2e/SKILL.md) skill (`/qa-e2e`). That path is separate from `just ci`.
+
 ### What runs in CI
 
 - Unit tests in `#[cfg(test)]` modules inside crates.

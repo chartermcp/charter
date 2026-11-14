@@ -22,5 +22,8 @@ target/llvm-cov*
 .impeccable/config.local.json
 .impeccable/hook.cache.json
 
+# Live QA scratch (qa-e2e skill): logs, keys, schemas, curl captures.
+.qa-e2e/
+
 # Local license-signer private key. The matching public key is embedded.
 license/signing-key.dev
