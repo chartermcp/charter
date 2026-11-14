@@ -15,6 +15,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- `?include=` relationship keys now use the relation alias when one is set. A field `kiln_id` with alias `kiln` is `relationships.kiln`, matching the docs. The field name is still the key when there is no alias.
 - Resource MCP reports unique, foreign-key, not-null, and check failures as invalid parameters, with the same wording as REST and without the stored value. They were a generic internal error.
 - Fixed a bug where `charter import config --apply` reported database failures as `config.invalid_file`.
 - Create, replace, and update responses now include one-to-many and many-to-many id arrays, matching a following GET.

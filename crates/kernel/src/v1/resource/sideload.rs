@@ -370,6 +370,7 @@ async fn plan_relation(
     });
 
     let plan_index = walk.planned.len();
+    let public_name = relationship_key(field.name.as_str(), rel.name.as_deref());
     walk.planned.push(PlannedInclude {
         join,
         cardinality: rel.cardinality.clone(),
@@ -379,7 +380,7 @@ async fn plan_relation(
         blocked,
         source_field: field,
         target_type: target_owned.clone(),
-        relation_name: relation_name.to_owned(),
+        relation_name: public_name,
         allowed_fields: allowed.clone(),
         is_root: frame.is_root,
     });
@@ -407,6 +408,17 @@ async fn plan_relation(
     }))
 }
 
+/// JSON:API relationship name for a root include.
+///
+/// `?include=` accepts the field name or the alias. The response key is the
+/// alias when one is set, so it matches the docs and the include the client sent.
+fn relationship_key(field_name: &str, alias: Option<&str>) -> String {
+    match alias {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        Some(_) | None => field_name.to_owned(),
+    }
+}
+
 fn bad(detail: String) -> ParamError {
     ParamError {
         parameter: "include".to_owned(),
@@ -423,7 +435,7 @@ mod tests {
 
     use crate::db::{Cardinality, DbInclude, ReadRow, Record, ResourceField};
 
-    use super::{PlannedInclude, assemble};
+    use super::{PlannedInclude, assemble, relationship_key};
 
     fn attribute(name: &str) -> ResourceField {
         let now = Utc::now();
@@ -488,6 +500,14 @@ mod tests {
             allowed_fields: vec![attribute("name")],
             is_root,
         }
+    }
+
+    #[test]
+    fn relationship_key_uses_the_alias_when_one_is_set() {
+        assert_eq!(relationship_key("kiln_id", Some("kiln")), "kiln");
+        assert_eq!(relationship_key("glaze_ids", Some("glazes")), "glazes");
+        assert_eq!(relationship_key("kiln_id", None), "kiln_id");
+        assert_eq!(relationship_key("kiln_id", Some("")), "kiln_id");
     }
 
     #[test]
