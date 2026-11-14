@@ -29,6 +29,7 @@ use uuid::Uuid;
 use crate::service::dto::{
     GetRecordParams, GetRecordResult, ListRecordsParams, ListRecordsResult, RecordOut,
 };
+use crate::service::errors::kernel_db_error;
 use crate::service::query::{authorize_list_params, build_query};
 
 mod dto;
@@ -145,9 +146,7 @@ impl ApiService {
         let loaded = Resources::new(Arc::clone(&self.records.db))
             .find(table)
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("failed to load resource {table:?}: {err}"), None)
-            })?
+            .map_err(|err| kernel_db_error(table, &err))?
             .ok_or_else(|| {
                 ErrorData::invalid_params(format!("resource `{table}` does not exist"), None)
             })?;

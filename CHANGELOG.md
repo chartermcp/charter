@@ -23,6 +23,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 ### Security
 
 - Fixed a vulnerability where a revoked or disabled API key kept working for up to 60 seconds.
+- Fixed a vulnerability where MCP tool errors included Postgres error text, including constraint details.
 
 ## [1.0.0-alpha.4] - 2026-11-12
 

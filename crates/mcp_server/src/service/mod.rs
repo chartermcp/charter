@@ -17,7 +17,7 @@ use std::sync::Arc;
 use axum::Router;
 use kernel::db::{Database, Record, ResourceField};
 use kernel::registry::authz::{self, Action};
-use kernel::registry::{Fields, Permissions, RegistryError, ResourceFields, Resources};
+use kernel::registry::{Fields, Permissions, ResourceFields, Resources};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::ProtocolVersion;
 use rmcp::transport::stdio;
@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 pub(crate) mod dto;
-mod errors;
+pub(crate) mod errors;
 pub(crate) mod query;
 
 pub use dto::{
@@ -43,7 +43,7 @@ pub use dto::{
     UpdateResourceFieldParams, UpdateResourceFieldResult, UpdateResourceParams,
     UpdateResourceResult, UserOut, ValueKind, WebhookOut,
 };
-use errors::{db_error, registry_error};
+use errors::{db_error, kernel_db_error, registry_error};
 use query::{authorize_list_params, build_query};
 
 /// Run after a tool changes resources, fields, or permissions.
@@ -722,9 +722,7 @@ impl DatabaseService {
         let webhooks = kernel::db::Webhooks::new(Arc::clone(&self.db))
             .list()
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
-            })?;
+            .map_err(|err| kernel_db_error("webhooks", &err))?;
         Ok(Json(ListWebhooksResult {
             webhooks: webhooks.into_iter().map(WebhookOut::from).collect(),
         }))
@@ -742,9 +740,7 @@ impl DatabaseService {
         let row = kernel::db::Webhooks::new(Arc::clone(&self.db))
             .get(params.webhook_id)
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
-            })?;
+            .map_err(|err| kernel_db_error("webhooks", &err))?;
         Ok(Json(GetWebhookResult {
             found: row.is_some(),
             webhook: row.map(WebhookOut::from),
@@ -778,9 +774,7 @@ impl DatabaseService {
                 field_ids: params.field_ids,
             })
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
-            })?;
+            .map_err(|err| kernel_db_error("webhooks", &err))?;
         if let Some(activity) = self.activity("create_webhook") {
             activity
                 .record(
@@ -827,9 +821,7 @@ impl DatabaseService {
         let deleted = kernel::db::Webhooks::new(Arc::clone(&self.db))
             .delete(params.webhook_id)
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("query against \"webhooks\" failed: {err}"), None)
-            })?;
+            .map_err(|err| kernel_db_error("webhooks", &err))?;
         if deleted {
             if let Some(activity) = self.activity("delete_webhook") {
                 activity
@@ -863,9 +855,7 @@ impl DatabaseService {
         let users = kernel::db::auth::Users::new(Arc::clone(&self.db))
             .list(limit, offset)
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("query against \"users\" failed: {err}"), None)
-            })?;
+            .map_err(|err| kernel_db_error("users", &err))?;
         Ok(Json(ListUsersResult {
             users: users.into_iter().map(UserOut::from).collect(),
         }))
@@ -883,9 +873,7 @@ impl DatabaseService {
         let row = kernel::db::auth::Users::new(Arc::clone(&self.db))
             .get(params.user_id)
             .await
-            .map_err(|err| {
-                ErrorData::internal_error(format!("query against \"users\" failed: {err}"), None)
-            })?;
+            .map_err(|err| kernel_db_error("users", &err))?;
         Ok(Json(GetUserResult {
             found: row.is_some(),
             user: row.map(UserOut::from),
@@ -1027,7 +1015,7 @@ async fn require_enabled_resource(
     let found = kernel::db::Resources::new(Arc::clone(db))
         .find(table)
         .await
-        .map_err(|err| registry_error(RegistryError::from(err)))?;
+        .map_err(|err| kernel_db_error(table, &err))?;
 
     match found {
         Some(found) if found.resource.enabled => Ok(found),
@@ -1084,7 +1072,7 @@ async fn resolve_resource_id(db: &Arc<dyn Database>, id_or_name: &str) -> Result
     let found = kernel::db::Resources::new(Arc::clone(db))
         .find(id_or_name)
         .await
-        .map_err(|err| registry_error(RegistryError::from(err)))?;
+        .map_err(|err| kernel_db_error(id_or_name, &err))?;
 
     found
         .map(|found| found.resource.id)
