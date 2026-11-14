@@ -12,6 +12,12 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - Relation fields accept `one-to-one`, `one-to-many`, and `many-to-many` in addition to `many-to-one`. Charter provisions uniqueness, inverse foreign keys, and hidden junction tables from the declared cardinality so config authors do not choose storage details.
 
+### Fixed
+
+- Create, replace, and update responses now include one-to-many and many-to-many id arrays, matching a following GET.
+- OpenAPI and `/docs` now show those id arrays on create, replace, update, and get. Retrieve and list examples include a `relationships` object for `?include=`, with an array of links for to-many relations.
+- The reference config grants role `admin` explicit read, update, and delete permissions. That role has no implicit bypass on `/v1`.
+
 ## [1.0.0-alpha.4] - 2026-11-12
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

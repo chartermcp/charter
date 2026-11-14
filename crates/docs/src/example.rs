@@ -44,6 +44,9 @@ pub(crate) fn scalar(name: &str, schema: &Value) -> Value {
         },
         Some("integer" | "number") => json!(42),
         Some("boolean") => json!(true),
+        Some("array") if schema.get("x-charter-relation").is_some() => {
+            json!([SAMPLE_RELATED_UUID])
+        }
         Some("array") => json!([]),
         _ => json!({}),
     }
@@ -63,6 +66,19 @@ pub(crate) fn request_envelope(type_name: &str, props: &Map<String, Value>) -> V
     json!({
         "data": {
             "type": type_name,
+            "attributes": attributes(props),
+        }
+    })
+}
+
+/// `{ "data": { "type", "id", "attributes" } }` — create, replace, and update.
+/// Relation ids are attributes. `relationships` and `included` are not part
+/// of a write response.
+pub(crate) fn write_envelope(type_name: &str, props: &Map<String, Value>) -> Value {
+    json!({
+        "data": {
+            "type": type_name,
+            "id": SAMPLE_UUID,
             "attributes": attributes(props),
         }
     })
@@ -123,15 +139,21 @@ fn relations_and_included(props: &Map<String, Value>) -> (Value, Value) {
         let Some(target) = rel.get("resource").and_then(Value::as_str) else {
             continue;
         };
-        relationships.insert(
-            name.clone(),
-            json!({
-                "data": {
-                    "type": target,
-                    "id": SAMPLE_RELATED_UUID,
-                }
-            }),
-        );
+        let link_name = rel
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|alias| !alias.is_empty())
+            .unwrap_or(name);
+        let to_many = matches!(
+            rel.get("type").and_then(Value::as_str),
+            Some("one-to-many" | "many-to-many")
+        ) || schema.get("type").and_then(Value::as_str) == Some("array");
+        let data = if to_many {
+            json!([{ "type": target, "id": SAMPLE_RELATED_UUID }])
+        } else {
+            json!({ "type": target, "id": SAMPLE_RELATED_UUID })
+        };
+        relationships.insert(link_name.to_owned(), json!({ "data": data }));
         if seen_types.insert(target.to_owned()) {
             included.push(json!({
                 "type": target,
@@ -396,10 +418,65 @@ mod tests {
         );
         let env = single_envelope("properties", &props);
         assert_eq!(
-            env["data"]["relationships"]["listed_by"]["data"]["type"],
+            env["data"]["relationships"]["lister"]["data"]["type"],
             json!("users")
         );
         assert_eq!(env["included"][0]["type"], json!("users"));
+        assert!(
+            env["data"]["relationships"].get("listed_by").is_none(),
+            "the relationship key is the include alias"
+        );
+    }
+
+    #[test]
+    fn to_many_relationship_data_is_an_array() {
+        let mut props = Map::new();
+        props.insert(
+            "tags".to_owned(),
+            json!({
+                "type": "array",
+                "items": { "type": "string", "format": "uuid" },
+                "x-charter-relation": {
+                    "resource": "tags",
+                    "field": "id",
+                    "type": "many-to-many",
+                    "name": "tags",
+                }
+            }),
+        );
+        let env = single_envelope("posts", &props);
+        assert_eq!(
+            env["data"]["attributes"]["tags"],
+            json!([SAMPLE_RELATED_UUID])
+        );
+        assert_eq!(
+            env["data"]["relationships"]["tags"]["data"],
+            json!([{ "type": "tags", "id": SAMPLE_RELATED_UUID }])
+        );
+    }
+
+    #[test]
+    fn write_envelope_keeps_relation_ids_in_attributes() {
+        let mut props = Map::new();
+        props.insert(
+            "tags".to_owned(),
+            json!({
+                "type": "array",
+                "items": { "type": "string", "format": "uuid" },
+                "x-charter-relation": {
+                    "resource": "tags",
+                    "field": "id",
+                    "type": "many-to-many",
+                }
+            }),
+        );
+        let env = write_envelope("posts", &props);
+        assert_eq!(
+            env["data"]["attributes"]["tags"],
+            json!([SAMPLE_RELATED_UUID])
+        );
+        assert!(env["data"].get("relationships").is_none());
+        assert!(env.get("included").is_none());
     }
 
     #[test]

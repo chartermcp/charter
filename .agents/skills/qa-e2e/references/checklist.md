@@ -1,8 +1,27 @@
 # Live QA probe checklist
 
-Use as a menu, not a mandatory full pass. Pick probes that match the run’s
-focus and the custom schema you built. Deeper HTTP scenario notes live in
+Use as a menu, not a mandatory full pass, except **Docs and OpenAPI** below,
+which runs every time. Pick the other probes to match the run’s focus and the
+custom schema you built. Deeper HTTP scenario notes live in
 [`docs/integration-tests.md`](../../../../docs/integration-tests.md).
+
+## Docs and OpenAPI (every run)
+
+Run after the custom registry is loaded. Procedure and expected bodies are in
+the skill’s step 6.
+
+- [ ] `GET /docs` is 200 and names each enabled custom resource, not disabled ones
+- [ ] `GET /docs/{resource}` is 200 for each enabled custom resource, and 404 for a disabled or unknown name
+- [ ] `GET /docs/registry/resources` is 200
+- [ ] `GET /openapi.json` is 200 `application/json`, OpenAPI 3.1, with enabled-resource paths and no `/registry/` paths
+- [ ] `GET /openapi.yaml` is 200 `text/yaml` with the same paths
+- [ ] `GET /openapi.json?registry=true` is 401 without an operator (role name `admin` is not enough) and 200 for the operator, including `/registry/` paths
+- [ ] To-one schema is a UUID string. To-many schema is an array of UUID strings, on the write request and the response, with `x-charter-relation`
+- [ ] Spec verbs match permissions: no create on a read-only resource, no path for a disabled resource
+- [ ] Docs create, replace, and update examples keep relation ids in `attributes` and omit `relationships` and `included`
+- [ ] Docs list and fetch examples include `relationships`. To-many `data` is an array of `{type,id}`. The key is the include alias
+- [ ] A live create, replace, or update body matches those write examples
+- [ ] A live `GET ?include=` matches the fetch example and stays inside the related resource’s Read scope
 
 ## Auth and principals
 

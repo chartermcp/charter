@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
 use crate::db::{
     AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, DbRead, Entity,
-    Record, ResourceField, Resources,
+    ReadRow, Record, ResourceField, Resources,
 };
 use crate::jobs::{Queue, QueueExt};
 use crate::ledger::Ledger;
@@ -343,7 +343,7 @@ impl ResourceService {
     async fn hydrate_virtual_relation_attrs(
         &self,
         resource_name: &str,
-        rows: &mut [crate::db::ReadRow],
+        rows: &mut [ReadRow],
         attribute_fields: &[ResourceField],
         actor: Option<&Actor>,
         role: &str,
@@ -485,7 +485,9 @@ impl ResourceService {
                     Some(record.data.clone()),
                 )
                 .await;
-                let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
+                let data = self
+                    .response_with_relations(resource_name, ctx, actor, record)
+                    .await?;
                 Ok(MutationResult { data })
             }
             Err(err) => Err(map_write_error(&err, "failed to create record")),
@@ -585,7 +587,9 @@ impl ResourceService {
                     Some(record.data.clone()),
                 )
                 .await;
-                let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
+                let data = self
+                    .response_with_relations(resource_name, ctx, actor, record)
+                    .await?;
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
@@ -671,7 +675,9 @@ impl ResourceService {
                     Some(record.data.clone()),
                 )
                 .await;
-                let data = to_resource_object(resource_name, record, &ctx.allowed_fields);
+                let data = self
+                    .response_with_relations(resource_name, ctx, actor, record)
+                    .await?;
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
@@ -951,6 +957,34 @@ impl ResourceService {
             batch_count,
             rows_per_job: ROWS_PER_JOB,
         })
+    }
+
+    /// JSON:API body for a write. To-many ids are not stored on the row, so
+    /// this loads the same arrays GET would return.
+    async fn response_with_relations(
+        &self,
+        resource_name: &str,
+        ctx: &ResourceContext,
+        actor: Option<&Actor>,
+        record: Record,
+    ) -> Result<Value, ServiceError> {
+        let mut row = ReadRow {
+            record,
+            included: Vec::new(),
+        };
+        self.hydrate_virtual_relation_attrs(
+            resource_name,
+            std::slice::from_mut(&mut row),
+            &ctx.allowed_fields,
+            actor,
+            &ctx.role,
+        )
+        .await?;
+        Ok(to_resource_object(
+            resource_name,
+            row.record,
+            &ctx.allowed_fields,
+        ))
     }
 }
 

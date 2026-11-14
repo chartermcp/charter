@@ -3,7 +3,8 @@ name: qa-e2e
 description: >-
   Run live end-to-end QA against a real Charter binary: build, Compose
   Postgres, charter dev, custom registry setup, and multi-user API probes for
-  permission / resource / field inconsistencies. Use when the user invokes
+  permission / resource / field inconsistencies. Every run also checks `/docs`
+  and OpenAPI against the live registry. Use when the user invokes
   /qa-e2e, asks for live API QA, E2E authz testing, or a running-app security
   smoke of Charter (not unit tests alone).
 disable-model-invocation: true
@@ -29,8 +30,10 @@ Whenever this skill says to ask the user, ask **one question at a time**.
 
 ## Hard rules
 
-1. **Live process only.** Exercise `/v1`, `/api/auth`, and (as operator)
-   `/registry` over HTTP. Do not treat unit tests as the QA result.
+1. **Live process only.** Exercise `/v1`, `/api/auth`, `/docs`,
+   `/openapi.json`, `/openapi.yaml`, and (as operator) `/registry` plus
+   `/openapi.json?registry=true` over HTTP. Do not treat unit tests as the
+   QA result.
 2. **Custom schemas every run.** Do not always import `examples/*.toml`. Build
    at least one original registry (CLI, import of a scratch TOML, or registry
    HTTP). Optionally also smoke one example config as a second scenario.
@@ -182,6 +185,7 @@ Minimum matrix (expand when the focus needs it):
 | Filter / sort / `fields=` | Cannot filter or select fields outside the permission’s field list |
 | Anonymous / bad Bearer | Private resources stay closed; invalid creds must not fall through to anonymous grants |
 | Operator vs data-plane | Non-operators cannot use `/registry/*`; role name `admin` alone is not enough |
+| `/docs` and OpenAPI | Every run. Step 6. A live write and a live `?include=` must match the documents |
 
 Vary parameters: `_limit` / `_offset`, operators (`eq`, `in`, `is_null`, …),
 nested includes, relation cardinalities, CSV import if in focus.
@@ -189,7 +193,48 @@ nested includes, relation cardinalities, CSV import if in focus.
 Keep a run log at `.qa-e2e/findings.md` (gitignored) with request, expect,
 actual, and pass/fail.
 
-### 6. Triage findings
+### 6. Docs and OpenAPI (every run)
+
+Run this after the custom registry is loaded, on the same server. It does not
+depend on the focus. Public reads need no credential. `?registry=true` needs
+an operator.
+
+| Request | Expect |
+| --- | --- |
+| `GET /docs` | 200 HTML. Names every enabled custom resource. Omits disabled ones |
+| `GET /docs/{resource}` | 200 for each enabled custom resource. 404 for a disabled resource and for an unknown name |
+| `GET /docs/registry/resources` | 200. The docs site always documents registry routes |
+| `GET /openapi.json` | 200 `application/json`. `openapi` is `3.1.0`. Paths for enabled resources. No `/registry/` paths |
+| `GET /openapi.yaml` | 200 `text/yaml`, same paths as the JSON document |
+| `GET /openapi.json?registry=true` | 401 with no credential and with a non-operator, including a user whose role name is `admin`. 200 as the operator, and the document includes `/registry/` paths |
+
+Then compare the documents to a live call. Use one many-to-one or one-to-one
+field and one one-to-many or many-to-many field from the custom schema.
+
+- OpenAPI attribute schema, on the write request and on the write/read
+  response: a to-one value is `type: string`, `format: uuid`. A to-many value
+  is `type: array` of `string` / `uuid`. `x-charter-relation` names the target
+  resource, the cardinality, and the include alias when one is set.
+- Spec paths match permissions. No `post` without a create permission, no
+  `post` on a read-only resource, no path for a disabled resource.
+- On `GET /docs/{resource}`, the create, replace, and update examples put
+  relation ids in `attributes`. They have no `relationships` member and no
+  `included` array. The list and fetch examples include `relationships` and
+  `included`. A to-many `relationships` `data` value is an array of
+  `{type,id}`. A to-one value is one `{type,id}` object. The relationship key
+  is the include alias (`relations.name`), or the field name when the alias
+  is omitted.
+- A live `POST`, and a live `PUT` or `PATCH`, returns that same attribute
+  shape: relation ids present, no `relationships`, no `included`. A following
+  `GET` without `include` matches. `GET ?include={alias}` adds `relationships`
+  and `included`, and does not return related rows the caller cannot read.
+- The property text on the docs page and the OpenAPI `description` agree with
+  that cardinality (an array of ids, or one UUID).
+
+Record each row in `.qa-e2e/findings.md`. A mismatch between the live body and
+either document is a bug, same as a wrong status on `/v1`.
+
+### 7. Triage findings
 
 For each failure:
 
@@ -197,7 +242,7 @@ For each failure:
 2. Classify: **bug**, **security** (authz/IDOR/info leak), or **test error**.
 3. Reduce to the smallest repro (schema snippet + curl).
 
-### 7. Follow-up PRs
+### 8. Follow-up PRs
 
 For every confirmed **bug** or **security** issue:
 
@@ -214,7 +259,7 @@ For every confirmed **bug** or **security** issue:
    version (`$BIN --version`), and whether it blocks release.
 4. Do not silently expand scope into drive-by refactors.
 
-### 8. Tear down (optional)
+### 9. Tear down (optional)
 
 Leave the server up if the user may continue probing. Otherwise:
 
@@ -232,7 +277,7 @@ End the run with a short report:
 - Ref + binary version + base URL
 - Schema summary (custom vs example)
 - Actors/roles tested
-- Pass/fail table
+- Pass/fail table, including the docs and OpenAPI rows from step 6
 - Links to follow-up PRs/issues (or “none”)
 - What was not covered
 

@@ -115,3 +115,24 @@ session against registry routes while building schema if not using CLI.
 ```
 
 All gitignored. Safe to delete between runs.
+
+## Docs and OpenAPI
+
+Checked on every QA run (skill step 6). No auth for the public documents.
+`?registry=true` needs an operator, same as `/registry/*`.
+
+| Request | Auth | Notes |
+| --- | --- | --- |
+| `GET /docs` | none | HTML index of enabled resources |
+| `GET /docs/{resource}` | none | Try-it page. 404 when the resource is disabled or unknown |
+| `GET /docs/registry/resources` | none | Docs always include registry routes |
+| `GET /openapi.json` | none | `application/json`, OpenAPI 3.1, no `/registry/` paths |
+| `GET /openapi.yaml` | none | `text/yaml`, same paths as the JSON document |
+| `GET /openapi.json?registry=true` | operator | 401 otherwise. Adds `/registry/` paths |
+
+The docs pages and both OpenAPI documents are rebuilt from the live registry
+on each request. Compare them to a live create and a live `GET ?include=`,
+not only to a 200 status. `charter dev` mounts both. Leave
+`CHARTER_DISABLE_DOCS` and `CHARTER_DISABLE_OPENAPI` unset. `charter serve
+--no-docs` and `--no-openapi` unmount them, and that mode is not the QA
+server.

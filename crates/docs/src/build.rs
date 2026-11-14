@@ -722,7 +722,7 @@ fn examples_for(
             )),
             vec![jsonapi(
                 "201 Created",
-                &example::single_envelope(name, response_props),
+                &example::write_envelope(name, response_props),
             )],
         ),
         "show" => (
@@ -739,7 +739,7 @@ fn examples_for(
             )),
             vec![jsonapi(
                 "200 OK",
-                &example::single_envelope(name, response_props),
+                &example::write_envelope(name, response_props),
             )],
         ),
         "update" => (
@@ -749,7 +749,7 @@ fn examples_for(
             )),
             vec![jsonapi(
                 "200 OK",
-                &example::single_envelope(name, response_props),
+                &example::write_envelope(name, response_props),
             )],
         ),
         "import" => (
@@ -1119,7 +1119,7 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use kernel::db::{PermissionRow, ResourceRow};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use uuid::Uuid;
 
     fn resource(id: Uuid, name: &str, read_only: bool) -> ResourceRow {
@@ -1300,6 +1300,77 @@ mod tests {
                 .is_some_and(|d| d.contains("counties") && d.contains("?include=county")),
             "description should explain sideload: {:?}",
             prop.description
+        );
+    }
+
+    #[test]
+    fn create_example_returns_relation_ids_without_a_relationships_member() {
+        let id = Uuid::new_v4();
+        let r = resource(id, "posts", false);
+        let mut title = field(id, "title", "string");
+        title.required = true;
+        let mut author_id = field(id, "author_id", "relation");
+        author_id.relations = Some(json!({
+            "resource": "users",
+            "field": "id",
+            "type": "many-to-one",
+            "name": "author",
+        }));
+        let mut comment_ids = field(id, "comment_ids", "relation");
+        comment_ids.relations = Some(json!({
+            "resource": "comments",
+            "field": "id",
+            "type": "one-to-many",
+            "name": "comments",
+        }));
+        let resources = vec![r];
+        let fields = vec![title, author_id, comment_ids];
+        let perms = vec![permission(id, "create"), permission(id, "read")];
+        let spec = openapi::build_spec(&resources, &fields, &perms, false);
+        let doc = resource_doc(&spec, &resources, &fields, "posts").unwrap();
+
+        let created = doc
+            .operations
+            .iter()
+            .find(|o| o.id == "create")
+            .unwrap()
+            .responses
+            .iter()
+            .find(|response| response.label == "201 Created")
+            .unwrap();
+        let created_body: Value =
+            serde_json::from_str(&created.body).expect("create example is json");
+        assert_eq!(
+            created_body["data"]["attributes"]["author_id"],
+            json!("9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d")
+        );
+        assert_eq!(
+            created_body["data"]["attributes"]["comment_ids"],
+            json!(["9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"])
+        );
+        assert!(created_body["data"].get("relationships").is_none());
+        assert!(created_body.get("included").is_none());
+
+        let shown = doc
+            .operations
+            .iter()
+            .find(|o| o.id == "show")
+            .unwrap()
+            .responses
+            .iter()
+            .find(|response| response.label == "200 OK")
+            .unwrap();
+        let shown_body: Value = serde_json::from_str(&shown.body).expect("show example is json");
+        assert_eq!(
+            shown_body["data"]["relationships"]["author"]["data"]["type"],
+            json!("users")
+        );
+        assert_eq!(
+            shown_body["data"]["relationships"]["comments"]["data"],
+            json!([{
+                "type": "comments",
+                "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+            }])
         );
     }
 

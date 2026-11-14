@@ -30,6 +30,6 @@ Turn the endpoints off with `--no-openapi` or `CHARTER_DISABLE_OPENAPI`. See [En
 
 ## Using the spec
 
-Import `/openapi.json` into Postman, Insomnia, Redoc, Swagger UI or any OpenAPI 3.1 client. Relation fields may carry an `x-charter-relation` extension with the target resource and optional include alias.
+Import `/openapi.json` into Postman, Insomnia, Redoc, Swagger UI or any OpenAPI 3.1 client. Relation fields may carry an `x-charter-relation` extension with the target resource, cardinality, and optional include alias. Many-to-one and one-to-one properties are a UUID string. One-to-many and many-to-many properties are an array of UUID strings.
 
 Human-readable try-it docs for the same registry live at `/docs` on the running server (separate from this marketing site). Agents can also read `/llms.txt`.

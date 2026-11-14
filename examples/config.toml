@@ -234,10 +234,10 @@ contentType = "email"
 #             metadata.org_id (dotted)                              (optional)
 #   refTable: { table, field } — pull value from another table      (optional)
 #
-# Admin tokens: GET/DELETE on /v1/<resource> are allowed without an
-# explicit admin permission entry; POST/PUT/PATCH require one.
-# Define an explicit admin permission with checks if you want auto-
-# injection to apply to admins too.
+# Role `admin` is matched like any other role. There is no implicit
+# read or delete bypass: every action needs its own [[permissions]]
+# entry. An `eq` check still overwrites the client value on create
+# and update, including for `admin`.
 # ---------------------------------------------------------------------------
 
 # ----- posts: public read of safe fields -----------------------------------
@@ -302,6 +302,36 @@ action = "create"
 fields = ["title", "slug", "body", "status", "published_at", "metadata", "author_id"]
 checks = [{ field = "author_id", operator = "eq", claim = "id" }]
 
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "read"
+fields = [
+  "id",
+  "title",
+  "slug",
+  "body",
+  "view_count",
+  "published",
+  "published_at",
+  "status",
+  "external_id",
+  "metadata",
+  "author_id",
+]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "update"
+fields = ["title", "body", "status", "published_at", "metadata"]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "delete"
+fields = []
+
 # ----- comments: user reads all, creates/deletes own -----------------------
 [[permissions]]
 resourceName = "comments"
@@ -323,6 +353,25 @@ action = "delete"
 fields = []
 filters = [{ field = "user_id", operator = "eq", claim = "id" }]
 
+[[permissions]]
+resourceName = "comments"
+role = "admin"
+action = "read"
+fields = ["id", "post_id", "user_id", "comment_body"]
+
+[[permissions]]
+resourceName = "comments"
+role = "admin"
+action = "create"
+fields = ["post_id", "user_id", "comment_body"]
+checks = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "comments"
+role = "admin"
+action = "delete"
+fields = []
+
 # ----- users: public sees only display fields ------------------------------
 [[permissions]]
 resourceName = "users"
@@ -333,6 +382,12 @@ fields = ["id", "name"]
 [[permissions]]
 resourceName = "users"
 role = "user"
+action = "read"
+fields = ["id", "name", "email"]
+
+[[permissions]]
+resourceName = "users"
+role = "admin"
 action = "read"
 fields = ["id", "name", "email"]
 

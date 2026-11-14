@@ -301,7 +301,8 @@ fn replace_operation(resource_name: &str, tag: &str, fields: &[&ResourceField]) 
         "description": format!(
             "Full replacement of a single {resource_name} (PUT semantics): the \
              request must carry the complete attribute set, and any required \
-             attribute that is omitted fails validation."
+             attribute that is omitted fails validation.{}",
+            write_response_shape()
         ),
         "tags": [tag],
         "parameters": [id_path_parameter()],
@@ -338,7 +339,8 @@ fn update_operation(resource_name: &str, tag: &str, fields: &[&ResourceField]) -
             "Partial update of a single {resource_name} (PATCH semantics): only \
              the attributes present in the request body are changed; omitted \
              attributes are left untouched. Unknown attribute keys are rejected \
-             as `unknown_field`."
+             as `unknown_field`.{}",
+            write_response_shape()
         ),
         "tags": [tag],
         "parameters": [id_path_parameter()],
@@ -710,7 +712,7 @@ fn include_parameter(fields: &[&ResourceField]) -> Value {
         .collect();
     let schema = json!({
         "type": "string",
-        "description": "Comma-separated relation paths to sideload (depth up to 3)."
+        "description": "Comma-separated relation paths to sideload (depth up to 3). A dotted path under a to-many relation is rejected. The response then adds `relationships` and `included`."
     });
     let mut param = json!({
         "name": "include",
@@ -972,17 +974,49 @@ fn apply_relation_metadata(schema: &mut Value, field: &ResourceField) {
     let Value::Object(map) = schema else {
         return;
     };
+    if rel.cardinality.is_to_many() {
+        map.insert("type".to_owned(), Value::String("array".to_owned()));
+        map.remove("format");
+        map.insert(
+            "items".to_owned(),
+            json!({ "type": "string", "format": "uuid" }),
+        );
+    }
     map.insert("x-charter-relation".to_owned(), Value::Object(extension));
     map.entry("description".to_owned()).or_insert_with(|| {
-        Value::String(format!(
-            "UUID of related `{}` row ({cardinality}). Sideload with `?include={include_as}`",
-            rel.resource
+        Value::String(relation_description(
+            &rel.resource,
+            cardinality,
+            include_as,
+            rel.cardinality.is_to_many(),
         ))
     });
 }
 
+fn relation_description(
+    resource: &str,
+    cardinality: &str,
+    include_as: &str,
+    to_many: bool,
+) -> String {
+    if to_many {
+        format!(
+            "Array of related `{resource}` ids ({cardinality}). Create, replace, update, and get return this array in `attributes`, empty when none are visible. Pass `?include={include_as}` on GET for `relationships` and `included`."
+        )
+    } else {
+        format!(
+            "UUID of the related `{resource}` row ({cardinality}). Create, replace, update, and get return this id in `attributes`. Pass `?include={include_as}` on GET for `relationships` and `included`."
+        )
+    }
+}
+
 fn cardinality_label(cardinality: &Cardinality) -> &str {
     cardinality.as_str()
+}
+
+/// Sentence appended to create, replace, and update descriptions.
+const fn write_response_shape() -> &'static str {
+    " The response returns the saved resource. Many-to-one and one-to-one relations are one UUID in `attributes`. One-to-many and many-to-many relations are an array of UUIDs there, empty when none are visible. This response has no `relationships` or `included`. Pass `?include=` on GET to receive those."
 }
 
 /// Translate the per-field `validations` array into JSON Schema constraints.
@@ -1063,7 +1097,8 @@ fn create_description(resource_name: &str, resource: &ResourceRow) -> String {
         "Create a single {resource_name}. Body follows the JSON:API resource \
          object envelope: `{{ data: {{ type: \"{resource_name}\", attributes: {{...}} }} }}`. \
          Attributes are validated against the registry definition; unknown \
-         attribute keys are rejected as `unknown_field`."
+         attribute keys are rejected as `unknown_field`.{}",
+        write_response_shape()
     );
     if resource.read_only {
         text.push_str(
@@ -1477,6 +1512,39 @@ mod tests {
         assert!(
             desc.contains("users") && desc.contains("?include=lister"),
             "description should name the target and include path: {desc}"
+        );
+    }
+
+    #[test]
+    fn create_schema_maps_to_many_relations_to_uuid_arrays() {
+        let r = resource("properties", true, false);
+        let mut tags = field(r.id, "tags", "relation");
+        tags.relations = Some(json!({
+            "resource": "tags",
+            "field": "id",
+            "type": "many-to-many",
+            "name": "tags",
+        }));
+
+        let fields = vec![tags];
+        let perms = [permission(r.id, "agent", "create")];
+        let spec = build_spec(&[r], &fields, &perms, false);
+        let request = &create_attributes(&spec)["properties"]["tags"];
+        let response = &spec["paths"]["/v1/properties"]["post"]["responses"]["201"]["content"]["application/vnd.api+json"]
+            ["schema"]["properties"]["data"]["properties"]["attributes"]["properties"]["tags"];
+
+        for schema in [request, response] {
+            assert_eq!(schema["type"].as_str(), Some("array"));
+            assert_eq!(schema["items"]["type"].as_str(), Some("string"));
+            assert_eq!(schema["items"]["format"].as_str(), Some("uuid"));
+            assert!(schema.get("format").is_none());
+        }
+        let desc = response["description"]
+            .as_str()
+            .expect("relation description");
+        assert!(
+            desc.contains("Array of related `tags` ids") && desc.contains("relationships"),
+            "description should describe the array and include: {desc}"
         );
     }
 

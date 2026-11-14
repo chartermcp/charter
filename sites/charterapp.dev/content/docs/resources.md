@@ -135,6 +135,10 @@ relations = { resource = "tags", type = "many-to-many", name = "tags" }
 
 `field` defaults to `id` when omitted. `name` is the optional alias for `?include=` on REST (for example `?include=author`). Without it, clients include by the field name.
 
+Create, replace, update, and get return that same value in `attributes`, under the field name. A to-many array is present even when it is empty. Send ids as attributes. A `relationships` object on a write is rejected.
+
+List and retrieve add `relationships` and `included` only when the query includes `include`. The relationship name is `name`, or the field name when `name` is omitted. A to-many linkage is an array of `{ "type", "id" }` objects. A to-one linkage is one of those objects, or `null`. See [REST API](/docs/rest-api/).
+
 ## Where next
 
 - [Roles and permissions](/docs/roles-and-permissions/) for who can read or write each field and row

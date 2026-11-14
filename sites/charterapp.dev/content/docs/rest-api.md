@@ -46,7 +46,9 @@ Operator routes under `/registry/...` take flat JSON bodies and return JSON:API 
 
 ## Document shape
 
-A successful list or retrieve returns `data` (and optional `included`, `meta`, `links`). A resource object looks like:
+A successful read returns `data`. A list also returns `meta`. Create, replace, and update return the same resource object. They do not return `relationships` or `included`.
+
+Relation values live in `attributes`. A many-to-one or one-to-one value is one UUID string. A one-to-many or many-to-many value is an array of UUID strings. That array is empty when the caller can see no related rows. Field names are the ones declared on the resource, and only fields the role may read are present.
 
 ```json
 {
@@ -55,12 +57,78 @@ A successful list or retrieve returns `data` (and optional `included`, `meta`, `
     "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "attributes": {
       "title": "Hello",
+      "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "tags": [
+        "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+      ],
       "created_at": "2026-01-15T10:30:00Z",
       "updated_at": "2026-01-15T10:30:00Z"
     }
   }
 }
 ```
+
+`author_id` is many-to-one. `tags` is many-to-many.
+
+### Included relationships
+
+`include` on list or retrieve adds `relationships` and `included`. The relationship key is the alias from `relations.name`, or the field name when that alias is omitted. A to-one `data` value is one `{ "type", "id" }` object, or `null` when the relation is empty. A to-many `data` value is an array of those objects.
+
+```
+GET /v1/posts/3fa85f64-5717-4562-b3fc-2c963f66afa6?include=author,tags
+```
+
+```json
+{
+  "data": {
+    "type": "posts",
+    "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "attributes": {
+      "title": "Hello",
+      "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "tags": [
+        "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+      ],
+      "created_at": "2026-01-15T10:30:00Z",
+      "updated_at": "2026-01-15T10:30:00Z"
+    },
+    "relationships": {
+      "author": {
+        "data": {
+          "type": "users",
+          "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+        }
+      },
+      "tags": {
+        "data": [
+          {
+            "type": "tags",
+            "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+          }
+        ]
+      }
+    }
+  },
+  "included": [
+    {
+      "type": "users",
+      "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "attributes": {
+        "name": "Ada"
+      }
+    },
+    {
+      "type": "tags",
+      "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "attributes": {
+        "name": "Draft"
+      }
+    }
+  ]
+}
+```
+
+A dotted path can continue through a to-one relation, up to depth 3. A dotted path under a to-many relation returns 400.
 
 Errors use an `errors` array. Each entry carries a machine-readable `code`. See [Errors](/docs/errors/).
 
@@ -107,7 +175,7 @@ There is no global `?q=` full-text search. Mark fields `searchable` and filter t
 | `_limit` | `100` | Max `1000` |
 | `_offset` | `0` | Max `100000` |
 | `fields` | all allowed | Comma-separated attribute names |
-| `include` | (none) | Relation aliases or field names, dotted paths, max depth 3 |
+| `include` | (none) | Relation aliases or field names. Dotted paths walk through a to-one, depth 3. A path under a to-many is rejected. |
 
 List `meta` includes `limit`, `offset`, `total`, `pages` and `currentPage`.
 
@@ -126,10 +194,38 @@ curl -X POST http://127.0.0.1:3000/v1/posts \
       "type": "posts",
       "attributes": {
         "title": "New listing",
-        "body": "Details here"
+        "body": "Details here",
+        "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+        "tags": ["7c9e6679-7425-40de-944b-e07fc1f90ae7"]
       }
     }
   }'
 ```
+
+> [!INFO]
+> This sample assumes `posts` declares `author_id` (many-to-one) and `tags` (many-to-many). Omit a field the resource does not have. A to-many field you leave out still comes back as `[]` when the role may read it.
+
+The `201` body is the saved resource. Relation ids are in `attributes`. There is no `relationships` object and no `included` array.
+
+```json
+{
+  "data": {
+    "type": "posts",
+    "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "attributes": {
+      "title": "New listing",
+      "body": "Details here",
+      "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "tags": [
+        "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+      ],
+      "created_at": "2026-04-12T18:25:43Z",
+      "updated_at": "2026-04-12T18:25:43Z"
+    }
+  }
+}
+```
+
+Replace and update return the same shape. To sideload the related rows, `GET` the record with `include`.
 
 For the machine-readable contract, open [OpenAPI](/docs/openapi/).
