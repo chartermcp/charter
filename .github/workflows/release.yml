@@ -166,8 +166,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           SHA=$(git rev-list -n1 "$TAG^{commit}" -- . \
-            ':(exclude)sites' \
-            ':(exclude).github/workflows/site.yml')
+            ':(exclude)sites')
           if [ -z "$SHA" ]; then
             echo "No commit at or before $TAG touches paths CI covers."
             exit 1

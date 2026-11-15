@@ -48,8 +48,8 @@ fn stderr_line(line: impl std::fmt::Display) {
 }
 
 /// Bundle next to the binary (`topcoat dev` / `just site-build`), or
-/// `dist/assets` from `scripts/cloud-build.sh` on Laravel Cloud. Cloud copies
-/// only the executable to `/var/www/bin` and leaves `target/` out of the image.
+/// `dist/assets` from `scripts/cloud-build.sh` on Laravel Cloud. Cloud keeps
+/// the cargo target directory out of the image and copies only the executable.
 fn load_assets() -> std::io::Result<AssetBundle> {
     match AssetBundle::load() {
         Ok(bundle) => Ok(bundle),

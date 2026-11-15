@@ -163,6 +163,7 @@ site-verify:
     set -euo pipefail
     cd {{ site }}
     bash -n scripts/cloud-build.sh
+    bash scripts/cloud-build-test.sh
     cargo fmt --check
     cargo clippy --locked -- -D warnings
     cargo test --locked

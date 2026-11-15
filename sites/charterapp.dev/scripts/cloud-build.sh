@@ -13,6 +13,17 @@ cargo install topcoat-cli --version 0.12.0 --locked
 cargo build --release --locked
 topcoat asset bundle --release
 
+# Laravel Cloud sets CARGO_TARGET_DIR outside this directory, often
+# /tmp/cargo-target. The bundle is written there, and that directory is not
+# part of the running image.
+target_dir="${CARGO_TARGET_DIR:-target}"
+target_dir="${target_dir%/}"
+asset_src="${target_dir}/release/assets"
+if [[ ! -d "$asset_src" ]]; then
+  echo "cloud-build: asset bundle missing at ${asset_src}" >&2
+  exit 1
+fi
+
 rm -rf dist/assets
 mkdir -p dist
-cp -a target/release/assets dist/assets
+cp -a "$asset_src" dist/assets

@@ -26,10 +26,12 @@ environment settings, set:
 | `SITE_ORIGIN` | `https://charterapp.dev` |
 
 `scripts/cloud-build.sh` compiles the release binary, installs Topcoat CLI
-0.12.0 (the same release as the `topcoat` crate), writes the asset bundle, and
-copies it to `dist/assets`. Cloud then copies `charter-site` to `/var/www/bin`
-and leaves `target/` out of the running image. The process loads `dist/assets`
-from this directory, which is the runtime working directory.
+0.12.0 (the same release as the `topcoat` crate), and writes the asset bundle.
+Cloud sets `CARGO_TARGET_DIR` outside this directory, often `/tmp/cargo-target`,
+so the bundle is written there. The script copies it to `dist/assets`. Cloud
+then copies `charter-site` to `/var/www/bin` and does not keep that cargo
+target directory in the running image. The process loads `dist/assets` from
+this directory, which is the runtime working directory.
 
 The pre-filled build command, `cargo build --release`, is not enough. Without
 the bundle the process exits before it listens, and the deployment fails its
@@ -116,6 +118,7 @@ The production environment should keep tracking `main`.
 | --- | --- |
 | Startup check could not connect | `HOST` is unset, the start command is `charter-site`, and the build command is `bash scripts/cloud-build.sh`. |
 | Log says no asset bundle | The build command did not run `scripts/cloud-build.sh`, or it failed before `dist/assets` was copied. |
+| `cloud-build: asset bundle missing at ...` | `topcoat asset bundle --release` did not write `release/assets` under `CARGO_TARGET_DIR` when Cloud sets it, or under `target/` when that variable is unset. |
 | Build exceeds 15 minutes | Retry once so the crate cache is warm. The site package is the only crate this command builds. |
 | Pages load and `/install.sh` 404s | The running binary is older than the route. Deploy the commit that adds it. |
 | Custom domain still shows the old site | The Cloudflare Worker route for `charterapp.dev` is still attached. Remove it after Cloud's DNS check passes. |

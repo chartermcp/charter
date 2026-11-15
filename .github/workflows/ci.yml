@@ -3,10 +3,9 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    # Pure marketing-site changes use site.yml instead of the app gate.
+    # The marketing site deploys on Laravel Cloud and is outside this gate.
     paths-ignore:
       - "sites/**"
-      - ".github/workflows/site.yml"
   # Also on main: rust-cache save-if on the test job writes only from there, so
   # these runs are what every PR restores from.
   push:
@@ -14,7 +13,6 @@ on:
     # release.yml's guard mirrors this list to find the commit CI covered.
     paths-ignore:
       - "sites/**"
-      - ".github/workflows/site.yml"
 
 # Least privilege, independent of the repo's default GITHUB_TOKEN setting.
 permissions:
