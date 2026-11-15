@@ -8,19 +8,27 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+## [1.0.0-alpha.5] - 2026-11-14
+
+Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
+
 ### Added
 
+- Added `one-to-one`, `one-to-many`, and `many-to-many` relation fields, in addition to `many-to-one`. Charter provisions uniqueness, inverse foreign keys, and hidden junction tables from the declared cardinality so config authors do not choose storage details.
 - Added `GET /.well-known/api-catalog`, a linkset that points clients at `/openapi.json` and `/openapi.yaml`. `HEAD` on that path returns a `Link` header with `rel="api-catalog"`. `/docs` and `/llms.txt` appear in the linkset only when those routes are on. `--no-openapi` removes the catalog with the spec.
-- Relation fields accept `one-to-one`, `one-to-many`, and `many-to-many` in addition to `many-to-one`. Charter provisions uniqueness, inverse foreign keys, and hidden junction tables from the declared cardinality so config authors do not choose storage details.
+
+### Changed
+
+- Docs headings now include a permalink, so a section can be shared directly.
 
 ### Fixed
 
 - `?include=` relationship keys now use the relation alias when one is set. A field `kiln_id` with alias `kiln` is `relationships.kiln`, matching the docs. The field name is still the key when there is no alias.
 - Resource MCP reports unique, foreign-key, not-null, and check failures as invalid parameters, with the same wording as REST and without the stored value. They were a generic internal error.
+- Fixed a bug where create, replace, and update responses omitted one-to-many and many-to-many id arrays.
+- Fixed OpenAPI and `/docs` so those id arrays appear on create, replace, update, and get. Retrieve and list examples include a `relationships` object for `?include=`, with an array of links for to-many relations.
 - Fixed a bug where `charter import config --apply` reported database failures as `config.invalid_file`.
-- Create, replace, and update responses now include one-to-many and many-to-many id arrays, matching a following GET.
-- OpenAPI and `/docs` now show those id arrays on create, replace, update, and get. Retrieve and list examples include a `relationships` object for `?include=`, with an array of links for to-many relations.
-- The reference config grants role `admin` explicit read, update, and delete permissions. That role has no implicit bypass on `/v1`.
+- Fixed the reference config so role `admin` has explicit read, update, and delete permissions. That role has no implicit bypass on `/v1`.
 
 ### Security
 
