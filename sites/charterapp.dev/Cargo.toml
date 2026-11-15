@@ -6,6 +6,7 @@
 name = "charter-site"
 version = "0.1.0"
 edition = "2024"
+default-run = "charter-site"
 
 [[bin]]
 name = "charter-site"

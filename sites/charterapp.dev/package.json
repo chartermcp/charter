@@ -2,25 +2,10 @@
   "name": "charterapp",
   "private": true,
   "type": "module",
-  "description": "Marketing site for charterapp.dev — run npm scripts from sites/charterapp.dev/ (or just site-* from monorepo root)",
+  "description": "Marketing site for charterapp.dev. From the monorepo root, prefer just site-*.",
   "scripts": {
     "dev": "topcoat dev",
-    "build": "cargo build --release --manifest-path Cargo.toml && topcoat asset bundle --release",
-    "start": "HOST=0.0.0.0 PORT=8080 SITE_ORIGIN=https://charterapp.dev ./target/release/charter-site",
-    "deploy": "wrangler deploy --config wrangler.jsonc",
-    "deploy:containers": "wrangler deploy --config wrangler.jsonc",
-    "preview": "wrangler preview --config wrangler.jsonc",
-    "cf:verify": "bash scripts/verify-deploy.sh",
-    "cf:verify:image": "bash scripts/verify-container-image.sh",
-    "cf:login": "wrangler login",
-    "cf:whoami": "wrangler whoami",
-    "cf:containers": "wrangler containers list",
-    "cf:tail": "wrangler tail"
-  },
-  "dependencies": {
-    "@cloudflare/containers": "^0.0.30"
-  },
-  "devDependencies": {
-    "wrangler": "^4.151.1"
+    "build": "bash scripts/cloud-build.sh",
+    "start": "PORT=8080 ./target/release/charter-site"
   }
 }

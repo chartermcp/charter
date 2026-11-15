@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Copy the monorepo-root CHANGELOG.md into this package so Docker/Wrangler
-# builds (context = sites/charterapp.dev only) can embed it.
+# Copy the monorepo-root CHANGELOG.md into this package. `build.rs` does the
+# same when the root file is visible. Run this before a build whose context is
+# only this directory.
 set -euo pipefail
 
 SITE="$(cd "$(dirname "$0")/.." && pwd)"

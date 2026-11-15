@@ -118,11 +118,12 @@ returns HTTP 200.
 curl -fsSL https://charterapp.dev/install.sh | sh
 ```
 
-`GET /install.sh` is served by the **charterapp.dev Cloudflare Worker**
-([`sites/charterapp.dev/worker/src/install-sh.ts`](../sites/charterapp.dev/worker/src/install-sh.ts)),
+`GET /install.sh` is served by the marketing site
+([`sites/charterapp.dev/src/install.sh.in`](../sites/charterapp.dev/src/install.sh.in)),
 not from R2. The script fetches `https://downloads.charterapp.dev/latest.json`
-and the matching tarball. Editing the installer means changing that TypeScript
-module and deploying the site (`just site-deploy` / `site-deploy.yml`).
+and the matching tarball. Editing the installer means changing that file and
+deploying the site (Laravel Cloud, from `main`). See
+[`sites/charterapp.dev/DEPLOY.md`](../sites/charterapp.dev/DEPLOY.md).
 
 `charter upgrade` reads that same `latest.json`. With no argument it installs
 the published release when that version is newer than the running binary.

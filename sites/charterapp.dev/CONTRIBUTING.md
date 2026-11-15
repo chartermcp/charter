@@ -9,13 +9,13 @@
 | CSS tokens | `:root` in `assets/styles.css` | Keep token names (`--bg`, `--surface`, …) |
 | Docs prose | `content/docs/*.md` | Stubs stay draft; no invented technical detail. Notes are `> [!INFO]`, `> [!WARNING]` or `> [!DANGER]` followed by `>` lines; add `-` after `]` to start one collapsed. For voice and linking, follow the `docs-writer` skill (`.agents/skills/docs-writer/`) |
 | Install links | `src/site.rs` → `INSTALL_HREF` | One constant for every Install button |
-| Deploy / domain | `wrangler.jsonc`, `DEPLOY-CLOUDFLARE.md` | Production: `https://charterapp.dev` |
-| Hosting knobs | `HOST`, `PORT`, `SITE_ORIGIN` | Configurable; defaults suit Containers |
+| Deploy / domain | `DEPLOY.md` | Production: `https://charterapp.dev` on Laravel Cloud, from `main` |
+| Hosting knobs | `HOST`, `PORT`, `SITE_ORIGIN` | Leave `HOST` unset so the process binds `::` |
 
 ## Stack
 
 - **Topcoat 0.12** (Rust SSR). Install the matching CLI with `cargo install topcoat-cli@0.12.0 --locked`.
-- **Cloudflare Containers** via Wrangler. A Worker proxies requests to the Topcoat image.
+- **Laravel Cloud** Rust runtime. The app root is this directory. Build and start commands are in `DEPLOY.md`.
 - Static HTML and CSS where possible. Geist is self-hosted with `font-display: swap`, and marketing pages get no hydration.
 
 ## Commands
@@ -27,31 +27,18 @@ From the monorepo root (`just site-*`) or from `sites/charterapp.dev/`:
 just site-dev               # or: topcoat dev / npm run dev
 cargo build && topcoat asset bundle
 
-# Release binary + assets
+# Release binary + dist/assets (same script Laravel Cloud runs)
 just site-build             # or: npm run build
 
-# Verify deploy config (no secrets, no Docker image build)
-just site-verify            # or: npm install && npm run cf:verify
-
-# Deploy to Cloudflare Containers (Docker + wrangler auth required)
-just site-deploy            # or: npm run deploy / ./scripts/deploy.sh
-
-# Optional: local Worker Preview (same as CI site-preview.yml)
-npm run preview -- --name my-branch
+# Format, lint, and test this package
+just site-verify
 ```
 
-Auth: `npm run cf:login` or `CLOUDFLARE_API_TOKEN` (see `.env.example`). Never commit secrets.
-
-Pushes to `main` that touch this package deploy automatically through
-[`.github/workflows/site-deploy.yml`](../../.github/workflows/site-deploy.yml).
-Pull requests that touch this package get an isolated Worker Preview and a
-Preview URL comment from
-[`.github/workflows/site-preview.yml`](../../.github/workflows/site-preview.yml).
-[`.github/workflows/site-preview-cleanup.yml`](../../.github/workflows/site-preview-cleanup.yml)
-deletes that Preview when the PR is merged or closed. Both need
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository secrets on
-snaapi/charter. The full deploy notes are in
-[DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md).
+Pushes to `main` deploy on Laravel Cloud. The environment's build command must
+be `bash scripts/cloud-build.sh` and the start command `charter-site`. Details,
+health checks, and the DNS cutover off the old Worker route are in
+[DEPLOY.md](./DEPLOY.md). Preview environments, if you want a URL per pull
+request, are turned on in Cloud, not in GitHub Actions.
 
 ## Routes
 
@@ -68,9 +55,10 @@ snaapi/charter. The full deploy notes are in
 | `/docs/mutual-tls-cloudflare/` | Guides: mutual TLS with Cloudflare Authenticated Origin Pulls |
 | `/docs/vps-setup/` | Alias of `/docs/mutual-tls-cloudflare/` (former combined guide) |
 | `/docs/digitalocean-app-platform/` | Guides: DigitalOcean App Platform with managed Postgres |
-| `/changelog/` | Release history, parsed from the root `CHANGELOG.md` (synced into `content/` for Docker) |
-| `/pricing/` | Hidden plan comparison — no header/footer/docs nav link; `noindex, nofollow` |
-| `/health` | Container health |
+| `/changelog/` | Release history, parsed from the root `CHANGELOG.md` (copied in `build.rs` when that file is visible) |
+| `/pricing/` | Hidden plan comparison. No header, footer, or docs nav link. `noindex, nofollow` |
+| `/health` | Process health. Body `ok`. |
+| `/install.sh` | Shell installer for curl. Served by this binary. |
 
 ## Open questions on docs stubs
 

@@ -137,7 +137,7 @@ site-cli-ref-check:
         exit 1
     fi
 
-# Copy root CHANGELOG.md into the site package (needed before Docker/Wrangler).
+# Copy root CHANGELOG.md into the site package.
 site-sync-changelog:
     bash {{ site }}/scripts/sync-changelog.sh
 
@@ -153,30 +153,20 @@ site-dev: site-sync-changelog
     topcoat asset bundle
     topcoat dev
 
-# Release binary + asset bundle for the marketing site.
-site-build: site-sync-changelog
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{ site }}
-    # A different CLI writes a bundle this runtime does not serve.
-    if ! topcoat --version 2>/dev/null | grep -qx 'topcoat 0.12.0'; then
-        cargo install topcoat-cli --version 0.12.0 --locked --force
-    fi
-    cargo build --release --locked
-    topcoat asset bundle --release
+# Release binary and dist/assets, same steps Laravel Cloud runs.
+site-build:
+    bash {{ site }}/scripts/cloud-build.sh
 
-# Fast Wrangler dry-run (Worker bundle only; no Cloudflare auth, no Docker image).
-site-verify: site-sync-changelog
+# Format, lint, and test the marketing site. Does not deploy.
+site-verify:
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ site }}
-    npm install
-    npm run cf:verify
+    bash -n scripts/cloud-build.sh
+    cargo fmt --check
+    cargo clippy --locked -- -D warnings
+    cargo test --locked
 
-# Deploy Worker + Container to Cloudflare (Docker + CLOUDFLARE_API_TOKEN or wrangler login).
-site-deploy: site-sync-changelog
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{ site }}
-    npm install
-    npm run deploy
+# Production deploys from main on Laravel Cloud. See sites/charterapp.dev/DEPLOY.md.
+site-deploy:
+    @echo "Laravel Cloud deploys sites/charterapp.dev from main. See sites/charterapp.dev/DEPLOY.md"

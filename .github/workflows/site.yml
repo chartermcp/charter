@@ -32,12 +32,12 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
-  # Keep in step with sites/charterapp.dev/rust-toolchain.toml and Dockerfile.
+  # Keep in step with sites/charterapp.dev/rust-toolchain.toml.
   SITE_RUST_VERSION: "1.99.0"
 
 jobs:
   verify:
-    name: site build + cf:verify
+    name: site fmt, clippy, test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -64,17 +64,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
 
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: sites/charterapp.dev/package-lock.json
+      - name: cloud-build.sh syntax
+        run: bash -n scripts/cloud-build.sh
 
-      - name: cargo build (charter-site)
-        run: cargo build --locked
-
-      - name: npm ci + cf:verify (wrangler dry-run)
+      - name: cargo fmt, clippy, test
         run: |
-          npm ci
-          npm run cf:verify
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
+          cargo test --locked

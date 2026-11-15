@@ -3,8 +3,8 @@
 The marketing site and docs for Charter, the API runtime built for MCP.
 
 It lives in the [snaapi/charter](https://github.com/snaapi/charter) monorepo at
-`sites/charterapp.dev/`. It is built with Topcoat (Rust SSR) and deployed to
-Cloudflare Containers at https://charterapp.dev.
+`sites/charterapp.dev/`. It is built with Topcoat (Rust SSR) and deployed on
+Laravel Cloud at https://charterapp.dev.
 
 This package is not a member of the root Cargo workspace, because it pins
 different Rust and Topcoat versions. Use the toolchain in this directory, or
@@ -18,48 +18,38 @@ just site-dev                 # topcoat asset bundle + topcoat dev
 cd sites/charterapp.dev
 cargo install topcoat-cli@0.12.0 --locked     # once, same release as the topcoat crate
 topcoat asset bundle
-topcoat dev                   # http://127.0.0.1:3000 or PORT
+topcoat dev                   # http://127.0.0.1:8080, or PORT if set
 ```
 
 ```bash
-just site-build               # release binary + assets
+just site-build               # release binary + dist/assets
 # or from this directory:
 npm run build
-npm run start                 # HOST=0.0.0.0 PORT=8080
+npm run start                 # PORT=8080, binds :: when HOST is unset
 ```
 
 ## Installer (`/install.sh`)
 
-The Cloudflare Worker serves `GET https://charterapp.dev/install.sh` itself,
-from the shell text in `worker/src/install-sh.ts`. It never reaches the Topcoat
-container, so a `curl | sh` install doesn't wake a container. The script
-downloads release artifacts from `downloads.charterapp.dev` (see the root
-`docs/RELEASING.md`).
+The site serves `GET https://charterapp.dev/install.sh` from
+`src/install.sh.in`. The script downloads release artifacts from
+`downloads.charterapp.dev` (see the root `docs/RELEASING.md`).
 
 ```bash
 curl -fsSL https://charterapp.dev/install.sh | sh
 ```
 
-## Deploy (Cloudflare Containers)
+## Deploy (Laravel Cloud)
 
-From the monorepo root:
-
-```bash
-just site-verify              # local Worker bundle check (no auth)
-just site-deploy              # wrangler deploy (Docker + CLOUDFLARE_API_TOKEN)
-```
-
-Or from this directory:
+Cloud deploys this directory from `main`. The build command has to be
+`bash scripts/cloud-build.sh`, and the start command `charter-site`. Leave
+`HOST` unset so the process binds `::`.
 
 ```bash
-npm install
-npm run cf:verify
-npm run cf:login              # or export CLOUDFLARE_API_TOKEN
-npm run deploy
+just site-verify              # fmt, clippy, tests
 ```
 
-Deploy details are in [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md). Who owns
-what, and the site's conventions, are in [CONTRIBUTING.md](./CONTRIBUTING.md).
+Deploy details are in [DEPLOY.md](./DEPLOY.md). Who owns what, and the site's
+conventions, are in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Layout
 
@@ -67,18 +57,15 @@ what, and the site's conventions, are in [CONTRIBUTING.md](./CONTRIBUTING.md).
 src/                 Topcoat app
 assets/              CSS tokens, brand, fonts, favicons, OG
 content/docs/        Docs markdown
-worker/              Cloudflare Worker (container proxy)
-Dockerfile           Container image (build context = this directory)
-wrangler.jsonc       Containers + custom domain (charterapp.dev)
-mockup/              Approved design reference (not shipped at runtime)
+scripts/cloud-build.sh   Laravel Cloud build (binary + dist/assets)
+DEPLOY.md            Environment settings, health check, DNS
 ```
 
 ## Env
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HOST` | `0.0.0.0` | Bind address |
-| `PORT` | `8080` | Listen port |
-| `SITE_ORIGIN` | `https://charterapp.dev` | Absolute canonical / OG URLs |
-| `CLOUDFLARE_API_TOKEN` | — | CI deploy (never commit) |
-| `CLOUDFLARE_ACCOUNT_ID` | — | Optional account selection for Wrangler |
+| `HOST` | `::` | Bind address. Leave unset on Laravel Cloud. |
+| `PORT` | `8080` locally | Listen port. Cloud sets `PORT` and that value wins. |
+| `SITE_ORIGIN` | `https://charterapp.dev` | Absolute canonical and Open Graph URLs |
+| `DOWNLOADS_BASE_URL` | `https://downloads.charterapp.dev` | CDN origin written into `/install.sh` |

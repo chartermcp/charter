@@ -1,8 +1,8 @@
 //! Keep `content/CHANGELOG.md` in step with the monorepo-root file when present.
 //!
-//! Docker/Wrangler builds only see this package directory, so CI (and
-//! `scripts/sync-changelog.sh`) must copy the root changelog in before the
-//! image build. Local `cargo` runs from a full checkout sync here instead.
+//! A full checkout (local cargo, Laravel Cloud) copies `../../CHANGELOG.md`
+//! during the build. A build that only has this package directory must already
+//! contain `content/CHANGELOG.md` (`scripts/sync-changelog.sh`).
 
 use std::env;
 use std::fs;
@@ -29,7 +29,7 @@ fn main() {
         panic!(
             "missing {}; copy the repo-root CHANGELOG.md with \
              sites/charterapp.dev/scripts/sync-changelog.sh before building \
-             (required when the Docker context is this package only)",
+             (required when this package directory is the only source)",
             embedded.display()
         );
     }

@@ -121,8 +121,9 @@ Credentials in files written by `charter setup` (and in the root `compose.yaml` 
 The marketing site and docs at [charterapp.dev](https://charterapp.dev) live in
 [`sites/charterapp.dev/`](sites/charterapp.dev/). It is a separate Cargo package,
 not a workspace member. The docs for your own API are still served by the
-runtime at `/docs`, as described above. For site work, use `just site-dev`,
-`just site-verify` and `just site-deploy`.
+runtime at `/docs`, as described above. For site work, use `just site-dev`
+and `just site-verify`. Production deploys from `main` on Laravel Cloud.
+See [`sites/charterapp.dev/DEPLOY.md`](sites/charterapp.dev/DEPLOY.md).
 
 ## Observability
 

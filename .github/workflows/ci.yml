@@ -7,9 +7,6 @@ on:
     paths-ignore:
       - "sites/**"
       - ".github/workflows/site.yml"
-      - ".github/workflows/site-deploy.yml"
-      - ".github/workflows/site-preview.yml"
-      - ".github/workflows/site-preview-cleanup.yml"
   # Also on main: rust-cache save-if on the test job writes only from there, so
   # these runs are what every PR restores from.
   push:
@@ -18,9 +15,6 @@ on:
     paths-ignore:
       - "sites/**"
       - ".github/workflows/site.yml"
-      - ".github/workflows/site-deploy.yml"
-      - ".github/workflows/site-preview.yml"
-      - ".github/workflows/site-preview-cleanup.yml"
 
 # Least privilege, independent of the repo's default GITHUB_TOKEN setting.
 permissions:

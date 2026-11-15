@@ -25,13 +25,10 @@ name: Main artifacts
 on:
   push:
     branches: [main]
-    # Site-only pushes deploy via site-deploy.yml; skip app snapshot builds.
+    # Site-only pushes deploy on Laravel Cloud; skip app snapshot builds.
     paths-ignore:
       - "sites/**"
       - ".github/workflows/site.yml"
-      - ".github/workflows/site-deploy.yml"
-      - ".github/workflows/site-preview.yml"
-      - ".github/workflows/site-preview-cleanup.yml"
   schedule:
     # Daily prune of aged snapshot artifacts and sha-* GHCR tags.
     - cron: "17 5 * * *"
