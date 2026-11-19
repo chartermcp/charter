@@ -64,6 +64,7 @@ Add these on the web service (encrypt secrets):
 - `COOKIE_SIGNING_KEY` = output of `openssl rand -base64 64` (required off loopback; generate once and keep it)
 - `CHARTER_BASE_URL` = `${APP_URL}` (public origin for OAuth redirects and trusted origin checks). After you add a custom domain, set this to that `https://…` URL instead
 - `DATABASE_URL` = `${db.DATABASE_URL}` (same bindable value as above)
+- `CHARTER_SETUP_TOKEN` = output of `openssl rand -base64 32` (encrypt it). This is how you create the first operator. At least 32 characters. See below
 
 Optional but useful:
 
@@ -81,23 +82,32 @@ Charter serves `GET /healthz` on the API listener without authentication. Point 
 
 You do not need `--health-addr` here. That second plaintext listener is for deployments where the API port speaks TLS, such as [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
 
-## Apply config and create an admin
+## Create the first operator
 
-`charter serve` applies Charter's own schema on startup. Resource definitions still come from `charter import config`, and production needs a real control-plane admin (`charter admin create` / `charter admin grant`). The published image is distroless (no shell), so run those commands from a machine that has Charter installed, not from App Platform's console.
+`charter serve` applies Charter's own schema on startup. It does not create an operator. The published image has no shell, so the first operator is created in the browser.
+
+After the app is healthy, open the app URL from the Overview page and add `/setup` to the end. Enter `CHARTER_SETUP_TOKEN`, your name, and your email. Charter shows an API key once. Copy it then. The page stores only a hash of the key, and that setup secret will not work a second time, even if the variable is still set.
+
+Send the key on later requests as `Authorization: Bearer` followed by the key. This operator has no password, so the console sign-in page will not accept the account.
+
+> [!WARNING]
+> Changing `CHARTER_SETUP_TOKEN` after a successful setup does not open `/setup` again.
+
+Use `charter serve` in production, not `charter dev`. `charter dev` refuses `APP_ENV=production` and ignores `CHARTER_SETUP_TOKEN`.
+
+## Apply config
+
+Resource definitions still come from `charter import config`. Run that from a machine that has Charter installed and can reach the database, not from App Platform's console. Adding another operator (including one with a password) is the same path: `charter admin create`.
 
 - On the managed database, add your laptop's public IP to trusted sources (Network Access)
 - Copy the cluster's connection string (with `sslmode=require`) into a local `DATABASE_URL`
-- From your project directory, run the commands below
+- From your project directory, run the command below
 - Remove your laptop from trusted sources when you are done, unless you still need direct access
 
 ```sh
 export DATABASE_URL='postgresql://…?sslmode=require'
 charter import config --path charter.toml --apply
-charter admin create --email you@example.com
-charter admin grant --email you@example.com
 ```
-
-Use `charter serve` in production, not `charter dev`. `charter dev` refuses `APP_ENV=production`.
 
 ## Check it
 
@@ -144,6 +154,10 @@ services:
       - key: CHARTER_BASE_URL
         scope: RUN_TIME
         value: ${APP_URL}
+      - key: CHARTER_SETUP_TOKEN
+        type: SECRET
+        scope: RUN_TIME
+        value: REPLACE_WITH_OPENSSL_RAND_BASE64_32
 databases:
   - name: db
     engine: PG

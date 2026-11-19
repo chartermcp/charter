@@ -1,7 +1,8 @@
 //! `charter admin` — grant and revoke control-plane access.
 //!
-//! An admin is an ordinary user row carrying an `admin_since` mark. Only this
-//! command writes it: no HTTP route grants operator access.
+//! An admin is an ordinary user row carrying an `admin_since` mark. This
+//! command writes it. `POST /setup` also writes it, once, when
+//! `CHARTER_SETUP_TOKEN` is set and no operator exists yet.
 
 mod handlers;
 mod json;
@@ -36,7 +37,10 @@ Examples:
 /// An admin is a user carrying a control-plane mark, so the session cookie or
 /// API key they already use on the data plane also reaches the registry, the
 /// metadata surface, and the ledger. The mark is independent of the `role`
-/// column, and only this command sets it.
+/// column. This command sets it. The one-time /setup page can set it once,
+/// when CHARTER_SETUP_TOKEN is configured and no operator exists yet.
+// clap renders these doc comments verbatim as help text.
+#[expect(clippy::doc_markdown)]
 #[derive(clap::Args, Debug)]
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct AdminArgs {

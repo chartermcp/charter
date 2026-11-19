@@ -83,6 +83,17 @@ Each of these removes routes from the server. They all default to off.
 
 Charter marks cookies `Secure` whenever the server is bound beyond loopback or `APP_ENV` is production. `charter dev` won't run when `APP_ENV` is production. It also won't take a non-loopback `--host` unless `COOKIE_SIGNING_KEY` is set.
 
+## First operator
+
+`CHARTER_SETUP_TOKEN` opens `/setup` on `charter serve` so you can create the first operator without a shell in the container. Generate one with `openssl rand -base64 32`. It has to be at least 32 characters, or the server refuses to start. It has no command-line flag, which keeps it out of shell history and process listings.
+
+Leave it unset and `/setup` is not served. `charter dev` ignores it and seeds its own operator instead.
+
+On the page, enter the secret, a name, and an email. Charter shows an API key once. Copy it then. The page stores only a hash of the key, and the setup secret cannot be used again, even if the variable is still set and every operator is later removed. The operator has no password. Send the key as `Authorization: Bearer` followed by the key. The console sign-in page will not accept this account.
+
+> [!WARNING]
+> A shorter secret is refused at startup. Changing the variable after a successful setup does not open the page again.
+
 ## Sessions and access
 
 - `SESSION_TTL_SECONDS` is how long a sign-in session lasts. Default `604800`, which is 7 days

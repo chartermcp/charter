@@ -136,6 +136,8 @@ Also set:
 
 Without TLS flags, `charter serve` speaks plain HTTP, which is what you want behind a proxy or load balancer that terminates TLS. For Authenticated Origin Pulls on a Virtual Private Server (VPS), follow [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
 
+To create the first operator without a shell in the container, set `CHARTER_SETUP_TOKEN` to the output of `openssl rand -base64 32` and open `http://localhost:3000/setup`. The secret has to be at least 32 characters. Enter it with a name and email. Charter shows an API key once, and that secret will not work again. See [Environment variables](/docs/environment-variables/).
+
 ## Server logs
 
 Follow Charter logs:

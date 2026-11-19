@@ -99,8 +99,9 @@ const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
         "Administering Charter itself: the registry surface and \
          the ledger. It takes the same session cookie or API key as the \
          endpoints above, but only from a user marked as an operator. That \
-         mark is set out of band with `charter admin`; no HTTP route grants \
-         it, and a user's role has no bearing on it.",
+         mark is set with `charter admin`, or once at `/setup` when \
+         `CHARTER_SETUP_TOKEN` is set and no operator exists yet. A user's \
+         role has no bearing on it.",
         CONTROL_PLANE_OPS,
     ),
 ];

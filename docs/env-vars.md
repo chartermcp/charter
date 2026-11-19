@@ -56,6 +56,7 @@ Read by every subcommand that touches the database. Only Postgres
 | `CHARTER_HTTP_WORKERS` | — | available cores | HTTP worker threads. `charter serve` only. |
 | `CHARTER_API_NAME` | — | `Charter API` | Display name in the docs header. Also slugified for MCP registration (`charter mcp --help`, `charter setup`): unset/empty → `charter`. |
 | `CHARTER_BASE_URL` | — | `http://localhost:3000` | Public base URL. It builds the OAuth `redirect_uri`, sets the default post-login redirect, and counts as a trusted origin without appearing in `CHARTER_TRUSTED_ORIGINS`. Charter does not validate it as a URL. |
+| `CHARTER_SETUP_TOKEN` | — | unset | One-time secret for `GET` and `POST /setup` on `charter serve`. At least 32 characters (`openssl rand -base64 32`). When it is unset or empty, `/setup` is not served. A successful submit creates the first operator and shows an API key once, then that same secret never works again. No flag, so it does not land in shell history or `ps`. `charter dev` ignores it. |
 
 ### TLS (`charter serve` only)
 

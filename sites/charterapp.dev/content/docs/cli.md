@@ -27,6 +27,8 @@ Run the production API server
 
 Serves the REST API, the OpenAPI document, the docs page, the llms.txt endpoints, and the MCP endpoint from a single process, backed by the database named by DATABASE_URL (postgres://…), read from the environment or ./.env. DATABASE_URL is required.
 
+CHARTER_SETUP_TOKEN, when set to at least 32 characters, serves /setup until the first operator is created. It has no flag. charter dev ignores it. A shorter value refuses to start.
+
 Every surface is enabled by default; the --no-* flags turn individual ones off. For local work reach for `charter dev`, which enables everything and prints the URLs on startup.
 
 **Flags**
@@ -69,6 +71,7 @@ Environment:
   CHARTER_DISABLE_ORGANIZATIONS Leave /api/orgs unmounted (1, true, on, yes)
   CHARTER_DISABLE_INVITATIONS   Disable invitation create/accept (1, true, on, yes)
   CHARTER_DISABLE_SSO           Disable org OIDC SSO (1, true, on, yes)
+  CHARTER_SETUP_TOKEN           One-time /setup secret, at least 32 characters
 ```
 
 ### `charter dev`
@@ -456,7 +459,7 @@ Refused without --yes. Irreversible: the key cannot authenticate again once dele
 
 Manage control-plane operators
 
-An admin is a user carrying a control-plane mark, so the session cookie or API key they already use on the data plane also reaches the registry, the metadata surface, and the ledger. The mark is independent of the `role` column, and only this command sets it.
+An admin is a user carrying a control-plane mark, so the session cookie or API key they already use on the data plane also reaches the registry, the metadata surface, and the ledger. The mark is independent of the `role` column. This command sets it. The one-time /setup page can set it once, when CHARTER_SETUP_TOKEN is configured and no operator exists yet.
 
 ```
 Examples:

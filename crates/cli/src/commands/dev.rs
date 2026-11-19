@@ -237,6 +237,8 @@ impl DevArgs {
                 organizations_enabled: paid.organizations,
                 invitations_enabled: paid.invitations,
                 sso_enabled: paid.sso,
+                // Dev seeds its own operator. The one-time setup page stays off.
+                setup_token_hash: None,
             },
         )
         .run()?;

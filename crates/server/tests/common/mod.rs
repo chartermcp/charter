@@ -43,6 +43,12 @@ struct SharedServer {
 static SERVER: OnceCell<SharedServer> = OnceCell::const_new();
 
 async fn database_url() -> &'static str {
+    shared_database_url().await
+}
+
+/// Postgres URL for this test process, starting a container when
+/// `TEST_DATABASE_URL` is unset.
+pub async fn shared_database_url() -> &'static str {
     SERVER.get_or_init(init_server).await.url.as_str()
 }
 

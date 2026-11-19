@@ -23,7 +23,8 @@ Environment:
   CHARTER_DISABLE_CONSOLE       Leave /console unmounted (1, true, on, yes)
   CHARTER_DISABLE_ORGANIZATIONS Leave /api/orgs unmounted (1, true, on, yes)
   CHARTER_DISABLE_INVITATIONS   Disable invitation create/accept (1, true, on, yes)
-  CHARTER_DISABLE_SSO           Disable org OIDC SSO (1, true, on, yes)";
+  CHARTER_DISABLE_SSO           Disable org OIDC SSO (1, true, on, yes)
+  CHARTER_SETUP_TOKEN           One-time /setup secret, at least 32 characters";
 
 /// Run the production API server
 ///
@@ -31,6 +32,10 @@ Environment:
 /// endpoints, and the MCP endpoint from a single process, backed by the
 /// database named by DATABASE_URL (postgres://…), read from the environment
 /// or ./.env. DATABASE_URL is required.
+///
+/// CHARTER_SETUP_TOKEN, when set to at least 32 characters, serves /setup
+/// until the first operator is created. It has no flag. charter dev ignores
+/// it. A shorter value refuses to start.
 ///
 /// Every surface is enabled by default; the --no-* flags turn individual ones
 /// off. For local work reach for `charter dev`, which enables everything and
@@ -180,6 +185,7 @@ impl ServeArgs {
             db_options = db_options.with_statement_timeout_ms(timeout_ms);
         }
 
+        let setup_token_hash = setup_token_hash_from(|key| std::env::var(key))?;
         let (tls, health_addr) = self.resolve_tls()?;
         let paid = super::license::paid_features(
             self.no_console,
@@ -212,6 +218,7 @@ impl ServeArgs {
                 organizations_enabled: paid.organizations,
                 invitations_enabled: paid.invitations,
                 sso_enabled: paid.sso,
+                setup_token_hash,
             },
         )
         .run()?;
@@ -245,6 +252,33 @@ impl ServeArgs {
             .map_err(|err| tls_config_error(&err))?;
 
         Ok((Some(tls), Some(plan.health_addr)))
+    }
+}
+
+/// Minimum length of `CHARTER_SETUP_TOKEN`. Shorter values are easy to guess
+/// and refuse to start the server.
+const MIN_SETUP_TOKEN_CHARS: usize = 32;
+
+/// Hash of `CHARTER_SETUP_TOKEN`, or `None` when it is unset or empty.
+///
+/// `lookup` is injected so tests can drive it without mutating the process
+/// environment, which the suite cannot do safely while tests run in parallel.
+fn setup_token_hash_from(
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> crate::Result<Option<String>> {
+    match lookup("CHARTER_SETUP_TOKEN") {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(crate::CliError::new(
+            crate::Code::ConfigInvalidEnv,
+            "CHARTER_SETUP_TOKEN is not valid Unicode",
+        )),
+        Ok(value) if value.is_empty() => Ok(None),
+        Ok(value) if value.chars().count() < MIN_SETUP_TOKEN_CHARS => Err(crate::CliError::new(
+            crate::Code::ConfigInvalidEnv,
+            format!("CHARTER_SETUP_TOKEN must be at least {MIN_SETUP_TOKEN_CHARS} characters"),
+        )
+        .with_step("Generate one with `openssl rand -base64 32`.")),
+        Ok(value) => Ok(Some(server::tokens::hash_api_key(&value))),
     }
 }
 
@@ -492,6 +526,37 @@ mod tests {
     }
 
     #[test]
+    fn setup_token_unset_or_empty_leaves_setup_closed() {
+        assert!(
+            setup_token_hash_from(|_| Err(std::env::VarError::NotPresent))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            setup_token_hash_from(|_| Ok(String::new()))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn setup_token_shorter_than_32_characters_is_refused() {
+        let err = setup_token_hash_from(|_| Ok("too-short".to_owned())).unwrap_err();
+        assert_eq!(err.code(), crate::Code::ConfigInvalidEnv);
+        assert!(err.summary().contains("32"));
+    }
+
+    #[test]
+    fn setup_token_is_stored_as_a_hash() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let hash = setup_token_hash_from(|_| Ok(secret.to_owned()))
+            .unwrap()
+            .expect("hash");
+        assert_eq!(hash, server::tokens::hash_api_key(secret));
+        assert_ne!(hash, secret);
+    }
+
+    #[test]
     fn help_mentions_the_console_switches() {
         let help = serve_help();
         assert!(
@@ -501,6 +566,10 @@ mod tests {
         assert!(
             help.contains("CHARTER_DISABLE_CONSOLE"),
             "serve help should document CHARTER_DISABLE_CONSOLE"
+        );
+        assert!(
+            help.contains("CHARTER_SETUP_TOKEN"),
+            "serve help should document CHARTER_SETUP_TOKEN"
         );
     }
 }

@@ -118,6 +118,7 @@ pub async fn drop_schema(pool: &Pool) -> Result<()> {
 
 /// Postgres drop list (CASCADE so leftover FKs from older schemas don't block).
 const DROP_TABLES_PG: &[&str] = &[
+    "DROP TABLE IF EXISTS metadata_setup_nonce CASCADE",
     "DROP TABLE IF EXISTS metadata_ledger CASCADE",
     "DROP TABLE IF EXISTS metadata_csv_import_rows CASCADE",
     "DROP TABLE IF EXISTS metadata_csv_imports CASCADE",

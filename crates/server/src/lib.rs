@@ -31,6 +31,7 @@ pub use handlers::metadata::{
 pub use handlers::openapi::{
     disabled_from_env as openapi_disabled_from_env, router as openapi_router,
 };
+pub use handlers::setup::router as setup_router;
 pub use pro_features::{
     ProFeatures, invitations_disabled_from_env, organizations_disabled_from_env,
     sso_disabled_from_env,
@@ -200,6 +201,9 @@ pub struct ServerOptions {
     pub invitations_enabled: bool,
     /// Org-scoped OIDC SSO. Requires a license and organizations.
     pub sso_enabled: bool,
+    /// SHA-256 of `CHARTER_SETUP_TOKEN`. `None` leaves `/setup` unmounted.
+    /// `charter dev` leaves this empty.
+    pub setup_token_hash: Option<String>,
 }
 
 impl Default for ServerOptions {
@@ -222,6 +226,7 @@ impl Default for ServerOptions {
             organizations_enabled: false,
             invitations_enabled: false,
             sso_enabled: false,
+            setup_token_hash: None,
         }
     }
 }
@@ -329,6 +334,40 @@ fn cors_layer(trusted_origins: &[String]) -> CorsLayer {
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
 }
 
+/// Print the version and the bound addresses. Called only after startup is
+/// accepted, so a refused process never claims it is listening.
+fn log_listening(
+    version: &str,
+    tls: bool,
+    listener: &tokio::net::TcpListener,
+    health: Option<&tokio::net::TcpListener>,
+) -> std::io::Result<()> {
+    tracing::info!("charter v{version}");
+    if tls {
+        tracing::info!("listening on https://{}", listener.local_addr()?);
+        if let Some(health) = health {
+            tracing::info!("listening on http://{}", health.local_addr()?);
+        }
+    } else {
+        tracing::info!("listening on http://{}", listener.local_addr()?);
+    }
+    Ok(())
+}
+
+/// Mount `/setup` when a setup-token hash was configured, and log once when
+/// the page can still create the first operator.
+async fn mount_setup(app: Router, state: &AppState, token_hash: Option<String>) -> Router {
+    let Some(hash) = token_hash else {
+        return app;
+    };
+    match handlers::setup::is_open(state.db()).await {
+        Ok(true) => tracing::info!("setup is open at /setup"),
+        Ok(false) => {}
+        Err(err) => tracing::warn!(error = %err, "could not tell whether setup is open"),
+    }
+    app.merge(handlers::setup::router(state.clone(), hash))
+}
+
 /// A configured HTTP server, ready to run via [`Server::run`].
 pub struct Server {
     addr: SocketAddr,
@@ -402,15 +441,12 @@ impl Server {
                 .with_telemetry(std::sync::Arc::clone(&self.options.telemetry));
             // After the configuration is accepted, so a refused startup never
             // prints a line saying it is serving.
-            tracing::info!("charter v{}", self.version);
-            if self.options.tls.is_some() {
-                tracing::info!("listening on https://{}", listener.local_addr()?);
-                if let Some(ref health) = health_listener {
-                    tracing::info!("listening on http://{}", health.local_addr()?);
-                }
-            } else {
-                tracing::info!("listening on http://{}", listener.local_addr()?);
-            }
+            log_listening(
+                self.version,
+                self.options.tls.is_some(),
+                &listener,
+                health_listener.as_ref(),
+            )?;
 
             // Before any router is mounted: the docs renderer queries the
             // registry on first request, so the schema must already exist.
@@ -428,7 +464,12 @@ impl Server {
             // static `/v1/mcp` beats `/{resource}`; pass it into the core router.
             let mcp_on = self.options.mcp_enabled && !mcp_server::disabled_from_env();
             let under_v1 = mcp_on.then(|| mcp_api_router(&state));
-            let mut app = router_with_v1_extra(state.clone(), under_v1);
+            let mut app = mount_setup(
+                router_with_v1_extra(state.clone(), under_v1),
+                &state,
+                self.options.setup_token_hash.clone(),
+            )
+            .await;
             if self.options.docs_enabled && !docs::disabled_from_env() {
                 app = app.merge(docs::router(state.db(), display_name(), self.version));
             }
