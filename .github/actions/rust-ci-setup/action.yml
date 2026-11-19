@@ -48,7 +48,7 @@ runs:
     # branch can never poison what main restores. Callers only set save-cache
     # on main for the job(s) that should populate entries.
     - name: Cache cargo/target
-      uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         # Named rather than derived from the job, so lint/test share one key.
         # Debug info is off in CI, so do not restore a line-tables cache and
@@ -59,6 +59,6 @@ runs:
         cache-on-failure: true
 
     - name: Install tools
-      uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2
+      uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
       with:
         tool: ${{ inputs.tools }}
