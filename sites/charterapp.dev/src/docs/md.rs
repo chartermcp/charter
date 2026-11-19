@@ -663,6 +663,7 @@ fn split_frontmatter(source: &str) -> (std::collections::HashMap<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::site::CHARTER_RELEASE;
 
     #[test]
     fn parses_why_charter_shape() {
@@ -776,10 +777,45 @@ mod tests {
     }
 
     #[test]
+    fn parses_quickstart() {
+        let src = include_str!("../../content/docs/quickstart.md");
+        let doc = parse(src);
+        assert_eq!(doc.title, "Quickstart");
+        assert!(!doc.draft);
+        assert!(doc.open_questions.is_empty());
+        assert_eq!(doc.next_href.as_deref(), Some("/docs/config-file/"));
+        for title in [
+            "What you need",
+            "Create the project",
+            "Start Charter",
+            "Connect an agent",
+            "View the API",
+            "Review and commit",
+            "Run Charter on the host",
+        ] {
+            assert!(
+                doc.sections.iter().any(|s| s.title == title),
+                "missing section {title}"
+            );
+        }
+        assert!(
+            src.contains(&format!("ghcr.io/snaapi/charter:{CHARTER_RELEASE}")),
+            "quickstart image tag must match CHARTER_RELEASE ({CHARTER_RELEASE})"
+        );
+        assert!(src.contains("command: [\"dev\"]"));
+        assert!(src.contains("\"127.0.0.1:3000:3000\""));
+        assert!(src.contains("DATABASE_URL=postgres://charter:charter@postgres:5432/charter"));
+    }
+
+    #[test]
     fn parses_docker_deploy_guide() {
         let src = include_str!("../../content/docs/docker.md");
         let doc = parse(src);
         assert_eq!(doc.title, "Deploy with Docker");
+        assert!(
+            src.contains(&format!("ghcr.io/snaapi/charter:{CHARTER_RELEASE}")),
+            "docker guide image tag must match CHARTER_RELEASE ({CHARTER_RELEASE})"
+        );
         assert!(!doc.draft);
         assert!(doc.open_questions.is_empty());
         assert!(

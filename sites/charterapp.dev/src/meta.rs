@@ -52,7 +52,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
         ),
         "/docs/quickstart" => page(
             "Quickstart — Charter docs",
-            "Install Charter, start a local project, connect an operator agent, and commit charter.toml.",
+            "Start a local Charter project from a Compose file, connect an agent, and commit charter.toml.",
         ),
         "/docs/config-file" => page(
             "Config file — Charter docs",

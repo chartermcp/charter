@@ -1,5 +1,5 @@
 //! Install-method tabs: script, Homebrew, or container. Cookie selects the
-//! active panel on Install and Quickstart.
+//! active panel on the Install page.
 
 use crate::docs::highlight::{self, Token};
 use crate::site::CHARTER_RELEASE;
@@ -108,44 +108,7 @@ pub fn docker_version() -> String {
     format!("docker run --rm {} --version", docker_image())
 }
 
-/// Bind-mount flags plus host uid so distroless `nonroot` can write into `$PWD`.
-fn docker_work_prefix() -> &'static str {
-    "--user \"$(id -u):$(id -g)\" -v \"$PWD\":/work -w /work"
-}
-
-pub fn docker_setup() -> String {
-    format!(
-        "docker run --rm {} {} setup --yes",
-        docker_work_prefix(),
-        docker_image()
-    )
-}
-
-pub fn docker_dev() -> String {
-    // `charter dev` defaults to 127.0.0.1; Docker publishes the container's
-    // external interface, so bind all interfaces. Setup's `.env` supplies
-    // COOKIE_SIGNING_KEY, which non-loopback binds require.
-    format!(
-        "docker run --rm -it {} -p 3000:3000 {} dev --host 0.0.0.0",
-        docker_work_prefix(),
-        docker_image()
-    )
-}
-
-pub fn docker_mcp() -> String {
-    format!(
-        "docker run --rm -i {} {} --env-file .env mcp",
-        docker_work_prefix(),
-        docker_image()
-    )
-}
-
-pub fn compose_up() -> &'static str {
-    "docker compose up -d"
-}
-
 /// Install-method tabs plus the script / Homebrew / container install commands.
-/// Shared by Install and Quickstart so both pages stay in sync.
 #[component]
 pub async fn install_commands(cx: &Cx, selected: InstallMethod) -> Result<impl View> {
     let pin = curl_pin();
@@ -316,29 +279,7 @@ mod tests {
     fn snippets_use_release_constant() {
         assert!(curl_pin().contains(CHARTER_RELEASE));
         assert!(docker_pull().contains(CHARTER_RELEASE));
-        assert!(docker_setup().contains(CHARTER_RELEASE));
-        assert!(docker_dev().contains(CHARTER_RELEASE));
-        assert!(docker_mcp().contains(CHARTER_RELEASE));
-    }
-
-    #[test]
-    fn container_work_runs_as_host_user() {
-        let prefix = "--user \"$(id -u):$(id -g)\"";
-        for snippet in [docker_setup(), docker_dev(), docker_mcp()] {
-            assert!(snippet.contains(prefix), "expected host uid in {snippet}");
-        }
-    }
-
-    #[test]
-    fn container_mcp_loads_project_env() {
-        assert!(docker_mcp().contains("--env-file .env mcp"));
-    }
-
-    #[test]
-    fn container_dev_binds_all_interfaces() {
-        let snippet = docker_dev();
-        assert!(snippet.contains("dev --host 0.0.0.0"));
-        assert!(snippet.contains("-p 3000:3000"));
+        assert!(docker_version().contains(CHARTER_RELEASE));
     }
 
     #[test]

@@ -12,6 +12,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - Added `CHARTER_SETUP_TOKEN` on `charter serve`. With that secret, `/setup` creates the first operator and shows an API key once. The secret cannot be used again. When the variable is unset, `/setup` is not served.
 
+### Changed
+
+- The quickstart now starts a local project from one `compose.yaml` that runs Charter and Postgres together. The published port binds `127.0.0.1` so the seeded password and API key stay on this machine.
+
 ## [1.0.0-alpha.5] - 2026-11-14
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

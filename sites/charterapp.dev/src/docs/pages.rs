@@ -113,6 +113,12 @@ pub async fn requirements(cx: &Cx) -> Result<impl View> {
     Ok(view! { article_from_doc(doc: doc) })
 }
 
+#[page("/docs/quickstart/")]
+pub async fn quickstart(cx: &Cx) -> Result<impl View> {
+    let doc = load(include_str!("../../content/docs/quickstart.md"));
+    Ok(view! { article_from_doc(doc: doc) })
+}
+
 #[page("/docs/environment-variables/")]
 pub async fn environment_variables(cx: &Cx) -> Result<impl View> {
     let doc = load(include_str!("../../content/docs/environment-variables.md"));

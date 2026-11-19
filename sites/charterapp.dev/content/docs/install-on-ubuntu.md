@@ -48,7 +48,7 @@ Confirm the install:
 charter --version
 ```
 
-Then follow the [Quickstart](/docs/quickstart/): run `charter setup`, then `charter import config --path …`. Use `charter serve` in production, not `charter dev`.
+Import your API with `charter import config --path charter.toml --apply`. Production runs `charter serve`. `charter dev` is the local command from the [Quickstart](/docs/quickstart/).
 
 ## Supervise with systemd
 

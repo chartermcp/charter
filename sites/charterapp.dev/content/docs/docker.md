@@ -47,7 +47,7 @@ services:
       retries: 10
 
   charter:
-    image: ghcr.io/snaapi/charter:1.0.0-alpha.2
+    image: ghcr.io/snaapi/charter:1.0.0-alpha.5
     restart: unless-stopped
     depends_on:
       postgres:

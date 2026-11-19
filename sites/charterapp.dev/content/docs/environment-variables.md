@@ -9,7 +9,7 @@ next_title: Errors
 
 ## How they load
 
-For local use, run `charter setup` then `charter dev`. Setup writes a Compose Postgres `DATABASE_URL` into `.env`. If that variable is still unset, `charter dev` derives a matching URL and starts Compose Postgres when needed, then listens on `127.0.0.1:3000`.
+For local use, follow the [Quickstart](/docs/quickstart/) Compose file, or run `charter setup` then `charter dev`. Setup writes a Compose Postgres `DATABASE_URL` into `.env`. If that variable is still unset, `charter dev` derives a matching URL and starts Compose Postgres when needed, then listens on `127.0.0.1:3000`.
 
 Before it parses arguments, `charter` loads one env file. It takes the path given to `--env-file`, then `CHARTER_ENV_FILE`, then `./.env` if that exists. A variable already set in your shell beats the same key in the file.
 
