@@ -1,7 +1,7 @@
 {
   "name": "Charter",
   "short_name": "Charter",
-  "description": "The API runtime built for MCP. One runtime.",
+  "description": "The API runtime built for MCP. Deploy. Configure. Ship.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0F0A16",

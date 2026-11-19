@@ -78,7 +78,7 @@ pub async fn page(cx: &Cx) -> Result<impl View> {
                 </a>
                 <h1>"The API runtime built for MCP"</h1>
                 <div class="callout">
-                    <h2>"One runtime."</h2>
+                    <h2>"Deploy. Configure. Ship."</h2>
                 </div>
                 <p class="lead">"Apply "<code>"charter.toml"</code>". MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."</p>
                 <div class="actions">
