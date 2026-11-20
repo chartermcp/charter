@@ -14,6 +14,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Changed
 
+- The homepage now treats `charter.toml` as optional for version control and GitOps, instead of the only way to change the API.
 - The quickstart now starts a local project from one `compose.yaml` that runs Charter and Postgres together. The published port binds `127.0.0.1` so the seeded password and API key stay on this machine.
 
 ## [1.0.0-alpha.5] - 2026-11-14

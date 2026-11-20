@@ -21,10 +21,10 @@ charterapp.dev is the marketing site and docs for Charter. It is in launch mode 
 Three pillars:
 
 1. **MCP to build, MCP to serve.** Admin MCP (`charter mcp`, `/mcp`) shapes resources, fields, and permissions. Resource MCP (`charter mcp api`, `/v1/mcp`) is the automatic MCP server for those resources. Agents call records under the same roles as REST.
-2. **Apply a config file.** Resources, fields, and permissions can live in one `charter.toml`. Version-control that file if you want. Apply it to the runtime to change the API. The same definition fills reference docs and an OpenAPI spec at `/docs`, `/openapi.json`, `/openapi.yaml`, and `/llms.txt`.
+2. **Keep the definition in git when you want.** `charter.toml` is optional. Export for portability and GitOps; apply when the file should become the live API. Skip it when MCP, the CLI, or HTTP is enough. The same definition fills reference docs and an OpenAPI spec at `/docs`, `/openapi.json`, `/openapi.yaml`, and `/llms.txt`.
 3. **Roles and permissions.** A permission gives one role one action on one resource, with field lists and row filters. REST and MCP enforce it on every request.
 
-The feature section then lists, in order: docs and OpenAPI as one item, the CLI, database tables and schema migrations, queues, disabling a resource, one-SQL resource reads, webhooks, realtime Server-Sent Events on resource GETs, config checks, dry-run imports, and CSV or Excel import. It is a title-and-body inventory with hairline rows, not equal cards, and there is no feature count. The same `charter` binary for local development and production is one sentence in the closing band, not a pillar.
+The feature section then lists, in order: docs and OpenAPI as one item, the CLI, database tables and schema migrations, queues, disabling a resource, one-SQL resource reads, webhooks, realtime Server-Sent Events on resource GETs, OpenTelemetry, config checks, dry-run imports, and CSV or Excel import. It is a title-and-body inventory with hairline rows, not equal cards, and there is no feature count. The closing band is deploy the runtime and shape the API; `charter.toml` is mentioned as optional version control, not a requirement.
 
 ## Operating Context
 
@@ -46,7 +46,7 @@ The feature section then lists, in order: docs and OpenAPI as one item, the CLI,
 
 ## Brand Commitments
 
-- Name: **Charter**. Tagline: "The API runtime built for MCP." Callout: "Deploy. Configure. Ship." Supporting line: "Apply a config file. MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."
+- Name: **Charter**. Tagline: "The API runtime built for MCP." Callout: "Deploy. Configure. Ship." Supporting line: "Shape the API once. MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."
 - Voice: plain, factual and specific. Short declarative sentences that say what the product does, with no hype words. Homepage wording lives in `src/home.rs`: each pillar, feature, and closing CTA keeps its headline and a short cause→effect support line; proof blocks and docs carry the detail. Why Charter lives in `content/docs/why-charter.md`.
 - Brand marks: `mockup/brand/` → `assets/brand/` (mark on dark, mark on light, app icon). Use the SVGs as they are.
 - Header navigation is Documentation and Install. The Documentation link goes to `/docs/`. Changelog is in the footer. `/pricing/` stays reachable by URL and is omitted from navigation. There is no GitHub link.

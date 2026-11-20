@@ -30,7 +30,7 @@ pub fn meta_for_path(path: &str) -> Option<PageMeta> {
     let meta = match path {
         "/" => page(
             "Charter — The API runtime built for MCP",
-            "Apply charter.toml. MCP, REST, docs, OpenAPI, and OpenTelemetry come with the runtime.",
+            "Shape the API once. MCP, REST, docs, OpenAPI, and OpenTelemetry come with the runtime.",
         ),
         "/changelog" => page("Changelog — Charter", "Charter releases and their notes."),
         "/pricing" => PageMeta {

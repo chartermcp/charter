@@ -14,7 +14,7 @@ struct Feature {
     body: &'static str,
 }
 
-// Pillars above cover MCP, the config file, and permissions.
+// Pillars cover MCP, an optional config file, and permissions.
 // Each row here names one further capability.
 const FEATURES: &[Feature] = &[
     Feature {
@@ -80,7 +80,7 @@ pub async fn page(cx: &Cx) -> Result<impl View> {
                 <div class="callout">
                     <h2>"Deploy. Configure. Ship."</h2>
                 </div>
-                <p class="lead">"Apply "<code>"charter.toml"</code>". MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."</p>
+                <p class="lead">"Shape the API once. MCP, REST, docs, OpenAPI, and OpenTelemetry come with it."</p>
                 <div class="actions">
                     <a href=(INSTALL_HREF) class="btn btn-primary">"Install"</a>
                     <a href="/docs/" class="btn btn-ghost">"Read the docs"</a>
@@ -126,8 +126,8 @@ pub async fn closing_cta(cx: &Cx) -> Result<impl View> {
                     aria-hidden="true"
                 >
             </picture>
-            <h2>"Deploy the runtime. Apply the file."</h2>
-            <p>"Describe the API in "<code>"charter.toml"</code>", then apply it. The same binary runs "<code>"charter dev"</code>" locally and "<code>"charter serve"</code>" in production."</p>
+            <h2>"Deploy the runtime. Shape the API."</h2>
+            <p>"Configure over MCP, the CLI, or HTTP. Put the definition in "<code>"charter.toml"</code>" when you want it in version control. The same binary runs "<code>"charter dev"</code>" locally and "<code>"charter serve"</code>" in production."</p>
             <div class="actions">
                 <a href=(INSTALL_HREF) class="btn btn-primary">"Install"</a>
             </div>
@@ -198,9 +198,9 @@ async fn pillars(cx: &Cx) -> Result<impl View> {
 
             <article class="pillar">
                 <div class="pillar-copy">
-                    <h2>"Apply a config file to change the API."</h2>
+                    <h2>"Keep the definition in git when you want."</h2>
                     <p>
-                        "Put resources, fields, and permissions in "<code>"charter.toml"</code>". Apply it, and the live API, docs, and OpenAPI update together."
+                        "Export to "<code>"charter.toml"</code>" for portability and GitOps. Apply it when the file should become the live API. Skip it when MCP, the CLI, or HTTP is enough."
                     </p>
                 </div>
                 <div class="proof">
