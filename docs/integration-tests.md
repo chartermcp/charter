@@ -5,6 +5,11 @@ member (`integration-tests`). Use it as a manual or external HTTP checklist. The
 Rust harness (`TestApp`) and the scenario binaries are gone; crate-local tests
 under `crates/*/tests/` remain.
 
+For an end-to-end pass with stable case IDs, use
+[acceptance-tests.md](acceptance-tests.md). That file is the checklist to
+record pass or fail against. This cookbook is the source those cases were
+expanded from.
+
 **Counts at removal:** 46 scenario files, 136 test functions (13 console tests
 ran against a build with the console compiled in).
 

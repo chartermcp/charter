@@ -166,3 +166,4 @@ The admin console, organizations, invitations, and SSO turn on when a license ke
 - [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
 - [docs/RELEASING.md](docs/RELEASING.md) — cutting a release
 - [docs/integration-tests.md](docs/integration-tests.md) — former integration suite as HTTP requests and setup notes
+- [docs/acceptance-tests.md](docs/acceptance-tests.md) — end-to-end acceptance checklist for a running Charter
