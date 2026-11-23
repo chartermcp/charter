@@ -1,26 +1,27 @@
 //! Platform organization HTTP API (`/api/orgs/*`), Pro only.
 
 mod accept;
+mod error;
+mod inputs;
 mod invitations;
 mod members;
 mod sso;
 mod sso_login;
 mod types;
 
-use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
 use kernel::db::{CreateOrganization, Organizations, UpdateOrganization};
-use kernel::validation::{Document, ErrorDocument, codes, resource};
-use serde::Deserialize;
+use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use self::inputs::{CreateOrgBody, UpdateOrgBody};
 use crate::handlers::auth::principal::Principal;
-use crate::http::JsonApiRespond;
+use crate::http::{JsonApiRespond, Valid};
 use crate::pro_features::ProFeatures;
 use crate::state::AppState;
 
@@ -93,34 +94,19 @@ async fn list_orgs(
                 .collect();
             Document::new(data).into_response_with(StatusCode::OK)
         }
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateOrgBody {
-    name: String,
-    slug: Option<String>,
 }
 
 async fn create_org(
     State(state): State<AppState>,
     principal: Principal,
-    Json(body): Json<CreateOrgBody>,
+    Valid(body): Valid<CreateOrgBody>,
 ) -> axum::response::Response {
     if !principal.user().is_admin() {
         return forbidden("only operators can create organizations");
     }
     let name = body.name.trim().to_owned();
-    if name.is_empty() {
-        return ErrorDocument::single(
-            StatusCode::BAD_REQUEST.as_u16(),
-            codes::VALIDATION_ERROR,
-            "Validation Error",
-            "name is required",
-        )
-        .into_response_with(StatusCode::BAD_REQUEST);
-    }
     let slug = body
         .slug
         .as_deref()
@@ -153,7 +139,7 @@ async fn create_org(
             ));
             doc.into_response_with(StatusCode::CREATED)
         }
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
 }
 
@@ -175,21 +161,15 @@ async fn get_org(
             doc.into_response_with(StatusCode::OK)
         }
         Ok(None) => not_found("organization"),
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct UpdateOrgBody {
-    name: Option<String>,
-    slug: Option<String>,
 }
 
 async fn update_org(
     State(state): State<AppState>,
     principal: Principal,
     Path(org_id): Path<Uuid>,
-    Json(body): Json<UpdateOrgBody>,
+    Valid(body): Valid<UpdateOrgBody>,
 ) -> axum::response::Response {
     if let Err(resp) = require_org_manager(&state, &principal, org_id, true).await {
         return *resp;
@@ -219,7 +199,7 @@ async fn update_org(
             doc.into_response_with(StatusCode::OK)
         }
         Ok(None) => not_found("organization"),
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
 }
 
@@ -234,6 +214,6 @@ async fn delete_org(
     match Organizations::new(state.db()).delete(org_id).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => not_found("organization"),
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
 }

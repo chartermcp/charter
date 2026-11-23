@@ -14,7 +14,8 @@ use crate::db::{Database, DatabaseError, DatabaseExt, Result, Transaction, Trans
 
 /// Lifecycle of a `csv_imports` row. Stored as Postgres `text`, not a custom
 /// enum type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CsvImportStatus {
     /// Created but no jobs claimed yet.
     Pending,
@@ -45,7 +46,8 @@ impl CsvImportStatus {
 }
 
 /// Per-row insert outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CsvImportRowStatus {
     Pending,
     Inserted,
@@ -70,7 +72,7 @@ pub struct CsvImportRun {
     pub batch_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
     pub total_rows: i32,
-    pub status: String,
+    pub status: CsvImportStatus,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -81,7 +83,7 @@ pub struct CsvImportRow {
     pub import_id: Uuid,
     pub row_index: i32,
     pub payload: Value,
-    pub status: String,
+    pub status: CsvImportRowStatus,
     pub error: Option<String>,
     pub inserted_record_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -336,5 +338,39 @@ impl CsvImportRows {
             )
             .await?;
         Ok(rows.into_iter().next().unwrap_or((0, 0)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_status_serde_roundtrips_db_strings() {
+        for (raw, expected) in [
+            ("pending", CsvImportStatus::Pending),
+            ("running", CsvImportStatus::Running),
+            ("succeeded", CsvImportStatus::Succeeded),
+            ("partial", CsvImportStatus::Partial),
+            ("failed", CsvImportStatus::Failed),
+            ("cancelled", CsvImportStatus::Cancelled),
+        ] {
+            let got: CsvImportStatus = serde_json::from_value(json!(raw)).unwrap();
+            assert_eq!(got, expected);
+            assert_eq!(serde_json::to_value(expected).unwrap(), json!(raw));
+        }
+    }
+
+    #[test]
+    fn import_row_status_serde_roundtrips_db_strings() {
+        for (raw, expected) in [
+            ("pending", CsvImportRowStatus::Pending),
+            ("inserted", CsvImportRowStatus::Inserted),
+            ("failed", CsvImportRowStatus::Failed),
+        ] {
+            let got: CsvImportRowStatus = serde_json::from_value(json!(raw)).unwrap();
+            assert_eq!(got, expected);
+            assert_eq!(serde_json::to_value(expected).unwrap(), json!(raw));
+        }
     }
 }

@@ -129,7 +129,18 @@ fn checkout(args: &CheckoutArgs) -> ExitCode {
         success_url: &args.success_url,
         cancel_url: &args.cancel_url,
     });
-    let response = match reqwest::blocking::Client::new()
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("http client: {err}");
+            return ExitCode::from(1);
+        }
+    };
+    let response = match client
         .post("https://api.stripe.com/v1/checkout/sessions")
         .basic_auth(&args.stripe_secret_key, Some(""))
         .header("content-type", "application/x-www-form-urlencoded")
@@ -181,10 +192,15 @@ fn serve(args: &ServeArgs) -> ExitCode {
     let state = AppState {
         signer: Arc::new(signer),
         webhook_secret: args.webhook_secret.clone(),
-        directory: Arc::new(CharterClient::new(
-            args.api_url.clone(),
-            args.api_key.clone(),
-        )),
+        directory: Arc::new(
+            match CharterClient::new(args.api_url.clone(), args.api_key.clone()) {
+                Ok(client) => client,
+                Err(err) => {
+                    eprintln!("charter client: {err}");
+                    return ExitCode::from(1);
+                }
+            },
+        ),
     };
     let app = Router::new()
         .route("/stripe/webhook", post(webhook))

@@ -31,6 +31,8 @@ Do not report a task as done if any of these fail.
 
 ## 4. Code Style & Idiomatic Rust
 
+When writing or reviewing Rust in the app crates, apply [`.ai/skills/rust-best-practices/SKILL.md`](.ai/skills/rust-best-practices/SKILL.md) (handlers, DB, security, jobs, config, etc.). Precedence when rules disagree: this file and workspace Clippy first, then [`.agents/skills/rust-ddd`](.agents/skills/rust-ddd/SKILL.md) for layout and style, then the best-practices skill. Prefer existing sibling patterns over introducing a second approach.
+
 ### Safety
 
 - NEVER use `unsafe` unless strictly required. If unavoidable, document the safety invariants thoroughly.

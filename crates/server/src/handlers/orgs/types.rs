@@ -1,13 +1,9 @@
-use axum::http::StatusCode;
 use kernel::db::{Members, OrgRole};
-use kernel::validation::{ErrorDocument, codes};
 use uuid::Uuid;
 
+use super::error::OrgError;
 use crate::handlers::auth::principal::Principal;
-use crate::http::JsonApiRespond;
 use crate::state::AppState;
-
-// JsonApiRespond provides into_response_with used below.
 
 pub(crate) fn slugify(name: &str) -> String {
     let mut out = String::new();
@@ -32,44 +28,23 @@ pub(crate) fn slugify(name: &str) -> String {
 }
 
 pub(crate) fn forbidden(detail: &str) -> axum::response::Response {
-    ErrorDocument::single(
-        StatusCode::FORBIDDEN.as_u16(),
-        codes::FORBIDDEN,
-        "Forbidden",
-        detail,
-    )
-    .into_response_with(StatusCode::FORBIDDEN)
+    OrgError::Forbidden(detail.to_owned()).into_response()
 }
 
 pub(crate) fn not_found(what: &str) -> axum::response::Response {
-    ErrorDocument::single(
-        StatusCode::NOT_FOUND.as_u16(),
-        codes::NOT_FOUND,
-        "Not Found",
-        format!("{what} not found"),
-    )
-    .into_response_with(StatusCode::NOT_FOUND)
+    OrgError::NotFound(what.to_owned()).into_response()
 }
 
-pub(crate) fn server_error(err: &impl std::fmt::Display) -> axum::response::Response {
-    tracing::error!(error = %err, "orgs handler error");
-    ErrorDocument::single(
-        StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-        codes::INTERNAL_ERROR,
-        "Internal Server Error",
-        "internal error",
-    )
-    .into_response_with(StatusCode::INTERNAL_SERVER_ERROR)
+pub(crate) fn server_error(err: kernel::db::Error) -> axum::response::Response {
+    OrgError::Database(err).into_response()
+}
+
+pub(crate) fn internal_error(err: impl std::fmt::Display) -> axum::response::Response {
+    OrgError::Internal(err.to_string()).into_response()
 }
 
 pub(crate) fn bad_request(detail: &str) -> axum::response::Response {
-    ErrorDocument::single(
-        StatusCode::BAD_REQUEST.as_u16(),
-        codes::VALIDATION_ERROR,
-        "Validation Error",
-        detail,
-    )
-    .into_response_with(StatusCode::BAD_REQUEST)
+    OrgError::BadRequest(detail.to_owned()).into_response()
 }
 
 /// Operators always pass. Otherwise the caller must be a member; when
@@ -86,7 +61,7 @@ pub(crate) async fn require_org_manager(
     let member = Members::new(state.db())
         .get(org_id, principal.user().id)
         .await
-        .map_err(|err| Box::new(server_error(&err)))?;
+        .map_err(|err| Box::new(server_error(err)))?;
     let Some(member) = member else {
         return Err(Box::new(forbidden("not a member of this organization")));
     };
@@ -115,3 +90,5 @@ pub(crate) fn new_invite_token() -> String {
     rand::rng().fill_bytes(&mut buf);
     URL_SAFE_NO_PAD.encode(buf)
 }
+
+use axum::response::IntoResponse;

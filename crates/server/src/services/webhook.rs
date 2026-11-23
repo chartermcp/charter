@@ -10,6 +10,7 @@ use kernel::db::{Database, Webhooks};
 use kernel::jobs::{Queue, QueueExt};
 use kernel::v1::{LifecycleEvent, WebhookDispatch};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::jobs::WebhookDeliveryJob;
 
@@ -41,6 +42,8 @@ impl WebhookService {
     /// listing or enqueue failure is logged and swallowed so it never turns a
     /// successful mutation into a failed request.
     async fn fan_out(&self, event: &str, payload: Value) {
+        // Loads every webhook row on each mutation that fans out — fine at
+        // small scale; a registry cache would be needed for hot paths.
         let webhooks = match self.webhooks.list().await {
             Ok(rows) => rows,
             Err(err) => {
@@ -58,6 +61,7 @@ impl WebhookService {
             let payload = project_payload(&payload, hook.field_ids.as_ref());
             let job = WebhookDeliveryJob {
                 webhook_id: hook.id,
+                delivery_id: Uuid::new_v4(),
                 event: event.to_owned(),
                 payload,
                 trace: trace.clone(),

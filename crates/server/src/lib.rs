@@ -204,6 +204,8 @@ pub struct ServerOptions {
     /// SHA-256 of `CHARTER_SETUP_TOKEN`. `None` leaves `/setup` unmounted.
     /// `charter dev` leaves this empty.
     pub setup_token_hash: Option<String>,
+    /// MCP strict/role snapshot, read once at composition root.
+    pub mcp: McpSettings,
 }
 
 impl Default for ServerOptions {
@@ -227,7 +229,45 @@ impl Default for ServerOptions {
             invitations_enabled: false,
             sso_enabled: false,
             setup_token_hash: None,
+            mcp: McpSettings::default(),
         }
+    }
+}
+
+impl ServerOptions {
+    /// Fold `CHARTER_DISABLE_*` / MCP env opt-outs into the flags once so
+    /// mount code does not re-read the environment on every serve.
+    #[must_use]
+    pub fn apply_env_opt_outs(mut self) -> Self {
+        if docs::disabled_from_env() {
+            self.docs_enabled = false;
+        }
+        if docs::llms_disabled_from_env() {
+            self.llms_enabled = false;
+        }
+        if handlers::openapi::disabled_from_env() {
+            self.openapi_enabled = false;
+        }
+        if handlers::metadata::disabled_from_env() {
+            self.registry_enabled = false;
+        }
+        if mcp_server::disabled_from_env() {
+            self.mcp_enabled = false;
+        }
+        if console_disabled_from_env() {
+            self.console_enabled = false;
+        }
+        if organizations_disabled_from_env() {
+            self.organizations_enabled = false;
+        }
+        if invitations_disabled_from_env() {
+            self.invitations_enabled = false;
+        }
+        if sso_disabled_from_env() {
+            self.sso_enabled = false;
+        }
+        self.mcp = McpSettings::from_env();
+        self
     }
 }
 
@@ -462,20 +502,22 @@ impl Server {
 
             // Resource MCP must live under the same `/v1` nest as records so
             // static `/v1/mcp` beats `/{resource}`; pass it into the core router.
-            let mcp_on = self.options.mcp_enabled && !mcp_server::disabled_from_env();
-            let under_v1 = mcp_on.then(|| mcp_api_router(&state));
+            // Flags already folded through `ServerOptions::apply_env_opt_outs`
+            // at the composition root; do not re-read disable env here.
+            let mcp_on = self.options.mcp_enabled;
+            let under_v1 = mcp_on.then(|| mcp_api_router_with(&state, &self.options.mcp));
             let mut app = mount_setup(
                 router_with_v1_extra(state.clone(), under_v1),
                 &state,
                 self.options.setup_token_hash.clone(),
             )
             .await;
-            if self.options.docs_enabled && !docs::disabled_from_env() {
+            if self.options.docs_enabled {
                 app = app.merge(docs::router(state.db(), display_name(), self.version));
             }
             // Outside the auth/resource middleware so agents can discover the
             // API without credentials — independent of the HTML `/docs` site.
-            if self.options.llms_enabled && !docs::llms_disabled_from_env() {
+            if self.options.llms_enabled {
                 app = app.merge(docs::llms_router(
                     state.db(),
                     display_name(),
@@ -485,37 +527,39 @@ impl Server {
             }
             // Outside the auth/resource middleware so probes and client
             // generators can read the schema without credentials.
-            if self.options.openapi_enabled && !handlers::openapi::disabled_from_env() {
+            if self.options.openapi_enabled {
                 app = app.merge(handlers::openapi::router_with(
                     state.clone(),
                     handlers::openapi::CatalogCompanions {
-                        docs: self.options.docs_enabled && !docs::disabled_from_env(),
-                        llms: self.options.llms_enabled && !docs::llms_disabled_from_env(),
+                        docs: self.options.docs_enabled,
+                        llms: self.options.llms_enabled,
                     },
                 ));
             }
 
             // Pre-gated (`require_admin`), like the `ledger` plane in `router()`.
-            if self.options.registry_enabled && !handlers::metadata::disabled_from_env() {
+            if self.options.registry_enabled {
                 app = app.merge(registry_router(state.clone()));
             }
 
             if mcp_on {
-                app = app.merge(mcp_router(&state));
+                app = app.merge(mcp_router_with(&state, self.options.mcp.clone()));
             }
 
             {
                 let features = ProFeatures::new(
-                    self.options.organizations_enabled && !organizations_disabled_from_env(),
-                    self.options.invitations_enabled && !invitations_disabled_from_env(),
-                    self.options.sso_enabled && !sso_disabled_from_env(),
+                    self.options.organizations_enabled,
+                    self.options.invitations_enabled,
+                    self.options.sso_enabled,
                 );
-                if self.options.console_enabled && !console_disabled_from_env() {
+                if self.options.console_enabled {
                     app = app.merge(console_router(
                         state.clone(),
                         display_name(),
                         self.version,
                         features,
+                        self.options.mcp.clone(),
+                        self.options.mcp_enabled,
                     ));
                 }
                 app = mount_pro_org_routes(app, features, &state, profile.app_env)?;

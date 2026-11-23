@@ -328,13 +328,15 @@ impl crate::handlers::records::RecordsState for AppState {
 fn fallback_log_mailer(queue: Arc<dyn Queue>) -> Mailer {
     use crate::services::mail::transport::LogTransport;
     use crate::services::mail::{Address, MailConfig, MailerKind};
+    let transport: Arc<dyn crate::services::mail::transport::Transport> = Arc::new(LogTransport);
+    crate::jobs::mail_send::install_transport(Arc::clone(&transport));
     Mailer::new(
         MailConfig {
             mailer: MailerKind::Log,
             from: Some(Address::with_name("noreply@localhost", "Charter")),
             smtp: None,
         },
-        Arc::new(LogTransport),
+        transport,
         queue,
     )
 }

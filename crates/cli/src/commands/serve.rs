@@ -219,7 +219,9 @@ impl ServeArgs {
                 invitations_enabled: paid.invitations,
                 sso_enabled: paid.sso,
                 setup_token_hash,
-            },
+                ..ServerOptions::default()
+            }
+            .apply_env_opt_outs(),
         )
         .run()?;
 

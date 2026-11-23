@@ -112,7 +112,7 @@ impl Users {
         let rows = self
             .db
             .query_as::<UserRow>(
-                "SELECT to_jsonb(u) FROM metadata_users u ORDER BY u.created_at DESC LIMIT $1 OFFSET $2",
+                "SELECT to_jsonb(u) FROM metadata_users u ORDER BY u.created_at DESC, u.id DESC LIMIT $1 OFFSET $2",
                 &[json!(limit), json!(offset)],
             )
             .await?;

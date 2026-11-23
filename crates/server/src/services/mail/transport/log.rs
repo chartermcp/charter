@@ -26,9 +26,12 @@ impl Transport for LogTransport {
             mail.text_len = message.body.text.as_ref().map_or(0, String::len),
             "mail.log transport: message not sent"
         );
-        if let Some(text) = &message.body.text {
-            tracing::debug!(mail.body = %text, "mail.log body");
-        }
+        tracing::debug!(
+            mail.to = ?to,
+            mail.from = %message.from.email,
+            mail.subject = %message.envelope.subject,
+            "mail.log transport: message not sent"
+        );
         Ok(())
     }
 }

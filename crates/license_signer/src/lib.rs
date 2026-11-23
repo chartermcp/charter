@@ -13,6 +13,8 @@
     )
 )]
 
+use std::time::Duration as StdDuration;
+
 use chrono::DateTime;
 use chrono::Duration;
 use chrono::Utc;
@@ -277,6 +279,14 @@ fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+fn blocking_http_client() -> Result<reqwest::blocking::Client, DirectoryError> {
+    reqwest::blocking::Client::builder()
+        .timeout(StdDuration::from_secs(10))
+        .connect_timeout(StdDuration::from_secs(3))
+        .build()
+        .map_err(|err| DirectoryError::Api(format!("http client: {err}")))
+}
+
 /// Charter HTTP API used by the signer binary.
 pub struct CharterClient {
     base_url: String,
@@ -286,13 +296,15 @@ pub struct CharterClient {
 
 impl CharterClient {
     /// `base_url` is the Charter origin, without a trailing slash.
-    #[must_use]
-    pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Self {
-        Self {
+    pub fn new(
+        base_url: impl Into<String>,
+        api_key: impl Into<String>,
+    ) -> Result<Self, DirectoryError> {
+        Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             api_key: api_key.into(),
-            http: reqwest::blocking::Client::new(),
-        }
+            http: blocking_http_client()?,
+        })
     }
 
     fn get(&self, path_and_query: &str) -> Result<Value, DirectoryError> {

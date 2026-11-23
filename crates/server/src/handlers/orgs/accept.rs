@@ -1,39 +1,28 @@
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::Utc;
 use kernel::db::auth::{Accounts, CreateAccount, CreateUser, Users};
 use kernel::db::{CreateMember, Invitations, Members, OrgRole};
 use kernel::validation::{Document, resource};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::inputs::AcceptBody;
 use super::types::{bad_request, hash_token, not_found, server_error};
-use crate::http::JsonApiRespond;
+use crate::http::{JsonApiRespond, Valid};
 use crate::services::auth::password;
 use crate::state::AppState;
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct AcceptBody {
-    token: String,
-    name: Option<String>,
-    password: Option<String>,
-}
-
 pub(crate) async fn handler(
     State(state): State<AppState>,
-    Json(body): Json<AcceptBody>,
+    Valid(body): Valid<AcceptBody>,
 ) -> axum::response::Response {
     let token = body.token.trim();
-    if token.is_empty() {
-        return bad_request("token is required");
-    }
     let token_hash = hash_token(token);
     let invites = Invitations::new(state.db());
     let invite = match invites.find_by_token_hash(&token_hash).await {
         Ok(Some(row)) => row,
         Ok(None) => return not_found("invitation"),
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     };
     if !invite.is_pending(Utc::now()) {
         return bad_request("invitation is expired, revoked, or already accepted");
@@ -43,7 +32,7 @@ pub(crate) async fn handler(
     let users = Users::new(state.db());
     let existing = match users.find_by_email(&invite.email).await {
         Ok(u) => u,
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     };
 
     let user = if let Some(user) = existing {
@@ -77,7 +66,7 @@ pub(crate) async fn handler(
             .await
         {
             Ok(u) => u,
-            Err(err) => return server_error(&err),
+            Err(err) => return server_error(err),
         };
         if let Some(pwd) = body
             .password
@@ -104,7 +93,7 @@ pub(crate) async fn handler(
                 })
                 .await
             {
-                return server_error(&err);
+                return server_error(err);
             }
         }
         created
@@ -124,11 +113,11 @@ pub(crate) async fn handler(
             })
             .await
     {
-        return server_error(&err);
+        return server_error(err);
     }
 
     if let Err(err) = invites.mark_accepted(invite.id).await {
-        return server_error(&err);
+        return server_error(err);
     }
 
     let doc: Document<Value> = Document::new(resource(

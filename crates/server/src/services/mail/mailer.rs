@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use kernel::jobs::{Queue, QueueExt};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::config::MailConfig;
 use super::message::{Body, Envelope, OutboundMessage};
@@ -65,7 +66,10 @@ impl Mailer {
     /// Enqueue delivery via [`MailSendJob`].
     pub async fn queue(&self, mailable: &impl Mailable) -> Result<(), MailError> {
         let message = self.render(mailable);
-        let job = MailSendJob { message };
+        let job = MailSendJob {
+            message,
+            idempotency_key: Uuid::new_v4().to_string(),
+        };
         self.queue
             .dispatch(job)
             .await

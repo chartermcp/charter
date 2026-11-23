@@ -68,7 +68,7 @@ impl Organizations {
             .db
             .query_as::<OrganizationRow>(
                 "SELECT to_jsonb(o) FROM metadata_organizations o \
-                 ORDER BY o.created_at DESC LIMIT $1 OFFSET $2",
+                 ORDER BY o.created_at DESC, o.id DESC LIMIT $1 OFFSET $2",
                 &[json!(limit), json!(offset)],
             )
             .await?;

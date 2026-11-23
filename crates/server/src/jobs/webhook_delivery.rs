@@ -2,7 +2,10 @@
 //!
 //! `handle` loads the target webhook by id, POSTs the event payload to its
 //! URL with any configured headers, and — when the row carries a `secret` —
-//! attaches an `X-Charter-Signature: sha256=<hex>` HMAC of the body. A non-2xx
+//! attaches an `X-Charter-Signature: sha256=<hex>` HMAC of the body. Each
+//! attempt includes a stable `X-Charter-Delivery-Id` (the job's `delivery_id`,
+//! set at enqueue). Queue retries may POST the same payload again; subscribers
+//! should treat that header as an idempotency key and dedupe on it. A non-2xx
 //! response or a transport error returns `Err`, so the queue retries with
 //! backoff until `MAX_ATTEMPTS` is exhausted. A deleted or disabled webhook is
 //! a no-op `Ok(())` (drop, not retry).
@@ -34,6 +37,9 @@ const DEFAULT_MAX_ATTEMPTS: u32 = 5;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhookDeliveryJob {
     pub webhook_id: Uuid,
+    /// Stable for this enqueued delivery; sent as `X-Charter-Delivery-Id`.
+    #[serde(default)]
+    pub delivery_id: Uuid,
     pub event: String,
     pub payload: Value,
     /// W3C trace context captured at dispatch, for span linking.
@@ -127,7 +133,8 @@ impl kernel::jobs::Job for WebhookDeliveryJob {
         let mut req = client
             .post(&webhook.url)
             .header("content-type", "application/json")
-            .header("x-charter-event", &self.event);
+            .header("x-charter-event", &self.event)
+            .header("x-charter-delivery-id", self.delivery_id.to_string());
 
         if let Some(trace) = self.trace.as_ref() {
             req = req.header("traceparent", &trace.traceparent);

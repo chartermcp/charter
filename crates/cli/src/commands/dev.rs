@@ -239,7 +239,9 @@ impl DevArgs {
                 sso_enabled: paid.sso,
                 // Dev seeds its own operator. The one-time setup page stays off.
                 setup_token_hash: None,
-            },
+                ..ServerOptions::default()
+            }
+            .apply_env_opt_outs(),
         )
         .run()?;
 

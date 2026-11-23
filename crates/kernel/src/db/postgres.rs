@@ -147,7 +147,7 @@ impl Postgres {
         let sql = format!(
             r#"SELECT id, created_at, updated_at, deleted_at, data
                FROM "{t}" WHERE data @> $1 AND deleted_at IS NULL
-               ORDER BY created_at DESC LIMIT $2"#
+               ORDER BY created_at DESC, id DESC LIMIT $2"#
         );
         let rows = sqlx::query_as::<_, Record>(AssertSqlSafe(sql))
             .bind(filter)

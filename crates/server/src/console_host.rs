@@ -19,9 +19,9 @@ use console::{
 use kernel::db::DatabaseExt;
 use kernel::db::auth::{Accounts, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
 use kernel::db::{
-    CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, Invitations, Members,
-    OrgRole, Organizations, PermissionRow, PermissionsFilter, ResourceField, ResourceRow,
-    ResourceWithRelations, Resources, SsoProviders, Webhooks,
+    CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, CsvImportStatus,
+    Invitations, Members, OrgRole, Organizations, PermissionRow, PermissionsFilter, ResourceField,
+    ResourceRow, ResourceWithRelations, Resources, SsoProviders, Webhooks,
 };
 use kernel::ledger::{LedgerFilter, LedgerRecord};
 use kernel::registry::Permissions;
@@ -60,11 +60,23 @@ const INVITE_TTL_DAYS: i64 = 7;
 pub(crate) struct ConsoleService {
     state: AppState,
     features: ProFeatures,
+    mcp: crate::McpSettings,
+    mcp_enabled: bool,
 }
 
 impl ConsoleService {
-    pub(crate) const fn new(state: AppState, features: ProFeatures) -> Self {
-        Self { state, features }
+    pub(crate) const fn new(
+        state: AppState,
+        features: ProFeatures,
+        mcp: crate::McpSettings,
+        mcp_enabled: bool,
+    ) -> Self {
+        Self {
+            state,
+            features,
+            mcp,
+            mcp_enabled,
+        }
     }
 
     fn service(&self) -> ResourceService {
@@ -81,6 +93,25 @@ impl ConsoleService {
             Ok(principal)
         } else {
             Err(ConsoleError::Forbidden)
+        }
+    }
+
+    fn mcp_page(&self) -> McpPage {
+        McpPage {
+            enabled: self.mcp_enabled,
+            strict: self.mcp.strict,
+            role: self.mcp.role.clone(),
+            tools: mcp_server::tools()
+                .into_iter()
+                .map(|tool| McpTool {
+                    group: match tool.group {
+                        mcp_server::ToolGroup::Schema => "Schema".to_owned(),
+                        mcp_server::ToolGroup::Data => "Data".to_owned(),
+                        mcp_server::ToolGroup::Admin => "Admin".to_owned(),
+                    },
+                    name: tool.name,
+                })
+                .collect(),
         }
     }
 
@@ -781,7 +812,7 @@ impl ConsoleHost for ConsoleService {
 
     async fn mcp(&self, headers: &HeaderMap) -> Result<McpPage, ConsoleError> {
         self.require_operator(headers).await?;
-        Ok(mcp_page())
+        Ok(self.mcp_page())
     }
 
     async fn imports(&self, headers: &HeaderMap) -> Result<Vec<ImportRun>, ConsoleError> {
@@ -797,7 +828,7 @@ impl ConsoleHost for ConsoleService {
             .map(|row| ImportRun {
                 id: row.id.to_string(),
                 resource: row.resource,
-                status: row.status,
+                status: row.status.as_str().to_owned(),
                 rows: row.total_rows,
                 created: row.created_at.format("%Y-%m-%d").to_string(),
             })
@@ -879,7 +910,11 @@ impl ConsoleHost for ConsoleService {
 
     async fn settings(&self, headers: &HeaderMap) -> Result<Vec<SettingItem>, ConsoleError> {
         self.require_operator(headers).await?;
-        Ok(settings_of(self.state.auth().config()))
+        Ok(settings_of(
+            self.state.auth().config(),
+            &self.mcp,
+            self.mcp_enabled,
+        ))
     }
 
     async fn organizations(&self, headers: &HeaderMap) -> Result<Vec<OrgItem>, ConsoleError> {
@@ -1352,9 +1387,11 @@ pub fn console_router(
     display_name: String,
     version: &'static str,
     features: ProFeatures,
+    mcp: crate::McpSettings,
+    mcp_enabled: bool,
 ) -> axum::Router {
     console::router(
-        Arc::new(ConsoleService::new(state, features)),
+        Arc::new(ConsoleService::new(state, features, mcp, mcp_enabled)),
         display_name,
         version,
         console::OrgFeatures {
@@ -1384,28 +1421,9 @@ SELECT to_jsonb(listed) FROM (
 struct ImportRow {
     id: Uuid,
     resource: String,
-    status: String,
+    status: CsvImportStatus,
     total_rows: i32,
     created_at: DateTime<Utc>,
-}
-
-fn mcp_page() -> McpPage {
-    McpPage {
-        enabled: !mcp_server::disabled_from_env(),
-        strict: mcp_server::strict_from_env(),
-        role: mcp_server::role_from_env(),
-        tools: mcp_server::tools()
-            .into_iter()
-            .map(|tool| McpTool {
-                group: match tool.group {
-                    mcp_server::ToolGroup::Schema => "Schema".to_owned(),
-                    mcp_server::ToolGroup::Data => "Data".to_owned(),
-                    mcp_server::ToolGroup::Admin => "Admin".to_owned(),
-                },
-                name: tool.name,
-            })
-            .collect(),
-    }
 }
 
 fn role_items(
@@ -1491,10 +1509,14 @@ fn text_at<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn settings_of(config: &crate::services::auth::config::AuthConfig) -> Vec<SettingItem> {
+fn settings_of(
+    config: &crate::services::auth::config::AuthConfig,
+    mcp: &crate::McpSettings,
+    mcp_enabled: bool,
+) -> Vec<SettingItem> {
     let policy = &config.password_policy;
-    let mcp_role = mcp_server::role_from_env().unwrap_or_else(|| "Not set".to_owned());
-    let protocol = if mcp_server::strict_from_env() {
+    let mcp_role = mcp.role.clone().unwrap_or_else(|| "Not set".to_owned());
+    let protocol = if mcp.strict {
         "2026-07-28 only"
     } else {
         "Current and older versions"
@@ -1520,7 +1542,7 @@ fn settings_of(config: &crate::services::auth::config::AuthConfig) -> Vec<Settin
         setting("Minimum password length", policy.min_length.to_string()),
         setting("Extra password rules", password_rules(policy)),
         setting("OAuth", oauth_providers(&config.providers)),
-        setting("MCP server", on_off(!mcp_server::disabled_from_env())),
+        setting("MCP server", on_off(mcp_enabled)),
         setting("MCP protocol", protocol),
         setting("MCP data role", mcp_role),
     ]

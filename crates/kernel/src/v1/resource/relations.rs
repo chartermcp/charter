@@ -392,6 +392,9 @@ async fn list_children_by_fk(
     list_all_matching(db, table, filters).await
 }
 
+/// Hard cap so include/sync loads cannot page without bound.
+const LIST_ALL_MATCHING_CAP: i64 = 10_000;
+
 async fn list_all_matching(
     db: &dyn Database,
     table: &str,
@@ -413,14 +416,51 @@ async fn list_all_matching(
             )
             .await
             .map_err(|e| e.to_string())?;
-        let n = page.len();
+        let n = i64::try_from(page.len()).unwrap_or(i64::MAX);
         all.extend(page);
-        if n < 1_000 {
+        if n < PAGE || i64::try_from(all.len()).unwrap_or(i64::MAX) >= LIST_ALL_MATCHING_CAP {
             break;
         }
         offset += PAGE;
     }
     Ok(all)
+}
+
+/// Children whose FK is in `parent_ids`, grouped by parent UUID.
+async fn list_children_by_fk_in(
+    db: &dyn Database,
+    table: &str,
+    fk_field: &str,
+    parent_ids: &[Uuid],
+    scope: &[DbFilter],
+) -> Result<HashMap<Uuid, Vec<Record>>, String> {
+    let mut out: HashMap<Uuid, Vec<Record>> = HashMap::new();
+    for id in parent_ids {
+        out.insert(*id, Vec::new());
+    }
+    if parent_ids.is_empty() {
+        return Ok(out);
+    }
+    let mut filters = vec![DbFilter {
+        field: fk_field.to_owned(),
+        op: DbFilterOp::In,
+        value: DbFilterValue::List(parent_ids.iter().map(Uuid::to_string).collect()),
+        kind: FieldKind::Text,
+    }];
+    filters.extend(scope.iter().cloned());
+    let rows = list_all_matching(db, table, filters).await?;
+    for row in rows {
+        let Some(parent) = row
+            .data
+            .get(fk_field)
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            continue;
+        };
+        out.entry(parent).or_default().push(row);
+    }
+    Ok(out)
 }
 
 struct JunctionNeighbor {
@@ -436,64 +476,91 @@ async fn list_junction_neighbors(
     target_resource: &str,
     source_id: Uuid,
 ) -> Result<Vec<JunctionNeighbor>, String> {
+    let mut by_source =
+        list_junction_neighbors_batch(db, source_resource, target_resource, &[source_id]).await?;
+    Ok(by_source.remove(&source_id).unwrap_or_default())
+}
+
+/// Junction edges for many parents in one or two queries, grouped by source id.
+async fn list_junction_neighbors_batch(
+    db: &dyn Database,
+    source_resource: &str,
+    target_resource: &str,
+    source_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<JunctionNeighbor>>, String> {
+    let mut out: HashMap<Uuid, Vec<JunctionNeighbor>> = HashMap::new();
+    for id in source_ids {
+        out.insert(*id, Vec::new());
+    }
+    if source_ids.is_empty() {
+        return Ok(out);
+    }
     let table = junction_table_name(source_resource, target_resource);
     if source_resource == target_resource {
         let (a_key, b_key) = junction_fk_keys(source_resource, target_resource);
-        let as_a = list_children_by_fk(db, &table, &a_key, source_id, &[]).await?;
-        let as_b = list_children_by_fk(db, &table, &b_key, source_id, &[]).await?;
-        let mut out = Vec::with_capacity(as_a.len() + as_b.len());
-        let mut seen_edges = HashSet::new();
-        for edge in as_a {
-            if !seen_edges.insert(edge.id) {
-                continue;
+        let as_a = list_children_by_fk_in(db, &table, &a_key, source_ids, &[]).await?;
+        let as_b = list_children_by_fk_in(db, &table, &b_key, source_ids, &[]).await?;
+        let mut seen_edges: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        for (source_id, edges) in as_a {
+            for edge in edges {
+                if !seen_edges.entry(source_id).or_default().insert(edge.id) {
+                    continue;
+                }
+                let Some(other) = edge
+                    .data
+                    .get(&b_key)
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                else {
+                    continue;
+                };
+                out.entry(source_id).or_default().push(JunctionNeighbor {
+                    edge,
+                    other_id: other,
+                });
             }
-            let Some(other) = edge
-                .data
-                .get(&b_key)
-                .and_then(Value::as_str)
-                .and_then(|s| Uuid::parse_str(s).ok())
-            else {
-                continue;
-            };
-            out.push(JunctionNeighbor {
-                edge,
-                other_id: other,
-            });
         }
-        for edge in as_b {
-            if !seen_edges.insert(edge.id) {
-                continue;
+        for (source_id, edges) in as_b {
+            for edge in edges {
+                if !seen_edges.entry(source_id).or_default().insert(edge.id) {
+                    continue;
+                }
+                let Some(other) = edge
+                    .data
+                    .get(&a_key)
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                else {
+                    continue;
+                };
+                out.entry(source_id).or_default().push(JunctionNeighbor {
+                    edge,
+                    other_id: other,
+                });
             }
-            let Some(other) = edge
-                .data
-                .get(&a_key)
-                .and_then(Value::as_str)
-                .and_then(|s| Uuid::parse_str(s).ok())
-            else {
-                continue;
-            };
-            out.push(JunctionNeighbor {
-                edge,
-                other_id: other,
-            });
         }
         return Ok(out);
     }
 
     let source_key = junction_source_key(source_resource, target_resource);
     let target_key = junction_target_key(source_resource, target_resource);
-    let edges = list_children_by_fk(db, &table, &source_key, source_id, &[]).await?;
-    Ok(edges
-        .into_iter()
-        .filter_map(|edge| {
-            let other_id = edge
+    let by_source = list_children_by_fk_in(db, &table, &source_key, source_ids, &[]).await?;
+    for (source_id, edges) in by_source {
+        for edge in edges {
+            let Some(other_id) = edge
                 .data
                 .get(&target_key)
                 .and_then(Value::as_str)
-                .and_then(|s| Uuid::parse_str(s).ok())?;
-            Some(JunctionNeighbor { edge, other_id })
-        })
-        .collect())
+                .and_then(|s| Uuid::parse_str(s).ok())
+            else {
+                continue;
+            };
+            out.entry(source_id)
+                .or_default()
+                .push(JunctionNeighbor { edge, other_id });
+        }
+    }
+    Ok(out)
 }
 
 /// Related ids for include attribute hydration (O2M / M2M).
@@ -567,31 +634,42 @@ pub(super) async fn load_to_many_records(
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "missing inverse FK".to_owned())?;
+            let mut by_parent =
+                list_children_by_fk_in(db, &rel.resource, &fk, source_ids, scope).await?;
             for source_id in source_ids {
-                let mut filters = vec![DbFilter {
-                    field: fk.clone(),
-                    op: DbFilterOp::Eq,
-                    value: DbFilterValue::Text(source_id.to_string()),
-                    kind: FieldKind::Text,
-                }];
-                filters.extend(scope.iter().cloned());
-                let mut rows = list_all_matching(db, &rel.resource, filters).await?;
+                let mut rows = by_parent.remove(source_id).unwrap_or_default();
                 project_records(&mut rows, target_fields);
                 out.insert(*source_id, rows);
             }
         }
         Cardinality::ManyToMany => {
+            let neighbors_by_source =
+                list_junction_neighbors_batch(db, source_resource, &rel.resource, source_ids)
+                    .await?;
+            let all_target_ids: Vec<Uuid> = neighbors_by_source
+                .values()
+                .flat_map(|ns| ns.iter().map(|n| n.other_id))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let targets_by_id: HashMap<Uuid, Record> = if all_target_ids.is_empty() {
+                HashMap::new()
+            } else {
+                db.list_by_ids(&rel.resource, &all_target_ids, scope)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .map(|r| (r.id, r))
+                    .collect()
+            };
             for source_id in source_ids {
-                let neighbors =
-                    list_junction_neighbors(db, source_resource, &rel.resource, *source_id).await?;
-                let target_ids: Vec<Uuid> = neighbors.into_iter().map(|n| n.other_id).collect();
-                let mut rows = if target_ids.is_empty() {
-                    Vec::new()
-                } else {
-                    db.list_by_ids(&rel.resource, &target_ids, scope)
-                        .await
-                        .map_err(|e| e.to_string())?
-                };
+                let neighbors = neighbors_by_source
+                    .get(source_id)
+                    .map_or(&[][..], Vec::as_slice);
+                let mut rows: Vec<Record> = neighbors
+                    .iter()
+                    .filter_map(|n| targets_by_id.get(&n.other_id).cloned())
+                    .collect();
                 project_records(&mut rows, target_fields);
                 out.insert(*source_id, rows);
             }

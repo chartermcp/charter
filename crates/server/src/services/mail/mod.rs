@@ -26,6 +26,7 @@ pub(crate) fn mailer_from_env(
 ) -> Result<Mailer, Box<dyn std::error::Error + Send + Sync>> {
     let config = MailConfig::from_env()?;
     let transport = build_transport(&config)?;
+    crate::jobs::mail_send::install_transport(Arc::clone(&transport));
     Ok(Mailer::new(config, transport, queue))
 }
 

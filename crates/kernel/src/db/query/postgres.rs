@@ -227,12 +227,36 @@ fn push_list(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result<()> {
     Ok(())
 }
 
-fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort, data: &str) {
+fn order_id_column(created_at: &str) -> String {
+    match created_at.rsplit_once('.') {
+        Some((prefix, _)) => format!("{prefix}.id"),
+        None => "id".to_owned(),
+    }
+}
+
+fn push_id_tie_breaker(qb: &mut QueryBuilder<Postgres>, id_col: &str, direction: DbDirection) {
+    qb.push(", ").push(id_col);
+    match direction {
+        DbDirection::Asc => {
+            qb.push(" ASC");
+        }
+        DbDirection::Desc => {
+            qb.push(" DESC");
+        }
+    }
+}
+
+fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort, data: &str, id_col: Option<&str>) {
     qb.push(field_accessor(data, &sort.field, sort.kind));
     match sort.direction {
         DbDirection::Asc => qb.push(" ASC NULLS LAST"),
         DbDirection::Desc => qb.push(" DESC NULLS LAST"),
     };
+    if let Some(id_col) = id_col
+        && sort.field != "id"
+    {
+        push_id_tie_breaker(qb, id_col, sort.direction);
+    }
 }
 
 /// List sort, once for the limited page and again after the joins.
@@ -244,10 +268,12 @@ fn push_page_order(
     data: &str,
     created_at: &str,
 ) {
+    let id_col = order_id_column(created_at);
     if let Some(sort) = sort {
-        push_sort(qb, sort, data);
+        push_sort(qb, sort, data, Some(&id_col));
     } else {
         qb.push(created_at).push(" DESC");
+        push_id_tie_breaker(qb, &id_col, DbDirection::Desc);
     }
 }
 
@@ -301,9 +327,10 @@ pub(crate) async fn run_list(
 
     qb.push(" ORDER BY ");
     if let Some(sort) = &opts.sort {
-        push_sort(&mut qb, sort, "data");
+        push_sort(&mut qb, sort, "data", Some("id"));
     } else {
         qb.push("created_at DESC");
+        push_id_tie_breaker(&mut qb, "id", DbDirection::Desc);
     }
 
     qb.push(" LIMIT ").push_bind(opts.limit);
@@ -563,7 +590,7 @@ pub(crate) fn build_read(table: &str, read: &DbRead) -> Result<QueryBuilder<Post
     push_filters(&mut qb, &read.filters, "p.data")?;
     if let Some(sort) = &read.sort {
         qb.push(" ORDER BY ");
-        push_sort(&mut qb, sort, "p.data");
+        push_sort(&mut qb, sort, "p.data", None);
     }
     qb.push(" LIMIT ").push_bind(1_i64);
     Ok(qb)
@@ -873,11 +900,11 @@ mod tests {
         assert!(sql.contains("p.data"), "{sql}");
         assert!(!sql.contains("ROW_NUMBER"), "{sql}");
         assert!(
-            sql.contains("FROM filtered ORDER BY (data->>'title') ASC NULLS LAST"),
+            sql.contains("FROM filtered ORDER BY (data->>'title') ASC NULLS LAST, id ASC"),
             "{sql}"
         );
         assert!(
-            sql.ends_with("ORDER BY (page.data->>'title') ASC NULLS LAST"),
+            sql.ends_with("ORDER BY (page.data->>'title') ASC NULLS LAST, page.id ASC"),
             "{sql}"
         );
         assert!(sql.contains("LIMIT"), "{sql}");
@@ -897,10 +924,13 @@ mod tests {
         let sql = read_sql(&read);
         assert!(!sql.contains("ROW_NUMBER"), "{sql}");
         assert!(
-            sql.contains("FROM filtered ORDER BY created_at DESC"),
+            sql.contains("FROM filtered ORDER BY created_at DESC, id DESC"),
             "{sql}"
         );
-        assert!(sql.ends_with("ORDER BY page.created_at DESC"), "{sql}");
+        assert!(
+            sql.ends_with("ORDER BY page.created_at DESC, page.id DESC"),
+            "{sql}"
+        );
     }
 
     #[test]

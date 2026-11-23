@@ -1,18 +1,18 @@
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
-use kernel::db::{CreateInvitation, Invitations, OrgRole, Organizations};
+use kernel::db::{CreateInvitation, Invitations, Organizations};
 use kernel::validation::{Document, resource};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::inputs::{CreateInviteBody, optional_org_role};
 use super::types::{
-    bad_request, hash_token, new_invite_token, not_found, require_org_manager, server_error,
+    bad_request, hash_token, internal_error, new_invite_token, not_found, require_org_manager,
+    server_error,
 };
 use crate::handlers::auth::principal::Principal;
-use crate::http::JsonApiRespond;
+use crate::http::{JsonApiRespond, Valid};
 use crate::services::mail::OrganizationInvite;
 use crate::state::AppState;
 
@@ -48,46 +48,25 @@ pub(crate) async fn list(
                 .collect();
             Document::new(data).into_response_with(StatusCode::OK)
         }
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct CreateInviteBody {
-    email: String,
-    role: Option<String>,
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     principal: Principal,
     Path(org_id): Path<Uuid>,
-    Json(body): Json<CreateInviteBody>,
+    Valid(body): Valid<CreateInviteBody>,
 ) -> axum::response::Response {
     if let Err(resp) = require_org_manager(&state, &principal, org_id, true).await {
         return *resp;
     }
     let email = body.email.trim().to_ascii_lowercase();
-    if email.is_empty() || !email.contains('@') {
-        return bad_request("a valid email is required");
-    }
-    let role = match body
-        .role
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        None => OrgRole::Member,
-        Some(raw) => match OrgRole::parse(raw) {
-            Some(OrgRole::Owner) => return bad_request("cannot invite as owner"),
-            Some(r) => r,
-            None => return bad_request("role must be admin or member"),
-        },
-    };
+    let role = optional_org_role(body.role.as_deref());
     let org = match Organizations::new(state.db()).get(org_id).await {
         Ok(Some(o)) => o,
         Ok(None) => return not_found("organization"),
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     };
     let token = new_invite_token();
     let token_hash = hash_token(&token);
@@ -104,7 +83,7 @@ pub(crate) async fn create(
         .await
     {
         Ok(row) => row,
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     };
 
     let accept_url = format!(
@@ -120,7 +99,7 @@ pub(crate) async fn create(
     };
     if let Err(err) = state.mailer().queue(&mailable).await {
         tracing::error!(error = %err, invitation_id = %invite.id, "failed to queue invite email");
-        return server_error(&err);
+        return internal_error(err);
     }
 
     let doc: Document<Value> = Document::new(resource(
@@ -147,7 +126,7 @@ pub(crate) async fn revoke(
     match Invitations::new(state.db()).revoke(invitation_id).await {
         Ok(Some(row)) if row.org_id == org_id => StatusCode::NO_CONTENT.into_response(),
         Ok(_) => not_found("invitation"),
-        Err(err) => server_error(&err),
+        Err(err) => server_error(err),
     }
 }
 
@@ -163,7 +142,7 @@ pub(crate) async fn resend(
     let invite = match invites.get(invitation_id).await {
         Ok(Some(row)) if row.org_id == org_id => row,
         Ok(_) => return not_found("invitation"),
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     };
     if !invite.is_pending(Utc::now()) {
         return bad_request("invitation is not pending");
@@ -171,7 +150,7 @@ pub(crate) async fn resend(
     let org = match Organizations::new(state.db()).get(org_id).await {
         Ok(Some(o)) => o,
         Ok(None) => return not_found("organization"),
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     };
     let token = new_invite_token();
     let token_hash = hash_token(&token);
@@ -182,7 +161,7 @@ pub(crate) async fn resend(
     {
         Ok(Some(_)) => {}
         Ok(None) => return bad_request("invitation is not pending"),
-        Err(err) => return server_error(&err),
+        Err(err) => return server_error(err),
     }
     let accept_url = format!(
         "{}/console/invitations/accept?token={token}",
@@ -196,7 +175,7 @@ pub(crate) async fn resend(
         expires_at: expires_at.to_rfc3339(),
     };
     if let Err(err) = state.mailer().queue(&mailable).await {
-        return server_error(&err);
+        return internal_error(err);
     }
     StatusCode::NO_CONTENT.into_response()
 }

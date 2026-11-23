@@ -72,7 +72,7 @@ impl Invitations {
                    AND i.accepted_at IS NULL \
                    AND i.revoked_at IS NULL \
                    AND i.expires_at > now() \
-                 ORDER BY i.created_at DESC",
+                 ORDER BY i.created_at DESC, i.id DESC",
                 &[json!(org_id)],
             )
             .await?;

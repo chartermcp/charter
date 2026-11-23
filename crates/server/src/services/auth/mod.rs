@@ -48,16 +48,12 @@ impl AuthState {
         let cookie_key = config.cookie_key();
         // `build()` only fails on TLS backend init (impossible with rustls
         // compiled in); fall back rather than `expect`/`unwrap`.
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             db,
             config,
             cookie_key,
             cache: AuthCache::new(),
-            http,
+            http: build_http_client(),
         }
     }
 
@@ -101,4 +97,18 @@ impl AuthState {
     pub(crate) fn token_throttles(&self) -> TokenThrottles {
         TokenThrottles::new(Arc::clone(&self.db))
     }
+}
+
+fn build_http_client() -> reqwest::Client {
+    let builder = || {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(3))
+    };
+    builder().build().unwrap_or_else(|err| {
+        tracing::warn!(%err, "failed to build auth http client, retrying");
+        // rustls is compiled in; a second failure is a programmer bug at startup.
+        #[expect(clippy::expect_used)]
+        builder().build().expect("auth http client with timeouts")
+    })
 }

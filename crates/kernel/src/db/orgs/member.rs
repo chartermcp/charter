@@ -85,7 +85,7 @@ impl Members {
             .db
             .query_as::<MemberRow>(
                 "SELECT to_jsonb(m) FROM metadata_organization_members m \
-                 WHERE m.org_id = $1::uuid ORDER BY m.created_at",
+                 WHERE m.org_id = $1::uuid ORDER BY m.created_at ASC, m.id ASC",
                 &[json!(org_id)],
             )
             .await?;
@@ -98,7 +98,7 @@ impl Members {
             .db
             .query_as::<MemberRow>(
                 "SELECT to_jsonb(m) FROM metadata_organization_members m \
-                 WHERE m.user_id = $1::uuid ORDER BY m.created_at",
+                 WHERE m.user_id = $1::uuid ORDER BY m.created_at ASC, m.id ASC",
                 &[json!(user_id)],
             )
             .await?;
