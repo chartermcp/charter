@@ -7,6 +7,8 @@ next_href: /docs/digitalocean-app-platform/
 next_title: DigitalOcean App Platform
 ---
 
+You may put Cloudflare in front of Charter and require Authenticated Origin Pulls so only Cloudflare can talk to your origin over HTTPS. This guide assumes Charter is already installed on Ubuntu as in [Install on Ubuntu](/docs/install-on-ubuntu/).
+
 ## What you need
 
 - An Ubuntu host with Charter installed and supervised, as in [Install on Ubuntu](/docs/install-on-ubuntu/)

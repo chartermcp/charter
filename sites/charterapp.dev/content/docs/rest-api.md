@@ -9,9 +9,19 @@ next_title: OpenAPI
 
 Charter serves a JSON:API-shaped Representational State Transfer (REST) API for every enabled resource. The same [permissions](/docs/roles-and-permissions/) that gate Model Context Protocol (MCP) apply here.
 
+To make your first request, send a Bearer credential to a resource list:
+
+```sh
+curl http://127.0.0.1:3000/v1/posts \
+  -H "Authorization: Bearer crt_…"
+```
+
+Keys use the `crt_` prefix. PASETO access tokens from sign-in or `/api/auth/exchange` work the same way in the Bearer header.
+
 Prefer `Content-Type: application/vnd.api+json` for document bodies. Registry writes under `/registry/...` take flat JSON; their responses are JSON:API, same as `/v1`.
 
-`GET /v1/{resource}` and `GET /v1/{resource}/{id}` also speak Server-Sent Events when `Accept` prefers `text/event-stream`. Same URI; see [Realtime](/docs/realtime/).
+> [!INFO]
+> `GET /v1/{resource}` and `GET /v1/{resource}/{id}` also speak Server-Sent Events when `Accept` prefers `text/event-stream`. Same URI; see [Realtime](/docs/realtime/).
 
 ## Paths
 
@@ -28,21 +38,52 @@ Prefer `Content-Type: application/vnd.api+json` for document bodies. Registry wr
 
 Auth and account routes live under `/api/auth/...`. Operator tools are `POST /mcp` (Admin MCP).
 
-## Registry
+## Create example
 
-Operator routes under `/registry/...` take flat JSON bodies and return JSON:API documents. They require an operator account. The running server's `/docs/registry/...` pages are the try-it reference. The collections are resources, fields, permissions, and webhooks, plus:
+You may create a record by posting a JSON:API document:
 
-| Method | Path | Action |
-| --- | --- | --- |
-| `GET` | `/registry/resources/{resource}/fields` | List fields attached to a resource |
-| `POST` | `/registry/resources/{resource}/fields` | Attach a field (`field` is a definition id or name) |
-| `GET` | `/registry/resources/{resource}/fields/{field}` | Fetch one binding |
-| `PATCH` | `/registry/resources/{resource}/fields/{field}` | Update binding rules (`required`, `sortable`, `searchable`, `unique`) |
-| `DELETE` | `/registry/resources/{resource}/fields/{field}` | Detach a field |
-| `GET` | `/registry/ledger` | List audit rows |
-| `GET` | `/registry/ledger/{id}` | Fetch one audit row |
+```sh
+curl -X POST http://127.0.0.1:3000/v1/posts \
+  -H "Content-Type: application/vnd.api+json" \
+  -H "Authorization: Bearer crt_…" \
+  -d '{
+    "data": {
+      "type": "posts",
+      "attributes": {
+        "title": "New listing",
+        "body": "Details here",
+        "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+        "tags": ["7c9e6679-7425-40de-944b-e07fc1f90ae7"]
+      }
+    }
+  }'
+```
 
-`{resource}` and `{field}` each accept a UUID or a name. Create the field definition with `POST /registry/fields` before attaching it. The ledger is read-only.
+> [!INFO]
+> This sample assumes `posts` declares `author_id` (many-to-one) and `tags` (many-to-many). Omit a field the resource does not have. A to-many field you leave out still comes back as `[]` when the role may read it.
+
+The `201` body is the saved resource. Relation ids are in `attributes`. There is no `relationships` object and no `included` array.
+
+```json
+{
+  "data": {
+    "type": "posts",
+    "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "attributes": {
+      "title": "New listing",
+      "body": "Details here",
+      "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      "tags": [
+        "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+      ],
+      "created_at": "2026-04-12T18:25:43Z",
+      "updated_at": "2026-04-12T18:25:43Z"
+    }
+  }
+}
+```
+
+Replace and update return the same shape. To sideload the related rows, `GET` the record with `include`.
 
 ## Document shape
 
@@ -132,14 +173,21 @@ A dotted path can continue through a to-one relation, up to depth 3. A dotted pa
 
 Errors use an `errors` array. Each entry carries a machine-readable `code`. See [Errors](/docs/errors/).
 
-## Auth header
+## Registry
 
-```sh
-curl http://127.0.0.1:3000/v1/posts \
-  -H "Authorization: Bearer crt_…"
-```
+Operator routes under `/registry/...` take flat JSON bodies and return JSON:API documents. They require an operator account. The running server's `/docs/registry/...` pages are the try-it reference. The collections are resources, fields, permissions, and webhooks, plus:
 
-Keys use the `crt_` prefix. PASETO access tokens from sign-in or `/api/auth/exchange` work the same way in the Bearer header.
+| Method | Path | Action |
+| --- | --- | --- |
+| `GET` | `/registry/resources/{resource}/fields` | List fields attached to a resource |
+| `POST` | `/registry/resources/{resource}/fields` | Attach a field (`field` is a definition id or name) |
+| `GET` | `/registry/resources/{resource}/fields/{field}` | Fetch one binding |
+| `PATCH` | `/registry/resources/{resource}/fields/{field}` | Update binding rules (`required`, `sortable`, `searchable`, `unique`) |
+| `DELETE` | `/registry/resources/{resource}/fields/{field}` | Detach a field |
+| `GET` | `/registry/ledger` | List audit rows |
+| `GET` | `/registry/ledger/{id}` | Fetch one audit row |
+
+`{resource}` and `{field}` each accept a UUID or a name. Create the field definition with `POST /registry/fields` before attaching it. The ledger is read-only.
 
 ## List query
 
@@ -183,49 +231,6 @@ List `meta` includes `limit`, `offset`, `total`, `pages` and `currentPage`.
 
 `DELETE` sets `deleted_at`. Later `GET` for that id returns not found. Soft-deleted rows are excluded from normal lists.
 
-## Create example
+## Next steps
 
-```sh
-curl -X POST http://127.0.0.1:3000/v1/posts \
-  -H "Content-Type: application/vnd.api+json" \
-  -H "Authorization: Bearer crt_…" \
-  -d '{
-    "data": {
-      "type": "posts",
-      "attributes": {
-        "title": "New listing",
-        "body": "Details here",
-        "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-        "tags": ["7c9e6679-7425-40de-944b-e07fc1f90ae7"]
-      }
-    }
-  }'
-```
-
-> [!INFO]
-> This sample assumes `posts` declares `author_id` (many-to-one) and `tags` (many-to-many). Omit a field the resource does not have. A to-many field you leave out still comes back as `[]` when the role may read it.
-
-The `201` body is the saved resource. Relation ids are in `attributes`. There is no `relationships` object and no `included` array.
-
-```json
-{
-  "data": {
-    "type": "posts",
-    "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-    "attributes": {
-      "title": "New listing",
-      "body": "Details here",
-      "author_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-      "tags": [
-        "7c9e6679-7425-40de-944b-e07fc1f90ae7"
-      ],
-      "created_at": "2026-04-12T18:25:43Z",
-      "updated_at": "2026-04-12T18:25:43Z"
-    }
-  }
-}
-```
-
-Replace and update return the same shape. To sideload the related rows, `GET` the record with `include`.
-
-For the machine-readable contract, open [OpenAPI](/docs/openapi/).
+For the machine-readable contract, open [OpenAPI](/docs/openapi/). For error codes, see [Errors](/docs/errors/).

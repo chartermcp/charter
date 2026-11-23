@@ -7,11 +7,11 @@ next_href: /docs/quickstart/
 next_title: Quickstart
 ---
 
-Charter is a single binary (or container image) with no language runtime of its own. Almost everything it needs lives in Postgres. Use this page as a checklist before [Install](/docs/install/) or a production deploy.
+Charter is a single binary (or container image) with no language runtime of its own. Almost everything it needs lives in Postgres. Before you [Install](/docs/install/) or deploy to production, you should confirm the checklist below.
 
 ## Server checklist
 
-Confirm each of these on the host or platform where Charter will run:
+You may run Charter on a Linux or macOS host, or as a container. Confirm each of these on the host or platform where Charter will run:
 
 - A supported Charter build for your platform (Linux or macOS binary, or the published container image). See [Install](/docs/install/).
 - PostgreSQL 13 or newer. The test suite and Compose examples use Postgres 17.
@@ -28,7 +28,7 @@ Every database-backed command except `charter dev` needs `DATABASE_URL`. The val
 DATABASE_URL=postgres://charter:secret@db.example.com:5432/charter
 ```
 
-Useful query parameters for managed providers:
+You may add query parameters for managed providers:
 
 - `sslmode=require` when the server expects TLS (common on managed Postgres)
 - `sslmode=disable` only for local development when TLS is off
@@ -50,11 +50,11 @@ Charter relies on these Postgres features. That is why the floor is PostgreSQL 1
 
 ## Database role privileges
 
-Give Charter its own login role and database when you can. The role that opens `DATABASE_URL` must migrate the schema and, at runtime, create and drop the per-resource tables that back `/v1`. A superuser works, but you do not need one.
+You should give Charter its own login role and database when you can. The role that opens `DATABASE_URL` must migrate the schema and, at runtime, create and drop the per-resource tables that back `/v1`. A superuser works, but you do not need one.
 
 ### Recommended setup
 
-As a Postgres admin, create a dedicated role and database. Owning the database is the simplest limited setup:
+As a Postgres admin, you may create a dedicated role and database. Owning the database is the simplest limited setup:
 
 ```sql
 CREATE ROLE charter LOGIN PASSWORD 'replace-me';

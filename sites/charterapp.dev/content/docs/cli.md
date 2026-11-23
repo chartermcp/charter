@@ -7,9 +7,14 @@ next_href: /docs/environment-variables/
 next_title: Environment variables
 ---
 
+The `charter` binary is both the production server and the operator toolbox. You may start the API with `charter serve` or `charter dev`, import a config, manage users and API keys, and register Model Context Protocol (MCP) clients from the same command.
+
 ## How it connects
 
 Management commands talk to the database named by `DATABASE_URL` directly, the same database the server uses. There is no separate login. Anyone who can reach the database can change the registry. A `.env` in the current directory is loaded automatically.
+
+> [!INFO]
+> For a guided first project, see the [Quickstart](/docs/quickstart/). Error codes and exit status are documented in the repository guide `docs/cli-errors.md` and on [Errors](/docs/errors/).
 
 ## Global flags
 

@@ -7,9 +7,27 @@ next_href: /docs/mcp/
 next_title: MCP
 ---
 
-A role is a free-form string on a user (for example `user`, `editor` or `admin`). There is no separate roles table. Import creates a role name the first time a permission row mentions it. Assign roles with `charter users update --role`, and list them with `charter roles ls`.
+A role is a free-form string on a user (for example `user`, `editor` or `admin`). There is no separate roles table. Import creates a role name the first time a permission row mentions it. You may assign roles with `charter users update --role`, and list them with `charter roles ls`.
 
 Conventional names in the examples are `public` (unauthenticated), `user` (any signed-in caller) and `admin`, plus custom names such as `agent` or `editor`. They are conventions only, not hard-coded defaults.
+
+To see the model in one place, here is a create permission that injects `author_id` from the caller, and an update permission that limits edits to the author's own rows:
+
+```toml
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "create"
+fields = ["title", "body", "author_id"]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "update"
+fields = ["title", "body"]
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+```
 
 ## Operator versus role `admin`
 
@@ -42,31 +60,7 @@ The only enforced check operator is `eq`. On create or update, a check with `cla
 The only claim Charter resolves today is `id` (the caller's user UUID). Unknown claims, including `email` or dotted paths such as `metadata.org_id`, fail closed.
 
 > [!WARNING]
-> MCP tool calls carry no per-user identity. Filters or checks that use `claim = "id"` match nothing over MCP. See [MCP](/docs/mcp/).
-
-## Example
-
-Author creates their own posts; `author_id` is injected from the caller:
-
-```toml
-[[permissions]]
-resourceName = "posts"
-role = "user"
-action = "create"
-fields = ["title", "body", "author_id"]
-checks = [{ field = "author_id", operator = "eq", claim = "id" }]
-```
-
-Author updates only their own rows:
-
-```toml
-[[permissions]]
-resourceName = "posts"
-role = "user"
-action = "update"
-fields = ["title", "body"]
-filters = [{ field = "author_id", operator = "eq", claim = "id" }]
-```
+> MCP tool calls carry no per-user identity. Filters or checks that use `claim = "id"` match nothing over Admin MCP. See [MCP](/docs/mcp/).
 
 ## Authenticating requests
 

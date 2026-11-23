@@ -7,22 +7,9 @@ next_href: /docs/rest-api/
 next_title: REST API
 ---
 
-## Two surfaces
+Charter exposes two Model Context Protocol (MCP) servers. Admin MCP is for building and operating the API. Resource MCP is for end-user agents that should only touch records under normal `/v1` permissions.
 
-Charter exposes two Model Context Protocol (MCP) servers:
-
-| Surface | stdio | HTTP | Who it acts as |
-| --- | --- | --- | --- |
-| **Admin MCP** | `charter mcp` | `/mcp` | Operator tools; record reads use `CHARTER_MCP_ROLE` |
-| **Resource MCP** | `charter mcp api` | `/v1/mcp` | The user behind your API key or access token |
-
-Admin MCP is for building and operating the API (schema, webhooks, users). Resource MCP is for end-user agents that should only touch records under normal `/v1` permissions.
-
-Both apply the database schema on stdio startup and run a job worker alongside the session. `charter serve` and `charter dev` mount both HTTP paths when MCP is enabled.
-
-## Admin MCP
-
-### Register a client
+To connect an operator agent in a few minutes, register Admin MCP with your client:
 
 ```sh
 claude mcp add acme-api -- charter mcp
@@ -42,6 +29,17 @@ For Claude Desktop:
   }
 }
 ```
+
+Both surfaces apply the database schema on stdio startup and run a job worker alongside the session. `charter serve` and `charter dev` mount both HTTP paths when MCP is enabled.
+
+## Two surfaces
+
+| Surface | stdio | HTTP | Who it acts as |
+| --- | --- | --- | --- |
+| **Admin MCP** | `charter mcp` | `/mcp` | Operator tools; record reads use `CHARTER_MCP_ROLE` |
+| **Resource MCP** | `charter mcp api` | `/v1/mcp` | The user behind your API key or access token |
+
+## Admin MCP
 
 ### Roles
 
@@ -68,7 +66,7 @@ Record CRUD only: `get_record`, `list_records`, `create_record`, `update_record`
 
 ### Auth
 
-Pass a Charter API key (`crt_…`) or a short-lived Bearer access token. Every tool call resolves that credential to a user and enforces that user's role and row filters — the same rules as REST `/v1`. Resource MCP does **not** use `CHARTER_MCP_ROLE`.
+Pass a Charter API key (`crt_…`) or a short-lived Bearer access token. Every tool call resolves that credential to a user and enforces that user's role and row filters, the same rules as REST `/v1`. Resource MCP does **not** use `CHARTER_MCP_ROLE`.
 
 ### Register a client (stdio)
 

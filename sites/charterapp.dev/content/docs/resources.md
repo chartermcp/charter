@@ -7,7 +7,32 @@ next_href: /docs/roles-and-permissions/
 next_title: Roles and permissions
 ---
 
-A resource is a named collection of records, like a table. You define its fields once in the [config file](/docs/config-file/). Charter then serves the same records over Representational State Transfer (REST), Model Context Protocol (MCP) and the CLI, with validation and permissions on every request.
+A resource is a named collection of records, much like a table. You define its fields once in the [config file](/docs/config-file/). Charter then serves the same records over Representational State Transfer (REST), Model Context Protocol (MCP), and the CLI, with validation and permissions on every request.
+
+To get a feel for the shape, here is a small resource with two fields:
+
+```toml
+[[resources]]
+name = "posts"
+description = "Blog posts"
+enabled = true
+fields = [
+  { field = "title", required = true, sortable = true, searchable = true },
+  { field = "author_id", required = true },
+]
+
+[[fields]]
+name = "title"
+type = "string"
+displayName = "Title"
+
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "users", type = "many-to-one", name = "author" }
+```
+
+You may import that file with `charter import config --apply`, or let `charter dev` watch `charter.toml` and apply saves for you. There is no admin console in the open release binary; manage resources with `charter import config`, or with `charter resources` and `charter fields`.
 
 ## What you get
 
@@ -20,8 +45,6 @@ Defining a resource gives you:
 - An audit ledger entry for every mutation
 - Matching webhooks when you subscribe to lifecycle events
 - Server-Sent Events on the same GET paths when `Accept` prefers `text/event-stream`
-
-Manage resources with `charter import config`, or with `charter resources` and `charter fields`. There is no admin console in the open release binary.
 
 ## Naming and flags
 
@@ -36,7 +59,7 @@ Resource names must start with a letter or underscore, use only letters, digits 
 
 ## System columns
 
-Every resource table includes these columns. Do not declare them as fields.
+Every resource table includes these columns. You should not declare them as fields.
 
 | Column | Role |
 | --- | --- |
@@ -65,7 +88,7 @@ Field definitions live in `[[fields]]` and are bound onto resources. Charter sup
 | `enum` | One of a fixed set of strings (`enumValues` required) |
 | `relation` | Foreign key to another resource |
 
-Optional metadata on a definition: `displayName`, `description`, and `contentType` (a display hint such as `plain_text`, `markdown`, `email` or `slug`). The registry accepts any short `contentType` string; the try-it docs form offers a fixed allowlist.
+You may also set optional metadata on a definition: `displayName`, `description`, and `contentType` (a display hint such as `plain_text`, `markdown`, `email` or `slug`). The registry accepts any short `contentType` string; the try-it docs form offers a fixed allowlist.
 
 ## Bindings
 
@@ -98,7 +121,7 @@ Rules that run on write:
 | `min` | `minValue`, `min_value` | number |
 | `max` | `maxValue`, `max_value` | number |
 
-Unknown rule names are rejected. There is no built-in `email` or `url` validator; use `pattern` when you need that shape.
+Unknown rule names are rejected. There is no built-in `email` or `url` validator; you may use `pattern` when you need that shape.
 
 ## Relations
 
@@ -139,7 +162,7 @@ Create, replace, update, and get return that same value in `attributes`, under t
 
 List and retrieve add `relationships` and `included` only when the query includes `include`. The relationship name is `name`, or the field name when `name` is omitted. A to-many linkage is an array of `{ "type", "id" }` objects. A to-one linkage is one of those objects, or `null`. See [REST API](/docs/rest-api/).
 
-## Where next
+## Next steps
 
 - [Roles and permissions](/docs/roles-and-permissions/) for who can read or write each field and row
 - [REST API](/docs/rest-api/) for list filters, sort and include

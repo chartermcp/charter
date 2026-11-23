@@ -7,7 +7,15 @@ next_href: /docs/webhooks/
 next_title: Webhooks
 ---
 
-Charter can stream record changes with Server-Sent Events (SSE) on the same URIs as the [REST API](/docs/rest-api/). The path stays `/v1/{resource}` or `/v1/{resource}/{id}`. The `Accept` header chooses the response shape.
+You may stream record changes with Server-Sent Events (SSE) on the same URIs as the [REST API](/docs/rest-api/). The path stays `/v1/{resource}` or `/v1/{resource}/{id}`. The `Accept` header chooses the response shape.
+
+To open a collection stream:
+
+```sh
+curl -N http://127.0.0.1:3000/v1/posts \
+  -H "Authorization: Bearer crt_…" \
+  -H "Accept: text/event-stream"
+```
 
 | Accept | Response |
 | --- | --- |
@@ -17,12 +25,6 @@ Charter can stream record changes with Server-Sent Events (SSE) on the same URIs
 Permissions, row scope, and field projection match a normal GET. List query filters shape the opening snapshot and which later lifecycle events are forwarded.
 
 ## Open a stream
-
-```sh
-curl -N http://127.0.0.1:3000/v1/posts \
-  -H "Authorization: Bearer crt_…" \
-  -H "Accept: text/event-stream"
-```
 
 For one record:
 
@@ -36,8 +38,8 @@ The response uses `Content-Type: text/event-stream` and `Cache-Control: no-cache
 
 ## Events
 
-1. **`snapshot`** — first event. The `data:` field is the same JSON:API document a normal GET would return (collection with `meta` for lists, or one resource for retrieve).
-2. **Lifecycle** — later events use the lifecycle name as the SSE `event:` field (`posts.created`, `posts.updated`, `posts.replaced`, `posts.deleted`). The `data:` JSON matches [webhook](/docs/webhooks/) payloads (`event`, `resource`, `id`, `before`, `after`, `actor`, `trace`). The SSE `id:` field is the record UUID.
+1. **`snapshot`**. First event. The `data:` field is the same JSON:API document a normal GET would return (collection with `meta` for lists, or one resource for retrieve).
+2. **Lifecycle**. Later events use the lifecycle name as the SSE `event:` field (`posts.created`, `posts.updated`, `posts.replaced`, `posts.deleted`). The `data:` JSON matches [webhook](/docs/webhooks/) payloads (`event`, `resource`, `id`, `before`, `after`, `actor`, `trace`). The SSE `id:` field is the record UUID.
 
 Collection streams receive events for that resource. Item streams receive events for that id only. Soft-deleted rows leave the stream after the `*.deleted` event.
 

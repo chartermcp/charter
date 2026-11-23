@@ -7,9 +7,11 @@ next_href: /docs/errors/
 next_title: Errors
 ---
 
-## How they load
+Charter needs almost no extra configuration for a local project. For most setups you may follow the [Quickstart](/docs/quickstart/) Compose file, or run `charter setup` then `charter dev`. Setup writes a Compose Postgres `DATABASE_URL` into `.env`. If that variable is still unset, `charter dev` derives a matching URL and starts Compose Postgres when needed, then listens on `127.0.0.1:3000`.
 
-For local use, follow the [Quickstart](/docs/quickstart/) Compose file, or run `charter setup` then `charter dev`. Setup writes a Compose Postgres `DATABASE_URL` into `.env`. If that variable is still unset, `charter dev` derives a matching URL and starts Compose Postgres when needed, then listens on `127.0.0.1:3000`.
+Of course, you may wish to review the variables below before you rely on Charter in production. The sections that follow group common paths first, then list every setting by topic.
+
+## How they load
 
 Before it parses arguments, `charter` loads one env file. It takes the path given to `--env-file`, then `CHARTER_ENV_FILE`, then `./.env` if that exists. A variable already set in your shell beats the same key in the file.
 
@@ -29,6 +31,17 @@ Many variables have a matching command-line flag, shown in brackets below. If yo
 - The email and password settings work differently. They match only the exact lowercase string given for each, and treat anything else as the default
 - Numbers are whole numbers. A bad value for a flag-backed or `serve`-only number stops startup with an error. A bad TTL or password length falls back to the default without a warning
 - Lists are comma-separated. Charter trims the spaces and drops blank entries
+
+## Common paths
+
+| Goal | Variables to set |
+| --- | --- |
+| Reach Postgres | `DATABASE_URL` (required for most commands; `charter dev` can derive it) |
+| Bind the HTTP server | `CHARTER_HOST`, `CHARTER_PORT`, and often `CHARTER_BASE_URL` |
+| Sign sessions in production | `COOKIE_SIGNING_KEY` (and optionally `TOKEN_SIGNING_KEY`) |
+| Create the first operator without a shell | `CHARTER_SETUP_TOKEN` |
+| Serve TLS directly | `CHARTER_TLS_CERT`, `CHARTER_TLS_KEY`, and often `CHARTER_HEALTH_ADDR` |
+| Export telemetry | `OTEL_EXPORTER_OTLP_ENDPOINT` (see [OpenTelemetry](/docs/opentelemetry/)) |
 
 ## Database
 
@@ -125,11 +138,11 @@ A provider turns on only when both its client ID and its secret are set. If eith
 
 Outbound email for organization invitations. Choose a mailer, set a From address, and configure that transport.
 
-- `MAIL_MAILER` — `smtp` or `log` (default; writes to logs)
-- `MAIL_FROM_ADDRESS` — required when `MAIL_MAILER=smtp`
-- `MAIL_FROM_NAME` — defaults to `Charter`
-- `MAIL_URL` — optional SMTP DSN; when set, wins over the host variables
-- `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SCHEME`, `MAIL_EHLO_DOMAIN` — SMTP settings
+- `MAIL_MAILER`: `smtp` or `log` (default; writes to logs)
+- `MAIL_FROM_ADDRESS`: required when `MAIL_MAILER=smtp`
+- `MAIL_FROM_NAME`: defaults to `Charter`
+- `MAIL_URL`: optional SMTP DSN; when set, wins over the host variables
+- `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SCHEME`, `MAIL_EHLO_DOMAIN`: SMTP settings
 
 Production Pro installs with invitations enabled need `MAIL_MAILER=smtp` and a valid From, or the server will not start.
 

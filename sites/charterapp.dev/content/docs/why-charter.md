@@ -17,13 +17,13 @@ Agents now call APIs too. An agent can use the API when the API lists its resour
 
 Charter exposes two Model Context Protocol (MCP) servers.
 
-Admin MCP (`charter mcp` and `/mcp`) is for operators. It creates resources, fields, permissions, and webhooks, and it lists users.
+Admin MCP (`charter mcp` and `/mcp`) is for operators. You may create resources, fields, permissions, and webhooks with it, and list users.
 
 Resource MCP (`charter mcp api` and `/v1/mcp`) is the automatic server for those resources. An end-user agent reads and writes records as that user, under the same roles as the Representational State Transfer (REST) API.
 
 ## Apply a config file
 
-You can describe resources, fields, validation, and permissions in one `charter.toml`. Put that file in version control if you want, or skip the file and change the API from the CLI or MCP. `charter export` writes the live definition. `charter import config` reads it, and an import without `--apply` lists what would change. When you have a file, apply it to the runtime, and the API updates.
+You may describe resources, fields, validation, and permissions in one `charter.toml`. Put that file in version control if you want, or skip the file and change the API from the CLI or MCP. `charter export` writes the live definition. `charter import config` reads it, and an import without `--apply` lists what would change. When you have a file, apply it to the runtime, and the API updates.
 
 ## Stop hand-writing your API.
 

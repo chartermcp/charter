@@ -7,6 +7,8 @@ next_href: /docs/environment-variables/
 next_title: Environment variables
 ---
 
+You may deploy Charter as a container on DigitalOcean App Platform with a managed Postgres database. App Platform terminates Transport Layer Security (TLS) in front of your service, so leave Charter's TLS flags unset and let `charter serve` listen in plain Hypertext Transfer Protocol (HTTP) on the port the platform forwards to.
+
 ## What you need
 
 - A DigitalOcean account with permission to create App Platform apps and Managed Databases
@@ -14,7 +16,7 @@ next_title: Environment variables
 - A Postgres cluster in the same region as the app (managed database for production)
 - Values for `COOKIE_SIGNING_KEY` and, later, a public URL for `CHARTER_BASE_URL`
 
-App Platform terminates Transport Layer Security (TLS) in front of your service. Leave Charter's TLS flags unset so `charter serve` listens in plain Hypertext Transfer Protocol (HTTP) on the port the platform forwards to. For a Virtual Private Server (VPS) where Charter terminates TLS itself, see [Install on Ubuntu](/docs/install-on-ubuntu/) and [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
+For a Virtual Private Server (VPS) where Charter terminates TLS itself, see [Install on Ubuntu](/docs/install-on-ubuntu/) and [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
 
 DigitalOcean documents [deploying from container images](https://docs.digitalocean.com/products/app-platform/how-to/deploy-from-container-images/) and [managed databases in App Platform](https://docs.digitalocean.com/products/app-platform/how-to/manage-databases/).
 

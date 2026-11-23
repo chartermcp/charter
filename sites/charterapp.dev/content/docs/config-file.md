@@ -9,6 +9,47 @@ next_title: Resources
 
 The config file is the only copy of your API definition. Charter reads it, applies it to the database, and serves Model Context Protocol (MCP), Representational State Transfer (REST), OpenAPI and docs from that definition. There is no schema version field. The file is TOML. The conventional name is `charter.toml`. A path ending in `.yaml` or `.yml` is refused.
 
+To get started, here is a minimal shape (see `examples/config.toml` in the release for a fuller sample):
+
+```toml
+[[resources]]
+name = "posts"
+description = "Blog posts"
+enabled = true
+fields = [
+  { field = "title", required = true, sortable = true, searchable = true },
+  { field = "author_id", required = true },
+]
+
+[[fields]]
+name = "title"
+type = "string"
+displayName = "Title"
+
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "users", type = "many-to-one", name = "author" }
+
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "read"
+fields = ["id", "title", "author_id"]
+```
+
+You may preview a live diff against the database without writing anything:
+
+```sh
+charter import config --path examples/config.toml
+```
+
+When you are ready, apply the upsert:
+
+```sh
+charter import config --path examples/config.toml --apply
+```
+
 > [!INFO]
 > Whole-registry import and export are CLI only. The HTTP registry at `/registry/...` is per-entity create, read, update and delete for operators, including the routes that attach a field to a resource. `/registry/ledger` is read-only.
 
@@ -32,18 +73,6 @@ Keys in the file use camelCase (`resourceName`, `allowAnonymousAccess`, `default
 TOML has no `null`. Omit optional keys rather than writing null. Floats such as `backoffMultiplier` must be written `2.0`, not `2`.
 
 ## Import and export
-
-Preview a live diff against the database (writes nothing):
-
-```sh
-charter import config --path examples/config.toml
-```
-
-Apply the upsert:
-
-```sh
-charter import config --path examples/config.toml --apply
-```
 
 Rows present in the database but missing from the file stay put unless you also pass `--prune --yes`. That combination deletes those live rows. Without `--apply`, nothing is written.
 
@@ -74,35 +103,6 @@ Pass `--no-watch`, or set `CHARTER_NO_WATCH`, to leave the file alone. `charter 
 > [!WARNING]
 > A file that does not parse is left in place, and the database is not changed.
 
-## Example
+## Next steps
 
-A minimal TOML shape (see `examples/config.toml` in the release for a fuller sample):
-
-```toml
-[[resources]]
-name = "posts"
-description = "Blog posts"
-enabled = true
-fields = [
-  { field = "title", required = true, sortable = true, searchable = true },
-  { field = "author_id", required = true },
-]
-
-[[fields]]
-name = "title"
-type = "string"
-displayName = "Title"
-
-[[fields]]
-name = "author_id"
-type = "relation"
-relations = { resource = "users", type = "many-to-one", name = "author" }
-
-[[permissions]]
-resourceName = "posts"
-role = "user"
-action = "read"
-fields = ["id", "title", "author_id"]
-```
-
-Next, see [Resources](/docs/resources/) for field types and bindings, and [Roles and permissions](/docs/roles-and-permissions/) for the three-layer permission model.
+See [Resources](/docs/resources/) for field types and bindings, and [Roles and permissions](/docs/roles-and-permissions/) for the three-layer permission model.

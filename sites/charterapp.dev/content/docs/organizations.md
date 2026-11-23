@@ -9,6 +9,17 @@ next_title: Invitations
 
 Organizations are a Pro feature. They live on one Charter deployment (not as `/v1` app data). Free installs keep a flat user list.
 
+To create an organization once the feature is on, an instance operator may call:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/orgs \
+  -H "Authorization: Bearer crt_…" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Acme"}'
+```
+
+Authenticate with the same session cookie, API key, or access token as the rest of Charter. After that, you may invite people ([Invitations](/docs/invitations/)) or configure organization OpenID Connect ([SSO](/docs/sso/)).
+
 ## Turn it on or off
 
 Organizations mount when the license key allows them. To leave `/api/orgs` unmounted:
@@ -35,13 +46,17 @@ Instance operators (`admin_since`) can always manage every organization.
 
 ## HTTP API
 
-Routes mount under `/api/orgs` when the feature is on. Authenticate with the same session cookie, API key, or access token as the rest of Charter.
+Routes mount under `/api/orgs` when the feature is on.
 
 Common calls:
 
-- `GET /api/orgs` / `POST /api/orgs` — list or create (operators)
-- `GET|PATCH|DELETE /api/orgs/{id}` — read, update, delete
-- `GET|POST /api/orgs/{id}/members` — list or add an existing user by email
-- `PATCH|DELETE /api/orgs/{id}/members/{userId}` — change role or remove
+- `GET /api/orgs` / `POST /api/orgs`: list or create (operators)
+- `GET|PATCH|DELETE /api/orgs/{id}`: read, update, delete
+- `GET|POST /api/orgs/{id}/members`: list or add an existing user by email
+- `PATCH|DELETE /api/orgs/{id}/members/{userId}`: change role or remove
 
-See also [Invitations](/docs/invitations/) and [SSO](/docs/sso/).
+## Next steps
+
+- [Invitations](/docs/invitations/) to bring people in by email
+- [SSO](/docs/sso/) for organization OpenID Connect
+- [Mail](/docs/mail/) for the outbound invitation transport

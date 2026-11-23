@@ -7,7 +7,7 @@ next_href: /docs/environment-variables/
 next_title: Environment variables
 ---
 
-Charter can send telemetry over the OpenTelemetry Protocol (OTLP). When you set an export endpoint, every request gets a span, and Charter records request and database query counts and durations. Leave the endpoint unset and Charter only writes logs to standard error.
+You may send Charter telemetry over the OpenTelemetry Protocol (OTLP). When you set an export endpoint, every request gets a span, and Charter records request and database query counts and durations. Leave the endpoint unset and Charter only writes logs to standard error.
 
 > [!INFO]
 > OpenTelemetry ships in the free binary. The variable list is also under [Environment variables](/docs/environment-variables/).
@@ -52,7 +52,7 @@ Open [http://localhost:4000](http://localhost:4000) after the container is healt
 
 ### Your own collector
 
-Point Charter at any OTLP endpoint your operator team already runs. Use the base URL the SDK expects for that protocol, for example `http://otel-collector:4317` for gRPC inside a private network.
+Of course, you are free to point Charter at any OTLP endpoint your operator team already runs. Use the base URL the SDK expects for that protocol, for example `http://otel-collector:4317` for gRPC inside a private network.
 
 > [!WARNING]
 > Charter refuses non-public webhook targets by default, but OTLP export follows whatever URL you set. Only use endpoints you trust on networks you control.
@@ -79,8 +79,8 @@ Charter always sets `service.name` to `charter`, so `OTEL_SERVICE_NAME` has no e
 
 ## Optional settings
 
-- `RUST_LOG` — filter what goes to logs (and into the log exporter when OTLP is on). Examples: `info`, `info,charter_server=debug`. A valid value overrides `-v`.
-- `CHARTER_OTEL_CAPTURE_SQL` — when truthy, attaches SQL text on database spans. Off by default because query text can include values from your rows.
+- `RUST_LOG`: filter what goes to logs (and into the log exporter when OTLP is on). Examples: `info`, `info,charter_server=debug`. A valid value overrides `-v`.
+- `CHARTER_OTEL_CAPTURE_SQL`: when truthy, attaches SQL text on database spans. Off by default because query text can include values from your rows.
 - Standard `OTEL_EXPORTER_OTLP_*` headers, protocol, timeout, and compression variables from the OpenTelemetry SDK also apply.
 
 Full reference: [Environment variables](/docs/environment-variables/).

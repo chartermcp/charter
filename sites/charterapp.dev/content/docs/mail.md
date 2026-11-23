@@ -9,14 +9,7 @@ next_title: Environment variables
 
 Charter sends outbound email for organization invitations. Configuration mirrors Laravel’s mail environment variables.
 
-## Choose a mailer
-
-| `MAIL_MAILER` | Behavior |
-| --- | --- |
-| `log` (default) | Writes the message to tracing; nothing leaves the process |
-| `smtp` | Sends through SMTP (including an Amazon Simple Email Service SMTP endpoint) |
-
-Set a global From for SMTP:
+For local work you may leave the default `log` mailer, which writes the message to tracing and sends nothing. When you are ready for real delivery, switch to SMTP:
 
 ```sh
 MAIL_MAILER=smtp
@@ -28,6 +21,16 @@ MAIL_USERNAME=…
 MAIL_PASSWORD=…
 ```
 
-You can also pass `MAIL_URL=smtp://user:pass@host:587` (or `smtps://` for implicit TLS). See [Environment variables](/docs/environment-variables/) for the full list.
+## Choose a mailer
+
+| `MAIL_MAILER` | Behavior |
+| --- | --- |
+| `log` (default) | Writes the message to tracing; nothing leaves the process |
+| `smtp` | Sends through SMTP (including an Amazon Simple Email Service SMTP endpoint) |
+
+You may also pass `MAIL_URL=smtp://user:pass@host:587` (or `smtps://` for implicit TLS). See [Environment variables](/docs/environment-variables/) for the full list.
+
+> [!WARNING]
+> Production Pro installs with invitations enabled need `MAIL_MAILER=smtp` and a valid From address, or the server will not start.
 
 Delivery runs on the `mail` background queue. Keep the embedded worker on, or run `charter work`.

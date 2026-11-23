@@ -1,9 +1,14 @@
 # Environment variable reference
 
-Every setting Charter reads from the environment, where it reads it, and what happens when it is unset.
-For local work, run `charter setup` (writes a Compose Postgres `DATABASE_URL`) then `charter
-dev` (starts Compose Postgres when needed). Other database-backed commands require
-`DATABASE_URL`.
+Every setting Charter reads from the environment, where it reads it, and what happens when it is
+unset. Charter needs almost no extra configuration for a local project. For most setups you may
+run `charter setup` (writes a Compose Postgres `DATABASE_URL`) then `charter dev` (starts Compose
+Postgres when needed). Other database-backed commands require `DATABASE_URL`.
+
+Of course, you may wish to review the tables below before you rely on Charter in production. The
+marketing-site companion is
+[Environment variables](https://charterapp.dev/docs/environment-variables/); this file keeps the
+exhaustive reference for contributors and operators.
 
 `charter` loads an env file before it parses arguments, then reads `std::env` as usual. A variable
 already set in the real environment wins over the same key in the file, so exporting in your shell
@@ -19,6 +24,17 @@ applies to the implicit `./.env` too. `KEY=` leaves the variable *unset* rather 
 the empty string, so a placeholder line in a template does not turn into a parse failure.
 
 `.env.example` in the repo root lists most of these with their defaults commented out.
+
+## Common paths
+
+| Goal | Variables to set |
+| --- | --- |
+| Reach Postgres | `DATABASE_URL` (required for most commands; `charter dev` can derive it) |
+| Bind the HTTP server | `CHARTER_HOST`, `CHARTER_PORT`, and often `CHARTER_BASE_URL` |
+| Sign sessions in production | `COOKIE_SIGNING_KEY` (and optionally `TOKEN_SIGNING_KEY`) |
+| Create the first operator without a shell | `CHARTER_SETUP_TOKEN` |
+| Serve TLS directly | `CHARTER_TLS_CERT`, `CHARTER_TLS_KEY`, and often `CHARTER_HEALTH_ADDR` |
+| Export telemetry | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
 ## How values are parsed
 

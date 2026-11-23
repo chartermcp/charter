@@ -7,6 +7,8 @@ next_href: /docs/mutual-tls-cloudflare/
 next_title: Mutual TLS with Cloudflare
 ---
 
+You may install Charter on an Ubuntu Virtual Private Server (VPS) and supervise it with systemd. By the end of this page the binary listens on port 3000 and restarts on boot.
+
 ## What you need
 
 - An Ubuntu server (22.04 LTS or newer) that can accept traffic from the public internet
@@ -48,7 +50,7 @@ Confirm the install:
 charter --version
 ```
 
-Import your API with `charter import config --path charter.toml --apply`. Production runs `charter serve`. `charter dev` is the local command from the [Quickstart](/docs/quickstart/).
+You may import your API with `charter import config --path charter.toml --apply`. Production runs `charter serve`. `charter dev` is the local command from the [Quickstart](/docs/quickstart/).
 
 ## Supervise with systemd
 

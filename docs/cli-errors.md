@@ -1,18 +1,22 @@
 # CLI error reference
 
-Every `charter` failure carries a dotted error code, a one-line summary, and, where there is
-something concrete to do, a numbered list of next steps. The code also picks the process exit
-code, so a script can branch on the class of failure without parsing text.
+Don't worry if a `charter` command fails while you explore. Every failure carries a dotted error
+code, a one-line summary, and, where there is something concrete to do, a numbered list of next
+steps. The code also picks the process exit code, so a script may branch on the class of failure
+without parsing text.
 
 `Code` in `crates/cli/src/error.rs` defines them. The code string and the exit code are both
 exhaustive `const fn` matches with no wildcard arm, so nobody can add a variant without
 deciding both. A test asserts every variant has a row in this file.
 
+The marketing-site overview of REST, CLI, and MCP shapes is
+[Errors](https://charterapp.dev/docs/errors/).
+
 ## Reading an error
 
 Failures print to stderr, never stdout, including under `--json`. A failed command produces no
 result, so `charter resources ls --json > out.json` leaves `out.json` empty rather than writing
-an error object where a script expects a list. Branch on the exit code instead.
+an error object where a script expects a list. You should branch on the exit code instead.
 
 The human form is an indented block with no color:
 

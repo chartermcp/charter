@@ -7,6 +7,8 @@ next_href: /docs/config-file/
 next_title: Config file
 ---
 
+To get a local Charter project running, you will start Postgres and Charter from one Compose file, connect an operator agent, and commit the `charter.toml` the agent writes. By the end of this page you will have a live API on `http://localhost:3000`.
+
 ## What you need
 
 - [Docker Engine](https://docs.docker.com/engine/install/)
@@ -19,7 +21,7 @@ docker --version
 docker compose version
 ```
 
-Run the commands in bash or zsh. To install a `charter` binary on the host instead, use [Run Charter on the host](#run-charter-on-the-host).
+Run the commands in bash or zsh. Of course, you are free to install a `charter` binary on the host instead; see [Run Charter on the host](#run-charter-on-the-host).
 
 ## Create the project
 
@@ -27,7 +29,7 @@ Run the commands in bash or zsh. To install a `charter` binary on the host inste
 mkdir acme-api && cd acme-api
 ```
 
-Create `compose.yaml` in that directory. Pin the image to a release from [Install](/docs/install/). Prerelease tags use the exact version. `latest` only moves for stable releases.
+Create `compose.yaml` in that directory. You should pin the image to a release from [Install](/docs/install/). Prerelease tags use the exact version. `latest` only moves for stable releases.
 
 ```yaml
 services:

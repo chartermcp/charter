@@ -9,6 +9,23 @@ next_title: Mail
 
 Single sign-on (SSO) on Pro uses OpenID Connect (OIDC) for one organization at a time. Security Assertion Markup Language (SAML) federation stays on the Enterprise plan.
 
+To wire a provider, an org owner or admin may upsert settings with `PUT /api/orgs/{id}/sso`:
+
+```sh
+curl -X PUT http://127.0.0.1:3000/api/orgs/{id}/sso \
+  -H "Authorization: Bearer crt_…" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "issuer": "https://idp.example.com",
+    "clientId": "…",
+    "clientSecret": "…",
+    "domains": ["example.com"],
+    "enabled": true
+  }'
+```
+
+Charter loads `/.well-known/openid-configuration` from a public host; the same SSRF rules as webhooks apply. After that, people may start sign-in at `GET /api/orgs/sso/authorize?domain=example.com`.
+
 ## Turn it on or off
 
 SSO is on by default when organizations are on. Disable with:
@@ -23,10 +40,10 @@ charter serve --no-sso
 
 Org owners and admins upsert settings with `PUT /api/orgs/{id}/sso`:
 
-- `issuer` — OIDC issuer URL (Charter loads `/.well-known/openid-configuration` from a public host; the same SSRF rules as webhooks apply)
-- `clientId` / `clientSecret` — confidential client credentials
-- `domains` — email domains that map to this org (required when `enabled` is true)
-- `enabled` — whether login is live
+- `issuer`: OIDC issuer URL (Charter loads `/.well-known/openid-configuration` from a public host; the same SSRF rules as webhooks apply)
+- `clientId` / `clientSecret`: confidential client credentials
+- `domains`: email domains that map to this org (required when `enabled` is true)
+- `enabled`: whether login is live
 
 Read with `GET /api/orgs/{id}/sso`. Delete with `DELETE /api/orgs/{id}/sso`.
 

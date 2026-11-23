@@ -5,7 +5,7 @@ lead: Each validation and request error has a code you can look up.
 description: Charter error shapes on REST, the CLI and MCP.
 ---
 
-Charter returns a machine-readable `code` on every failure so clients and scripts can branch without parsing free text. The shape differs by interface.
+Charter returns a machine-readable `code` on every failure so clients and scripts can branch without parsing free text. The shape differs by interface. Don't worry if you hit an error while exploring: the codes below map each failure to a stable name you may handle in code.
 
 ## REST
 

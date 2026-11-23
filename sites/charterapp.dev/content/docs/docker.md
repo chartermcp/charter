@@ -7,7 +7,7 @@ next_href: /docs/install-on-ubuntu/
 next_title: Install on Ubuntu
 ---
 
-This guide runs the Charter container image and a Postgres database with Docker Compose. The image entrypoint is the `charter` binary; the default command is `charter serve`.
+You may run the Charter container image and a Postgres database with Docker Compose. The image entrypoint is the `charter` binary; the default command is `charter serve`.
 
 > [!INFO]
 > Prefer a binary on the host with systemd? See [Install on Ubuntu](/docs/install-on-ubuntu/). For Cloudflare Authenticated Origin Pulls, continue with [Mutual TLS with Cloudflare](/docs/mutual-tls-cloudflare/).
@@ -27,7 +27,7 @@ docker compose version
 
 ## Step 1: Create a Compose file
 
-In an empty directory, create `compose.yaml`. Pin the image to a release from [Install](/docs/install/). Prerelease tags use the exact version only; `latest` tracks stable releases.
+In an empty directory, create `compose.yaml`. You should pin the image to a release from [Install](/docs/install/). Prerelease tags use the exact version only; `latest` tracks stable releases.
 
 ```yaml
 services:
@@ -106,7 +106,7 @@ curl -sS http://localhost:3000/readyz
 
 ## Apply your config
 
-The schema is not baked into the image. After the stack is up, import a config the same way you would on a host binary. From a machine that can reach the database URL in Compose, or by running a one-off container on the same network:
+The schema is not baked into the image. After the stack is up, you may import a config the same way you would on a host binary. From a machine that can reach the database URL in Compose, or by running a one-off container on the same network:
 
 ```sh
 docker compose run --rm \
