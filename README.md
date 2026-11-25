@@ -119,11 +119,11 @@ Credentials in files written by `charter setup` (and in the root `compose.yaml` 
 ## Website
 
 The marketing site and docs at [charterapp.dev](https://charterapp.dev) live in
-[`sites/charterapp.dev/`](sites/charterapp.dev/). It is a separate Cargo package,
-not a workspace member. The docs for your own API are still served by the
+[`www/`](www/) (Laravel: accounts, annual Pro licenses via Cashier, docs, changelog).
+[`sites/charterapp.dev/`](sites/charterapp.dev/) is the superseded Topcoat app, kept until
+Laravel Cloud is pointed at `www/`. The docs for your own API are still served by the
 runtime at `/docs`, as described above. For site work, use `just site-dev`
-and `just site-verify`. Production deploys from `main` on Laravel Cloud.
-See [`sites/charterapp.dev/DEPLOY.md`](sites/charterapp.dev/DEPLOY.md).
+and `just site-verify`. See [`www/README.md`](www/README.md).
 
 ## Observability
 

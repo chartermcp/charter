@@ -1,4 +1,9 @@
-# License server
+# License server (superseded)
+
+> **Superseded by [`www/`](../www/).** Accounts, Stripe Cashier checkout, webhooks,
+> and PASETO minting now live in the Laravel marketing app. Keep this Charter
+> project and `crates/license_signer` only for reference until production traffic
+> uses `www/`.
 
 This directory is a Charter project for selling Charter. Signup and the stored license key are ordinary Charter records. Payment is Stripe. A separate signer process creates the key.
 

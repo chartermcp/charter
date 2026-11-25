@@ -1,9 +1,13 @@
-# Charter site
+# Charter site (superseded)
+
+> **Superseded by [`www/`](../../www/).** New marketing, docs, accounts, and
+> license purchases land in the Laravel app. Keep this Topcoat package only
+> until Laravel Cloud is cut over to `www/`.
 
 The marketing site and docs for Charter, the API runtime built for MCP.
 
 It lives in the [snaapi/charter](https://github.com/snaapi/charter) monorepo at
-`sites/charterapp.dev/`. It is built with Topcoat (Rust SSR) and deployed on
+`sites/charterapp.dev/`. It is built with Topcoat (Rust SSR) and was deployed on
 Laravel Cloud at https://charterapp.dev.
 
 This package is not a member of the root Cargo workspace, because it pins

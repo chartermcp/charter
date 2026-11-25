@@ -119,13 +119,14 @@ clean:
 # --- marketing site (sites/charterapp.dev; not a Cargo workspace member) ----
 
 site := "sites/charterapp.dev"
-site_cli_md := site / "content/docs/cli.md"
+www := "www"
+site_cli_md := www / "content/docs/cli.md"
 
 # Regenerate the website CLI reference from the live clap definition.
 site-cli-ref:
     cargo run --locked --quiet --bin charter -- dump-cli --format markdown --output {{ site_cli_md }}
 
-# Fail if content/docs/cli.md is out of date with the binary.
+# Fail if www/content/docs/cli.md is out of date with the binary.
 site-cli-ref-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -133,41 +134,48 @@ site-cli-ref-check:
     trap 'rm -f "$tmp"' EXIT
     cargo run --locked --quiet --bin charter -- dump-cli --format markdown --output "$tmp"
     if ! diff -u {{ site_cli_md }} "$tmp"; then
-        echo "sites/charterapp.dev/content/docs/cli.md is stale; run: just site-cli-ref" >&2
+        echo "www/content/docs/cli.md is stale; run: just site-cli-ref" >&2
         exit 1
     fi
 
-# Copy root CHANGELOG.md into the site package.
+# Copy root CHANGELOG.md into the Laravel site package.
 site-sync-changelog:
-    bash {{ site }}/scripts/sync-changelog.sh
+    cd {{ www }} && php artisan charter:sync-changelog
 
-# Local Topcoat dev server for the marketing site.
+# Local Laravel marketing site (www/).
 site-dev: site-sync-changelog
     #!/usr/bin/env bash
     set -euo pipefail
+    cd {{ www }}
+    composer run dev
+
+# Build frontend assets for www/.
+site-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ www }}
+    npm ci --ignore-scripts
+    npm run build
+
+# Format and test the Laravel marketing site. Does not deploy.
+site-verify:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ www }}
+    vendor/bin/pint --test
+    php artisan test
+
+# Production will deploy www/ on Laravel Cloud. Topcoat site is superseded.
+site-deploy:
+    @echo "Deploy www/ on Laravel Cloud (app root www). See www/README.md. sites/charterapp.dev is superseded."
+
+# Legacy Topcoat site (superseded by www/). Kept until Cloud cutover.
+legacy-site-dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cd {{ site }}
-    # A different CLI writes a bundle this runtime does not serve.
     if ! topcoat --version 2>/dev/null | grep -qx 'topcoat 0.12.0'; then
         cargo install topcoat-cli --version 0.12.0 --locked --force
     fi
     topcoat asset bundle
     topcoat dev
-
-# Release binary and dist/assets, same steps Laravel Cloud runs.
-site-build:
-    bash {{ site }}/scripts/cloud-build.sh
-
-# Format, lint, and test the marketing site. Does not deploy.
-site-verify:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{ site }}
-    bash -n scripts/cloud-build.sh
-    bash scripts/cloud-build-test.sh
-    cargo fmt --check
-    cargo clippy --locked -- -D warnings
-    cargo test --locked
-
-# Production deploys from main on Laravel Cloud. See sites/charterapp.dev/DEPLOY.md.
-site-deploy:
-    @echo "Laravel Cloud deploys sites/charterapp.dev from main. See sites/charterapp.dev/DEPLOY.md"

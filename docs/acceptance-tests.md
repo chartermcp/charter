@@ -2721,7 +2721,7 @@ These are out of this document on purpose.
 - SQLite URLs. The product path is Postgres. The old `sqlite_smoke` scenarios were removed with SQLite support.
 - Automating this file into `cargo test` or CI.
 - In-process Tower, migration-adoption, queue-transaction rollback, and "every error code is documented" audits from the cookbook's Non-HTTP section. Use them as developer tests, not as this pass.
-- Marketing sites (`sites/charterapp.dev`, `www/`). They are not the API binary. `/` on the API is not the marketing homepage.
+- Marketing site (`www/`; legacy Topcoat under `sites/charterapp.dev`). They are not the API binary. `/` on the API is not the marketing homepage.
 - An inbound webhook URL. Delivery is outbound only.
 - Admin MCP `update_webhook`. Update is CLI and `PATCH /registry/webhooks/{id}`.
 - Granting the `import` action from `charter permissions create` or `POST /registry/permissions`. Use `import config`.

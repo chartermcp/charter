@@ -20,7 +20,25 @@
         "rule": "overused-font",
         "value": "geist",
         "createdAt": "2026-10-05T03:45:11.697Z",
-        "reason": "User confirmed: the Kiln plan keeps Geist as the only UI face."
+        "reason": "user confirmed: port Signal Lamp / sites/charterapp.dev brand fonts"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-11-25T21:16:36.976Z",
+        "reason": "user confirmed: port Signal Lamp / sites/charterapp.dev brand fonts"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist mono",
+        "createdAt": "2026-11-25T21:16:36.982Z",
+        "reason": "declared in sites/charterapp.dev/DESIGN.md typography; www inherits Signal Lamp"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist",
+        "createdAt": "2026-11-25T21:16:36.987Z",
+        "reason": "declared in sites/charterapp.dev/DESIGN.md typography; www inherits Signal Lamp"
       }
     ]
   }
