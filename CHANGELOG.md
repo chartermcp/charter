@@ -10,6 +10,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Docs pages on charterapp.dev now have a Copy page control for Markdown, the page link, and ChatGPT or Claude, and each article is also available as raw Markdown at `/docs/{slug}.md`.
 - Added `CHARTER_SETUP_TOKEN` on `charter serve`. With that secret, `/setup` creates the first operator and shows an API key once. The secret cannot be used again. When the variable is unset, `/setup` is not served.
 
 ### Changed
