@@ -4,10 +4,11 @@ Internal reference for product features and which plan includes them. **Not publ
 
 Plans are cumulative: Pro includes Charter; Enterprise includes Pro. Features tagged `Coming soon` are not assigned to a plan yet.
 
-Source brief: Paid Features (Oct 2026). The hidden `/pricing/` page lists Free and Pro only (noindex, no nav link). Enterprise stays in this directory and is not on that page yet.
+Source brief: Paid Features (Oct 2026). List prices and the Enterprise quote floor are locked in [pricing.md](pricing.md). The hidden `/pricing/` page lists Free and Pro only (noindex, no nav link). Enterprise stays in this directory and is not on that page yet.
 
 | Index | Plan | Description |
 | --- | --- | --- |
+| [pricing](pricing.md) | Commercial | Pro **$499** / **$299** renews; Enterprise custom (~**$5k+/yr** floor) |
 | [001](001-api-engine.md) | Charter | API engine — REST, docs, MCP, users and permissions |
 | [002](002-terminal-console.md) | Charter | Terminal console — operate the runtime from the CLI |
 | [014](014-opentelemetry.md) | Charter | OpenTelemetry traces and metrics |

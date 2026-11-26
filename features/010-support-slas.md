@@ -17,4 +17,4 @@ Enterprises get defined response times and a support path tied to their producti
 
 ## Plan
 
-**Enterprise**.
+**Enterprise**. Custom quotes only; see [pricing.md](pricing.md) for the ~$5k+/year floor so Pro stays self-serve.

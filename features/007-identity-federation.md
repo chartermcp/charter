@@ -17,4 +17,4 @@ Enterprises plug Charter into existing identity infrastructure and compliance re
 
 ## Plan
 
-**Enterprise**.
+**Enterprise**. Sold only on custom quotes (see [pricing.md](pricing.md)).
