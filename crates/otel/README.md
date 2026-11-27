@@ -115,14 +115,26 @@ assert_eq!(
 
 ## Emitted metrics
 
+Built-in instruments (every request / query):
+
 | Name | Kind | Attributes |
 | --- | --- | --- |
 | `charter.http.requests` | counter | `http.method`, `http.route`, `http.status_code` |
 | `charter.http.request.duration` | histogram (ms) | same |
-| `charter.db.queries` | counter | `db.operation`, `db.sql.table` |
+| `charter.db.queries` | counter | `db.operation`, `db.sql.table` (when known) |
 | `charter.db.query.duration` | histogram (ms) | same |
 
+CSV import jobs also emit ad-hoc instruments through the `Telemetry` escape hatches:
+
+| Name | Kind | Attributes |
+| --- | --- | --- |
+| `csv.import.rows.success` | counter | `resource` |
+| `csv.import.rows.failed` | counter | `resource`, `error_kind` |
+| `csv.import.job.duration_ms` | histogram (ms) | `resource` |
+
 Anything else is an ad-hoc metric emitted through `add_to_counter` / `record_histogram` / `set_gauge`.
+
+On a Prometheus backend (including the Compose `lgtm` stack), these typically appear as `charter_http_requests_total`, `charter_http_request_duration_{bucket,sum,count}`, `charter_db_queries_total`, `charter_db_query_duration_{bucket,sum,count}`, and the matching `csv_import_*` series. Duration values are still milliseconds; the Prom name does not add a `_milliseconds_` suffix.
 
 ## Building the real handle
 
@@ -209,20 +221,23 @@ Gated behind the default-on `axum` feature; depend on `otel` with `default-featu
 
 ## Local stack
 
-The repo's [compose.yaml](../../compose.yaml) ships a Jaeger 2.x container that embeds an OTLP collector. Bring it up alongside Postgres:
+The repo's [compose.yaml](../../compose.yaml) ships Grafana's `otel-lgtm` image (OpenTelemetry Collector + Prometheus + Tempo + Loki + Grafana) alongside Postgres. Bring it up:
 
 ```sh
 docker compose up -d
 ```
 
-- **Jaeger UI** → http://localhost:16686 (traces)
-- OTLP gRPC → `localhost:4317`
-- OTLP HTTP → `localhost:4318`
+| Port | Use |
+| --- | --- |
+| `4317` | OTLP gRPC |
+| `4318` | OTLP HTTP |
+| `4000` | Grafana UI |
+| `9090` | Prometheus API |
+| `3200` | Tempo API |
 
-**Jaeger v2's default OTLP config only accepts traces.** If you push metrics or logs to it the SDK logs `gRPC code: Unimplemented` for every batch. Either:
+Point Charter at the collector with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`. The LGTM stack accepts traces, metrics, and logs, so you do not need `.disable_metrics()` / `.disable_logs()` for local smoke tests.
 
-- call `.disable_metrics().disable_logs()` on the builder (what `charter serve` does), or
-- swap Jaeger for a full OTel Collector with pipelines for all three signals and route traces from the collector into Jaeger.
+Public setup guide: [OpenTelemetry](https://charterapp.dev/docs/opentelemetry/).
 
 ## Shutdown
 

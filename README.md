@@ -127,7 +127,7 @@ and `just site-verify`. See [`www/README.md`](www/README.md).
 
 ## Observability
 
-Charter has OpenTelemetry support built in. Every request gets a trace span tagged with its route, resource, action, role and error code, and Charter records request and database-query counts and durations, all without you adding any instrumentation. Set `CHARTER_OTEL_CAPTURE_SQL` to put the SQL text on query spans.
+Charter has OpenTelemetry support built in. Every request gets a trace span tagged with its route, resource, action, role and error code. Charter also records `charter.http.requests` / `charter.http.request.duration` and `charter.db.queries` / `charter.db.query.duration` (CSV import jobs add `csv.import.*`), all without you adding any instrumentation. Set `CHARTER_OTEL_CAPTURE_SQL` to put the SQL text on query spans. See [OpenTelemetry](https://charterapp.dev/docs/opentelemetry/) for the full metric table and local Compose setup.
 
 ## Deployment
 

@@ -45,7 +45,7 @@ charter dev
 - **Events and webhooks.** Create, update, replace, and delete emit a lifecycle event with before/after state and the actor. Subscriptions match wildcards (`*`, `posts.*`, `*.created`) and retry with backoff.
 - **Background jobs.** A database-backed queue with a queue per job type, retry with backoff, and a lock so a job does not run twice at once.
 - **MCP.** An MCP server is built in. The schema operations it offers (resources, fields, permissions, webhooks) are also on the CLI; records are read over MCP or REST.
-- **OpenTelemetry.** Request traces tagged with route, resource, action, role and error code, plus request and database-query metrics, without extra instrumentation.
+- **OpenTelemetry.** Request traces tagged with route, resource, action, role and error code, plus `charter.http.*` and `charter.db.*` metrics (and `csv.import.*` on import jobs), without extra instrumentation.
 - **One binary.** A single static binary. A container is optional.
 
 ## Documentation

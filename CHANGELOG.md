@@ -17,6 +17,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - The homepage now treats `charter.toml` as optional for version control and GitOps, instead of the only way to change the API.
 - The quickstart now starts a local project from one `compose.yaml` that runs Charter and Postgres together. The published port binds `127.0.0.1` so the seeded password and API key stay on this machine.
+- The OpenTelemetry docs now list the exact metric names Charter emits (`charter.http.*`, `charter.db.*`, and `csv.import.*`), including attributes.
 
 ## [1.0.0-alpha.5] - 2026-11-14
 

@@ -2676,11 +2676,11 @@ curl -sS -D- -X OPTIONS "$BASE/v1/posts" \
 
 ### AT-X-007 OpenTelemetry smoke
 
-**Preconditions.** `OTEL_EXPORTER_OTLP_ENDPOINT` pointed at a collector. `charter setup`'s `compose.yaml` includes an `lgtm` service on OTLP gRPC port 4317 when you use that stack.
+**Preconditions.** `OTEL_EXPORTER_OTLP_ENDPOINT` pointed at a collector. `charter setup`'s `compose.yaml` includes an `lgtm` service on OTLP gRPC port 4317 when you use that stack. Prometheus on that stack listens on host port `9090`.
 
-**Steps.** Set the endpoint. Restart. `GET /healthz` and `GET /v1/posts`.
+**Steps.** Set the endpoint. Restart. `GET /healthz` and `GET /v1/posts`. Wait about ten seconds for the metrics export interval.
 
-**Expected.** The process starts even if the collector is down (warning, then stderr logs). With the collector up, a span arrives with `service.name` and `service.version` set by Charter. `db.query.text` is present only when `CHARTER_OTEL_CAPTURE_SQL=true`.
+**Expected.** The process starts even if the collector is down (warning, then stderr logs). With the collector up, a span arrives with `service.name` and `service.version` set by Charter. `db.query.text` is present only when `CHARTER_OTEL_CAPTURE_SQL=true`. Metrics arrive for `charter.http.requests`, `charter.http.request.duration`, `charter.db.queries`, and `charter.db.query.duration`. On the `lgtm` Prometheus API those appear as `charter_http_requests_total`, `charter_http_request_duration_{bucket,sum,count}`, `charter_db_queries_total`, and `charter_db_query_duration_{bucket,sum,count}` (no `_milliseconds_` suffix).
 
 **Negative.** `OTEL_SERVICE_NAME` does not override `service.name`.
 
