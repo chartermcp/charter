@@ -27,6 +27,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 ### Fixed
 
 - Filters on many-to-many (and one-to-many) relation fields now match junction / child membership instead of an empty JSON `data` key, so `tags__eq` / `tags__in` return linked rows.
+- Create now applies each binding's `defaultValue` even when that field is outside the role's create allow-list, so values such as `parse_status=pending` stamp on insert when users cannot write the field.
 
 ## [1.0.0-alpha.5] - 2026-11-14
 

@@ -347,7 +347,25 @@ fn rule_usize(obj: &Map<String, Value>) -> Option<usize> {
 mod tests {
     use serde_json::{Map, json};
 
-    use super::{apply_generated, slugify};
+    use super::{apply_defaults, apply_generated, slugify};
+
+    fn field(name: &str, default: Option<&serde_json::Value>) -> crate::db::ResourceField {
+        serde_json::from_value(json!({
+            "id": "00000000-0000-0000-0000-000000000000",
+            "field_id": "00000000-0000-0000-0000-000000000000",
+            "resource_id": "00000000-0000-0000-0000-000000000000",
+            "name": name,
+            "field_type": "string",
+            "required": false,
+            "sortable": false,
+            "searchable": false,
+            "is_unique": false,
+            "default_value": default,
+            "created_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-01-01T00:00:00Z",
+        }))
+        .expect("field")
+    }
 
     #[test]
     fn slugify_collapses_punctuation() {
@@ -382,5 +400,24 @@ mod tests {
         attrs.insert("slug".to_owned(), json!("forged"));
         apply_generated(&[field], &mut attrs);
         assert_eq!(attrs.get("slug"), Some(&json!("post-hello-world")));
+    }
+
+    #[test]
+    fn apply_defaults_stamps_omitted_bindings_without_clobbering_present_keys() {
+        let mut attrs = Map::new();
+        attrs.insert("status".to_owned(), json!("unread"));
+        let archive = json!("archive");
+        let pending = json!("pending");
+        apply_defaults(
+            &[
+                field("status", Some(&archive)),
+                field("parse_status", Some(&pending)),
+                field("excerpt", None),
+            ],
+            &mut attrs,
+        );
+        assert_eq!(attrs.get("status"), Some(&json!("unread")));
+        assert_eq!(attrs.get("parse_status"), Some(&json!("pending")));
+        assert!(!attrs.contains_key("excerpt"));
     }
 }

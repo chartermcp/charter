@@ -354,6 +354,30 @@ mod tests {
     }
 
     #[test]
+    fn create_composition_stamps_defaults_outside_the_write_allow_list() {
+        // Create allow-list omits parse_status (users must not set it), but the
+        // resource binding still carries defaultValue=pending. The create path
+        // projects writable fields, then apply_defaults over every binding.
+        let given_url = field("given_url", "string", true);
+        let parse_status = ResourceField {
+            default_value: Some(json!("pending")),
+            enum_values: Some(json!(["pending", "complete", "failed"])),
+            ..field("parse_status", "enum", false)
+        };
+        let attributes = attrs(&json!({ "given_url": "https://example.com/x" }));
+        let mut out =
+            project_and_validate(attributes, &Map::new(), std::slice::from_ref(&given_url))
+                .expect("writable projection");
+        assert!(
+            !out.contains_key("parse_status"),
+            "allow-list projection must not invent out-of-scope keys"
+        );
+        crate::registry::values::apply_defaults(&[given_url, parse_status], &mut out);
+        assert_eq!(out.get("parse_status"), Some(&json!("pending")));
+        assert_eq!(out.get("given_url"), Some(&json!("https://example.com/x")));
+    }
+
+    #[test]
     fn generated_from_slug_overwrites_client_value() {
         let title = field("title", "string", true);
         let slug = ResourceField {

@@ -562,6 +562,11 @@ impl ResourceService {
         let mut projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
+        // `defaultValue` is a server stamp for the resource binding, not a
+        // client write. Apply it for fields outside the create allow-list too
+        // (e.g. parse_status=pending when users cannot set that field).
+        let all_fields = self.lifecycle_relation_fields(ctx).await;
+        crate::registry::values::apply_defaults(&all_fields, &mut projected);
         checks::apply_checks(&mut projected, ctx.checks.as_ref(), actor, None)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &projected)
