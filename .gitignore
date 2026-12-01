@@ -1,4 +1,6 @@
 /target
+# CI-local crates.io mirror from `cargo vendor` (rust-setup action). Never commit.
+/vendor
 # Staging area for release binaries (`just dist-stage`, and the release
 # workflow's image build).
 /dist

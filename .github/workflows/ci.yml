@@ -52,11 +52,11 @@ jobs:
           # (including a cargo build script) can reuse it to push.
           persist-credentials: false
       - name: Setup
-        uses: ./.github/actions/rust-ci-setup
+        uses: ./.github/actions/rust-setup
         with:
           tools: just
-          # Only the test job writes the shared cache on main (avoids a dual
-          # save race on the same ci-nodebug key).
+          # Only the test job writes the shared Swatinem cache on main (avoids
+          # a dual save race on the same ci-nodebug key).
           save-cache: "false"
       - name: just lint
         run: |
@@ -90,7 +90,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup
-        uses: ./.github/actions/rust-ci-setup
+        uses: ./.github/actions/rust-setup
         with:
           tools: just,nextest
           save-cache: ${{ github.ref == 'refs/heads/main' }}

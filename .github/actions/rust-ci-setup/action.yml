@@ -1,11 +1,7 @@
-# Shared PR/main CI setup after checkout: toolchain, cargo cache, tools, disk.
-#
-# Callers must checkout first — local composite actions are loaded from the
-# workspace, so this action cannot perform that checkout itself.
-#
-# SUPPLY-CHAIN: third-party actions pinned to full commit SHAs, matching ci.yml.
+# Thin redirect kept for any callers still on the old path. Prefer
+# ./.github/actions/rust-setup (vendor + sccache + Swatinem).
 name: rust-ci-setup
-description: Install Rust from rust-toolchain.toml, cache cargo, install tools, free disk
+description: Redirect to rust-setup (toolchain, vendor, sccache, cargo cache, tools)
 
 inputs:
   tools:
@@ -19,46 +15,8 @@ inputs:
 runs:
   using: composite
   steps:
-    # Overlap the slow SDK wipe with rustup so setup wall clock is closer to
-    # max(rm, rustup) instead of their sum. Runner images ship large unused
-    # toolchains; without this, rust-cache restore leaves too little free space
-    # for CARGO_BUILD_JOBS>2 and lld can SIGBUS.
-    - name: Install Rust and free disk
-      shell: bash
-      run: |
-        sudo rm -rf \
-          /usr/share/dotnet \
-          /usr/local/lib/android \
-          /opt/ghc \
-          /opt/hostedtoolcache/CodeQL \
-          /usr/local/share/powershell \
-          /usr/share/swift \
-          /usr/local/.ghcup \
-          &
-        free_pid=$!
-        # rust-toolchain.toml supplies channel, components, and profile.
-        rustup show active-toolchain || true
-        rustup toolchain install
-        rustup component add rustfmt clippy
-        wait "$free_pid" || true
-        df -h /
-
-    # Cache restores are safe on PR runs: GitHub scopes cache writes to the
-    # writing branch, with read-only fallback to the base branch, so a PR
-    # branch can never poison what main restores. Callers only set save-cache
-    # on main for the job(s) that should populate entries.
-    - name: Cache cargo/target
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - name: rust-setup
+      uses: ./.github/actions/rust-setup
       with:
-        # Named rather than derived from the job, so lint/test share one key.
-        # Debug info is off in CI, so do not restore a line-tables cache and
-        # then write a second copy of every artifact beside it.
-        shared-key: ci-nodebug
-        save-if: ${{ inputs.save-cache }}
-        # A failing test on main still leaves the dependency build cached.
-        cache-on-failure: true
-
-    - name: Install tools
-      uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
-      with:
-        tool: ${{ inputs.tools }}
+        tools: ${{ inputs.tools }}
+        save-cache: ${{ inputs.save-cache }}
