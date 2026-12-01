@@ -387,6 +387,8 @@ async fn list_children_by_fk(
         op: DbFilterOp::Eq,
         value: DbFilterValue::Text(parent_id.to_string()),
         kind: FieldKind::Text,
+        column: None,
+        relation: None,
     }];
     filters.extend(scope.iter().cloned());
     list_all_matching(db, table, filters).await
@@ -446,6 +448,8 @@ async fn list_children_by_fk_in(
         op: DbFilterOp::In,
         value: DbFilterValue::List(parent_ids.iter().map(Uuid::to_string).collect()),
         kind: FieldKind::Text,
+        column: None,
+        relation: None,
     }];
     filters.extend(scope.iter().cloned());
     let rows = list_all_matching(db, table, filters).await?;
@@ -561,6 +565,15 @@ async fn list_junction_neighbors_batch(
         }
     }
     Ok(out)
+}
+
+/// Access used when stamping to-many ids onto lifecycle `before` / `after`.
+///
+/// Always unscoped: SSE and webhook filters need junction facts even when the
+/// writer cannot Read the related resource (e.g. Pocket `parser` vs `tags`).
+#[must_use]
+pub(super) const fn lifecycle_membership_access() -> (bool, &'static [DbFilter]) {
+    (false, &[])
 }
 
 /// Related ids for include attribute hydration (O2M / M2M).
@@ -724,5 +737,19 @@ fn relation_ids(raw: &Value) -> Vec<Uuid> {
             .filter_map(|s| Uuid::parse_str(s).ok())
             .collect(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lifecycle_membership_access;
+
+    #[test]
+    fn lifecycle_membership_ignores_writer_related_read_scope() {
+        // related_read_scope would block a role with no Read on the related
+        // resource; lifecycle hydrate must not.
+        let (blocked, scope) = lifecycle_membership_access();
+        assert!(!blocked);
+        assert!(scope.is_empty());
     }
 }

@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::db::list_query::is_safe_field_name;
 
 use crate::db::list_query::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead, DbSort,
-    FieldKind,
+    DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead,
+    DbRelationMembership, DbSort, FieldKind,
 };
 
 use crate::db::{
@@ -88,6 +88,14 @@ const fn scalar_cast_for(kind: FieldKind) -> &'static str {
 fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -> Result<()> {
     qb.push(" AND ");
 
+    if let Some(rel) = &filter.relation {
+        return push_relation_filter(qb, filter, data, rel);
+    }
+
+    if let Some(column) = filter.column {
+        return push_column_filter(qb, filter, data, column);
+    }
+
     match filter.op {
         // An absent key and a stored JSON `null` are the same "no value" here,
         // and `is_not_null` is exactly this negated.
@@ -138,7 +146,149 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -
         field_accessor(data, &filter.field, filter.kind)
     };
     qb.push(&accessor);
+    push_comparison(qb, filter)?;
+    Ok(())
+}
 
+/// Compare against a real table column (`id` / `created_at` / `updated_at`).
+fn push_column_filter(
+    qb: &mut QueryBuilder<Postgres>,
+    filter: &DbFilter,
+    data: &str,
+    column: DbColumn,
+) -> Result<()> {
+    let col_sql = column_sql(data, column);
+    match filter.op {
+        DbFilterOp::IsNull => {
+            qb.push(&col_sql).push(" IS NULL");
+            return Ok(());
+        }
+        DbFilterOp::IsNotNull => {
+            qb.push(&col_sql).push(" IS NOT NULL");
+            return Ok(());
+        }
+        DbFilterOp::Eq
+        | DbFilterOp::Neq
+        | DbFilterOp::Gt
+        | DbFilterOp::Gte
+        | DbFilterOp::Lt
+        | DbFilterOp::Lte
+        | DbFilterOp::In
+        | DbFilterOp::Nin
+        | DbFilterOp::Like
+        | DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => {}
+    }
+    qb.push(&col_sql);
+    push_comparison(qb, filter)?;
+    Ok(())
+}
+
+/// `data` may be `data`, `p.data`, or `i0.data` — system columns live next to it.
+fn column_sql(data: &str, column: DbColumn) -> String {
+    let name = column.sql_name();
+    let qualified = match data.rsplit_once('.') {
+        Some((prefix, _)) => format!("{prefix}.{name}"),
+        None => name.to_owned(),
+    };
+    // Filters bind UUID ids as text; cast so `id = $1` does not need a uuid bind.
+    match column {
+        DbColumn::Id => format!("{qualified}::text"),
+        DbColumn::CreatedAt | DbColumn::UpdatedAt => qualified,
+    }
+}
+
+/// Parent row id expression paired with a `data` JSON column reference.
+fn parent_id_sql(data: &str) -> String {
+    match data.rsplit_once('.') {
+        Some((prefix, _)) => format!("{prefix}.id"),
+        None => "id".to_owned(),
+    }
+}
+
+/// Membership against a junction / child table for virtual to-many relations.
+fn push_relation_filter(
+    qb: &mut QueryBuilder<Postgres>,
+    filter: &DbFilter,
+    data: &str,
+    rel: &DbRelationMembership,
+) -> Result<()> {
+    if !is_safe_field_name(&rel.source_key)
+        || rel
+            .target_key
+            .as_deref()
+            .is_some_and(|k| !is_safe_field_name(k))
+    {
+        return Err(Error::InvalidJsonKey(filter.field.clone()));
+    }
+    let table = safe_table_name(&rel.table);
+    if !table.starts_with(crate::db::RELATION_JUNCTION_PREFIX) && !is_safe_field_name(&rel.table) {
+        return Err(Error::InvalidJsonKey(rel.table.clone()));
+    }
+    let parent_id = parent_id_sql(data);
+    let exists = !matches!(
+        filter.op,
+        DbFilterOp::Neq | DbFilterOp::Nin | DbFilterOp::IsNull
+    );
+    if exists {
+        qb.push("EXISTS (");
+    } else {
+        qb.push("NOT EXISTS (");
+    }
+    qb.push(format!(
+        r#"SELECT 1 FROM "{table}" j WHERE j.deleted_at IS NULL AND j.data->>'{source}' = {parent_id}::text"#,
+        source = rel.source_key,
+        parent_id = parent_id,
+    ));
+
+    match filter.op {
+        DbFilterOp::IsNull | DbFilterOp::IsNotNull => {
+            qb.push(")");
+            return Ok(());
+        }
+        DbFilterOp::Eq | DbFilterOp::Neq => {
+            qb.push(" AND ");
+            push_relation_target(qb, rel);
+            qb.push(" = ");
+            push_scalar(qb, filter, "")?;
+        }
+        DbFilterOp::In | DbFilterOp::Nin => {
+            qb.push(" AND ");
+            push_relation_target(qb, rel);
+            qb.push(" = ANY(");
+            push_list(qb, filter)?;
+            qb.push(")");
+        }
+        DbFilterOp::Gt
+        | DbFilterOp::Gte
+        | DbFilterOp::Lt
+        | DbFilterOp::Lte
+        | DbFilterOp::Like
+        | DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => {
+            return Err(Error::InvalidJsonKey(filter.field.clone()));
+        }
+    }
+    qb.push(")");
+    Ok(())
+}
+
+fn push_relation_target(qb: &mut QueryBuilder<Postgres>, rel: &DbRelationMembership) {
+    match &rel.target_key {
+        Some(key) => {
+            qb.push("j.data->>'").push(key.as_str()).push("'");
+        }
+        None => {
+            qb.push("j.id::text");
+        }
+    }
+}
+
+fn push_comparison(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result<()> {
     let cast = scalar_cast_for(filter.kind);
 
     match filter.op {
@@ -196,7 +346,6 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -
         }
         DbFilterOp::IsNull | DbFilterOp::IsNotNull => {}
     }
-
     Ok(())
 }
 
@@ -247,13 +396,18 @@ fn push_id_tie_breaker(qb: &mut QueryBuilder<Postgres>, id_col: &str, direction:
 }
 
 fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort, data: &str, id_col: Option<&str>) {
-    qb.push(field_accessor(data, &sort.field, sort.kind));
+    if let Some(column) = sort.column {
+        qb.push(column_sql(data, column));
+    } else {
+        qb.push(field_accessor(data, &sort.field, sort.kind));
+    }
     match sort.direction {
         DbDirection::Asc => qb.push(" ASC NULLS LAST"),
         DbDirection::Desc => qb.push(" DESC NULLS LAST"),
     };
     if let Some(id_col) = id_col
         && sort.field != "id"
+        && sort.column != Some(DbColumn::Id)
     {
         push_id_tie_breaker(qb, id_col, sort.direction);
     }
@@ -674,6 +828,8 @@ mod tests {
             kind,
             op,
             value,
+            column: None,
+            relation: None,
         }
     }
 
@@ -835,6 +991,8 @@ mod tests {
             kind: FieldKind::Text,
             op: DbFilterOp::Eq,
             value: DbFilterValue::Text("draft".to_owned()),
+            column: None,
+            relation: None,
         };
         assert!(check_field_names(std::slice::from_ref(&f)).is_err());
     }
@@ -850,6 +1008,7 @@ mod tests {
                 field: "title".to_owned(),
                 kind: FieldKind::Text,
                 direction: DbDirection::Asc,
+                column: None,
             }),
             limit: 10,
             offset: 5,
@@ -865,6 +1024,8 @@ mod tests {
                         kind: FieldKind::Text,
                         op: DbFilterOp::Eq,
                         value: DbFilterValue::Text("abc".to_owned()),
+                        column: None,
+                        relation: None,
                     }],
                     blocked: false,
                     fields: vec!["name".to_owned()],
@@ -969,5 +1130,42 @@ mod tests {
         let mut read = sample_read(true);
         read.fields = vec!["status'; DROP TABLE x --".to_owned()];
         assert!(build_read("posts", &read).is_err());
+    }
+
+    #[test]
+    fn relation_membership_eq_renders_an_exists_subquery() {
+        let f = DbFilter {
+            field: "tags".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Eq,
+            value: DbFilterValue::Text("11111111-1111-1111-1111-111111111111".to_owned()),
+            column: None,
+            relation: Some(DbRelationMembership {
+                table: "rel_items__tags".to_owned(),
+                source_key: "items_id".to_owned(),
+                target_key: Some("tags_id".to_owned()),
+            }),
+        };
+        let sql = rendered(&f);
+        assert!(sql.contains("EXISTS ("), "{sql}");
+        assert!(sql.contains("rel_items__tags"), "{sql}");
+        assert!(sql.contains("items_id"), "{sql}");
+        assert!(sql.contains("tags_id"), "{sql}");
+        assert!(!sql.contains("data->>'tags'"), "{sql}");
+    }
+
+    #[test]
+    fn system_created_at_sort_uses_the_row_column() {
+        let sort = DbSort {
+            field: "created_at".to_owned(),
+            kind: FieldKind::Timestamp,
+            direction: DbDirection::Desc,
+            column: Some(DbColumn::CreatedAt),
+        };
+        let mut builder = QueryBuilder::new("SELECT 1 ORDER BY ");
+        push_sort(&mut builder, &sort, "data", Some("id"));
+        let sql = builder.into_sql().as_str().to_owned();
+        assert!(sql.contains("created_at DESC"), "{sql}");
+        assert!(!sql.contains("data->>'created_at'"), "{sql}");
     }
 }

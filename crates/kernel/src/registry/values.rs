@@ -322,7 +322,8 @@ fn apply_declared_validations(
                     );
                     continue;
                 };
-                if let Err((code, msg)) = rules::pattern(s, pat) {
+                let flags = obj.get("flags").and_then(Value::as_str);
+                if let Err((code, msg)) = rules::pattern_with_flags(s, pat, flags) {
                     v.push(name, code, msg);
                 }
             }

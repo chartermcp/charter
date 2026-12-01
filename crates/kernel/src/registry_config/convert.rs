@@ -196,6 +196,7 @@ mod tests {
             sortable: true,
             searchable: true,
             unique: true,
+            unique_with: vec![],
             default_value: json!("Untitled"),
             validations: vec![json!({ "rule": "minLength", "value": 3 })],
             generated_from: Some(GeneratedFrom {
@@ -234,6 +235,7 @@ mod tests {
             sortable: false,
             searchable: false,
             unique: false,
+            unique_with: vec![],
             default_value: serde_json::Value::Null,
             validations: vec![],
             generated_from: None,
@@ -424,6 +426,14 @@ mod tests {
     fn config_example_passes_validation() {
         let cfg =
             crate::registry_config::from_toml(include_str!("../../../../examples/config.toml"))
+                .expect("parse toml");
+        assert_config_validates(&cfg);
+    }
+
+    #[test]
+    fn pocket_example_passes_validation() {
+        let cfg =
+            crate::registry_config::from_toml(include_str!("../../../../examples/pocket.toml"))
                 .expect("parse toml");
         assert_config_validates(&cfg);
     }

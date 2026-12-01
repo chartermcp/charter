@@ -63,7 +63,10 @@ pub const FILTER_OPERATORS: &[&str] = &[
 ];
 
 /// Permission `checks` operators the write path applies.
-pub const CHECK_OPERATORS: &[&str] = &["eq"];
+///
+/// `eq` always injects the resolved value. `in` only validates when the
+/// client wrote the field (create always; PATCH when the key was present).
+pub const CHECK_OPERATORS: &[&str] = &["eq", "in"];
 
 /// True when `name` is one of the row's own columns.
 ///

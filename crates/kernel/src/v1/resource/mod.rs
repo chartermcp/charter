@@ -339,6 +339,122 @@ impl ResourceService {
         })
     }
 
+    /// Attribute image for webhook / SSE `before` / `after`: JSON `data` plus
+    /// system columns and hydrated to-many id arrays, so list filters that
+    /// target `created_at` or relation membership can match lifecycle events.
+    ///
+    /// Callers must take the `before` image **before** `sync_relation_sets` so
+    /// membership still reflects the pre-write junction state.
+    ///
+    /// Membership is stamped from junction facts without the writer's related
+    /// Read scope: a role that can update the parent but cannot read the
+    /// related resource (Pocket `parser`) must still emit the real to-many ids.
+    async fn lifecycle_image(
+        &self,
+        resource_name: &str,
+        ctx: &ResourceContext,
+        _actor: Option<&Actor>,
+        record: Record,
+    ) -> Value {
+        let hydrate_fields = self.lifecycle_relation_fields(ctx).await;
+        let mut rows = [ReadRow {
+            record,
+            included: Vec::new(),
+        }];
+        if let Err(err) = self
+            .hydrate_lifecycle_relation_attrs(resource_name, &mut rows, &hydrate_fields)
+            .await
+        {
+            tracing::warn!(
+                error = %err,
+                resource = resource_name,
+                "lifecycle image: relation hydrate failed; emitting system columns only"
+            );
+        }
+        let [row] = rows;
+        stamp_lifecycle_system_columns(row.record)
+    }
+
+    /// Fields used to hydrate lifecycle images. Prefer every binding on the
+    /// resource so a write-scoped context (e.g. parser without `tags`) still
+    /// stamps to-many ids SSE subscribers filter on.
+    async fn lifecycle_relation_fields(&self, ctx: &ResourceContext) -> Vec<ResourceField> {
+        let listed = crate::db::ResourceFields::new(Arc::clone(&self.db))
+            .list(crate::db::ResourceFieldsFilter {
+                resource_id: Some(ctx.resource.id),
+            })
+            .await;
+        match listed {
+            Ok(fields) if !fields.is_empty() => fields,
+            Ok(_) => ctx.allowed_fields.clone(),
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    resource = %ctx.resource.name,
+                    "lifecycle image: binding list failed; falling back to allowed_fields"
+                );
+                ctx.allowed_fields.clone()
+            }
+        }
+    }
+
+    /// Hydrate to-many id arrays for lifecycle images without related-resource
+    /// Read authorization. GET responses still use [`Self::hydrate_virtual_relation_attrs`].
+    async fn hydrate_lifecycle_relation_attrs(
+        &self,
+        resource_name: &str,
+        rows: &mut [ReadRow],
+        attribute_fields: &[ResourceField],
+    ) -> Result<(), ServiceError> {
+        let virtual_fields: Vec<&ResourceField> = attribute_fields
+            .iter()
+            .filter(|f| f.relation().is_some_and(|rel| rel.cardinality.is_to_many()))
+            .collect();
+        if virtual_fields.is_empty() {
+            return Ok(());
+        }
+        for row in rows.iter_mut() {
+            let mut data = match &row.record.data {
+                Value::Object(map) => map.clone(),
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::String(_)
+                | Value::Array(_) => Map::new(),
+            };
+            for field in &virtual_fields {
+                let (blocked, scope) = relations::lifecycle_membership_access();
+                let ids = relations::related_ids_for_field(
+                    self.db.as_ref(),
+                    &self.resources,
+                    resource_name,
+                    row.record.id,
+                    field,
+                    scope,
+                    blocked,
+                )
+                .await
+                .map_err(|detail| {
+                    tracing::error!(
+                        detail = %detail,
+                        field = %field.name,
+                        "lifecycle hydrate relation ids"
+                    );
+                    ServiceError::Internal {
+                        detail: "failed to load related ids",
+                    }
+                })?;
+                let values: Vec<Value> = ids
+                    .into_iter()
+                    .map(|id| Value::String(id.to_string()))
+                    .collect();
+                data.insert(field.name.clone(), Value::Array(values));
+            }
+            row.record.data = Value::Object(data);
+        }
+        Ok(())
+    }
+
     /// Fill one-to-many / many-to-many attribute arrays so GET matches write shape.
     async fn hydrate_virtual_relation_attrs(
         &self,
@@ -446,7 +562,7 @@ impl ResourceService {
         let mut projected =
             validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
-        checks::apply_checks(&mut projected, ctx.checks.as_ref(), actor)
+        checks::apply_checks(&mut projected, ctx.checks.as_ref(), actor, None)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &projected)
             .await
@@ -473,6 +589,9 @@ impl ResourceService {
                 )
                 .await
                 .map_err(ServiceError::Validation)?;
+                let after = self
+                    .lifecycle_image(resource_name, ctx, actor, record.clone())
+                    .await;
                 self.record_mutation(
                     RecordVerb::Created,
                     actor,
@@ -482,7 +601,7 @@ impl ResourceService {
                         label: None,
                     },
                     None,
-                    Some(record.data.clone()),
+                    Some(after),
                 )
                 .await;
                 let data = self
@@ -531,7 +650,7 @@ impl ResourceService {
         }
         merged.extend(projected);
         crate::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
-        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor)
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor, None)
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
@@ -558,6 +677,11 @@ impl ResourceService {
             .await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
 
+        // Capture membership before junction sync rewrites edges.
+        let before = self
+            .lifecycle_image(resource_name, ctx, actor, existing.clone())
+            .await;
+
         match self
             .db
             .update(resource_name, existing.id, &candidate, scope)
@@ -575,6 +699,9 @@ impl ResourceService {
                 )
                 .await
                 .map_err(ServiceError::Validation)?;
+                let after = self
+                    .lifecycle_image(resource_name, ctx, actor, record.clone())
+                    .await;
                 self.record_mutation(
                     RecordVerb::Replaced,
                     actor,
@@ -583,8 +710,8 @@ impl ResourceService {
                         id: record.id.to_string(),
                         label: None,
                     },
-                    Some(existing.data.clone()),
-                    Some(record.data.clone()),
+                    Some(before),
+                    Some(after),
                 )
                 .await;
                 let data = self
@@ -620,6 +747,7 @@ impl ResourceService {
         let projected =
             validate::project_partial(attributes, &envelope_extras, &ctx.allowed_fields)
                 .map_err(ServiceError::Validation)?;
+        let written: HashSet<String> = projected.keys().cloned().collect();
 
         let mut merged = if let Value::Object(map) = existing.data.clone() {
             map
@@ -631,7 +759,7 @@ impl ResourceService {
         // Re-stamp ownership on every patch, not just on create: a partial
         // update must not be a way to drift a checked field off its
         // server-injected value.
-        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor)
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor, Some(&written))
             .map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
@@ -645,6 +773,10 @@ impl ResourceService {
         self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
             .await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
+        // Capture membership before junction sync rewrites edges.
+        let before = self
+            .lifecycle_image(resource_name, ctx, actor, existing.clone())
+            .await;
 
         match self
             .db
@@ -663,6 +795,9 @@ impl ResourceService {
                 )
                 .await
                 .map_err(ServiceError::Validation)?;
+                let after = self
+                    .lifecycle_image(resource_name, ctx, actor, record.clone())
+                    .await;
                 self.record_mutation(
                     RecordVerb::Updated,
                     actor,
@@ -671,8 +806,8 @@ impl ResourceService {
                         id: record.id.to_string(),
                         label: None,
                     },
-                    Some(existing.data.clone()),
-                    Some(record.data.clone()),
+                    Some(before),
+                    Some(after),
                 )
                 .await;
                 let data = self
@@ -697,6 +832,10 @@ impl ResourceService {
 
         let existing = self.load_writable_row(ctx, id).await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
+        // Hydrate before soft-delete so junction membership is still readable.
+        let before = self
+            .lifecycle_image(resource_name, ctx, actor, existing.clone())
+            .await;
 
         match self.db.delete(resource_name, existing.id, scope).await {
             Ok(true) => {
@@ -708,7 +847,7 @@ impl ResourceService {
                         id: existing.id.to_string(),
                         label: None,
                     },
-                    Some(existing.data.clone()),
+                    Some(before),
                     None,
                 )
                 .await;
@@ -892,7 +1031,7 @@ impl ResourceService {
         // every write path except the bulk one.
         for row in &mut validated {
             crate::registry::values::apply_generated(&ctx.allowed_fields, &mut row.attributes);
-            checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), actor)
+            checks::apply_checks(&mut row.attributes, ctx.checks.as_ref(), actor, None)
                 .map_err(ServiceError::Validation)?;
             relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &row.attributes)
                 .await
@@ -1022,6 +1161,21 @@ pub fn to_resource_object(
         "id": record.id.to_string(),
         "attributes": attributes,
     })
+}
+
+/// Merge row system columns into the attributes blob used for lifecycle
+/// `before` / `after`, so SSE list filters on `id` / `created_at` / `updated_at`
+/// see the same values GET would expose.
+fn stamp_lifecycle_system_columns(record: Record) -> Value {
+    let mut attrs = if let Value::Object(map) = record.data {
+        map
+    } else {
+        Map::new()
+    };
+    attrs.insert("id".into(), json!(record.id.to_string()));
+    attrs.insert("created_at".into(), json!(record.created_at));
+    attrs.insert("updated_at".into(), json!(record.updated_at));
+    Value::Object(attrs)
 }
 
 fn build_object(

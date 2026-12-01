@@ -140,7 +140,8 @@ fn project_payload(payload: &Value, field_ids: Option<&Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::event_matches;
+    use super::{event_matches, project_payload};
+    use serde_json::json;
 
     #[test]
     fn star_matches_everything() {
@@ -172,5 +173,26 @@ mod tests {
         assert!(event_matches("*.created", "comments.created"));
         assert!(!event_matches("*.created", "posts.updated"));
         assert!(!event_matches("*.created", "created"));
+    }
+
+    /// Alpha limitation: `items.*` still matches a parser PATCH that sets
+    /// `parse_status` to `complete`. `fieldIds` only trims the payload — it
+    /// does not skip delivery. Workers must gate on `after.parse_status ==
+    /// "pending"` themselves.
+    #[test]
+    fn items_star_still_matches_parser_complete_updates() {
+        assert!(event_matches("items.*", "items.updated"));
+        let payload = json!({
+            "event": "items.updated",
+            "resource": "items",
+            "id": "11111111-1111-1111-1111-111111111111",
+            "before": { "id": "11111111-1111-1111-1111-111111111111", "parse_status": "pending", "given_url": "https://example.com", "content": "…" },
+            "after": { "id": "11111111-1111-1111-1111-111111111111", "parse_status": "complete", "given_url": "https://example.com", "content": "…" },
+        });
+        let trimmed = project_payload(&payload, Some(&json!(["parse_status", "given_url"])));
+        assert_eq!(trimmed["after"]["parse_status"], json!("complete"));
+        assert!(trimmed["after"].get("content").is_none());
+        // Worker contract: only enqueue work when after.parse_status is pending.
+        assert_ne!(trimmed["after"]["parse_status"], json!("pending"));
     }
 }

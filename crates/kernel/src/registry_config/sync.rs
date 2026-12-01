@@ -42,17 +42,18 @@ const UPDATE_FIELD_SQL: &str = r"UPDATE metadata_fields SET
        WHERE id = $1";
 
 const SELECT_BINDING_SQL: &str = r"SELECT id, required, sortable, searchable, is_unique,
-              default_value, validations, generated_from
+              default_value, validations, generated_from, unique_with
        FROM metadata_resource_fields WHERE resource_id = $1 AND field_id = $2";
 
 const INSERT_BINDING_SQL: &str = r"INSERT INTO metadata_resource_fields
          (id, resource_id, field_id, required, sortable, searchable, is_unique,
-          default_value, validations, generated_from, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
+          default_value, validations, generated_from, unique_with, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
 
 const UPDATE_BINDING_SQL: &str = r"UPDATE metadata_resource_fields SET
          required = $2, sortable = $3, searchable = $4, is_unique = $5,
-         default_value = $6, validations = $7, generated_from = $8, updated_at = $9
+         default_value = $6, validations = $7, generated_from = $8, unique_with = $9,
+         updated_at = $10
        WHERE id = $1";
 
 const SELECT_PERMISSION_SQL: &str = "SELECT id, fields, filters, checks FROM metadata_permissions
@@ -110,6 +111,7 @@ type ExistingBinding = (
     Option<Value>,
     Option<Value>,
     Option<Value>,
+    Value,
 );
 type ExistingPermission = (DbUuid, Value, Option<Value>, Option<Value>);
 type ExistingWebhook = (
@@ -270,16 +272,7 @@ pub(crate) async fn import(
             let Some(field) = field_defs.get(b.field.as_str()) else {
                 continue;
             };
-            if needs_jsonb_key_index(b, field) {
-                let unique = b.unique
-                    || field
-                        .relations
-                        .as_ref()
-                        .is_some_and(|rel| rel.ty == "one-to-one");
-                manager
-                    .ensure_data_key_index(&r.name, &b.field, unique)
-                    .await?;
-            }
+            ensure_binding_data_indexes(manager.as_ref(), &r.name, b, field).await?;
         }
     }
 
@@ -367,6 +360,49 @@ fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
             .as_ref()
             .is_some_and(|rel| rel.ty == "one-to-one");
     crate::db::needs_data_key_index(b.sortable, unique, field.ty.as_str())
+}
+
+/// Ensure jsonb key indexes for one resource binding.
+///
+/// `uniqueWith` always drops the single-key index first: a prior global UNIQUE
+/// btree would otherwise survive beside the new compound index because
+/// `CREATE INDEX IF NOT EXISTS` uses a different name.
+async fn ensure_binding_data_indexes(
+    manager: &dyn crate::db::SchemaManager,
+    resource: &str,
+    binding: &FieldBinding,
+    field: &Field,
+) -> Result<()> {
+    if !binding.unique_with.is_empty() {
+        manager
+            .drop_data_key_index(resource, &binding.field)
+            .await?;
+        let mut keys: Vec<&str> = Vec::with_capacity(1 + binding.unique_with.len());
+        keys.push(binding.field.as_str());
+        for sibling in &binding.unique_with {
+            keys.push(sibling.as_str());
+        }
+        manager
+            .ensure_compound_data_key_index(resource, &keys, true)
+            .await?;
+        if binding.sortable || field.ty.as_str() == "relation" {
+            manager
+                .ensure_data_key_index(resource, &binding.field, false)
+                .await?;
+        }
+        return Ok(());
+    }
+    if needs_jsonb_key_index(binding, field) {
+        let unique = binding.unique
+            || field
+                .relations
+                .as_ref()
+                .is_some_and(|rel| rel.ty == "one-to-one");
+        manager
+            .ensure_data_key_index(resource, &binding.field, unique)
+            .await?;
+    }
+    Ok(())
 }
 
 fn json_eq(stored: Option<&Value>, desired: &Value) -> bool {
@@ -615,6 +651,12 @@ async fn upsert_binding(
         Value::Null,
         crate::registry_config::convert::generated_from_value,
     );
+    let unique_with = Value::Array(
+        b.unique_with
+            .iter()
+            .map(|s| Value::String(s.clone()))
+            .collect(),
+    );
 
     let existing: Option<ExistingBinding> = traced(
         telemetry,
@@ -659,6 +701,7 @@ async fn upsert_binding(
                         &b.default_value,
                         &validations,
                         &generated_from,
+                        &unique_with,
                         now
                     )
                     .await?;
@@ -677,6 +720,7 @@ async fn upsert_binding(
             default_value,
             db_validations,
             db_generated,
+            db_unique_with,
         )) => {
             let id = Uuid::from(id);
             let unchanged = required == b.required
@@ -685,7 +729,8 @@ async fn upsert_binding(
                 && is_unique == b.unique
                 && json_eq(default_value.as_ref(), &b.default_value)
                 && json_eq(db_validations.as_ref(), &validations)
-                && json_eq(db_generated.as_ref(), &generated_from);
+                && json_eq(db_generated.as_ref(), &generated_from)
+                && json_eq(Some(&db_unique_with), &unique_with);
             if unchanged {
                 return Ok((id, Outcome::Unchanged));
             }
@@ -707,6 +752,7 @@ async fn upsert_binding(
                         &b.default_value,
                         &validations,
                         &generated_from,
+                        &unique_with,
                         now
                     )
                     .await?;
@@ -1254,4 +1300,178 @@ async fn delete_permission(
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Field, FieldBinding, ensure_binding_data_indexes};
+    use crate::db::{Result as DbResult, SchemaManager};
+    use crate::types::FieldType;
+    use async_trait::async_trait;
+    use serde_json::Value;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct RecordingSchemaManager {
+        calls: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl SchemaManager for RecordingSchemaManager {
+        async fn ensure_table(&self, _name: &str) -> DbResult<String> {
+            Ok(String::new())
+        }
+        async fn drop_table(&self, _name: &str) -> DbResult<()> {
+            Ok(())
+        }
+        async fn table_exists(&self, _name: &str) -> DbResult<bool> {
+            Ok(true)
+        }
+        async fn table_is_current(&self, _name: &str) -> DbResult<bool> {
+            Ok(true)
+        }
+        async fn ensure_index(
+            &self,
+            _table: &str,
+            _columns: &[&str],
+            _unique: bool,
+        ) -> DbResult<String> {
+            Ok(String::new())
+        }
+        async fn ensure_data_gin_index(&self, _table: &str) -> DbResult<String> {
+            Ok(String::new())
+        }
+        async fn ensure_data_key_index(
+            &self,
+            table: &str,
+            key: &str,
+            unique: bool,
+        ) -> DbResult<String> {
+            self.calls.lock().unwrap().push(format!(
+                "ensure_data_key_index:{table}:{key}:unique={unique}"
+            ));
+            Ok(String::new())
+        }
+        async fn drop_data_key_index(&self, table: &str, key: &str) -> DbResult<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("drop_data_key_index:{table}:{key}"));
+            Ok(())
+        }
+        async fn ensure_compound_data_key_index(
+            &self,
+            table: &str,
+            keys: &[&str],
+            unique: bool,
+        ) -> DbResult<String> {
+            self.calls.lock().unwrap().push(format!(
+                "ensure_compound_data_key_index:{table}:{}:unique={unique}",
+                keys.join("+")
+            ));
+            Ok(String::new())
+        }
+        async fn ensure_data_path_index(
+            &self,
+            _table: &str,
+            _path: &[&str],
+            _unique: bool,
+        ) -> DbResult<String> {
+            Ok(String::new())
+        }
+        async fn ensure_junction_table(&self, _name: &str) -> DbResult<String> {
+            Ok(String::new())
+        }
+        async fn ensure_junction_pair_unique(
+            &self,
+            _table: &str,
+            _left_key: &str,
+            _right_key: &str,
+        ) -> DbResult<String> {
+            Ok(String::new())
+        }
+        fn data_key_index_name(&self, table: &str, key: &str) -> String {
+            format!("idx_{table}_data_{key}")
+        }
+    }
+
+    fn text_field(name: &str) -> Field {
+        Field {
+            name: name.to_owned(),
+            ty: FieldType::Text,
+            display_name: None,
+            description: None,
+            content_type: None,
+            enum_values: Vec::new(),
+            relations: None,
+        }
+    }
+
+    fn binding(field: &str, unique_with: &[&str]) -> FieldBinding {
+        FieldBinding {
+            field: field.to_owned(),
+            required: false,
+            sortable: false,
+            searchable: false,
+            unique: true,
+            unique_with: unique_with.iter().map(|s| (*s).to_owned()).collect(),
+            default_value: Value::Null,
+            validations: Vec::new(),
+            generated_from: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn unique_with_drops_single_key_index_before_compound() {
+        let manager = RecordingSchemaManager::default();
+        let field = text_field("name");
+        let binding = binding("name", &["user_id"]);
+        ensure_binding_data_indexes(&manager, "tags", &binding, &field)
+            .await
+            .expect("index plan");
+        let calls = manager.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                "drop_data_key_index:tags:name".to_owned(),
+                "ensure_compound_data_key_index:tags:name+user_id:unique=true".to_owned(),
+            ],
+            "re-importing uniqueWith must drop the old global UNIQUE btree first"
+        );
+    }
+
+    #[tokio::test]
+    async fn unique_with_sortable_recreates_nonunique_btree_after_drop() {
+        let manager = RecordingSchemaManager::default();
+        let field = text_field("name");
+        let mut binding = binding("name", &["user_id"]);
+        binding.sortable = true;
+        ensure_binding_data_indexes(&manager, "tags", &binding, &field)
+            .await
+            .expect("index plan");
+        let calls = manager.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                "drop_data_key_index:tags:name".to_owned(),
+                "ensure_compound_data_key_index:tags:name+user_id:unique=true".to_owned(),
+                "ensure_data_key_index:tags:name:unique=false".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn plain_unique_keeps_single_key_index() {
+        let manager = RecordingSchemaManager::default();
+        let field = text_field("slug");
+        let binding = binding("slug", &[]);
+        ensure_binding_data_indexes(&manager, "posts", &binding, &field)
+            .await
+            .expect("index plan");
+        let calls = manager.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec!["ensure_data_key_index:posts:slug:unique=true".to_owned()]
+        );
+    }
 }

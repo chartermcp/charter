@@ -275,6 +275,8 @@ fn clause_to_db_filter(
         kind,
         op,
         value,
+        column: None,
+        relation: None,
     })
 }
 

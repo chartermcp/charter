@@ -83,6 +83,10 @@ pub struct FieldBinding {
     pub searchable: bool,
     #[serde(default)]
     pub unique: bool,
+    /// Other binding field names that form a compound unique key with this
+    /// field (for example `["user_id"]` so `name` is unique per owner).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique_with: Vec<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub default_value: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

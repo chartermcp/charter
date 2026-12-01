@@ -18,9 +18,9 @@ mod record;
 pub use database::{Database, DatabaseExt, Transaction, TransactionExt};
 pub use error::{DatabaseError, DatabaseResult};
 pub use list_query::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead, DbSort,
-    FieldKind, MAX_LIKE_PATTERN_LEN, MAX_LIKE_WILDCARDS, escape_like_pattern, is_timestamp_literal,
-    validate_like_pattern,
+    DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead,
+    DbRelationMembership, DbSort, FieldKind, MAX_LIKE_PATTERN_LEN, MAX_LIKE_WILDCARDS,
+    escape_like_pattern, is_timestamp_literal, validate_like_pattern,
 };
 pub use name::safe_table_name;
 pub use record::{ReadPage, ReadRow, Record};

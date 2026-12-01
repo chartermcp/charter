@@ -75,6 +75,7 @@ impl SortParam {
             field: self.field,
             kind: self.kind.map_or(FieldKind::Text, FieldKind::from),
             direction: self.direction.into(),
+            column: None,
         }
     }
 }
@@ -92,6 +93,8 @@ impl FilterParam {
             kind,
             op: self.op.into(),
             value,
+            column: None,
+            relation: None,
         })
     }
 

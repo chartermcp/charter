@@ -15,8 +15,10 @@ use std::hash::BuildHasher;
 use serde_json::Value;
 
 use crate::db::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
-    ResourceField, escape_like_pattern, is_timestamp_literal, validate_like_pattern,
+    Cardinality, DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery,
+    DbRelationMembership, DbSort, FieldKind, ResourceField, escape_like_pattern,
+    is_timestamp_literal, junction_source_key, junction_table_name, junction_target_key,
+    validate_like_pattern,
 };
 use crate::types::FieldType;
 use crate::v1::context::ResourceContext;
@@ -227,6 +229,15 @@ fn parse_sort(
         );
         return;
     }
+    if let Some(column) = DbColumn::parse(name) {
+        state.sort = Some(DbSort {
+            field: name.to_owned(),
+            kind: column.kind(),
+            direction,
+            column: Some(column),
+        });
+        return;
+    }
     match allowed.get(name) {
         None => state.push_err(
             key,
@@ -244,6 +255,7 @@ fn parse_sort(
                     field: field.name.clone(),
                     kind,
                     direction,
+                    column: None,
                 });
             }
             None => state.push_err(key, codes::UNKNOWN_FIELD_TYPE, unknown_field_type(field)),
@@ -264,7 +276,7 @@ fn parse_fields(
         if name.is_empty() {
             continue;
         }
-        if allowed.contains_key(name) {
+        if allowed.contains_key(name) || DbColumn::parse(name).is_some() {
             names.push(name.to_owned());
         } else {
             state.push_err(
@@ -289,14 +301,6 @@ fn parse_filter(
     let Some((field_name, op_str)) = key.rsplit_once("__") else {
         return;
     };
-    let Some(field) = allowed.get(field_name) else {
-        state.push_err(
-            key,
-            codes::UNKNOWN_FIELD,
-            format!("field {field_name:?} is not a readable attribute of {resource:?}"),
-        );
-        return;
-    };
     let Some(op) = parse_op(op_str) else {
         state.push_err(
             key,
@@ -306,6 +310,42 @@ fn parse_filter(
                 eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null, \
                 like, ilike, contains, starts_with, ends_with"
             ),
+        );
+        return;
+    };
+
+    if let Some(column) = DbColumn::parse(field_name) {
+        if is_text_search_op(op) {
+            state.push_err(
+                key,
+                codes::INVALID_QUERY_PARAM,
+                format!(
+                    "operator {op_str:?} is not supported on system column {field_name:?}; \
+                    compare it with eq, neq, gt, gte, lt, lte, in or nin instead"
+                ),
+            );
+            return;
+        }
+        let kind = column.kind();
+        match build_filter_value(op, kind, value) {
+            Ok(v) => state.filters.push(DbFilter {
+                field: field_name.to_owned(),
+                kind,
+                op,
+                value: v,
+                column: Some(column),
+                relation: None,
+            }),
+            Err(detail) => state.push_err(key, codes::INVALID_VALUE, detail),
+        }
+        return;
+    }
+
+    let Some(field) = allowed.get(field_name) else {
+        state.push_err(
+            key,
+            codes::UNKNOWN_FIELD,
+            format!("field {field_name:?} is not a readable attribute of {resource:?}"),
         );
         return;
     };
@@ -337,14 +377,73 @@ fn parse_filter(
         );
         return;
     }
+
+    let relation = match relation_membership(resource, field, op) {
+        Ok(rel) => rel,
+        Err(detail) => {
+            state.push_err(key, codes::INVALID_QUERY_PARAM, detail);
+            return;
+        }
+    };
+
     match build_filter_value(op, kind, value) {
         Ok(v) => state.filters.push(DbFilter {
             field: field.name.clone(),
             kind,
             op,
             value: v,
+            column: None,
+            relation,
         }),
         Err(detail) => state.push_err(key, codes::INVALID_VALUE, detail),
+    }
+}
+
+/// Build junction / child membership metadata for virtual to-many relation
+/// filters. Local FK relations (`many-to-one` / `one-to-one`) stay on `data`.
+fn relation_membership(
+    resource: &str,
+    field: &ResourceField,
+    op: DbFilterOp,
+) -> Result<Option<DbRelationMembership>, String> {
+    let Some(rel) = field.relation() else {
+        return Ok(None);
+    };
+    let membership_ops_only = is_text_search_op(op)
+        || matches!(
+            op,
+            DbFilterOp::Gt | DbFilterOp::Gte | DbFilterOp::Lt | DbFilterOp::Lte
+        );
+    match rel.cardinality {
+        Cardinality::ManyToMany => {
+            if membership_ops_only {
+                return Err(format!(
+                    "many-to-many field {:?} only supports eq, neq, in, nin, \
+                    is_null, and is_not_null",
+                    field.name
+                ));
+            }
+            Ok(Some(DbRelationMembership {
+                table: junction_table_name(resource, &rel.resource),
+                source_key: junction_source_key(resource, &rel.resource),
+                target_key: Some(junction_target_key(resource, &rel.resource)),
+            }))
+        }
+        Cardinality::OneToMany => {
+            if membership_ops_only {
+                return Err(format!(
+                    "one-to-many field {:?} only supports eq, neq, in, nin, \
+                    is_null, and is_not_null",
+                    field.name
+                ));
+            }
+            Ok(Some(DbRelationMembership {
+                table: rel.resource,
+                source_key: crate::db::inverse_fk_field(resource),
+                target_key: None,
+            }))
+        }
+        Cardinality::ManyToOne | Cardinality::OneToOne | Cardinality::Unknown(_) => Ok(None),
     }
 }
 
@@ -829,5 +928,97 @@ mod tests {
         let opts = parse(&raw, &context).expect("reasonable like pattern must be accepted");
         assert_eq!(opts.filters.len(), 1);
         assert_eq!(opts.filters[0].op, DbFilterOp::Like);
+    }
+
+    #[test]
+    fn system_created_at_is_sortable_without_a_binding() {
+        let context = ctx(vec![]);
+        let raw = raw_params(&[("_sort", "-created_at")]);
+        let opts = parse(&raw, &context).expect("created_at is always sortable");
+        let sort = opts.sort.expect("sort set");
+        assert_eq!(sort.field, "created_at");
+        assert_eq!(sort.column, Some(crate::db::DbColumn::CreatedAt));
+        assert_eq!(sort.direction, crate::db::DbDirection::Desc);
+    }
+
+    #[test]
+    fn system_updated_at_is_projectable_via_fields() {
+        let context = ctx(vec![field("title", "string", true, true)]);
+        let raw = raw_params(&[("fields", "title,updated_at")]);
+        let opts = parse(&raw, &context).expect("updated_at is projectable");
+        assert_eq!(
+            opts.select.as_deref(),
+            Some(["title".to_owned(), "updated_at".to_owned()].as_slice())
+        );
+    }
+
+    #[test]
+    fn system_created_at_filter_targets_the_row_column() {
+        let context = ctx(vec![]);
+        let raw = raw_params(&[("created_at__gte", "2024-01-01T00:00:00Z")]);
+        let opts = parse(&raw, &context).expect("created_at filters");
+        assert_eq!(opts.filters.len(), 1);
+        assert_eq!(opts.filters[0].column, Some(crate::db::DbColumn::CreatedAt));
+    }
+
+    fn items_ctx(allowed_fields: Vec<ResourceField>) -> ResourceContext {
+        ResourceContext {
+            resource: ResourceRow {
+                id: Uuid::nil(),
+                name: "items".to_owned(),
+                description: None,
+                enabled: true,
+                read_only: false,
+                allow_anonymous_access: false,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            },
+            action: Action::Read,
+            role: "user".to_owned(),
+            allowed_fields,
+            row_scope: crate::v1::context::RowScope::AllowAll,
+            checks: None,
+        }
+    }
+
+    #[test]
+    fn many_to_many_tags_eq_builds_junction_membership() {
+        use serde_json::json;
+        let mut tags = field("tags", "relation", false, false);
+        tags.relations = Some(json!({
+            "resource": "tags",
+            "type": "many-to-many",
+            "field": "id",
+            "name": "tags"
+        }));
+        let context = items_ctx(vec![tags]);
+        let tag_id = "11111111-1111-1111-1111-111111111111";
+        let raw = raw_params(&[("tags__eq", tag_id)]);
+        let opts = parse(&raw, &context).expect("m2m eq");
+        let filter = &opts.filters[0];
+        let rel = filter.relation.as_ref().expect("junction membership");
+        assert_eq!(rel.table, "rel_items__tags");
+        assert_eq!(rel.source_key, "items_id");
+        assert_eq!(rel.target_key.as_deref(), Some("tags_id"));
+        assert_eq!(filter.op, DbFilterOp::Eq);
+    }
+
+    #[test]
+    fn many_to_many_tags_in_builds_junction_membership() {
+        use serde_json::json;
+        let mut tags = field("tags", "relation", false, false);
+        tags.relations = Some(json!({
+            "resource": "tags",
+            "type": "many-to-many",
+            "field": "id"
+        }));
+        let context = items_ctx(vec![tags]);
+        let raw = raw_params(&[(
+            "tags__in",
+            r#"["11111111-1111-1111-1111-111111111111","22222222-2222-2222-2222-222222222222"]"#,
+        )]);
+        let opts = parse(&raw, &context).expect("m2m in");
+        assert_eq!(opts.filters[0].op, DbFilterOp::In);
+        assert!(opts.filters[0].relation.is_some());
     }
 }

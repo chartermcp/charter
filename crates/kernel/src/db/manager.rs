@@ -40,6 +40,14 @@ pub trait SchemaManager: Send + Sync {
     /// Drop the index [`Self::ensure_data_key_index`] would create.
     async fn drop_data_key_index(&self, table: &str, key: &str) -> Result<()>;
 
+    /// Partial unique btree on several top-level jsonb keys (compound unique).
+    async fn ensure_compound_data_key_index(
+        &self,
+        table: &str,
+        keys: &[&str],
+        unique: bool,
+    ) -> Result<String>;
+
     /// Btree expression index on a nested JSON path.
     async fn ensure_data_path_index(
         &self,
@@ -353,6 +361,47 @@ impl Manager {
         Ok(index_name)
     }
 
+    /// Partial unique (or non-unique) btree on several top-level jsonb keys.
+    ///
+    /// Used for per-owner uniqueness (`name` + `user_id`). `keys` must be
+    /// non-empty; each key is whitelist-checked like a single data-key index.
+    pub async fn ensure_compound_data_key_index(
+        &self,
+        table: &str,
+        keys: &[&str],
+        unique: bool,
+    ) -> Result<String> {
+        if keys.is_empty() {
+            return Err(Error::InvalidJsonKey(
+                "compound index needs at least one key".into(),
+            ));
+        }
+        let safe_table = safe_table_name(table);
+        let mut exprs = Vec::with_capacity(keys.len());
+        let mut name_parts = Vec::with_capacity(keys.len());
+        for key in keys {
+            let escaped = escape_sql_literal(key)?;
+            exprs.push(format!("(data->>'{escaped}')"));
+            name_parts.push((*key).to_owned());
+        }
+        let index_name = safe_table_name(&format!(
+            "idx_{safe_table}_data_{}_unique",
+            name_parts.join("_")
+        ));
+        let unique_kw = if unique { "UNIQUE " } else { "" };
+        let partial = if unique {
+            " WHERE deleted_at IS NULL"
+        } else {
+            ""
+        };
+        let sql = format!(
+            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ({exprs}){partial}"#,
+            exprs = exprs.join(", ")
+        );
+        sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
+        Ok(index_name)
+    }
+
     /// Btree expression index on a nested jsonb path extracted as text.
     /// `["address", "city"]` indexes `data->'address'->>'city'`. Returns
     /// `InvalidJsonKey` if `path` is empty or any segment is empty.
@@ -425,6 +474,15 @@ impl SchemaManager for Manager {
         Manager::drop_data_key_index(self, table, key).await
     }
 
+    async fn ensure_compound_data_key_index(
+        &self,
+        table: &str,
+        keys: &[&str],
+        unique: bool,
+    ) -> Result<String> {
+        Manager::ensure_compound_data_key_index(self, table, keys, unique).await
+    }
+
     async fn ensure_data_path_index(
         &self,
         table: &str,
@@ -465,6 +523,21 @@ mod tests {
             Manager::data_key_index_name("posts", "slug"),
             "idx_posts_data_slug"
         );
+    }
+
+    #[test]
+    fn compound_unique_index_name_differs_from_single_key() {
+        // uniqueWith creates a differently named index; without an explicit
+        // DROP of the single-key UNIQUE, both indexes coexist.
+        let single = Manager::data_key_index_name("tags", "name");
+        let compound = crate::db::safe_table_name(&format!(
+            "idx_{}_data_{}_unique",
+            crate::db::safe_table_name("tags"),
+            ["name", "user_id"].join("_")
+        ));
+        assert_ne!(single, compound);
+        assert_eq!(single, "idx_tags_data_name");
+        assert_eq!(compound, "idx_tags_data_name_user_id_unique");
     }
 
     #[test]

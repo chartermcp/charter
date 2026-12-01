@@ -22,7 +22,8 @@ const FIELDS_SQL: &str = r"SELECT name, field_type, display_name, description, c
        FROM metadata_fields ORDER BY name";
 
 const RESOURCE_FIELDS_SQL: &str = r"SELECT rf.resource_id, f.name, rf.required, rf.sortable,
-              rf.searchable, rf.is_unique, rf.default_value, rf.validations, rf.generated_from
+              rf.searchable, rf.is_unique, rf.default_value, rf.validations, rf.generated_from,
+              rf.unique_with
        FROM metadata_resource_fields rf JOIN metadata_fields f ON f.id = rf.field_id
        ORDER BY rf.resource_id, f.name";
 
@@ -142,12 +143,23 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?;
 
+        let unique_with: Vec<String> = row
+            .unique_with
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
         resources[index].fields.push(FieldBinding {
             field: row.name,
             required: row.required,
             sortable: row.sortable,
             searchable: row.searchable,
             unique: row.is_unique,
+            unique_with,
             default_value: row.default_value.unwrap_or(Value::Null),
             validations,
             generated_from,
@@ -272,6 +284,7 @@ struct ResourceFieldRow {
     default_value: Option<Value>,
     validations: Option<Value>,
     generated_from: Option<Value>,
+    unique_with: Option<Value>,
 }
 
 #[derive(sqlx::FromRow)]

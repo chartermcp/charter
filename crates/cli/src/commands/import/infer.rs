@@ -315,6 +315,7 @@ const fn field_binding(name: String) -> kernel::registry_config::FieldBinding {
         sortable: false,
         searchable: false,
         unique: false,
+        unique_with: Vec::new(),
         default_value: serde_json::Value::Null,
         validations: Vec::new(),
         generated_from: None,

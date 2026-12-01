@@ -12,12 +12,21 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - Docs pages on charterapp.dev now have a Copy page control for Markdown, the page link, and ChatGPT or Claude, and each article is also available as raw Markdown at `/docs/{slug}.md`.
 - Added `CHARTER_SETUP_TOKEN` on `charter serve`. With that secret, `/setup` creates the first operator and shows an API key once. The secret cannot be used again. When the variable is unset, `/setup` is not served.
+- Binding `uniqueWith` scopes a unique index to sibling JSON keys (for example `name` unique with `user_id`), so the same label can exist for different owners.
+- Permission checks accept operator `in` with a `values` (or `value`) array. On PATCH it only validates keys the client wrote, so a role can allow `parse_status=pending` for retries without resetting the field on every update.
+- Added `examples/pocket.toml`, a Pocket-style items/tags schema that exercises relation filters, per-owner unique tags, URL patterns, and parser vs user write rules.
 
 ### Changed
 
 - The homepage now treats `charter.toml` as optional for version control and GitOps, instead of the only way to change the API.
 - The quickstart now starts a local project from one `compose.yaml` that runs Charter and Postgres together. The published port binds `127.0.0.1` so the seeded password and API key stay on this machine.
 - The OpenTelemetry docs now list the exact metric names Charter emits (`charter.http.*`, `charter.db.*`, and `csv.import.*`), including attributes.
+- System columns `created_at`, `updated_at`, and `id` can be used in `_sort`, filters, and `fields=` without declaring them as resource fields.
+- Pattern validation rules accept optional `flags` (currently `i` for case-insensitive).
+
+### Fixed
+
+- Filters on many-to-many (and one-to-many) relation fields now match junction / child membership instead of an empty JSON `data` key, so `tags__eq` / `tags__in` return linked rows.
 
 ## [1.0.0-alpha.5] - 2026-11-14
 

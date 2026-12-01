@@ -188,10 +188,20 @@ pub fn max(value: f64, max: f64) -> Result<(), (&'static str, String)> {
 
 /// Require that `value` matches the regular expression `pattern`.
 ///
-/// Patterns longer than 256 characters are rejected so a stored rule cannot
-/// force an expensive compile. Invalid patterns fail closed with
-/// `invalid_rule` rather than matching everything.
+/// `flags` is an optional string of Rust/`regex` crate flags; only `i`
+/// (case-insensitive) is accepted today. Patterns longer than 256 characters
+/// are rejected so a stored rule cannot force an expensive compile. Invalid
+/// patterns fail closed with `invalid_rule` rather than matching everything.
 pub fn pattern(value: &str, pattern: &str) -> Result<(), (&'static str, String)> {
+    pattern_with_flags(value, pattern, None)
+}
+
+/// Like [`pattern`], with an optional `flags` string (`i` = case-insensitive).
+pub fn pattern_with_flags(
+    value: &str,
+    pattern: &str,
+    flags: Option<&str>,
+) -> Result<(), (&'static str, String)> {
     const MAX_PATTERN: usize = 256;
     if pattern.chars().count() > MAX_PATTERN {
         return Err((
@@ -199,7 +209,23 @@ pub fn pattern(value: &str, pattern: &str) -> Result<(), (&'static str, String)>
             "pattern is at most 256 characters".to_owned(),
         ));
     }
-    let re = regex::Regex::new(pattern).map_err(|_| {
+    let mut builder = regex::RegexBuilder::new(pattern);
+    if let Some(flags) = flags {
+        for flag in flags.chars() {
+            match flag {
+                'i' => {
+                    builder.case_insensitive(true);
+                }
+                other => {
+                    return Err((
+                        "invalid_rule",
+                        format!("unsupported pattern flag `{other}`; valid: i"),
+                    ));
+                }
+            }
+        }
+    }
+    let re = builder.build().map_err(|_| {
         (
             "invalid_rule",
             "must be a valid regular expression".to_owned(),
@@ -339,6 +365,19 @@ mod tests {
     fn pattern_rejects_a_miss() {
         let (code, _) = pattern("<script>", "^[^<>]+$").expect_err("angle brackets");
         assert_eq!(code, "pattern");
+    }
+
+    #[test]
+    fn pattern_with_i_flag_is_case_insensitive() {
+        assert!(pattern_with_flags("HTTPS://Example.com/a", r"^https?://\S+$", Some("i")).is_ok());
+        assert!(pattern("HTTPS://Example.com/a", r"^https?://\S+$").is_err());
+    }
+
+    #[test]
+    fn pattern_with_s_rejects_whitespace_in_url_shape() {
+        assert!(
+            pattern_with_flags("https://example.com/a b", r"^https?://\S+$", Some("i")).is_err()
+        );
     }
 
     #[test]

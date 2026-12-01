@@ -68,6 +68,9 @@ Lifecycle event names are `{resource}.created`, `{resource}.updated`, `{resource
 > [!INFO]
 > Config may list `fieldIds` to trim `before` / `after` on each delivery. Despite the name, each entry is a **field name** (JSON attribute key), not a registry UUID. When the list is non-empty, Charter keeps `id` plus those keys and drops the rest; omit `fieldIds` (or leave it empty) to send the full record.
 
+> [!WARNING]
+> Alpha has no webhook predicate that skips delivery based on attribute values. A subscription on `items.*` still fires when a parser PATCHes `parse_status` to `complete`. Workers that enqueue parse jobs from `items.*` must only act when `after.parse_status` is `pending` (or an equivalent contract) to avoid a feedback loop. `fieldIds` only trims the payload; it does not filter when Charter delivers.
+
 ## Delivery headers
 
 - `x-charter-event`: the event name (for example `posts.created`)

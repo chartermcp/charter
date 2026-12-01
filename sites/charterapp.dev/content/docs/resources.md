@@ -69,7 +69,9 @@ Every resource table includes these columns. You should not declare them as fiel
 | `deleted_at` | Set on delete (soft delete) |
 | `data` | JSON storage for your field values |
 
-Soft delete is always on. A deleted record sets `deleted_at`. A later retrieve for that id looks like a missing row (404). Responses always include `created_at` and `updated_at` in attributes.
+Soft delete is always on. A deleted record sets `deleted_at`. A later retrieve for that id looks like a missing row (404). Responses always include `created_at` and `updated_at` in attributes. You may also sort, filter, and name them in `fields=` (for example `?_sort=-created_at`) without declaring them as resource fields.
+
+Per-owner uniqueness uses `unique` together with `uniqueWith` on a binding (for example `uniqueWith = ["user_id"]` on `name`) so values are unique within an owner rather than globally.
 
 ## Field types
 
@@ -116,7 +118,7 @@ Rules that run on write:
 | --- | --- | --- |
 | `minLength` | `min_length` | string, text |
 | `maxLength` | `max_length` | string, text |
-| `pattern` | `regex` | string (optional `flags`) |
+| `pattern` | `regex` | string (optional `flags`; `i` = case-insensitive) |
 | `integer` | | number |
 | `min` | `minValue`, `min_value` | number |
 | `max` | `maxValue`, `max_value` | number |

@@ -140,12 +140,91 @@ pub enum DbFilterValue {
     None,
 }
 
+/// Real table column used instead of `data->>'field'` for system timestamps
+/// and the primary key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbColumn {
+    Id,
+    CreatedAt,
+    UpdatedAt,
+}
+
+impl DbColumn {
+    /// Parse a system column name, or `None` when the name is an ordinary
+    /// JSON attribute.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "id" => Some(Self::Id),
+            "created_at" => Some(Self::CreatedAt),
+            "updated_at" => Some(Self::UpdatedAt),
+            _ => None,
+        }
+    }
+
+    /// SQL identifier for this column (never interpolated from user input).
+    #[must_use]
+    pub const fn sql_name(self) -> &'static str {
+        match self {
+            Self::Id => "id",
+            Self::CreatedAt => "created_at",
+            Self::UpdatedAt => "updated_at",
+        }
+    }
+
+    /// How the column compares in filters and sorts.
+    #[must_use]
+    pub const fn kind(self) -> FieldKind {
+        match self {
+            Self::Id => FieldKind::Text,
+            Self::CreatedAt | Self::UpdatedAt => FieldKind::Timestamp,
+        }
+    }
+}
+
+/// Many-to-many (or one-to-many) membership predicate: match parent rows that
+/// have related ids stored in a junction / child table rather than in `data`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbRelationMembership {
+    /// Junction table (`rel_a__b`) or child resource table for one-to-many.
+    pub table: String,
+    /// JSON key on the membership row pointing at the parent id.
+    pub source_key: String,
+    /// JSON key on the membership row pointing at the related id. `None` for
+    /// one-to-many, where the related id is the child row's `id` column.
+    pub target_key: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DbFilter {
     pub field: String,
     pub kind: FieldKind,
     pub op: DbFilterOp,
     pub value: DbFilterValue,
+    /// When set, compare against this real column instead of `data`.
+    pub column: Option<DbColumn>,
+    /// When set, evaluate membership via a related table (virtual relations).
+    pub relation: Option<DbRelationMembership>,
+}
+
+impl DbFilter {
+    /// Filter against a JSON `data` key (the common case).
+    #[must_use]
+    pub fn data(
+        field: impl Into<String>,
+        kind: FieldKind,
+        op: DbFilterOp,
+        value: DbFilterValue,
+    ) -> Self {
+        Self {
+            field: field.into(),
+            kind,
+            op,
+            value,
+            column: None,
+            relation: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +238,8 @@ pub struct DbSort {
     pub field: String,
     pub kind: FieldKind,
     pub direction: DbDirection,
+    /// When set, sort by this real column instead of `data->>'field'`.
+    pub column: Option<DbColumn>,
 }
 
 #[derive(Debug, Clone)]

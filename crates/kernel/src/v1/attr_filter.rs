@@ -20,7 +20,20 @@ pub fn attributes_match_filters(attrs: &serde_json::Value, filters: &[DbFilter])
 }
 
 fn match_one(obj: &serde_json::Map<String, serde_json::Value>, filter: &DbFilter) -> bool {
+    // Virtual to-many relations hydrate as UUID arrays (and list SQL filters
+    // via junction EXISTS). Membership compares against that array — including
+    // when the key is absent, which is an empty membership set.
+    if filter.relation.is_some() {
+        return match_relation_membership(obj.get(filter.field.as_str()), filter);
+    }
     let raw = obj.get(filter.field.as_str());
+    // Hydrated to-many arrays may also appear without `relation` metadata
+    // (legacy callers); treat JSON arrays the same way.
+    if raw.is_some_and(serde_json::Value::is_array) {
+        return match_relation_membership(raw, filter);
+    }
+    // System columns (`filter.column`) are compared as ordinary attrs once the
+    // lifecycle image stamps `id` / `created_at` / `updated_at` onto before/after.
     match filter.op {
         DbFilterOp::IsNull => raw.is_none_or(serde_json::Value::is_null),
         DbFilterOp::IsNotNull => raw.is_some_and(|v| !v.is_null()),
@@ -53,6 +66,65 @@ fn match_one(obj: &serde_json::Map<String, serde_json::Value>, filter: &DbFilter
         | DbFilterOp::EndsWith
         | DbFilterOp::ILike => text_like(raw, &filter.value, true),
         DbFilterOp::Like => text_like(raw, &filter.value, false),
+    }
+}
+
+/// Match a to-many membership filter the way SQL `EXISTS` / `NOT EXISTS` does.
+///
+/// An empty (or missing) member list is "null" for `is_null` / `is_not_null`,
+/// and `neq` / `nin` succeed on empty sets because `NOT EXISTS (… = value)`
+/// is true when there are no edges at all.
+fn match_relation_membership(raw: Option<&serde_json::Value>, filter: &DbFilter) -> bool {
+    let members: Vec<String> = raw
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    match filter.op {
+        DbFilterOp::IsNull => members.is_empty(),
+        DbFilterOp::IsNotNull => !members.is_empty(),
+        DbFilterOp::Eq => match &filter.value {
+            DbFilterValue::Text(id) => members.iter().any(|m| m == id),
+            DbFilterValue::Number(_)
+            | DbFilterValue::Bool(_)
+            | DbFilterValue::List(_)
+            | DbFilterValue::None => false,
+        },
+        DbFilterOp::Neq => match &filter.value {
+            // Mirrors `NOT EXISTS (… AND target = $1)` — empty membership matches.
+            DbFilterValue::Text(id) => members.iter().all(|m| m != id),
+            DbFilterValue::Number(_)
+            | DbFilterValue::Bool(_)
+            | DbFilterValue::List(_)
+            | DbFilterValue::None => false,
+        },
+        DbFilterOp::In => match &filter.value {
+            DbFilterValue::List(ids) => members.iter().any(|m| ids.iter().any(|id| id == m)),
+            DbFilterValue::Text(_)
+            | DbFilterValue::Number(_)
+            | DbFilterValue::Bool(_)
+            | DbFilterValue::None => false,
+        },
+        DbFilterOp::Nin => match &filter.value {
+            // Mirrors `NOT EXISTS (… AND target = ANY($1))` — empty matches.
+            DbFilterValue::List(ids) => members.iter().all(|m| ids.iter().all(|id| id != m)),
+            DbFilterValue::Text(_)
+            | DbFilterValue::Number(_)
+            | DbFilterValue::Bool(_)
+            | DbFilterValue::None => false,
+        },
+        DbFilterOp::Gt
+        | DbFilterOp::Gte
+        | DbFilterOp::Lt
+        | DbFilterOp::Lte
+        | DbFilterOp::Like
+        | DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => false,
     }
 }
 
@@ -274,6 +346,8 @@ mod tests {
             kind: FieldKind::Text,
             op: DbFilterOp::Eq,
             value: DbFilterValue::Text(value.to_owned()),
+            column: None,
+            relation: None,
         }
     }
 
@@ -283,6 +357,8 @@ mod tests {
             kind: FieldKind::Text,
             op: DbFilterOp::Contains,
             value: DbFilterValue::Text(format!("%{}%", escape_like_pattern(raw))),
+            column: None,
+            relation: None,
         }
     }
 
@@ -292,6 +368,8 @@ mod tests {
             kind: FieldKind::Text,
             op: DbFilterOp::Neq,
             value: DbFilterValue::Text(value.to_owned()),
+            column: None,
+            relation: None,
         }
     }
 
@@ -370,5 +448,112 @@ mod tests {
             "LIKE match took {:?}; expected linear-time finish",
             start.elapsed()
         );
+    }
+
+    fn relation_membership() -> crate::db::DbRelationMembership {
+        crate::db::DbRelationMembership {
+            table: "rel_items__tags".to_owned(),
+            source_key: "items_id".to_owned(),
+            target_key: Some("tags_id".to_owned()),
+        }
+    }
+
+    fn tags_neq(tag_id: &str) -> DbFilter {
+        DbFilter {
+            field: "tags".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Neq,
+            value: DbFilterValue::Text(tag_id.to_owned()),
+            column: None,
+            relation: Some(relation_membership()),
+        }
+    }
+
+    fn tags_nin(ids: &[&str]) -> DbFilter {
+        DbFilter {
+            field: "tags".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Nin,
+            value: DbFilterValue::List(ids.iter().map(|s| (*s).to_owned()).collect()),
+            column: None,
+            relation: Some(relation_membership()),
+        }
+    }
+
+    #[test]
+    fn empty_relation_neq_matches_like_sql_not_exists() {
+        // SQL: NOT EXISTS (… tag = $1) is true when the parent has no edges.
+        assert!(attributes_match_filters(&json!({}), &[tags_neq("tag-1")]));
+        assert!(attributes_match_filters(
+            &json!({ "tags": [] }),
+            &[tags_neq("tag-1")]
+        ));
+        assert!(!attributes_match_filters(
+            &json!({ "tags": ["tag-1"] }),
+            &[tags_neq("tag-1")]
+        ));
+        assert!(attributes_match_filters(
+            &json!({ "tags": ["tag-2"] }),
+            &[tags_neq("tag-1")]
+        ));
+    }
+
+    #[test]
+    fn empty_relation_nin_matches_like_sql_not_exists() {
+        assert!(attributes_match_filters(
+            &json!({}),
+            &[tags_nin(&["tag-1", "tag-2"])]
+        ));
+        assert!(attributes_match_filters(
+            &json!({ "tags": [] }),
+            &[tags_nin(&["tag-1"])]
+        ));
+        assert!(!attributes_match_filters(
+            &json!({ "tags": ["tag-1"] }),
+            &[tags_nin(&["tag-1", "tag-2"])]
+        ));
+    }
+
+    #[test]
+    fn system_column_filters_read_stamped_attrs() {
+        use crate::db::DbColumn;
+        let created = DbFilter {
+            field: "created_at".to_owned(),
+            kind: FieldKind::Timestamp,
+            op: DbFilterOp::Gte,
+            value: DbFilterValue::Text("2024-01-01T00:00:00Z".to_owned()),
+            column: Some(DbColumn::CreatedAt),
+            relation: None,
+        };
+        assert!(attributes_match_filters(
+            &json!({ "created_at": "2024-06-01T12:00:00Z", "title": "x" }),
+            std::slice::from_ref(&created)
+        ));
+        // Missing stamp (raw JSON data only) drops the event — the bug this
+        // guards against before lifecycle images included system columns.
+        assert!(!attributes_match_filters(
+            &json!({ "title": "x" }),
+            std::slice::from_ref(&created)
+        ));
+    }
+
+    #[test]
+    fn relation_eq_uses_membership_even_when_key_absent() {
+        let filter = DbFilter {
+            field: "tags".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Eq,
+            value: DbFilterValue::Text("tag-1".to_owned()),
+            column: None,
+            relation: Some(relation_membership()),
+        };
+        assert!(!attributes_match_filters(
+            &json!({}),
+            std::slice::from_ref(&filter)
+        ));
+        assert!(attributes_match_filters(
+            &json!({ "tags": ["tag-1"] }),
+            std::slice::from_ref(&filter)
+        ));
     }
 }
