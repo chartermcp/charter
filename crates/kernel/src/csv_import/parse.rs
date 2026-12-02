@@ -56,7 +56,7 @@ mod tests {
     fn header_only() {
         let p = parse("a,b,c\n");
         assert_eq!(p.headers, ["a", "b", "c"]);
-        assert!(p.rows.is_empty());
+        assert_eq!(p.rows.len(), 0);
     }
 
     #[test]

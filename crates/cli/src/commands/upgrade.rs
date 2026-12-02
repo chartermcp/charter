@@ -1032,7 +1032,7 @@ abc  other.tar.gz
             .map(|entry| entry.unwrap().file_name())
             .filter(|name| name.to_string_lossy().contains("upgrade"))
             .collect();
-        assert!(leftovers.is_empty(), "{leftovers:?}");
+        assert_eq!(leftovers, Vec::<std::ffi::OsString>::new(), "{leftovers:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

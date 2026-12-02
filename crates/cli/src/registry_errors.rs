@@ -231,7 +231,7 @@ mod tests {
         let rendered = render_validation_errors(errors, "resource");
 
         assert_eq!(rendered.summary(), "invalid resource");
-        assert!(rendered.fields().is_empty());
+        assert_eq!(rendered.fields().len(), 0);
     }
 
     #[test]

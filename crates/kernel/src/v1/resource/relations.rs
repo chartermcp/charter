@@ -750,6 +750,6 @@ mod tests {
         // resource; lifecycle hydrate must not.
         let (blocked, scope) = lifecycle_membership_access();
         assert!(!blocked);
-        assert!(scope.is_empty());
+        assert_eq!(scope.len(), 0);
     }
 }

@@ -127,7 +127,7 @@ fn the_wizard_reprompts_an_address_that_is_not_an_email() {
         .unwrap();
 
     assert_eq!(email, "jane@example.com");
-    assert!(!String::from_utf8(out).unwrap().is_empty());
+    assert_ne!(String::from_utf8(out).unwrap(), "");
 }
 
 /// A password must never be asked for: these prompts echo.

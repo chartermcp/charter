@@ -255,6 +255,6 @@ mod tests {
                 json!({}),
             )
             .await;
-        assert!(ledger.records.lock().expect("lock").is_empty());
+        assert_eq!(ledger.records.lock().expect("lock").len(), 0);
     }
 }

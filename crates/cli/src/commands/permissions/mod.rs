@@ -1152,7 +1152,7 @@ mod tests {
             )
             .unwrap();
 
-        assert!(answers.fields.is_empty());
+        assert_eq!(answers.fields, Vec::<String>::new());
     }
 
     #[test]

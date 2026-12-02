@@ -144,7 +144,7 @@ mod tests {
     fn no_queue_flag_leaves_the_list_empty_for_the_allow_list_to_fill() {
         let args = WorkArgs::try_parse_from_args(["work"]);
 
-        assert!(args.queues.is_empty());
+        assert_eq!(args.queues, Vec::<String>::new());
         assert_eq!(args.concurrency, server::DEFAULT_WORKER_CONCURRENCY);
         assert_eq!(args.visibility_timeout, None);
     }

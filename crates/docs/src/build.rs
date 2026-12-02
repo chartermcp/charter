@@ -1410,7 +1410,7 @@ mod tests {
         let req = create.request.as_ref().unwrap();
         assert!(req.body.contains("\"type\": \"things\""));
         assert!(req.body.contains("\"title\""));
-        assert!(!create.responses.is_empty());
+        assert_ne!(create.responses.len(), 0);
     }
 
     #[test]
@@ -1523,8 +1523,9 @@ mod tests {
             authorize.errors.iter().all(|e| !e.status.starts_with('3')),
             "the OAuth 302 must not appear under Errors"
         );
-        assert!(
-            authorize.responses.is_empty(),
+        assert_eq!(
+            authorize.responses.len(),
+            0,
             "a content-less 302 yields no example blocks"
         );
     }
@@ -1535,7 +1536,7 @@ mod tests {
         let (spec, ..) = fixture();
         assert_eq!(resource_names(&spec), vec!["things".to_owned()]);
         let empty = openapi::build_spec(&[], &[], &[], false);
-        assert!(resource_names(&empty).is_empty());
+        assert_eq!(resource_names(&empty), Vec::<String>::new());
     }
 
     #[test]
@@ -1608,7 +1609,7 @@ mod tests {
 
         // Delete is 204 — no body example, but a 404 in the errors table.
         let delete = page.operations.iter().find(|o| o.id == "delete").unwrap();
-        assert!(delete.responses.is_empty(), "204 yields no example block");
+        assert_eq!(delete.responses.len(), 0, "204 yields no example block");
         assert!(delete.errors.iter().any(|e| e.status == "404"));
     }
 
@@ -1670,7 +1671,7 @@ mod tests {
         let page = mcp_page(&spec).expect("default spec documents both MCP mounts");
         let paths: Vec<&str> = page.operations.iter().map(|op| op.path.as_str()).collect();
         assert_eq!(paths, vec!["/v1/mcp", "/mcp"]);
-        assert!(resource_names(&spec).is_empty());
+        assert_eq!(resource_names(&spec), Vec::<String>::new());
     }
 
     #[test]

@@ -147,10 +147,7 @@ mod tests {
             .and_then(|kv| kv.split_once('='))
             .map(|(_, v)| v)
             .unwrap_or_default();
-        assert!(
-            value.is_empty(),
-            "cleared cookie must carry no value, got {raw}"
-        );
+        assert_eq!(value, "", "cleared cookie must carry no value, got {raw}");
         assert!(raw.starts_with(OAUTH_STATE_COOKIE));
     }
 }

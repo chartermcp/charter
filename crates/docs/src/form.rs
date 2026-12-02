@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(resource.shown_for, Some("relation"));
         assert_eq!(resource.group.as_deref(), Some("Relations"));
         assert_eq!(resource.kind, ControlKind::Enum);
-        assert!(resource.options.is_empty());
+        assert_eq!(resource.options, Vec::<String>::new());
         assert_eq!(resource.hint, "No resources registered yet.");
 
         let listed = openapi::build_spec(

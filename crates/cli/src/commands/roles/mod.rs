@@ -263,7 +263,7 @@ mod tests {
 
         let admin = roles.iter().find(|role| role.name == "admin").unwrap();
         assert_eq!(admin.users, 1);
-        assert!(admin.grants.is_empty());
+        assert_eq!(admin.grants, Vec::<String>::new());
     }
 
     #[test]

@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_policy_inside_every_range_has_no_violations() {
-        assert!(valid().violations().is_empty());
+        assert_eq!(valid().violations(), []);
     }
 
     #[test]
@@ -131,7 +131,7 @@ mod tests {
             max_attempts: MAX_WEBHOOK_ATTEMPTS,
             ..valid()
         };
-        assert!(policy.violations().is_empty());
+        assert_eq!(policy.violations(), []);
     }
 
     #[test]

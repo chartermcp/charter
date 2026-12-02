@@ -526,7 +526,7 @@ mod tests {
             .expect("unknown column present");
         assert!(unknown["field"].is_null(), "unknown column has null field");
         assert_eq!(attrs["unknown_headers"], json!(["extra_column"]));
-        assert!(attrs["missing_required"].as_array().unwrap().is_empty());
+        assert_eq!(attrs["missing_required"].as_array().unwrap().len(), 0);
 
         let mismatch = &attrs["type_mismatches"][0];
         assert!(mismatch["header"].is_string());

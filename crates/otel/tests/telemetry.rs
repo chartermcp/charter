@@ -163,8 +163,11 @@ fn gauges_are_queryable_by_attribute_and_absent_from_other_accessors() {
         Some("webhooks")
     );
     assert_eq!(recorder.counter_total("charter.queue.depth"), 0);
-    assert!(recorder.histogram_values("charter.queue.depth").is_empty());
-    assert!(recorder.spans().is_empty());
+    assert_eq!(
+        recorder.histogram_values("charter.queue.depth"),
+        Vec::<f64>::new()
+    );
+    assert_eq!(recorder.spans().len(), 0);
     assert_eq!(recorder.events().len(), 1);
 }
 

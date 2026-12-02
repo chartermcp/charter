@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(cfg.fields[0].name, "email");
         assert_eq!(cfg.resources[0].fields.len(), 1);
         assert_eq!(cfg.resources[0].fields[0].field, "email");
-        assert!(cfg.permissions.is_empty());
-        assert!(cfg.webhooks.is_empty());
+        assert_eq!(cfg.permissions.len(), 0);
+        assert_eq!(cfg.webhooks.len(), 0);
     }
 }

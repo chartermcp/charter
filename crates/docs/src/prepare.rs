@@ -500,7 +500,7 @@ mod tests {
         )
         .expect("list");
         assert_eq!(call.path, "/v1/things?_limit=2");
-        assert!(call.body.is_empty());
+        assert_eq!(call.body, "");
 
         let call = assemble(
             &spec,

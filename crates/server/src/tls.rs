@@ -650,7 +650,7 @@ mod tests {
 
         let cfg = client_config(&f.ca_cert_pem, None);
         let err = tls_http_get(addr, cfg, "/").await.unwrap_err();
-        assert!(!err.is_empty(), "expected handshake failure");
+        assert_ne!(err, "", "expected handshake failure");
 
         let _ = shutdown.send(());
     }
@@ -672,7 +672,7 @@ mod tests {
             Some((&f.other_client_cert_pem, &f.other_client_key_pem)),
         );
         let err = tls_http_get(addr, cfg, "/").await.unwrap_err();
-        assert!(!err.is_empty(), "expected handshake failure");
+        assert_ne!(err, "", "expected handshake failure");
 
         let _ = shutdown.send(());
     }

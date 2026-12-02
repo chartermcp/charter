@@ -880,8 +880,9 @@ mod tests {
             .await
             .expect("standard envelope members must parse");
         assert_eq!(body.data.type_name.as_deref(), Some("properties"));
-        assert!(
-            body.data.extras.is_empty(),
+        assert_eq!(
+            body.data.extras.len(),
+            0,
             "standard members must not land in extras: {:?}",
             body.data.extras
         );

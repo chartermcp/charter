@@ -1,151 +1,97 @@
 ---
 name: changelog
-description: Write or update Charter's changelog. Use when adding entries for merged work, preparing a release (moving Unreleased into a version), or editing release notes. Covers CHANGELOG.md (Keep a Changelog 1.1.0); the charterapp.dev changelog page reads that file.
+description: Write or update Charter's changelog. Use when adding entries for merged work, cutting a release, or editing release notes. Covers root CHANGELOG.md; charterapp.dev reads that file via www/.
 ---
 
-# Writing Charter's changelog
+# Charter changelog
 
-**One source of truth:** `CHANGELOG.md` at the repo root.
+Edit **`CHANGELOG.md`** at the repo root. That is the only source.
 
-- The release workflow copies the `## [X.Y.Z]` section for the tag into the
-  GitHub release notes and fails the release if that section is missing.
-- `sites/charterapp.dev` embeds and parses that same file for
-  `charterapp.dev/changelog/`. Do not duplicate release notes in Rust.
-- Local `cargo` syncs it via `build.rs`. Docker/Wrangler only see the site
-  package directory, so CI and `just site-*` run
-  `sites/charterapp.dev/scripts/sync-changelog.sh` first (writes
-  `content/CHANGELOG.md`, gitignored).
+- GitHub Releases copy the `## [X.Y.Z]` section for the tag. Missing section = failed release.
+- The site (`www/`) shows the same file at `/changelog/`. Do not rewrite notes in PHP.
+- After edits, sync with `just site-sync-changelog` (writes committed `www/content/CHANGELOG.md`).
 
-When a release ships, also bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in
-`sites/charterapp.dev/src/site.rs` so install pills and docs match the latest
-released section (a site test fails if they drift).
+On release, also set `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` in `www/config/charter.php` and `www/.env.example`, and in Laravel Cloud for prod.
 
-## Format: Keep a Changelog 1.1.0
+## Required pass: unslop
 
-Follow https://keepachangelog.com/en/1.1.0/ for structure.
+After you draft or edit any changelog text, run the **unslop** skill on it before you finish.
 
-- Keep an `## [Unreleased]` section at the top. New entries go there until a
-  release is cut.
-- Version headings are `## [1.2.0] - 2026-10-16`: the version without a `v`,
-  then an ISO 8601 date.
-- Group entries under these section headings only, in this order, and leave out
-  empty ones:
-  - `### Added` for new features.
-  - `### Changed` for changes in existing behavior.
-  - `### Deprecated` for features that will be removed.
-  - `### Removed` for features removed in this release.
-  - `### Fixed` for bug fixes.
-  - `### Security` for vulnerability fixes.
-- No other headings ("Highlights", "Known limitations", "Internal"). Put
-  caveats in a short paragraph under the version heading.
-- Don't add version links or comparison links at the bottom. The GitHub repo is
-  private, so they would be dead links for readers.
+Keep facts, versions, dates, and claims. Cut AI tone, filler, and jargon. Prefer short sentences a person would say.
 
-## Writing style
+## Voice
 
-Entry prose is plain, specific, and verb-led. Structure stays Keep a Changelog;
-the sentences lead with what changed for the reader.
-
-### One idea, complete sentence
+Keep every bullet short and easy to skim. Assume the reader uses Charter, not the codebase.
 
 - One bullet = one change. End with a period.
-- Length follows the idea, not a word count. Short for API adds
-  (“Added the `foo` helper.”); longer when you need a condition
-  (“, if …”, “, when …”, “, after …”).
-- Write for someone using Charter. Say what they can do or what behaves
-  differently, not which module changed.
-- Only claim what the code and release actually do. Check against the code or a
-  real run before you write. Don’t mention signing, notarization, SBOMs, or
-  container images until a release has shipped them.
-- Plain words. No hype (“powerful”, “seamless”, “blazing”), no internal
-  shorthand, no PR/issue numbers or author names.
-- Leave out changes users can’t see: refactors, tests, CI, dependency bumps
-  that change nothing for users.
+- Lead with a verb: Added, Fixed, Removed, Updated, Deprecated, or Subject + now / no longer.
+- Say what the user can do or what broke. Skip module names, PR numbers, and authors.
+- Use plain words. No hype. No insider shorthand.
+- Skip work users never see: refactors, tests, CI, quiet dependency bumps.
+- Only claim what the code really does. Check the code or a real run first.
+- Put commands, flags, env vars, paths, and endpoints in backticks.
+- Prefer straight quotes in prose (unslop).
 
-### Lead with the kind of change
+### Openings
 
-Repeat the verb even under a matching `###` heading so a bullet still reads
-clearly when copied alone (for example into GitHub release notes).
-
-| Kind | Opening | Example |
+| Kind | Start with | Example |
 | --- | --- | --- |
-| New capability | Added / Added the / Added support for / Added a | Added the `--apply` flag to `charter import config`. |
-| New capability | Added support for … | Added support for Postgres via `DATABASE_URL`. |
-| New possibility | It’s now possible to … | It’s now possible to revoke API keys from the CLI. |
-| Behavior change | Subject + now / no longer | `charter serve` now logs its version at startup. |
-| Behavior change | Gerund subject | Saving a draft now requires an elevated session. |
-| Improvement | Improved / Reduced | Improved the performance of record list queries. |
-| Dependency bump | Updated X to Y. | Updated Tokio to 1.40. |
-| Removal | Removed … | Removed the legacy `/v0` routes. |
-| Deprecation | Deprecated … | Deprecated the `CHARTER_OLD_FLAG` env var. |
-| Bug | Fixed a bug where … | Fixed a bug where `charter import config` wasn’t applying field renames. |
-| Crash / exception | Fixed an error that could/occurred when … | Fixed an error that could occur when starting with an empty config. |
-| Security | Fixed a … vulnerability. | Fixed a high-severity SQL injection vulnerability. |
+| New thing | Added / Added support for | Added the `--apply` flag to `charter import config`. |
+| Behavior | Subject + now / no longer | `charter serve` now logs its version at startup. |
+| Bug | Fixed a bug where | Fixed a bug where webhooks weren't retrying after a 5xx. |
+| Crash | Fixed an error that | Fixed an error that could occur with an empty config. |
+| Security | Fixed a … vulnerability | Fixed a SQL injection vulnerability. |
+| Removal | Removed | Removed the legacy `/v0` routes. |
 
-Prefer `Fixed a bug where …` for wrong behavior and `Fixed an error that …` for
-exceptions or crashes. Describe the symptom, not the patch.
+Describe the symptom, not the patch. Put conditions at the end (`, when …`, `, if …`).
 
-### Bug and behavior grammar
-
-- Progressive aspect for ongoing wrongness: “wasn’t getting updated”,
-  “weren’t being respected”, “wasn’t applying”.
-- Put conditions at the end: `, if …`, `, when …`, `, after …`.
-- Name UI labels and user-facing strings in curly double quotes: “Apply”,
-  “Dry run”.
-- Use curly apostrophes in prose: wasn’t, it’s, users’.
-
-### Code and identifiers
-
-Put every command, flag, env var, path, endpoint, file name, header, and code
-identifier in backticks: `charter import config`, `--apply`, `DATABASE_URL`,
-`/v1`, `charter.toml`, `User-Agent`. The site renders backticks as inline code.
-
-### Ordering inside a version
-
-Within each Keep a Changelog section, put the most user-facing items first.
-Across a whole release write-up, the natural reading order matches the section
-order above (Added → Changed → … → Fixed → Security).
-
-### Examples (good vs weak)
+### Good vs weak
 
 ```md
 # Good
 - Added support for Postgres via `DATABASE_URL`.
-- `charter dev` now prints the address it is bound to when `--host` is not loopback.
 - Fixed a bug where webhooks weren't retrying after a 5xx response.
 
-# Weak — theme, not symptom; or fragment without a verb
+# Weak
 - Updated the webhook worker module.
 - Webhook retry improvements
 - Postgres support
 ```
 
-## Finding what changed
+## Format (Keep a Changelog 1.1.0)
+
+https://keepachangelog.com/en/1.1.0/
+
+- Top section: `## [Unreleased]`. New notes go there until release.
+- Version line: `## [1.2.0] - 2026-10-16` (no `v` on the version).
+- Use only these groups, in order, and drop empty ones: Added, Changed, Deprecated, Removed, Fixed, Security.
+- No extra headings. Short caveats go under the version line as a paragraph.
+- No compare links at the bottom (private repo).
+
+Put the most user-visible bullets first inside each group.
+
+## Find what changed
 
 ```sh
-git describe --tags --abbrev=0               # last tag
-git log --oneline <last-tag>..HEAD           # commits since then
+git describe --tags --abbrev=0
+git log --oneline <last-tag>..HEAD
 gh pr list --state merged --search "merged:>=<date>" --limit 100
 ```
 
-Read the PR descriptions and diffs for anything user-visible. If a commit's
-user-facing effect is unclear, ask instead of guessing.
+Read PRs and diffs for user-visible changes. Ask if unclear. Do not guess.
 
-## Cutting a release
+## Cut a release
 
-1. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, and add a new empty
-   `## [Unreleased]` above it.
-2. Bump `CHARTER_RELEASE` and `CHARTER_RELEASE_DATE` (ISO date) in
-   `sites/charterapp.dev/src/site.rs` to match that version heading.
-3. The workspace version bump itself is `just release-prep X.Y.Z` (see
-   `docs/RELEASING.md`).
+1. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`. Add a fresh empty `## [Unreleased]` above it.
+2. Unslop the new section.
+3. `just site-sync-changelog` and commit `www/content/CHANGELOG.md` with the root file.
+4. Bump `CHARTER_RELEASE` / `CHARTER_RELEASE_DATE` in `www/config/charter.php` and `www/.env.example` (and Cloud env).
+5. Bump the workspace version with `just release-prep X.Y.Z` (`docs/RELEASING.md`).
 
-## Check your work
+## Check
 
 ```sh
-# The release workflow's extraction must print the new section's bullets.
 awk -v v="X.Y.Z" 'index($0, "## [" v "]") == 1 { f = 1; next } f && /^## \[/ { exit } f { print }' CHANGELOG.md
-
-# Site parses CHANGELOG.md and asserts CHARTER_RELEASE matches the latest entry.
-cd sites/charterapp.dev && cargo test -q changelog && cargo fmt --check && cargo clippy --all-targets -- -D warnings
+just site-sync-changelog
+cd www && php artisan test --compact tests/Unit/ChangelogParserTest.php tests/Feature/MarketingPagesTest.php
 ```

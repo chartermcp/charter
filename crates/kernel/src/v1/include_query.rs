@@ -169,8 +169,9 @@ mod tests {
         let allowed = HashMap::from([("listed_by", &listed_by)]);
         let tree = parse_include("listed_by", &allowed, "properties").expect("parses");
         assert!(tree.0.contains_key("listed_by"));
-        assert!(
-            tree.get("listed_by").expect("listed_by present").is_empty(),
+        assert_eq!(
+            tree.get("listed_by").expect("listed_by present"),
+            &IncludeTree::new(),
             "leaf"
         );
     }

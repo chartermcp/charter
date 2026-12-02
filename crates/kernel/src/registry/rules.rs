@@ -393,7 +393,7 @@ mod tests {
             Some(&["a".to_owned(), "b".to_owned()]),
             None,
         );
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -422,7 +422,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "users", "field": "id", "type": "many-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -438,7 +438,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "users", "type": "many-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -465,7 +465,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "profiles", "type": "one-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -473,7 +473,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "posts", "type": "one-to-many" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -481,7 +481,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "tags", "type": "many-to-many" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -489,7 +489,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "users", "type": "many-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -514,18 +514,18 @@ mod tests {
     fn non_enum_non_relation_type_ignores_both_inputs() {
         let mut v = Validator::new();
         check_field_shape(&mut v, "string", None, None);
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
 
         let mut v = Validator::new();
         check_field_shape(&mut v, "string", Some(&[]), Some(&json!({})));
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
     fn check_binding_shape_accepts_no_validations_or_generated_from() {
         let mut v = Validator::new();
         check_binding_shape(&mut v, None, None, &[]);
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -549,7 +549,7 @@ mod tests {
         let mut v = Validator::new();
         let vals = [json!({ "rule": "min_length", "value": 3 })];
         check_binding_shape(&mut v, Some(&vals), None, &[]);
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 
     #[test]
@@ -606,6 +606,6 @@ mod tests {
         let mut v = Validator::new();
         let gf = json!({ "source_field": "title", "transform": "slug" });
         check_binding_shape(&mut v, None, Some(&gf), &["title"]);
-        assert!(errs(v).is_empty());
+        assert_eq!(errs(v), []);
     }
 }

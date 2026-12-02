@@ -487,13 +487,13 @@ mod tests {
     #[test]
     fn project_fields_is_empty_when_permission_fields_is_not_an_array() {
         let fields = vec![field("title")];
-        assert!(project_fields(&fields, &Value::Null).is_empty());
+        assert_eq!(project_fields(&fields, &Value::Null).len(), 0);
     }
 
     #[test]
     fn project_fields_is_empty_when_permission_fields_is_an_empty_array() {
         let fields = vec![field("title")];
-        assert!(project_fields(&fields, &json!([])).is_empty());
+        assert_eq!(project_fields(&fields, &json!([])).len(), 0);
     }
 
     #[test]

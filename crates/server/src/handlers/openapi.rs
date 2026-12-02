@@ -390,6 +390,6 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert!(bytes.is_empty());
+        assert_eq!(bytes.len(), 0);
     }
 }

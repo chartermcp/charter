@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn every_code_is_non_empty() {
         for code in ALL {
-            assert!(!code.is_empty(), "the vocabulary contains an empty code");
+            assert_ne!(*code, "", "the vocabulary contains an empty code");
         }
     }
 

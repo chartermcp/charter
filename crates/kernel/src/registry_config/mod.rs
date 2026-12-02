@@ -312,17 +312,17 @@ name = "posts"
     #[test]
     fn empty_config_parses() {
         let cfg = from_toml("").expect("parse");
-        assert!(cfg.resources.is_empty());
-        assert!(cfg.fields.is_empty());
-        assert!(cfg.permissions.is_empty());
-        assert!(cfg.webhooks.is_empty());
+        assert_eq!(cfg.resources, []);
+        assert_eq!(cfg.fields, []);
+        assert_eq!(cfg.permissions, []);
+        assert_eq!(cfg.webhooks, []);
     }
 
     #[test]
     fn from_path_reads_toml() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         let cfg = from_path(dir.join("config.toml")).expect("parse toml path");
-        assert!(!cfg.resources.is_empty());
+        assert_ne!(cfg.resources, []);
     }
 
     #[test]

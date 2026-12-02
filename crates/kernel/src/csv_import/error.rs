@@ -116,14 +116,12 @@ mod tests {
     #[test]
     fn new_row_errors_is_empty() {
         let errors = RowErrors::new();
-        assert!(errors.is_empty());
         assert_eq!(errors.len(), 0);
     }
 
     #[test]
     fn default_row_errors_is_empty() {
         let errors = RowErrors::default();
-        assert!(errors.is_empty());
         assert_eq!(errors.len(), 0);
     }
 
@@ -137,7 +135,6 @@ mod tests {
             message: "name is required".to_string(),
         });
 
-        assert!(!errors.is_empty());
         assert_eq!(errors.len(), 1);
         assert_eq!(errors.errors[0].row_index, 0);
         assert_eq!(errors.errors[0].field, "name");
