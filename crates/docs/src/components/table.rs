@@ -101,7 +101,8 @@ pub async fn table_row(
     Ok(view! {
         <tr
             class=(class!(
-                "border-b border-border transition-colors hover:bg-foreground/5",
+                "border-b border-border transition-colors \
+                 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/5",
                 attrs.remove("class"),
             ))
             (attrs)
@@ -139,7 +140,10 @@ pub async fn table_cell(
 ) -> Result<impl View> {
     Ok(view! {
         <td
-            class=(class!("p-3 align-middle whitespace-nowrap", attrs.remove("class")))
+            class=(class!(
+                "max-w-xs min-w-0 p-3 align-middle break-words [overflow-wrap:anywhere]",
+                attrs.remove("class"),
+            ))
             (attrs)
         >
             (child)

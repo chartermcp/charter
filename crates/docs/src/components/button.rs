@@ -82,10 +82,13 @@ impl ButtonSize {
 /// Classes shared by button variants and sizes. A border reserves the same space in
 /// every variant.
 const BASE: StaticClass = class!(
-    "inline-flex shrink-0 items-center justify-center border \
-     text-sm font-medium whitespace-nowrap transition-colors outline-none select-none \
+    "inline-flex shrink-0 touch-manipulation items-center justify-center border \
+     text-sm font-medium whitespace-nowrap outline-none select-none \
+     transition-[color,background-color,box-shadow,transform] duration-160 \
+     ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none \
      focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 \
-     focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50",
+     focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 \
+     motion-safe:active:scale-[0.97]",
 );
 
 /// Builds the full class list for a button of the given `variant` and `size`.

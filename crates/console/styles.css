@@ -48,7 +48,7 @@
    `border-border`, ...). The indirection through plain variables on `:root`
    and `.dark` is what lets the values swap when the color scheme changes. */
 @theme inline {
-  --font-sans: "Geist", sans-serif;
+  --font-sans: "Geist", "Geist Fallback", sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -160,6 +160,16 @@
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 28%), 0 10px 24px -10px oklch(0 0 0 / 45%);
 }
 
+/* Metric-matched Arial fallback via @capsizecss createFontStack(geist, arial). */
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("ArialMT");
+  ascent-override: 95.9379%;
+  descent-override: 28.1609%;
+  line-gap-override: 0%;
+  size-adjust: 104.7553%;
+}
+
 /* Variable Geist, latin. The license is fonts/OFL.txt. */
 @font-face {
   font-family: "Geist";
@@ -169,14 +179,49 @@
   font-display: swap;
 }
 
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     @apply bg-background font-sans text-foreground;
+    overscroll-behavior: none;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role="button"] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .tabular-nums,
+  [data-count] {
+    font-variant-numeric: tabular-nums;
   }
 }
 
+/* Unlayered so this beats Tailwind `text-sm` utilities on form controls. */
+input,
+textarea,
+select {
+  font-size: 16px;
+}
+
 /* Below the sidebar's `md` breakpoint the panel is a closed dialog. Keep it
-   in normal flow so the nav is usable without a client script. */
+   in normal flow so the nav is usable without a client script. Cap height so
+   long navs don't push the page content far below the fold. */
 @media (max-width: 47.99rem) {
   [data-sidebar="provider"] {
     flex-direction: column;
@@ -184,6 +229,7 @@
   [data-sidebar="sidebar"] {
     width: 100%;
     height: auto;
+    max-height: min(28svh, 12rem);
   }
   [data-sidebar="sidebar"] > dialog {
     position: static;
@@ -191,11 +237,13 @@
     width: 100%;
     max-width: none;
     height: auto;
-    max-height: none;
+    max-height: inherit;
     opacity: 1;
     background: transparent;
     padding: 0;
     backdrop-filter: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 

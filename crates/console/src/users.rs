@@ -45,7 +45,7 @@ async fn render_users(users: Vec<UserItem>) -> Result<impl View> {
             card(
                 attrs: topcoat::view::attributes! { class="gap-0 overflow-hidden py-0" },
                 <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-                    <p class="text-sm text-muted-foreground">(count)</p>
+                    <p class="text-sm text-muted-foreground tabular-nums">(count)</p>
                 </div>
                 table(
                     table_header(
@@ -74,15 +74,23 @@ async fn user_row(user: &UserItem) -> Result<impl View> {
     } else {
         user.roles.clone()
     };
+    let roles_title = roles.clone();
     let operator = user.operator;
     let banned = user.banned;
     Ok(view! {
         table_row(
             table_cell(
-                <span class="font-medium">(user.name.as_str())</span>
+                attrs: topcoat::view::attributes! { class="max-w-[14rem]" },
+                <span class="font-medium" title=(user.name.as_str())>(user.name.as_str())</span>
             )
-            table_cell((user.email.as_str()))
-            table_cell((roles))
+            table_cell(
+                attrs: topcoat::view::attributes! { class="max-w-[18rem]" },
+                <span title=(user.email.as_str())>(user.email.as_str())</span>
+            )
+            table_cell(
+                attrs: topcoat::view::attributes! { class="max-w-[12rem]" },
+                <span title=(roles_title.as_str())>(roles)</span>
+            )
             table_cell(
                 <div class="flex flex-wrap gap-1.5">
                     if operator {

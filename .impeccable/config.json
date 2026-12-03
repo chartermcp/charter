@@ -39,6 +39,18 @@
         "value": "geist",
         "createdAt": "2026-11-25T21:16:36.987Z",
         "reason": "declared in sites/charterapp.dev/DESIGN.md typography; www inherits Signal Lamp"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist fallback",
+        "createdAt": "2026-12-03T18:14:09.242Z",
+        "reason": "CLS metric shim for existing Geist brand font (Bugbot #229); not a new brand face"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist mono fallback",
+        "createdAt": "2026-12-03T18:14:09.246Z",
+        "reason": "CLS metric shim for existing Geist Mono brand font (Bugbot #229); not a new brand face"
       }
     ]
   }

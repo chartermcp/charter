@@ -296,13 +296,16 @@ fn guest_document(cx: &Cx, title: String, bits: String, slot: Slot<'_>) -> impl 
         <html lang="en">
             <head>
                 <meta charset="utf-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+                <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8fa">
+                <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1720">
+                <meta name="color-scheme" content="light dark">
                 <title>(title)</title>
                 <link rel="stylesheet" href="/console/assets/style.css">
                 <script type="module" src="/console/assets/runtime.js" data-topcoat-usize-bits=(bits)></script>
             </head>
             <body class="bg-background text-foreground antialiased">
-                <main class="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center gap-6 px-6 py-16">
+                <main class="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center gap-6 px-6 py-16 pb-[max(4rem,env(safe-area-inset-bottom))]">
                     (slot)
                 </main>
             </body>
@@ -328,7 +331,10 @@ fn shell_document(cx: &Cx, shell: Shell, slot: Slot<'_>) -> impl View {
             <html lang="en">
                 <head>
                     <meta charset="utf-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1">
+                    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+                    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8fa">
+                    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1720">
+                    <meta name="color-scheme" content="light dark">
                     <title>(title)</title>
                     <link rel="stylesheet" href="/console/assets/style.css">
                     <script type="module" src="/console/assets/runtime.js" data-topcoat-usize-bits=(bits)></script>

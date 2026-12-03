@@ -63,7 +63,10 @@ pub(crate) async fn docs_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
         <html lang="en">
             <head>
                 <meta charset="utf-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+                <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f9">
+                <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1b1f">
+                <meta name="color-scheme" content="light dark">
                 <title>(title)</title>
                 <link rel="stylesheet" href="/docs/assets/style.css">
                 <script>(token_boot_script())</script>
