@@ -116,9 +116,8 @@ cov-summary:
 clean:
     cargo clean
 
-# --- marketing site (sites/charterapp.dev; not a Cargo workspace member) ----
+# --- marketing site (www/) --------------------------------------------------
 
-site := "sites/charterapp.dev"
 www := "www"
 site_cli_md := www / "content/docs/cli.md"
 
@@ -165,17 +164,6 @@ site-verify:
     vendor/bin/pint --test
     php artisan test
 
-# Production will deploy www/ on Laravel Cloud. Topcoat site is superseded.
+# Production deploys www/ on Laravel Cloud.
 site-deploy:
-    @echo "Deploy www/ on Laravel Cloud (app root www). See www/README.md. sites/charterapp.dev is superseded."
-
-# Legacy Topcoat site (superseded by www/). Kept until Cloud cutover.
-legacy-site-dev:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{ site }}
-    if ! topcoat --version 2>/dev/null | grep -qx 'topcoat 0.12.0'; then
-        cargo install topcoat-cli --version 0.12.0 --locked --force
-    fi
-    topcoat asset bundle
-    topcoat dev
+    @echo "Deploy www/ on Laravel Cloud (app root www). See www/README.md."

@@ -337,17 +337,6 @@ name = "posts"
     }
 
     #[test]
-    fn the_license_project_parses() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../license-server/charter.toml");
-        let cfg = from_path(&path).expect("license charter.toml parses");
-        check_resource_references(&cfg).expect("license charter.toml references resolve");
-        assert_eq!(cfg.resources.len(), 2);
-        assert_eq!(cfg.fields.len(), 10);
-        assert_eq!(cfg.permissions.len(), 10);
-    }
-
-    #[test]
     fn omitted_webhook_keys_stay_absent() {
         let toml = r#"
 [[webhooks]]

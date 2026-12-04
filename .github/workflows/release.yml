@@ -158,17 +158,13 @@ jobs:
 
       # Rather than rebuilding: CI already ran fmt, clippy, and the full nextest
       # suite against this exact tree when the commit landed on main.
-      # CI skips site-only pushes, so check the newest commit at or before the
-      # tag that CI would have run on. Keep the excludes in step with ci.yml's
-      # paths-ignore.
       - name: CI already passed for this commit
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          SHA=$(git rev-list -n1 "$TAG^{commit}" -- . \
-            ':(exclude)sites')
+          SHA=$(git rev-list -n1 "$TAG^{commit}" -- .)
           if [ -z "$SHA" ]; then
             echo "No commit at or before $TAG touches paths CI covers."
             exit 1
