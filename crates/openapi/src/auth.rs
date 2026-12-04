@@ -27,10 +27,7 @@ pub(crate) fn add_auth_paths(paths: &mut Map<String, Value>) {
         "/api/auth/sign-in/email".to_owned(),
         json!({ "post": sign_in_operation() }),
     );
-    paths.insert(
-        "/api/auth/sign-out".to_owned(),
-        json!({ "post": sign_out_operation() }),
-    );
+    paths.insert("/api/auth/sign-out".to_owned(), json!({ "post": sign_out_operation() }));
     paths.insert(
         "/api/auth/get-session".to_owned(),
         json!({ "get": get_session_operation() }),
@@ -50,22 +47,10 @@ pub(crate) fn add_auth_paths(paths: &mut Map<String, Value>) {
         "/api/auth/api-key/{id}".to_owned(),
         json!({ "delete": api_key_revoke_operation() }),
     );
-    paths.insert(
-        "/api/auth/token".to_owned(),
-        json!({ "post": token_operation() }),
-    );
-    paths.insert(
-        "/api/auth/refresh".to_owned(),
-        json!({ "post": refresh_operation() }),
-    );
-    paths.insert(
-        "/api/auth/exchange".to_owned(),
-        json!({ "post": exchange_operation() }),
-    );
-    paths.insert(
-        "/api/auth/whoami".to_owned(),
-        json!({ "get": whoami_operation() }),
-    );
+    paths.insert("/api/auth/token".to_owned(), json!({ "post": token_operation() }));
+    paths.insert("/api/auth/refresh".to_owned(), json!({ "post": refresh_operation() }));
+    paths.insert("/api/auth/exchange".to_owned(), json!({ "post": exchange_operation() }));
+    paths.insert("/api/auth/whoami".to_owned(), json!({ "get": whoami_operation() }));
     paths.insert(
         "/api/auth/oauth/{provider}/authorize".to_owned(),
         json!({ "get": oauth_authorize_operation() }),
@@ -929,10 +914,7 @@ mod tests {
             assert!(op["requestBody"].is_null(), "{path} takes no body");
             let redirect = &op["responses"]["302"];
             assert!(redirect["description"].is_string());
-            assert!(
-                redirect["content"].is_null(),
-                "{path} 302 must be description-only"
-            );
+            assert!(redirect["content"].is_null(), "{path} 302 must be description-only");
         }
     }
 

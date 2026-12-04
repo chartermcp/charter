@@ -328,9 +328,7 @@ impl ResourcesArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(self.dispatch(ctx, database_url))
     }
@@ -345,10 +343,8 @@ impl ResourcesArgs {
         let manager = kernel::db::schema_manager(&pool);
         let db = kernel::db::database_for_pool(&pool, otel::noop());
         let activity = crate::audit::for_pool(&pool, self.command.audit_id());
-        let registry =
-            kernel::registry::Resources::new(Arc::clone(&db)).with_activity(activity.clone());
-        let bindings =
-            kernel::registry::ResourceFields::new(Arc::clone(&db)).with_activity(activity);
+        let registry = kernel::registry::Resources::new(Arc::clone(&db)).with_activity(activity.clone());
+        let bindings = kernel::registry::ResourceFields::new(Arc::clone(&db)).with_activity(activity);
         let fields_finder = kernel::db::Fields::new(Arc::clone(&db));
         // `kernel::db::Resources` has `find()`, which accepts a UUID or a name;
         // `kernel::registry::Resources` doesn't expose it.
@@ -384,21 +380,13 @@ impl ResourcesArgs {
                 handle_create(&registry, manager.as_ref(), ctx.json, input).await
             }
 
-            ResourcesCommand::Enable { name } => {
-                handle_set_enabled(&registry, &finder, ctx.json, name, true).await
-            }
+            ResourcesCommand::Enable { name } => handle_set_enabled(&registry, &finder, ctx.json, name, true).await,
 
-            ResourcesCommand::Disable { name } => {
-                handle_set_enabled(&registry, &finder, ctx.json, name, false).await
-            }
+            ResourcesCommand::Disable { name } => handle_set_enabled(&registry, &finder, ctx.json, name, false).await,
 
-            ResourcesCommand::Delete { name, .. } => {
-                handle_delete(&registry, &finder, ctx.json, name).await
-            }
+            ResourcesCommand::Delete { name, .. } => handle_delete(&registry, &finder, ctx.json, name).await,
 
-            ResourcesCommand::Fields { resource } => {
-                handle_fields(&finder, ctx.json, resource).await
-            }
+            ResourcesCommand::Fields { resource } => handle_fields(&finder, ctx.json, resource).await,
 
             ResourcesCommand::Attach {
                 resource,
@@ -416,8 +404,7 @@ impl ResourcesArgs {
                 generated_from,
             } => {
                 let (resource_row, field_value) =
-                    resolve_attach_target(resource.clone(), field.clone(), &finder, &fields_finder)
-                        .await?;
+                    resolve_attach_target(resource.clone(), field.clone(), &finder, &fields_finder).await?;
                 let input = kernel::types::AttachFieldInput {
                     field: field_value,
                     required: field_index::optional_bool(*required, *optional),
@@ -447,8 +434,7 @@ impl ResourcesArgs {
                 generated_from,
                 clear_generated_from,
             } => {
-                let (found, field_value) =
-                    resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
+                let (found, field_value) = resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
                 let target = match_binding(&found, &field_value)?;
                 let input = kernel::types::UpdateResourceFieldInput {
                     required: field_index::optional_bool(*required, *optional),
@@ -457,19 +443,13 @@ impl ResourcesArgs {
                     unique: field_index::optional_bool(*unique, *not_unique),
                     default_value: default_value.clone(),
                     validations: array_items(validations.as_ref()),
-                    generated_from: field_index::patch_value(
-                        generated_from.clone(),
-                        *clear_generated_from,
-                    ),
+                    generated_from: field_index::patch_value(generated_from.clone(), *clear_generated_from),
                 };
                 handle_update_field(&bindings, ctx.json, found, target, input).await
             }
 
-            ResourcesCommand::Detach {
-                resource, field, ..
-            } => {
-                let (found, field_value) =
-                    resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
+            ResourcesCommand::Detach { resource, field, .. } => {
+                let (found, field_value) = resolve_bound_target(resource.clone(), field.clone(), &finder).await?;
                 let target = match_binding(&found, &field_value)?;
                 handle_detach(&bindings, ctx.json, found, target).await
             }
@@ -499,15 +479,9 @@ impl ResourcesCommand {
     /// `resource` and `field` are given.
     const fn missing_binding_arg(&self) -> Option<&'static str> {
         let (resource, field) = match self {
-            Self::Attach {
-                resource, field, ..
-            }
-            | Self::UpdateField {
-                resource, field, ..
-            }
-            | Self::Detach {
-                resource, field, ..
-            } => (resource, field),
+            Self::Attach { resource, field, .. }
+            | Self::UpdateField { resource, field, .. }
+            | Self::Detach { resource, field, .. } => (resource, field),
             Self::List
             | Self::View { .. }
             | Self::Create { .. }
@@ -527,10 +501,7 @@ impl ResourcesCommand {
 }
 
 async fn handle_list(registry: &kernel::registry::Resources, json: bool) -> crate::Result<()> {
-    let rows = registry
-        .list()
-        .await
-        .map_err(errors::render_registry_error)?;
+    let rows = registry.list().await.map_err(errors::render_registry_error)?;
 
     if json {
         return crate::json::print(&rows);
@@ -570,14 +541,7 @@ async fn handle_view(finder: &kernel::db::Resources, json: bool, name: &str) -> 
     let field_rows: Vec<Vec<String>> = found.fields.iter().map(binding_row_cells).collect();
     crate::table::section(
         "Fields",
-        &[
-            "NAME",
-            "TYPE",
-            "REQUIRED",
-            "SORTABLE",
-            "SEARCHABLE",
-            "UNIQUE",
-        ],
+        &["NAME", "TYPE", "REQUIRED", "SORTABLE", "SEARCHABLE", "UNIQUE"],
         &field_rows,
         "field",
         "fields",
@@ -598,11 +562,7 @@ async fn handle_view(finder: &kernel::db::Resources, json: bool, name: &str) -> 
     Ok(())
 }
 
-async fn handle_fields(
-    finder: &kernel::db::Resources,
-    json: bool,
-    resource: &str,
-) -> crate::Result<()> {
+async fn handle_fields(finder: &kernel::db::Resources, json: bool, resource: &str) -> crate::Result<()> {
     let found = require_resource_with_relations(finder, resource).await?;
 
     if json {
@@ -614,14 +574,7 @@ async fn handle_fields(
     }
     let table_rows: Vec<Vec<String>> = found.fields.iter().map(binding_row_cells).collect();
     crate::table::render(
-        &[
-            "NAME",
-            "TYPE",
-            "REQUIRED",
-            "SORTABLE",
-            "SEARCHABLE",
-            "UNIQUE",
-        ],
+        &["NAME", "TYPE", "REQUIRED", "SORTABLE", "SEARCHABLE", "UNIQUE"],
         &table_rows,
     )
 }
@@ -726,10 +679,7 @@ async fn handle_create(
     json: bool,
     input: kernel::types::CreateResourceInput,
 ) -> crate::Result<()> {
-    let row = registry
-        .create(input)
-        .await
-        .map_err(errors::render_registry_error)?;
+    let row = registry.create(input).await.map_err(errors::render_registry_error)?;
 
     // Both sanitize internally, so they take the *resource* name.
     let table = manager
@@ -743,10 +693,7 @@ async fn handle_create(
 
     note(
         json,
-        format_args!(
-            "Created resource `{}` and its data table `{table}`.",
-            row.name
-        ),
+        format_args!("Created resource `{}` and its data table `{table}`.", row.name),
     )?;
     if json {
         crate::json::print(&json::ResourceCreated {
@@ -778,12 +725,7 @@ async fn handle_set_enabled(
         )
         .await
         .map_err(errors::render_registry_error)?
-        .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("no resource named `{name}`"),
-                "charter resources ls",
-            )
-        })?;
+        .ok_or_else(|| crate::CliError::not_found(format!("no resource named `{name}`"), "charter resources ls"))?;
 
     let verb = if enabled { "Enabled" } else { "Disabled" };
     note(
@@ -808,10 +750,7 @@ async fn handle_delete(
     name: &str,
 ) -> crate::Result<()> {
     let row = require_resource(finder, name).await?;
-    let deleted = registry
-        .delete(row.id)
-        .await
-        .map_err(errors::render_registry_error)?;
+    let deleted = registry.delete(row.id).await.map_err(errors::render_registry_error)?;
     if !deleted {
         return Err(crate::CliError::new(
             crate::Code::RegistryConcurrentModification,
@@ -860,10 +799,7 @@ async fn handle_attach(
             index: index.as_deref(),
         })
     } else {
-        crate::table::record_or_id(
-            &binding_identity(&row, &resource_row.name),
-            &row.id.to_string(),
-        )
+        crate::table::record_or_id(&binding_identity(&row, &resource_row.name), &row.id.to_string())
     }
 }
 
@@ -876,11 +812,7 @@ async fn handle_update_field(
 ) -> crate::Result<()> {
     let resource_name = found.resource.name;
     let updated = bindings
-        .update(
-            &target.resource_id.to_string(),
-            &target.field_id.to_string(),
-            input,
-        )
+        .update(&target.resource_id.to_string(), &target.field_id.to_string(), input)
         .await
         .map_err(|e| errors::render_binding_error(e, &resource_name))?
         .ok_or_else(|| {
@@ -932,10 +864,7 @@ async fn handle_detach(
 ) -> crate::Result<()> {
     let resource_name = found.resource.name;
     let detached = bindings
-        .detach(
-            &target.resource_id.to_string(),
-            &target.field_id.to_string(),
-        )
+        .detach(&target.resource_id.to_string(), &target.field_id.to_string())
         .await
         .map_err(|e| errors::render_binding_error(e, &resource_name))?;
     if !detached {
@@ -956,11 +885,7 @@ async fn handle_detach(
         format_args!(
             "Detached field `{}` from resource `{resource_name}`{}. {BINDING_CACHE_NOTE}",
             target.name,
-            if had_index {
-                " and dropped its data index"
-            } else {
-                ""
-            },
+            if had_index { " and dropped its data index" } else { "" },
         ),
     )?;
     if json {
@@ -977,13 +902,8 @@ async fn handle_detach(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors `keys.rs`'s
 /// `require_user`.
-async fn require_resource(
-    finder: &kernel::db::Resources,
-    name: &str,
-) -> crate::Result<kernel::db::ResourceRow> {
-    Ok(require_resource_with_relations(finder, name)
-        .await?
-        .resource)
+async fn require_resource(finder: &kernel::db::Resources, name: &str) -> crate::Result<kernel::db::ResourceRow> {
+    Ok(require_resource_with_relations(finder, name).await?.resource)
 }
 
 /// Resolve `name` to its row together with its bindings and permissions.
@@ -995,12 +915,7 @@ async fn require_resource_with_relations(
         .find(name)
         .await
         .map_err(crate::CliError::from)?
-        .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("no resource named `{name}`"),
-                "charter resources ls",
-            )
-        })
+        .ok_or_else(|| crate::CliError::not_found(format!("no resource named `{name}`"), "charter resources ls"))
 }
 
 /// Existing resource names, for a wizard's resource menu. A lookup failure is
@@ -1026,12 +941,7 @@ fn prompt_pick(
     if choices.is_empty() {
         return interactive::ask(interactive::identifier(label), reader, writer);
     }
-    interactive::select(
-        Select::new(label, choices).default(0),
-        menus,
-        reader,
-        writer,
-    )
+    interactive::select(Select::new(label, choices).default(0), menus, reader, writer)
 }
 
 /// Resolve `attach`'s resource and field, prompting for whichever is missing
@@ -1108,20 +1018,14 @@ async fn resolve_bound_target(
 
 /// Match `field` (a definition id or name) against `found`'s current
 /// bindings, turning "not bound here" into a clear CLI error.
-fn match_binding(
-    found: &kernel::db::ResourceWithRelations,
-    field: &str,
-) -> crate::Result<kernel::db::ResourceField> {
+fn match_binding(found: &kernel::db::ResourceWithRelations, field: &str) -> crate::Result<kernel::db::ResourceField> {
     let matched = Uuid::parse_str(field).map_or_else(
         |_| found.fields.iter().find(|f| f.name == field),
         |id| found.fields.iter().find(|f| f.field_id == id),
     );
     matched.cloned().ok_or_else(|| {
         crate::CliError::not_found(
-            format!(
-                "resource `{}` has no field bound named `{field}`",
-                found.resource.name
-            ),
+            format!("resource `{}` has no field bound named `{field}`", found.resource.name),
             &format!("charter resources fields {}", found.resource.name),
         )
     })
@@ -1144,16 +1048,12 @@ fn create_provisioning_error(name: &str, step: &str, err: &kernel::db::Error) ->
         crate::Code::RegistryProvisioningIncomplete,
         format!("created resource `{name}` but failed to create its {step}"),
     )
-    .with_detail(format!(
-        "{err}\nThe resource is registered but not writable yet."
-    ))
+    .with_detail(format!("{err}\nThe resource is registered but not writable yet."))
     .with_step(
         "Re-run `charter import config` with a config that includes it — both its upsert \
          and its table step are idempotent.",
     )
-    .with_step(format!(
-        "Or run `charter resources delete {name} --yes` and try again."
-    ))
+    .with_step(format!("Or run `charter resources delete {name} --yes` and try again."))
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.
@@ -1172,10 +1072,7 @@ fn identity(row: &kernel::db::ResourceRow) -> Vec<(&'static str, String)> {
         ("name", row.name.clone()),
         ("state", state_label(row.enabled).to_owned()),
         ("access", access_label(row.read_only).to_owned()),
-        (
-            "audience",
-            audience_label(row.allow_anonymous_access).to_owned(),
-        ),
+        ("audience", audience_label(row.allow_anonymous_access).to_owned()),
     ];
     if let Some(description) = &row.description {
         pairs.push(("description", description.clone()));
@@ -1187,10 +1084,7 @@ fn identity(row: &kernel::db::ResourceRow) -> Vec<(&'static str, String)> {
 /// subcommand that renders one. `resource_name` is the caller's
 /// already-resolved resource name, shown in place of the row's raw
 /// `resource_id` uuid.
-fn binding_identity(
-    row: &kernel::db::ResourceField,
-    resource_name: &str,
-) -> Vec<(&'static str, String)> {
+fn binding_identity(row: &kernel::db::ResourceField, resource_name: &str) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("id", row.id.to_string()),
         ("resource", resource_name.to_owned()),
@@ -1293,31 +1187,19 @@ mod tests {
 
     #[test]
     fn enabled_and_disabled_conflict() {
-        let err = OnlyResources::try_parse_from([
-            "resources",
-            "create",
-            "posts",
-            "--enabled",
-            "--disabled",
-        ])
-        .expect_err("--enabled and --disabled conflict");
+        let err = OnlyResources::try_parse_from(["resources", "create", "posts", "--enabled", "--disabled"])
+            .expect_err("--enabled and --disabled conflict");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]
     fn ls_is_the_canonical_name_for_list() {
-        assert!(matches!(
-            parse(&["resources", "ls"]).command,
-            ResourcesCommand::List
-        ));
+        assert!(matches!(parse(&["resources", "ls"]).command, ResourcesCommand::List));
     }
 
     #[test]
     fn list_still_works_as_an_alias_for_ls() {
-        assert!(matches!(
-            parse(&["resources", "list"]).command,
-            ResourcesCommand::List
-        ));
+        assert!(matches!(parse(&["resources", "list"]).command, ResourcesCommand::List));
     }
 
     #[test]
@@ -1330,22 +1212,14 @@ mod tests {
     fn create_parses_without_a_name_so_it_can_be_prompted_for() {
         let args = parse(&["resources", "create"]);
 
-        assert!(matches!(
-            args.command,
-            ResourcesCommand::Create { name: None, .. }
-        ));
+        assert!(matches!(args.command, ResourcesCommand::Create { name: None, .. }));
     }
 
     #[test]
     fn the_wizard_asks_for_every_value_in_order() {
         let mut out = Vec::new();
 
-        let input = prompt_create(
-            &no_flags(),
-            &mut input("posts\nBlog posts\ny\nn\nn\n"),
-            &mut out,
-        )
-        .unwrap();
+        let input = prompt_create(&no_flags(), &mut input("posts\nBlog posts\ny\nn\nn\n"), &mut out).unwrap();
 
         assert_eq!(input.name, "posts");
         assert_eq!(input.description.as_deref(), Some("Blog posts"));
@@ -1390,18 +1264,11 @@ mod tests {
     fn the_wizard_reprompts_a_name_postgres_could_not_use() {
         let mut out = Vec::new();
 
-        let created = prompt_create(
-            &no_flags(),
-            &mut input("blog-posts\nposts\n\n\n\n\n"),
-            &mut out,
-        )
-        .unwrap();
+        let created = prompt_create(&no_flags(), &mut input("blog-posts\nposts\n\n\n\n\n"), &mut out).unwrap();
 
         assert_eq!(created.name, "posts");
         assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("invalid character"),
+            String::from_utf8(out).unwrap().contains("invalid character"),
             "the rejection should say why"
         );
     }
@@ -1416,10 +1283,7 @@ mod tests {
     #[test]
     fn delete_without_yes_still_parses() {
         let args = parse(&["resources", "delete", "posts"]);
-        assert!(matches!(
-            args.command,
-            ResourcesCommand::Delete { yes: false, .. }
-        ));
+        assert!(matches!(args.command, ResourcesCommand::Delete { yes: false, .. }));
     }
 
     #[test]
@@ -1446,29 +1310,16 @@ mod tests {
 
     #[test]
     fn attach_required_and_optional_conflict() {
-        let err = OnlyResources::try_parse_from([
-            "resources",
-            "attach",
-            "posts",
-            "slug",
-            "--required",
-            "--optional",
-        ])
-        .expect_err("--required and --optional conflict");
+        let err = OnlyResources::try_parse_from(["resources", "attach", "posts", "slug", "--required", "--optional"])
+            .expect_err("--required and --optional conflict");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]
     fn attach_sortable_and_not_sortable_conflict() {
-        let err = OnlyResources::try_parse_from([
-            "resources",
-            "attach",
-            "posts",
-            "slug",
-            "--sortable",
-            "--not-sortable",
-        ])
-        .expect_err("--sortable and --not-sortable conflict");
+        let err =
+            OnlyResources::try_parse_from(["resources", "attach", "posts", "slug", "--sortable", "--not-sortable"])
+                .expect_err("--sortable and --not-sortable conflict");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
@@ -1488,15 +1339,8 @@ mod tests {
 
     #[test]
     fn attach_unique_and_not_unique_conflict() {
-        let err = OnlyResources::try_parse_from([
-            "resources",
-            "attach",
-            "posts",
-            "slug",
-            "--unique",
-            "--not-unique",
-        ])
-        .expect_err("--unique and --not-unique conflict");
+        let err = OnlyResources::try_parse_from(["resources", "attach", "posts", "slug", "--unique", "--not-unique"])
+            .expect_err("--unique and --not-unique conflict");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
@@ -1541,10 +1385,7 @@ mod tests {
             validations,
             Some(serde_json::json!([{"rule": "min_length", "value": 3}]))
         );
-        assert_eq!(
-            generated_from,
-            Some(serde_json::json!({"source_field": "title"}))
-        );
+        assert_eq!(generated_from, Some(serde_json::json!({"source_field": "title"})));
     }
 
     #[test]
@@ -1565,10 +1406,7 @@ mod tests {
     #[test]
     fn detach_requires_yes_to_run_but_still_parses_without_it() {
         let args = parse(&["resources", "detach", "posts", "slug"]);
-        assert!(matches!(
-            args.command,
-            ResourcesCommand::Detach { yes: false, .. }
-        ));
+        assert!(matches!(args.command, ResourcesCommand::Detach { yes: false, .. }));
     }
 
     #[test]
@@ -1714,10 +1552,7 @@ mod tests {
 
         let pairs = identity(&row);
 
-        assert_eq!(
-            pairs.last(),
-            Some(&("description", "Blog posts".to_owned()))
-        );
+        assert_eq!(pairs.last(), Some(&("description", "Blog posts".to_owned())));
     }
 
     #[test]
@@ -1746,10 +1581,7 @@ mod tests {
     fn match_binding_matches_by_field_id_or_name() {
         let found = kernel::db::ResourceWithRelations {
             resource: sample_resource(None),
-            fields: vec![sample_binding(
-                "slug",
-                "11111111-1111-1111-1111-111111111111",
-            )],
+            fields: vec![sample_binding("slug", "11111111-1111-1111-1111-111111111111")],
             permissions: Vec::new(),
         };
 

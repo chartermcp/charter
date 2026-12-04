@@ -172,9 +172,7 @@ impl Signer {
 /// Returns an error when the claims cannot be encoded.
 pub fn issue(signer: &Signer, input: &IssueInput<'_>) -> Result<String, LicenseError> {
     let mut claims = Claims::new().map_err(|_| LicenseError::Invalid)?;
-    claims
-        .subject(input.user_id)
-        .map_err(|_| LicenseError::Invalid)?;
+    claims.subject(input.user_id).map_err(|_| LicenseError::Invalid)?;
     claims.issuer(ISSUER).map_err(|_| LicenseError::Invalid)?;
     claims
         .not_before(&stamp(input.not_before))
@@ -222,24 +220,17 @@ pub fn issue(signer: &Signer, input: &IssueInput<'_>) -> Result<String, LicenseE
 /// # Errors
 ///
 /// Returns an error when the token is not a current Charter license.
-pub fn verify(
-    token: &str,
-    keys: &[TrustedKey],
-    now: DateTime<Utc>,
-) -> Result<Verified, LicenseError> {
+pub fn verify(token: &str, keys: &[TrustedKey], now: DateTime<Utc>) -> Result<Verified, LicenseError> {
     if !token.starts_with(PublicToken::HEADER) {
         return Err(LicenseError::Malformed);
     }
-    let untrusted =
-        UntrustedToken::<Public, V4>::try_from(token).map_err(|_| LicenseError::Malformed)?;
+    let untrusted = UntrustedToken::<Public, V4>::try_from(token).map_err(|_| LicenseError::Malformed)?;
     let kid = footer_kid(untrusted.untrusted_footer())?;
     let Some(key) = keys.iter().find(|key| key.kid == kid) else {
         return Err(LicenseError::UnknownKey);
     };
-    let public_key =
-        AsymmetricPublicKey::<V4>::from(&key.public_key).map_err(|_| LicenseError::Invalid)?;
-    let trusted = PublicToken::verify(&public_key, &untrusted, None, None)
-        .map_err(|_| LicenseError::Invalid)?;
+    let public_key = AsymmetricPublicKey::<V4>::from(&key.public_key).map_err(|_| LicenseError::Invalid)?;
+    let trusted = PublicToken::verify(&public_key, &untrusted, None, None).map_err(|_| LicenseError::Invalid)?;
     let payload = trusted.payload();
     let claims: Value = serde_json::from_str(payload).map_err(|_| LicenseError::Malformed)?;
     parse_verified(token, &kid, &claims, now)
@@ -258,28 +249,17 @@ fn footer_kid(footer: &[u8]) -> Result<String, LicenseError> {
         .ok_or(LicenseError::UnknownKey)
 }
 
-fn parse_verified(
-    token: &str,
-    kid: &str,
-    claims: &Value,
-    now: DateTime<Utc>,
-) -> Result<Verified, LicenseError> {
+fn parse_verified(token: &str, kid: &str, claims: &Value, now: DateTime<Utc>) -> Result<Verified, LicenseError> {
     let iss = claim_str(claims, "iss").ok_or(LicenseError::MissingClaim)?;
     if iss != ISSUER {
         return Err(LicenseError::WrongPurpose);
     }
-    let user_id = claim_str(claims, "sub")
-        .ok_or(LicenseError::MissingClaim)?
-        .to_owned();
-    let email = claim_str(claims, "email")
-        .ok_or(LicenseError::MissingClaim)?
-        .to_owned();
+    let user_id = claim_str(claims, "sub").ok_or(LicenseError::MissingClaim)?.to_owned();
+    let email = claim_str(claims, "email").ok_or(LicenseError::MissingClaim)?.to_owned();
     let license_id = claim_str(claims, "license_id")
         .ok_or(LicenseError::MissingClaim)?
         .to_owned();
-    let plan = claim_str(claims, "plan")
-        .ok_or(LicenseError::MissingClaim)?
-        .to_owned();
+    let plan = claim_str(claims, "plan").ok_or(LicenseError::MissingClaim)?.to_owned();
     let exp = claim_time(claims, "exp")?;
     let grace_until = match claim_str(claims, "grace_until") {
         Some(_) => claim_time(claims, "grace_until")?,

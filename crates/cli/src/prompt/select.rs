@@ -16,7 +16,10 @@ use super::picker;
 /// arrow-key picker with a highlighted row; the caller opts in, because only it
 /// knows whether stdin is a terminal it owns.
 ///
-/// ```no_run
+/// The sample is not compiled: `prompt` is private, and merged doctests cannot
+/// import it.
+///
+/// ```ignore
 /// # use crate::prompt::Select;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mode = Select::new("Select a mode", ["fast", "thorough"])
@@ -104,12 +107,7 @@ impl<T: Display> Select<T> {
             let labels: Vec<String> = self.items.iter().map(ToString::to_string).collect();
             // Re-borrowed so the crossterm macros see a sized writer.
             let mut sized = writer;
-            let index = picker::pick(
-                &self.message,
-                &labels,
-                self.default.unwrap_or(0),
-                &mut sized,
-            )?;
+            let index = picker::pick(&self.message, &labels, self.default.unwrap_or(0), &mut sized)?;
             return Ok((index, self.items.swap_remove(index)));
         }
 

@@ -13,9 +13,8 @@ use kernel::jobs::{NoopQueue, Queue};
 use kernel::ledger::{Ledger, NoopLedger};
 use kernel::v1::list_query::ListOptions;
 use kernel::v1::{
-    Action, Actor, AuthorizeError, NoopWebhookDispatch, ResourceService, ServiceError,
-    WriteEnvelope, authorize_for_actor, create_record, delete_record, get_record, list_records,
-    update_record,
+    Action, Actor, AuthorizeError, NoopWebhookDispatch, ResourceService, ServiceError, WriteEnvelope,
+    authorize_for_actor, create_record, delete_record, get_record, list_records, update_record,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Extensions, ProtocolVersion};
@@ -26,17 +25,15 @@ use rmcp::{ErrorData, Json, ServerHandler, serve_server, tool, tool_handler, too
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::service::dto::{
-    GetRecordParams, GetRecordResult, ListRecordsParams, ListRecordsResult, RecordOut,
-};
+use crate::service::dto::{GetRecordParams, GetRecordResult, ListRecordsParams, ListRecordsResult, RecordOut};
 use crate::service::errors::{kernel_db_error, record_db_error};
 use crate::service::query::{authorize_list_params, build_query};
 
 mod dto;
 
 pub use dto::{
-    CreateRecordParams, CreateRecordResult, DeleteRecordParams, DeleteRecordResult,
-    UpdateRecordParams, UpdateRecordResult,
+    CreateRecordParams, CreateRecordResult, DeleteRecordParams, DeleteRecordResult, UpdateRecordParams,
+    UpdateRecordResult,
 };
 
 /// Resource MCP tool router: record CRUD as the authenticated API principal.
@@ -147,24 +144,15 @@ impl ApiService {
             .find(table)
             .await
             .map_err(|err| kernel_db_error(table, &err))?
-            .ok_or_else(|| {
-                ErrorData::invalid_params(format!("resource `{table}` does not exist"), None)
-            })?;
+            .ok_or_else(|| ErrorData::invalid_params(format!("resource `{table}` does not exist"), None))?;
 
         authorize_for_actor(&loaded, actor, action).map_err(|err| match err {
-            AuthorizeError::NotFound => {
-                ErrorData::invalid_params(format!("resource `{table}` does not exist"), None)
+            AuthorizeError::NotFound => ErrorData::invalid_params(format!("resource `{table}` does not exist"), None),
+            AuthorizeError::ReadOnly => ErrorData::invalid_params(format!("resource `{table}` is read-only"), None),
+            AuthorizeError::NoRole => ErrorData::invalid_params("authenticated identity has no role", None),
+            AuthorizeError::NoPermission { role } => {
+                ErrorData::invalid_params(format!("role `{role}` may not {} `{table}`", action.as_str()), None)
             }
-            AuthorizeError::ReadOnly => {
-                ErrorData::invalid_params(format!("resource `{table}` is read-only"), None)
-            }
-            AuthorizeError::NoRole => {
-                ErrorData::invalid_params("authenticated identity has no role", None)
-            }
-            AuthorizeError::NoPermission { role } => ErrorData::invalid_params(
-                format!("role `{role}` may not {} `{table}`", action.as_str()),
-                None,
-            ),
         })
     }
 
@@ -231,9 +219,7 @@ impl ApiService {
         extensions: Extensions,
     ) -> Result<Json<GetRecordResult>, ErrorData> {
         let actor = self.acting_principal(&extensions)?;
-        let ctx = self
-            .load_and_authorize(&params.table, Action::Read, &actor)
-            .await?;
+        let ctx = self.load_and_authorize(&params.table, Action::Read, &actor).await?;
         if ctx.allowed_fields.is_empty() {
             return Err(forbidden(&ctx.role, &params.table));
         }
@@ -273,9 +259,7 @@ impl ApiService {
         } = params;
 
         let actor = self.acting_principal(&extensions)?;
-        let ctx = self
-            .load_and_authorize(&table, Action::Read, &actor)
-            .await?;
+        let ctx = self.load_and_authorize(&table, Action::Read, &actor).await?;
         if ctx.allowed_fields.is_empty() {
             return Err(forbidden(&ctx.role, &table));
         }
@@ -283,8 +267,8 @@ impl ApiService {
         authorize_list_params(&filters, sort.as_ref(), &ctx.allowed_fields, &table)
             .map_err(|detail| ErrorData::invalid_params(detail, None))?;
 
-        let query = build_query(filters, sort, limit, offset)
-            .map_err(|detail| ErrorData::invalid_params(detail, None))?;
+        let query =
+            build_query(filters, sort, limit, offset).map_err(|detail| ErrorData::invalid_params(detail, None))?;
 
         let mut opts = ListOptions::page(query.limit, query.offset);
         opts.filters = query.filters;
@@ -315,11 +299,7 @@ impl ApiService {
 
     #[tool(
         name = "create_record",
-        annotations(
-            title = "Create record",
-            read_only_hint = false,
-            destructive_hint = false
-        )
+        annotations(title = "Create record", read_only_hint = false, destructive_hint = false)
     )]
     async fn create_record_tool(
         &self,
@@ -327,9 +307,7 @@ impl ApiService {
         extensions: Extensions,
     ) -> Result<Json<CreateRecordResult>, ErrorData> {
         let actor = self.acting_principal(&extensions)?;
-        let ctx = self
-            .load_and_authorize(&params.table, Action::Create, &actor)
-            .await?;
+        let ctx = self.load_and_authorize(&params.table, Action::Create, &actor).await?;
         if ctx.allowed_fields.is_empty() {
             return Err(forbidden(&ctx.role, &params.table));
         }
@@ -352,11 +330,7 @@ impl ApiService {
 
     #[tool(
         name = "update_record",
-        annotations(
-            title = "Update record",
-            read_only_hint = false,
-            destructive_hint = false
-        )
+        annotations(title = "Update record", read_only_hint = false, destructive_hint = false)
     )]
     async fn update_record_tool(
         &self,
@@ -364,9 +338,7 @@ impl ApiService {
         extensions: Extensions,
     ) -> Result<Json<UpdateRecordResult>, ErrorData> {
         let actor = self.acting_principal(&extensions)?;
-        let ctx = self
-            .load_and_authorize(&params.table, Action::Update, &actor)
-            .await?;
+        let ctx = self.load_and_authorize(&params.table, Action::Update, &actor).await?;
         if ctx.allowed_fields.is_empty() {
             return Err(forbidden(&ctx.role, &params.table));
         }
@@ -402,9 +374,7 @@ impl ApiService {
         extensions: Extensions,
     ) -> Result<Json<DeleteRecordResult>, ErrorData> {
         let actor = self.acting_principal(&extensions)?;
-        let ctx = self
-            .load_and_authorize(&params.table, Action::Delete, &actor)
-            .await?;
+        let ctx = self.load_and_authorize(&params.table, Action::Delete, &actor).await?;
 
         match delete_record(&self.records, &ctx, Some(&actor), params.id).await {
             Ok(()) => Ok(Json(DeleteRecordResult {
@@ -448,11 +418,7 @@ impl ServerHandler for ApiService {
 /// clients that POST to `https://your-host/v1/mcp`.
 #[must_use]
 pub fn allowed_hosts_for_base_url(base_url: &str) -> Vec<String> {
-    let mut hosts = vec![
-        "localhost".to_owned(),
-        "127.0.0.1".to_owned(),
-        "::1".to_owned(),
-    ];
+    let mut hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned(), "::1".to_owned()];
     if let Ok(uri) = base_url.parse::<axum::http::Uri>()
         && let Some(authority) = uri.authority()
     {
@@ -488,20 +454,14 @@ fn service_error(err: ServiceError) -> ErrorData {
     match err {
         ServiceError::NotFound => ErrorData::invalid_params("record not found", None),
         ServiceError::BadParams(errors) => {
-            let detail = errors
-                .into_iter()
-                .map(|e| e.detail)
-                .collect::<Vec<_>>()
-                .join("; ");
+            let detail = errors.into_iter().map(|e| e.detail).collect::<Vec<_>>().join("; ");
             ErrorData::invalid_params(detail, None)
         }
         ServiceError::Validation(errors) => {
             let details: Vec<Value> = errors
                 .errors
                 .into_iter()
-                .map(|e| {
-                    serde_json::json!({ "field": e.field, "code": e.code, "message": e.message })
-                })
+                .map(|e| serde_json::json!({ "field": e.field, "code": e.code, "message": e.message }))
                 .collect();
             ErrorData::invalid_params(
                 "record validation failed",
@@ -554,8 +514,8 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use kernel::db::{
-        Database, DatabaseError, DatabaseResult, DbFilter, DbListQuery, PermissionRow, Record,
-        ResourceField, ResourceRow, Transaction,
+        Database, DatabaseError, DatabaseResult, DbFilter, DbListQuery, PermissionRow, Record, ResourceField,
+        ResourceRow, Transaction,
     };
     use rmcp::handler::server::wrapper::Parameters;
     use serde_json::json;
@@ -663,12 +623,7 @@ mod tests {
             })
         }
 
-        async fn get(
-            &self,
-            _table: &str,
-            id: Uuid,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<Option<Record>> {
+        async fn get(&self, _table: &str, id: Uuid, _scope: &[DbFilter]) -> DatabaseResult<Option<Record>> {
             Ok(self.records.iter().find(|r| r.id == id).cloned())
         }
 
@@ -676,18 +631,8 @@ mod tests {
             Ok(self.records.clone())
         }
 
-        async fn list_by_ids(
-            &self,
-            _table: &str,
-            ids: &[Uuid],
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<Vec<Record>> {
-            Ok(self
-                .records
-                .iter()
-                .filter(|r| ids.contains(&r.id))
-                .cloned()
-                .collect())
+        async fn list_by_ids(&self, _table: &str, ids: &[Uuid], _scope: &[DbFilter]) -> DatabaseResult<Vec<Record>> {
+            Ok(self.records.iter().filter(|r| ids.contains(&r.id)).cloned().collect())
         }
 
         async fn count(&self, _table: &str, _filter: Option<&DbListQuery>) -> DatabaseResult<i64> {
@@ -710,20 +655,11 @@ mod tests {
             }))
         }
 
-        async fn delete(
-            &self,
-            _table: &str,
-            id: Uuid,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<bool> {
+        async fn delete(&self, _table: &str, id: Uuid, _scope: &[DbFilter]) -> DatabaseResult<bool> {
             Ok(self.records.iter().any(|r| r.id == id))
         }
 
-        async fn scope_admits(
-            &self,
-            _candidate: &Value,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<bool> {
+        async fn scope_admits(&self, _candidate: &Value, _scope: &[DbFilter]) -> DatabaseResult<bool> {
             Ok(true)
         }
 
@@ -771,15 +707,11 @@ mod tests {
                     .map(|r| vec![serde_json::to_value(r).expect("serialize")])
                     .unwrap_or_default());
             }
-            Err(DatabaseError::Internal(format!(
-                "FakeDb: unhandled query {sql:?}"
-            )))
+            Err(DatabaseError::Internal(format!("FakeDb: unhandled query {sql:?}")))
         }
 
         async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>> {
-            Err(DatabaseError::Internal(
-                "FakeDb: transactions not supported".to_owned(),
-            ))
+            Err(DatabaseError::Internal("FakeDb: transactions not supported".to_owned()))
         }
     }
 
@@ -798,8 +730,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_without_an_actor() {
         let resource = resource_row("widgets");
-        let db =
-            FakeDb::with_resource(resource.clone()).fields(vec![field_row(resource.id, "title")]);
+        let db = FakeDb::with_resource(resource.clone()).fields(vec![field_row(resource.id, "title")]);
         let Err(err) = ApiService::new(Arc::new(db))
             .get_record_tool(
                 Parameters(GetRecordParams {
@@ -812,11 +743,7 @@ mod tests {
         else {
             panic!("must refuse without an actor");
         };
-        assert!(
-            err.message.contains("authenticated API principal"),
-            "{}",
-            err.message
-        );
+        assert!(err.message.contains("authenticated API principal"), "{}", err.message);
     }
 
     #[tokio::test]
@@ -826,12 +753,7 @@ mod tests {
         let now = Utc::now();
         let db = FakeDb::with_resource(resource.clone())
             .fields(vec![field_row(resource.id, "title")])
-            .permissions(vec![permission(
-                resource.id,
-                "user",
-                "read",
-                json!(["title"]),
-            )])
+            .permissions(vec![permission(resource.id, "user", "read", json!(["title"]))])
             .records(vec![Record {
                 id,
                 created_at: now,
@@ -861,12 +783,7 @@ mod tests {
         let resource = resource_row("widgets");
         let db = FakeDb::with_resource(resource.clone())
             .fields(vec![field_row(resource.id, "title")])
-            .permissions(vec![permission(
-                resource.id,
-                "admin",
-                "read",
-                json!(["title"]),
-            )]);
+            .permissions(vec![permission(resource.id, "admin", "read", json!(["title"]))]);
 
         let Err(err) = service_with(db, user_actor())
             .get_record_tool(
@@ -888,12 +805,7 @@ mod tests {
         let resource = resource_row("widgets");
         let db = FakeDb::with_resource(resource.clone())
             .fields(vec![field_row(resource.id, "title")])
-            .permissions(vec![permission(
-                resource.id,
-                "user",
-                "create",
-                json!(["title"]),
-            )]);
+            .permissions(vec![permission(resource.id, "user", "create", json!(["title"]))]);
 
         let result = service_with(db, user_actor())
             .create_record_tool(
@@ -938,10 +850,7 @@ mod tests {
     #[test]
     fn allowed_hosts_dedupes_when_base_url_is_loopback() {
         let hosts = allowed_hosts_for_base_url("http://localhost:3000");
-        assert_eq!(
-            hosts.iter().filter(|h| h.as_str() == "localhost").count(),
-            1
-        );
+        assert_eq!(hosts.iter().filter(|h| h.as_str() == "localhost").count(), 1);
     }
 
     async fn post_mcp(
@@ -968,9 +877,7 @@ mod tests {
         let request = builder
             .body(Body::from(serde_json::to_vec(&body).expect("json")))
             .expect("build request");
-        let response = ServiceExt::oneshot(app.clone(), request)
-            .await
-            .expect("oneshot");
+        let response = ServiceExt::oneshot(app.clone(), request).await.expect("oneshot");
         let status = response.status();
         let next_session = response
             .headers()
@@ -980,11 +887,7 @@ mod tests {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("body");
-        (
-            status,
-            String::from_utf8_lossy(&bytes).into_owned(),
-            next_session,
-        )
+        (status, String::from_utf8_lossy(&bytes).into_owned(), next_session)
     }
 
     fn initialize_body() -> Value {
@@ -1004,8 +907,7 @@ mod tests {
     async fn http_accepts_deployment_host_from_base_url() {
         let resource = resource_row("widgets");
         let db = FakeDb::with_resource(resource);
-        let app = ApiService::new(Arc::new(db))
-            .to_http(allowed_hosts_for_base_url("https://api.example.com"));
+        let app = ApiService::new(Arc::new(db)).to_http(allowed_hosts_for_base_url("https://api.example.com"));
 
         let (status, body, _) = post_mcp(&app, "api.example.com", None, initialize_body()).await;
         assert_eq!(status, axum::http::StatusCode::OK, "{body}");
@@ -1016,8 +918,7 @@ mod tests {
     async fn http_rejects_unexpected_host() {
         let resource = resource_row("widgets");
         let db = FakeDb::with_resource(resource);
-        let app = ApiService::new(Arc::new(db))
-            .to_http(allowed_hosts_for_base_url("https://api.example.com"));
+        let app = ApiService::new(Arc::new(db)).to_http(allowed_hosts_for_base_url("https://api.example.com"));
 
         let (status, body, _) = post_mcp(&app, "evil.example.net", None, initialize_body()).await;
         assert_eq!(status, axum::http::StatusCode::FORBIDDEN, "{body}");
@@ -1035,12 +936,7 @@ mod tests {
         let now = Utc::now();
         let db = FakeDb::with_resource(resource.clone())
             .fields(vec![field_row(resource.id, "title")])
-            .permissions(vec![permission(
-                resource.id,
-                "user",
-                "read",
-                json!(["title"]),
-            )])
+            .permissions(vec![permission(resource.id, "user", "read", json!(["title"]))])
             .records(vec![Record {
                 id,
                 created_at: now,
@@ -1096,10 +992,7 @@ mod tests {
             "tool must see the session-bound actor, got: {body}"
         );
         assert!(!body.contains("does not match this MCP session"), "{body}");
-        assert!(
-            body.contains("hello") || body.contains("\"found\""),
-            "{body}"
-        );
+        assert!(body.contains("hello") || body.contains("\"found\""), "{body}");
     }
 
     #[tokio::test]
@@ -1113,12 +1006,7 @@ mod tests {
         let now = Utc::now();
         let db = FakeDb::with_resource(resource.clone())
             .fields(vec![field_row(resource.id, "title")])
-            .permissions(vec![permission(
-                resource.id,
-                "user",
-                "read",
-                json!(["title"]),
-            )])
+            .permissions(vec![permission(resource.id, "user", "read", json!(["title"]))])
             .records(vec![Record {
                 id,
                 created_at: now,
@@ -1243,9 +1131,7 @@ mod tests {
         let mut extensions = Extensions::new();
         extensions.insert(parts);
 
-        let actor = service
-            .acting_principal(&extensions)
-            .expect("same user_id must pass");
+        let actor = service.acting_principal(&extensions).expect("same user_id must pass");
         assert_eq!(actor.user_id, live.user_id);
         assert_eq!(actor.role.as_deref(), Some("user"));
         assert_eq!(actor.label, "demoted on this request");

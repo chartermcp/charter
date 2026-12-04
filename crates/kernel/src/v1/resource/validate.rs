@@ -32,11 +32,7 @@ pub(super) fn project_and_validate(
 
     for key in attributes.keys() {
         if !allowed_names.contains(key.as_str()) {
-            v.push(
-                key.clone(),
-                "unknown_field",
-                format!("field `{key}` is not allowed"),
-            );
+            v.push(key.clone(), "unknown_field", format!("field `{key}` is not allowed"));
         }
     }
 
@@ -78,10 +74,7 @@ pub(super) fn project_partial(
 ) -> Result<Map<String, Value>, ValidationErrors> {
     let mut v = Validator::new();
     let mut out = Map::new();
-    let allowed: HashMap<&str, &ResourceField> = allowed_fields
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect();
+    let allowed: HashMap<&str, &ResourceField> = allowed_fields.iter().map(|f| (f.name.as_str(), f)).collect();
 
     for key in envelope_extras.keys() {
         v.push(
@@ -93,11 +86,7 @@ pub(super) fn project_partial(
 
     for (key, value) in attributes {
         let Some(field) = allowed.get(key.as_str()) else {
-            v.push(
-                key.clone(),
-                "unknown_field",
-                format!("field `{key}` is not allowed"),
-            );
+            v.push(key.clone(), "unknown_field", format!("field `{key}` is not allowed"));
             continue;
         };
         if matches!(value, Value::Null) {
@@ -169,12 +158,7 @@ mod tests {
         }
     }
 
-    fn field_with_validations(
-        name: &str,
-        field_type: &str,
-        required: bool,
-        rules: Value,
-    ) -> ResourceField {
+    fn field_with_validations(name: &str, field_type: &str, required: bool, rules: Value) -> ResourceField {
         ResourceField {
             validations: Some(rules),
             ..field(name, field_type, required)
@@ -194,8 +178,8 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "property_type": "spaceship" }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields)
-            .expect_err("invalid enum value must be rejected");
+        let err =
+            project_and_validate(attributes, &Map::new(), &fields).expect_err("invalid enum value must be rejected");
         let e = err
             .errors
             .iter()
@@ -209,13 +193,8 @@ mod tests {
         let fields = vec![enum_field("status", true, &["active", "pending", "sold"])];
         let attributes = attrs(&json!({ "status": "haunted" }));
 
-        let err = project_partial(attributes, &Map::new(), &fields)
-            .expect_err("invalid enum value must be rejected");
-        let e = err
-            .errors
-            .iter()
-            .find(|e| e.field == "status")
-            .expect("status flagged");
+        let err = project_partial(attributes, &Map::new(), &fields).expect_err("invalid enum value must be rejected");
+        let e = err.errors.iter().find(|e| e.field == "status").expect("status flagged");
         assert_eq!(e.code, "invalid_value");
     }
 
@@ -229,13 +208,8 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "title": "ab" }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields)
-            .expect_err("short title must be rejected");
-        let e = err
-            .errors
-            .iter()
-            .find(|e| e.field == "title")
-            .expect("title flagged");
+        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("short title must be rejected");
+        let e = err.errors.iter().find(|e| e.field == "title").expect("title flagged");
         assert_eq!(e.code, "min_length");
     }
 
@@ -249,8 +223,8 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "bedrooms": 2.5 }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields)
-            .expect_err("fractional bedrooms must be rejected");
+        let err =
+            project_and_validate(attributes, &Map::new(), &fields).expect_err("fractional bedrooms must be rejected");
         let e = err
             .errors
             .iter()
@@ -268,11 +242,7 @@ mod tests {
 
         let err = project_and_validate(attributes, &Map::new(), &fields)
             .expect_err("attribute outside the allowed set must be rejected");
-        let e = err
-            .errors
-            .iter()
-            .find(|e| e.field == "data")
-            .expect("data flagged");
+        let e = err.errors.iter().find(|e| e.field == "data").expect("data flagged");
         assert_eq!(e.code, "unknown_field");
     }
 
@@ -348,8 +318,7 @@ mod tests {
             enum_values: Some(json!(["active", "pending"])),
             ..field("status", "enum", true)
         };
-        let out = project_and_validate(Map::new(), &Map::new(), &[status])
-            .expect("default satisfies required");
+        let out = project_and_validate(Map::new(), &Map::new(), &[status]).expect("default satisfies required");
         assert_eq!(out.get("status"), Some(&json!("active")));
     }
 
@@ -365,9 +334,8 @@ mod tests {
             ..field("parse_status", "enum", false)
         };
         let attributes = attrs(&json!({ "given_url": "https://example.com/x" }));
-        let mut out =
-            project_and_validate(attributes, &Map::new(), std::slice::from_ref(&given_url))
-                .expect("writable projection");
+        let mut out = project_and_validate(attributes, &Map::new(), std::slice::from_ref(&given_url))
+            .expect("writable projection");
         assert!(
             !out.contains_key("parse_status"),
             "allow-list projection must not invent out-of-scope keys"
@@ -397,8 +365,7 @@ mod tests {
     fn datetime_rejects_a_non_iso_string() {
         let fields = vec![field("published_at", "datetime", true)];
         let attributes = attrs(&json!({ "published_at": "not a date" }));
-        let err =
-            project_and_validate(attributes, &Map::new(), &fields).expect_err("garbage datetime");
+        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("garbage datetime");
         assert!(
             err.errors
                 .iter()
@@ -419,9 +386,7 @@ mod tests {
         let attributes = attrs(&json!({ "title": "<nope>" }));
         let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("pattern");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "title" && e.code == "pattern"),
+            err.errors.iter().any(|e| e.field == "title" && e.code == "pattern"),
             "{:?}",
             err.errors
         );
@@ -430,18 +395,12 @@ mod tests {
     #[test]
     fn multiple_failing_fields_aggregate_all_errors() {
         let fields = vec![
-            field_with_validations(
-                "title",
-                "string",
-                true,
-                json!([{ "rule": "minLength", "value": 3 }]),
-            ),
+            field_with_validations("title", "string", true, json!([{ "rule": "minLength", "value": 3 }])),
             field_with_validations("bedrooms", "number", true, json!([{ "rule": "integer" }])),
         ];
         let attributes = attrs(&json!({ "title": "ab", "bedrooms": 2.5 }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields)
-            .expect_err("both fields must be rejected");
+        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("both fields must be rejected");
         let fields_with_errors: Vec<&str> = err.errors.iter().map(|e| e.field.as_str()).collect();
         assert!(
             fields_with_errors.contains(&"title"),

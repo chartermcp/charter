@@ -39,10 +39,7 @@ impl Permissions {
     }
 
     /// Plain passthrough — no validation applies to a read.
-    pub async fn list(
-        &self,
-        filter: PermissionsFilter,
-    ) -> Result<Vec<PermissionRow>, RegistryError> {
+    pub async fn list(&self, filter: PermissionsFilter) -> Result<Vec<PermissionRow>, RegistryError> {
         Ok(self.repo.list(filter).await?)
     }
 
@@ -52,10 +49,7 @@ impl Permissions {
     }
 
     /// Validate `input`, shape the jsonb columns, then insert.
-    pub async fn create(
-        &self,
-        input: CreatePermissionInput,
-    ) -> Result<PermissionRow, RegistryError> {
+    pub async fn create(&self, input: CreatePermissionInput) -> Result<PermissionRow, RegistryError> {
         Self::validate_create(&input)?;
         self.ensure_known_fields(
             input.resource_id,
@@ -80,11 +74,7 @@ impl Permissions {
 
     /// Validate `input`, shape the jsonb columns, then apply the patch.
     /// `None` means no row matched `id`.
-    pub async fn update(
-        &self,
-        id: Uuid,
-        input: UpdatePermissionInput,
-    ) -> Result<Option<PermissionRow>, RegistryError> {
+    pub async fn update(&self, id: Uuid, input: UpdatePermissionInput) -> Result<Option<PermissionRow>, RegistryError> {
         let Some(existing) = self.repo.get(id).await? else {
             return Ok(None);
         };
@@ -198,9 +188,7 @@ impl Permissions {
             input.checks.as_deref(),
             None,
         );
-        v.check("action", &input.action.as_str(), |s| {
-            one_of(s, HTTP_ACTIONS)
-        });
+        v.check("action", &input.action.as_str(), |s| one_of(s, HTTP_ACTIONS));
         v.finish()
     }
 
@@ -265,9 +253,7 @@ mod tests {
         };
         let err = Permissions::validate_shape(&input).expect_err("blank role is invalid");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "role" && e.code == "required"),
+            err.errors.iter().any(|e| e.field == "role" && e.code == "required"),
             "{:?}",
             err.errors
         );
@@ -281,9 +267,7 @@ mod tests {
         };
         let err = Permissions::validate_shape(&input).expect_err("64 chars exceeds NAME_MAX");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "role" && e.code == "max_length"),
+            err.errors.iter().any(|e| e.field == "role" && e.code == "max_length"),
             "{:?}",
             err.errors
         );
@@ -330,8 +314,7 @@ mod tests {
             action: "frobnicate".to_owned(),
             ..valid()
         };
-        let err =
-            Permissions::validate_create(&input).expect_err("out-of-vocabulary action is invalid");
+        let err = Permissions::validate_create(&input).expect_err("out-of-vocabulary action is invalid");
         assert!(
             err.errors
                 .iter()
@@ -362,8 +345,7 @@ mod tests {
 
     #[test]
     fn validate_shape_with_fields_rejects_unbound_names() {
-        let err = Permissions::validate_shape_with_fields(&valid(), &["body"])
-            .expect_err("title is not bound");
+        let err = Permissions::validate_shape_with_fields(&valid(), &["body"]).expect_err("title is not bound");
         assert!(
             err.errors
                 .iter()
@@ -376,11 +358,7 @@ mod tests {
     #[test]
     fn validate_shape_with_fields_accepts_row_columns_without_bindings() {
         let input = CreatePermissionInput {
-            fields: vec![
-                "id".to_owned(),
-                "created_at".to_owned(),
-                "updated_at".to_owned(),
-            ],
+            fields: vec!["id".to_owned(), "created_at".to_owned(), "updated_at".to_owned()],
             ..valid()
         };
         assert!(Permissions::validate_shape_with_fields(&input, &[]).is_ok());

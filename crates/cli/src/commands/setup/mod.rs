@@ -143,20 +143,18 @@ fn default_name(dir: &Path) -> Option<String> {
 
 fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() {
-        return Err(crate::CliError::new(
-            crate::Code::ArgsMissingRequired,
-            "API name cannot be empty",
-        )
-        .with_step("Pass a name with `--name`, or accept the directory-name default."));
+        return Err(
+            crate::CliError::new(crate::Code::ArgsMissingRequired, "API name cannot be empty")
+                .with_step("Pass a name with `--name`, or accept the directory-name default."),
+        );
     }
     // The name goes into .env as a quoted value; a quote of its own would end
     // the value early and change what the rest of the line means.
     if name.contains('"') {
-        return Err(crate::CliError::new(
-            crate::Code::ConfigInvalidFile,
-            "API name cannot contain a double quote",
-        )
-        .with_step("The name is written into .env as a quoted value; choose one without `\"`."));
+        return Err(
+            crate::CliError::new(crate::Code::ConfigInvalidFile, "API name cannot contain a double quote")
+                .with_step("The name is written into .env as a quoted value; choose one without `\"`."),
+        );
     }
     Ok(())
 }
@@ -177,13 +175,8 @@ fn prompt_name(default: Option<&str>) -> Result<String> {
     prompt_name_on(default, &mut reader, &mut writer)
 }
 
-fn prompt_name_on(
-    default: Option<&str>,
-    reader: &mut dyn BufRead,
-    writer: &mut dyn Write,
-) -> Result<String> {
-    let ask = Ask::text("API name")
-        .validate(|value: &String| validate_name(value).map_err(|e| e.to_string()));
+fn prompt_name_on(default: Option<&str>, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<String> {
+    let ask = Ask::text("API name").validate(|value: &String| validate_name(value).map_err(|e| e.to_string()));
     // A default bypasses the validator, so re-check whatever comes back.
     let ask = match default {
         Some(default) => ask.default(default.to_owned()),
@@ -281,11 +274,7 @@ fn confirm(yes: bool, question: &str, default: bool) -> Result<bool> {
         return Ok(default);
     }
     let (mut reader, mut writer) = interactive::streams();
-    interactive::confirm(
-        Confirm::new(question).default(default),
-        &mut reader,
-        &mut writer,
-    )
+    interactive::confirm(Confirm::new(question).default(default), &mut reader, &mut writer)
 }
 
 fn maybe_git_init(dir: &Path, yes: bool) -> Result<()> {
@@ -421,11 +410,7 @@ mod tests {
     #[test]
     fn database_url_reuses_credentials_from_a_skipped_compose_file() {
         let dir = scratch_dir("env-reuses-compose");
-        fs::write(
-            dir.join(COMPOSE_FILE),
-            templates::render_compose("existing_slug"),
-        )
-        .unwrap();
+        fs::write(dir.join(COMPOSE_FILE), templates::render_compose("existing_slug")).unwrap();
 
         let url = database_url_for_env(&dir, "new_slug", false).unwrap();
 
@@ -443,10 +428,7 @@ mod tests {
         let url = database_url_for_env(&dir, "fresh_slug", true).unwrap();
 
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(
-            url,
-            "postgres://fresh_slug:fresh_slug@localhost:5432/fresh_slug"
-        );
+        assert_eq!(url, "postgres://fresh_slug:fresh_slug@localhost:5432/fresh_slug");
     }
 
     #[test]
@@ -517,8 +499,7 @@ mod tests {
     fn a_typed_answer_wins_over_the_offered_name() {
         let mut out = Vec::new();
 
-        let name =
-            prompt_name_on(Some("my-api"), &mut input("Dublin Rentals\n"), &mut out).unwrap();
+        let name = prompt_name_on(Some("my-api"), &mut input("Dublin Rentals\n"), &mut out).unwrap();
 
         assert_eq!(name, "Dublin Rentals");
     }

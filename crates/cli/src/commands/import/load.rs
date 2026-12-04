@@ -42,10 +42,7 @@ pub(super) async fn stage(
         .await
         .map_err(crate::CliError::from)?
         .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("resource `{resource_name}` not found"),
-                "charter resources ls",
-            )
+            crate::CliError::not_found(format!("resource `{resource_name}` not found"), "charter resources ls")
         })?;
 
     let validated = csv_import::validate_rows(parsed, &resource.fields).map_err(|errs| {
@@ -116,8 +113,7 @@ pub(super) async fn stage(
         .collect();
     let batch_count = jobs.len();
 
-    let queue: Arc<dyn kernel::jobs::Queue> =
-        Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
+    let queue: Arc<dyn kernel::jobs::Queue> = Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
     let dispatched = queue
         .dispatch_batch(
             &format!("import:{resource_name}"),
@@ -126,11 +122,8 @@ pub(super) async fn stage(
         )
         .await
         .map_err(|e| {
-            crate::CliError::new(
-                crate::Code::DbQueryFailed,
-                "could not queue the import jobs",
-            )
-            .with_detail(e.to_string())
+            crate::CliError::new(crate::Code::DbQueryFailed, "could not queue the import jobs")
+                .with_detail(e.to_string())
         })?;
 
     // A separate transaction from the staging one, so a dispatch failure
@@ -158,18 +151,10 @@ fn row_errors(resource_name: &str, errs: &csv_import::RowErrors) -> String {
         errs.errors.len()
     );
     for err in errs.errors.iter().take(ROW_ERROR_LIMIT) {
-        let _ = write!(
-            out,
-            "\n\trow {}, field {}: {}",
-            err.row_index, err.field, err.message
-        );
+        let _ = write!(out, "\n\trow {}, field {}: {}", err.row_index, err.field, err.message);
     }
     if errs.errors.len() > ROW_ERROR_LIMIT {
-        let _ = write!(
-            out,
-            "\n\t… and {} more",
-            errs.errors.len() - ROW_ERROR_LIMIT
-        );
+        let _ = write!(out, "\n\t… and {} more", errs.errors.len() - ROW_ERROR_LIMIT);
     }
     out
 }

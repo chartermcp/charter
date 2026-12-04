@@ -30,9 +30,7 @@ fn empty_line_takes_the_default_and_shows_it() {
 #[test]
 fn parses_into_the_requested_type() {
     let mut out = Vec::new();
-    let port: u16 = Ask::new("Port")
-        .interact_on(&mut input("8080\n"), &mut out)
-        .unwrap();
+    let port: u16 = Ask::new("Port").interact_on(&mut input("8080\n"), &mut out).unwrap();
     assert_eq!(port, 8080);
 }
 
@@ -61,11 +59,7 @@ fn runs_validators_against_the_parsed_value() {
         .interact_on(&mut input("80\n9000\n"), &mut out)
         .unwrap();
     assert_eq!(port, 9000);
-    assert!(
-        String::from_utf8(out)
-            .unwrap()
-            .contains("must be 1024 or above")
-    );
+    assert!(String::from_utf8(out).unwrap().contains("must be 1024 or above"));
 }
 
 #[test]
@@ -91,24 +85,15 @@ fn eof_falls_back_to_the_default() {
 #[test]
 fn eof_without_a_default_is_an_error() {
     let mut out = Vec::new();
-    let err = Ask::text("Name")
-        .interact_on(&mut input(""), &mut out)
-        .unwrap_err();
+    let err = Ask::text("Name").interact_on(&mut input(""), &mut out).unwrap_err();
     assert!(matches!(err, Error::Eof));
 }
 
 #[test]
 fn confirm_accepts_words_and_letters() {
-    for (typed, expected) in [
-        ("y\n", true),
-        ("YES\n", true),
-        ("n\n", false),
-        ("No\n", false),
-    ] {
+    for (typed, expected) in [("y\n", true), ("YES\n", true), ("n\n", false), ("No\n", false)] {
         let mut out = Vec::new();
-        let got = Confirm::new("Sure")
-            .interact_on(&mut input(typed), &mut out)
-            .unwrap();
+        let got = Confirm::new("Sure").interact_on(&mut input(typed), &mut out).unwrap();
         assert_eq!(got, expected, "input {typed:?}");
     }
 }
@@ -134,10 +119,7 @@ fn select_returns_the_item_and_index() {
         .unwrap();
     assert_eq!((index, item), (1, "thorough"));
     let printed = String::from_utf8(out).unwrap();
-    assert!(
-        printed.contains("  1 - fast\n  2 - thorough\n"),
-        "got: {printed}"
-    );
+    assert!(printed.contains("  1 - fast\n  2 - thorough\n"), "got: {printed}");
 }
 
 #[test]

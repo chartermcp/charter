@@ -88,9 +88,7 @@ impl ApiKeysArgs {
                 )
                 .with_step("Re-run with `--yes` to confirm."));
             }
-            ApiKeysCommand::Create { .. }
-            | ApiKeysCommand::List { .. }
-            | ApiKeysCommand::Revoke { .. } => {}
+            ApiKeysCommand::Create { .. } | ApiKeysCommand::List { .. } | ApiKeysCommand::Revoke { .. } => {}
         }
 
         if !interactive::available(json)
@@ -105,9 +103,7 @@ impl ApiKeysArgs {
         self.preflight(ctx.json)?;
 
         let database_url = crate::settings::database_url()?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -142,14 +138,7 @@ impl ApiKeysArgs {
                     keys::handle_key_list(&users, &api_keys, ctx.json, email, LS_COMMAND).await
                 }
                 ApiKeysCommand::Revoke { id, .. } => {
-                    keys::handle_key_revoke(
-                        &api_keys,
-                        &activity,
-                        ctx.json,
-                        *id,
-                        "charter api-keys ls",
-                    )
-                    .await
+                    keys::handle_key_revoke(&api_keys, &activity, ctx.json, *id, "charter api-keys ls").await
                 }
             }
         })
@@ -193,9 +182,8 @@ async fn resolve_email(users: &Users, given: Option<&str>, json: bool) -> crate:
     let (mut reader, mut writer) = interactive::streams();
     if emails.is_empty() {
         return interactive::ask(
-            Ask::text("Email").validate(|value: &String| {
-                kernel::validation::rules::email(value).map_err(|(_, why)| why)
-            }),
+            Ask::text("Email")
+                .validate(|value: &String| kernel::validation::rules::email(value).map_err(|(_, why)| why)),
             &mut reader,
             &mut writer,
         );

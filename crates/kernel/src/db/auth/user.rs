@@ -141,9 +141,9 @@ impl Users {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateUser) -> Result<Option<UserRow>> {
@@ -216,11 +216,7 @@ impl Users {
 
     /// Grant operator access with `Some(at)` or revoke it with `None`, returning
     /// the updated row, or `None` when no user has that id.
-    pub async fn set_admin_since(
-        &self,
-        id: Uuid,
-        at: Option<DateTime<Utc>>,
-    ) -> Result<Option<UserRow>> {
+    pub async fn set_admin_since(&self, id: Uuid, at: Option<DateTime<Utc>>) -> Result<Option<UserRow>> {
         let rows = self
             .db
             .query_as::<UserRow>(

@@ -97,11 +97,7 @@ pub struct AttachField {
 impl AttachField {
     /// Map a wire attach body onto persistence once resource/field ids are resolved.
     #[must_use]
-    pub fn from_input(
-        input: crate::types::AttachFieldInput,
-        resource_id: Uuid,
-        field_id: Uuid,
-    ) -> Self {
+    pub fn from_input(input: crate::types::AttachFieldInput, resource_id: Uuid, field_id: Uuid) -> Self {
         Self {
             resource_id,
             field_id,
@@ -167,9 +163,7 @@ impl ResourceFields {
         let rows = if let Some(rid) = filter.resource_id {
             self.db
                 .query_as::<ResourceField>(
-                    &format!(
-                        "{RESOURCE_FIELD_SELECT} WHERE rf.resource_id = $1::uuid ORDER BY f.name) x"
-                    ),
+                    &format!("{RESOURCE_FIELD_SELECT} WHERE rf.resource_id = $1::uuid ORDER BY f.name) x"),
                     &[json!(rid)],
                 )
                 .await?
@@ -223,16 +217,15 @@ impl ResourceFields {
                 ],
             )
             .await?;
-        let inserted = rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned())
-        })?;
+        let inserted = rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()))?;
 
         let row = self
             .get(inserted.resource_id, inserted.field_id)
             .await?
-            .ok_or_else(|| {
-                DatabaseError::Internal("binding vanished right after insert".to_owned())
-            })?;
+            .ok_or_else(|| DatabaseError::Internal("binding vanished right after insert".to_owned()))?;
 
         let index_unique = row.is_unique
             || row
@@ -261,9 +254,10 @@ impl ResourceFields {
                 &[json!(resource_id)],
             )
             .await?;
-        rows.into_iter().next().map(|r| r.name).ok_or_else(|| {
-            DatabaseError::Internal(format!("resource {resource_id} not found")).into()
-        })
+        rows.into_iter()
+            .next()
+            .map(|r| r.name)
+            .ok_or_else(|| DatabaseError::Internal(format!("resource {resource_id} not found")).into())
     }
 
     pub async fn update(
@@ -325,15 +319,9 @@ impl ResourceFields {
     /// EXISTS` would silently no-op against an existing non-unique index of
     /// the same name, and turning `unique` on would appear to work while
     /// enforcing nothing.
-    async fn sync_data_key_index(
-        &self,
-        before: &ResourceField,
-        after: &ResourceField,
-    ) -> Result<()> {
-        let wanted_before =
-            crate::db::needs_data_key_index(before.sortable, before.is_unique, &before.field_type);
-        let wanted_after =
-            crate::db::needs_data_key_index(after.sortable, after.is_unique, &after.field_type);
+    async fn sync_data_key_index(&self, before: &ResourceField, after: &ResourceField) -> Result<()> {
+        let wanted_before = crate::db::needs_data_key_index(before.sortable, before.is_unique, &before.field_type);
+        let wanted_after = crate::db::needs_data_key_index(after.sortable, after.is_unique, &after.field_type);
 
         if (wanted_before, before.is_unique) == (wanted_after, after.is_unique) {
             return Ok(());
@@ -341,14 +329,10 @@ impl ResourceFields {
 
         let table = self.resource_name(after.resource_id).await?;
         self.db
-            .execute(
-                &crate::db::manager::drop_data_key_index_sql(&table, &before.name),
-                &[],
-            )
+            .execute(&crate::db::manager::drop_data_key_index_sql(&table, &before.name), &[])
             .await?;
         if wanted_after {
-            let (_, sql) =
-                crate::db::manager::data_key_index_sql(&table, &after.name, after.is_unique)?;
+            let (_, sql) = crate::db::manager::data_key_index_sql(&table, &after.name, after.is_unique)?;
             self.db.execute(&sql, &[]).await?;
         }
         Ok(())
@@ -378,10 +362,7 @@ impl ResourceFields {
 
         let table = self.resource_name(row.resource_id).await?;
         self.db
-            .execute(
-                &crate::db::manager::drop_data_key_index_sql(&table, &row.name),
-                &[],
-            )
+            .execute(&crate::db::manager::drop_data_key_index_sql(&table, &row.name), &[])
             .await?;
         Ok(true)
     }

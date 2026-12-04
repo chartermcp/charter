@@ -113,19 +113,11 @@ fn reserved_table_name(name: &str) -> ErrorData {
 }
 
 fn unique_violation(constraint: Option<&str>, detail: Option<&str>) -> ErrorData {
-    client_params(
-        map_db_failure(&DbFailure::Unique { constraint, detail })
-            .1
-            .detail,
-    )
+    client_params(map_db_failure(&DbFailure::Unique { constraint, detail }).1.detail)
 }
 
 fn foreign_key_violation(constraint: Option<&str>, detail: Option<&str>) -> ErrorData {
-    client_params(
-        map_db_failure(&DbFailure::ForeignKey { constraint, detail })
-            .1
-            .detail,
-    )
+    client_params(map_db_failure(&DbFailure::ForeignKey { constraint, detail }).1.detail)
 }
 
 fn not_null_violation(column: Option<&str>) -> ErrorData {
@@ -253,10 +245,7 @@ mod tests {
             detail: Some(UNIQUE_DETAIL.to_owned()),
         });
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
-        assert_eq!(
-            err.message.as_ref(),
-            "the value for `email` is already in use"
-        );
+        assert_eq!(err.message.as_ref(), "the value for `email` is already in use");
         assert_hides(&err, DETAIL_VALUE);
         assert_hides(&err, "already exists.");
     }
@@ -278,10 +267,7 @@ mod tests {
             },
         );
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
-        assert_eq!(
-            err.message.as_ref(),
-            "the value for `email` is already in use"
-        );
+        assert_eq!(err.message.as_ref(), "the value for `email` is already in use");
         assert_hides(&err, DETAIL_VALUE);
     }
 
@@ -334,20 +320,14 @@ mod tests {
 
     #[test]
     fn invalid_json_key_stays_invalid_params() {
-        let err = db_error(
-            "orders",
-            &DatabaseError::InvalidJsonKey("bad key".to_owned()),
-        );
+        let err = db_error("orders", &DatabaseError::InvalidJsonKey("bad key".to_owned()));
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
         assert!(err.message.contains("bad key"));
     }
 
     #[test]
     fn reserved_table_name_stays_invalid_params() {
-        let err = db_error(
-            "orders",
-            &DatabaseError::ReservedTableName("metadata_users".to_owned()),
-        );
+        let err = db_error("orders", &DatabaseError::ReservedTableName("metadata_users".to_owned()));
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
         assert!(err.message.contains("metadata_users"));
     }
@@ -406,10 +386,7 @@ mod tests {
             },
         );
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
-        assert_eq!(
-            err.message.as_ref(),
-            "the value for `email` is already in use"
-        );
+        assert_eq!(err.message.as_ref(), "the value for `email` is already in use");
         assert_hides(&err, DETAIL_VALUE);
     }
 
@@ -493,10 +470,7 @@ mod tests {
 
     #[test]
     fn kernel_unsupported_scheme_is_internal_and_hides_the_scheme() {
-        let err = kernel_db_error(
-            "orders",
-            &KernelError::UnsupportedScheme(LEAKED_RELATION.to_owned()),
-        );
+        let err = kernel_db_error("orders", &KernelError::UnsupportedScheme(LEAKED_RELATION.to_owned()));
         assert_eq!(err.code, ErrorCode::INTERNAL_ERROR);
         assert_eq!(err.message.as_ref(), QUERY_FAILED);
         assert_hides(&err, LEAKED_RELATION);
@@ -581,14 +555,12 @@ mod tests {
         assert_eq!(err.message.as_ref(), QUERY_FAILED);
         assert_hides(&err, LEAKED_RELATION);
 
-        let missing = registry_error(RegistryError::Database(KernelError::Sqlx(
-            sqlx_database_error("42P01", "relation \"secret_relation_zz\" does not exist"),
-        )));
+        let missing = registry_error(RegistryError::Database(KernelError::Sqlx(sqlx_database_error(
+            "42P01",
+            "relation \"secret_relation_zz\" does not exist",
+        ))));
         assert_eq!(missing.code, ErrorCode::INVALID_PARAMS);
-        assert_eq!(
-            missing.message.as_ref(),
-            "the requested table does not exist"
-        );
+        assert_eq!(missing.message.as_ref(), "the requested table does not exist");
         assert_hides(&missing, LEAKED_RELATION);
     }
 

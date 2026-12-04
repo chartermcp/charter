@@ -46,25 +46,18 @@ pub(crate) async fn create(
         let key_id = summary.id;
 
         // Plaintext returned exactly once, in `meta` — only the hash is stored.
-        let doc: Document<Value> = Document::new(resource("apiKey", key_id, &summary))
-            .with_meta(json!({ "key": plaintext }));
+        let doc: Document<Value> =
+            Document::new(resource("apiKey", key_id, &summary)).with_meta(json!({ "key": plaintext }));
         Ok(doc.into_response_with(StatusCode::CREATED))
     })
     .await
 }
 
 /// `GET /api-key`
-pub(crate) async fn list(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Result<impl IntoResponse, AuthError> {
+pub(crate) async fn list(State(state): State<AppState>, principal: Principal) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "auth.api_key", async {
-        let rows = state
-            .auth()
-            .api_keys()
-            .list_for_user(principal.user_id())
-            .await?;
+        let rows = state.auth().api_keys().list_for_user(principal.user_id()).await?;
         let items: Vec<Value> = rows
             .into_iter()
             .map(|row| {
@@ -103,8 +96,7 @@ pub(crate) async fn revoke(
             record_key(&state, &principal, "api_key.deleted", &key).await;
         }
 
-        let doc: Document<Value> =
-            Document::new(Value::Null).with_meta(json!({ "success": deleted }));
+        let doc: Document<Value> = Document::new(Value::Null).with_meta(json!({ "success": deleted }));
         Ok(doc.into_response_with(StatusCode::OK))
     })
     .await
@@ -112,11 +104,7 @@ pub(crate) async fn revoke(
 
 /// Id, name, and prefix only. The hash and the plaintext stay off the ledger.
 async fn record_key(state: &AppState, principal: &Principal, action: &str, row: &ApiKeyRow) {
-    let side = if action.ends_with("deleted") {
-        "before"
-    } else {
-        "after"
-    };
+    let side = if action.ends_with("deleted") { "before" } else { "after" };
     let body = json!({
         "id": row.id,
         "name": row.name,

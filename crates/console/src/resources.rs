@@ -10,9 +10,7 @@ use topcoat::view::{View, ViewExt, component, view};
 use crate::components::badge::{BadgeVariant, badge};
 use crate::components::button::{ButtonSize, ButtonVariant, button_variants};
 use crate::components::card::card;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::host::{ConsoleError, ResourceSummary};
 use crate::page_chrome::page_header;
 use crate::state::ConsoleState;
@@ -52,10 +50,7 @@ pub(crate) async fn resources_page(cx: &Cx) -> Result<impl View> {
     } else {
         format!("{} resources", rows.len())
     };
-    Ok(
-        view! { render_catalog(rows: rows, operator: operator, empty: empty, count: count) }
-            .boxed(),
-    )
+    Ok(view! { render_catalog(rows: rows, operator: operator, empty: empty, count: count) }.boxed())
 }
 
 fn catalog_row(resource: ResourceSummary) -> CatalogRow {
@@ -64,9 +59,7 @@ fn catalog_row(resource: ResourceSummary) -> CatalogRow {
         href: format!("/console/resources/{name}"),
         edit_href: format!("/console/registry/{name}"),
         new_href: format!("/console/resources/{name}/new"),
-        description: resource
-            .description
-            .unwrap_or_else(|| "No description".to_owned()),
+        description: resource.description.unwrap_or_else(|| "No description".to_owned()),
         actions: resource.actions,
         can_create: resource.can_create,
         enabled: resource.enabled,
@@ -75,12 +68,7 @@ fn catalog_row(resource: ResourceSummary) -> CatalogRow {
 }
 
 #[component]
-async fn render_catalog(
-    rows: Vec<CatalogRow>,
-    operator: bool,
-    empty: bool,
-    count: String,
-) -> Result<impl View> {
+async fn render_catalog(rows: Vec<CatalogRow>, operator: bool, empty: bool, count: String) -> Result<impl View> {
     let new_href = "/console/registry/new";
     Ok(view! {
         page_header(

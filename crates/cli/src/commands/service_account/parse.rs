@@ -16,8 +16,7 @@ fn parse(argv: &[&str]) -> ServiceAccountArgs {
 
 #[test]
 fn the_derive_is_well_formed() {
-    <ServiceAccountArgs as clap::Args>::augment_args(clap::Command::new("service-account"))
-        .debug_assert();
+    <ServiceAccountArgs as clap::Args>::augment_args(clap::Command::new("service-account")).debug_assert();
 }
 
 #[test]
@@ -41,13 +40,7 @@ fn list_still_works_as_an_alias_for_ls() {
 fn key_ls_is_the_canonical_name_and_list_is_its_alias() {
     for argv in [
         ["service-account", "key", "ls", "--email", "ci@example.com"],
-        [
-            "service-account",
-            "key",
-            "list",
-            "--email",
-            "ci@example.com",
-        ],
+        ["service-account", "key", "list", "--email", "ci@example.com"],
     ] {
         assert!(matches!(
             parse(&argv).command,
@@ -61,10 +54,7 @@ fn key_ls_is_the_canonical_name_and_list_is_its_alias() {
 #[test]
 fn delete_without_yes_still_parses() {
     let args = parse(&["service-account", "delete", "--email", "ci@example.com"]);
-    assert!(matches!(
-        args.command,
-        ServiceAccountCommand::Delete { yes: false, .. }
-    ));
+    assert!(matches!(args.command, ServiceAccountCommand::Delete { yes: false, .. }));
 }
 
 #[test]
@@ -79,13 +69,7 @@ fn delete_without_yes_is_refused_before_any_database_work() {
 
 #[test]
 fn delete_with_yes_passes_preflight() {
-    let args = parse(&[
-        "service-account",
-        "delete",
-        "--email",
-        "ci@example.com",
-        "--yes",
-    ]);
+    let args = parse(&["service-account", "delete", "--email", "ci@example.com", "--yes"]);
 
     args.preflight(false).expect("confirmed");
 }
@@ -133,14 +117,7 @@ fn create_missing_email_under_json_is_an_error() {
 
 #[test]
 fn create_missing_role_under_json_names_the_role_flag() {
-    let args = parse(&[
-        "service-account",
-        "create",
-        "--email",
-        "ci@example.com",
-        "--name",
-        "ci",
-    ]);
+    let args = parse(&["service-account", "create", "--email", "ci@example.com", "--name", "ci"]);
 
     let err = args.preflight(true).expect_err("json never prompts");
 

@@ -13,8 +13,7 @@ use crate::services::mail::{MailConfig, MailerKind, OutboundMessage};
 
 /// Completed send keys for the lifetime of this worker process only (lost on
 /// restart). A queue retry after SMTP accepted therefore skips a second send.
-static SENT_IDEMPOTENCY_KEYS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+static SENT_IDEMPOTENCY_KEYS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Transport snapped at mailer construction; workers reuse it instead of env.
 static INSTALLED_TRANSPORT: OnceLock<Arc<dyn Transport>> = OnceLock::new();
@@ -51,8 +50,8 @@ impl kernel::jobs::Job for MailSendJob {
             }
         }
 
-        let transport = installed_transport()
-            .map_err(|err| kernel::jobs::JobError::msg(format!("mail transport: {err}")))?;
+        let transport =
+            installed_transport().map_err(|err| kernel::jobs::JobError::msg(format!("mail transport: {err}")))?;
         transport
             .send(&self.message)
             .await
@@ -82,9 +81,10 @@ pub(crate) fn build_transport(config: &MailConfig) -> Result<Arc<dyn Transport>,
     match config.mailer {
         MailerKind::Log => Ok(Arc::new(LogTransport)),
         MailerKind::Smtp => {
-            let smtp = config.smtp.as_ref().ok_or_else(|| {
-                TransportError::Message("smtp mailer missing smtp settings".to_owned())
-            })?;
+            let smtp = config
+                .smtp
+                .as_ref()
+                .ok_or_else(|| TransportError::Message("smtp mailer missing smtp settings".to_owned()))?;
             Ok(Arc::new(SmtpTransport::from_config(smtp)?))
         }
     }

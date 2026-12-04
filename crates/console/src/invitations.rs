@@ -75,20 +75,10 @@ pub(crate) async fn accept_submit(cx: &Cx, Form(form): Form<AcceptForm>) -> Resu
     let name = form.name.trim();
     let name = if name.is_empty() { None } else { Some(name) };
     let password = form.password.trim();
-    let password = if password.is_empty() {
-        None
-    } else {
-        Some(password)
-    };
+    let password = if password.is_empty() { None } else { Some(password) };
     match state.host.accept_invitation(&token, name, password).await {
         Ok(()) => {
-            let signed_in = state
-                .host
-                .viewer(headers(cx))
-                .await
-                .ok()
-                .flatten()
-                .is_some();
+            let signed_in = state.host.viewer(headers(cx)).await.ok().flatten().is_some();
             if signed_in {
                 Err(see_other("/console").into())
             } else {

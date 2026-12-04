@@ -178,10 +178,7 @@ impl Config {
     /// True when the file names no resources, fields, permissions, or webhooks.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.resources.is_empty()
-            && self.fields.is_empty()
-            && self.permissions.is_empty()
-            && self.webhooks.is_empty()
+        self.resources.is_empty() && self.fields.is_empty() && self.permissions.is_empty() && self.webhooks.is_empty()
     }
 
     /// Range-check every webhook's `retryConfig`, returning the first value out
@@ -191,9 +188,7 @@ impl Config {
     /// more attempts than the delivery job makes fails the import instead of
     /// being stored and silently clamped at run time.
     pub fn validate_webhooks(&self) -> Result<()> {
-        self.webhooks
-            .iter()
-            .try_for_each(Webhook::validate_retry_config)
+        self.webhooks.iter().try_for_each(Webhook::validate_retry_config)
     }
 }
 
@@ -291,10 +286,7 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("posts-to-slack"), "{message}");
         assert!(message.contains("retry_config.max_attempts"), "{message}");
-        assert!(
-            message.contains(&MAX_WEBHOOK_ATTEMPTS.to_string()),
-            "{message}"
-        );
+        assert!(message.contains(&MAX_WEBHOOK_ATTEMPTS.to_string()), "{message}");
     }
 
     #[test]
@@ -317,9 +309,6 @@ mod tests {
         .validate_webhooks()
         .expect_err("inverted delays");
 
-        assert!(
-            err.to_string().contains("retry_config.max_delay_ms"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("retry_config.max_delay_ms"), "{err}");
     }
 }

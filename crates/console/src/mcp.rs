@@ -8,9 +8,7 @@ use topcoat::router::request::headers;
 use topcoat::view::{View, ViewExt, component, view};
 
 use crate::components::card::card;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::host::{McpPage, McpTool};
 use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
@@ -23,9 +21,7 @@ pub(crate) async fn mcp_page(cx: &Cx) -> Result<impl View> {
         Outcome::Ready(page) => Ok(view! { cx => render_mcp(page: page) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
         Outcome::Unavailable => Ok(view! { cx => unavailable(title: "MCP".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => {
-            Ok(view! { cx => notice(title: "MCP".to_owned(), detail: detail) }.boxed())
-        }
+        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "MCP".to_owned(), detail: detail) }.boxed()),
     }
 }
 

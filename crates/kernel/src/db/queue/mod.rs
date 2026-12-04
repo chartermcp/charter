@@ -19,12 +19,7 @@ use crate::db::Result;
 #[async_trait::async_trait]
 pub trait JobStore: Send + Sync {
     /// Atomically reserve the next runnable job from any of `queues`.
-    async fn claim(
-        &self,
-        visibility_secs: f64,
-        worker_id: &str,
-        queues: &[String],
-    ) -> Result<Option<ClaimedJob>>;
+    async fn claim(&self, visibility_secs: f64, worker_id: &str, queues: &[String]) -> Result<Option<ClaimedJob>>;
 
     /// Delete a successfully handled job.
     async fn complete(&self, id: Uuid) -> Result<()>;
@@ -104,11 +99,7 @@ impl Jobs {
 
     /// Enqueue inside an existing transaction, so a worker can never observe
     /// a batch with fewer rows than `total_jobs`.
-    pub async fn enqueue_in(
-        &self,
-        tx: &mut Transaction<'_, Postgres>,
-        input: EnqueueJob,
-    ) -> Result<Uuid> {
+    pub async fn enqueue_in(&self, tx: &mut Transaction<'_, Postgres>, input: EnqueueJob) -> Result<Uuid> {
         enqueue_one_tx(tx, &input).await
     }
 
@@ -161,12 +152,7 @@ impl Jobs {
     /// Atomically reserve the next runnable job from any of `queues`. If the
     /// worker dies before `complete`/`fail`, the row becomes claimable again
     /// once `reserved_until` (bounded by `visibility_secs`) is past.
-    pub async fn claim(
-        &self,
-        visibility_secs: f64,
-        worker_id: &str,
-        queues: &[String],
-    ) -> Result<Option<ClaimedJob>> {
+    pub async fn claim(&self, visibility_secs: f64, worker_id: &str, queues: &[String]) -> Result<Option<ClaimedJob>> {
         let row = sqlx::query_as::<_, ClaimedJob>(
             r"UPDATE metadata_queue_jobs
               SET reserved_until = now() + ($1 * interval '1 second'),
@@ -257,12 +243,7 @@ impl Jobs {
 
 #[async_trait::async_trait]
 impl JobStore for Jobs {
-    async fn claim(
-        &self,
-        visibility_secs: f64,
-        worker_id: &str,
-        queues: &[String],
-    ) -> Result<Option<ClaimedJob>> {
+    async fn claim(&self, visibility_secs: f64, worker_id: &str, queues: &[String]) -> Result<Option<ClaimedJob>> {
         Jobs::claim(self, visibility_secs, worker_id, queues).await
     }
 
@@ -350,11 +331,7 @@ impl Batches {
 
     /// Create a batch row inside an existing transaction, seeding
     /// `pending_jobs` to `total_jobs`.
-    pub async fn create_in(
-        &self,
-        tx: &mut Transaction<'_, Postgres>,
-        input: &CreateBatch,
-    ) -> Result<Uuid> {
+    pub async fn create_in(&self, tx: &mut Transaction<'_, Postgres>, input: &CreateBatch) -> Result<Uuid> {
         let (id,): (Uuid,) = sqlx::query_as(
             r"INSERT INTO metadata_queue_job_batches (name, total_jobs, pending_jobs, options)
               VALUES ($1, $2, $2, $3)

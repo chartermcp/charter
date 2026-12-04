@@ -32,10 +32,7 @@ mod tests {
 
     #[test]
     fn trims_surrounding_whitespace() {
-        assert_eq!(
-            parse(&headers_with("Bearer  abc  ")).as_deref(),
-            Some("abc")
-        );
+        assert_eq!(parse(&headers_with("Bearer  abc  ")).as_deref(), Some("abc"));
     }
 
     #[test]

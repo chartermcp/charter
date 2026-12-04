@@ -1065,8 +1065,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        CreateResourceParams, DeleteFieldParams, DeletePermissionParams, DeleteResourceParams,
-        DeleteWebhookParams, DetachFieldParams, UpdateFieldParams,
+        CreateResourceParams, DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteWebhookParams,
+        DetachFieldParams, UpdateFieldParams,
     };
 
     #[test]
@@ -1142,32 +1142,18 @@ mod tests {
     #[test]
     fn omitting_confirm_fails_to_deserialize_every_destructive_params_type() {
         let id = Uuid::nil();
-        assert!(
-            serde_json::from_value::<DeleteResourceParams>(json!({ "resource": "widgets" }))
-                .is_err()
-        );
+        assert!(serde_json::from_value::<DeleteResourceParams>(json!({ "resource": "widgets" })).is_err());
         assert!(serde_json::from_value::<DeleteFieldParams>(json!({ "field_id": id })).is_err());
         assert!(
-            serde_json::from_value::<DetachFieldParams>(
-                json!({ "resource": "widgets", "field": "name" })
-            )
-            .is_err()
+            serde_json::from_value::<DetachFieldParams>(json!({ "resource": "widgets", "field": "name" })).is_err()
         );
-        assert!(
-            serde_json::from_value::<DeletePermissionParams>(json!({ "permission_id": id }))
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<DeleteWebhookParams>(json!({ "webhook_id": id })).is_err()
-        );
+        assert!(serde_json::from_value::<DeletePermissionParams>(json!({ "permission_id": id })).is_err());
+        assert!(serde_json::from_value::<DeleteWebhookParams>(json!({ "webhook_id": id })).is_err());
 
         // The same payloads with `confirm` present must parse, so the assertions
         // above are about the missing field and nothing else.
         assert!(
-            serde_json::from_value::<DeleteResourceParams>(
-                json!({ "resource": "widgets", "confirm": false })
-            )
-            .is_ok()
+            serde_json::from_value::<DeleteResourceParams>(json!({ "resource": "widgets", "confirm": false })).is_ok()
         );
     }
 }

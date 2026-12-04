@@ -44,15 +44,13 @@ mod tests {
 
     #[test]
     fn description_key_present_as_null_is_clear() {
-        let input: UpdateResourceInput =
-            serde_json::from_str(r#"{"description": null}"#).expect("deserializes");
+        let input: UpdateResourceInput = serde_json::from_str(r#"{"description": null}"#).expect("deserializes");
         assert_eq!(input.description, Patch::Clear);
     }
 
     #[test]
     fn description_key_present_with_value_is_set() {
-        let input: UpdateResourceInput =
-            serde_json::from_str(r#"{"description": "hi"}"#).expect("deserializes");
+        let input: UpdateResourceInput = serde_json::from_str(r#"{"description": "hi"}"#).expect("deserializes");
         assert_eq!(input.description, Patch::Set("hi".to_owned()));
     }
 }

@@ -16,12 +16,8 @@ use crate::components::checkbox::checkbox;
 use crate::components::input::input;
 use crate::components::label::label;
 use crate::components::select::select;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
-use crate::host::{
-    ConsoleError, OrgDetail, OrgInvitationItem, OrgItem, OrgMemberItem, OrgSsoDraft, OrgSsoItem,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
+use crate::host::{ConsoleError, OrgDetail, OrgInvitationItem, OrgItem, OrgMemberItem, OrgSsoDraft, OrgSsoItem};
 use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
 use crate::ui::{Outcome, count_label, outcome};
@@ -66,10 +62,7 @@ pub(crate) async fn organizations_page(cx: &Cx) -> Result<impl View> {
 }
 
 #[page(POST "/console/access/organizations")]
-pub(crate) async fn organizations_submit(
-    cx: &Cx,
-    Form(form): Form<OrgListForm>,
-) -> Result<impl View> {
+pub(crate) async fn organizations_submit(cx: &Cx, Form(form): Form<OrgListForm>) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     if !state.org_features.organizations || form.intent != "create" {
         return load_list(cx, None).await;
@@ -93,10 +86,7 @@ pub(crate) async fn organization_page(cx: &Cx) -> Result<impl View> {
 }
 
 #[page(POST "/console/access/organizations/{org_id}")]
-pub(crate) async fn organization_submit(
-    cx: &Cx,
-    Form(form): Form<OrgDetailForm>,
-) -> Result<impl View> {
+pub(crate) async fn organization_submit(cx: &Cx, Form(form): Form<OrgDetailForm>) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     let org_id = path_param::<OrgId>(cx).to_owned();
     let banner = if state.org_features.organizations {
@@ -104,12 +94,7 @@ pub(crate) async fn organization_submit(
             "invite" => {
                 state
                     .host
-                    .invite_to_organization(
-                        headers(cx),
-                        &org_id,
-                        form.email.trim(),
-                        form.role.trim(),
-                    )
+                    .invite_to_organization(headers(cx), &org_id, form.email.trim(), form.role.trim())
                     .await
             }
             "resend" => {
@@ -140,12 +125,7 @@ pub(crate) async fn organization_submit(
                     )
                     .await
             }
-            "delete_sso" => {
-                state
-                    .host
-                    .delete_organization_sso(headers(cx), &org_id)
-                    .await
-            }
+            "delete_sso" => state.host.delete_organization_sso(headers(cx), &org_id).await,
             _ => Err(ConsoleError::Invalid("Unknown action.".to_owned())),
         };
         match result {
@@ -181,9 +161,7 @@ async fn load_list(cx: &Cx, banner: Option<String>) -> Result<impl View> {
         }
         .boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => {
-            Ok(view! { cx => unavailable(title: "Organizations".to_owned()) }.boxed())
-        }
+        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Organizations".to_owned()) }.boxed()),
         Outcome::Failed(detail) => Ok(view! {
             cx => notice(title: "Organizations".to_owned(), detail: detail)
         }
@@ -198,16 +176,10 @@ async fn load_detail(cx: &Cx, banner: Option<String>) -> Result<impl View> {
     }
     let org_id = path_param::<OrgId>(cx).to_owned();
     match outcome(state.host.organization(headers(cx), &org_id).await) {
-        Outcome::Ready(detail) => {
-            Ok(view! { cx => render_detail(detail: detail, banner: banner) }.boxed())
-        }
+        Outcome::Ready(detail) => Ok(view! { cx => render_detail(detail: detail, banner: banner) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => {
-            Ok(view! { cx => unavailable(title: "Organization".to_owned()) }.boxed())
-        }
-        Outcome::Failed(detail) => {
-            Ok(view! { cx => notice(title: "Organization".to_owned(), detail: detail) }.boxed())
-        }
+        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Organization".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Organization".to_owned(), detail: detail) }.boxed()),
     }
 }
 
@@ -216,11 +188,7 @@ fn flagged(value: &str) -> bool {
 }
 
 #[component]
-async fn render_list(
-    orgs: Vec<OrgItem>,
-    can_create: bool,
-    banner: Option<String>,
-) -> Result<impl View> {
+async fn render_list(orgs: Vec<OrgItem>, can_create: bool, banner: Option<String>) -> Result<impl View> {
     let empty = orgs.is_empty();
     let count = count_label(orgs.len(), "organization", "organizations");
     Ok(view! {
@@ -454,18 +422,9 @@ async fn invite_forms(action: String, invitations: Vec<OrgInvitationItem>) -> Re
 
 #[component]
 async fn sso_card(action: String, sso: Option<OrgSsoItem>) -> Result<impl View> {
-    let issuer = sso
-        .as_ref()
-        .map(|row| row.issuer.clone())
-        .unwrap_or_default();
-    let client_id = sso
-        .as_ref()
-        .map(|row| row.client_id.clone())
-        .unwrap_or_default();
-    let domains = sso
-        .as_ref()
-        .map(|row| row.domains.clone())
-        .unwrap_or_default();
+    let issuer = sso.as_ref().map(|row| row.issuer.clone()).unwrap_or_default();
+    let client_id = sso.as_ref().map(|row| row.client_id.clone()).unwrap_or_default();
+    let domains = sso.as_ref().map(|row| row.domains.clone()).unwrap_or_default();
     let enabled = sso.as_ref().is_some_and(|row| row.enabled);
     let has_sso = sso.is_some();
     Ok(view! {

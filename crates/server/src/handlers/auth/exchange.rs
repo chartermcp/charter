@@ -16,10 +16,7 @@ use crate::services::auth::error::AuthError;
 use crate::services::auth::tokens;
 use crate::state::AppState;
 
-pub(crate) async fn handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<impl IntoResponse, AuthError> {
+pub(crate) async fn handler(State(state): State<AppState>, headers: HeaderMap) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "exchange", "auth", async {
         let auth = state.auth();

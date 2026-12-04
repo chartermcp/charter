@@ -14,9 +14,7 @@ use crate::components::button::{ButtonVariant, button};
 use crate::components::card::{card, card_content, card_header, card_title};
 use crate::components::input::input;
 use crate::components::label::label;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::host::{ApiKeyItem, ConsoleError};
 use crate::page_chrome::page_header;
 use crate::state::ConsoleState;
@@ -49,33 +47,24 @@ pub(crate) async fn keys_submit(cx: &Cx, Form(form): Form<KeyForm>) -> Result<im
     let state: &ConsoleState = app_context(cx);
     if form.intent == "revoke" {
         match state.host.revoke_api_key(headers(cx), &form.id).await {
-            Ok(()) => {
-                match state.host.api_keys(headers(cx)).await {
-                    Ok(keys) => {
-                        Ok(view! { render_keys(keys: keys, secret: None, banner: None) }.boxed())
-                    }
-                    Err(err) => {
-                        let detail = err.to_string();
-                        Ok(view! { render_keys(keys: Vec::new(), secret: None, banner: Some(detail)) }.boxed())
-                    }
+            Ok(()) => match state.host.api_keys(headers(cx)).await {
+                Ok(keys) => Ok(view! { render_keys(keys: keys, secret: None, banner: None) }.boxed()),
+                Err(err) => {
+                    let detail = err.to_string();
+                    Ok(view! { render_keys(keys: Vec::new(), secret: None, banner: Some(detail)) }.boxed())
                 }
-            }
+            },
             Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
-            Err(err) => {
-                match state.host.api_keys(headers(cx)).await {
-                    Ok(keys) => {
-                        let detail = err.to_string();
-                        Ok(
-                            view! { render_keys(keys: keys, secret: None, banner: Some(detail)) }
-                                .boxed(),
-                        )
-                    }
-                    Err(load_err) => {
-                        let detail = load_err.to_string();
-                        Ok(view! { render_keys(keys: Vec::new(), secret: None, banner: Some(detail)) }.boxed())
-                    }
+            Err(err) => match state.host.api_keys(headers(cx)).await {
+                Ok(keys) => {
+                    let detail = err.to_string();
+                    Ok(view! { render_keys(keys: keys, secret: None, banner: Some(detail)) }.boxed())
                 }
-            }
+                Err(load_err) => {
+                    let detail = load_err.to_string();
+                    Ok(view! { render_keys(keys: Vec::new(), secret: None, banner: Some(detail)) }.boxed())
+                }
+            },
         }
     } else {
         let name = if form.name.trim().is_empty() {
@@ -89,31 +78,22 @@ pub(crate) async fn keys_submit(cx: &Cx, Form(form): Form<KeyForm>) -> Result<im
             }
             .boxed()),
             Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
-            Err(err) => {
-                match state.host.api_keys(headers(cx)).await {
-                    Ok(keys) => {
-                        let detail = err.to_string();
-                        Ok(
-                            view! { render_keys(keys: keys, secret: None, banner: Some(detail)) }
-                                .boxed(),
-                        )
-                    }
-                    Err(load_err) => {
-                        let detail = load_err.to_string();
-                        Ok(view! { render_keys(keys: Vec::new(), secret: None, banner: Some(detail)) }.boxed())
-                    }
+            Err(err) => match state.host.api_keys(headers(cx)).await {
+                Ok(keys) => {
+                    let detail = err.to_string();
+                    Ok(view! { render_keys(keys: keys, secret: None, banner: Some(detail)) }.boxed())
                 }
-            }
+                Err(load_err) => {
+                    let detail = load_err.to_string();
+                    Ok(view! { render_keys(keys: Vec::new(), secret: None, banner: Some(detail)) }.boxed())
+                }
+            },
         }
     }
 }
 
 #[component]
-async fn render_keys(
-    keys: Vec<ApiKeyItem>,
-    secret: Option<String>,
-    banner: Option<String>,
-) -> Result<impl View> {
+async fn render_keys(keys: Vec<ApiKeyItem>, secret: Option<String>, banner: Option<String>) -> Result<impl View> {
     let empty = keys.is_empty();
     let toolbar = if keys.len() == 1 {
         "1 key".to_owned()

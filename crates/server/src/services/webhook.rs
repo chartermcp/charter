@@ -25,11 +25,7 @@ pub(crate) struct WebhookService {
 }
 
 impl WebhookService {
-    pub(crate) fn new(
-        db: Arc<dyn Database>,
-        queue: Arc<dyn Queue>,
-        telemetry: otel::Handle,
-    ) -> Self {
+    pub(crate) fn new(db: Arc<dyn Database>, queue: Arc<dyn Queue>, telemetry: otel::Handle) -> Self {
         Self {
             webhooks: Webhooks::new(db),
             queue,
@@ -93,14 +89,10 @@ fn event_matches(pattern: &str, event: &str) -> bool {
         return true;
     }
     if let Some(suffix) = pattern.strip_prefix("*.") {
-        return event
-            .rsplit_once('.')
-            .is_some_and(|(_, verb)| verb == suffix);
+        return event.rsplit_once('.').is_some_and(|(_, verb)| verb == suffix);
     }
     if let Some(prefix) = pattern.strip_suffix(".*") {
-        return event
-            .strip_prefix(prefix)
-            .is_some_and(|rest| rest.starts_with('.'));
+        return event.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('.'));
     }
     pattern == event
 }

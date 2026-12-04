@@ -16,10 +16,7 @@ use std::io::{self, IsTerminal, Write};
 /// rather than as an error, so this can't panic the way `println!` would.
 fn write_line(mut writer: impl Write, args: fmt::Arguments<'_>) -> io::Result<()> {
     let line = format!("{args}\n");
-    match writer
-        .write_all(line.as_bytes())
-        .and_then(|()| writer.flush())
-    {
+    match writer.write_all(line.as_bytes()).and_then(|()| writer.flush()) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Err(e) => Err(e),

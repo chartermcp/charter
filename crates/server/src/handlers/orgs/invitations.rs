@@ -8,8 +8,7 @@ use uuid::Uuid;
 
 use super::inputs::{CreateInviteBody, optional_org_role};
 use super::types::{
-    bad_request, hash_token, internal_error, new_invite_token, not_found, require_org_manager,
-    server_error,
+    bad_request, hash_token, internal_error, new_invite_token, not_found, require_org_manager, server_error,
 };
 use crate::handlers::auth::principal::Principal;
 use crate::http::{JsonApiRespond, Valid};
@@ -26,10 +25,7 @@ pub(crate) async fn list(
     if let Err(resp) = require_org_manager(&state, &principal, org_id, true).await {
         return *resp;
     }
-    match Invitations::new(state.db())
-        .list_pending_for_org(org_id)
-        .await
-    {
+    match Invitations::new(state.db()).list_pending_for_org(org_id).await {
         Ok(rows) => {
             let data: Vec<_> = rows
                 .into_iter()
@@ -155,10 +151,7 @@ pub(crate) async fn resend(
     let token = new_invite_token();
     let token_hash = hash_token(&token);
     let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
-    match invites
-        .update_token(invitation_id, &token_hash, expires_at)
-        .await
-    {
+    match invites.update_token(invitation_id, &token_hash, expires_at).await {
         Ok(Some(_)) => {}
         Ok(None) => return bad_request("invitation is not pending"),
         Err(err) => return server_error(err),

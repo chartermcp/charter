@@ -141,12 +141,7 @@ pub(crate) async fn establish(
 
     let jar = cookies::set_session(jar, token, expires_at, config.cookie_secure);
     let (access_token, access_expires) = mint_session_access(auth, &user, &session)?;
-    let jar = cookies::set_access(
-        jar,
-        access_token.clone(),
-        access_expires,
-        config.cookie_secure,
-    );
+    let jar = cookies::set_access(jar, access_token.clone(), access_expires, config.cookie_secure);
 
     Ok(EstablishedSession {
         jar,

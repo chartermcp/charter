@@ -83,11 +83,7 @@ impl Resources {
 
     /// Validate `input`, then apply the patch. `None` means no row matched
     /// `id`.
-    pub async fn update(
-        &self,
-        id: Uuid,
-        input: UpdateResourceInput,
-    ) -> Result<Option<ResourceRow>, RegistryError> {
+    pub async fn update(&self, id: Uuid, input: UpdateResourceInput) -> Result<Option<ResourceRow>, RegistryError> {
         let mut v = Validator::new();
         if let Some(d) = input.description.as_set() {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
@@ -153,9 +149,7 @@ impl Resources {
             .check("name", &input.name.as_str(), |s| max_length(s, NAME_MAX))
             .check("name", &input.name.as_str(), |s| identifier(s))
             .check("name", &input.name.as_str(), |s| lowercase(s))
-            .check("name", &input.name.as_str(), |s| {
-                not_reserved_table_prefix(s)
-            });
+            .check("name", &input.name.as_str(), |s| not_reserved_table_prefix(s));
         if let Some(d) = &input.description {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
@@ -192,9 +186,7 @@ mod tests {
         };
         let err = Resources::validate_shape(&input).expect_err("blank name is invalid");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "name" && e.code == "required"),
+            err.errors.iter().any(|e| e.field == "name" && e.code == "required"),
             "{:?}",
             err.errors
         );
@@ -208,9 +200,7 @@ mod tests {
         };
         let err = Resources::validate_shape(&input).expect_err("64 chars exceeds NAME_MAX");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "name" && e.code == "max_length"),
+            err.errors.iter().any(|e| e.field == "name" && e.code == "max_length"),
             "{:?}",
             err.errors
         );
@@ -316,10 +306,7 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].action, "resource.created");
-        assert_eq!(
-            rows[0].object.as_ref().unwrap()["id"],
-            created.id.to_string()
-        );
+        assert_eq!(rows[0].object.as_ref().unwrap()["id"], created.id.to_string());
         assert_eq!(rows[0].subject.as_ref().unwrap()["id"], "resources create");
         assert_eq!(rows[0].context["source"], "cli");
 

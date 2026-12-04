@@ -55,11 +55,10 @@ use topcoat::router::tower::TowerService;
 use topcoat::runtime::RouterBuilderRuntimeExt;
 
 pub use host::{
-    ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags,
-    FieldIssue, FieldSettings, FormField, ImportRun, InputKind, McpPage, McpTool, NamedId,
-    NewField, NewResource, OrgDetail, OrgFeatures, OrgInvitationItem, OrgItem, OrgMemberItem,
-    OrgSsoDraft, OrgSsoItem, PermissionDraft, PermissionItem, PermissionsPage, RecordForm,
-    RecordList, RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField,
+    ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags, FieldIssue,
+    FieldSettings, FormField, ImportRun, InputKind, McpPage, McpTool, NamedId, NewField, NewResource, OrgDetail,
+    OrgFeatures, OrgInvitationItem, OrgItem, OrgMemberItem, OrgSsoDraft, OrgSsoItem, PermissionDraft, PermissionItem,
+    PermissionsPage, RecordForm, RecordList, RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField,
     SchemaResource, SessionUpdate, SettingItem, UserItem, Viewer, WebhookItem, disables,
 };
 use state::ConsoleState;
@@ -150,10 +149,7 @@ async fn style_css() -> impl IntoResponse {
 /// `GET /console/assets/geist.woff2` — variable Geist, embedded with the binary.
 async fn geist_woff2() -> impl IntoResponse {
     (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("font/woff2"),
-        )],
+        [(header::CONTENT_TYPE, header::HeaderValue::from_static("font/woff2"))],
         include_bytes!("../fonts/Geist-Variable.woff2").as_slice(),
     )
 }

@@ -53,10 +53,7 @@ pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, Me
     .await
 }
 
-pub(crate) async fn get(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> Result<Document, MetadataError> {
+pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "fields", async {
         let row = kernel::registry::Fields::new(state.db())

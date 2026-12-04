@@ -16,6 +16,6 @@
 
 pub use kernel::csv_import::{
     ColumnMapping, FieldRef, FieldSpec, ImportError, ParsedCsv, PreviewReport, RowError, RowErrors,
-    SUPPORTED_FIELD_TYPES, TypeMismatch, ValidatedRow, parse_csv, preview, preview_with,
-    validate_rows, validate_rows_with,
+    SUPPORTED_FIELD_TYPES, TypeMismatch, ValidatedRow, parse_csv, preview, preview_with, validate_rows,
+    validate_rows_with,
 };

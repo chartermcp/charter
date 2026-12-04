@@ -90,16 +90,15 @@ impl AuthState {
     ) -> Result<CallbackOutcome, AuthError> {
         let config = self.config();
 
-        let (provider, cfg, code, saved) =
-            match precheck_callback(provider_param, query, saved, &config.providers)? {
-                PrecheckOutcome::Proceed {
-                    provider,
-                    cfg,
-                    code,
-                    saved,
-                } => (provider, cfg, code, saved),
-                PrecheckOutcome::Reject => return Ok(CallbackOutcome::Reject),
-            };
+        let (provider, cfg, code, saved) = match precheck_callback(provider_param, query, saved, &config.providers)? {
+            PrecheckOutcome::Proceed {
+                provider,
+                cfg,
+                code,
+                saved,
+            } => (provider, cfg, code, saved),
+            PrecheckOutcome::Reject => return Ok(CallbackOutcome::Reject),
+        };
 
         let token = exchange_code(
             &self.http,
@@ -132,11 +131,7 @@ impl AuthState {
             })
             .await?;
 
-        let user = self
-            .users()
-            .get(user_id)
-            .await?
-            .ok_or(AuthError::InvalidCredentials)?;
+        let user = self.users().get(user_id).await?.ok_or(AuthError::InvalidCredentials)?;
         let (access_token, access_expires_at) =
             crate::services::auth::access_token::mint_session_access(self, &user, &session)?;
 
@@ -182,8 +177,7 @@ fn resolve_provider<'a>(
     provider_param: &str,
     providers: &'a OAuthProviders,
 ) -> Result<(Provider, &'a ProviderConfig), AuthError> {
-    let provider = Provider::from_path(provider_param)
-        .ok_or_else(|| AuthError::BadRequest("provider".to_owned()))?;
+    let provider = Provider::from_path(provider_param).ok_or_else(|| AuthError::BadRequest("provider".to_owned()))?;
     let cfg = providers
         .get(provider)
         .ok_or_else(|| AuthError::BadRequest("provider not configured".to_owned()))?;
@@ -207,12 +201,7 @@ fn precheck_callback<'a>(
             .error_description
             .as_deref()
             .unwrap_or("provider returned an error");
-        tracing::warn!(
-            provider = provider.as_str(),
-            err,
-            detail,
-            "oauth provider error"
-        );
+        tracing::warn!(provider = provider.as_str(), err, detail, "oauth provider error");
         return Ok(PrecheckOutcome::Reject);
     }
 
@@ -233,18 +222,8 @@ fn precheck_callback<'a>(
 
     // Constant-time compare so a mismatch can't be timed to guess the value;
     // also confirms the state was issued for this provider.
-    if saved.provider != provider.as_str()
-        || saved
-            .csrf
-            .as_bytes()
-            .ct_eq(state_param.as_bytes())
-            .unwrap_u8()
-            == 0
-    {
-        tracing::warn!(
-            provider = provider.as_str(),
-            "oauth state mismatch (CSRF protection)"
-        );
+    if saved.provider != provider.as_str() || saved.csrf.as_bytes().ct_eq(state_param.as_bytes()).unwrap_u8() == 0 {
+        tracing::warn!(provider = provider.as_str(), "oauth state mismatch (CSRF protection)");
         return Ok(PrecheckOutcome::Reject);
     }
 
@@ -332,9 +311,7 @@ fn resolve_redirect(config: &AuthConfig, requested: Option<&str>) -> Result<Stri
     if config.is_trusted_origin(url) {
         Ok(url.to_owned())
     } else {
-        Err(AuthError::BadRequest(
-            "callbackURL not in trusted origins".to_owned(),
-        ))
+        Err(AuthError::BadRequest("callbackURL not in trusted origins".to_owned()))
     }
 }
 
@@ -376,10 +353,7 @@ async fn exchange_code(
         })?;
 
     if !response.status().is_success() {
-        tracing::warn!(
-            status = response.status().as_u16(),
-            "oauth token exchange rejected"
-        );
+        tracing::warn!(status = response.status().as_u16(), "oauth token exchange rejected");
         return Err(AuthError::InvalidCredentials);
     }
 
@@ -389,20 +363,13 @@ async fn exchange_code(
     })
 }
 
-async fn fetch_userinfo(
-    http: &reqwest::Client,
-    cfg: &ProviderConfig,
-    access_token: &str,
-) -> Result<Value, AuthError> {
+async fn fetch_userinfo(http: &reqwest::Client, cfg: &ProviderConfig, access_token: &str) -> Result<Value, AuthError> {
     let response = http
         .get(&cfg.userinfo_url)
         .bearer_auth(access_token)
         .header(header::ACCEPT, "application/json")
         // GitHub requires a User-Agent; harmless for other providers.
-        .header(
-            header::USER_AGENT,
-            concat!("charter/", env!("CARGO_PKG_VERSION")),
-        )
+        .header(header::USER_AGENT, concat!("charter/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|err| {
@@ -411,10 +378,7 @@ async fn fetch_userinfo(
         })?;
 
     if !response.status().is_success() {
-        tracing::warn!(
-            status = response.status().as_u16(),
-            "oauth userinfo rejected"
-        );
+        tracing::warn!(status = response.status().as_u16(), "oauth userinfo rejected");
         return Err(AuthError::InvalidCredentials);
     }
 
@@ -446,9 +410,7 @@ async fn upsert_user_and_account(
                 Some(token.access_token.as_str()),
                 token.refresh_token.as_deref(),
                 token.id_token.as_deref(),
-                token
-                    .expires_in
-                    .map(|s| Utc::now() + chrono::Duration::seconds(s)),
+                token.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s)),
                 token
                     .refresh_token_expires_in
                     .map(|s| Utc::now() + chrono::Duration::seconds(s)),
@@ -481,10 +443,7 @@ async fn upsert_user_and_account(
     } else {
         match users
             .create(CreateUser {
-                name: profile
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| profile.email.clone()),
+                name: profile.name.clone().unwrap_or_else(|| profile.email.clone()),
                 email: profile.email.clone(),
                 email_verified: Some(profile.email_verified),
                 image: profile.image.clone(),
@@ -522,9 +481,7 @@ async fn upsert_user_and_account(
             access_token: Some(token.access_token.clone()),
             refresh_token: token.refresh_token.clone(),
             id_token: token.id_token.clone(),
-            access_token_expires_at: token
-                .expires_in
-                .map(|s| Utc::now() + chrono::Duration::seconds(s)),
+            access_token_expires_at: token.expires_in.map(|s| Utc::now() + chrono::Duration::seconds(s)),
             refresh_token_expires_at: token
                 .refresh_token_expires_in
                 .map(|s| Utc::now() + chrono::Duration::seconds(s)),
@@ -538,11 +495,7 @@ async fn upsert_user_and_account(
 /// Reuse of an existing local account by matching email, allowed only when the
 /// provider vouches the address is verified — otherwise registering a provider
 /// account with someone else's email would be enough to sign in as them.
-fn link_to_local_user(
-    user_id: Uuid,
-    profile: &OAuthProfile,
-    provider: Provider,
-) -> Result<Uuid, AuthError> {
+fn link_to_local_user(user_id: Uuid, profile: &OAuthProfile, provider: Provider) -> Result<Uuid, AuthError> {
     if profile.email_verified {
         Ok(user_id)
     } else {
@@ -753,8 +706,8 @@ mod tests {
 
         // Error passthrough happens before code/state/cookie checks, so this
         // must reject even though `saved` is `None`.
-        let outcome = precheck_callback("google", &query, None, &providers)
-            .expect("soft rejection is Ok(Reject), not Err");
+        let outcome =
+            precheck_callback("google", &query, None, &providers).expect("soft rejection is Ok(Reject), not Err");
         assert!(matches!(outcome, PrecheckOutcome::Reject));
     }
 
@@ -780,8 +733,8 @@ mod tests {
     fn resolve_redirect_accepts_a_trusted_callback_url() {
         let config = test_auth_config(vec!["https://app.example.com"]);
 
-        let redirect = resolve_redirect(&config, Some("https://app.example.com/welcome"))
-            .expect("trusted origin must resolve");
+        let redirect =
+            resolve_redirect(&config, Some("https://app.example.com/welcome")).expect("trusted origin must resolve");
         assert_eq!(redirect, "https://app.example.com/welcome");
     }
 
@@ -804,11 +757,7 @@ mod tests {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn insert(
-            &self,
-            _table: &str,
-            _data: &Value,
-        ) -> kernel::db::DatabaseResult<kernel::db::Record> {
+        async fn insert(&self, _table: &str, _data: &Value) -> kernel::db::DatabaseResult<kernel::db::Record> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
@@ -873,11 +822,7 @@ mod tests {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 
-        async fn execute(
-            &self,
-            _sql: &str,
-            _params: &[Value],
-        ) -> kernel::db::DatabaseResult<Vec<Value>> {
+        async fn execute(&self, _sql: &str, _params: &[Value]) -> kernel::db::DatabaseResult<Vec<Value>> {
             unreachable!("oauth_authorize must reject before touching the DB")
         }
 

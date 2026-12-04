@@ -179,9 +179,7 @@ impl ServiceAccountArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -195,15 +193,7 @@ impl ServiceAccountArgs {
 
             match &self.command {
                 ServiceAccountCommand::Create { email, name, role } => {
-                    handle_create(
-                        &users,
-                        &activity,
-                        ctx.json,
-                        email.clone(),
-                        name.clone(),
-                        role.clone(),
-                    )
-                    .await
+                    handle_create(&users, &activity, ctx.json, email.clone(), name.clone(), role.clone()).await
                 }
 
                 ServiceAccountCommand::List => handle_list(&users, ctx.json).await,
@@ -216,13 +206,9 @@ impl ServiceAccountArgs {
                     handle_set_banned(&users, &activity, ctx.json, email, false).await
                 }
 
-                ServiceAccountCommand::Delete { email, .. } => {
-                    handle_delete(&users, &activity, ctx.json, email).await
-                }
+                ServiceAccountCommand::Delete { email, .. } => handle_delete(&users, &activity, ctx.json, email).await,
 
-                ServiceAccountCommand::Key { command } => {
-                    handle_key(&users, &keys, &activity, ctx.json, command).await
-                }
+                ServiceAccountCommand::Key { command } => handle_key(&users, &keys, &activity, ctx.json, command).await,
             }
         })
     }
@@ -259,11 +245,7 @@ impl ServiceAccountCommand {
             Self::Key {
                 command: KeyCommand::Create { email: None, .. },
             } => Some("--email"),
-            Self::List
-            | Self::Disable { .. }
-            | Self::Enable { .. }
-            | Self::Delete { .. }
-            | Self::Key { .. } => None,
+            Self::List | Self::Disable { .. } | Self::Enable { .. } | Self::Delete { .. } | Self::Key { .. } => None,
         }
     }
 }
@@ -280,18 +262,11 @@ impl Partial {
     /// `Ok` when the command line gave all three, so nothing needs asking;
     /// `Err(self)` hands the partial back to prompt on.
     fn complete(self) -> Result<CreateUser, Self> {
-        let (Some(email), Some(name), Some(role)) = (
-            self.email.as_deref(),
-            self.name.as_deref(),
-            self.role.as_deref(),
-        ) else {
+        let (Some(email), Some(name), Some(role)) = (self.email.as_deref(), self.name.as_deref(), self.role.as_deref())
+        else {
             return Err(self);
         };
-        Ok(new_account(
-            email.to_owned(),
-            name.to_owned(),
-            role.to_owned(),
-        ))
+        Ok(new_account(email.to_owned(), name.to_owned(), role.to_owned()))
     }
 
     const fn missing_arg(&self) -> &'static str {
@@ -308,20 +283,15 @@ impl Partial {
         let email = match self.email {
             Some(given) => given,
             None => interactive::ask(
-                Ask::text("Email").validate(|value: &String| {
-                    kernel::validation::rules::email(value).map_err(|(_, why)| why)
-                }),
+                Ask::text("Email")
+                    .validate(|value: &String| kernel::validation::rules::email(value).map_err(|(_, why)| why)),
                 reader,
                 writer,
             )?,
         };
         let name = match self.name {
             Some(given) => given,
-            None => interactive::ask(
-                interactive::identifier("Service account name"),
-                reader,
-                writer,
-            )?,
+            None => interactive::ask(interactive::identifier("Service account name"), reader, writer)?,
         };
         let role = match self.role {
             Some(given) => given,

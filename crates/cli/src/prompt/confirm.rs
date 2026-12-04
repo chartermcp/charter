@@ -10,7 +10,10 @@ use super::io::{complain, read_line};
 /// anything else. Silently reading a typo as "no" is how you end up skipping a
 /// step the user meant to take.
 ///
-/// ```no_run
+/// The sample is not compiled: `prompt` is private, and merged doctests cannot
+/// import it.
+///
+/// ```ignore
 /// # use crate::prompt::Confirm;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// if Confirm::new("Overwrite charter.toml").default(false).interact()? {
@@ -54,11 +57,7 @@ impl Confirm {
         self.interact_on(&mut stdin.lock(), &mut stdout.lock())
     }
 
-    pub(crate) fn interact_on(
-        self,
-        reader: &mut dyn BufRead,
-        writer: &mut dyn Write,
-    ) -> Result<bool> {
+    pub(crate) fn interact_on(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<bool> {
         let hint = match self.default {
             Some(true) => "[Y/n]",
             Some(false) => "[y/N]",

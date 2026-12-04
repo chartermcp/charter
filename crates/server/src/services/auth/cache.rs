@@ -42,9 +42,7 @@ struct Inner {
 }
 
 fn prune_user_key(by_user_id: &Mutex<HashMap<Uuid, HashSet<Uuid>>>, user_id: Uuid, key_id: Uuid) {
-    let mut index = by_user_id
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut index = by_user_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(keys) = index.get_mut(&user_id) {
         keys.remove(&key_id);
         if keys.is_empty() {
@@ -54,9 +52,7 @@ fn prune_user_key(by_user_id: &Mutex<HashMap<Uuid, HashSet<Uuid>>>, user_id: Uui
 }
 
 fn prune_key_from_all_users(by_user_id: &Mutex<HashMap<Uuid, HashSet<Uuid>>>, key_id: Uuid) {
-    let mut index = by_user_id
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut index = by_user_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     index.retain(|_, keys| {
         keys.remove(&key_id);
         !keys.is_empty()
@@ -109,10 +105,7 @@ impl AuthCache {
             .entry(value.user.id)
             .or_default()
             .insert(value.key_id);
-        self.inner
-            .by_key_id
-            .insert(value.key_id, hashed_token.clone())
-            .await;
+        self.inner.by_key_id.insert(value.key_id, hashed_token.clone()).await;
         self.inner.by_hash.insert(hashed_token, value).await;
     }
 
@@ -120,12 +113,7 @@ impl AuthCache {
     /// immediately rather than up to 60s later.
     pub(crate) async fn invalidate_by_key_id(&self, key_id: Uuid) {
         let user_id = if let Some(hash) = self.inner.by_key_id.get(&key_id).await {
-            let user_id = self
-                .inner
-                .by_hash
-                .get(&hash)
-                .await
-                .map(|cached| cached.user.id);
+            let user_id = self.inner.by_hash.get(&hash).await.map(|cached| cached.user.id);
             self.inner.by_hash.invalidate(&hash).await;
             self.inner.by_key_id.invalidate(&key_id).await;
             user_id

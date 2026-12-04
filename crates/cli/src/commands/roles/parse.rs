@@ -7,9 +7,7 @@ struct OnlyRoles {
 }
 
 fn parse(argv: &[&str]) -> RolesArgs {
-    <OnlyRoles as clap::Parser>::try_parse_from(argv)
-        .expect("parse")
-        .args
+    <OnlyRoles as clap::Parser>::try_parse_from(argv).expect("parse").args
 }
 
 #[test]
@@ -19,18 +17,12 @@ fn the_derive_is_well_formed() {
 
 #[test]
 fn ls_is_the_canonical_name_for_list() {
-    assert!(matches!(
-        parse(&["roles", "ls"]).command,
-        RolesCommand::List
-    ));
+    assert!(matches!(parse(&["roles", "ls"]).command, RolesCommand::List));
 }
 
 #[test]
 fn list_still_works_as_an_alias_for_ls() {
-    assert!(matches!(
-        parse(&["roles", "list"]).command,
-        RolesCommand::List
-    ));
+    assert!(matches!(parse(&["roles", "list"]).command, RolesCommand::List));
 }
 
 #[test]

@@ -21,8 +21,8 @@ pub mod types;
 
 pub use self::types::*;
 pub use diff::{
-    BindingEntry, Change, Counts, Diff, Entry, ImportReport, OutcomeCounts, PermissionEntry,
-    PruneReport, ReconcileReport, configs_equivalent, diff,
+    BindingEntry, Change, Counts, Diff, Entry, ImportReport, OutcomeCounts, PermissionEntry, PruneReport,
+    ReconcileReport, configs_equivalent, diff,
 };
 pub use references::{UndeclaredReferences, check_resource_references};
 pub use store::Store;
@@ -49,10 +49,7 @@ pub enum Error {
     #[error("unknown action stored in db: {0}")]
     UnknownAction(String),
     #[error("{table} row points to missing resource id {resource_id}")]
-    DanglingForeignKey {
-        table: &'static str,
-        resource_id: Uuid,
-    },
+    DanglingForeignKey { table: &'static str, resource_id: Uuid },
     #[error(transparent)]
     Db(#[from] crate::db::Error),
     #[error(transparent)]
@@ -270,10 +267,7 @@ retryConfig = { maxAttempts = 5, backoffMultiplier = 2.0, initialDelayMs = 1000,
 
         let wh = &cfg.webhooks[0];
         assert_eq!(wh.event_pattern, "posts.*");
-        assert_eq!(
-            wh.headers.as_ref().unwrap().get("X-Source").unwrap(),
-            "charter"
-        );
+        assert_eq!(wh.headers.as_ref().unwrap().get("X-Source").unwrap(), "charter");
         assert_eq!(wh.retry_config.as_ref().unwrap().max_attempts, 5);
     }
 
@@ -329,10 +323,7 @@ name = "posts"
     fn from_path_refuses_yaml_extensions() {
         for path in ["charter.yaml", "charter.yml", "CHARTER.YAML"] {
             let err = from_path(path).expect_err("yaml is refused");
-            assert!(
-                matches!(err, Error::YamlUnsupported { .. }),
-                "{path}: {err}"
-            );
+            assert!(matches!(err, Error::YamlUnsupported { .. }), "{path}: {err}");
         }
     }
 

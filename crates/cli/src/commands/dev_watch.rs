@@ -121,27 +121,20 @@ impl Drop for WatchGuard {
 ///
 /// Startup fails when the database cannot be read, the file cannot be written,
 /// or an empty registry was supposed to load a file that does not apply.
-pub(crate) fn start(
-    path: PathBuf,
-    database_url: String,
-    telemetry: otel::Handle,
-) -> crate::Result<WatchGuard> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+pub(crate) fn start(path: PathBuf, database_url: String, telemetry: otel::Handle) -> crate::Result<WatchGuard> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let baseline = rt.block_on(prepare(&path, &database_url, &telemetry))?;
 
     let (tx, rx) = mpsc::channel();
     let config_path = path.clone();
-    let mut watcher =
-        notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
-            if let Ok(event) = res
-                && event_affects_config(&event, &config_path)
-            {
-                let _ = tx.send(());
-            }
-        })
-        .map_err(watch_setup)?;
+    let mut watcher = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+        if let Ok(event) = res
+            && event_affects_config(&event, &config_path)
+        {
+            let _ = tx.send(());
+        }
+    })
+    .map_err(watch_setup)?;
     watcher
         .watch(watch_dir(&path), notify::RecursiveMode::NonRecursive)
         .map_err(watch_setup)?;
@@ -152,24 +145,14 @@ pub(crate) fn start(
         .name("charter-dev-watch".to_owned())
         .spawn(move || {
             let _watcher = watcher;
-            let rt = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(rt) => rt,
                 Err(err) => {
                     tracing::error!(error = %err, "config watch could not start its runtime");
                     return;
                 }
             };
-            rt.block_on(run_loop(
-                path,
-                database_url,
-                telemetry,
-                baseline,
-                rx,
-                stop_thread,
-            ));
+            rt.block_on(run_loop(path, database_url, telemetry, baseline, rx, stop_thread));
         })
         .map_err(|err| {
             crate::CliError::new(crate::Code::RuntimeInternal, "could not start config watch")
@@ -183,11 +166,7 @@ pub(crate) fn start(
     })
 }
 
-async fn prepare(
-    path: &Path,
-    database_url: &str,
-    telemetry: &otel::Handle,
-) -> crate::Result<Baseline> {
+async fn prepare(path: &Path, database_url: &str, telemetry: &otel::Handle) -> crate::Result<Baseline> {
     let store = connect_store(database_url, telemetry).await?;
     let db_cfg = store.export().await.map_err(|err| export_failed(&err))?;
     let db_text = serialize(path, &db_cfg).map_err(|err| serialize_failed(&err))?;
@@ -198,12 +177,7 @@ async fn prepare(
         Some(Ok(cfg)) => kernel::registry_config::configs_equivalent(cfg, &db_cfg),
         Some(Err(_)) | None => false,
     };
-    let action = startup_action(
-        file_text.is_some(),
-        file_parses,
-        db_cfg.is_empty(),
-        equivalent,
-    );
+    let action = startup_action(file_text.is_some(), file_parses, db_cfg.is_empty(), equivalent);
     match action {
         StartupAction::WriteFromDatabase => {
             atomic_write(path, &db_text)?;
@@ -237,10 +211,7 @@ async fn apply_on_start(
         None => {
             return Err(crate::CliError::new(
                 crate::Code::FileNotFound,
-                format!(
-                    "config file {} disappeared before it could be applied",
-                    path.display()
-                ),
+                format!("config file {} disappeared before it could be applied", path.display()),
             ));
         }
     };
@@ -259,11 +230,7 @@ async fn apply_on_start(
     })
 }
 
-fn report_hold(
-    path: &Path,
-    parsed: Option<&kernel::registry_config::Result<Config>>,
-    db_cfg: &Config,
-) {
+fn report_hold(path: &Path, parsed: Option<&kernel::registry_config::Result<Config>>, db_cfg: &Config) {
     match parsed {
         Some(Ok(cfg)) => {
             let totals = kernel::registry_config::diff(cfg, db_cfg).totals();
@@ -427,11 +394,7 @@ async fn reconcile_file(
     Ok(())
 }
 
-async fn on_db_poll(
-    store: &kernel::registry_config::Store,
-    path: &Path,
-    state: &mut Baseline,
-) -> crate::Result<()> {
+async fn on_db_poll(store: &kernel::registry_config::Store, path: &Path, state: &mut Baseline) -> crate::Result<()> {
     let db_text = export_text(store, path).await?;
     let action = tick_action(&TickInput {
         file_changed: false,
@@ -459,17 +422,12 @@ async fn export_text(store: &kernel::registry_config::Store, path: &Path) -> cra
     serialize(path, &cfg).map_err(|err| serialize_failed(&err))
 }
 
-async fn connect_store(
-    database_url: &str,
-    telemetry: &otel::Handle,
-) -> crate::Result<kernel::registry_config::Store> {
+async fn connect_store(database_url: &str, telemetry: &otel::Handle) -> crate::Result<kernel::registry_config::Store> {
     let options = kernel::db::ConnectOptions::new(database_url);
     let pool = kernel::db::connect(&options)
         .await
         .map_err(|err| crate::settings::connect_failed(&options.url, err))?;
-    kernel::db::migrate(&pool)
-        .await
-        .map_err(crate::CliError::from)?;
+    kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
     Ok(kernel::registry_config::Store::new(pool).with_telemetry(Arc::clone(telemetry)))
 }
 
@@ -566,20 +524,14 @@ fn temp_path(path: &Path) -> PathBuf {
 }
 
 fn watch_setup(err: impl std::fmt::Display) -> crate::CliError {
-    crate::CliError::new(
-        crate::Code::RuntimeInternal,
-        "could not watch the config file",
-    )
-    .with_detail(err.to_string())
-    .with_step("Pass --no-watch to start without mirroring the file.")
+    crate::CliError::new(crate::Code::RuntimeInternal, "could not watch the config file")
+        .with_detail(err.to_string())
+        .with_step("Pass --no-watch to start without mirroring the file.")
 }
 
 fn export_failed(err: &kernel::registry_config::Error) -> crate::CliError {
-    crate::CliError::new(
-        crate::Code::DbQueryFailed,
-        "could not read the current configuration",
-    )
-    .with_detail(err.to_string())
+    crate::CliError::new(crate::Code::DbQueryFailed, "could not read the current configuration")
+        .with_detail(err.to_string())
 }
 
 fn serialize_failed(err: &kernel::registry_config::Error) -> crate::CliError {
@@ -604,10 +556,9 @@ fn reconcile_failed(path: &Path, err: &kernel::registry_config::Error) -> crate:
             crate::Code::ImportUndeclaredResource,
             "the file does not declare every resource it references",
         ),
-        kernel::registry_config::Error::FieldStillBound { .. } => (
-            crate::Code::RegistryBound,
-            "a field in the database is still bound",
-        ),
+        kernel::registry_config::Error::FieldStillBound { .. } => {
+            (crate::Code::RegistryBound, "a field in the database is still bound")
+        }
         kernel::registry_config::Error::Io(_)
         | kernel::registry_config::Error::YamlUnsupported { .. }
         | kernel::registry_config::Error::Toml(_)
@@ -615,22 +566,17 @@ fn reconcile_failed(path: &Path, err: &kernel::registry_config::Error) -> crate:
         | kernel::registry_config::Error::Validation { .. }
         | kernel::registry_config::Error::WebhookRetryConfig { .. }
         | kernel::registry_config::Error::UnknownResource(_)
-        | kernel::registry_config::Error::UnknownField(_) => (
-            crate::Code::ConfigInvalidFile,
-            "could not apply the configuration",
-        ),
+        | kernel::registry_config::Error::UnknownField(_) => {
+            (crate::Code::ConfigInvalidFile, "could not apply the configuration")
+        }
         kernel::registry_config::Error::Json(_)
         | kernel::registry_config::Error::UnknownFieldType(_)
         | kernel::registry_config::Error::UnknownAction(_)
         | kernel::registry_config::Error::DanglingForeignKey { .. }
         | kernel::registry_config::Error::Db(_)
-        | kernel::registry_config::Error::Sqlx(_) => (
-            crate::Code::DbQueryFailed,
-            "could not apply the configuration",
-        ),
+        | kernel::registry_config::Error::Sqlx(_) => (crate::Code::DbQueryFailed, "could not apply the configuration"),
     };
-    crate::CliError::new(code, format!("{summary} ({})", path.display()))
-        .with_detail(err.to_string())
+    crate::CliError::new(code, format!("{summary} ({})", path.display())).with_detail(err.to_string())
 }
 
 #[cfg(test)]
@@ -639,10 +585,7 @@ mod tests {
 
     #[test]
     fn startup_holds_when_both_sides_differ() {
-        assert_eq!(
-            startup_action(true, true, false, false),
-            StartupAction::Hold
-        );
+        assert_eq!(startup_action(true, true, false, false), StartupAction::Hold);
     }
 
     #[test]
@@ -651,15 +594,9 @@ mod tests {
             startup_action(false, false, true, false),
             StartupAction::WriteFromDatabase
         );
-        assert_eq!(
-            startup_action(true, true, true, false),
-            StartupAction::ApplyFile
-        );
+        assert_eq!(startup_action(true, true, true, false), StartupAction::ApplyFile);
         assert_eq!(startup_action(true, true, false, true), StartupAction::Idle);
-        assert_eq!(
-            startup_action(true, false, false, false),
-            StartupAction::Hold
-        );
+        assert_eq!(startup_action(true, false, false, false), StartupAction::Hold);
     }
 
     #[test]
@@ -726,12 +663,9 @@ mod tests {
     #[test]
     fn watcher_ignores_sibling_sqlite_files() {
         let config = Path::new("/tmp/project/charter.toml");
-        let wal = notify::Event::new(notify::EventKind::Any)
-            .add_path(PathBuf::from("/tmp/project/charter.db-wal"));
-        let shm = notify::Event::new(notify::EventKind::Any)
-            .add_path(PathBuf::from("/tmp/project/charter.db-shm"));
-        let db = notify::Event::new(notify::EventKind::Any)
-            .add_path(PathBuf::from("/tmp/project/charter.db"));
+        let wal = notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from("/tmp/project/charter.db-wal"));
+        let shm = notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from("/tmp/project/charter.db-shm"));
+        let db = notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from("/tmp/project/charter.db"));
         assert!(!event_affects_config(&wal, config));
         assert!(!event_affects_config(&shm, config));
         assert!(!event_affects_config(&db, config));
@@ -740,16 +674,14 @@ mod tests {
     #[test]
     fn watcher_notices_the_config_file() {
         let config = Path::new("/tmp/project/charter.toml");
-        let event = notify::Event::new(notify::EventKind::Any)
-            .add_path(PathBuf::from("/tmp/project/charter.toml"));
+        let event = notify::Event::new(notify::EventKind::Any).add_path(PathBuf::from("/tmp/project/charter.toml"));
         assert!(event_affects_config(&event, config));
     }
 
     #[test]
     fn watcher_treats_a_rescan_as_a_config_hit() {
         let config = Path::new("/tmp/project/charter.toml");
-        let event =
-            notify::Event::new(notify::EventKind::Any).set_flag(notify::event::Flag::Rescan);
+        let event = notify::Event::new(notify::EventKind::Any).set_flag(notify::event::Flag::Rescan);
         assert!(event_affects_config(&event, config));
     }
 

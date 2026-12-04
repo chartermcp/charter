@@ -1,7 +1,5 @@
 use crate::prompt::Select;
-use kernel::db::auth::{
-    Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UpdateUser, UserRow, Users,
-};
+use kernel::db::auth::{Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UpdateUser, UserRow, Users};
 use kernel::ledger::Activity;
 use server::{password, tokens};
 
@@ -27,10 +25,7 @@ pub(super) async fn handle_create(
     // `argon2::password_hash::Error` is `no_std` and so doesn't
     // implement `std::error::Error`; carry its message across.
     let password_hash = password
-        .map(|p| {
-            password::hash(p)
-                .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))
-        })
+        .map(|p| password::hash(p).map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string())))
         .transpose()?;
 
     let (email, name) = match given.complete() {
@@ -95,10 +90,7 @@ pub(super) async fn handle_create(
         .map_err(crate::CliError::from)?;
     crate::audit::api_key(activity, "api_key.created", &key).await;
 
-    note(
-        json,
-        format_args!("Created admin `{}` ({}).", admin.email, admin.id),
-    )?;
+    note(json, format_args!("Created admin `{}` ({}).", admin.email, admin.id))?;
     let credential = if has_password {
         "They can sign in with the password you set, and hold the API key below."
     } else {
@@ -129,9 +121,7 @@ pub(super) async fn handle_list(users: &Users, json: bool) -> crate::Result<()> 
         return crate::json::print(&payload);
     }
     if rows.is_empty() {
-        output::status(format_args!(
-            "No admins. Create one with `charter admin create`."
-        ))?;
+        output::status(format_args!("No admins. Create one with `charter admin create`."))?;
         return Ok(());
     }
     for row in rows {
@@ -147,12 +137,7 @@ pub(super) async fn handle_list(users: &Users, json: bool) -> crate::Result<()> 
 }
 
 /// Idempotent: an admin already marked keeps their original grant time.
-pub(super) async fn handle_grant(
-    users: &Users,
-    activity: &Activity,
-    json: bool,
-    email: &str,
-) -> crate::Result<()> {
+pub(super) async fn handle_grant(users: &Users, activity: &Activity, json: bool, email: &str) -> crate::Result<()> {
     let user = keys::require_user(users, email, LS_COMMAND).await?;
     let granted = if user.is_admin() {
         note(
@@ -189,12 +174,7 @@ pub(super) async fn handle_grant(
     Ok(())
 }
 
-pub(super) async fn handle_revoke(
-    users: &Users,
-    activity: &Activity,
-    json: bool,
-    email: &str,
-) -> crate::Result<()> {
+pub(super) async fn handle_revoke(users: &Users, activity: &Activity, json: bool, email: &str) -> crate::Result<()> {
     let user = keys::require_user(users, email, LS_COMMAND).await?;
     let was_admin = user.is_admin();
     let revoked = users
@@ -244,9 +224,7 @@ pub(super) async fn handle_key(
             )
             .await
         }
-        KeyCommand::List { email } => {
-            keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await
-        }
+        KeyCommand::List { email } => keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await,
         KeyCommand::Revoke { id, .. } => {
             keys::handle_key_revoke(api_keys, activity, json, *id, "charter admin key ls").await
         }
@@ -256,11 +234,7 @@ pub(super) async fn handle_key(
 /// The admin a key belongs to: given on the command line, or picked from the
 /// admins that exist. A lookup failure falls back to typing one, leaving
 /// `require_user` to report the real problem.
-async fn resolve_admin_email(
-    users: &Users,
-    given: Option<&str>,
-    json: bool,
-) -> crate::Result<String> {
+async fn resolve_admin_email(users: &Users, given: Option<&str>, json: bool) -> crate::Result<String> {
     if let Some(given) = given {
         return Ok(given.to_owned());
     }
@@ -276,11 +250,7 @@ async fn resolve_admin_email(
 
     let (mut reader, mut writer) = interactive::streams();
     if emails.is_empty() {
-        return interactive::ask(
-            interactive::identifier("Admin email"),
-            &mut reader,
-            &mut writer,
-        );
+        return interactive::ask(interactive::identifier("Admin email"), &mut reader, &mut writer);
     }
     interactive::select(
         Select::new("Admin", emails).default(0),
@@ -292,8 +262,7 @@ async fn resolve_admin_email(
 
 /// The grant time as an RFC3339 string; empty when the mark is unset.
 fn granted_at(row: &UserRow) -> String {
-    row.admin_since
-        .map_or_else(String::new, |at| at.to_rfc3339())
+    row.admin_since.map_or_else(String::new, |at| at.to_rfc3339())
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.

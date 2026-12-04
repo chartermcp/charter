@@ -85,9 +85,7 @@ pub(crate) fn assemble(
         .chain(form.body_fields.iter())
         .filter(|field| field.required)
     {
-        let present = fields
-            .get(&field.name)
-            .is_some_and(|value| !value.is_empty());
+        let present = fields.get(&field.name).is_some_and(|value| !value.is_empty());
         if !present {
             return Err(PrepareError::MissingRequired(field.name.clone()));
         }
@@ -112,10 +110,7 @@ pub(crate) fn assemble(
 fn fill_path(form: &TryForm, fields: &BTreeMap<String, String>) -> Result<String, PrepareError> {
     let mut path = form.path.clone();
     for field in &form.path_fields {
-        let value = fields
-            .get(&field.name)
-            .map(String::as_str)
-            .unwrap_or_default();
+        let value = fields.get(&field.name).map(String::as_str).unwrap_or_default();
         if value.is_empty() {
             return Err(PrepareError::MissingRequired(field.name.clone()));
         }
@@ -159,33 +154,21 @@ fn query_string(form: &TryForm, fields: &BTreeMap<String, String>) -> Result<Str
             | ControlKind::Uuid
             | ControlKind::TextArea => encode_component(value),
         };
-        pairs.push(format!(
-            "{}={encoded}",
-            encode_component(field_leaf(&field.name))
-        ));
+        pairs.push(format!("{}={encoded}", encode_component(field_leaf(&field.name))));
     }
     Ok(pairs.join("&"))
 }
 
-fn encode_body(
-    form: &TryForm,
-    fields: &BTreeMap<String, String>,
-) -> Result<(String, String), PrepareError> {
+fn encode_body(form: &TryForm, fields: &BTreeMap<String, String>) -> Result<(String, String), PrepareError> {
     match &form.body {
         BodyShape::None => Ok((String::new(), String::new())),
         BodyShape::Csv => {
-            let csv = fields
-                .get("body:csv")
-                .map(String::as_str)
-                .unwrap_or_default();
+            let csv = fields.get("body:csv").map(String::as_str).unwrap_or_default();
             Ok(("text/csv".to_owned(), csv.to_owned()))
         }
         BodyShape::Json => {
             let value = json_object(&form.body_fields, fields)?;
-            Ok((
-                "application/json".to_owned(),
-                pretty(&form.body_fields, &value)?,
-            ))
+            Ok(("application/json".to_owned(), pretty(&form.body_fields, &value)?))
         }
         BodyShape::JsonApi { type_name } => {
             let attributes = json_object(&form.body_fields, fields)?;
@@ -203,10 +186,7 @@ fn encode_body(
     }
 }
 
-fn json_object(
-    fields: &[crate::model::FormField],
-    posted: &BTreeMap<String, String>,
-) -> Result<Value, PrepareError> {
+fn json_object(fields: &[crate::model::FormField], posted: &BTreeMap<String, String>) -> Result<Value, PrepareError> {
     let mut object = serde_json::Map::new();
     for field in fields {
         let Some(raw) = posted.get(&field.name) else {
@@ -239,11 +219,9 @@ fn json_value(field: &crate::model::FormField, raw: &str) -> Result<Value, Prepa
             }
             Ok(Value::String(raw.to_owned()))
         }
-        ControlKind::Text
-        | ControlKind::Email
-        | ControlKind::Password
-        | ControlKind::DateTime
-        | ControlKind::Uuid => Ok(Value::String(raw.to_owned())),
+        ControlKind::Text | ControlKind::Email | ControlKind::Password | ControlKind::DateTime | ControlKind::Uuid => {
+            Ok(Value::String(raw.to_owned()))
+        }
     }
 }
 
@@ -269,14 +247,8 @@ fn parse_bool(name: &str, raw: &str) -> Result<bool, PrepareError> {
 }
 
 fn pretty(fields: &[crate::model::FormField], value: &Value) -> Result<String, PrepareError> {
-    serde_json::to_string_pretty(value).map_err(|_| {
-        PrepareError::InvalidValue(
-            fields
-                .first()
-                .map(|field| field.name.clone())
-                .unwrap_or_default(),
-        )
-    })
+    serde_json::to_string_pretty(value)
+        .map_err(|_| PrepareError::InvalidValue(fields.first().map(|field| field.name.clone()).unwrap_or_default()))
 }
 
 fn field_leaf(name: &str) -> &str {
@@ -334,14 +306,7 @@ fn parse_fields(raw: &str) -> Result<BTreeMap<String, String>, PrepareError> {
 /// JSON the browser reads after [`prepare_call`]. `ok` is false when the
 /// field map was rejected. The HTTP call still succeeds so the page can show
 /// `error` without a token ever having been posted.
-fn outcome_json(
-    ok: bool,
-    method: &str,
-    path: &str,
-    content_type: &str,
-    body: &str,
-    error: &str,
-) -> String {
+fn outcome_json(ok: bool, method: &str, path: &str, content_type: &str, body: &str, error: &str) -> String {
     serde_json::json!({
         "ok": ok,
         "method": method,
@@ -363,12 +328,7 @@ fn lift(err: &DocsError) -> topcoat::Error {
 /// There is no token parameter. Topcoat 0.9 procedures return the shared
 /// expression vocabulary, so the object is one JSON string.
 #[procedure("/docs/prepare")]
-pub(crate) async fn prepare_call(
-    cx: &Cx,
-    method: String,
-    path: String,
-    fields: String,
-) -> topcoat::Result<String> {
+pub(crate) async fn prepare_call(cx: &Cx, method: String, path: String, fields: String) -> topcoat::Result<String> {
     let loaded = request_loaded(cx).await.map_err(lift)?;
     let posted = match parse_fields(&fields) {
         Ok(posted) => posted,
@@ -459,10 +419,7 @@ mod tests {
         )
         .expect_err("unknown");
         let text = err.to_string();
-        assert!(
-            text.contains("authorization") || text.contains("token"),
-            "{text}"
-        );
+        assert!(text.contains("authorization") || text.contains("token"), "{text}");
         assert!(!text.contains("crt_secret"), "{text}");
         assert!(!text.contains("crt_other"), "{text}");
     }
@@ -484,8 +441,7 @@ mod tests {
     #[test]
     fn change_password_is_not_prepared() {
         let spec = form::things_spec();
-        let err = assemble(&spec, "POST", "/api/auth/change-password", &BTreeMap::new())
-            .expect_err("cookie");
+        let err = assemble(&spec, "POST", "/api/auth/change-password", &BTreeMap::new()).expect_err("cookie");
         assert_eq!(err, PrepareError::CookieOnly);
     }
 
@@ -502,13 +458,7 @@ mod tests {
         assert_eq!(call.path, "/v1/things?_limit=2");
         assert_eq!(call.body, "");
 
-        let call = assemble(
-            &spec,
-            "GET",
-            "/v1/things/{id}",
-            &fields(&[("path:id", "a/b c")]),
-        )
-        .expect("show");
+        let call = assemble(&spec, "GET", "/v1/things/{id}", &fields(&[("path:id", "a/b c")])).expect("show");
         assert_eq!(call.path, "/v1/things/a%2Fb%20c");
     }
 

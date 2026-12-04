@@ -121,11 +121,7 @@ fn check_event_pattern(v: &mut Validator, pattern: &str) {
 
 fn check_headers(v: &mut Validator, value: &Value) {
     let Some(object) = value.as_object() else {
-        v.push(
-            "headers",
-            "invalid",
-            "must be a JSON object of string values",
-        );
+        v.push("headers", "invalid", "must be a JSON object of string values");
         return;
     };
     for (key, item) in object {

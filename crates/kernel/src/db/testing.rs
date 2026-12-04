@@ -111,16 +111,8 @@ fn finish(cleanup: &mut Cleanup) {
     drop(lock);
 }
 
-fn end_sessions(
-    database_url: String,
-    drop_database: Option<String>,
-    lock_pid: i32,
-    pool_pid: Option<i32>,
-) {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
+fn end_sessions(database_url: String, drop_database: Option<String>, lock_pid: i32, pool_pid: Option<i32>) {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return;
     };
     runtime.block_on(async move {
@@ -278,9 +270,7 @@ async fn backend_pid(conn: &mut PgConnection) -> Result<i32> {
 }
 
 async fn pool_backend_pid(pool: &PgPool) -> Result<i32> {
-    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(pool)
-        .await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(pool).await?;
     Ok(pid)
 }
 
@@ -373,9 +363,7 @@ async fn begin_outer(conn: &mut PgConnection) -> std::result::Result<(), sqlx::E
 
 async fn checkout(conn: &mut PgConnection) -> std::result::Result<bool, sqlx::Error> {
     recover_aborted(conn).await?;
-    sqlx::query("SAVEPOINT charter_checkout")
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query("SAVEPOINT charter_checkout").execute(&mut *conn).await?;
     Ok(true)
 }
 
@@ -476,17 +464,13 @@ fn url_for_database(url: &str, database: &str) -> Result<String> {
         Some((base, query)) => (base, Some(query)),
         None => (url, None),
     };
-    let scheme = without_query
-        .find("://")
-        .map_or(0, |index| index.saturating_add(3));
+    let scheme = without_query.find("://").map_or(0, |index| index.saturating_add(3));
     if scheme == 0 {
-        return Err(Error::Internal(format!(
-            "database url `{url}` has no scheme"
-        )));
+        return Err(Error::Internal(format!("database url `{url}` has no scheme")));
     }
-    let rest = without_query.get(scheme..).ok_or_else(|| {
-        Error::Internal(format!("database url `{url}` is shorter than its scheme"))
-    })?;
+    let rest = without_query
+        .get(scheme..)
+        .ok_or_else(|| Error::Internal(format!("database url `{url}` is shorter than its scheme")))?;
     let base = match rest.find('/') {
         Some(offset) => without_query
             .get(..scheme.saturating_add(offset))

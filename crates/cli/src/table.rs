@@ -151,10 +151,7 @@ fn build(headers: Option<&[&str]>, rows: &[Vec<String>], width: Option<u16>) -> 
 /// Pure formatter: one line per row, cells joined by a single tab, no
 /// header — headerless TSV is what `awk`/`cut` want.
 fn tsv(rows: &[Vec<String>]) -> String {
-    rows.iter()
-        .map(|row| row.join("\t"))
-        .collect::<Vec<_>>()
-        .join("\n")
+    rows.iter().map(|row| row.join("\t")).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]

@@ -739,20 +739,10 @@ fn collection_schema(resource: &Value) -> Value {
 
 /// A JSON:API resource object schema with the given `type` and attributes, and
 /// an optional `relationships` sub-schema.
-fn resource_object_schema(
-    type_name: &str,
-    attributes: Value,
-    relationships: Option<Value>,
-) -> Value {
+fn resource_object_schema(type_name: &str, attributes: Value, relationships: Option<Value>) -> Value {
     let mut props = Map::new();
-    props.insert(
-        "type".to_owned(),
-        json!({ "type": "string", "const": type_name }),
-    );
-    props.insert(
-        "id".to_owned(),
-        json!({ "type": "string", "format": "uuid" }),
-    );
+    props.insert("type".to_owned(), json!({ "type": "string", "const": type_name }));
+    props.insert("id".to_owned(), json!({ "type": "string", "format": "uuid" }));
     props.insert("attributes".to_owned(), attributes);
     if let Some(rel) = relationships {
         props.insert("relationships".to_owned(), rel);
@@ -765,11 +755,7 @@ fn resource_object_schema(
 }
 
 /// A JSON:API resource object example with `EXAMPLE_ID` as its id.
-fn resource_object_example(
-    type_name: &str,
-    attributes: Value,
-    relationships: Option<Value>,
-) -> Value {
+fn resource_object_example(type_name: &str, attributes: Value, relationships: Option<Value>) -> Value {
     let mut obj = Map::new();
     obj.insert("type".to_owned(), json!(type_name));
     obj.insert("id".to_owned(), json!(EXAMPLE_ID));
@@ -899,10 +885,7 @@ mod tests {
         let on = build_spec(&[], &[], &[], true);
         for (path, verbs) in EXPECTED {
             for verb in *verbs {
-                assert!(
-                    on["paths"][path][verb].is_object(),
-                    "expected {verb} {path}"
-                );
+                assert!(on["paths"][path][verb].is_object(), "expected {verb} {path}");
             }
         }
     }
@@ -929,10 +912,7 @@ mod tests {
         let created = &spec["paths"]["/registry/resources"]["post"]["responses"]["201"];
         let example = &created["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
         assert_eq!(example["data"]["type"].as_str(), Some("resources"));
-        assert_eq!(
-            example["data"]["attributes"]["name"].as_str(),
-            Some("products")
-        );
+        assert_eq!(example["data"]["attributes"]["name"].as_str(), Some("products"));
 
         let listed = &spec["paths"]["/registry/permissions"]["get"]["responses"]["200"];
         let example = &listed["content"][schemas::JSONAPI_MEDIA_TYPE]["example"];
@@ -965,10 +945,7 @@ mod tests {
                     op["security"][0].get("BearerAuth").is_some(),
                     "{verb} {path} must require BearerAuth"
                 );
-                assert!(
-                    op["responses"]["403"].is_object(),
-                    "{verb} {path} must document a 403"
-                );
+                assert!(op["responses"]["403"].is_object(), "{verb} {path} must document a 403");
             }
         }
     }
@@ -1006,8 +983,8 @@ mod tests {
     #[test]
     fn resource_fields_carry_resource_and_field_relationships() {
         let spec = build_spec(&[], &[], &[], true);
-        let example = &spec["paths"]["/registry/resources/{resource}/fields"]["get"]["responses"]["200"]
-            ["content"][schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
+        let example = &spec["paths"]["/registry/resources/{resource}/fields"]["get"]["responses"]["200"]["content"]
+            [schemas::JSONAPI_MEDIA_TYPE]["example"]["data"][0];
         assert_eq!(
             example["relationships"]["resource"]["data"]["type"].as_str(),
             Some("resources")

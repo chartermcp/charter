@@ -39,9 +39,7 @@ impl ButtonVariant {
                 "border-border text-foreground hover:bg-foreground/5 \
                  active:bg-foreground/10",
             ),
-            Self::Ghost => class!(
-                "border-transparent text-foreground hover:bg-foreground/5 active:bg-foreground/10",
-            ),
+            Self::Ghost => class!("border-transparent text-foreground hover:bg-foreground/5 active:bg-foreground/10",),
             Self::Destructive => class!(
                 "border-transparent bg-destructive text-destructive-foreground shadow-xs \
                  hover:bg-destructive/90 active:bg-destructive/80",
@@ -104,10 +102,7 @@ const BASE: StaticClass = class!(
 /// }
 /// ```
 #[must_use]
-pub fn button_variants(
-    variant: ButtonVariant,
-    size: ButtonSize,
-) -> Class<(StaticClass, StaticClass, StaticClass)> {
+pub fn button_variants(variant: ButtonVariant, size: ButtonSize) -> Class<(StaticClass, StaticClass, StaticClass)> {
     class!(BASE, variant.classes(), size.classes())
 }
 

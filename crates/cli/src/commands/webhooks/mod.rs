@@ -195,14 +195,12 @@ impl WebhooksArgs {
                 clear_field_ids: false,
                 ..
             } if field_ids.is_empty() => {
-                return Err(crate::CliError::new(
-                    crate::Code::ArgsMissingRequired,
-                    "nothing to update",
-                )
-                .with_step(
-                    "Pass at least one of --url, --event-pattern, --headers, --retry, \
+                return Err(
+                    crate::CliError::new(crate::Code::ArgsMissingRequired, "nothing to update").with_step(
+                        "Pass at least one of --url, --event-pattern, --headers, --retry, \
                      --field-ids, or a --clear-* flag.",
-                ));
+                    ),
+                );
             }
             WebhooksCommand::List
             | WebhooksCommand::View { .. }
@@ -225,9 +223,7 @@ impl WebhooksArgs {
         self.preflight(ctx.json)?;
 
         let database_url = crate::settings::database_url()?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(self.dispatch(ctx, database_url))
     }
 
@@ -311,15 +307,11 @@ impl WebhooksArgs {
                 )
                 .await
             }
-            WebhooksCommand::Enable { name } => {
-                handlers::set_enabled(&webhooks, &activity, ctx.json, name, true).await
-            }
+            WebhooksCommand::Enable { name } => handlers::set_enabled(&webhooks, &activity, ctx.json, name, true).await,
             WebhooksCommand::Disable { name } => {
                 handlers::set_enabled(&webhooks, &activity, ctx.json, name, false).await
             }
-            WebhooksCommand::Delete { name, .. } => {
-                handlers::delete(&webhooks, &activity, ctx.json, name).await
-            }
+            WebhooksCommand::Delete { name, .. } => handlers::delete(&webhooks, &activity, ctx.json, name).await,
         }
     }
 }
@@ -409,11 +401,7 @@ impl Partial {
         }
     }
 
-    fn prompt(
-        self,
-        reader: &mut dyn BufRead,
-        writer: &mut dyn Write,
-    ) -> crate::Result<(String, String, String)> {
+    fn prompt(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<(String, String, String)> {
         let name = match self.name {
             Some(given) => given,
             None => interactive::ask(
@@ -433,8 +421,7 @@ impl Partial {
         let event_pattern = match self.event_pattern {
             Some(given) => given,
             None => interactive::ask(
-                Ask::text("Event pattern")
-                    .validate(|value: &String| validate::event_pattern_message(value)),
+                Ask::text("Event pattern").validate(|value: &String| validate::event_pattern_message(value)),
                 reader,
                 writer,
             )?,

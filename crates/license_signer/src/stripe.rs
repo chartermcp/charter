@@ -63,13 +63,7 @@ pub fn checkout_form(request: &CheckoutRequest<'_>) -> String {
 /// # Errors
 ///
 /// Returns an error when the header is missing, stale, or the HMAC does not match.
-pub fn verify_signature(
-    secret: &str,
-    header: &str,
-    body: &[u8],
-    now: i64,
-    tolerance: i64,
-) -> Result<(), StripeError> {
+pub fn verify_signature(secret: &str, header: &str, body: &[u8], now: i64, tolerance: i64) -> Result<(), StripeError> {
     let mut timestamp: Option<i64> = None;
     let mut signatures: Vec<Vec<u8>> = Vec::new();
     for part in header.split(',') {
@@ -96,19 +90,14 @@ pub fn verify_signature(
     let signed = format!("{timestamp}.");
     let mut matched = false;
     for signature in &signatures {
-        let mut mac = hmac::Hmac::<Sha256>::new_from_slice(secret.as_bytes())
-            .map_err(|_| StripeError::Invalid)?;
+        let mut mac = hmac::Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|_| StripeError::Invalid)?;
         mac.update(signed.as_bytes());
         mac.update(body);
         if mac.verify_slice(signature).is_ok() {
             matched = true;
         }
     }
-    if matched {
-        Ok(())
-    } else {
-        Err(StripeError::Invalid)
-    }
+    if matched { Ok(()) } else { Err(StripeError::Invalid) }
 }
 
 fn encode(raw: &str) -> String {
@@ -196,14 +185,7 @@ mod tests {
 
     #[test]
     fn a_bad_signature_is_rejected() {
-        let err = verify_signature(
-            "whsec_test",
-            "t=1700000000,v1=abcd",
-            br"{}",
-            1_700_000_000,
-            300,
-        )
-        .unwrap_err();
+        let err = verify_signature("whsec_test", "t=1700000000,v1=abcd", br"{}", 1_700_000_000, 300).unwrap_err();
         assert_eq!(err, StripeError::Invalid);
     }
 

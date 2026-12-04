@@ -8,8 +8,7 @@ use uuid::Uuid;
 
 use crate::db::resource_fields::RESOURCE_FIELD_SELECT;
 use crate::db::{
-    Database, DatabaseError, DatabaseExt, PermissionRow, ResourceField, Result, Transaction,
-    TransactionExt,
+    Database, DatabaseError, DatabaseExt, PermissionRow, ResourceField, Result, Transaction, TransactionExt,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,10 +88,7 @@ impl Resources {
     pub async fn list(&self) -> Result<Vec<ResourceRow>> {
         let rows = self
             .db
-            .query_as::<ResourceRow>(
-                "SELECT to_jsonb(r) FROM metadata_resources r ORDER BY r.name",
-                &[],
-            )
+            .query_as::<ResourceRow>("SELECT to_jsonb(r) FROM metadata_resources r ORDER BY r.name", &[])
             .await?;
         Ok(rows)
     }
@@ -143,9 +139,7 @@ impl Resources {
         let fields = self
             .db
             .query_as::<ResourceField>(
-                &format!(
-                    "{RESOURCE_FIELD_SELECT} WHERE rf.resource_id = $1::uuid ORDER BY f.name) x"
-                ),
+                &format!("{RESOURCE_FIELD_SELECT} WHERE rf.resource_id = $1::uuid ORDER BY f.name) x"),
                 &[json!(resource.id)],
             )
             .await?;
@@ -197,9 +191,10 @@ impl Resources {
             )
             .await?;
 
-        let row = rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned())
-        })?;
+        let row = rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()))?;
 
         ensure_data_table_in(&mut *tx, &row.name).await?;
         tx.commit().await?;
@@ -265,8 +260,7 @@ impl Resources {
         };
 
         let safe = crate::db::manager::safe_resource_table(&resource.name)?;
-        tx.execute(&format!(r#"DROP TABLE IF EXISTS "{safe}""#), &[])
-            .await?;
+        tx.execute(&format!(r#"DROP TABLE IF EXISTS "{safe}""#), &[]).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -277,8 +271,7 @@ impl Resources {
 /// failure here takes the caller's registry write down with it.
 async fn ensure_data_table_in(tx: &mut dyn Transaction, name: &str) -> Result<()> {
     let safe = crate::db::manager::safe_resource_table(name)?;
-    tx.execute(&crate::db::manager::create_table_sql(&safe), &[])
-        .await?;
+    tx.execute(&crate::db::manager::create_table_sql(&safe), &[]).await?;
     let (_, gin_sql) = crate::db::manager::data_gin_index_sql(&safe);
     tx.execute(&gin_sql, &[]).await?;
     Ok(())

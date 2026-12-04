@@ -67,16 +67,13 @@ fn on_path_in(path: Option<&std::ffi::OsStr>, cmd: &str) -> bool {
 #[cfg(unix)]
 fn is_executable_in(dir: &Path, cmd: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir.join(cmd))
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    std::fs::metadata(dir.join(cmd)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(windows)]
 fn is_executable_in(dir: &Path, cmd: &str) -> bool {
     let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_owned());
-    pathext
-        .split(';')
-        .any(|ext| dir.join(format!("{cmd}{ext}")).is_file())
+    pathext.split(';').any(|ext| dir.join(format!("{cmd}{ext}")).is_file())
 }
 
 /// How to invoke `charter` itself from a printed command, and a warning to
@@ -132,10 +129,7 @@ fn unlocatable() -> (String, Option<String>) {
 /// Whether `path` looks like a `cargo build` output rather than an installed
 /// binary — a `target/debug` or `target/release` component anywhere in it.
 fn is_build_artifact(path: &Path) -> bool {
-    let parts: Vec<&str> = path
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
+    let parts: Vec<&str> = path.components().filter_map(|c| c.as_os_str().to_str()).collect();
     parts
         .windows(2)
         .any(|w| w[0] == "target" && (w[1] == "debug" || w[1] == "release"))
@@ -144,14 +138,10 @@ fn is_build_artifact(path: &Path) -> bool {
 /// Detect installed agent CLIs and print, to stderr, the commands that
 /// register Admin MCP and Resource MCP — or a generic config snippet when
 /// none are found. `server_name` is the project slug used as the MCP server id.
-pub(super) fn report_registration_commands(
-    project_dir: &Path,
-    server_name: &str,
-) -> crate::Result<()> {
+pub(super) fn report_registration_commands(project_dir: &Path, server_name: &str) -> crate::Result<()> {
     // `project_dir` may have been given as a relative PATH argument, so the
     // printed command needs an absolute `.env` to work from any directory.
-    let env_path = std::fs::canonicalize(project_dir)
-        .map_or_else(|_| project_dir.join(".env"), |dir| dir.join(".env"));
+    let env_path = std::fs::canonicalize(project_dir).map_or_else(|_| project_dir.join(".env"), |dir| dir.join(".env"));
     let env_path_str = env_path.display().to_string();
 
     let (charter, warning) = charter_invocation(on_path, std::env::current_exe);
@@ -162,12 +152,7 @@ pub(super) fn report_registration_commands(
     let found: Vec<(&str, String)> = CLIENTS
         .iter()
         .filter(|client| on_path(client.binary))
-        .map(|client| {
-            (
-                client.label,
-                (client.render)(&charter, &env_path_str, server_name),
-            )
-        })
+        .map(|client| (client.label, (client.render)(&charter, &env_path_str, server_name)))
         .collect();
 
     let block = render_block(&found, &env_path, &charter, server_name);
@@ -181,12 +166,7 @@ pub(super) fn report_registration_commands(
 
 /// Assemble the printed block from an already-resolved client list, so the
 /// formatting is testable without touching the real `PATH` or filesystem.
-fn render_block(
-    found: &[(&str, String)],
-    env_path: &Path,
-    charter: &str,
-    server_name: &str,
-) -> String {
+fn render_block(found: &[(&str, String)], env_path: &Path, charter: &str, server_name: &str) -> String {
     if found.is_empty() {
         return format!(
             "\nNo supported agent CLI found on PATH (looked for claude, codex, gemini).\n\
@@ -203,12 +183,7 @@ fn render_block(
     out
 }
 
-fn render_api_block(
-    found: &[(&str, String)],
-    charter: &str,
-    env_path: &str,
-    server_name: &str,
-) -> String {
+fn render_api_block(found: &[(&str, String)], charter: &str, env_path: &str, server_name: &str) -> String {
     let api_name = format!("{server_name}-api");
     if found.is_empty() {
         return format!(
@@ -218,26 +193,21 @@ fn render_api_block(
         );
     }
 
-    let mut out =
-        String::from("\nResource MCP (record CRUD as your API key) — set CHARTER_API_KEY first:\n");
+    let mut out = String::from("\nResource MCP (record CRUD as your API key) — set CHARTER_API_KEY first:\n");
     for (label, _) in found {
         let command = match *label {
-            "Claude Code" => format!(
-                "claude mcp add {api_name} -e CHARTER_API_KEY -- {charter} --env-file {env_path} mcp api"
-            ),
-            "Codex CLI" => format!(
-                "codex mcp add {api_name} --env CHARTER_API_KEY -- {charter} --env-file {env_path} mcp api"
-            ),
-            "Gemini CLI" => format!(
-                "gemini mcp add -s project {api_name} -- {charter} --env-file {env_path} mcp api"
-            ),
+            "Claude Code" => {
+                format!("claude mcp add {api_name} -e CHARTER_API_KEY -- {charter} --env-file {env_path} mcp api")
+            }
+            "Codex CLI" => {
+                format!("codex mcp add {api_name} --env CHARTER_API_KEY -- {charter} --env-file {env_path} mcp api")
+            }
+            "Gemini CLI" => format!("gemini mcp add -s project {api_name} -- {charter} --env-file {env_path} mcp api"),
             other => format!("{other}: charter --env-file {env_path} mcp api"),
         };
         let _ = write!(out, "\n  \u{2713} {label}\n      {command}\n");
     }
-    out.push_str(
-        "\nMint a key with `charter api-keys create`, export CHARTER_API_KEY, then run a command above.",
-    );
+    out.push_str("\nMint a key with `charter api-keys create`, export CHARTER_API_KEY, then run a command above.");
     out
 }
 
@@ -382,8 +352,7 @@ mod tests {
 
     #[test]
     fn charter_invocation_falls_back_when_current_exe_fails() {
-        let (invocation, warning) =
-            charter_invocation(|_| false, || Err(std::io::Error::other("no current exe")));
+        let (invocation, warning) = charter_invocation(|_| false, || Err(std::io::Error::other("no current exe")));
 
         assert_eq!(invocation, "charter");
         assert!(warning.is_some_and(|w| w.contains("PATH")));
@@ -432,8 +401,7 @@ mod tests {
 
         assert!(block.contains(r"C:\\bin\\charter.exe"), "{block}");
         let (_, rest) = block.split_once('{').expect("a json snippet");
-        serde_json::from_str::<serde_json::Value>(&format!("{{{rest}"))
-            .expect("the snippet must be valid json");
+        serde_json::from_str::<serde_json::Value>(&format!("{{{rest}")).expect("the snippet must be valid json");
     }
 
     #[test]
@@ -442,10 +410,7 @@ mod tests {
 
         let block = render_block(&[], env_path, "charter", "dublin_rentals");
 
-        assert!(
-            block.contains("No supported agent CLI found on PATH"),
-            "{block}"
-        );
+        assert!(block.contains("No supported agent CLI found on PATH"), "{block}");
         assert!(block.contains("claude"), "{block}");
         assert!(block.contains("codex"), "{block}");
         assert!(block.contains("gemini"), "{block}");

@@ -69,8 +69,7 @@ impl DbFilterOp {
 
     /// Pattern-match operators unlocked only for `searchable` string/text fields.
     /// Mirrors `is_text_search_op` in `crates/server/src/http/list_query.rs`.
-    pub const TEXT_EXTRAS: &'static [&'static str] =
-        &["like", "ilike", "contains", "starts_with", "ends_with"];
+    pub const TEXT_EXTRAS: &'static [&'static str] = &["like", "ilike", "contains", "starts_with", "ends_with"];
 
     /// Every operator, `BASE` followed by `TEXT_EXTRAS`, in canonical display
     /// order. Single source of truth consumed by `openapi::spec::operators_for`
@@ -210,12 +209,7 @@ pub struct DbFilter {
 impl DbFilter {
     /// Filter against a JSON `data` key (the common case).
     #[must_use]
-    pub fn data(
-        field: impl Into<String>,
-        kind: FieldKind,
-        op: DbFilterOp,
-        value: DbFilterValue,
-    ) -> Self {
+    pub fn data(field: impl Into<String>, kind: FieldKind, op: DbFilterOp, value: DbFilterValue) -> Self {
         Self {
             field: field.into(),
             kind,

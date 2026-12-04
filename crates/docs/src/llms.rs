@@ -35,12 +35,7 @@ struct LlmsState {
 /// `base_url` should be the deployment's public origin (no trailing slash
 /// required); link lists in `/llms.txt` use absolute URLs per the llms.txt
 /// convention.
-pub fn llms_router(
-    db: Arc<dyn Database>,
-    display_name: String,
-    version: &'static str,
-    base_url: String,
-) -> Router {
+pub fn llms_router(db: Arc<dyn Database>, display_name: String, version: &'static str, base_url: String) -> Router {
     Router::new()
         .route("/llms.txt", get(llms_txt))
         .route("/llms-full.txt", get(llms_full))
@@ -56,12 +51,8 @@ pub fn llms_router(
 /// unmounted. Accepts `1`, `true`, `on`, or `yes`.
 #[must_use]
 pub fn llms_disabled_from_env() -> bool {
-    std::env::var("CHARTER_DISABLE_LLMS").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    std::env::var("CHARTER_DISABLE_LLMS")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 async fn llms_txt(State(state): State<LlmsState>) -> Result<Response, DocsError> {
@@ -106,10 +97,7 @@ fn plain_text(body: String) -> Response {
                 header::CONTENT_TYPE,
                 header::HeaderValue::from_static("text/plain; charset=utf-8"),
             ),
-            (
-                header::CONTENT_DISPOSITION,
-                header::HeaderValue::from_static("inline"),
-            ),
+            (header::CONTENT_DISPOSITION, header::HeaderValue::from_static("inline")),
         ],
         body,
     )
@@ -196,12 +184,7 @@ pub(crate) fn render_llms_txt(
                 .find(|r| r.name == item.name)
                 .and_then(|r| r.description.as_deref())
                 .unwrap_or("JSON:API collection under `/v1`");
-            push_link(
-                &mut out,
-                &item.label,
-                &abs(base, &format!("/docs/{}", item.name)),
-                desc,
-            );
+            push_link(&mut out, &item.label, &abs(base, &format!("/docs/{}", item.name)), desc);
         }
         out.push('\n');
     }
@@ -369,11 +352,7 @@ fn write_resource(out: &mut String, doc: &ResourceDoc) {
         }
         for group in &doc.filter_groups {
             for param in &group.params {
-                let _ = writeln!(
-                    out,
-                    "- `{}` ({}) — {}",
-                    param.name, param.value_kind, param.description
-                );
+                let _ = writeln!(out, "- `{}` ({}) — {}", param.name, param.value_kind, param.description);
             }
         }
         out.push('\n');
@@ -540,9 +519,7 @@ mod tests {
         assert!(body.contains("[Resource MCP](https://api.example.com/docs/mcp)"));
         assert!(body.contains("POST /v1/mcp"));
         assert!(body.contains("[Admin MCP](https://api.example.com/mcp)"));
-        assert!(
-            body.contains("[Registry: Resources](https://api.example.com/docs/registry/resources)")
-        );
+        assert!(body.contains("[Registry: Resources](https://api.example.com/docs/registry/resources)"));
     }
 
     #[test]
@@ -568,14 +545,7 @@ mod tests {
     #[test]
     fn trailing_slash_on_base_url_is_normalized() {
         let (spec, resources, fields) = fixture();
-        let body = render_llms_txt(
-            "Demo API",
-            "1",
-            "https://api.example.com/",
-            &spec,
-            &resources,
-            &fields,
-        );
+        let body = render_llms_txt("Demo API", "1", "https://api.example.com/", &spec, &resources, &fields);
         assert!(body.contains("https://api.example.com/llms-full.txt"));
         assert!(!body.contains("https://api.example.com//llms-full.txt"));
     }

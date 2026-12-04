@@ -23,8 +23,7 @@ pub const LONG_TEXT_MAX: usize = 4096;
 pub const HTTP_ACTIONS: &[&str] = &["create", "read", "update", "delete"];
 
 /// Declarative field-validation rules the write path actually runs.
-pub const VALIDATION_RULES: &[&str] =
-    &["minLength", "maxLength", "integer", "min", "max", "pattern"];
+pub const VALIDATION_RULES: &[&str] = &["minLength", "maxLength", "integer", "min", "max", "pattern"];
 
 /// Canonical name for a validation `rule` key, including documented aliases.
 #[must_use]
@@ -41,12 +40,10 @@ pub fn canonicalize_rule(name: &str) -> Option<&'static str> {
 }
 
 /// `generated_from.transform` values the write path applies.
-pub const GENERATED_TRANSFORMS: &[&str] =
-    &["slug", "lowercase", "uppercase", "trim", "prefix", "suffix"];
+pub const GENERATED_TRANSFORMS: &[&str] = &["slug", "lowercase", "uppercase", "trim", "prefix", "suffix"];
 
 /// Relation cardinalities the include resolver and write path support.
-pub const RELATION_CARDINALITIES: &[&str] =
-    &["many-to-one", "one-to-one", "one-to-many", "many-to-many"];
+pub const RELATION_CARDINALITIES: &[&str] = &["many-to-one", "one-to-one", "one-to-many", "many-to-many"];
 
 /// Permission `filters` operators the row-level evaluator understands.
 pub const FILTER_OPERATORS: &[&str] = &[
@@ -74,9 +71,7 @@ pub const CHECK_OPERATORS: &[&str] = &["eq", "in"];
 /// response copies a record's fields into `attributes`, then writes the row's
 /// own `created_at`/`updated_at` over them.
 pub fn is_standard_column(name: &str) -> bool {
-    crate::db::STANDARD_COLUMNS
-        .iter()
-        .any(|(column, _)| *column == name)
+    crate::db::STANDARD_COLUMNS.iter().any(|(column, _)| *column == name)
 }
 
 /// Reject a resource name inside Charter's own table namespace.
@@ -123,9 +118,7 @@ pub fn check_field_shape(
         match enum_values {
             Some(vals) if !vals.is_empty() => {
                 for (i, value) in vals.iter().enumerate() {
-                    v.check(&format!("enum_values[{i}]"), &value.as_str(), |s| {
-                        required_str(s)
-                    });
+                    v.check(&format!("enum_values[{i}]"), &value.as_str(), |s| required_str(s));
                 }
             }
             _ => v.push(
@@ -151,16 +144,12 @@ pub fn check_field_shape(
                     Some(other) => v.push(
                         "relations.field",
                         "invalid_value",
-                        format!(
-                            "`{other}` is not supported; v1 relations resolve the target row by `id`"
-                        ),
+                        format!("`{other}` is not supported; v1 relations resolve the target row by `id`"),
                     ),
                 }
                 match obj.get("type").and_then(Value::as_str) {
                     Some(cardinality) => {
-                        v.check("relations.type", &cardinality, |s| {
-                            one_of(s, RELATION_CARDINALITIES)
-                        });
+                        v.check("relations.type", &cardinality, |s| one_of(s, RELATION_CARDINALITIES));
                     }
                     None => v.push(
                         "relations.type",
@@ -229,9 +218,7 @@ pub fn check_binding_shape(
                             v.push(
                                 "generated_from",
                                 "unknown_source_field",
-                                format!(
-                                    "source_field `{source_field}` is not bound to this resource"
-                                ),
+                                format!("source_field `{source_field}` is not bound to this resource"),
                             );
                         }
                     }
@@ -329,11 +316,7 @@ fn check_constraint_array(
                     );
                 }
             }
-            Some(_) | None => v.push(
-                format!("{prefix}[{i}].field"),
-                "required",
-                "field is required",
-            ),
+            Some(_) | None => v.push(format!("{prefix}[{i}].field"), "required", "field is required"),
         }
         let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
         if !allowed_ops.contains(&operator) {
@@ -387,12 +370,7 @@ mod tests {
     #[test]
     fn enum_with_values_passes() {
         let mut v = Validator::new();
-        check_field_shape(
-            &mut v,
-            "enum",
-            Some(&["a".to_owned(), "b".to_owned()]),
-            None,
-        );
+        check_field_shape(&mut v, "enum", Some(&["a".to_owned(), "b".to_owned()]), None);
         assert_eq!(errs(v), []);
     }
 
@@ -454,10 +432,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "users", "field": "id", "type": "sideways" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert_eq!(
-            errs(v),
-            vec![("relations.type".to_owned(), "invalid_value")]
-        );
+        assert_eq!(errs(v), vec![("relations.type".to_owned(), "invalid_value")]);
     }
 
     #[test]
@@ -497,10 +472,7 @@ mod tests {
         let mut v = Validator::new();
         let relations = json!({ "resource": "users", "field": "email", "type": "many-to-one" });
         check_field_shape(&mut v, "relation", None, Some(&relations));
-        assert_eq!(
-            errs(v),
-            vec![("relations.field".to_owned(), "invalid_value")]
-        );
+        assert_eq!(errs(v), vec![("relations.field".to_owned(), "invalid_value")]);
     }
 
     #[test]
@@ -573,8 +545,7 @@ mod tests {
         check_binding_shape(&mut v, None, Some(&gf), &[]);
         let got = errs(v);
         assert!(
-            got.iter()
-                .any(|(f, c)| f == "generated_from" && *c == "invalid_value"),
+            got.iter().any(|(f, c)| f == "generated_from" && *c == "invalid_value"),
             "{got:?}"
         );
     }
@@ -584,10 +555,7 @@ mod tests {
         let mut v = Validator::new();
         let gf = json!("slug");
         check_binding_shape(&mut v, None, Some(&gf), &[]);
-        assert_eq!(
-            errs(v),
-            vec![("generated_from".to_owned(), "invalid_value")]
-        );
+        assert_eq!(errs(v), vec![("generated_from".to_owned(), "invalid_value")]);
     }
 
     #[test]
@@ -595,10 +563,7 @@ mod tests {
         let mut v = Validator::new();
         let gf = json!({ "source_field": "slug", "transform": "slug" });
         check_binding_shape(&mut v, None, Some(&gf), &["title"]);
-        assert_eq!(
-            errs(v),
-            vec![("generated_from".to_owned(), "unknown_source_field")]
-        );
+        assert_eq!(errs(v), vec![("generated_from".to_owned(), "unknown_source_field")]);
     }
 
     #[test]

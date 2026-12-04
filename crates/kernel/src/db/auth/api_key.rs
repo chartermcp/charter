@@ -116,9 +116,9 @@ impl ApiKeys {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     /// Bump `last_request` and increment `request_count`. Cheap enough to run

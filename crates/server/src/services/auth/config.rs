@@ -146,8 +146,7 @@ const MIN_COOKIE_SIGNING_KEY_BYTES: usize = 64;
 
 /// Dev-only deterministic signing key, kept at least
 /// [`MIN_COOKIE_SIGNING_KEY_BYTES`] long.
-const DEV_COOKIE_SIGNING_KEY: &[u8] =
-    b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa";
+const DEV_COOKIE_SIGNING_KEY: &[u8] = b"charter-dev-cookie-signing-key-do-not-use-in-production-aaaaaaaaaaaaaaaaaaaaa";
 
 /// A fresh `COOKIE_SIGNING_KEY` value.
 ///
@@ -214,10 +213,7 @@ pub(crate) enum AuthConfigError {
 /// Resolve the 32-byte access-token key. Prefer an explicit `TOKEN_SIGNING_KEY`
 /// (raw 32 bytes or standard/base64url 32-byte payload); otherwise derive from
 /// the cookie signing key so existing deployments keep working.
-fn resolve_token_signing_key(
-    raw: Option<String>,
-    cookie_signing_key: &[u8],
-) -> Result<[u8; 32], AuthConfigError> {
+fn resolve_token_signing_key(raw: Option<String>, cookie_signing_key: &[u8]) -> Result<[u8; 32], AuthConfigError> {
     let Some(raw) = raw.filter(|s| !s.is_empty()) else {
         return Ok(super::access_token::derive_token_key(cookie_signing_key));
     };
@@ -242,10 +238,7 @@ fn resolve_token_signing_key(
 /// covers both an unset and an empty-string var). Pure so it's unit-testable
 /// without mutating process env, which the test suite can't safely do (tests
 /// run in parallel and would race each other).
-fn resolve_cookie_signing_key(
-    raw: Option<String>,
-    allow_builtin: bool,
-) -> Result<Vec<u8>, AuthConfigError> {
+fn resolve_cookie_signing_key(raw: Option<String>, allow_builtin: bool) -> Result<Vec<u8>, AuthConfigError> {
     let bytes = raw.map(String::into_bytes).filter(|b| !b.is_empty());
     match bytes {
         Some(bytes) if bytes.len() < MIN_COOKIE_SIGNING_KEY_BYTES => {
@@ -272,8 +265,7 @@ impl AuthConfig {
         // routinely put behind TLS with a real key.
         let cookie_secure = !profile.loopback_bind || !allow_builtin;
 
-        let cookie_signing_key =
-            resolve_cookie_signing_key(std::env::var("COOKIE_SIGNING_KEY").ok(), allow_builtin)?;
+        let cookie_signing_key = resolve_cookie_signing_key(std::env::var("COOKIE_SIGNING_KEY").ok(), allow_builtin)?;
 
         let session_ttl_secs: u64 = std::env::var("SESSION_TTL_SECONDS")
             .ok()
@@ -285,19 +277,14 @@ impl AuthConfig {
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_ACCESS_TOKEN_TTL_SECONDS);
 
-        let token_signing_key = resolve_token_signing_key(
-            std::env::var("TOKEN_SIGNING_KEY").ok(),
-            &cookie_signing_key,
-        )?;
+        let token_signing_key =
+            resolve_token_signing_key(std::env::var("TOKEN_SIGNING_KEY").ok(), &cookie_signing_key)?;
 
-        let email_password_enabled =
-            std::env::var("ENABLE_EMAIL_PASSWORD_LOGIN").map_or(true, |v| v != "false");
+        let email_password_enabled = std::env::var("ENABLE_EMAIL_PASSWORD_LOGIN").map_or(true, |v| v != "false");
 
-        let require_email_verification =
-            std::env::var("REQUIRE_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
+        let require_email_verification = std::env::var("REQUIRE_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
 
-        let default_role =
-            std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| DEFAULT_ROLE.to_owned());
+        let default_role = std::env::var("CHARTER_DEFAULT_ROLE").unwrap_or_else(|_| DEFAULT_ROLE.to_owned());
 
         let base_url = resolve_base_url(std::env::var("CHARTER_BASE_URL"));
 
@@ -416,10 +403,7 @@ mod tests {
     }
 
     fn profile(app_env: AppEnv, loopback_bind: bool) -> RuntimeProfile {
-        RuntimeProfile {
-            app_env,
-            loopback_bind,
-        }
+        RuntimeProfile { app_env, loopback_bind }
     }
 
     #[test]
@@ -450,21 +434,15 @@ mod tests {
 
     #[test]
     fn the_builtin_key_is_refused_on_a_public_bind_with_no_declared_environment() {
-        let err = resolve_cookie_signing_key(
-            None,
-            profile(AppEnv::Unspecified, false).allows_builtin_secrets(),
-        )
-        .unwrap_err();
+        let err =
+            resolve_cookie_signing_key(None, profile(AppEnv::Unspecified, false).allows_builtin_secrets()).unwrap_err();
         assert!(matches!(err, AuthConfigError::MissingSigningKey));
     }
 
     #[test]
     fn the_builtin_key_is_allowed_for_a_development_environment_on_loopback() {
-        let key = resolve_cookie_signing_key(
-            None,
-            profile(AppEnv::Development, true).allows_builtin_secrets(),
-        )
-        .expect("dev key resolves");
+        let key = resolve_cookie_signing_key(None, profile(AppEnv::Development, true).allows_builtin_secrets())
+            .expect("dev key resolves");
         assert_eq!(key, DEV_COOKIE_SIGNING_KEY);
     }
 
@@ -472,32 +450,23 @@ mod tests {
     /// make it safe on an address other machines can reach.
     #[test]
     fn the_builtin_key_is_refused_for_a_development_environment_on_a_public_bind() {
-        let err = resolve_cookie_signing_key(
-            None,
-            profile(AppEnv::Development, false).allows_builtin_secrets(),
-        )
-        .unwrap_err();
+        let err =
+            resolve_cookie_signing_key(None, profile(AppEnv::Development, false).allows_builtin_secrets()).unwrap_err();
         assert!(matches!(err, AuthConfigError::MissingSigningKey));
     }
 
     #[test]
     fn the_builtin_key_is_allowed_on_a_loopback_bind_with_no_declared_environment() {
-        let key = resolve_cookie_signing_key(
-            None,
-            profile(AppEnv::Unspecified, true).allows_builtin_secrets(),
-        )
-        .expect("dev key resolves");
+        let key = resolve_cookie_signing_key(None, profile(AppEnv::Unspecified, true).allows_builtin_secrets())
+            .expect("dev key resolves");
         assert_eq!(key, DEV_COOKIE_SIGNING_KEY);
     }
 
     #[test]
     fn production_always_requires_its_own_key_even_on_loopback() {
         for loopback in [false, true] {
-            let err = resolve_cookie_signing_key(
-                None,
-                profile(AppEnv::Production, loopback).allows_builtin_secrets(),
-            )
-            .unwrap_err();
+            let err = resolve_cookie_signing_key(None, profile(AppEnv::Production, loopback).allows_builtin_secrets())
+                .unwrap_err();
             assert!(matches!(err, AuthConfigError::MissingSigningKey));
         }
     }
@@ -548,13 +517,8 @@ mod tests {
             AppEnv::Test,
             AppEnv::Unspecified,
         ] {
-            let err =
-                resolve_cookie_signing_key(None, profile(app_env, false).allows_builtin_secrets())
-                    .unwrap_err();
-            assert!(
-                matches!(err, AuthConfigError::MissingSigningKey),
-                "{app_env:?}"
-            );
+            let err = resolve_cookie_signing_key(None, profile(app_env, false).allows_builtin_secrets()).unwrap_err();
+            assert!(matches!(err, AuthConfigError::MissingSigningKey), "{app_env:?}");
         }
     }
 

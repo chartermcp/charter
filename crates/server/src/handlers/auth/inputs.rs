@@ -200,14 +200,8 @@ mod tests {
         ];
 
         for (case, email) in cases {
-            let err = req("Alice", email, "long-enough-pw")
-                .validate()
-                .unwrap_err();
-            assert_eq!(
-                err.errors.len(),
-                1,
-                "case {case:?}: expected exactly one error"
-            );
+            let err = req("Alice", email, "long-enough-pw").validate().unwrap_err();
+            assert_eq!(err.errors.len(), 1, "case {case:?}: expected exactly one error");
             assert_eq!(err.errors[0].field, "email", "case {case:?}");
             assert_eq!(err.errors[0].code, EMAIL_REJECTED_CODE, "case {case:?}");
         }
@@ -215,9 +209,7 @@ mod tests {
 
     #[test]
     fn rejects_blank_name() {
-        let err = req("", "alice@example.test", "long-enough-pw")
-            .validate()
-            .unwrap_err();
+        let err = req("", "alice@example.test", "long-enough-pw").validate().unwrap_err();
         assert_eq!(err.errors.len(), 1);
         assert_eq!(err.errors[0].field, "name");
         assert_eq!(err.errors[0].code, "required");
@@ -235,10 +227,6 @@ mod tests {
 
     #[test]
     fn accepts_well_formed_request() {
-        assert!(
-            req("Alice", "alice@example.test", "long-enough-pw")
-                .validate()
-                .is_ok()
-        );
+        assert!(req("Alice", "alice@example.test", "long-enough-pw").validate().is_ok());
     }
 }

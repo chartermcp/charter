@@ -401,12 +401,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
     async fn viewer(&self, headers: &HeaderMap) -> Result<Option<Viewer>, ConsoleError>;
 
     /// Check the password and return the session cookie headers.
-    async fn sign_in(
-        &self,
-        email: &str,
-        password: &str,
-        peer: Option<IpAddr>,
-    ) -> Result<SessionUpdate, ConsoleError>;
+    async fn sign_in(&self, email: &str, password: &str, peer: Option<IpAddr>) -> Result<SessionUpdate, ConsoleError>;
 
     /// Drop the session and return the cookie-clearing headers.
     async fn sign_out(&self, headers: &HeaderMap) -> Result<SessionUpdate, ConsoleError>;
@@ -415,12 +410,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
     async fn resources(&self, headers: &HeaderMap) -> Result<Vec<ResourceSummary>, ConsoleError>;
 
     /// One page of records. `offset` is the number of rows to skip.
-    async fn record_list(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        offset: i64,
-    ) -> Result<RecordList, ConsoleError>;
+    async fn record_list(&self, headers: &HeaderMap, resource: &str, offset: i64) -> Result<RecordList, ConsoleError>;
 
     /// The create form (`id` is `None`) or the edit form.
     async fn record_form(
@@ -440,23 +430,13 @@ pub trait ConsoleHost: Send + Sync + 'static {
     ) -> Result<String, ConsoleError>;
 
     /// Delete one record.
-    async fn delete_record(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        id: &str,
-    ) -> Result<(), ConsoleError>;
+    async fn delete_record(&self, headers: &HeaderMap, resource: &str, id: &str) -> Result<(), ConsoleError>;
 
     /// One resource definition. Operators only.
-    async fn schema(&self, headers: &HeaderMap, name: &str)
-    -> Result<SchemaResource, ConsoleError>;
+    async fn schema(&self, headers: &HeaderMap, name: &str) -> Result<SchemaResource, ConsoleError>;
 
     /// Create a resource. Operators only.
-    async fn create_resource(
-        &self,
-        headers: &HeaderMap,
-        draft: NewResource,
-    ) -> Result<(), ConsoleError>;
+    async fn create_resource(&self, headers: &HeaderMap, draft: NewResource) -> Result<(), ConsoleError>;
 
     /// Replace a resource's settings. Operators only.
     async fn update_resource(
@@ -470,12 +450,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
     async fn delete_resource(&self, headers: &HeaderMap, name: &str) -> Result<(), ConsoleError>;
 
     /// Define a field and attach it to `resource`. Operators only.
-    async fn add_field(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        field: NewField,
-    ) -> Result<(), ConsoleError>;
+    async fn add_field(&self, headers: &HeaderMap, resource: &str, field: NewField) -> Result<(), ConsoleError>;
 
     /// Update a field's label and binding flags. Operators only.
     async fn update_field(
@@ -487,22 +462,13 @@ pub trait ConsoleHost: Send + Sync + 'static {
     ) -> Result<(), ConsoleError>;
 
     /// Remove a field from a resource. The field definition stays. Operators only.
-    async fn detach_field(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        field: &str,
-    ) -> Result<(), ConsoleError>;
+    async fn detach_field(&self, headers: &HeaderMap, resource: &str, field: &str) -> Result<(), ConsoleError>;
 
     /// The signed-in user's keys.
     async fn api_keys(&self, headers: &HeaderMap) -> Result<Vec<ApiKeyItem>, ConsoleError>;
 
     /// Create a key. The secret is only in this result.
-    async fn create_api_key(
-        &self,
-        headers: &HeaderMap,
-        name: Option<String>,
-    ) -> Result<CreatedKey, ConsoleError>;
+    async fn create_api_key(&self, headers: &HeaderMap, name: Option<String>) -> Result<CreatedKey, ConsoleError>;
 
     /// Revoke one of the signed-in user's keys.
     async fn revoke_api_key(&self, headers: &HeaderMap, id: &str) -> Result<(), ConsoleError>;
@@ -511,11 +477,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
     async fn permissions(&self, headers: &HeaderMap) -> Result<PermissionsPage, ConsoleError>;
 
     /// Create or update a permission row. Operators only.
-    async fn save_permission(
-        &self,
-        headers: &HeaderMap,
-        draft: PermissionDraft,
-    ) -> Result<(), ConsoleError>;
+    async fn save_permission(&self, headers: &HeaderMap, draft: PermissionDraft) -> Result<(), ConsoleError>;
 
     /// Delete a permission row. Operators only.
     async fn delete_permission(&self, headers: &HeaderMap, id: &str) -> Result<(), ConsoleError>;
@@ -553,11 +515,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
     ) -> Result<OrgItem, ConsoleError>;
 
     /// Org detail with members, invitations, and SSO when enabled.
-    async fn organization(
-        &self,
-        headers: &HeaderMap,
-        org_id: &str,
-    ) -> Result<OrgDetail, ConsoleError>;
+    async fn organization(&self, headers: &HeaderMap, org_id: &str) -> Result<OrgDetail, ConsoleError>;
 
     /// Invite by email. Managers only when invitations are on.
     async fn invite_to_organization(
@@ -593,11 +551,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
     ) -> Result<(), ConsoleError>;
 
     /// Remove org SSO settings.
-    async fn delete_organization_sso(
-        &self,
-        headers: &HeaderMap,
-        org_id: &str,
-    ) -> Result<(), ConsoleError>;
+    async fn delete_organization_sso(&self, headers: &HeaderMap, org_id: &str) -> Result<(), ConsoleError>;
 
     /// Accept an invitation token (creates/links the user when needed).
     async fn accept_invitation(
@@ -612,12 +566,7 @@ pub trait ConsoleHost: Send + Sync + 'static {
 /// Accepts `1`, `true`, `on`, or `yes`.
 #[must_use]
 pub fn disables(value: Option<&str>) -> bool {
-    value.is_some_and(|raw| {
-        matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    value.is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 #[cfg(test)]

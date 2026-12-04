@@ -20,11 +20,7 @@ pub(crate) fn for_pool(pool: &kernel::db::Pool, command: &str) -> Activity {
 }
 
 pub(crate) async fn user(activity: &Activity, action: &str, row: &UserRow) {
-    let side = if action.ends_with("deleted") {
-        "before"
-    } else {
-        "after"
-    };
+    let side = if action.ends_with("deleted") { "before" } else { "after" };
     activity
         .record(
             action,
@@ -65,11 +61,7 @@ pub(crate) async fn admin(activity: &Activity, action: &str, row: &UserRow) {
 }
 
 pub(crate) async fn api_key(activity: &Activity, action: &str, row: &ApiKeyRow) {
-    let side = if action.ends_with("deleted") {
-        "before"
-    } else {
-        "after"
-    };
+    let side = if action.ends_with("deleted") { "before" } else { "after" };
     activity
         .record(
             action,
@@ -107,11 +99,7 @@ pub(crate) async fn api_key_id(activity: &Activity, id: uuid::Uuid) {
 }
 
 pub(crate) async fn webhook(activity: &Activity, action: &str, row: &WebhookRow) {
-    let side = if action.ends_with("deleted") {
-        "before"
-    } else {
-        "after"
-    };
+    let side = if action.ends_with("deleted") { "before" } else { "after" };
     activity
         .record(
             action,

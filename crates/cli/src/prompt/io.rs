@@ -7,11 +7,7 @@ use super::error::{Error, Result};
 /// Returns [`Error::Eof`] when the stream is exhausted, which is how Ctrl-D and
 /// a closed pipe both surface. Callers decide whether that means "use the
 /// default" or "give up".
-pub(crate) fn read_line(
-    reader: &mut dyn BufRead,
-    writer: &mut dyn Write,
-    prompt: &str,
-) -> Result<String> {
+pub(crate) fn read_line(reader: &mut dyn BufRead, writer: &mut dyn Write, prompt: &str) -> Result<String> {
     write!(writer, "{prompt}")?;
     writer.flush()?;
 

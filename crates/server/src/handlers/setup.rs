@@ -30,8 +30,7 @@ use crate::state::AppState;
 /// window: 5 failures per 15 minutes, per IP and globally.
 const THROTTLE_SCOPE: &str = "setup_token";
 
-const ADMIN_COUNT_SQL: &str =
-    "SELECT to_jsonb(count(*)::bigint) FROM metadata_users WHERE admin_since IS NOT NULL";
+const ADMIN_COUNT_SQL: &str = "SELECT to_jsonb(count(*)::bigint) FROM metadata_users WHERE admin_since IS NOT NULL";
 
 const SHELL: &str = r#"<!DOCTYPE html>
 <html lang="en">
@@ -149,10 +148,7 @@ enum Outcome {
 pub fn router(state: AppState, token_hash: String) -> Router {
     Router::new()
         .route("/setup", get(show).post(submit))
-        .with_state(SetupState {
-            app: state,
-            token_hash,
-        })
+        .with_state(SetupState { app: state, token_hash })
 }
 
 /// Whether `/setup` should render a form: the secret is unburned and no
@@ -212,11 +208,7 @@ async fn submit(
             note_failure(&state.app, &ip).await;
             page(
                 StatusCode::BAD_REQUEST,
-                form_page(
-                    Some("That setup secret was not accepted."),
-                    &form.name,
-                    &form.email,
-                ),
+                form_page(Some("That setup secret was not accepted."), &form.name, &form.email),
             )
         }
         Ok(Outcome::Invalid(message)) => page(
@@ -225,11 +217,7 @@ async fn submit(
         ),
         Ok(Outcome::DuplicateEmail) => page(
             StatusCode::BAD_REQUEST,
-            form_page(
-                Some("That email is already in use."),
-                &form.name,
-                &form.email,
-            ),
+            form_page(Some("That email is already in use."), &form.name, &form.email),
         ),
         Ok(Outcome::Closed) => not_found(),
         Err(err) => server_error(&err),
@@ -245,10 +233,7 @@ async fn gate(db: &dyn Database) -> Result<Gate, DatabaseError> {
         return Ok(Gate::Closed);
     }
     let rows = db
-        .query_as::<NonceRow>(
-            "SELECT to_jsonb(n) FROM metadata_setup_nonce n WHERE n.id = true",
-            &[],
-        )
+        .query_as::<NonceRow>("SELECT to_jsonb(n) FROM metadata_setup_nonce n WHERE n.id = true", &[])
         .await?;
     match rows.into_iter().next() {
         Some(row) if row.consumed_at.is_some() => Ok(Gate::Closed),
@@ -256,11 +241,7 @@ async fn gate(db: &dyn Database) -> Result<Gate, DatabaseError> {
     }
 }
 
-async fn redeem(
-    db: Arc<dyn Database>,
-    configured_hash: &str,
-    form: &SetupForm,
-) -> Result<Outcome, DatabaseError> {
+async fn redeem(db: Arc<dyn Database>, configured_hash: &str, form: &SetupForm) -> Result<Outcome, DatabaseError> {
     let mut tx = db.begin().await?;
     // Two submits take this row lock in turn, so only one creates the operator.
     tx.execute(
@@ -343,11 +324,7 @@ async fn lock_nonce(tx: &mut dyn Transaction) -> Result<Option<NonceRow>, Databa
     Ok(rows.into_iter().next())
 }
 
-async fn insert_operator(
-    tx: &mut dyn Transaction,
-    name: &str,
-    email: &str,
-) -> Result<UserRow, DatabaseError> {
+async fn insert_operator(tx: &mut dyn Transaction, name: &str, email: &str) -> Result<UserRow, DatabaseError> {
     // Two statements: an UPDATE in the same statement as the INSERT cannot see
     // the new row. `admin_since` is the row's own `created_at`.
     let rows = tx
@@ -378,16 +355,12 @@ async fn insert_operator(
             &[json!(user.id)],
         )
         .await?;
-    rows.into_iter().next().ok_or_else(|| {
-        DatabaseError::Internal("setting admin_since produced no operator".to_owned())
-    })
+    rows.into_iter()
+        .next()
+        .ok_or_else(|| DatabaseError::Internal("setting admin_since produced no operator".to_owned()))
 }
 
-async fn insert_key(
-    tx: &mut dyn Transaction,
-    user_id: Uuid,
-    plaintext: &str,
-) -> Result<ApiKeyRow, DatabaseError> {
+async fn insert_key(tx: &mut dyn Transaction, user_id: Uuid, plaintext: &str) -> Result<ApiKeyRow, DatabaseError> {
     let rows = tx
         .query_as::<ApiKeyRow>(
             "WITH inserted AS (
@@ -404,9 +377,9 @@ async fn insert_key(
             ],
         )
         .await?;
-    rows.into_iter().next().ok_or_else(|| {
-        DatabaseError::Internal("INSERT ... RETURNING produced no api key".to_owned())
-    })
+    rows.into_iter()
+        .next()
+        .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no api key".to_owned()))
 }
 
 fn normalized(form: &SetupForm) -> Result<(String, String), &'static str> {
@@ -579,9 +552,7 @@ fn failure_body() -> String {
 }
 
 fn document(title: &str, body: &str) -> String {
-    SHELL
-        .replace("{{title}}", &escape(title))
-        .replace("{{body}}", body)
+    SHELL.replace("{{title}}", &escape(title)).replace("{{body}}", body)
 }
 
 fn escape(value: &str) -> String {
@@ -605,10 +576,7 @@ mod tests {
 
     #[test]
     fn escape_encodes_markup() {
-        assert_eq!(
-            escape(r#"<a href="x">&'"#),
-            "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
-        );
+        assert_eq!(escape(r#"<a href="x">&'"#), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
     }
 
     #[test]

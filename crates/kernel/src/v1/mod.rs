@@ -17,21 +17,16 @@ pub mod resource;
 
 pub use actor::{Actor, RequestActor, current_actor, scope_actor};
 pub use application::{
-    actor_ref, create_record, delete_record, get_record, list_records, replace_record,
-    update_record,
+    actor_ref, create_record, delete_record, get_record, list_records, replace_record, update_record,
 };
 pub use attr_filter::attributes_match_filters;
 pub use authorize::{AuthorizeError, authorize_for_actor};
 pub use context::{Action, ResourceContext, RowScope};
-pub use hooks::{
-    LifecycleBroadcast, LifecycleNotice, NoopLifecycleBroadcast, NoopWebhookDispatch,
-    WebhookDispatch,
-};
+pub use hooks::{LifecycleBroadcast, LifecycleNotice, NoopLifecycleBroadcast, NoopWebhookDispatch, WebhookDispatch};
 pub use import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 pub use lifecycle::{LifecycleEvent, RecordVerb};
 pub use list_query::{ListOptions, parse};
 pub use resource::{
-    DbFilterOutcome, ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError,
-    ShowResult, WriteEnvelope, db_failure, filters_to_db, pick_permission, project_fields,
-    row_error_limit,
+    DbFilterOutcome, ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError, ShowResult,
+    WriteEnvelope, db_failure, filters_to_db, pick_permission, project_fields, row_error_limit,
 };

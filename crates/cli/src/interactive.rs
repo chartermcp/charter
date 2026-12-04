@@ -92,9 +92,7 @@ pub(crate) fn identifier(message: &str) -> Ask<String> {
 /// Ask for a resource name, which must also be lowercase: the data table's
 /// name is lowercased, so `Posts` and `posts` would share one table.
 pub(crate) fn resource_name(message: &str) -> Ask<String> {
-    identifier(message).validate(|value: &String| {
-        kernel::validation::rules::lowercase(value).map_err(|(_, why)| why)
-    })
+    identifier(message).validate(|value: &String| kernel::validation::rules::lowercase(value).map_err(|(_, why)| why))
 }
 
 /// Ask for a field name, which must not be one of the row's own columns — a
@@ -102,20 +100,14 @@ pub(crate) fn resource_name(message: &str) -> Ask<String> {
 pub(crate) fn field_name(message: &str) -> Ask<String> {
     identifier(message).validate(|value: &String| {
         if kernel::registry::rules::is_standard_column(value) {
-            Err(format!(
-                "`{value}` is one of the row's own columns; pick another name"
-            ))
+            Err(format!("`{value}` is one of the row's own columns; pick another name"))
         } else {
             Ok(())
         }
     })
 }
 
-pub(crate) fn ask(
-    builder: Ask<String>,
-    reader: &mut dyn BufRead,
-    writer: &mut dyn Write,
-) -> crate::Result<String> {
+pub(crate) fn ask(builder: Ask<String>, reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<String> {
     builder.interact_on(reader, writer).map_err(render)
 }
 
@@ -136,11 +128,7 @@ pub(crate) fn optional_text(
     Ok((!answer.is_empty()).then_some(answer))
 }
 
-pub(crate) fn confirm(
-    builder: Confirm,
-    reader: &mut dyn BufRead,
-    writer: &mut dyn Write,
-) -> crate::Result<bool> {
+pub(crate) fn confirm(builder: Confirm, reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<bool> {
     builder.interact_on(reader, writer).map_err(render)
 }
 
@@ -150,10 +138,7 @@ pub(crate) fn select<T: Display>(
     reader: &mut dyn BufRead,
     writer: &mut dyn Write,
 ) -> crate::Result<T> {
-    builder
-        .keys(menus.keys())
-        .interact_on(reader, writer)
-        .map_err(render)
+    builder.keys(menus.keys()).interact_on(reader, writer).map_err(render)
 }
 
 /// Split a comma-separated answer, matching clap's `value_delimiter = ','` on
@@ -175,9 +160,7 @@ fn render(err: crate::prompt::Error) -> crate::CliError {
             "input ended before every question was answered",
         )
         .with_step("Pass every required argument on the command line instead."),
-        crate::prompt::Error::Cancelled => {
-            crate::CliError::new(crate::Code::PromptCancelled, "cancelled")
-        }
+        crate::prompt::Error::Cancelled => crate::CliError::new(crate::Code::PromptCancelled, "cancelled"),
         other @ (crate::prompt::Error::Rejected(_) | crate::prompt::Error::Config(_)) => {
             crate::CliError::new(crate::Code::PromptFailed, other.to_string())
         }
@@ -252,12 +235,7 @@ mod tests {
         let long = "a".repeat(kernel::registry::rules::NAME_MAX + 1);
         let mut out = Vec::new();
 
-        let got = ask(
-            identifier("Name"),
-            &mut input(&format!("{long}\nposts\n")),
-            &mut out,
-        )
-        .unwrap();
+        let got = ask(identifier("Name"), &mut input(&format!("{long}\nposts\n")), &mut out).unwrap();
 
         assert_eq!(got, "posts");
         let printed = String::from_utf8(out).unwrap();
@@ -277,18 +255,11 @@ mod tests {
     fn a_resource_name_must_be_lowercase() {
         let mut out = Vec::new();
 
-        let got = ask(
-            resource_name("Name"),
-            &mut input("Posts\nposts\n"),
-            &mut out,
-        )
-        .unwrap();
+        let got = ask(resource_name("Name"), &mut input("Posts\nposts\n"), &mut out).unwrap();
 
         assert_eq!(got, "posts");
         assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("must be lowercase"),
+            String::from_utf8(out).unwrap().contains("must be lowercase"),
             "the rejection should say why"
         );
     }
@@ -297,18 +268,11 @@ mod tests {
     fn a_field_name_cannot_be_one_of_the_rows_own_columns() {
         let mut out = Vec::new();
 
-        let got = ask(
-            field_name("Name"),
-            &mut input("created_at\npublished_at\n"),
-            &mut out,
-        )
-        .unwrap();
+        let got = ask(field_name("Name"), &mut input("created_at\npublished_at\n"), &mut out).unwrap();
 
         assert_eq!(got, "published_at");
         assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("one of the row's own columns"),
+            String::from_utf8(out).unwrap().contains("one of the row's own columns"),
             "the rejection should say why"
         );
     }

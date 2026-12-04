@@ -65,9 +65,7 @@ pub(crate) fn parse_include(
 
         let segments: Vec<&str> = path.split('.').collect();
         if segments.iter().any(|s| s.is_empty()) {
-            errors.push(err(format!(
-                "include path {path:?} contains an empty segment"
-            )));
+            errors.push(err(format!("include path {path:?} contains an empty segment")));
             continue;
         }
         if segments.len() > MAX_DEPTH {
@@ -95,11 +93,7 @@ pub(crate) fn parse_include(
         }
     }
 
-    if errors.is_empty() {
-        Ok(tree)
-    } else {
-        Err(errors)
-    }
+    if errors.is_empty() { Ok(tree) } else { Err(errors) }
 }
 
 fn err(detail: String) -> ParamError {
@@ -110,16 +104,12 @@ fn err(detail: String) -> ParamError {
     }
 }
 
-fn resolve_relation<'a>(
-    allowed: &HashMap<&str, &'a ResourceField>,
-    name: &str,
-) -> Option<&'a ResourceField> {
+fn resolve_relation<'a>(allowed: &HashMap<&str, &'a ResourceField>, name: &str) -> Option<&'a ResourceField> {
     if let Some(field) = allowed.get(name).copied() {
         return (field.field_type == "relation").then_some(field);
     }
     allowed.values().copied().find(|field| {
-        field.field_type == "relation"
-            && field.relation().and_then(|rel| rel.name).as_deref() == Some(name)
+        field.field_type == "relation" && field.relation().and_then(|rel| rel.name).as_deref() == Some(name)
     })
 }
 

@@ -39,21 +39,15 @@ impl MetricRegistry {
     }
 
     fn counter(&self, name: Cow<'static, str>) -> Counter<u64> {
-        cached(&self.counters, name, |name| {
-            self.meter.u64_counter(name).build()
-        })
+        cached(&self.counters, name, |name| self.meter.u64_counter(name).build())
     }
 
     fn histogram(&self, name: Cow<'static, str>) -> Histogram<f64> {
-        cached(&self.histograms, name, |name| {
-            self.meter.f64_histogram(name).build()
-        })
+        cached(&self.histograms, name, |name| self.meter.f64_histogram(name).build())
     }
 
     fn gauge(&self, name: Cow<'static, str>) -> Gauge<f64> {
-        cached(&self.gauges, name, |name| {
-            self.meter.f64_gauge(name).build()
-        })
+        cached(&self.gauges, name, |name| self.meter.f64_gauge(name).build())
     }
 }
 

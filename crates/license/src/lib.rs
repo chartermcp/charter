@@ -6,12 +6,7 @@
 
 #![cfg_attr(
     test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::str_to_string,
-    )
+    allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::str_to_string,)
 )]
 
 mod keys;
@@ -97,11 +92,7 @@ pub fn read_stored(path: &std::path::Path) -> std::io::Result<Option<String>> {
     match std::fs::read_to_string(path) {
         Ok(raw) => {
             let token = raw.trim().to_owned();
-            if token.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(token))
-            }
+            if token.is_empty() { Ok(None) } else { Ok(Some(token)) }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),

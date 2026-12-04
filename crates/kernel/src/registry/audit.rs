@@ -50,9 +50,7 @@ impl RegistryAction {
         match self {
             Self::ResourceCreated | Self::ResourceUpdated | Self::ResourceDeleted => "resource",
             Self::FieldCreated | Self::FieldUpdated | Self::FieldDeleted => "field",
-            Self::PermissionCreated | Self::PermissionUpdated | Self::PermissionDeleted => {
-                "permission"
-            }
+            Self::PermissionCreated | Self::PermissionUpdated | Self::PermissionDeleted => "permission",
             Self::BindingCreated | Self::BindingUpdated | Self::BindingDeleted => "binding",
         }
     }
@@ -103,9 +101,6 @@ mod tests {
     fn wire_forms_match_historical_ledger_actions() {
         assert_eq!(RegistryAction::ResourceCreated.as_str(), "resource.created");
         assert_eq!(RegistryAction::BindingDeleted.as_str(), "binding.deleted");
-        assert_eq!(
-            RegistryAction::PermissionUpdated.object_kind(),
-            "permission"
-        );
+        assert_eq!(RegistryAction::PermissionUpdated.object_kind(), "permission");
     }
 }

@@ -15,9 +15,7 @@ use serde_json::json;
 
 use crate::handlers::metadata::error::MetadataError;
 use crate::handlers::metadata::fields::TYPE_NAME as FIELD_TYPE;
-use crate::handlers::metadata::jsonapi::{
-    AsResource, Collection, Created, Document, Resource, relationships,
-};
+use crate::handlers::metadata::jsonapi::{AsResource, Collection, Created, Document, Resource, relationships};
 use crate::handlers::metadata::resources::TYPE_NAME as RESOURCE_TYPE;
 use crate::state::AppState;
 

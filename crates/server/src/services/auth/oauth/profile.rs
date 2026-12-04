@@ -45,8 +45,7 @@ fn parse_google(v: &Value) -> Result<OAuthProfile, ProfileError> {
         name: Option<String>,
         picture: Option<String>,
     }
-    let parsed: GoogleUserinfo =
-        serde_json::from_value(v.clone()).map_err(|e| ProfileError::Parse(e.to_string()))?;
+    let parsed: GoogleUserinfo = serde_json::from_value(v.clone()).map_err(|e| ProfileError::Parse(e.to_string()))?;
     Ok(OAuthProfile {
         account_id: parsed.sub,
         email: parsed.email.ok_or(ProfileError::MissingField("email"))?,
@@ -66,8 +65,7 @@ fn parse_github(v: &Value) -> Result<OAuthProfile, ProfileError> {
         login: Option<String>,
         avatar_url: Option<String>,
     }
-    let parsed: GithubUser =
-        serde_json::from_value(v.clone()).map_err(|e| ProfileError::Parse(e.to_string()))?;
+    let parsed: GithubUser = serde_json::from_value(v.clone()).map_err(|e| ProfileError::Parse(e.to_string()))?;
     let email = parsed.email.ok_or(ProfileError::MissingField("email"))?;
     // GitHub doesn't surface verified status on the public user object;
     // treat as unverified until `/user/emails` is implemented.

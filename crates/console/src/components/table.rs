@@ -25,10 +25,7 @@ use topcoat::view::{Attributes, Child, View, class, component, view};
 /// }
 /// ```
 #[component]
-pub async fn table(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div class="w-full overflow-x-auto">
             <table
@@ -46,10 +43,7 @@ pub async fn table(
 
 /// The heading section of a [`table`], holding the row of column headers.
 #[component]
-pub async fn table_header(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_header(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <thead class=(class!("[&_tr]:border-b", attrs.remove("class"))) (attrs)>
             (child)
@@ -59,10 +53,7 @@ pub async fn table_header(
 
 /// The body of a table, containing data rows.
 #[component]
-pub async fn table_body(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_body(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <tbody
             class=(class!("[&_tr:last-child]:border-0", attrs.remove("class")))
@@ -75,10 +66,7 @@ pub async fn table_body(
 
 /// The closing section of a [`table`], for totals and other summaries.
 #[component]
-pub async fn table_footer(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_footer(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <tfoot
             class=(class!(
@@ -94,10 +82,7 @@ pub async fn table_footer(
 
 /// A table row with a separator and hover styling.
 #[component]
-pub async fn table_row(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_row(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <tr
             class=(class!(
@@ -114,10 +99,7 @@ pub async fn table_row(
 
 /// A column header in a [`table_header`]'s row.
 #[component]
-pub async fn table_head(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_head(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <th
             class=(class!(
@@ -134,10 +116,7 @@ pub async fn table_head(
 
 /// One cell of a [`table_row`].
 #[component]
-pub async fn table_cell(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_cell(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <td
             class=(class!(
@@ -153,10 +132,7 @@ pub async fn table_cell(
 
 /// A caption describing the table.
 #[component]
-pub async fn table_caption(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn table_caption(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <caption
             class=(class!("mt-4 text-sm text-muted-foreground", attrs.remove("class")))

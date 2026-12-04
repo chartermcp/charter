@@ -84,9 +84,7 @@ impl From<DatabaseError> for crate::Error {
         match err {
             DatabaseError::InvalidJsonKey(key) => Self::InvalidJsonKey(key),
             DatabaseError::ReservedTableName(name) => Self::ReservedTableName(name),
-            DatabaseError::UniqueViolation { constraint, detail } => {
-                Self::UniqueViolation { constraint, detail }
-            }
+            DatabaseError::UniqueViolation { constraint, detail } => Self::UniqueViolation { constraint, detail },
             DatabaseError::ForeignKeyViolation { constraint, detail } => {
                 Self::ForeignKeyViolation { constraint, detail }
             }
@@ -107,9 +105,7 @@ impl From<crate::Error> for DatabaseError {
         match err {
             crate::Error::InvalidJsonKey(key) => Self::InvalidJsonKey(key),
             crate::Error::ReservedTableName(name) => Self::ReservedTableName(name),
-            crate::Error::UniqueViolation { constraint, detail } => {
-                Self::UniqueViolation { constraint, detail }
-            }
+            crate::Error::UniqueViolation { constraint, detail } => Self::UniqueViolation { constraint, detail },
             crate::Error::ForeignKeyViolation { constraint, detail } => {
                 Self::ForeignKeyViolation { constraint, detail }
             }
@@ -191,10 +187,7 @@ mod tests {
     #[test]
     fn row_not_found_classifies_as_backend() {
         let err: DatabaseError = sqlx::Error::RowNotFound.into();
-        assert!(matches!(
-            err,
-            DatabaseError::Backend(sqlx::Error::RowNotFound)
-        ));
+        assert!(matches!(err, DatabaseError::Backend(sqlx::Error::RowNotFound)));
     }
 
     #[test]
@@ -255,10 +248,7 @@ mod tests {
             constraint: Some("metadata_users_email_key".to_string()),
             detail: None,
         };
-        assert_eq!(
-            err.to_string(),
-            "unique violation on `metadata_users_email_key`"
-        );
+        assert_eq!(err.to_string(), "unique violation on `metadata_users_email_key`");
     }
 
     #[test]
@@ -343,19 +333,13 @@ mod tests {
     fn backend_maps_to_kernel_sqlx_variant() {
         let err = DatabaseError::Backend(sqlx::Error::RowNotFound);
         let kernel_err: crate::Error = err.into();
-        assert!(matches!(
-            kernel_err,
-            crate::Error::Sqlx(sqlx::Error::RowNotFound)
-        ));
+        assert!(matches!(kernel_err, crate::Error::Sqlx(sqlx::Error::RowNotFound)));
     }
 
     #[test]
     fn kernel_sqlx_maps_to_backend() {
         let kernel_err = crate::Error::Sqlx(sqlx::Error::RowNotFound);
         let err: DatabaseError = kernel_err.into();
-        assert!(matches!(
-            err,
-            DatabaseError::Backend(sqlx::Error::RowNotFound)
-        ));
+        assert!(matches!(err, DatabaseError::Backend(sqlx::Error::RowNotFound)));
     }
 }

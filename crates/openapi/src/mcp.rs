@@ -210,14 +210,9 @@ mod tests {
             "import path must not remain; nest_service owns /v1/mcp/*"
         );
         assert!(
-            paths
-                .keys()
-                .all(|k| k == "/v1/mcp" || !k.starts_with("/v1/mcp")),
+            paths.keys().all(|k| k == "/v1/mcp" || !k.starts_with("/v1/mcp")),
             "no other /v1/mcp* paths: {:?}",
-            paths
-                .keys()
-                .filter(|k| k.starts_with("/v1/mcp"))
-                .collect::<Vec<_>>()
+            paths.keys().filter(|k| k.starts_with("/v1/mcp")).collect::<Vec<_>>()
         );
     }
 }

@@ -158,10 +158,7 @@ mod tests {
             data: None,
         };
         let value = serde_json::to_value(&doc).unwrap();
-        assert!(
-            value.get("data").is_none(),
-            "no data key without --data: {value}"
-        );
+        assert!(value.get("data").is_none(), "no data key without --data: {value}");
     }
 
     #[test]

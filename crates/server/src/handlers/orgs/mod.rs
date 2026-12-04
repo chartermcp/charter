@@ -33,10 +33,7 @@ pub(crate) use types::{
 pub(crate) fn router(features: ProFeatures) -> Router<AppState> {
     let mut router = Router::new()
         .route("/", get(list_orgs).post(create_org))
-        .route(
-            "/{org_id}",
-            get(get_org).patch(update_org).delete(delete_org),
-        )
+        .route("/{org_id}", get(get_org).patch(update_org).delete(delete_org))
         .route("/{org_id}/members", get(members::list).post(members::add))
         .route(
             "/{org_id}/members/{user_id}",
@@ -49,10 +46,7 @@ pub(crate) fn router(features: ProFeatures) -> Router<AppState> {
                 "/{org_id}/invitations",
                 get(invitations::list).post(invitations::create),
             )
-            .route(
-                "/{org_id}/invitations/{invitation_id}",
-                delete(invitations::revoke),
-            )
+            .route("/{org_id}/invitations/{invitation_id}", delete(invitations::revoke))
             .route(
                 "/{org_id}/invitations/{invitation_id}/resend",
                 post(invitations::resend),
@@ -62,10 +56,7 @@ pub(crate) fn router(features: ProFeatures) -> Router<AppState> {
 
     if features.sso {
         router = router
-            .route(
-                "/{org_id}/sso",
-                get(sso::get).put(sso::upsert).delete(sso::delete),
-            )
+            .route("/{org_id}/sso", get(sso::get).put(sso::upsert).delete(sso::delete))
             .route("/sso/authorize", get(sso_login::authorize))
             .route("/sso/callback", get(sso_login::callback));
     }
@@ -73,10 +64,7 @@ pub(crate) fn router(features: ProFeatures) -> Router<AppState> {
     router
 }
 
-async fn list_orgs(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> axum::response::Response {
+async fn list_orgs(State(state): State<AppState>, principal: Principal) -> axum::response::Response {
     if !principal.user().is_admin() {
         return forbidden("only operators can list all organizations");
     }
@@ -84,13 +72,7 @@ async fn list_orgs(
         Ok(rows) => {
             let data: Vec<_> = rows
                 .into_iter()
-                .map(|o| {
-                    resource(
-                        "organization",
-                        o.id,
-                        json!({ "name": o.name, "slug": o.slug }),
-                    )
-                })
+                .map(|o| resource("organization", o.id, json!({ "name": o.name, "slug": o.slug })))
                 .collect();
             Document::new(data).into_response_with(StatusCode::OK)
         }
@@ -178,14 +160,8 @@ async fn update_org(
         .update(
             org_id,
             UpdateOrganization {
-                name: body
-                    .name
-                    .map(|n| n.trim().to_owned())
-                    .filter(|n| !n.is_empty()),
-                slug: body
-                    .slug
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty()),
+                name: body.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()),
+                slug: body.slug.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
             },
         )
         .await

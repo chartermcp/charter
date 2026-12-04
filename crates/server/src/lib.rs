@@ -25,16 +25,11 @@ mod telemetry;
 mod tls;
 
 pub use console_host::{console_disabled_from_env, console_router};
-pub use handlers::metadata::{
-    disabled_from_env as metadata_disabled_from_env, router as metadata_router,
-};
-pub use handlers::openapi::{
-    disabled_from_env as openapi_disabled_from_env, router as openapi_router,
-};
+pub use handlers::metadata::{disabled_from_env as metadata_disabled_from_env, router as metadata_router};
+pub use handlers::openapi::{disabled_from_env as openapi_disabled_from_env, router as openapi_router};
 pub use handlers::setup::router as setup_router;
 pub use pro_features::{
-    ProFeatures, invitations_disabled_from_env, organizations_disabled_from_env,
-    sso_disabled_from_env,
+    ProFeatures, invitations_disabled_from_env, organizations_disabled_from_env, sso_disabled_from_env,
 };
 pub use router::{router, router_with_v1_extra, v1_runtime_router, v1_runtime_router_with};
 pub use services::auth::PasswordPolicy;
@@ -43,8 +38,8 @@ pub use services::auth::oauth::{OAuthProviders, Provider, ProviderConfig};
 pub use services::auth::{password, tokens};
 pub use services::control_plane::{ControlPlaneAuth, LocalAdminAuth, Operator, Unauthorized};
 pub use services::mail::{
-    Address, Body, Envelope, MailConfig, MailConfigError, MailError, Mailable, Mailer, MailerKind,
-    OrganizationInvite, OutboundMessage, SmtpConfig,
+    Address, Body, Envelope, MailConfig, MailConfigError, MailError, Mailable, Mailer, MailerKind, OrganizationInvite,
+    OutboundMessage, SmtpConfig,
 };
 pub use state::{AppState, Backends};
 pub use tls::{ClientCertificate, TlsConfig, TlsConfigError};
@@ -66,10 +61,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 ///
 /// Separate from `router` so `--no-registry` can drop just this subtree.
 pub fn registry_router(state: AppState) -> Router {
-    handlers::metadata::router(state.clone()).layer(from_fn_with_state(
-        state,
-        middleware::require_admin::require_admin,
-    ))
+    handlers::metadata::router(state.clone()).layer(from_fn_with_state(state, middleware::require_admin::require_admin))
 }
 
 /// The env-driven settings of the `/mcp` mount.
@@ -332,10 +324,9 @@ pub fn harden(app: Router, trusted_origins: &[String]) -> Router {
 fn panic_response(panic: Box<dyn std::any::Any + Send + 'static>) -> axum::response::Response {
     let message = match panic.downcast::<&'static str>() {
         Ok(literal) => (*literal).to_owned(),
-        Err(other) => other.downcast::<String>().map_or_else(
-            |_| "panic payload of an unknown type".to_owned(),
-            |owned| *owned,
-        ),
+        Err(other) => other
+            .downcast::<String>()
+            .map_or_else(|_| "panic payload of an unknown type".to_owned(), |owned| *owned),
     };
     tracing::error!(panic = message, "handler panicked; returning 500");
 
@@ -364,13 +355,7 @@ fn cors_layer(trusted_origins: &[String]) -> CorsLayer {
     CorsLayer::new()
         .allow_origin(origins)
         .allow_credentials(true)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-        ])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
 }
 
@@ -443,9 +428,9 @@ impl Server {
     pub fn run(&self) -> std::io::Result<()> {
         // Default to available parallelism so an unset `CHARTER_HTTP_WORKERS`
         // still scales with the host.
-        let workers = self.workers.unwrap_or_else(|| {
-            std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
-        });
+        let workers = self
+            .workers
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get));
 
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(workers)
@@ -458,9 +443,7 @@ impl Server {
             // drops the API socket before anything accepts.
             let listener = tokio::net::TcpListener::bind(self.addr).await?;
             let health_listener = match (&self.options.tls, self.options.health_addr) {
-                (Some(_), Some(health_addr)) => {
-                    Some(tokio::net::TcpListener::bind(health_addr).await?)
-                }
+                (Some(_), Some(health_addr)) => Some(tokio::net::TcpListener::bind(health_addr).await?),
                 (Some(_), None) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
@@ -473,8 +456,7 @@ impl Server {
             // A loopback bind is the one case where an operator who set no
             // APP_ENV can still be taken at their word about this not being a
             // real deployment.
-            let profile =
-                RuntimeProfile::resolve(self.options.app_env, self.addr.ip().is_loopback());
+            let profile = RuntimeProfile::resolve(self.options.app_env, self.addr.ip().is_loopback());
             let state = AppState::connect(&self.db, profile)
                 .await
                 .map_err(std::io::Error::other)?
@@ -661,13 +643,10 @@ impl Server {
         // `with_connect_info` surfaces the real TCP peer address to handlers
         // via `ConnectInfo`, so throttling can key on it instead of a
         // client-supplied (and therefore spoofable) header.
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(shutdown)
-        .await
-        .ok();
+        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(shutdown)
+            .await
+            .ok();
     }
 
     /// Serve HTTPS (optional mTLS) on the API listener and plaintext `/healthz`
@@ -713,9 +692,7 @@ fn mount_pro_org_routes(
     state: &AppState,
     app_env: AppEnv,
 ) -> std::io::Result<Router> {
-    if features.invitations
-        && matches!(app_env, AppEnv::Production)
-        && !state.mailer().config().supports_invitations()
+    if features.invitations && matches!(app_env, AppEnv::Production) && !state.mailer().config().supports_invitations()
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -723,10 +700,7 @@ fn mount_pro_org_routes(
         ));
     }
     if features.organizations {
-        app = app.nest(
-            "/api/orgs",
-            handlers::orgs::router(features).with_state(state.clone()),
-        );
+        app = app.nest("/api/orgs", handlers::orgs::router(features).with_state(state.clone()));
     }
     Ok(app)
 }

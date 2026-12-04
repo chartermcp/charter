@@ -36,10 +36,7 @@ pub fn safe_table_name(raw: &str) -> String {
 
     let prefix_len = MAX_LEN - HASH_HEX_LEN - 1;
     let digest = Sha256::digest(raw.as_bytes());
-    let hash_hex = format!(
-        "{:02x}{:02x}{:02x}{:02x}",
-        digest[0], digest[1], digest[2], digest[3]
-    );
+    let hash_hex = format!("{:02x}{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2], digest[3]);
     let prefix: String = candidate.chars().take(prefix_len).collect();
     format!("{prefix}_{hash_hex}")
 }

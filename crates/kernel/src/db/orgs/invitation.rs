@@ -122,9 +122,9 @@ impl Invitations {
                 ],
             )
             .await?;
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("invitation insert returned no row".into()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("invitation insert returned no row".into()).into())
     }
 
     pub async fn mark_accepted(&self, id: Uuid) -> Result<Option<InvitationRow>> {

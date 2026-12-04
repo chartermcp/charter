@@ -226,10 +226,7 @@ mod tests {
             "sqlx::query",
             "axum::routing",
         ] {
-            assert!(
-                !is_telemetry_internal(target),
-                "{target} should not be internal"
-            );
+            assert!(!is_telemetry_internal(target), "{target} should not be internal");
         }
     }
 
@@ -261,10 +258,7 @@ mod tests {
             },
         );
 
-        let recorded = seen
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let recorded = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         assert_eq!(
             recorded,
             vec![
@@ -327,10 +321,7 @@ mod tests {
 
         assert_eq!(reporter.should_report(start), Some(0));
         for offset in 1..=9 {
-            assert_eq!(
-                reporter.should_report(start + Duration::from_secs(offset)),
-                None
-            );
+            assert_eq!(reporter.should_report(start + Duration::from_secs(offset)), None);
         }
 
         assert_eq!(

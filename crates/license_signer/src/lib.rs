@@ -5,12 +5,7 @@
 
 #![cfg_attr(
     test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::str_to_string,
-    )
+    allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::str_to_string,)
 )]
 
 use std::time::Duration as StdDuration;
@@ -122,11 +117,7 @@ pub fn parse_event(body: &str) -> Result<Payment, ApplyError> {
     if kind != "checkout.session.completed" {
         return Err(ApplyError::Ignored);
     }
-    let event_id = value
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let event_id = value.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
     let object = value
         .get("data")
         .and_then(|data| data.get("object"))
@@ -136,9 +127,7 @@ pub fn parse_event(body: &str) -> Result<Payment, ApplyError> {
         .or_else(|| object.get("client_reference_id").and_then(Value::as_str))
         .ok_or(ApplyError::Incomplete)?
         .to_owned();
-    let plan = meta_str(&metadata, "plan")
-        .ok_or(ApplyError::Incomplete)?
-        .to_owned();
+    let plan = meta_str(&metadata, "plan").ok_or(ApplyError::Incomplete)?.to_owned();
     let email = meta_str(&metadata, "email")
         .or_else(|| {
             object
@@ -157,10 +146,7 @@ pub fn parse_event(body: &str) -> Result<Payment, ApplyError> {
         email,
         plan,
         org_id: meta_str(&metadata, "org_id").map(str::to_owned),
-        stripe_customer_id: object
-            .get("customer")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        stripe_customer_id: object.get("customer").and_then(Value::as_str).map(str::to_owned),
     })
 }
 
@@ -207,10 +193,7 @@ pub fn apply_payment(
         email: payment.email.clone(),
         org_id: payment.org_id.clone(),
         plan: payment.plan.clone(),
-        features: features
-            .iter()
-            .map(|feature| feature.as_str().to_owned())
-            .collect(),
+        features: features.iter().map(|feature| feature.as_str().to_owned()).collect(),
         token,
         expires_at: stamp(exp),
         grace_until: stamp(grace_until),
@@ -296,10 +279,7 @@ pub struct CharterClient {
 
 impl CharterClient {
     /// `base_url` is the Charter origin, without a trailing slash.
-    pub fn new(
-        base_url: impl Into<String>,
-        api_key: impl Into<String>,
-    ) -> Result<Self, DirectoryError> {
+    pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Result<Self, DirectoryError> {
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             api_key: api_key.into(),
@@ -320,9 +300,7 @@ impl CharterClient {
         if status == reqwest::StatusCode::NOT_FOUND {
             return Ok(Value::Null);
         }
-        let body = response
-            .text()
-            .map_err(|err| DirectoryError::Api(err.to_string()))?;
+        let body = response.text().map_err(|err| DirectoryError::Api(err.to_string()))?;
         if !status.is_success() {
             return Err(DirectoryError::Api(format!("{status}: {body}")));
         }
@@ -355,11 +333,7 @@ impl LicenseDirectory for CharterClient {
                     .json(&body),
             )?;
         } else {
-            self.send(
-                self.http
-                    .post(format!("{}/v1/licenses", self.base_url))
-                    .json(&body),
-            )?;
+            self.send(self.http.post(format!("{}/v1/licenses", self.base_url)).json(&body))?;
         }
         Ok(())
     }
@@ -383,11 +357,7 @@ impl LicenseDirectory for CharterClient {
                     .json(&body),
             )?;
         } else {
-            self.send(
-                self.http
-                    .post(format!("{}/v1/customers", self.base_url))
-                    .json(&body),
-            )?;
+            self.send(self.http.post(format!("{}/v1/customers", self.base_url)).json(&body))?;
         }
         Ok(())
     }
@@ -399,36 +369,18 @@ fn urlencoding_user(user_id: &str) -> String {
 
 fn row_from_resource(resource: &Value) -> LicenseRow {
     let attributes = resource.get("attributes").cloned().unwrap_or(Value::Null);
-    let text = |name: &str| {
-        attributes
-            .get(name)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
+    let text = |name: &str| attributes.get(name).and_then(Value::as_str).unwrap_or("").to_owned();
     let features = attributes
         .get("features")
         .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default();
     LicenseRow {
-        id: resource
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        id: resource.get("id").and_then(Value::as_str).map(str::to_owned),
         license_id: text("license_id"),
         user_id: text("user_id"),
         email: text("email"),
-        org_id: attributes
-            .get("org_id")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        org_id: attributes.get("org_id").and_then(Value::as_str).map(str::to_owned),
         plan: text("plan"),
         features,
         token: text("token"),
@@ -540,8 +492,7 @@ mod tests {
 
     #[test]
     fn other_events_are_ignored() {
-        let err = parse_event(r#"{"id":"evt_2","type":"charge.succeeded","data":{"object":{}}}"#)
-            .unwrap_err();
+        let err = parse_event(r#"{"id":"evt_2","type":"charge.succeeded","data":{"object":{}}}"#).unwrap_err();
         assert!(matches!(err, ApplyError::Ignored));
     }
 }

@@ -55,12 +55,7 @@ pub(crate) fn session_duration(ttl: std::time::Duration) -> chrono::Duration {
 pub(crate) fn roles_of(user: &UserRow) -> Vec<&str> {
     user.role
         .as_deref()
-        .map(|s| {
-            s.split(',')
-                .map(str::trim)
-                .filter(|r| !r.is_empty())
-                .collect()
-        })
+        .map(|s| s.split(',').map(str::trim).filter(|r| !r.is_empty()).collect())
         .unwrap_or_default()
 }
 

@@ -7,9 +7,7 @@
 use std::sync::Arc;
 
 use crate::telemetry::{self, ScopeSink, lock};
-use crate::{
-    DbOperation, DbQueryMetric, Handle, HttpRequestMetric, Scope, Telemetry, TraceContext,
-};
+use crate::{DbOperation, DbQueryMetric, Handle, HttpRequestMetric, Scope, Telemetry, TraceContext};
 
 /// One recorded telemetry call.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,10 +120,7 @@ impl RecordedSpan {
     /// The value of an attribute set on this span, if any.
     #[must_use]
     pub fn attr(&self, key: &str) -> Option<&str> {
-        self.attrs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+        self.attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 }
 
@@ -232,10 +227,7 @@ impl Recorder {
                 name: record.name.clone(),
                 attrs: lock(&record.attrs).clone(),
             }),
-            Recorded::Span(_)
-            | Recorded::Counter { .. }
-            | Recorded::Histogram { .. }
-            | Recorded::Gauge { .. } => None,
+            Recorded::Span(_) | Recorded::Counter { .. } | Recorded::Histogram { .. } | Recorded::Gauge { .. } => None,
         })
     }
 
@@ -249,9 +241,7 @@ impl Recorder {
                     name: record.name.clone(),
                     attrs: lock(&record.attrs).clone(),
                 }),
-                Recorded::Counter { .. } | Recorded::Histogram { .. } | Recorded::Gauge { .. } => {
-                    None
-                }
+                Recorded::Counter { .. } | Recorded::Histogram { .. } | Recorded::Gauge { .. } => None,
             })
             .collect()
     }
@@ -281,13 +271,7 @@ impl Recorder {
         Scope::with_sink(span, Arc::new(SpanSink { attrs }))
     }
 
-    fn record_metric(
-        &self,
-        name: &'static str,
-        n: u64,
-        v: Option<f64>,
-        attrs: &[(&'static str, &str)],
-    ) {
+    fn record_metric(&self, name: &'static str, n: u64, v: Option<f64>, attrs: &[(&'static str, &str)]) {
         let owned = owned_attrs(attrs);
         if let Some(value) = v {
             self.push(Recorded::Histogram {
@@ -306,10 +290,7 @@ impl Recorder {
 }
 
 fn owned_attrs(attrs: &[(&'static str, &str)]) -> Vec<(String, String)> {
-    attrs
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect()
+    attrs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
 }
 
 impl Telemetry for Recorder {
@@ -347,8 +328,7 @@ impl Telemetry for Recorder {
 
     fn record_http_request(&self, m: &HttpRequestMetric<'_>) {
         let attrs = telemetry::http_request_attrs(m);
-        let borrowed: Vec<(&'static str, &str)> =
-            attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let borrowed: Vec<(&'static str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.add_to_counter(telemetry::METRIC_HTTP_REQUESTS, 1, &borrowed);
         self.record_histogram(
             telemetry::METRIC_HTTP_REQUEST_DURATION,
@@ -359,8 +339,7 @@ impl Telemetry for Recorder {
 
     fn record_db_query(&self, m: &DbQueryMetric<'_>) {
         let attrs = telemetry::db_query_attrs(m);
-        let borrowed: Vec<(&'static str, &str)> =
-            attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let borrowed: Vec<(&'static str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.add_to_counter(telemetry::METRIC_DB_QUERIES, 1, &borrowed);
         self.record_histogram(
             telemetry::METRIC_DB_QUERY_DURATION,

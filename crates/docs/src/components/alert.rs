@@ -72,10 +72,7 @@ pub async fn alert(
 
 /// The heading of an alert.
 #[component]
-pub async fn alert_title(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn alert_title(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <p
             class=(class!(
@@ -91,10 +88,7 @@ pub async fn alert_title(
 
 /// Text that explains the alert and any action the reader should take.
 #[component]
-pub async fn alert_description(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn alert_description(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!(

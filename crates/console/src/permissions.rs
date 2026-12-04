@@ -43,10 +43,7 @@ pub(crate) async fn permissions_page(cx: &Cx) -> Result<impl View> {
 }
 
 #[page(POST "/console/access/permissions")]
-pub(crate) async fn permissions_submit(
-    cx: &Cx,
-    Form(form): Form<PermissionForm>,
-) -> Result<impl View> {
+pub(crate) async fn permissions_submit(cx: &Cx, Form(form): Form<PermissionForm>) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     let result = if form.intent == "delete" {
         state.host.delete_permission(headers(cx), &form.id).await
@@ -56,11 +53,7 @@ pub(crate) async fn permissions_submit(
             .save_permission(
                 headers(cx),
                 PermissionDraft {
-                    id: if form.id.is_empty() {
-                        None
-                    } else {
-                        Some(form.id)
-                    },
+                    id: if form.id.is_empty() { None } else { Some(form.id) },
                     resource_id: form.resource_id,
                     role: form.role,
                     action: form.action,

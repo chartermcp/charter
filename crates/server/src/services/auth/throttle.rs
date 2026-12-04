@@ -63,9 +63,7 @@ pub(crate) async fn record_failure_both(
     window_cutoff: DateTime<Utc>,
 ) -> Result<(), AuthError> {
     throttles.record_failure(scope, ip, window_cutoff).await?;
-    throttles
-        .record_failure(scope, GLOBAL_IP, window_cutoff)
-        .await?;
+    throttles.record_failure(scope, GLOBAL_IP, window_cutoff).await?;
     Ok(())
 }
 
@@ -85,7 +83,5 @@ fn retry_after(window_start: DateTime<Utc>) -> i64 {
 fn rate_limited(retry_after_secs: i64) -> AuthError {
     // `.max(1)` guarantees a positive value, so the unsigned cast is safe.
     let secs = u64::try_from(retry_after_secs.max(1)).unwrap_or(1);
-    AuthError::RateLimited {
-        retry_after_secs: secs,
-    }
+    AuthError::RateLimited { retry_after_secs: secs }
 }

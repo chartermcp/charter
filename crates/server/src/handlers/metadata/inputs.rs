@@ -55,9 +55,7 @@ impl Validate for CreateWebhookInput {
             .check("url", &self.url.as_str(), |s| required_str(s))
             .check("url", &self.url.as_str(), |s| max_length(s, URL_MAX))
             .check("url", &self.url.as_str(), |s| http_url(s))
-            .check("event_pattern", &self.event_pattern.as_str(), |s| {
-                required_str(s)
-            })
+            .check("event_pattern", &self.event_pattern.as_str(), |s| required_str(s))
             .check("event_pattern", &self.event_pattern.as_str(), |s| {
                 max_length(s, SHORT_TEXT_MAX)
             });
@@ -91,9 +89,7 @@ impl Validate for UpdateWebhookInput {
         }
         if let Some(p) = &self.event_pattern {
             v.check("event_pattern", &p.as_str(), |s| required_str(s))
-                .check("event_pattern", &p.as_str(), |s| {
-                    max_length(s, SHORT_TEXT_MAX)
-                });
+                .check("event_pattern", &p.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
         }
         if let Some(rc) = self.retry_config.as_set() {
             validate_retry_config(&mut v, rc);
@@ -157,9 +153,7 @@ mod tests {
         input.url = "ftp://nope.example.com".to_owned();
         let err = input.validate().expect_err("should reject ftp url");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "url" && e.code == "invalid_url"),
+            err.errors.iter().any(|e| e.field == "url" && e.code == "invalid_url"),
             "expected invalid_url on url: {:?}",
             err.errors
         );

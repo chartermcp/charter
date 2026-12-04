@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::ledger::error::{Error, Result};
 use crate::ledger::repository::{
-    AppendRecord, COLUMNS, FILTER_CLAUSE, Ledger, LedgerFilter, LedgerRecord, empty_object,
-    merge_context, optional_entity,
+    AppendRecord, COLUMNS, FILTER_CLAUSE, Ledger, LedgerFilter, LedgerRecord, empty_object, merge_context,
+    optional_entity,
 };
 
 /// The table every statement in this backend touches, as the `db.sql.table`
@@ -161,12 +161,7 @@ impl Ledger for PostgresLedger {
         existing
     }
 
-    async fn list(
-        &self,
-        filter: &LedgerFilter,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<LedgerRecord>> {
+    async fn list(&self, filter: &LedgerFilter, limit: i64, offset: i64) -> Result<Vec<LedgerRecord>> {
         let sql = format!(
             "SELECT {COLUMNS} FROM metadata_ledger {FILTER_CLAUSE}
              ORDER BY at DESC, id DESC

@@ -87,19 +87,16 @@ fn refresh() -> crate::Result<()> {
     let keys = load_keys()?;
     let path = license_path();
     let Some(token) = current_token()? else {
-        return Err(crate::CliError::new(
-            crate::Code::ConfigMissingEnv,
-            "no license key is stored",
-        )
-        .with_step("Run charter license set with the key from the account page."));
+        return Err(
+            crate::CliError::new(crate::Code::ConfigMissingEnv, "no license key is stored")
+                .with_step("Run charter license set with the key from the account page."),
+        );
     };
     let current = verify(&token, &keys, Utc::now())
         .map_err(|err| crate::CliError::new(crate::Code::ConfigInvalidFile, err.to_string()))?;
     let remote = fetch_remote(&current)?;
     match license::decide(&current, remote, &keys, Utc::now()) {
-        Refresh::Keep => output::status(format_args!(
-            "kept the stored license; the license server was not used"
-        )),
+        Refresh::Keep => output::status(format_args!("kept the stored license; the license server was not used")),
         Refresh::Replace(verified) => {
             write_stored(&path, &verified.token)?;
             output::status(format_args!(
@@ -111,9 +108,7 @@ fn refresh() -> crate::Result<()> {
             if path.exists() {
                 std::fs::remove_file(&path)?;
             }
-            output::status(format_args!(
-                "removed the stored license; paid features stay off"
-            ))
+            output::status(format_args!("removed the stored license; paid features stay off"))
         }
     }
 }
@@ -177,11 +172,8 @@ fn current_token() -> crate::Result<Option<String>> {
         }
     }
     read_stored(&license_path()).map_err(|err| {
-        crate::CliError::new(
-            crate::Code::FileUnreadable,
-            "could not read the license file",
-        )
-        .with_detail(err.to_string())
+        crate::CliError::new(crate::Code::FileUnreadable, "could not read the license file")
+            .with_detail(err.to_string())
     })
 }
 
@@ -199,13 +191,10 @@ fn load_keys() -> crate::Result<Vec<license::TrustedKey>> {
 
 fn fetch_remote(current: &Verified) -> crate::Result<Remote> {
     let Ok(base) = std::env::var("CHARTER_LICENSE_URL") else {
-        return Err(crate::CliError::new(
-            crate::Code::ConfigMissingEnv,
-            "CHARTER_LICENSE_URL is not set",
-        )
-        .with_step(
-            "Set CHARTER_LICENSE_URL to the license server, for example https://license.example.",
-        ));
+        return Err(
+            crate::CliError::new(crate::Code::ConfigMissingEnv, "CHARTER_LICENSE_URL is not set")
+                .with_step("Set CHARTER_LICENSE_URL to the license server, for example https://license.example."),
+        );
     };
     let url = format!(
         "{}/v1/licenses?license_id__eq={}&_limit=1",
@@ -216,11 +205,8 @@ fn fetch_remote(current: &Verified) -> crate::Result<Remote> {
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|err| {
-            crate::CliError::new(
-                crate::Code::RuntimeInternal,
-                "could not build an HTTP client",
-            )
-            .with_detail(err.to_string())
+            crate::CliError::new(crate::Code::RuntimeInternal, "could not build an HTTP client")
+                .with_detail(err.to_string())
         })?;
     let mut request = client.get(url);
     if let Ok(key) = std::env::var("CHARTER_LICENSE_API_KEY") {

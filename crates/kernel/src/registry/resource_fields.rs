@@ -4,9 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::db::{
-    AttachField, Database, FieldRow, ResourceField, ResourceWithRelations, UpdateResourceField,
-};
+use crate::db::{AttachField, Database, FieldRow, ResourceField, ResourceWithRelations, UpdateResourceField};
 use crate::types::{AttachFieldInput, Patch, UpdateResourceFieldInput};
 use crate::validation::{ValidationErrors, Validator};
 use serde_json::Value;
@@ -55,10 +53,7 @@ impl ResourceFields {
     }
 
     /// Resolve a resource by id or name, together with its current bindings.
-    async fn resolve_resource(
-        &self,
-        id_or_name: &str,
-    ) -> Result<Option<ResourceWithRelations>, RegistryError> {
+    async fn resolve_resource(&self, id_or_name: &str) -> Result<Option<ResourceWithRelations>, RegistryError> {
         Ok(self.resources.find(id_or_name).await?)
     }
 
@@ -72,11 +67,7 @@ impl ResourceFields {
 
     /// `None` if either `resource` or `field` doesn't exist, or `field` isn't
     /// bound to `resource`.
-    pub async fn get(
-        &self,
-        resource: &str,
-        field: &str,
-    ) -> Result<Option<ResourceField>, RegistryError> {
+    pub async fn get(&self, resource: &str, field: &str) -> Result<Option<ResourceField>, RegistryError> {
         let Some(resource) = self.resolve_resource(resource).await? else {
             return Ok(None);
         };
@@ -88,11 +79,7 @@ impl ResourceFields {
 
     /// Resolve `resource` and `input.field`, validate the binding shape
     /// against the resource's other bound field names, then persist.
-    pub async fn attach(
-        &self,
-        resource: &str,
-        input: AttachFieldInput,
-    ) -> Result<ResourceField, RegistryError> {
+    pub async fn attach(&self, resource: &str, input: AttachFieldInput) -> Result<ResourceField, RegistryError> {
         let Some(resource) = self.resolve_resource(resource).await? else {
             return Err(RegistryError::NotFound);
         };
@@ -106,12 +93,7 @@ impl ResourceFields {
         // remains the source of truth. This just gives the common case a
         // clean, immediate 409, synthesizing the same shape
         // `Resources::create` does for a duplicate name.
-        if self
-            .repo
-            .get(resource.resource.id, field.id)
-            .await?
-            .is_some()
-        {
+        if self.repo.get(resource.resource.id, field.id).await?.is_some() {
             return Err(RegistryError::Database(crate::db::Error::UniqueViolation {
                 constraint: Some("metadata_resource_fields_resource_id_field_id_key".to_owned()),
                 detail: Some(format!(
@@ -133,11 +115,7 @@ impl ResourceFields {
 
         let row = self
             .repo
-            .attach(AttachField::from_input(
-                input,
-                resource.resource.id,
-                field.id,
-            ))
+            .attach(AttachField::from_input(input, resource.resource.id, field.id))
             .await?;
         if let Some(rel) = row.relation() {
             crate::registry::relation_provision::provision_after_attach(
@@ -194,10 +172,7 @@ impl ResourceFields {
         // to the existing binding's value.
         let effective_validations: Option<Vec<Value>> = match &input.validations {
             Some(vs) => Some(vs.clone()),
-            None => existing
-                .validations
-                .as_ref()
-                .and_then(|v| v.as_array().cloned()),
+            None => existing.validations.as_ref().and_then(|v| v.as_array().cloned()),
         };
         let effective_generated_from: Option<Value> = match &input.generated_from {
             Patch::Set(v) => Some(v.clone()),
@@ -216,11 +191,7 @@ impl ResourceFields {
 
         let row = self
             .repo
-            .update(
-                resource.resource.id,
-                field.id,
-                UpdateResourceField::from(input),
-            )
+            .update(resource.resource.id, field.id, UpdateResourceField::from(input))
             .await?;
         if let Some(row) = &row {
             let label = Some(format!("{}.{}", resource.resource.name, row.name));
@@ -270,10 +241,7 @@ impl ResourceFields {
     /// DB-free validation entry point for `AttachFieldInput`, used by
     /// `crates/config` without a `Database` handle. `siblings` are the names
     /// of the resource's other bound fields.
-    pub fn validate_shape(
-        input: &AttachFieldInput,
-        siblings: &[&str],
-    ) -> Result<(), ValidationErrors> {
+    pub fn validate_shape(input: &AttachFieldInput, siblings: &[&str]) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         check_binding_shape(
             &mut v,
@@ -316,13 +284,8 @@ mod tests {
             validations: Some(vec![json!({ "min": 3 })]),
             ..valid()
         };
-        let err =
-            ResourceFields::validate_shape(&input, &[]).expect_err("missing `rule` key is invalid");
-        assert!(
-            err.errors.iter().any(|e| e.code == "invalid_rule"),
-            "{:?}",
-            err.errors
-        );
+        let err = ResourceFields::validate_shape(&input, &[]).expect_err("missing `rule` key is invalid");
+        assert!(err.errors.iter().any(|e| e.code == "invalid_rule"), "{:?}", err.errors);
     }
 
     #[test]
@@ -340,8 +303,7 @@ mod tests {
             generated_from: Some(json!({ "template": "{{x}}" })),
             ..valid()
         };
-        let err = ResourceFields::validate_shape(&input, &[])
-            .expect_err("missing source_field is invalid");
+        let err = ResourceFields::validate_shape(&input, &[]).expect_err("missing source_field is invalid");
         assert!(
             err.errors
                 .iter()
@@ -357,8 +319,8 @@ mod tests {
             generated_from: Some(json!({ "source_field": "slug" })),
             ..valid()
         };
-        let err = ResourceFields::validate_shape(&input, &["title", "body"])
-            .expect_err("slug is not among the siblings");
+        let err =
+            ResourceFields::validate_shape(&input, &["title", "body"]).expect_err("slug is not among the siblings");
         assert!(
             err.errors
                 .iter()

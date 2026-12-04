@@ -38,20 +38,14 @@ pub(crate) async fn handler(
         )
         .await?;
         let doc: Document<Value> =
-            Document::new(resource("user", established.user.id, &established.user)).with_meta(
-                json!({
-                    "session": established.session,
-                    "accessToken": established.access_token,
-                    "redirect": false,
-                    "url": body.callback_url,
-                }),
-            );
+            Document::new(resource("user", established.user.id, &established.user)).with_meta(json!({
+                "session": established.session,
+                "accessToken": established.access_token,
+                "redirect": false,
+                "url": body.callback_url,
+            }));
 
-        Ok((
-            StatusCode::OK,
-            established.jar,
-            doc.into_response_with(StatusCode::OK),
-        ))
+        Ok((StatusCode::OK, established.jar, doc.into_response_with(StatusCode::OK)))
     })
     .await
 }
@@ -76,9 +70,7 @@ mod tests {
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -97,10 +89,7 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(
-            body["errors"][0]["code"],
-            kernel::validation::codes::INVALID_JSON
-        );
+        assert_eq!(body["errors"][0]["code"], kernel::validation::codes::INVALID_JSON);
         assert!(
             body["errors"][0]["detail"]
                 .as_str()
@@ -112,8 +101,7 @@ mod tests {
 
     #[tokio::test]
     async fn valid_body_deserializes_and_passes_validation() {
-        let req =
-            request(r#"{"email":"alice@example.test","password":"correct-horse-battery-staple"}"#);
+        let req = request(r#"{"email":"alice@example.test","password":"correct-horse-battery-staple"}"#);
         let JsonBody(body) = JsonBody::<SignInRequest>::from_request(req, &())
             .await
             .expect("well-formed request should be accepted");

@@ -70,29 +70,18 @@ const fn info_description() -> &'static str {
      `/v1/{resource}` are derived from the live registry tables."
 }
 
-type ResourceEntry<'a> = (
-    &'a ResourceRow,
-    Vec<&'a ResourceField>,
-    Vec<&'a PermissionRow>,
-);
+type ResourceEntry<'a> = (&'a ResourceRow, Vec<&'a ResourceField>, Vec<&'a PermissionRow>);
 
 fn group_by_resource<'a>(
     resources: &'a [ResourceRow],
     fields: &'a [ResourceField],
     permissions: &'a [PermissionRow],
 ) -> Vec<ResourceEntry<'a>> {
-    let mut out: Vec<ResourceEntry<'a>> = resources
-        .iter()
-        .map(|r| (r, Vec::new(), Vec::new()))
-        .collect();
+    let mut out: Vec<ResourceEntry<'a>> = resources.iter().map(|r| (r, Vec::new(), Vec::new())).collect();
 
     // Avoids an O(resources) rescan per field/permission; build_spec runs on
     // every /openapi.json request and /docs/* page render.
-    let index: HashMap<_, usize> = out
-        .iter()
-        .enumerate()
-        .map(|(i, (r, _, _))| (r.id, i))
-        .collect();
+    let index: HashMap<_, usize> = out.iter().enumerate().map(|(i, (r, _, _))| (r.id, i)).collect();
 
     for field in fields {
         if let Some(&i) = index.get(&field.resource_id) {
@@ -124,15 +113,9 @@ fn add_resource_paths(
     let writable = !resource.read_only;
 
     let mut collection_ops = Map::new();
-    collection_ops.insert(
-        "get".to_owned(),
-        list_operation(name, &tag, fields, resource),
-    );
+    collection_ops.insert("get".to_owned(), list_operation(name, &tag, fields, resource));
     if writable && has_create {
-        collection_ops.insert(
-            "post".to_owned(),
-            create_operation(name, &tag, fields, resource),
-        );
+        collection_ops.insert("post".to_owned(), create_operation(name, &tag, fields, resource));
     }
     paths.insert(format!("/v1/{name}"), Value::Object(collection_ops));
 
@@ -159,12 +142,7 @@ fn add_resource_paths(
     }
 }
 
-fn list_operation(
-    resource_name: &str,
-    tag: &str,
-    fields: &[&ResourceField],
-    resource: &ResourceRow,
-) -> Value {
+fn list_operation(resource_name: &str, tag: &str, fields: &[&ResourceField], resource: &ResourceRow) -> Value {
     let mut parameters = list_query_parameters(fields);
     parameters.insert(0, accept_parameter());
     json!({
@@ -260,12 +238,7 @@ fn accept_parameter() -> Value {
     })
 }
 
-fn create_operation(
-    resource_name: &str,
-    tag: &str,
-    fields: &[&ResourceField],
-    resource: &ResourceRow,
-) -> Value {
+fn create_operation(resource_name: &str, tag: &str, fields: &[&ResourceField], resource: &ResourceRow) -> Value {
     json!({
         "summary": format!("Create a {resource_name}"),
         "description": create_description(resource_name, resource),
@@ -704,11 +677,7 @@ fn include_parameter(fields: &[&ResourceField]) -> Value {
     let relations: BTreeSet<String> = fields
         .iter()
         .filter(|f| f.field_type == "relation")
-        .map(|f| {
-            f.relation()
-                .and_then(|rel| rel.name)
-                .unwrap_or_else(|| f.name.clone())
-        })
+        .map(|f| f.relation().and_then(|rel| rel.name).unwrap_or_else(|| f.name.clone()))
         .collect();
     let schema = json!({
         "type": "string",
@@ -723,10 +692,7 @@ fn include_parameter(fields: &[&ResourceField]) -> Value {
     if !relations.is_empty() {
         let example_value = relations.into_iter().collect::<Vec<_>>().join(",");
         if let Value::Object(map) = &mut param {
-            map.insert(
-                "examples".to_owned(),
-                json!({ "default": { "value": example_value } }),
-            );
+            map.insert("examples".to_owned(), json!({ "default": { "value": example_value } }));
         }
     }
     param
@@ -977,10 +943,7 @@ fn apply_relation_metadata(schema: &mut Value, field: &ResourceField) {
     if rel.cardinality.is_to_many() {
         map.insert("type".to_owned(), Value::String("array".to_owned()));
         map.remove("format");
-        map.insert(
-            "items".to_owned(),
-            json!({ "type": "string", "format": "uuid" }),
-        );
+        map.insert("items".to_owned(), json!({ "type": "string", "format": "uuid" }));
     }
     map.insert("x-charter-relation".to_owned(), Value::Object(extension));
     map.entry("description".to_owned()).or_insert_with(|| {
@@ -993,12 +956,7 @@ fn apply_relation_metadata(schema: &mut Value, field: &ResourceField) {
     });
 }
 
-fn relation_description(
-    resource: &str,
-    cardinality: &str,
-    include_as: &str,
-    to_many: bool,
-) -> String {
+fn relation_description(resource: &str, cardinality: &str, include_as: &str, to_many: bool) -> String {
     if to_many {
         format!(
             "Array of related `{resource}` ids ({cardinality}). Create, replace, update, and get return this array in `attributes`, empty when none are visible. Pass `?include={include_as}` on GET for `relationships` and `included`."
@@ -1194,10 +1152,7 @@ mod tests {
         let spec = build_spec(&[r], &[], &[p], false);
         let path = &spec["paths"]["/v1/things"];
         assert!(path["get"].is_object());
-        assert!(
-            path["post"].is_null(),
-            "read_only resource must not expose POST"
-        );
+        assert!(path["post"].is_null(), "read_only resource must not expose POST");
     }
 
     #[test]
@@ -1219,8 +1174,8 @@ mod tests {
         let spec = build_spec(&[r], &[], &[p], false);
         let import = &spec["paths"]["/v1/things/import"]["post"];
 
-        let preview_attrs = &import["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]
-            ["properties"]["data"]["properties"]["attributes"];
+        let preview_attrs = &import["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]["properties"]
+            ["data"]["properties"]["attributes"];
         let preview_props = preview_attrs["properties"].as_object().unwrap();
         for key in [
             "mapping",
@@ -1235,28 +1190,16 @@ mod tests {
             );
         }
         assert_eq!(
-            preview_attrs["properties"]["mapping"]["items"]["properties"]["header"]["type"]
-                .as_str(),
+            preview_attrs["properties"]["mapping"]["items"]["properties"]["header"]["type"].as_str(),
             Some("string"),
             "each mapping entry documents its CSV header"
         );
 
-        let accepted = &import["responses"]["202"]["content"]["application/vnd.api+json"]["schema"]
-            ["properties"]["data"];
-        assert_eq!(
-            accepted["properties"]["type"]["const"].as_str(),
-            Some("csv_import")
-        );
-        let accepted_attrs = accepted["properties"]["attributes"]["properties"]
-            .as_object()
-            .unwrap();
-        for key in [
-            "batch_id",
-            "total_rows",
-            "batch_count",
-            "rows_per_job",
-            "status",
-        ] {
+        let accepted =
+            &import["responses"]["202"]["content"]["application/vnd.api+json"]["schema"]["properties"]["data"];
+        assert_eq!(accepted["properties"]["type"]["const"].as_str(), Some("csv_import"));
+        let accepted_attrs = accepted["properties"]["attributes"]["properties"].as_object().unwrap();
+        for key in ["batch_id", "total_rows", "batch_count", "rows_per_job", "status"] {
             assert!(
                 accepted_attrs.contains_key(key),
                 "import attributes must document `{key}`"
@@ -1281,25 +1224,13 @@ mod tests {
     #[test]
     fn item_verbs_track_update_and_delete_permissions() {
         let r = resource("things", true, false);
-        let perms = [
-            permission(r.id, "agent", "update"),
-            permission(r.id, "agent", "delete"),
-        ];
+        let perms = [permission(r.id, "agent", "update"), permission(r.id, "agent", "delete")];
         let spec = build_spec(&[r], &[], &perms, false);
         let item = &spec["paths"]["/v1/things/{id}"];
         assert!(item["get"].is_object(), "GET always present");
-        assert!(
-            item["put"].is_object(),
-            "PUT present with update permission"
-        );
-        assert!(
-            item["patch"].is_object(),
-            "PATCH present with update permission"
-        );
-        assert!(
-            item["delete"].is_object(),
-            "DELETE present with delete permission"
-        );
+        assert!(item["put"].is_object(), "PUT present with update permission");
+        assert!(item["patch"].is_object(), "PATCH present with update permission");
+        assert!(item["delete"].is_object(), "DELETE present with delete permission");
     }
 
     #[test]
@@ -1310,14 +1241,8 @@ mod tests {
         let item = &spec["paths"]["/v1/things/{id}"];
         assert!(item["get"].is_object(), "GET present");
         assert!(item["put"].is_null(), "no PUT without update permission");
-        assert!(
-            item["patch"].is_null(),
-            "no PATCH without update permission"
-        );
-        assert!(
-            item["delete"].is_null(),
-            "no DELETE without delete permission"
-        );
+        assert!(item["patch"].is_null(), "no PATCH without update permission");
+        assert!(item["delete"].is_null(), "no DELETE without delete permission");
     }
 
     #[test]
@@ -1327,8 +1252,8 @@ mod tests {
         f.required = true;
         let perms = [permission(r.id, "agent", "update")];
         let spec = build_spec(&[r], &[f], &perms, false);
-        let attrs = &spec["paths"]["/v1/things/{id}"]["patch"]["requestBody"]["content"]["application/vnd.api+json"]
-            ["schema"]["properties"]["data"]["properties"]["attributes"];
+        let attrs = &spec["paths"]["/v1/things/{id}"]["patch"]["requestBody"]["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"]["properties"]["attributes"];
         assert!(
             attrs.get("required").is_none(),
             "PATCH attributes must not declare required fields, got {attrs}"
@@ -1347,12 +1272,9 @@ mod tests {
         f.enum_values = Some(json!(["red", "blue"]));
         let create = permission(r.id, "agent", "create");
         let spec = build_spec(&[r], &[f], &[create], false);
-        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
-            ["schema"]["properties"]["data"]["properties"]["attributes"];
-        assert_eq!(
-            attrs["properties"]["color"]["type"].as_str(),
-            Some("string")
-        );
+        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"]["properties"]["attributes"];
+        assert_eq!(attrs["properties"]["color"]["type"].as_str(), Some("string"));
         let enums = attrs["properties"]["color"]["enum"].as_array().unwrap();
         assert_eq!(enums.len(), 2);
         let req = attrs["required"].as_array().unwrap();
@@ -1366,12 +1288,9 @@ mod tests {
         f.validations = Some(json!([{ "rule": "integer" }]));
         let create = permission(r.id, "agent", "create");
         let spec = build_spec(&[r], &[f], &[create], false);
-        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
-            ["schema"]["properties"]["data"]["properties"]["attributes"];
-        assert_eq!(
-            attrs["properties"]["count"]["type"].as_str(),
-            Some("integer")
-        );
+        let attrs = &spec["paths"]["/v1/things"]["post"]["requestBody"]["content"]["application/vnd.api+json"]["schema"]
+            ["properties"]["data"]["properties"]["attributes"];
+        assert_eq!(attrs["properties"]["count"]["type"].as_str(), Some("integer"));
     }
 
     // Below: exercise build_spec's pure output directly rather than through
@@ -1387,14 +1306,8 @@ mod tests {
 
         assert_eq!(spec["openapi"].as_str(), Some("3.1.0"));
         assert!(spec["info"].is_object(), "info object must be present");
-        assert!(
-            spec["info"]["title"].as_str().is_some(),
-            "info.title required"
-        );
-        assert!(
-            spec["info"]["version"].as_str().is_some(),
-            "info.version required"
-        );
+        assert!(spec["info"]["title"].as_str().is_some(), "info.title required");
+        assert!(spec["info"]["version"].as_str().is_some(), "info.version required");
 
         for name in ["properties", "favorites", "users"] {
             assert!(
@@ -1441,17 +1354,14 @@ mod tests {
             paths["/v1/users"]["post"].is_null(),
             "users is read-only; POST must not appear"
         );
-        assert!(
-            paths["/v1/users/import"].is_null(),
-            "users has no import permission"
-        );
+        assert!(paths["/v1/users/import"].is_null(), "users has no import permission");
     }
 
     /// Path to the `properties` create endpoint's `attributes` subschema,
     /// shared by the four `create_schema_*` tests below.
     fn create_attributes(spec: &Value) -> &Value {
-        &spec["paths"]["/v1/properties"]["post"]["requestBody"]["content"]["application/vnd.api+json"]
-            ["schema"]["properties"]["data"]["properties"]["attributes"]
+        &spec["paths"]["/v1/properties"]["post"]["requestBody"]["content"]["application/vnd.api+json"]["schema"]["properties"]
+            ["data"]["properties"]["attributes"]
     }
 
     #[test]
@@ -1466,10 +1376,7 @@ mod tests {
         let spec = build_spec(&[r], &fields, &perms, false);
         let attrs = create_attributes(&spec);
 
-        assert_eq!(
-            attrs["properties"]["title"]["type"].as_str(),
-            Some("string")
-        );
+        assert_eq!(attrs["properties"]["title"]["type"].as_str(), Some("string"));
         assert_eq!(attrs["properties"]["title"]["minLength"].as_u64(), Some(3));
     }
 
@@ -1490,14 +1397,8 @@ mod tests {
         let spec = build_spec(&[r], &fields, &perms, false);
         let attrs = create_attributes(&spec);
 
-        assert_eq!(
-            attrs["properties"]["listed_by"]["type"].as_str(),
-            Some("string")
-        );
-        assert_eq!(
-            attrs["properties"]["listed_by"]["format"].as_str(),
-            Some("uuid")
-        );
+        assert_eq!(attrs["properties"]["listed_by"]["type"].as_str(), Some("string"));
+        assert_eq!(attrs["properties"]["listed_by"]["format"].as_str(), Some("uuid"));
         assert_eq!(
             attrs["properties"]["listed_by"]["x-charter-relation"]["resource"].as_str(),
             Some("users")
@@ -1539,9 +1440,7 @@ mod tests {
             assert_eq!(schema["items"]["format"].as_str(), Some("uuid"));
             assert!(schema.get("format").is_none());
         }
-        let desc = response["description"]
-            .as_str()
-            .expect("relation description");
+        let desc = response["description"].as_str().expect("relation description");
         assert!(
             desc.contains("Array of related `tags` ids") && desc.contains("relationships"),
             "description should describe the array and include: {desc}"
@@ -1568,10 +1467,7 @@ mod tests {
             .iter()
             .find(|p| p["name"] == "include")
             .expect("include param");
-        assert_eq!(
-            include["examples"]["default"]["value"].as_str(),
-            Some("author")
-        );
+        assert_eq!(include["examples"]["default"]["value"].as_str(), Some("author"));
     }
 
     #[test]
@@ -1646,9 +1542,7 @@ mod tests {
         let perms = [permission(r.id, "agent", "read")];
         let spec = build_spec(&[r], &fields, &perms, false);
 
-        let params = spec["paths"]["/v1/properties"]["get"]["parameters"]
-            .as_array()
-            .unwrap();
+        let params = spec["paths"]["/v1/properties"]["get"]["parameters"].as_array().unwrap();
         let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
 
         for expected in ["_limit", "_offset", "_sort", "fields", "include"] {
@@ -1659,10 +1553,7 @@ mod tests {
         }
 
         for op in ["price__eq", "price__gte", "price__lte"] {
-            assert!(
-                names.contains(&op),
-                "expected filter param `{op}`, got {names:?}"
-            );
+            assert!(names.contains(&op), "expected filter param `{op}`, got {names:?}");
         }
 
         // Text-search ops apply only to searchable fields: `title`, not `price`.

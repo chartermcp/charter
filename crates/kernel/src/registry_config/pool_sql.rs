@@ -23,9 +23,7 @@ impl sqlx::Type<sqlx::Postgres> for DbUuid {
 }
 
 impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DbUuid {
-    fn decode(
-        value: <sqlx::Postgres as sqlx::Database>::ValueRef<'r>,
-    ) -> Result<Self, sqlx::error::BoxDynError> {
+    fn decode(value: <sqlx::Postgres as sqlx::Database>::ValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
         Ok(Self(<Uuid as sqlx::Decode<sqlx::Postgres>>::decode(value)?))
     }
 }

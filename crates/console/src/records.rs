@@ -16,9 +16,7 @@ use crate::components::card::card;
 use crate::components::input::input;
 use crate::components::label::label;
 use crate::components::select::select;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::components::textarea::textarea;
 use crate::host::{ConsoleError, FormField, InputKind, RecordForm, RecordList};
 use crate::page_chrome::page_header;
@@ -80,19 +78,13 @@ pub(crate) async fn edit_page(cx: &Cx) -> Result<impl View> {
 }
 
 #[page(POST "/console/resources/{name}/new")]
-pub(crate) async fn create_submit(
-    cx: &Cx,
-    Form(fields): Form<HashMap<String, String>>,
-) -> Result<impl View> {
+pub(crate) async fn create_submit(cx: &Cx, Form(fields): Form<HashMap<String, String>>) -> Result<impl View> {
     let name = path_param::<Name>(cx).to_owned();
     save(cx, name, None, fields).await
 }
 
 #[page(POST "/console/resources/{name}/{id}")]
-pub(crate) async fn save_submit(
-    cx: &Cx,
-    Form(fields): Form<HashMap<String, String>>,
-) -> Result<impl View> {
+pub(crate) async fn save_submit(cx: &Cx, Form(fields): Form<HashMap<String, String>>) -> Result<impl View> {
     let name = path_param::<Name>(cx).to_owned();
     let id = path_param::<Id>(cx).to_owned();
     save(cx, name, Some(id), fields).await
@@ -113,48 +105,28 @@ pub(crate) async fn delete_submit(cx: &Cx) -> Result<impl View> {
     }
 }
 
-async fn save(
-    cx: &Cx,
-    name: String,
-    id: Option<String>,
-    fields: HashMap<String, String>,
-) -> Result<impl View> {
+async fn save(cx: &Cx, name: String, id: Option<String>, fields: HashMap<String, String>) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     let posted: Vec<(String, String)> = fields.into_iter().collect();
-    match state
-        .host
-        .save_record(headers(cx), &name, id.as_deref(), posted)
-        .await
-    {
+    match state.host.save_record(headers(cx), &name, id.as_deref(), posted).await {
         Ok(saved) => Err(see_other(format!("/console/resources/{name}/{saved}")).into()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
         Err(err) => {
-            let mut form = match state
-                .host
-                .record_form(headers(cx), &name, id.as_deref())
-                .await
-            {
+            let mut form = match state.host.record_form(headers(cx), &name, id.as_deref()).await {
                 Ok(form) => form,
                 Err(ConsoleError::Unauthenticated) => {
                     return Err(redirect("/console/sign-in").into());
                 }
                 Err(load_err) => {
                     let detail = load_err.to_string();
-                    return Ok(
-                        view! { cx => render_problem(heading: name, detail: detail) }.boxed(),
-                    );
+                    return Ok(view! { cx => render_problem(heading: name, detail: detail) }.boxed());
                 }
             };
             let banner = match &err {
                 ConsoleError::Fields(issues) => {
-                    let known: Vec<String> =
-                        form.fields.iter().map(|field| field.name.clone()).collect();
+                    let known: Vec<String> = form.fields.iter().map(|field| field.name.clone()).collect();
                     for issue in issues {
-                        if let Some(field) = form
-                            .fields
-                            .iter_mut()
-                            .find(|field| field.name == issue.field)
-                        {
+                        if let Some(field) = form.fields.iter_mut().find(|field| field.name == issue.field) {
                             field.error = Some(issue.message.clone());
                         }
                     }
@@ -363,11 +335,7 @@ async fn render_form(form: RecordForm, banner: Option<String>) -> Result<impl Vi
 #[component]
 async fn field_control(field: &FormField, can_save: bool) -> Result<impl View> {
     let editable = can_save && field.kind != InputKind::ReadOnly;
-    let required = if field.required {
-        "Required"
-    } else {
-        "Optional"
-    };
+    let required = if field.required { "Required" } else { "Optional" };
     let shown = if field.value.is_empty() {
         "—".to_owned()
     } else {

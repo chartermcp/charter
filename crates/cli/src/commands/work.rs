@@ -64,9 +64,7 @@ impl WorkArgs {
 
         // Multi-thread, unlike the one-shot `migrate`/`import`: this process
         // runs `--concurrency` jobs at once, across more than one core.
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -74,9 +72,7 @@ impl WorkArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            kernel::db::migrate(&pool)
-                .await
-                .map_err(crate::CliError::from)?;
+            kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
             // The shared allow-list unless `--queue` narrowed it.
             let queues = if self.queues.is_empty() {
@@ -127,8 +123,7 @@ mod tests {
 
     #[test]
     fn queues_accumulate_across_repeated_flags() {
-        let args =
-            WorkArgs::try_parse_from_args(["work", "--queue", "imports", "--queue", "webhooks"]);
+        let args = WorkArgs::try_parse_from_args(["work", "--queue", "imports", "--queue", "webhooks"]);
 
         assert_eq!(args.queues, ["imports", "webhooks"]);
     }
@@ -152,8 +147,7 @@ mod tests {
     impl WorkArgs {
         /// Parse an argv, with the real env fallbacks left in play.
         fn try_parse_from_args<'a>(argv: impl IntoIterator<Item = &'a str>) -> Self {
-            let matches = <Self as clap::Args>::augment_args(clap::Command::new("work"))
-                .get_matches_from(argv);
+            let matches = <Self as clap::Args>::augment_args(clap::Command::new("work")).get_matches_from(argv);
             <Self as clap::FromArgMatches>::from_arg_matches(&matches).unwrap()
         }
     }

@@ -9,14 +9,10 @@ pub(crate) const DEFAULT_MCP_SERVER_NAME: &str = "charter";
 
 /// `lookup` is taken explicitly rather than read from the environment
 /// directly, so tests can drive it without mutating process globals.
-fn required(
-    key: &str,
-    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
-) -> crate::Result<String> {
+fn required(key: &str, lookup: impl Fn(&str) -> Result<String, std::env::VarError>) -> crate::Result<String> {
     lookup(key).map_err(|_| {
-        crate::CliError::new(crate::Code::ConfigMissingEnv, format!("{key} is not set")).with_step(
-            format!("Add `{key}=...` to .env, or export it in your shell."),
-        )
+        crate::CliError::new(crate::Code::ConfigMissingEnv, format!("{key} is not set"))
+            .with_step(format!("Add `{key}=...` to .env, or export it in your shell."))
     })
 }
 
@@ -34,9 +30,7 @@ pub(crate) fn database_url() -> crate::Result<String> {
 
 /// Resolve `DATABASE_URL` from `lookup`. Injected so tests can drive it without
 /// mutating process globals.
-fn database_url_from(
-    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
-) -> crate::Result<String> {
+fn database_url_from(lookup: impl Fn(&str) -> Result<String, std::env::VarError>) -> crate::Result<String> {
     match lookup("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => Ok(url),
         Ok(_) | Err(std::env::VarError::NotPresent) => Err(crate::CliError::new(
@@ -130,9 +124,7 @@ pub(crate) fn env_number<T: std::str::FromStr>(
             crate::Code::ConfigInvalidEnv,
             format!("{key}: expected a number, got `{raw}`"),
         )
-        .with_step(format!(
-            "Set {key} to a whole number, or unset it to use the default."
-        ))
+        .with_step(format!("Set {key} to a whole number, or unset it to use the default."))
     })
 }
 
@@ -150,11 +142,7 @@ pub(crate) fn connection_label(url: &str) -> String {
     let (host, port) = split_host_port(authority.rsplit_once('@').map_or(authority, |(_, h)| h));
 
     let host = if host.is_empty() { "localhost" } else { host };
-    let database = if database.is_empty() {
-        "postgres"
-    } else {
-        database
-    };
+    let database = if database.is_empty() { "postgres" } else { database };
 
     match port {
         Some(port) if port != DEFAULT_PG_PORT => format!("{host}:{port}/{database}"),
@@ -190,9 +178,7 @@ pub(crate) fn is_loopback_postgres_url(url: &str) -> bool {
     };
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
-    let authority = rest
-        .split_once('/')
-        .map_or(rest, |(authority, _)| authority);
+    let authority = rest.split_once('/').map_or(rest, |(authority, _)| authority);
     let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (host, _) = split_host_port(host);
     let host = host.trim_matches(|c| c == '[' || c == ']');
@@ -236,10 +222,7 @@ mod tests {
         let err = required("CHARTER_TEST_SETTINGS_ABSENT", absent).unwrap_err();
 
         assert_eq!(err.code(), crate::Code::ConfigMissingEnv);
-        assert!(
-            err.to_string().contains("CHARTER_TEST_SETTINGS_ABSENT"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("CHARTER_TEST_SETTINGS_ABSENT"), "{err}");
         assert!(err.next_steps()[0].contains(".env"), "{err}");
     }
 
@@ -297,27 +280,19 @@ mod tests {
         assert!(is_loopback_postgres_url(
             "postgres://charter:charter@localhost:5432/charter"
         ));
-        assert!(is_loopback_postgres_url(
-            "postgresql://u:p@127.0.0.1:5432/db"
-        ));
-        assert!(!is_loopback_postgres_url(
-            "postgres://u:p@db.internal:5432/db"
-        ));
+        assert!(is_loopback_postgres_url("postgresql://u:p@127.0.0.1:5432/db"));
+        assert!(!is_loopback_postgres_url("postgres://u:p@db.internal:5432/db"));
         assert!(!is_loopback_postgres_url("sqlite:./charter.db"));
     }
 
     #[test]
     fn an_unset_variable_is_none() {
-        assert_eq!(
-            env_number::<u32>("CHARTER_TEST_SERVE_UNSET", absent).unwrap(),
-            None
-        );
+        assert_eq!(env_number::<u32>("CHARTER_TEST_SERVE_UNSET", absent).unwrap(), None);
     }
 
     #[test]
     fn a_malformed_value_is_rejected() {
-        let err =
-            env_number::<u32>("CHARTER_TEST_SERVE_BAD", |_| Ok("twelve".to_owned())).unwrap_err();
+        let err = env_number::<u32>("CHARTER_TEST_SERVE_BAD", |_| Ok("twelve".to_owned())).unwrap_err();
 
         assert_eq!(err.code(), crate::Code::ConfigInvalidEnv);
         assert!(err.to_string().contains("expected a number"), "{err}");
@@ -325,8 +300,7 @@ mod tests {
 
     #[test]
     fn surrounding_whitespace_is_tolerated() {
-        let value =
-            env_number::<u32>("CHARTER_TEST_SERVE_PADDED", |_| Ok(" 32 ".to_owned())).unwrap();
+        let value = env_number::<u32>("CHARTER_TEST_SERVE_PADDED", |_| Ok(" 32 ".to_owned())).unwrap();
 
         assert_eq!(value, Some(32));
     }
@@ -357,19 +331,13 @@ mod tests {
             connection_label("postgres://user@[::1]:5433/charter"),
             "[::1]:5433/charter"
         );
-        assert_eq!(
-            connection_label("postgres://[::1]/charter"),
-            "[::1]/charter"
-        );
+        assert_eq!(connection_label("postgres://[::1]/charter"), "[::1]/charter");
     }
 
     #[test]
     fn connection_label_fills_in_the_implicit_parts() {
         assert_eq!(connection_label("postgres:///charter"), "localhost/charter");
-        assert_eq!(
-            connection_label("postgres://localhost"),
-            "localhost/postgres"
-        );
+        assert_eq!(connection_label("postgres://localhost"), "localhost/postgres");
         assert_eq!(connection_label("nonsense"), "nonsense/postgres");
     }
 
@@ -397,10 +365,7 @@ mod tests {
 
     #[test]
     fn mcp_server_name_defaults_when_empty() {
-        assert_eq!(
-            mcp_server_name_from(|_| Ok(String::new())),
-            DEFAULT_MCP_SERVER_NAME
-        );
+        assert_eq!(mcp_server_name_from(|_| Ok(String::new())), DEFAULT_MCP_SERVER_NAME);
     }
 
     #[test]

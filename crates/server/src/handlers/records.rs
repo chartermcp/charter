@@ -17,13 +17,12 @@ use axum::routing::{get, post};
 use kernel::csv_import::{PreviewReport, RowErrors, parse_csv};
 use kernel::v1::list_query;
 use kernel::v1::resource::{
-    ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError, ShowResult,
-    WriteEnvelope, row_error_limit,
+    ImportDispatch, ListResult, MutationResult, ResourceService, ServiceError, ShowResult, WriteEnvelope,
+    row_error_limit,
 };
 use kernel::v1::{Action, RequestActor, ResourceContext};
 use kernel::validation::{
-    Document, ErrorDocument, ErrorSource, JsonApiError, Validate, ValidationErrors, codes,
-    map_db_failure,
+    Document, ErrorDocument, ErrorSource, JsonApiError, Validate, ValidationErrors, codes, map_db_failure,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -55,10 +54,7 @@ where
         )
         .route(
             "/{resource}/{id}",
-            get(show::<S>)
-                .put(replace::<S>)
-                .patch(update::<S>)
-                .delete(destroy::<S>),
+            get(show::<S>).put(replace::<S>).patch(update::<S>).delete(destroy::<S>),
         )
         .with_state(state)
 }
@@ -80,8 +76,7 @@ async fn index<S: RecordsState>(
     let opts = match list_query::parse(&raw, &ctx) {
         Ok(opts) => opts,
         Err(errors) => {
-            return ErrorDocument::from_param_errors(errors)
-                .into_response_with(StatusCode::BAD_REQUEST);
+            return ErrorDocument::from_param_errors(errors).into_response_with(StatusCode::BAD_REQUEST);
         }
     };
 
@@ -131,8 +126,7 @@ async fn show<S: RecordsState>(
     let opts = match list_query::parse(&raw, &ctx) {
         Ok(opts) => opts,
         Err(errors) => {
-            return ErrorDocument::from_param_errors(errors)
-                .into_response_with(StatusCode::BAD_REQUEST);
+            return ErrorDocument::from_param_errors(errors).into_response_with(StatusCode::BAD_REQUEST);
         }
     };
 
@@ -143,11 +137,7 @@ async fn show<S: RecordsState>(
         .resource_span(ctx.action.as_str(), &ctx.resource.name);
     scope.has_record_id(true);
     match scope
-        .run(
-            state
-                .resource_service()
-                .show(&ctx, actor.as_ref(), &opts, id),
-        )
+        .run(state.resource_service().show(&ctx, actor.as_ref(), &opts, id))
         .await
     {
         Ok(ShowResult { data, included }) => {
@@ -244,11 +234,7 @@ async fn store<S: RecordsState>(
         envelope_extras: body.data.extras,
     };
     match scope
-        .run(
-            state
-                .resource_service()
-                .create(&ctx, actor.as_ref(), envelope),
-        )
+        .run(state.resource_service().create(&ctx, actor.as_ref(), envelope))
         .await
     {
         Ok(MutationResult { data }) => Document::new(data).into_response_with(StatusCode::CREATED),
@@ -306,11 +292,7 @@ async fn replace<S: RecordsState>(
         envelope_extras: body.data.extras,
     };
     match scope
-        .run(
-            state
-                .resource_service()
-                .replace(&ctx, actor.as_ref(), id, envelope),
-        )
+        .run(state.resource_service().replace(&ctx, actor.as_ref(), id, envelope))
         .await
     {
         Ok(MutationResult { data }) => {
@@ -345,11 +327,7 @@ async fn update<S: RecordsState>(
         envelope_extras: body.data.extras,
     };
     match scope
-        .run(
-            state
-                .resource_service()
-                .update(&ctx, actor.as_ref(), id, envelope),
-        )
+        .run(state.resource_service().update(&ctx, actor.as_ref(), id, envelope))
         .await
     {
         Ok(MutationResult { data }) => {
@@ -431,10 +409,7 @@ async fn import<S: RecordsState>(
     };
 
     if body.is_empty() {
-        return bad_request(
-            codes::MISSING_FILE,
-            "request body must contain the CSV data",
-        );
+        return bad_request(codes::MISSING_FILE, "request body must contain the CSV data");
     }
 
     // CSV parsing is CPU-bound and non-yielding; run it on the blocking
@@ -513,12 +488,8 @@ fn parse_import_action(raw: Option<&str>) -> Result<ImportAction, String> {
     match raw.unwrap_or("").trim() {
         "preview" => Ok(ImportAction::Preview),
         "import" => Ok(ImportAction::Import),
-        "" => {
-            Err("`action` query parameter is required and must be `preview` or `import`".to_owned())
-        }
-        other => Err(format!(
-            "`action` must be `preview` or `import`, got `{other}`"
-        )),
+        "" => Err("`action` query parameter is required and must be `preview` or `import`".to_owned()),
+        other => Err(format!("`action` must be `preview` or `import`, got `{other}`")),
     }
 }
 
@@ -528,11 +499,7 @@ fn parse_import_action(raw: Option<&str>) -> Result<ImportAction, String> {
 fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
     match err {
         ServiceError::BadParams(errors) => {
-            tag(
-                scope,
-                first_param_code(&errors),
-                "request parameters failed validation",
-            );
+            tag(scope, first_param_code(&errors), "request parameters failed validation");
             ErrorDocument::from_param_errors(errors).into_response_with(StatusCode::BAD_REQUEST)
         }
         ServiceError::Validation(errors) => {
@@ -569,19 +536,11 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
             not_found_response()
         }
         ServiceError::RowValidation(errs) => {
-            tag(
-                scope,
-                first_row_code(&errs),
-                "one or more CSV rows failed validation",
-            );
+            tag(scope, first_row_code(&errs), "one or more CSV rows failed validation");
             validation_failed_response(&errs)
         }
         ServiceError::EmptyCsv => {
-            tag(
-                scope,
-                codes::EMPTY_CSV,
-                "CSV must contain at least one data row",
-            );
+            tag(scope, codes::EMPTY_CSV, "CSV must contain at least one data row");
             bad_request(codes::EMPTY_CSV, "CSV must contain at least one data row")
         }
         ServiceError::TooManyRows => {
@@ -598,10 +557,7 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
             let (code, error) = map_db_failure(&failure.as_borrowed());
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             tag(scope, error.code, &error.detail);
-            ErrorDocument {
-                errors: vec![error],
-            }
-            .into_response_with(status)
+            ErrorDocument { errors: vec![error] }.into_response_with(status)
         }
         ServiceError::Internal { detail } => {
             tag(scope, codes::INTERNAL_ERROR, detail);
@@ -626,9 +582,7 @@ fn first_field_code(errors: &[kernel::validation::FieldError]) -> &'static str {
 }
 
 fn first_row_code(errs: &RowErrors) -> &'static str {
-    errs.errors
-        .first()
-        .map_or(codes::VALIDATION_ERROR, |e| e.code)
+    errs.errors.first().map_or(codes::VALIDATION_ERROR, |e| e.code)
 }
 
 fn finalize(data: Value, included: Vec<Value>, meta: Option<Value>) -> Document<Value> {
@@ -682,13 +636,8 @@ fn not_found_response() -> Response {
 }
 
 fn bad_request(code: &'static str, detail: impl Into<String>) -> Response {
-    ErrorDocument::single(
-        StatusCode::BAD_REQUEST.as_u16(),
-        code,
-        "Bad Request",
-        detail,
-    )
-    .into_response_with(StatusCode::BAD_REQUEST)
+    ErrorDocument::single(StatusCode::BAD_REQUEST.as_u16(), code, "Bad Request", detail)
+        .into_response_with(StatusCode::BAD_REQUEST)
 }
 
 fn preview_response(resource_name: &str, report: &PreviewReport) -> Response {
@@ -803,9 +752,7 @@ mod tests {
     use super::*;
 
     async fn body_json(resp: Response) -> Value {
-        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -899,22 +846,13 @@ mod tests {
 
     #[test]
     fn recognizes_preview_and_import() {
-        assert_eq!(
-            parse_import_action(Some("preview")),
-            Ok(ImportAction::Preview)
-        );
-        assert_eq!(
-            parse_import_action(Some("import")),
-            Ok(ImportAction::Import)
-        );
+        assert_eq!(parse_import_action(Some("preview")), Ok(ImportAction::Preview));
+        assert_eq!(parse_import_action(Some("import")), Ok(ImportAction::Import));
     }
 
     #[test]
     fn trims_surrounding_whitespace() {
-        assert_eq!(
-            parse_import_action(Some("  preview  ")),
-            Ok(ImportAction::Preview)
-        );
+        assert_eq!(parse_import_action(Some("  preview  ")), Ok(ImportAction::Preview));
     }
 
     #[test]
@@ -933,8 +871,7 @@ mod tests {
 
     #[test]
     fn unrecognized_action_names_the_bad_value() {
-        let detail = parse_import_action(Some("frobnicate"))
-            .expect_err("unrecognized action must be rejected");
+        let detail = parse_import_action(Some("frobnicate")).expect_err("unrecognized action must be rejected");
         assert!(
             detail.contains("frobnicate"),
             "detail should name the unrecognized value: {detail}"

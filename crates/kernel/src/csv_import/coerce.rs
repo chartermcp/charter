@@ -15,10 +15,7 @@ pub(crate) enum Coerced {
     Empty,
     /// The cell did not parse against the declared field type.
     /// `(code, expected_description)` is suitable for a JSON:API error.
-    Invalid {
-        code: &'static str,
-        expected: &'static str,
-    },
+    Invalid { code: &'static str, expected: &'static str },
 }
 
 const STRING_MAX: usize = 255;
@@ -215,19 +212,13 @@ mod tests {
     #[test]
     fn enum_membership() {
         let values = json!(["draft", "published"]);
-        assert!(is_value(
-            &coerce("draft", "enum", Some(&values)),
-            &json!("draft")
-        ));
+        assert!(is_value(&coerce("draft", "enum", Some(&values)), &json!("draft")));
         assert!(is_invalid(&coerce("archived", "enum", Some(&values))));
     }
 
     #[test]
     fn json_parses_literal() {
-        assert!(is_value(
-            &coerce(r#"{"k":1}"#, "json", None),
-            &json!({"k": 1})
-        ));
+        assert!(is_value(&coerce(r#"{"k":1}"#, "json", None), &json!({"k": 1})));
         assert!(is_invalid(&coerce("not json", "json", None)));
     }
 

@@ -43,8 +43,7 @@ impl PostgresQueue {
 /// Translate a backend-agnostic [`EnqueueSpec`] into the `db` row input,
 /// resolving the relative `delay` against the current time.
 pub(crate) fn to_db_job(spec: EnqueueSpec, batch_id: Option<Uuid>) -> EnqueueJob {
-    let available_at = Utc::now()
-        + chrono::Duration::from_std(spec.delay).unwrap_or_else(|_| chrono::Duration::zero());
+    let available_at = Utc::now() + chrono::Duration::from_std(spec.delay).unwrap_or_else(|_| chrono::Duration::zero());
     EnqueueJob {
         queue: spec.queue,
         job_type: spec.job_type,
@@ -69,11 +68,7 @@ impl Queue for PostgresQueue {
     /// `batch_id` set, all inside one transaction so a worker can never see a
     /// batch with `pending_jobs < jobs_enqueued`.
     async fn enqueue_batch(&self, spec: BatchSpec) -> Result<DispatchedBatch> {
-        let BatchSpec {
-            name,
-            options,
-            jobs,
-        } = spec;
+        let BatchSpec { name, options, jobs } = spec;
         let total_jobs = i32::try_from(jobs.len()).map_err(|_| Error::BatchTooLarge(jobs.len()))?;
         if total_jobs == 0 {
             return Err(Error::EmptyBatch);
@@ -93,10 +88,7 @@ impl Queue for PostgresQueue {
             )
             .await?;
 
-        let inputs: Vec<EnqueueJob> = jobs
-            .into_iter()
-            .map(|job| to_db_job(job, Some(batch_id)))
-            .collect();
+        let inputs: Vec<EnqueueJob> = jobs.into_iter().map(|job| to_db_job(job, Some(batch_id))).collect();
         let job_ids = self.jobs.enqueue_many_in(&mut tx, &inputs).await?;
 
         tx.commit().await?;

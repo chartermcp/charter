@@ -107,10 +107,7 @@ const BASE: StaticClass = class!(
 /// }
 /// ```
 #[must_use]
-pub fn button_variants(
-    variant: ButtonVariant,
-    size: ButtonSize,
-) -> Class<(StaticClass, StaticClass, StaticClass)> {
+pub fn button_variants(variant: ButtonVariant, size: ButtonSize) -> Class<(StaticClass, StaticClass, StaticClass)> {
     class!(BASE, variant.classes(), size.classes())
 }
 

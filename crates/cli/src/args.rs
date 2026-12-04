@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    AdminArgs, ApiKeysArgs, DevArgs, DumpCliArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs,
-    LicenseArgs, McpArgs, MigrateArgs, OrgArgs, PermissionsArgs, ResourcesArgs, RolesArgs,
-    ServeArgs, ServiceAccountArgs, SetupArgs, UpgradeArgs, UsersArgs, WebhooksArgs, WorkArgs,
+    AdminArgs, ApiKeysArgs, DevArgs, DumpCliArgs, ExportArgs, FieldsArgs, HealthArgs, ImportArgs, LicenseArgs, McpArgs,
+    MigrateArgs, OrgArgs, PermissionsArgs, ResourcesArgs, RolesArgs, ServeArgs, ServiceAccountArgs, SetupArgs,
+    UpgradeArgs, UsersArgs, WebhooksArgs, WorkArgs,
 };
 
 #[derive(Parser)]
@@ -101,8 +101,7 @@ pub fn wants_json() -> bool {
 fn wants_json_in<I: Iterator<Item = OsString>>(args: I) -> bool {
     // Exact match only: `--json-lines` or a value like `--format=json` is a
     // different flag and must not turn on JSON error output.
-    args.take_while(|arg| arg != "--")
-        .any(|arg| arg == "--json")
+    args.take_while(|arg| arg != "--").any(|arg| arg == "--json")
 }
 
 /// Resolve the env file to load, before the full clap parse.
@@ -117,10 +116,7 @@ pub fn peek_env_file() -> Option<PathBuf> {
 
 /// `peek_env_file` with both inputs passed in, so tests can drive it without
 /// mutating process globals.
-fn peek_env_file_in<I: Iterator<Item = OsString>>(
-    mut args: I,
-    from_env: Option<OsString>,
-) -> Option<PathBuf> {
+fn peek_env_file_in<I: Iterator<Item = OsString>>(mut args: I, from_env: Option<OsString>) -> Option<PathBuf> {
     while let Some(arg) = args.next() {
         if arg == "--env-file" {
             return args.next().map(PathBuf::from);

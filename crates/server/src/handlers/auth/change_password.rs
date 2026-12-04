@@ -33,9 +33,7 @@ pub(crate) async fn handler(
         let auth = state.auth();
         let config = auth.config();
 
-        config
-            .password_policy
-            .validate(&body.new_password, "newPassword")?;
+        config.password_policy.validate(&body.new_password, "newPassword")?;
 
         let token = cookies::read_session(&jar).ok_or(AuthError::Unauthenticated)?;
 
@@ -56,10 +54,7 @@ pub(crate) async fn handler(
             .find_credential(session.user_id)
             .await?
             .ok_or(AuthError::InvalidCredentials)?;
-        let stored_hash = credential
-            .password
-            .as_deref()
-            .ok_or(AuthError::InvalidCredentials)?;
+        let stored_hash = credential.password.as_deref().ok_or(AuthError::InvalidCredentials)?;
 
         // Keyed on the session's user id (there's no email in this request):
         // a stolen session cookie must not get unlimited attempts to brute-force
@@ -78,9 +73,7 @@ pub(crate) async fn handler(
         throttle::clear_both(&throttles, &scope, &ip).await;
 
         let new_hash = password::hash(&body.new_password)?;
-        auth.accounts()
-            .update_password(session.user_id, &new_hash)
-            .await?;
+        auth.accounts().update_password(session.user_id, &new_hash).await?;
 
         // Password rotation invalidates outstanding access tokens immediately.
         drop(auth.users().bump_token_version(session.user_id).await);

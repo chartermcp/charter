@@ -112,10 +112,7 @@ fn keygen() -> ExitCode {
     };
     println!("kid={DEFAULT_KID}");
     println!("CHARTER_LICENSE_SIGNING_KEY={}", signer.secret_b64());
-    println!(
-        "CHARTER_LICENSE_TRUSTED_KEYS={DEFAULT_KID}:{}",
-        signer.public_b64()
-    );
+    println!("CHARTER_LICENSE_TRUSTED_KEYS={DEFAULT_KID}:{}", signer.public_b64());
     ExitCode::SUCCESS
 }
 
@@ -192,23 +189,16 @@ fn serve(args: &ServeArgs) -> ExitCode {
     let state = AppState {
         signer: Arc::new(signer),
         webhook_secret: args.webhook_secret.clone(),
-        directory: Arc::new(
-            match CharterClient::new(args.api_url.clone(), args.api_key.clone()) {
-                Ok(client) => client,
-                Err(err) => {
-                    eprintln!("charter client: {err}");
-                    return ExitCode::from(1);
-                }
-            },
-        ),
+        directory: Arc::new(match CharterClient::new(args.api_url.clone(), args.api_key.clone()) {
+            Ok(client) => client,
+            Err(err) => {
+                eprintln!("charter client: {err}");
+                return ExitCode::from(1);
+            }
+        }),
     };
-    let app = Router::new()
-        .route("/stripe/webhook", post(webhook))
-        .with_state(state);
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    let app = Router::new().route("/stripe/webhook", post(webhook)).with_state(state);
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(err) => {
             eprintln!("runtime failed: {err}");
@@ -228,21 +218,10 @@ fn serve(args: &ServeArgs) -> ExitCode {
 }
 
 async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    let Some(header) = headers
-        .get("stripe-signature")
-        .and_then(|value| value.to_str().ok())
-    else {
+    let Some(header) = headers.get("stripe-signature").and_then(|value| value.to_str().ok()) else {
         return StatusCode::BAD_REQUEST;
     };
-    if verify_signature(
-        &state.webhook_secret,
-        header,
-        &body,
-        Utc::now().timestamp(),
-        300,
-    )
-    .is_err()
-    {
+    if verify_signature(&state.webhook_secret, header, &body, Utc::now().timestamp(), 300).is_err() {
         return StatusCode::BAD_REQUEST;
     }
     let Ok(text) = std::str::from_utf8(&body) else {
@@ -256,10 +235,9 @@ async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
     };
     let signer = Arc::clone(&state.signer);
     let directory = Arc::clone(&state.directory);
-    let result = tokio::task::spawn_blocking(move || {
-        apply_payment(&payment, signer.as_ref(), directory.as_ref(), Utc::now())
-    })
-    .await;
+    let result =
+        tokio::task::spawn_blocking(move || apply_payment(&payment, signer.as_ref(), directory.as_ref(), Utc::now()))
+            .await;
     match result {
         Ok(Ok(_)) => StatusCode::OK,
         Ok(Err(_)) | Err(_) => StatusCode::INTERNAL_SERVER_ERROR,

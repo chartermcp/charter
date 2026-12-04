@@ -6,9 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::settings::{
-    is_loopback_postgres_url, local_compose_database_url, mcp_server_name, optional_database_url,
-};
+use crate::settings::{is_loopback_postgres_url, local_compose_database_url, mcp_server_name, optional_database_url};
 use crate::{Result, output};
 
 const COMPOSE_FILE: &str = "compose.yaml";
@@ -63,8 +61,8 @@ fn resolve_database_url_from(
 /// `pg_isready` inside the container (the same check as the Compose healthcheck),
 /// not merely for the published port to accept TCP.
 pub(crate) fn ensure_local_postgres(url: &str, source: DatabaseUrlSource) -> Result<()> {
-    let needs_compose = source == DatabaseUrlSource::Derived
-        || (is_loopback_postgres_url(url) && !postgres_port_open(url));
+    let needs_compose =
+        source == DatabaseUrlSource::Derived || (is_loopback_postgres_url(url) && !postgres_port_open(url));
     if !needs_compose {
         return Ok(());
     }
@@ -127,9 +125,7 @@ fn wait_for_postgres_ready(url: &str) -> Result<()> {
         if pg_isready(&user, &database) {
             streak += 1;
             if streak >= READY_STREAK {
-                output::status(format_args!(
-                    "Postgres is ready (`pg_isready -U {user} -d {database}`)"
-                ))?;
+                output::status(format_args!("Postgres is ready (`pg_isready -U {user} -d {database}`)"))?;
                 return Ok(());
             }
         } else {
@@ -183,16 +179,11 @@ fn postgres_user_and_database(url: &str) -> Option<(String, String)> {
 fn postgres_tcp_addr(url: &str) -> Option<std::net::SocketAddr> {
     let rest = url.split_once("://")?.1;
     let rest = rest.split_once(['?', '#']).map_or(rest, |(head, _)| head);
-    let authority = rest
-        .split_once('/')
-        .map_or(rest, |(authority, _)| authority);
+    let authority = rest.split_once('/').map_or(rest, |(authority, _)| authority);
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (host, port) = if let Some(stripped) = host_port.strip_prefix('[') {
         let (host, rest) = stripped.split_once(']')?;
-        let port = rest
-            .strip_prefix(':')
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(5432);
+        let port = rest.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(5432);
         (host, port)
     } else if let Some((host, port)) = host_port.rsplit_once(':') {
         (host, port.parse().unwrap_or(5432))
@@ -215,10 +206,7 @@ mod tests {
     fn derives_compose_url_when_database_url_is_unset() {
         let resolved = resolve_database_url_from(|| Ok(None), || "acme_api".to_owned()).unwrap();
         assert_eq!(resolved.source, DatabaseUrlSource::Derived);
-        assert_eq!(
-            resolved.url,
-            "postgres://acme_api:acme_api@localhost:5432/acme_api"
-        );
+        assert_eq!(resolved.url, "postgres://acme_api:acme_api@localhost:5432/acme_api");
     }
 
     #[test]
@@ -251,9 +239,7 @@ mod tests {
     #[test]
     fn postgres_user_and_database_reads_compose_style_urls() {
         assert_eq!(
-            postgres_user_and_database(
-                "postgres://dublin_rentals:dublin_rentals@localhost:5432/dublin_rentals"
-            ),
+            postgres_user_and_database("postgres://dublin_rentals:dublin_rentals@localhost:5432/dublin_rentals"),
             Some(("dublin_rentals".to_owned(), "dublin_rentals".to_owned()))
         );
     }

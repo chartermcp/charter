@@ -28,16 +28,13 @@ pub(crate) const TYPE_NAME: &str = "webhooks";
 /// delivery time in [`crate::jobs::ssrf::assert_public_url`]).
 fn reject_internal_url(url: &str) -> Result<(), MetadataError> {
     if crate::jobs::ssrf::is_obviously_internal_host(url) {
-        return Err(MetadataError::Validation(
-            kernel::validation::ValidationErrors {
-                errors: vec![kernel::validation::FieldError {
-                    field: "url".to_owned(),
-                    code: "invalid_url",
-                    message: "webhook url must not target an internal or loopback address"
-                        .to_owned(),
-                }],
-            },
-        ));
+        return Err(MetadataError::Validation(kernel::validation::ValidationErrors {
+            errors: vec![kernel::validation::FieldError {
+                field: "url".to_owned(),
+                code: "invalid_url",
+                message: "webhook url must not target an internal or loopback address".to_owned(),
+            }],
+        }));
     }
     Ok(())
 }
@@ -84,10 +81,7 @@ pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, Me
     .await
 }
 
-pub(crate) async fn get(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> Result<Document, MetadataError> {
+pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "webhooks", async {
         let row = Webhooks::new(state.db())

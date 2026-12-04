@@ -9,8 +9,7 @@ use uuid::Uuid;
 use crate::registry_config::pool_sql::{DbUuid, pool_query_as};
 use crate::registry_config::telemetry::{len_of, traced};
 use crate::registry_config::types::{
-    Action, Config, Field, FieldBinding, FieldType, GeneratedFrom, Permission, Relation, Resource,
-    RetryConfig, Webhook,
+    Action, Config, Field, FieldBinding, FieldType, GeneratedFrom, Permission, Relation, Resource, RetryConfig, Webhook,
 };
 use crate::registry_config::{Error, Result};
 
@@ -70,23 +69,16 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
         });
     }
 
-    let field_def_rows: Vec<FieldDefRow> = traced(
-        telemetry,
-        DbOperation::Select,
-        "fields",
-        FIELDS_SQL,
-        len_of,
-        async {
+    let field_def_rows: Vec<FieldDefRow> =
+        traced(telemetry, DbOperation::Select, "fields", FIELDS_SQL, len_of, async {
             let rows = pool_query_as!(pool, FIELDS_SQL).await?;
             Ok(rows)
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut fields = Vec::with_capacity(field_def_rows.len());
     for row in field_def_rows {
-        let ty = FieldType::parse(&row.field_type)
-            .ok_or_else(|| Error::UnknownFieldType(row.field_type.clone()))?;
+        let ty = FieldType::parse(&row.field_type).ok_or_else(|| Error::UnknownFieldType(row.field_type.clone()))?;
         let enum_values: Vec<String> = row
             .enum_values
             .as_ref()
@@ -125,12 +117,10 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
 
     for row in resource_field_rows {
         let resource_id = Uuid::from(row.resource_id);
-        let index = *id_to_index
-            .get(&resource_id)
-            .ok_or_else(|| Error::DanglingForeignKey {
-                table: "resource_fields",
-                resource_id,
-            })?;
+        let index = *id_to_index.get(&resource_id).ok_or_else(|| Error::DanglingForeignKey {
+            table: "resource_fields",
+            resource_id,
+        })?;
         let validations: Vec<Value> = row
             .validations
             .as_ref()
@@ -147,11 +137,7 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
             .unique_with
             .as_ref()
             .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
         resources[index].fields.push(FieldBinding {
             field: row.name,
@@ -189,17 +175,10 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
                 resource_id,
             })?
             .clone();
-        let action =
-            Action::parse(&row.action).ok_or_else(|| Error::UnknownAction(row.action.clone()))?;
+        let action = Action::parse(&row.action).ok_or_else(|| Error::UnknownAction(row.action.clone()))?;
         let fields_list: Vec<String> = serde_json::from_value(row.fields)?;
-        let filters: Vec<Value> = row
-            .filters
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
-        let checks: Vec<Value> = row
-            .checks
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
+        let filters: Vec<Value> = row.filters.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let checks: Vec<Value> = row.checks.and_then(|v| v.as_array().cloned()).unwrap_or_default();
 
         permissions.push(Permission {
             resource_name,

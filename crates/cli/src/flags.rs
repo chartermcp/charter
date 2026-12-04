@@ -66,10 +66,7 @@ pub(crate) fn json_array(raw: &str) -> Result<serde_json::Value, String> {
         | serde_json::Value::Bool(_)
         | serde_json::Value::Number(_)
         | serde_json::Value::String(_)
-        | serde_json::Value::Object(_)) => Err(format!(
-            "expected a JSON array, got {}",
-            json_type_name(&other)
-        )),
+        | serde_json::Value::Object(_)) => Err(format!("expected a JSON array, got {}", json_type_name(&other))),
     }
 }
 
@@ -188,10 +185,7 @@ mod tests {
 
     #[test]
     fn json_array_accepts_an_array() {
-        assert_eq!(
-            json_array(r#"["a","b"]"#),
-            Ok(serde_json::json!(["a", "b"]))
-        );
+        assert_eq!(json_array(r#"["a","b"]"#), Ok(serde_json::json!(["a", "b"])));
     }
 
     #[test]

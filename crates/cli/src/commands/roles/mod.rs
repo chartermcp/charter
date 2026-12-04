@@ -63,9 +63,7 @@ struct RoleRecord {
 impl RolesArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(self.dispatch(ctx, database_url))
     }
 
@@ -80,10 +78,7 @@ impl RolesArgs {
             .list(PermissionsFilter::default())
             .await
             .map_err(crate::CliError::from)?;
-        let resources = Resources::new(db)
-            .list()
-            .await
-            .map_err(crate::CliError::from)?;
+        let resources = Resources::new(db).list().await.map_err(crate::CliError::from)?;
         let roles = gather(&user_rows, &permissions, &resources);
 
         match &self.command {
@@ -113,15 +108,8 @@ fn view(json: bool, roles: &[RoleRecord], name: &str) -> crate::Result<()> {
     if json {
         return crate::json::print(role);
     }
-    table::key_values(&[
-        ("role", role.name.clone()),
-        ("accounts", role.users.to_string()),
-    ])?;
-    let grants: Vec<Vec<String>> = role
-        .grants
-        .iter()
-        .map(|grant| vec![grant.clone()])
-        .collect();
+    table::key_values(&[("role", role.name.clone()), ("accounts", role.users.to_string())])?;
+    let grants: Vec<Vec<String>> = role.grants.iter().map(|grant| vec![grant.clone()]).collect();
     table::section("Permissions", &["GRANT"], &grants, "grant", "grants")
 }
 
@@ -138,15 +126,8 @@ fn list_cells(role: &RoleRecord) -> Vec<String> {
 ///
 /// A permission can name a role that no account currently has; that role is
 /// still listed, with an account count of zero.
-fn gather(
-    users: &[UserRow],
-    permissions: &[PermissionRow],
-    resources: &[ResourceRow],
-) -> Vec<RoleRecord> {
-    let resource_names: BTreeMap<uuid::Uuid, &str> = resources
-        .iter()
-        .map(|row| (row.id, row.name.as_str()))
-        .collect();
+fn gather(users: &[UserRow], permissions: &[PermissionRow], resources: &[ResourceRow]) -> Vec<RoleRecord> {
+    let resource_names: BTreeMap<uuid::Uuid, &str> = resources.iter().map(|row| (row.id, row.name.as_str())).collect();
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
     for user in users {
         let mut seen = BTreeSet::new();
@@ -251,11 +232,7 @@ mod tests {
 
     #[test]
     fn a_comma_separated_role_counts_once_per_account() {
-        let roles = gather(
-            &[user("editor, admin")],
-            &[permission("editor", "read")],
-            &[resource()],
-        );
+        let roles = gather(&[user("editor, admin")], &[permission("editor", "read")], &[resource()]);
 
         let editor = roles.iter().find(|role| role.name == "editor").unwrap();
         assert_eq!(editor.users, 1);

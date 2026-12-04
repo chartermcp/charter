@@ -50,22 +50,11 @@ Environment:
 #[command(after_long_help = EXAMPLES)]
 pub(crate) struct ServeArgs {
     /// Bind address
-    #[arg(
-        long,
-        value_name = "HOST",
-        env = "CHARTER_HOST",
-        default_value = "0.0.0.0"
-    )]
+    #[arg(long, value_name = "HOST", env = "CHARTER_HOST", default_value = "0.0.0.0")]
     host: IpAddr,
 
     /// Port
-    #[arg(
-        short,
-        long,
-        value_name = "PORT",
-        env = "CHARTER_PORT",
-        default_value_t = 3000
-    )]
+    #[arg(short, long, value_name = "PORT", env = "CHARTER_PORT", default_value_t = 3000)]
     port: u16,
 
     // clap's default `bool` parser rejects anything but byte-exact
@@ -171,28 +160,21 @@ impl ServeArgs {
         // Environment-only: a URL with credentials never lands in shell
         // history or `ps`, and the sizing knobs follow it into one place.
         let database_url = crate::settings::database_url()?;
-        let max_connections =
-            crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
-                .unwrap_or(kernel::db::DEFAULT_MAX_CONNECTIONS);
-        let workers =
-            crate::settings::env_number("CHARTER_HTTP_WORKERS", |key| std::env::var(key))?;
+        let max_connections = crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
+            .unwrap_or(kernel::db::DEFAULT_MAX_CONNECTIONS);
+        let workers = crate::settings::env_number("CHARTER_HTTP_WORKERS", |key| std::env::var(key))?;
         let statement_timeout_ms: Option<u64> =
             crate::settings::env_number("CHARTER_STATEMENT_TIMEOUT_MS", |key| std::env::var(key))?;
 
-        let mut db_options =
-            kernel::db::ConnectOptions::new(database_url).with_max_connections(max_connections);
+        let mut db_options = kernel::db::ConnectOptions::new(database_url).with_max_connections(max_connections);
         if let Some(timeout_ms) = statement_timeout_ms {
             db_options = db_options.with_statement_timeout_ms(timeout_ms);
         }
 
         let setup_token_hash = setup_token_hash_from(|key| std::env::var(key))?;
         let (tls, health_addr) = self.resolve_tls()?;
-        let paid = super::license::paid_features(
-            self.no_console,
-            self.no_organizations,
-            self.no_invitations,
-            self.no_sso,
-        )?;
+        let paid =
+            super::license::paid_features(self.no_console, self.no_organizations, self.no_invitations, self.no_sso)?;
 
         Server::new(
             SocketAddr::new(self.host, self.port),
@@ -250,8 +232,8 @@ impl ServeArgs {
             None => None,
         };
 
-        let tls = TlsConfig::from_pem(&cert_pem, &key_pem, client_ca_pem.as_deref())
-            .map_err(|err| tls_config_error(&err))?;
+        let tls =
+            TlsConfig::from_pem(&cert_pem, &key_pem, client_ca_pem.as_deref()).map_err(|err| tls_config_error(&err))?;
 
         Ok((Some(tls), Some(plan.health_addr)))
     }
@@ -265,9 +247,7 @@ const MIN_SETUP_TOKEN_CHARS: usize = 32;
 ///
 /// `lookup` is injected so tests can drive it without mutating the process
 /// environment, which the suite cannot do safely while tests run in parallel.
-fn setup_token_hash_from(
-    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
-) -> crate::Result<Option<String>> {
+fn setup_token_hash_from(lookup: impl Fn(&str) -> Result<String, std::env::VarError>) -> crate::Result<Option<String>> {
     match lookup("CHARTER_SETUP_TOKEN") {
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => Err(crate::CliError::new(
@@ -307,14 +287,10 @@ fn tls_flag_plan<'a>(
     match (cert, key) {
         (None, None) => {
             if client_ca.is_some() {
-                return Err(invalid_tls(
-                    "--tls-client-ca requires --tls-cert and --tls-key",
-                ));
+                return Err(invalid_tls("--tls-client-ca requires --tls-cert and --tls-key"));
             }
             if health_addr.is_some() {
-                return Err(invalid_tls(
-                    "--health-addr requires --tls-cert and --tls-key",
-                ));
+                return Err(invalid_tls("--health-addr requires --tls-cert and --tls-key"));
             }
             Ok(None)
         }
@@ -322,9 +298,7 @@ fn tls_flag_plan<'a>(
         (None, Some(_)) => Err(invalid_tls("--tls-key requires --tls-cert")),
         (Some(cert), Some(key)) => {
             let Some(health_addr) = health_addr else {
-                return Err(invalid_tls(
-                    "--tls-cert/--tls-key require --health-addr (no default)",
-                ));
+                return Err(invalid_tls("--tls-cert/--tls-key require --health-addr (no default)"));
             };
             if health_addr == api_addr {
                 return Err(invalid_tls(
@@ -342,9 +316,8 @@ fn tls_flag_plan<'a>(
 }
 
 fn invalid_tls(summary: impl Into<String>) -> crate::CliError {
-    crate::CliError::new(crate::Code::ConfigInvalidTls, summary).with_step(
-        "Pass matching --tls-cert and --tls-key, a distinct --health-addr, and optional --tls-client-ca.",
-    )
+    crate::CliError::new(crate::Code::ConfigInvalidTls, summary)
+        .with_step("Pass matching --tls-cert and --tls-key, a distinct --health-addr, and optional --tls-client-ca.")
 }
 
 /// True when `value` is inline PEM rather than a filesystem path.
@@ -367,12 +340,11 @@ fn load_pem_material(flag: &str, value: &str) -> crate::Result<Vec<u8>> {
         )
         .with_detail(value.to_owned())
         .with_step(format!("Check the path passed to {flag}."))),
-        Err(err) => Err(crate::CliError::new(
-            crate::Code::FileUnreadable,
-            format!("{flag}: could not read file"),
-        )
-        .with_detail(format!("{value}: {err}"))
-        .with_step(format!("Check permissions on the path passed to {flag}."))),
+        Err(err) => Err(
+            crate::CliError::new(crate::Code::FileUnreadable, format!("{flag}: could not read file"))
+                .with_detail(format!("{value}: {err}"))
+                .with_step(format!("Check permissions on the path passed to {flag}.")),
+        ),
     }
 }
 
@@ -428,11 +400,7 @@ mod tests {
     #[test]
     fn tls_flag_plan_allows_plaintext_when_all_unset() {
         let api = SocketAddr::from((Ipv4Addr::LOCALHOST, 3000));
-        assert!(
-            tls_flag_plan(None, None, None, None, api)
-                .unwrap()
-                .is_none()
-        );
+        assert!(tls_flag_plan(None, None, None, None, api).unwrap().is_none());
     }
 
     #[test]
@@ -481,8 +449,7 @@ mod tests {
     #[test]
     fn tls_flag_plan_rejects_health_addr_equal_to_api_bind() {
         let api = SocketAddr::from((Ipv4Addr::LOCALHOST, 3000));
-        let err =
-            tls_flag_plan(Some("cert.pem"), Some("key.pem"), None, Some(api), api).unwrap_err();
+        let err = tls_flag_plan(Some("cert.pem"), Some("key.pem"), None, Some(api), api).unwrap_err();
         assert_eq!(err.code(), crate::Code::ConfigInvalidTls);
         assert!(err.summary().contains("--health-addr"));
         assert!(err.summary().contains("differ"));
@@ -492,15 +459,9 @@ mod tests {
     fn tls_flag_plan_accepts_complete_tls_flags() {
         let api = SocketAddr::from((Ipv4Addr::LOCALHOST, 3000));
         let health = SocketAddr::from((Ipv4Addr::LOCALHOST, 3001));
-        let plan = tls_flag_plan(
-            Some("cert.pem"),
-            Some("key.pem"),
-            Some("ca.pem"),
-            Some(health),
-            api,
-        )
-        .unwrap()
-        .expect("TLS should be on");
+        let plan = tls_flag_plan(Some("cert.pem"), Some("key.pem"), Some("ca.pem"), Some(health), api)
+            .unwrap()
+            .expect("TLS should be on");
         assert_eq!(plan.cert, "cert.pem");
         assert_eq!(plan.key, "key.pem");
         assert_eq!(plan.client_ca, Some("ca.pem"));
@@ -534,11 +495,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(
-            setup_token_hash_from(|_| Ok(String::new()))
-                .unwrap()
-                .is_none()
-        );
+        assert!(setup_token_hash_from(|_| Ok(String::new())).unwrap().is_none());
     }
 
     #[test]
@@ -551,9 +508,7 @@ mod tests {
     #[test]
     fn setup_token_is_stored_as_a_hash() {
         let secret = "0123456789abcdef0123456789abcdef";
-        let hash = setup_token_hash_from(|_| Ok(secret.to_owned()))
-            .unwrap()
-            .expect("hash");
+        let hash = setup_token_hash_from(|_| Ok(secret.to_owned())).unwrap().expect("hash");
         assert_eq!(hash, server::tokens::hash_api_key(secret));
         assert_ne!(hash, secret);
     }
@@ -561,10 +516,7 @@ mod tests {
     #[test]
     fn help_mentions_the_console_switches() {
         let help = serve_help();
-        assert!(
-            help.contains("--no-console"),
-            "serve help should document --no-console"
-        );
+        assert!(help.contains("--no-console"), "serve help should document --no-console");
         assert!(
             help.contains("CHARTER_DISABLE_CONSOLE"),
             "serve help should document CHARTER_DISABLE_CONSOLE"

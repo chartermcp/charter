@@ -5,9 +5,6 @@ use crate::registry::{RegistryError, Resources};
 use crate::types::CreateResourceInput;
 
 /// Validate and insert a resource.
-pub async fn create_resource(
-    resources: &Resources,
-    input: CreateResourceInput,
-) -> Result<ResourceRow, RegistryError> {
+pub async fn create_resource(resources: &Resources, input: CreateResourceInput) -> Result<ResourceRow, RegistryError> {
     resources.create(input).await
 }

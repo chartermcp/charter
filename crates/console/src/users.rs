@@ -9,9 +9,7 @@ use topcoat::view::{View, ViewExt, component, view};
 
 use crate::components::badge::{BadgeVariant, badge};
 use crate::components::card::card;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::host::UserItem;
 use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
@@ -24,9 +22,7 @@ pub(crate) async fn users_page(cx: &Cx) -> Result<impl View> {
         Outcome::Ready(users) => Ok(view! { cx => render_users(users: users) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
         Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Users".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => {
-            Ok(view! { cx => notice(title: "Users".to_owned(), detail: detail) }.boxed())
-        }
+        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Users".to_owned(), detail: detail) }.boxed()),
     }
 }
 

@@ -84,18 +84,12 @@ impl MailConfig {
     /// Default From used when a mailable does not override it.
     #[must_use]
     pub fn default_from(&self) -> Address {
-        self.from
-            .clone()
-            .unwrap_or_else(|| Address::new("noreply@localhost"))
+        self.from.clone().unwrap_or_else(|| Address::new("noreply@localhost"))
     }
 }
 
 fn parse_mailer(raw: Option<&str>) -> Result<MailerKind, MailConfigError> {
-    match raw
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("log")
-    {
+    match raw.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("log") {
         "smtp" => Ok(MailerKind::Smtp),
         "log" => Ok(MailerKind::Log),
         other => Err(MailConfigError::UnknownMailer(other.to_owned())),
@@ -146,9 +140,7 @@ fn parse_smtp() -> Result<SmtpConfig, MailConfigError> {
         .ok()
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty());
-    let password = std::env::var("MAIL_PASSWORD")
-        .ok()
-        .filter(|p| !p.is_empty());
+    let password = std::env::var("MAIL_PASSWORD").ok().filter(|p| !p.is_empty());
     let ehlo_domain = std::env::var("MAIL_EHLO_DOMAIN")
         .ok()
         .map(|d| d.trim().to_owned())
@@ -174,10 +166,7 @@ fn smtp_from_url(raw: &str) -> Result<SmtpConfig, MailConfigError> {
         "smtp" => false,
         other => return Err(MailConfigError::InvalidScheme(other.to_owned())),
     };
-    let host = url
-        .host_str()
-        .ok_or(MailConfigError::MissingSmtpHost)?
-        .to_owned();
+    let host = url.host_str().ok_or(MailConfigError::MissingSmtpHost)?.to_owned();
     let port = url.port().unwrap_or(if implicit_tls { 465 } else { 587 });
     let username = if url.username().is_empty() {
         None
@@ -198,9 +187,7 @@ fn smtp_from_url(raw: &str) -> Result<SmtpConfig, MailConfigError> {
 
 fn ehlo_from_base_url() -> Option<String> {
     let base = std::env::var("CHARTER_BASE_URL").ok()?;
-    Url::parse(&base)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
+    Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_owned))
 }
 
 #[cfg(test)]

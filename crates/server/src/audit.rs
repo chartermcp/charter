@@ -17,11 +17,7 @@ pub(crate) fn http(state: &AppState, actor: &AuditSubject) -> Activity {
 }
 
 /// Console and other surfaces that hold a [`Principal`] rather than an [`AuditSubject`].
-pub(crate) fn for_principal(
-    state: &AppState,
-    principal: &Principal,
-    source: &'static str,
-) -> Activity {
+pub(crate) fn for_principal(state: &AppState, principal: &Principal, source: &'static str) -> Activity {
     let user = principal.user();
     let kind = if user.is_admin() { "admin" } else { "user" };
     Activity::new(

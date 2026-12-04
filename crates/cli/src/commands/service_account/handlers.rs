@@ -44,10 +44,7 @@ pub(super) async fn handle_create(
 }
 
 pub(super) async fn handle_list(users: &Users, json: bool) -> crate::Result<()> {
-    let rows = users
-        .list_without_credentials()
-        .await
-        .map_err(crate::CliError::from)?;
+    let rows = users.list_without_credentials().await.map_err(crate::CliError::from)?;
     if json {
         let payload: Vec<AccountJson<'_>> = rows.iter().map(AccountJson::from).collect();
         return crate::json::print(&payload);
@@ -111,12 +108,7 @@ pub(super) async fn handle_set_banned(
     Ok(())
 }
 
-pub(super) async fn handle_delete(
-    users: &Users,
-    activity: &Activity,
-    json: bool,
-    email: &str,
-) -> crate::Result<()> {
+pub(super) async fn handle_delete(users: &Users, activity: &Activity, json: bool, email: &str) -> crate::Result<()> {
     let row = keys::require_user(users, email, LS_COMMAND).await?;
     let removed = users.delete(row.id).await.map_err(crate::CliError::from)?;
     if removed {
@@ -135,11 +127,7 @@ pub(super) async fn handle_delete(
 /// The account a key belongs to: given on the command line, or picked from the
 /// accounts that exist. A lookup failure falls back to typing one, leaving
 /// `require_user` to report the real problem.
-async fn resolve_account_email(
-    users: &Users,
-    given: Option<&str>,
-    json: bool,
-) -> crate::Result<String> {
+async fn resolve_account_email(users: &Users, given: Option<&str>, json: bool) -> crate::Result<String> {
     if let Some(given) = given {
         return Ok(given.to_owned());
     }
@@ -195,18 +183,9 @@ pub(super) async fn handle_key(
             )
             .await
         }
-        KeyCommand::List { email } => {
-            keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await
-        }
+        KeyCommand::List { email } => keys::handle_key_list(users, api_keys, json, email, LS_COMMAND).await,
         KeyCommand::Revoke { id, .. } => {
-            keys::handle_key_revoke(
-                api_keys,
-                activity,
-                json,
-                *id,
-                "charter service-account key ls",
-            )
-            .await
+            keys::handle_key_revoke(api_keys, activity, json, *id, "charter service-account key ls").await
         }
     }
 }

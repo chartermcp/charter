@@ -9,8 +9,7 @@ use uuid::Uuid;
 use crate::db::{DbFilter, DbListQuery, DbRead, ReadPage};
 
 use crate::db::{
-    ConnectOptions, Database, DatabaseError, DatabaseResult as Result, Record, Transaction,
-    connect, safe_table_name,
+    ConnectOptions, Database, DatabaseError, DatabaseResult as Result, Record, Transaction, connect, safe_table_name,
 };
 
 /// A short, stable discriminator for a [`DatabaseError`], used as the
@@ -34,12 +33,7 @@ const fn error_kind(err: &DatabaseError) -> &'static str {
 /// stay identical. `table` is always `None` on the span/metric here: the table
 /// name is embedded in the caller's `sql` text, not passed structurally, so it
 /// can't be attached as a tag without parsing the statement.
-async fn run_execute<'e, E>(
-    executor: E,
-    sql: &str,
-    params: &[Value],
-    telemetry: &otel::Handle,
-) -> Result<Vec<Value>>
+async fn run_execute<'e, E>(executor: E, sql: &str, params: &[Value], telemetry: &otel::Handle) -> Result<Vec<Value>>
 where
     E: Executor<'e, Database = sqlx::Postgres>,
 {
@@ -164,10 +158,7 @@ impl Postgres {
             r#"UPDATE "{t}" SET deleted_at = NULL, updated_at = now()
                WHERE id = $1 AND deleted_at IS NOT NULL"#
         );
-        let result = sqlx::query(AssertSqlSafe(sql))
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        let result = sqlx::query(AssertSqlSafe(sql)).bind(id).execute(&self.pool).await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -175,10 +166,7 @@ impl Postgres {
     pub async fn hard_delete(&self, table: &str, id: Uuid) -> Result<bool> {
         let t = safe_table_name(table);
         let sql = format!(r#"DELETE FROM "{t}" WHERE id = $1"#);
-        let result = sqlx::query(AssertSqlSafe(sql))
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        let result = sqlx::query(AssertSqlSafe(sql)).bind(id).execute(&self.pool).await?;
         Ok(result.rows_affected() > 0)
     }
 }
@@ -255,9 +243,7 @@ impl Database for Postgres {
                     limit: 1,
                     offset: 0,
                 };
-                let rows =
-                    crate::db::query::run_list(&self.pool, table, &opts, std::slice::from_ref(&id))
-                        .await?;
+                let rows = crate::db::query::run_list(&self.pool, table, &opts, std::slice::from_ref(&id)).await?;
                 Ok(rows.into_iter().next())
             })
             .await;
@@ -302,12 +288,7 @@ impl Database for Postgres {
         out
     }
 
-    async fn list_by_ids(
-        &self,
-        table: &str,
-        ids: &[Uuid],
-        row_scope: &[DbFilter],
-    ) -> Result<Vec<Record>> {
+    async fn list_by_ids(&self, table: &str, ids: &[Uuid], row_scope: &[DbFilter]) -> Result<Vec<Record>> {
         let scope = self.telemetry.db_span(DbOperation::Select, Some(table));
         let started = Instant::now();
 
@@ -355,9 +336,7 @@ impl Database for Postgres {
                 }
                 let t = safe_table_name(table);
                 let sql = format!(r#"SELECT COUNT(*)::bigint FROM "{t}" WHERE deleted_at IS NULL"#);
-                let (c,): (i64,) = sqlx::query_as(AssertSqlSafe(sql))
-                    .fetch_one(&self.pool)
-                    .await?;
+                let (c,): (i64,) = sqlx::query_as(AssertSqlSafe(sql)).fetch_one(&self.pool).await?;
                 Ok(c)
             })
             .await;
@@ -383,9 +362,7 @@ impl Database for Postgres {
         let started = Instant::now();
 
         let out = scope
-            .run(crate::db::query::postgres::run_read(
-                &self.pool, table, query,
-            ))
+            .run(crate::db::query::postgres::run_read(&self.pool, table, query))
             .await;
 
         match &out {
@@ -406,20 +383,12 @@ impl Database for Postgres {
 
     /// Replace `data` wholesale. Partial-merge (PATCH) semantics are reconstructed
     /// by the caller, so backends needn't implement a jsonb merge operator.
-    async fn update(
-        &self,
-        table: &str,
-        id: Uuid,
-        data: &Value,
-        row_scope: &[DbFilter],
-    ) -> Result<Option<Record>> {
+    async fn update(&self, table: &str, id: Uuid, data: &Value, row_scope: &[DbFilter]) -> Result<Option<Record>> {
         let scope = self.telemetry.db_span(DbOperation::Update, Some(table));
         let started = Instant::now();
 
         let out = scope
-            .run(crate::db::query::run_update(
-                &self.pool, table, id, data, row_scope,
-            ))
+            .run(crate::db::query::run_update(&self.pool, table, id, data, row_scope))
             .await;
 
         match &out {
@@ -443,9 +412,7 @@ impl Database for Postgres {
         let started = Instant::now();
 
         let out = scope
-            .run(crate::db::query::run_delete(
-                &self.pool, table, id, row_scope,
-            ))
+            .run(crate::db::query::run_delete(&self.pool, table, id, row_scope))
             .await;
 
         match &out {
@@ -471,9 +438,7 @@ impl Database for Postgres {
         let started = Instant::now();
 
         let out = scope
-            .run(crate::db::query::run_scope_admits(
-                &self.pool, candidate, row_scope,
-            ))
+            .run(crate::db::query::run_scope_admits(&self.pool, candidate, row_scope))
             .await;
 
         if let Err(err) = &out {
@@ -489,11 +454,7 @@ impl Database for Postgres {
 
     /// Explodes the candidates server-side and returns the lowest offending
     /// ordinal, so a fifty-thousand-row import costs one statement.
-    async fn scope_rejects_any(
-        &self,
-        candidates: &[Value],
-        row_scope: &[DbFilter],
-    ) -> Result<Option<usize>> {
+    async fn scope_rejects_any(&self, candidates: &[Value], row_scope: &[DbFilter]) -> Result<Option<usize>> {
         let scope = self.telemetry.db_span(DbOperation::Select, None);
         let started = Instant::now();
 

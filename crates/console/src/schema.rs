@@ -16,10 +16,7 @@ use crate::components::checkbox::checkbox;
 use crate::components::input::input;
 use crate::components::label::label;
 use crate::components::select::select;
-use crate::host::{
-    ConsoleError, FieldFlags, FieldSettings, NewField, NewResource, ResourceSettings,
-    SchemaResource,
-};
+use crate::host::{ConsoleError, FieldFlags, FieldSettings, NewField, NewResource, ResourceSettings, SchemaResource};
 use crate::page_chrome::page_header;
 use crate::state::ConsoleState;
 use crate::ui::{explain, lift};
@@ -202,9 +199,7 @@ pub(crate) async fn edit_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result
 async fn render_new(cx: &Cx, draft: Draft) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
     match state.host.viewer(headers(cx)).await {
-        Ok(Some(viewer)) if viewer.operator => {
-            Ok(view! { cx => render_create(draft: draft) }.boxed())
-        }
+        Ok(Some(viewer)) if viewer.operator => Ok(view! { cx => render_create(draft: draft) }.boxed()),
         Ok(Some(_)) => Ok(view! { cx => render_absent() }.boxed()),
         Ok(None) | Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
         Err(err) => Err(lift(err)),

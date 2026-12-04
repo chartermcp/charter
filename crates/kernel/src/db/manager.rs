@@ -41,31 +41,16 @@ pub trait SchemaManager: Send + Sync {
     async fn drop_data_key_index(&self, table: &str, key: &str) -> Result<()>;
 
     /// Partial unique btree on several top-level jsonb keys (compound unique).
-    async fn ensure_compound_data_key_index(
-        &self,
-        table: &str,
-        keys: &[&str],
-        unique: bool,
-    ) -> Result<String>;
+    async fn ensure_compound_data_key_index(&self, table: &str, keys: &[&str], unique: bool) -> Result<String>;
 
     /// Btree expression index on a nested JSON path.
-    async fn ensure_data_path_index(
-        &self,
-        table: &str,
-        path: &[&str],
-        unique: bool,
-    ) -> Result<String>;
+    async fn ensure_data_path_index(&self, table: &str, path: &[&str], unique: bool) -> Result<String>;
 
     /// Create a `rel_` junction table in the standard resource shape.
     async fn ensure_junction_table(&self, name: &str) -> Result<String>;
 
     /// Partial unique index on a junction pair of jsonb FK keys.
-    async fn ensure_junction_pair_unique(
-        &self,
-        table: &str,
-        left_key: &str,
-        right_key: &str,
-    ) -> Result<String>;
+    async fn ensure_junction_pair_unique(&self, table: &str, left_key: &str, right_key: &str) -> Result<String>;
 
     /// Index name shared by ensure/drop data-key index helpers.
     fn data_key_index_name(&self, table: &str, key: &str) -> String;
@@ -143,11 +128,7 @@ pub(crate) fn data_key_index_sql(table: &str, key: &str, unique: bool) -> Result
     let escaped_key = escape_sql_literal(key)?;
     let index_name = Manager::data_key_index_name(table, key);
     let unique_kw = if unique { "UNIQUE " } else { "" };
-    let partial = if unique {
-        " WHERE deleted_at IS NULL"
-    } else {
-        ""
-    };
+    let partial = if unique { " WHERE deleted_at IS NULL" } else { "" };
     let sql = format!(
         r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{escaped_key}')){partial}"#
     );
@@ -252,12 +233,7 @@ impl Manager {
     /// Create a btree index on the given columns if it doesn't already exist.
     /// Table and column names go through `safe_table_name` to keep
     /// identifiers injection-safe.
-    pub async fn ensure_index(
-        &self,
-        table: &str,
-        columns: &[&str],
-        unique: bool,
-    ) -> Result<String> {
+    pub async fn ensure_index(&self, table: &str, columns: &[&str], unique: bool) -> Result<String> {
         let safe_table = safe_table_name(table);
         let safe_cols: Vec<String> = columns.iter().map(|c| safe_table_name(c)).collect();
         let cols_quoted = safe_cols
@@ -267,9 +243,7 @@ impl Manager {
             .join(", ");
         let index_name = safe_table_name(&format!("idx_{safe_table}_{}", safe_cols.join("_")));
         let unique_kw = if unique { "UNIQUE " } else { "" };
-        let sql = format!(
-            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ({cols_quoted})"#
-        );
+        let sql = format!(r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ({cols_quoted})"#);
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
@@ -285,12 +259,7 @@ impl Manager {
 
     /// Btree expression index on a single top-level jsonb key extracted as
     /// text: `((data->>'key'))`. Pass `unique` to enforce uniqueness on it.
-    pub async fn ensure_data_key_index(
-        &self,
-        table: &str,
-        key: &str,
-        unique: bool,
-    ) -> Result<String> {
+    pub async fn ensure_data_key_index(&self, table: &str, key: &str, unique: bool) -> Result<String> {
         let (index_name, sql) = data_key_index_sql(table, key, unique)?;
         if unique {
             sqlx::query(AssertSqlSafe(drop_data_key_index_sql(table, key)))
@@ -343,17 +312,11 @@ impl Manager {
     }
 
     /// Partial unique index on two jsonb FK keys of a junction table.
-    pub async fn ensure_junction_pair_unique(
-        &self,
-        table: &str,
-        left_key: &str,
-        right_key: &str,
-    ) -> Result<String> {
+    pub async fn ensure_junction_pair_unique(&self, table: &str, left_key: &str, right_key: &str) -> Result<String> {
         let safe_table = safe_table_name(table);
         let left = escape_sql_literal(left_key)?;
         let right = escape_sql_literal(right_key)?;
-        let index_name =
-            safe_table_name(&format!("idx_{safe_table}_{left_key}_{right_key}_unique"));
+        let index_name = safe_table_name(&format!("idx_{safe_table}_{left_key}_{right_key}_unique"));
         let sql = format!(
             r#"CREATE UNIQUE INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ((data->>'{left}'), (data->>'{right}')) WHERE deleted_at IS NULL"#
         );
@@ -365,16 +328,9 @@ impl Manager {
     ///
     /// Used for per-owner uniqueness (`name` + `user_id`). `keys` must be
     /// non-empty; each key is whitelist-checked like a single data-key index.
-    pub async fn ensure_compound_data_key_index(
-        &self,
-        table: &str,
-        keys: &[&str],
-        unique: bool,
-    ) -> Result<String> {
+    pub async fn ensure_compound_data_key_index(&self, table: &str, keys: &[&str], unique: bool) -> Result<String> {
         if keys.is_empty() {
-            return Err(Error::InvalidJsonKey(
-                "compound index needs at least one key".into(),
-            ));
+            return Err(Error::InvalidJsonKey("compound index needs at least one key".into()));
         }
         let safe_table = safe_table_name(table);
         let mut exprs = Vec::with_capacity(keys.len());
@@ -384,16 +340,9 @@ impl Manager {
             exprs.push(format!("(data->>'{escaped}')"));
             name_parts.push((*key).to_owned());
         }
-        let index_name = safe_table_name(&format!(
-            "idx_{safe_table}_data_{}_unique",
-            name_parts.join("_")
-        ));
+        let index_name = safe_table_name(&format!("idx_{safe_table}_data_{}_unique", name_parts.join("_")));
         let unique_kw = if unique { "UNIQUE " } else { "" };
-        let partial = if unique {
-            " WHERE deleted_at IS NULL"
-        } else {
-            ""
-        };
+        let partial = if unique { " WHERE deleted_at IS NULL" } else { "" };
         let sql = format!(
             r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" ({exprs}){partial}"#,
             exprs = exprs.join(", ")
@@ -405,16 +354,9 @@ impl Manager {
     /// Btree expression index on a nested jsonb path extracted as text.
     /// `["address", "city"]` indexes `data->'address'->>'city'`. Returns
     /// `InvalidJsonKey` if `path` is empty or any segment is empty.
-    pub async fn ensure_data_path_index(
-        &self,
-        table: &str,
-        path: &[&str],
-        unique: bool,
-    ) -> Result<String> {
+    pub async fn ensure_data_path_index(&self, table: &str, path: &[&str], unique: bool) -> Result<String> {
         if path.is_empty() {
-            return Err(Error::InvalidJsonKey(
-                "path must have at least one segment".into(),
-            ));
+            return Err(Error::InvalidJsonKey("path must have at least one segment".into()));
         }
         let safe_table = safe_table_name(table);
 
@@ -432,9 +374,7 @@ impl Manager {
         let suffix = path.join("_");
         let index_name = safe_table_name(&format!("idx_{safe_table}_data_{suffix}"));
         let unique_kw = if unique { "UNIQUE " } else { "" };
-        let sql = format!(
-            r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" (({expr}))"#
-        );
+        let sql = format!(r#"CREATE {unique_kw}INDEX IF NOT EXISTS "{index_name}" ON "{safe_table}" (({expr}))"#);
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;
         Ok(index_name)
     }
@@ -474,21 +414,11 @@ impl SchemaManager for Manager {
         Manager::drop_data_key_index(self, table, key).await
     }
 
-    async fn ensure_compound_data_key_index(
-        &self,
-        table: &str,
-        keys: &[&str],
-        unique: bool,
-    ) -> Result<String> {
+    async fn ensure_compound_data_key_index(&self, table: &str, keys: &[&str], unique: bool) -> Result<String> {
         Manager::ensure_compound_data_key_index(self, table, keys, unique).await
     }
 
-    async fn ensure_data_path_index(
-        &self,
-        table: &str,
-        path: &[&str],
-        unique: bool,
-    ) -> Result<String> {
+    async fn ensure_data_path_index(&self, table: &str, path: &[&str], unique: bool) -> Result<String> {
         Manager::ensure_data_path_index(self, table, path, unique).await
     }
 
@@ -496,12 +426,7 @@ impl SchemaManager for Manager {
         Manager::ensure_junction_table(self, name).await
     }
 
-    async fn ensure_junction_pair_unique(
-        &self,
-        table: &str,
-        left_key: &str,
-        right_key: &str,
-    ) -> Result<String> {
+    async fn ensure_junction_pair_unique(&self, table: &str, left_key: &str, right_key: &str) -> Result<String> {
         Manager::ensure_junction_pair_unique(self, table, left_key, right_key).await
     }
 
@@ -519,10 +444,7 @@ mod tests {
     // computing different names for the same `(table, key)` pair.
     #[test]
     fn ensure_and_drop_compute_the_same_index_name() {
-        assert_eq!(
-            Manager::data_key_index_name("posts", "slug"),
-            "idx_posts_data_slug"
-        );
+        assert_eq!(Manager::data_key_index_name("posts", "slug"), "idx_posts_data_slug");
     }
 
     #[test]

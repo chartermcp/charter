@@ -60,13 +60,7 @@ impl Activity {
     ///
     /// A non-object `extra` is ignored. `source` is always set, and `extra`
     /// wins when it uses the same key.
-    pub async fn record_with(
-        &self,
-        action: impl Into<String>,
-        object: Entity,
-        data: Value,
-        extra: Value,
-    ) {
+    pub async fn record_with(&self, action: impl Into<String>, object: Entity, data: Value, extra: Value) {
         let action = action.into();
         let rec = AppendRecord {
             action: action.clone(),
@@ -123,10 +117,7 @@ impl Ledger for RecordingLedger {
         if self.fail {
             return Err(crate::ledger::Error::Backend("down".to_owned()));
         }
-        self.records
-            .lock()
-            .expect("recording ledger lock")
-            .push(record);
+        self.records.lock().expect("recording ledger lock").push(record);
         Ok(crate::ledger::LedgerRecord {
             id: uuid::Uuid::nil(),
             action: String::new(),
@@ -185,20 +176,13 @@ mod tests {
             label: Some("posts".to_owned()),
         };
         activity
-            .record(
-                "resource.created",
-                object,
-                json!({ "after": { "name": "posts" } }),
-            )
+            .record("resource.created", object, json!({ "after": { "name": "posts" } }))
             .await;
 
         let rows = ledger.records.lock().expect("lock");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].action, "resource.created");
-        assert_eq!(
-            rows[0].subject.as_ref().map(|s| s.kind.as_str()),
-            Some("cli")
-        );
+        assert_eq!(rows[0].subject.as_ref().map(|s| s.kind.as_str()), Some("cli"));
         assert_eq!(
             rows[0].subject.as_ref().map(|s| s.id.as_str()),
             Some("resources create")

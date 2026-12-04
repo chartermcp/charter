@@ -25,9 +25,7 @@ use sqlx::Row;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-use common::{
-    FieldSpec, PermSpec, mint_api_key, register_resource, seed_admin_key, seed_user, start_db,
-};
+use common::{FieldSpec, PermSpec, mint_api_key, register_resource, seed_admin_key, seed_user, start_db};
 
 /// These tests serve on an ephemeral loopback port, so the built-in development
 /// signing key is available without `COOKIE_SIGNING_KEY` in the environment.
@@ -40,11 +38,7 @@ const LOCAL_PROFILE: server::RuntimeProfile = server::RuntimeProfile {
 /// outermost) on an ephemeral port, and return its base URL. Plain `server::router(state)`
 /// never runs the otel HTTP middleware.
 async fn spawn(state: server::AppState) -> String {
-    serve(otel::instrument(
-        server::router(state.clone()),
-        state.telemetry(),
-    ))
-    .await
+    serve(otel::instrument(server::router(state.clone()), state.telemetry())).await
 }
 
 /// As [`spawn`], but with the admin-gated `/registry` registry CRUD merged in — the
@@ -55,9 +49,7 @@ async fn spawn_with_registry(state: server::AppState) -> String {
 }
 
 async fn serve(app: axum::Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral port");
     let address = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
         // `with_connect_info` mirrors `charter serve`'s wiring: the sign-in
@@ -309,11 +301,10 @@ async fn a_mutation_stamps_trace_context_on_the_dispatched_webhook_job() {
         .expect("POST /v1/widgets completes");
     assert_eq!(response.status(), 201);
 
-    let row =
-        sqlx::query("SELECT payload FROM metadata_queue_jobs WHERE job_type = 'webhooks.deliver'")
-            .fetch_one(pool)
-            .await
-            .expect("webhook delivery job row");
+    let row = sqlx::query("SELECT payload FROM metadata_queue_jobs WHERE job_type = 'webhooks.deliver'")
+        .fetch_one(pool)
+        .await
+        .expect("webhook delivery job row");
     let payload: Value = row.try_get("payload").expect("payload column");
     let trace = payload.get("trace").expect("payload carries a `trace` key");
 
@@ -321,10 +312,7 @@ async fn a_mutation_stamps_trace_context_on_the_dispatched_webhook_job() {
     // this only proves `dispatch_event` calls `telemetry.trace_context()` once and the
     // (here `None`) value round-trips through `queue_jobs.payload`. A live `traceparent`
     // needs a real `otel::Otel` handle (`OTEL_EXPORTER_OTLP_ENDPOINT` set).
-    assert!(
-        trace.is_null(),
-        "trace is None end-to-end without a live Otel handle"
-    );
+    assert!(trace.is_null(), "trace is None end-to-end without a live Otel handle");
 }
 
 #[tokio::test]
@@ -416,10 +404,7 @@ async fn an_audited_mutation_emits_a_ledger_db_span() {
         .into_iter()
         .filter(|e| match e {
             otel::testing::Event::Counter { name, attrs, .. } => {
-                name == "charter.db.queries"
-                    && attrs
-                        .iter()
-                        .any(|(k, v)| k == "db.sql.table" && v == "ledger")
+                name == "charter.db.queries" && attrs.iter().any(|(k, v)| k == "db.sql.table" && v == "ledger")
             }
             otel::testing::Event::Histogram { .. }
             | otel::testing::Event::Gauge { .. }
@@ -473,8 +458,8 @@ async fn an_admin_registry_create_appends_resource_created_for_that_admin() {
     let pool = &test_db.pool;
     let bearer = format!("Bearer {}", seed_admin_key(pool).await);
 
-    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE)
-        .expect("auth config from env");
+    let state =
+        server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE).expect("auth config from env");
     let base_url = spawn_with_registry(state).await;
 
     let response = reqwest::Client::new()
@@ -528,9 +513,7 @@ async fn a_registry_not_found_tags_the_wire_error_code_on_the_span() {
     assert_eq!(response.status(), 404);
 
     let body: Value = response.json().await.expect("json body");
-    let wire_code = body["errors"][0]["code"]
-        .as_str()
-        .expect("error code in body");
+    let wire_code = body["errors"][0]["code"].as_str().expect("error code in body");
     assert_eq!(wire_code, "not_found");
 
     let span = recorder
@@ -562,9 +545,7 @@ async fn a_failed_sign_in_tags_the_auth_span_with_its_error_code() {
     assert_eq!(response.status(), 401);
 
     let body: Value = response.json().await.expect("json body");
-    let wire_code = body["errors"][0]["code"]
-        .as_str()
-        .expect("error code in body");
+    let wire_code = body["errors"][0]["code"].as_str().expect("error code in body");
     assert_eq!(wire_code, "invalid_credentials");
 
     let span = recorder
@@ -631,13 +612,9 @@ async fn a_data_plane_conflict_tags_the_wire_error_code_on_the_span() {
     assert_eq!(second.status(), 409);
 
     let resp_body: Value = second.json().await.expect("json body");
-    let wire_code = resp_body["errors"][0]["code"]
-        .as_str()
-        .expect("error code in body");
+    let wire_code = resp_body["errors"][0]["code"].as_str().expect("error code in body");
     assert_eq!(wire_code, "conflict");
-    let detail = resp_body["errors"][0]["detail"]
-        .as_str()
-        .unwrap_or_default();
+    let detail = resp_body["errors"][0]["detail"].as_str().unwrap_or_default();
     assert!(
         detail.contains("name") && !detail.contains("Only One"),
         "column named, value omitted: {detail}"

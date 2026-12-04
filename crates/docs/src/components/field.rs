@@ -58,10 +58,7 @@ impl FieldLegendVariant {
 /// its controls together. Classes are appended to the component's classes,
 /// as with the other field components.
 #[component]
-pub async fn field_set(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_set(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <fieldset
             class=(class!("flex min-w-0 flex-col gap-5", attrs.remove("class")))
@@ -91,10 +88,7 @@ pub async fn field_legend(
 
 /// A stack of fields, with a container for responsive field layouts.
 #[component]
-pub async fn field_group(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_group(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!(
@@ -141,10 +135,7 @@ pub async fn field(
 
 /// A flexible column grouping a field's label, control, or supporting text.
 #[component]
-pub async fn field_content(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!("flex min-w-0 flex-1 flex-col gap-1.5", attrs.remove("class")))
@@ -159,10 +150,7 @@ pub async fn field_content(
 ///
 /// Pass `for` to associate the label with a control's `id`.
 #[component]
-pub async fn field_label(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_label(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         label(
             attrs: attributes! {
@@ -182,10 +170,7 @@ pub async fn field_label(
 
 /// Label-sized text that does not label a control. Use [`field_label`] for that.
 #[component]
-pub async fn field_title(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_title(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!("text-sm leading-snug font-medium", attrs.remove("class")))
@@ -198,10 +183,7 @@ pub async fn field_title(
 
 /// Supporting text. Give it an `id` referenced by the control's `aria-describedby`.
 #[component]
-pub async fn field_description(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_description(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <p
             class=(class!(
@@ -217,10 +199,7 @@ pub async fn field_description(
 
 /// A decorative divider with optional text between sections of a form.
 #[component]
-pub async fn field_separator(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_separator(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!(
@@ -240,10 +219,7 @@ pub async fn field_separator(
 /// control's `aria-describedby`, and set `aria-invalid="true"` on the control.
 /// Child content can be a message or a list of messages.
 #[component]
-pub async fn field_error(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn field_error(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             role="alert"

@@ -14,10 +14,7 @@ use crate::services::auth::cookies;
 use crate::services::auth::error::AuthError;
 use crate::state::AppState;
 
-pub(crate) async fn handler(
-    State(state): State<AppState>,
-    jar: SignedCookieJar,
-) -> Result<Response, AuthError> {
+pub(crate) async fn handler(State(state): State<AppState>, jar: SignedCookieJar) -> Result<Response, AuthError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "session", "auth", async {
         let Some(token) = cookies::read_session(&jar) else {
@@ -53,8 +50,7 @@ pub(crate) async fn handler(
             );
         }
 
-        let doc: Document<Value> =
-            Document::new(data).with_included(vec![resource("user", user_id, &user)]);
+        let doc: Document<Value> = Document::new(data).with_included(vec![resource("user", user_id, &user)]);
 
         Ok(doc.into_response_with(StatusCode::OK))
     })

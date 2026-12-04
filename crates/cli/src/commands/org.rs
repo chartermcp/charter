@@ -52,9 +52,7 @@ struct OrgOut<'a> {
 impl OrgArgs {
     pub(crate) fn run(&self, ctx: &Ctx) -> crate::Result<()> {
         let database_url = crate::settings::database_url()?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(self.dispatch(ctx, database_url))
     }
 
@@ -67,10 +65,7 @@ impl OrgArgs {
         let orgs = Organizations::new(db);
         match &self.command {
             OrgCommand::List { limit, offset } => {
-                let rows = orgs
-                    .list(*limit, *offset)
-                    .await
-                    .map_err(crate::CliError::from)?;
+                let rows = orgs.list(*limit, *offset).await.map_err(crate::CliError::from)?;
                 if ctx.json {
                     let items: Vec<_> = rows
                         .iter()
@@ -112,9 +107,7 @@ impl OrgArgs {
                 let org = if let Ok(id) = Uuid::parse_str(id_or_slug) {
                     orgs.get(id).await.map_err(crate::CliError::from)?
                 } else {
-                    orgs.find_by_slug(id_or_slug)
-                        .await
-                        .map_err(crate::CliError::from)?
+                    orgs.find_by_slug(id_or_slug).await.map_err(crate::CliError::from)?
                 };
                 let Some(org) = org else {
                     return Err(crate::CliError::not_found(
@@ -129,11 +122,7 @@ impl OrgArgs {
                         slug: &org.slug,
                     })?;
                 } else {
-                    crate::table::key_values(&[
-                        ("ID", org.id.to_string()),
-                        ("SLUG", org.slug),
-                        ("NAME", org.name),
-                    ])?;
+                    crate::table::key_values(&[("ID", org.id.to_string()), ("SLUG", org.slug), ("NAME", org.name)])?;
                 }
             }
         }
@@ -156,9 +145,5 @@ fn slugify(name: &str) -> String {
     while out.ends_with('-') {
         out.pop();
     }
-    if out.is_empty() {
-        "org".to_owned()
-    } else {
-        out
-    }
+    if out.is_empty() { "org".to_owned() } else { out }
 }

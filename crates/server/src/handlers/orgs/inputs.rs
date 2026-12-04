@@ -9,9 +9,7 @@ use serde::Deserialize;
 pub(crate) fn optional_org_role(role: Option<&str>) -> OrgRole {
     role.map(str::trim)
         .filter(|s| !s.is_empty())
-        .map_or(OrgRole::Member, |raw| {
-            OrgRole::parse(raw).unwrap_or(OrgRole::Member)
-        })
+        .map_or(OrgRole::Member, |raw| OrgRole::parse(raw).unwrap_or(OrgRole::Member))
 }
 
 /// Required `role` on set-role bodies after [`Validate`] has run.
@@ -29,18 +27,10 @@ impl Validate for AddMemberBody {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         v.check("email", &self.email.trim(), |e| email_rule(e));
-        if let Some(raw) = self
-            .role
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        if let Some(raw) = self.role.as_deref().map(str::trim).filter(|s| !s.is_empty())
             && OrgRole::parse(raw).is_none()
         {
-            v.push(
-                "role",
-                "invalid_value",
-                "role must be owner, admin, or member",
-            );
+            v.push("role", "invalid_value", "role must be owner, admin, or member");
         }
         v.finish()
     }
@@ -56,11 +46,7 @@ impl Validate for SetRoleBody {
         let mut v = Validator::new();
         v.check("role", &self.role.as_str(), |s| required_str(s));
         if OrgRole::parse(self.role.trim()).is_none() {
-            v.push(
-                "role",
-                "invalid_value",
-                "role must be owner, admin, or member",
-            );
+            v.push("role", "invalid_value", "role must be owner, admin, or member");
         }
         v.finish()
     }
@@ -75,15 +61,8 @@ pub(crate) struct CreateInviteBody {
 impl Validate for CreateInviteBody {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
-        v.check("email", &self.email.trim().to_ascii_lowercase(), |e| {
-            email_rule(e)
-        });
-        if let Some(raw) = self
-            .role
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        v.check("email", &self.email.trim().to_ascii_lowercase(), |e| email_rule(e));
+        if let Some(raw) = self.role.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             match OrgRole::parse(raw) {
                 None => {
                     v.push("role", "invalid_value", "role must be admin or member");
@@ -129,9 +108,7 @@ impl Validate for UpsertSsoBody {
         let mut v = Validator::new();
         v.check("issuer", &self.issuer.trim(), |s| required_str(s))
             .check("clientId", &self.client_id.trim(), |s| required_str(s))
-            .check("clientSecret", &self.client_secret.trim(), |s| {
-                required_str(s)
-            });
+            .check("clientSecret", &self.client_secret.trim(), |s| required_str(s));
         if self.enabled.unwrap_or(false) {
             let non_empty = self.domains.iter().any(|d| !d.trim().is_empty());
             if !non_empty {
@@ -156,11 +133,7 @@ impl Validate for CreateOrgBody {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
         v.check("name", &self.name.trim(), |n| required_str(n));
-        if let Some(slug) = self
-            .slug
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        if let Some(slug) = self.slug.as_deref().map(str::trim).filter(|s| !s.is_empty())
             && slug.contains(' ')
         {
             v.push("slug", "invalid_value", "slug cannot contain spaces");

@@ -49,10 +49,7 @@ pub(crate) async fn list(State(state): State<AppState>) -> Result<Collection, Me
     .await
 }
 
-pub(crate) async fn get(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> Result<Document, MetadataError> {
+pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "resources", async {
         let row = kernel::registry::Resources::new(state.db())
@@ -73,8 +70,7 @@ pub(crate) async fn create(
 ) -> Result<impl IntoResponse, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "create", "resources", async {
-        let resources = kernel::registry::Resources::new(state.db())
-            .with_activity(crate::audit::http(&state, &actor));
+        let resources = kernel::registry::Resources::new(state.db()).with_activity(crate::audit::http(&state, &actor));
         let row = kernel::registry::create_resource(&resources, body).await?;
         // Guards the delete-then-recreate-within-TTL race, where a stale
         // entry may sit under the old resource's UUID key, not the name.
@@ -94,8 +90,7 @@ pub(crate) async fn update(
 ) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "update", "resources", async {
-        let resources = kernel::registry::Resources::new(state.db())
-            .with_activity(crate::audit::http(&state, &actor));
+        let resources = kernel::registry::Resources::new(state.db()).with_activity(crate::audit::http(&state, &actor));
         let row = kernel::registry::update_resource(&resources, id, body)
             .await?
             .ok_or(MetadataError::NotFound)?;

@@ -84,29 +84,18 @@ mod tests {
 
     #[test]
     fn format_defaults_to_json() {
-        let args = OnlyDumpCli::try_parse_from(["dump-cli"])
-            .expect("parse")
-            .args;
+        let args = OnlyDumpCli::try_parse_from(["dump-cli"]).expect("parse").args;
         assert_eq!(args.format, DumpCliFormat::Json);
         assert!(args.output.is_none());
     }
 
     #[test]
     fn markdown_format_and_output_parse() {
-        let args = OnlyDumpCli::try_parse_from([
-            "dump-cli",
-            "--format",
-            "markdown",
-            "--output",
-            "/tmp/cli.md",
-        ])
-        .expect("parse")
-        .args;
+        let args = OnlyDumpCli::try_parse_from(["dump-cli", "--format", "markdown", "--output", "/tmp/cli.md"])
+            .expect("parse")
+            .args;
         assert_eq!(args.format, DumpCliFormat::Markdown);
-        assert_eq!(
-            args.output.as_deref(),
-            Some(std::path::Path::new("/tmp/cli.md"))
-        );
+        assert_eq!(args.output.as_deref(), Some(std::path::Path::new("/tmp/cli.md")));
     }
 
     #[test]

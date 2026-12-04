@@ -97,10 +97,7 @@ const MOTION: StaticClass = class!(
 /// Pass the dialog's sections as children. To override its maximum width, use a more
 /// specific class such as `[&]:max-w-xl` in `attrs`, or edit the component's classes.
 #[component]
-pub async fn dialog_content(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn dialog_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div class=(class!(CONTENT, MOTION, attrs.remove("class"))) (attrs)>
             (child)
@@ -111,10 +108,7 @@ pub async fn dialog_content(
 /// The opening section of a [`dialog_content`], stacking a [`dialog_title`]
 /// and an optional [`dialog_description`].
 #[component]
-pub async fn dialog_header(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn dialog_header(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div class=(class!("flex flex-col gap-1.5", attrs.remove("class"))) (attrs)>
             (child)
@@ -124,10 +118,7 @@ pub async fn dialog_header(
 
 /// The heading of a [`dialog`], rendered as an `<h2>`.
 #[component]
-pub async fn dialog_title(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn dialog_title(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <h2
             class=(class!("text-lg leading-none font-semibold", attrs.remove("class")))
@@ -140,10 +131,7 @@ pub async fn dialog_title(
 
 /// Text that explains the dialog's purpose or requested action.
 #[component]
-pub async fn dialog_description(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn dialog_description(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <p
             class=(class!("text-sm text-muted-foreground", attrs.remove("class")))
@@ -157,10 +145,7 @@ pub async fn dialog_description(
 /// A row of actions aligned to the right of the dialog. Actions wrap when they do not
 /// fit.
 #[component]
-pub async fn dialog_footer(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn dialog_footer(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!(

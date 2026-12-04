@@ -7,9 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::db::{
-    DatabaseError, DatabaseResult, DbFilter, DbListQuery, DbRead, ReadPage, ReadRow, Record,
-};
+use crate::db::{DatabaseError, DatabaseResult, DbFilter, DbListQuery, DbRead, ReadPage, ReadRow, Record};
 
 /// DML surface over tables in the standard shape, agnostic to the backing store.
 ///
@@ -30,24 +28,14 @@ pub trait Database: Send + Sync {
     async fn insert(&self, table: &str, data: &Value) -> DatabaseResult<Record>;
 
     /// Fetch a single live row by id, or `None` if `scope` excludes it.
-    async fn get(
-        &self,
-        table: &str,
-        id: Uuid,
-        scope: &[DbFilter],
-    ) -> DatabaseResult<Option<Record>>;
+    async fn get(&self, table: &str, id: Uuid, scope: &[DbFilter]) -> DatabaseResult<Option<Record>>;
 
     /// Filter, sort, and paginate (all carried in `query`).
     async fn list(&self, table: &str, query: &DbListQuery) -> DatabaseResult<Vec<Record>>;
 
     /// Bulk-fetch live rows by id. The returned `Vec` MAY be shorter than `ids`
     /// — missing, soft-deleted, and out-of-scope rows are dropped.
-    async fn list_by_ids(
-        &self,
-        table: &str,
-        ids: &[Uuid],
-        scope: &[DbFilter],
-    ) -> DatabaseResult<Vec<Record>>;
+    async fn list_by_ids(&self, table: &str, ids: &[Uuid], scope: &[DbFilter]) -> DatabaseResult<Vec<Record>>;
 
     /// Count rows: `None` counts every live row; `Some` counts rows matching the
     /// query's `filters` (ignoring its limit/offset/sort).
@@ -87,9 +75,7 @@ pub trait Database: Send + Sync {
             });
         }
         let Some(id) = query.id else {
-            return Err(DatabaseError::Internal(
-                "show read is missing an id".to_owned(),
-            ));
+            return Err(DatabaseError::Internal("show read is missing an id".to_owned()));
         };
         let rows = self
             .get(table, id, &query.filters)
@@ -106,13 +92,7 @@ pub trait Database: Send + Sync {
 
     /// Replace a live row's `data` wholesale. `None` when no live row in
     /// `scope` has that id.
-    async fn update(
-        &self,
-        table: &str,
-        id: Uuid,
-        data: &Value,
-        scope: &[DbFilter],
-    ) -> DatabaseResult<Option<Record>>;
+    async fn update(&self, table: &str, id: Uuid, data: &Value, scope: &[DbFilter]) -> DatabaseResult<Option<Record>>;
 
     /// Soft-delete a live row (sets `deleted_at`). Returns whether a row changed.
     async fn delete(&self, table: &str, id: Uuid, scope: &[DbFilter]) -> DatabaseResult<bool>;
@@ -128,11 +108,7 @@ pub trait Database: Send + Sync {
     ///
     /// The default walks `scope_admits` one candidate at a time; a backend that
     /// can check a batch in one statement should override it.
-    async fn scope_rejects_any(
-        &self,
-        candidates: &[Value],
-        scope: &[DbFilter],
-    ) -> DatabaseResult<Option<usize>> {
+    async fn scope_rejects_any(&self, candidates: &[Value], scope: &[DbFilter]) -> DatabaseResult<Option<usize>> {
         for (index, candidate) in candidates.iter().enumerate() {
             if !self.scope_admits(candidate, scope).await? {
                 return Ok(Some(index));
@@ -172,11 +148,7 @@ pub trait Transaction: Send {
 pub trait DatabaseExt: Database {
     /// Run a statement and deserialize each (single-jsonb-column) row into
     /// `T`. A shape mismatch surfaces as [`DatabaseError::Internal`].
-    async fn query_as<T: DeserializeOwned>(
-        &self,
-        sql: &str,
-        params: &[Value],
-    ) -> DatabaseResult<Vec<T>> {
+    async fn query_as<T: DeserializeOwned>(&self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<T>> {
         self.execute(sql, params)
             .await?
             .into_iter()
@@ -193,11 +165,7 @@ impl<D: Database + ?Sized> DatabaseExt for D {}
 #[async_trait::async_trait]
 pub trait TransactionExt: Transaction {
     /// Run a statement and deserialize each (single-jsonb-column) row into `T`.
-    async fn query_as<T: DeserializeOwned>(
-        &mut self,
-        sql: &str,
-        params: &[Value],
-    ) -> DatabaseResult<Vec<T>> {
+    async fn query_as<T: DeserializeOwned>(&mut self, sql: &str, params: &[Value]) -> DatabaseResult<Vec<T>> {
         self.execute(sql, params)
             .await?
             .into_iter()

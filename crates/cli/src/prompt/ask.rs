@@ -13,7 +13,10 @@ type Validator<T> = Box<dyn Fn(&T) -> Result<(), String>>;
 /// `IpAddr` and your own types all work. Parsing happens inside the retry loop,
 /// so a typo re-prompts instead of erroring out.
 ///
-/// ```no_run
+/// The sample is not compiled: `prompt` is private, and merged doctests cannot
+/// import it.
+///
+/// ```ignore
 /// # use crate::prompt::Ask;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let name = Ask::text("Project name").default("charter").interact()?;
@@ -79,9 +82,12 @@ where
     }
 
     /// Like [`Ask::default`], but you supply the text shown in the prompt.
-    /// Use this for types without a [`Display`] impl:
+    /// Use this for types without a [`Display`] impl.
     ///
-    /// ```no_run
+    /// The sample is not compiled: `prompt` is private, and merged doctests cannot
+    /// import it.
+    ///
+    /// ```ignore
     /// # use crate::prompt::Ask;
     /// # use std::path::PathBuf;
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -121,11 +127,7 @@ where
     }
 
     /// Run against arbitrary streams. This is what the tests use.
-    pub(crate) fn interact_on(
-        mut self,
-        reader: &mut dyn BufRead,
-        writer: &mut dyn Write,
-    ) -> Result<T> {
+    pub(crate) fn interact_on(mut self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<T> {
         let prompt = match &self.default_label {
             Some(label) => format!("{} [{}]: ", self.message, label),
             None => format!("{}: ", self.message),

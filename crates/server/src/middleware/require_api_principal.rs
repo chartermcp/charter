@@ -25,11 +25,7 @@ use crate::state::AppState;
 /// 2. Request extensions — rmcp forwards `Parts` into tool call extensions so
 ///    handlers can require the Bearer principal to match the session owner
 ///    (task-locals do not reach the session worker).
-pub(crate) async fn require_api_principal(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
+pub(crate) async fn require_api_principal(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let (mut parts, body) = req.into_parts();
 
     let Some(token) = bearer_token::parse(&parts.headers) else {
@@ -56,9 +52,7 @@ pub(crate) async fn require_api_principal(
 const fn auth_method_of(principal: &Principal) -> otel::AuthMethod {
     match principal {
         Principal::ApiKey { .. } => otel::AuthMethod::ApiKey,
-        Principal::AccessToken { claims, .. } => {
-            crate::handlers::auth::principal::access_token_auth_method(claims)
-        }
+        Principal::AccessToken { claims, .. } => crate::handlers::auth::principal::access_token_auth_method(claims),
         Principal::Session { .. } => otel::AuthMethod::Session,
     }
 }

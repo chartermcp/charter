@@ -20,11 +20,7 @@ pub(crate) fn slugify(name: &str) -> String {
     while out.ends_with('-') {
         out.pop();
     }
-    if out.is_empty() {
-        "org".to_owned()
-    } else {
-        out
-    }
+    if out.is_empty() { "org".to_owned() } else { out }
 }
 
 pub(crate) fn forbidden(detail: &str) -> axum::response::Response {
@@ -65,9 +61,7 @@ pub(crate) async fn require_org_manager(
     let Some(member) = member else {
         return Err(Box::new(forbidden("not a member of this organization")));
     };
-    let role = member
-        .role()
-        .ok_or_else(|| Box::new(forbidden("invalid org role")))?;
+    let role = member.role().ok_or_else(|| Box::new(forbidden("invalid org role")))?;
     if manage && !role.can_manage() {
         return Err(Box::new(forbidden("org owner or admin required")));
     }

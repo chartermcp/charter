@@ -26,15 +26,9 @@ pub(crate) async fn authorize(
             .auth()
             .oauth_authorize(&provider_param, query.callback_url.as_deref())?;
 
-        let state_jar =
-            oauth_state::set_state(state_jar, &outcome.state_cookie, outcome.cookie_secure);
+        let state_jar = oauth_state::set_state(state_jar, &outcome.state_cookie, outcome.cookie_secure);
 
-        Ok((
-            StatusCode::FOUND,
-            [(header::LOCATION, outcome.location)],
-            state_jar,
-        )
-            .into_response())
+        Ok((StatusCode::FOUND, [(header::LOCATION, outcome.location)], state_jar).into_response())
     })
     .await
 }
@@ -52,11 +46,7 @@ pub(crate) async fn callback(
         let secure = state.auth().config().cookie_secure;
         let saved = oauth_state::read_state(&state_jar);
 
-        match state
-            .auth()
-            .oauth_callback(&provider_param, &query, saved)
-            .await?
-        {
+        match state.auth().oauth_callback(&provider_param, &query, saved).await? {
             CallbackOutcome::Redirect {
                 location,
                 session_token,
@@ -67,13 +57,7 @@ pub(crate) async fn callback(
                 let jar = cookies::set_session(jar, session_token, expires_at, secure);
                 let jar = cookies::set_access(jar, access_token, access_expires_at, secure);
                 let state_jar = oauth_state::clear_state(state_jar, secure);
-                Ok((
-                    StatusCode::FOUND,
-                    [(header::LOCATION, location)],
-                    jar,
-                    state_jar,
-                )
-                    .into_response())
+                Ok((StatusCode::FOUND, [(header::LOCATION, location)], jar, state_jar).into_response())
             }
             CallbackOutcome::Reject => {
                 // Clear the state cookie so it can't be replayed against a future callback.

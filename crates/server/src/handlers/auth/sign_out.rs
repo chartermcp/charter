@@ -28,10 +28,7 @@ pub(crate) async fn handler(
 }
 
 /// Delete the session named by the cookie, if it still exists, and clear it.
-pub(crate) async fn end(
-    state: &AppState,
-    jar: SignedCookieJar,
-) -> Result<SignedCookieJar, AuthError> {
+pub(crate) async fn end(state: &AppState, jar: SignedCookieJar) -> Result<SignedCookieJar, AuthError> {
     let auth = state.auth();
     if let Some(token) = cookies::read_session(&jar) {
         // Idempotent — a request without a live session is a no-op.

@@ -44,12 +44,7 @@ impl Ledger for NoopLedger {
         })
     }
 
-    async fn list(
-        &self,
-        _filter: &LedgerFilter,
-        _limit: i64,
-        _offset: i64,
-    ) -> Result<Vec<LedgerRecord>> {
+    async fn list(&self, _filter: &LedgerFilter, _limit: i64, _offset: i64) -> Result<Vec<LedgerRecord>> {
         Ok(Vec::new())
     }
 

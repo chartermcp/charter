@@ -62,10 +62,8 @@ fn into_jsonapi_response<T: Serialize>(status: StatusCode, body: T) -> Response 
     let bytes = serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec());
     let mut resp = Response::new(bytes.into());
     *resp.status_mut() = status;
-    resp.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
-    );
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(JSONAPI_CONTENT_TYPE));
     resp
 }
 

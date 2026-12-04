@@ -12,12 +12,7 @@ pub(crate) struct LogTransport;
 #[async_trait]
 impl Transport for LogTransport {
     async fn send(&self, message: &OutboundMessage) -> Result<(), TransportError> {
-        let to: Vec<&str> = message
-            .envelope
-            .to
-            .iter()
-            .map(|a| a.email.as_str())
-            .collect();
+        let to: Vec<&str> = message.envelope.to.iter().map(|a| a.email.as_str()).collect();
         tracing::info!(
             mail.to = ?to,
             mail.from = %message.from.email,

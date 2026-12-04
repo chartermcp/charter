@@ -6,10 +6,7 @@ use topcoat::view::{Attributes, Child, View, class, component, view};
 /// Classes are appended to the `<pre>`. Other attributes are forwarded to the
 /// inner `<code>`.
 #[component]
-pub async fn code(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn code(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     let pre_class = attrs.remove("class");
     Ok(view! {
         <pre class=(class!("docs-code", pre_class))>

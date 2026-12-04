@@ -66,9 +66,7 @@ impl FieldType {
             Self::Number => SqlKind::Number,
             Self::Boolean => SqlKind::Boolean,
             Self::Datetime | Self::Timestamp => SqlKind::Timestamp,
-            Self::String | Self::Text | Self::Uuid | Self::Enum | Self::Relation | Self::Json => {
-                SqlKind::Text
-            }
+            Self::String | Self::Text | Self::Uuid | Self::Enum | Self::Relation | Self::Json => SqlKind::Text,
         }
     }
 

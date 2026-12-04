@@ -9,40 +9,31 @@
 
 #![cfg_attr(
     test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::str_to_string,
-    )
+    allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::str_to_string,)
 )]
 
 mod api;
 mod service;
 
 pub use api::{
-    ApiService, CreateRecordParams, CreateRecordResult, DeleteRecordParams, DeleteRecordResult,
-    UpdateRecordParams, UpdateRecordResult, allowed_hosts_for_base_url, tools as api_tools,
+    ApiService, CreateRecordParams, CreateRecordResult, DeleteRecordParams, DeleteRecordResult, UpdateRecordParams,
+    UpdateRecordResult, allowed_hosts_for_base_url, tools as api_tools,
 };
 pub use service::{
-    AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams,
-    DatabaseService, DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteResult,
-    DeleteWebhookParams, DetachFieldParams, FieldOut, FilterOp, FilterParam, GetRecordParams,
-    GetRecordResult, GetUserParams, GetUserResult, GetWebhookParams, GetWebhookResult,
-    GrantPermissionParams, ListRecordsParams, ListRecordsResult, ListResourceFieldsParams,
-    ListResourceFieldsResult, ListUsersParams, ListUsersResult, ListWebhooksResult, PermissionOut,
-    RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection, SortParam, ToolGroup,
+    AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams, DatabaseService,
+    DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteResult, DeleteWebhookParams,
+    DetachFieldParams, FieldOut, FilterOp, FilterParam, GetRecordParams, GetRecordResult, GetUserParams, GetUserResult,
+    GetWebhookParams, GetWebhookResult, GrantPermissionParams, ListRecordsParams, ListRecordsResult,
+    ListResourceFieldsParams, ListResourceFieldsResult, ListUsersParams, ListUsersResult, ListWebhooksResult,
+    PermissionOut, RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection, SortParam, ToolGroup,
     ToolInfo, UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams, UpdatePermissionResult,
-    UpdateResourceFieldParams, UpdateResourceFieldResult, UpdateResourceParams,
-    UpdateResourceResult, UserOut, ValueKind, WebhookOut, tools,
+    UpdateResourceFieldParams, UpdateResourceFieldResult, UpdateResourceParams, UpdateResourceResult, UserOut,
+    ValueKind, WebhookOut, tools,
 };
 
 /// The spelling both env flags below accept for "yes".
 fn truthy(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "on" | "yes"
-    )
+    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
 }
 
 /// Checks if the MCP server is disabled from the environment variable.

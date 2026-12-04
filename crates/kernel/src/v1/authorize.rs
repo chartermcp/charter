@@ -39,12 +39,7 @@ pub fn authorize_for_actor(
         return Err(AuthorizeError::ReadOnly);
     }
 
-    let Some(role) = actor
-        .role
-        .as_deref()
-        .map(str::trim)
-        .filter(|role| !role.is_empty())
-    else {
+    let Some(role) = actor.role.as_deref().map(str::trim).filter(|role| !role.is_empty()) else {
         return Err(AuthorizeError::NoRole);
     };
     let role = role.to_owned();

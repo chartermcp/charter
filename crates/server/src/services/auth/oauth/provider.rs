@@ -82,8 +82,7 @@ fn env_config(provider: Provider) -> Option<ProviderConfig> {
         client_secret,
         auth_url: std::env::var(format!("AUTH_{env_prefix}_AUTH_URL")).unwrap_or(auth_url),
         token_url: std::env::var(format!("AUTH_{env_prefix}_TOKEN_URL")).unwrap_or(token_url),
-        userinfo_url: std::env::var(format!("AUTH_{env_prefix}_USERINFO_URL"))
-            .unwrap_or(userinfo_url),
+        userinfo_url: std::env::var(format!("AUTH_{env_prefix}_USERINFO_URL")).unwrap_or(userinfo_url),
         scopes,
     })
 }

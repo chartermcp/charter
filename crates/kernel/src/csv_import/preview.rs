@@ -149,10 +149,7 @@ pub fn preview_with(parsed: &ParsedCsv, writable_fields: &[FieldSpec<'_>]) -> Pr
         let Some(field_ref) = mapping_entry.field.as_ref() else {
             continue;
         };
-        let Some(field) = writable_fields
-            .iter()
-            .find(|f| f.name == field_ref.name.as_str())
-        else {
+        let Some(field) = writable_fields.iter().find(|f| f.name == field_ref.name.as_str()) else {
             continue;
         };
         for (row_idx, row) in parsed.rows.iter().enumerate() {
@@ -313,8 +310,7 @@ mod tests {
                 .map(str::to_owned)
                 .collect(),
                 [
-                    "Cozy 2BR", "400000", "2", "1", "condo", "active", "456 Oak", "Austin", "TX",
-                    "whatever",
+                    "Cozy 2BR", "400000", "2", "1", "condo", "active", "456 Oak", "Austin", "TX", "whatever",
                 ]
                 .into_iter()
                 .map(str::to_owned)
@@ -416,19 +412,11 @@ mod tests {
             },
         ];
 
-        assert_eq!(
-            preview_with(&parsed, &specs),
-            preview(&parsed, &equivalent_rows)
-        );
+        assert_eq!(preview_with(&parsed, &specs), preview(&parsed, &equivalent_rows));
         // Not vacuous: this pair exercises the enum mismatch and the
         // unmapped-header paths.
         let report = preview_with(&parsed, &specs);
-        assert!(
-            report
-                .type_mismatches
-                .iter()
-                .any(|m| m.header == "bedrooms")
-        );
+        assert!(report.type_mismatches.iter().any(|m| m.header == "bedrooms"));
         assert!(report.unknown_headers.iter().any(|h| h == "price"));
     }
 

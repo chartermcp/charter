@@ -5,9 +5,12 @@
 //! [`Select`] can also run as an arrow-key picker — see [`Select::keys`] — and
 //! that is the only thing here that touches raw terminal mode.
 //!
-//! Three builders, each ending in `.interact()`:
+//! Three builders, each ending in `.interact()`.
 //!
-//! ```no_run
+//! The sample is `ignore` because `prompt` is private. Merged doctests compile
+//! outside this crate, so `crate::prompt` does not resolve.
+//!
+//! ```ignore
 //! use crate::prompt::{Ask, Confirm, Select};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {

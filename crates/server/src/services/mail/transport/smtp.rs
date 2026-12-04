@@ -32,9 +32,7 @@ impl SmtpTransport {
             builder = builder.hello_name(ClientId::Domain(domain.clone()));
         }
         builder = builder.timeout(Some(config.timeout));
-        Ok(Self {
-            inner: builder.build(),
-        })
+        Ok(Self { inner: builder.build() })
     }
 }
 
@@ -64,10 +62,7 @@ fn build_lettre_message(message: &OutboundMessage) -> Result<Message, TransportE
     let text = message.body.text.as_deref();
     let built = match (html, text) {
         (Some(html), Some(text)) => builder
-            .multipart(MultiPart::alternative_plain_html(
-                text.to_owned(),
-                html.to_owned(),
-            ))
+            .multipart(MultiPart::alternative_plain_html(text.to_owned(), html.to_owned()))
             .map_err(|err| TransportError::Message(format!("build message: {err}")))?,
         (Some(html), None) => builder
             .singlepart(SinglePart::html(html.to_owned()))

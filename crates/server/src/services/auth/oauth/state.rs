@@ -27,11 +27,7 @@ pub(crate) struct OAuthStateCookie {
     pub redirect_to: String,
 }
 
-pub(crate) fn set_state(
-    jar: PrivateCookieJar,
-    state: &OAuthStateCookie,
-    secure: bool,
-) -> PrivateCookieJar {
+pub(crate) fn set_state(jar: PrivateCookieJar, state: &OAuthStateCookie, secure: bool) -> PrivateCookieJar {
     // Fall back to empty rather than panicking; an empty cookie simply fails
     // the CSRF check later.
     let value = serde_json::to_string(state).unwrap_or_default();
@@ -65,9 +61,7 @@ mod tests {
     use axum::response::IntoResponse;
     use axum_extra::extract::cookie::Key;
 
-    use super::{
-        OAUTH_STATE_COOKIE, OAuthStateCookie, PrivateCookieJar, clear_state, read_state, set_state,
-    };
+    use super::{OAUTH_STATE_COOKIE, OAuthStateCookie, PrivateCookieJar, clear_state, read_state, set_state};
 
     fn test_key() -> Key {
         Key::from(&[7u8; 64])
@@ -118,11 +112,7 @@ mod tests {
         // A removal `Set-Cookie` is only emitted for a cookie the jar saw as
         // incoming (`original`) — the same shape a real callback request
         // arrives in, having received the cookie from a prior `/authorize`.
-        let issued = set_cookie_header(set_state(
-            PrivateCookieJar::new(test_key()),
-            &sample_state(),
-            false,
-        ));
+        let issued = set_cookie_header(set_state(PrivateCookieJar::new(test_key()), &sample_state(), false));
         let issued_value = issued
             .split(';')
             .next()
@@ -133,9 +123,7 @@ mod tests {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
             axum::http::header::COOKIE,
-            format!("{OAUTH_STATE_COOKIE}={issued_value}")
-                .parse()
-                .unwrap(),
+            format!("{OAUTH_STATE_COOKIE}={issued_value}").parse().unwrap(),
         );
         let jar = PrivateCookieJar::from_headers(&headers, test_key());
 

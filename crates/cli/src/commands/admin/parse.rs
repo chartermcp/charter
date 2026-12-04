@@ -15,9 +15,7 @@ struct OnlyAdmin {
 }
 
 fn parse(argv: &[&str]) -> AdminArgs {
-    <OnlyAdmin as clap::Parser>::try_parse_from(argv)
-        .expect("parse")
-        .args
+    <OnlyAdmin as clap::Parser>::try_parse_from(argv).expect("parse").args
 }
 
 #[test]
@@ -27,18 +25,12 @@ fn the_derive_is_well_formed() {
 
 #[test]
 fn ls_is_the_canonical_name_for_list() {
-    assert!(matches!(
-        parse(&["admin", "ls"]).command,
-        AdminCommand::List
-    ));
+    assert!(matches!(parse(&["admin", "ls"]).command, AdminCommand::List));
 }
 
 #[test]
 fn list_still_works_as_an_alias_for_ls() {
-    assert!(matches!(
-        parse(&["admin", "list"]).command,
-        AdminCommand::List
-    ));
+    assert!(matches!(parse(&["admin", "list"]).command, AdminCommand::List));
 }
 
 /// `enable`/`disable` were the old names; they must keep working.
@@ -145,13 +137,7 @@ fn the_wizard_never_asks_for_a_password() {
 
 #[test]
 fn key_revoke_without_yes_still_parses() {
-    let args = parse(&[
-        "admin",
-        "key",
-        "revoke",
-        "--id",
-        "00000000-0000-0000-0000-000000000000",
-    ]);
+    let args = parse(&["admin", "key", "revoke", "--id", "00000000-0000-0000-0000-000000000000"]);
     assert!(matches!(
         args.command,
         AdminCommand::Key {
@@ -162,13 +148,7 @@ fn key_revoke_without_yes_still_parses() {
 
 #[test]
 fn key_revoke_without_yes_is_refused_before_any_database_work() {
-    let args = parse(&[
-        "admin",
-        "key",
-        "revoke",
-        "--id",
-        "00000000-0000-0000-0000-000000000000",
-    ]);
+    let args = parse(&["admin", "key", "revoke", "--id", "00000000-0000-0000-0000-000000000000"]);
 
     let err = args.preflight(false).expect_err("needs --yes");
 
@@ -211,14 +191,7 @@ fn create_missing_email_under_json_is_an_error() {
 
 #[test]
 fn a_fully_specified_create_passes_json_preflight() {
-    let args = parse(&[
-        "admin",
-        "create",
-        "--email",
-        "jane@example.com",
-        "--name",
-        "Jane Doe",
-    ]);
+    let args = parse(&["admin", "create", "--email", "jane@example.com", "--name", "Jane Doe"]);
 
     args.preflight(true).expect("nothing left to ask");
 }

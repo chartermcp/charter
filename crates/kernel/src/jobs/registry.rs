@@ -11,14 +11,7 @@ use crate::jobs::job::{Job, JobContext};
 /// handler, and finalizes via `complete`/`fail`, so the worker loop only
 /// has to look up the runner by `job_type` and spawn it.
 pub(crate) type Runner = Arc<
-    dyn Fn(
-            ClaimedJob,
-            JobContext,
-            Arc<dyn JobStore>,
-            Arc<dyn BatchesStore>,
-        ) -> BoxFuture<'static, ()>
-        + Send
-        + Sync,
+    dyn Fn(ClaimedJob, JobContext, Arc<dyn JobStore>, Arc<dyn BatchesStore>) -> BoxFuture<'static, ()> + Send + Sync,
 >;
 
 #[derive(Default, Clone)]
@@ -40,21 +33,17 @@ impl Registry {
     /// decrements `pending_jobs`.
     fn make_runner<J: Job>() -> Runner {
         Arc::new(
-            move |claimed: ClaimedJob,
-                  ctx: JobContext,
-                  jobs: Arc<dyn JobStore>,
-                  batches: Arc<dyn BatchesStore>| {
+            move |claimed: ClaimedJob, ctx: JobContext, jobs: Arc<dyn JobStore>, batches: Arc<dyn BatchesStore>| {
                 Box::pin(async move {
                     let id = claimed.id;
                     let batch_id = claimed.batch_id;
                     let attempt = ctx.attempt;
                     let max_attempts = ctx.max_attempts;
 
-                    let outcome: Result<(), JobError> =
-                        match serde_json::from_value::<J>(claimed.payload) {
-                            Ok(job) => job.handle(ctx).await,
-                            Err(e) => Err(JobError::Deserialize(e.to_string())),
-                        };
+                    let outcome: Result<(), JobError> = match serde_json::from_value::<J>(claimed.payload) {
+                        Ok(job) => job.handle(ctx).await,
+                        Err(e) => Err(JobError::Deserialize(e.to_string())),
+                    };
 
                     match outcome {
                         Ok(()) => {
@@ -69,8 +58,7 @@ impl Registry {
                             }
                         }
                         Err(err) => {
-                            let retry_in =
-                                (attempt < max_attempts).then(|| J::backoff(attempt).as_secs_f64());
+                            let retry_in = (attempt < max_attempts).then(|| J::backoff(attempt).as_secs_f64());
                             let permanent = retry_in.is_none();
                             if permanent {
                                 tracing::warn!(%id, attempt, max_attempts, error = %err,

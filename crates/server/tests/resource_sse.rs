@@ -26,9 +26,7 @@ const LOCAL_PROFILE: server::RuntimeProfile = server::RuntimeProfile {
 };
 
 async fn spawn(state: server::AppState) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral port");
     let address = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
         axum::serve(
@@ -61,8 +59,8 @@ async fn collection_sse_sends_snapshot_then_created_event() {
     let user_id = seed_user(pool).await;
     let bearer = format!("Bearer {}", mint_api_key(pool, user_id).await);
 
-    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE)
-        .expect("auth config from env");
+    let state =
+        server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE).expect("auth config from env");
     let base_url = spawn(state).await;
 
     let client = reqwest::Client::new();

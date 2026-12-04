@@ -61,10 +61,8 @@ impl PasswordPolicy {
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_MIN_LENGTH);
 
-        let require_uppercase =
-            std::env::var("PASSWORD_REQUIRE_UPPERCASE").is_ok_and(|v| v == "true");
-        let require_lowercase =
-            std::env::var("PASSWORD_REQUIRE_LOWERCASE").is_ok_and(|v| v == "true");
+        let require_uppercase = std::env::var("PASSWORD_REQUIRE_UPPERCASE").is_ok_and(|v| v == "true");
+        let require_lowercase = std::env::var("PASSWORD_REQUIRE_LOWERCASE").is_ok_and(|v| v == "true");
         let require_number = std::env::var("PASSWORD_REQUIRE_NUMBER").is_ok_and(|v| v == "true");
         let require_special = std::env::var("PASSWORD_REQUIRE_SPECIAL").is_ok_and(|v| v == "true");
 
@@ -168,9 +166,7 @@ mod tests {
 
     #[test]
     fn field_is_carried_into_errors() {
-        let err = PasswordPolicy::default()
-            .validate("x", "newPassword")
-            .unwrap_err();
+        let err = PasswordPolicy::default().validate("x", "newPassword").unwrap_err();
         assert_eq!(err.errors[0].field, "newPassword");
     }
 
@@ -178,9 +174,7 @@ mod tests {
     /// distinct rule.
     #[test]
     fn rejects_empty_password_as_too_short() {
-        let err = PasswordPolicy::default()
-            .validate("", "password")
-            .unwrap_err();
+        let err = PasswordPolicy::default().validate("", "password").unwrap_err();
         assert_eq!(err.errors.len(), 1);
         assert_eq!(err.errors[0].code, "min_length");
         assert_eq!(err.errors[0].field, "password");

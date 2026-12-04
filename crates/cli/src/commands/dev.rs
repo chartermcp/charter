@@ -2,9 +2,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kernel::db::auth::{
-    Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UserRow, Users,
-};
+use kernel::db::auth::{Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
 use server::{Server, ServerOptions, password, tokens};
 use uuid::Uuid;
 
@@ -76,22 +74,11 @@ pub(crate) struct DevArgs {
     // just because APP_ENV was left unset. Override for the
     // container/docker-compose workflow, which does need 0.0.0.0.
     /// Bind address
-    #[arg(
-        long,
-        value_name = "HOST",
-        env = "CHARTER_HOST",
-        default_value = "127.0.0.1"
-    )]
+    #[arg(long, value_name = "HOST", env = "CHARTER_HOST", default_value = "127.0.0.1")]
     host: IpAddr,
 
     /// Port
-    #[arg(
-        short,
-        long,
-        value_name = "PORT",
-        env = "CHARTER_PORT",
-        default_value_t = 3000
-    )]
+    #[arg(short, long, value_name = "PORT", env = "CHARTER_PORT", default_value_t = 3000)]
     port: u16,
 
     /// Start even if the database has control-plane admins other than
@@ -135,11 +122,10 @@ impl DevArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Catches running the wrong subcommand on a real host.
         if server::RuntimeProfile::from_env(self.host.is_loopback()).is_production() {
-            return Err(crate::CliError::new(
-                crate::Code::RuntimeProductionRefused,
-                PRODUCTION_REFUSAL,
-            )
-            .with_step("Use `charter serve`, then `charter admin create` for an operator."));
+            return Err(
+                crate::CliError::new(crate::Code::RuntimeProductionRefused, PRODUCTION_REFUSAL)
+                    .with_step("Use `charter serve`, then `charter admin create` for an operator."),
+            );
         }
 
         if let Err(refusal) = public_bind_allowed(self.host, |key| std::env::var(key).ok()) {
@@ -253,10 +239,7 @@ impl DevArgs {
 /// Refuse a non-loopback bind unless the operator brought a signing key of
 /// their own. Pure so it's unit-testable without mutating process env, which the
 /// test suite can't safely do (tests run in parallel).
-fn public_bind_allowed(
-    host: IpAddr,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> Result<(), &'static str> {
+fn public_bind_allowed(host: IpAddr, lookup: impl Fn(&str) -> Option<String>) -> Result<(), &'static str> {
     if host.is_loopback() {
         return Ok(());
     }
@@ -328,14 +311,8 @@ enum DevAdminOutcome {
 ///
 /// Both secrets minted along the way are random every time: a fixed one in an
 /// open-source project is a credential every reader already has.
-fn bootstrap_dev_admin(
-    database_url: &str,
-    reseed: bool,
-    force: bool,
-) -> crate::Result<DevAdminOutcome> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+fn bootstrap_dev_admin(database_url: &str, reseed: bool, force: bool) -> crate::Result<DevAdminOutcome> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
     rt.block_on(async {
         let options = kernel::db::ConnectOptions::new(database_url.to_owned());
@@ -360,17 +337,12 @@ fn bootstrap_dev_admin(
             .iter()
             .any(|u| !u.email.eq_ignore_ascii_case(DEV_ADMIN_EMAIL));
 
-        let action = dev_admin_action(dev_user.is_some(), foreign_admins_exist, reseed, force)
-            .map_err(|reason| {
-                crate::CliError::new(crate::Code::RuntimeProductionRefused, reason)
-                    .with_detail(
-                        "`charter dev` seeds an operator and prints their credentials.",
-                    )
-                    .with_step("Use `charter serve` against a real deployment.")
-                    .with_step(
-                        "Or pass --force to start anyway (add --reseed to also seed dev@local.host).",
-                    )
-            })?;
+        let action = dev_admin_action(dev_user.is_some(), foreign_admins_exist, reseed, force).map_err(|reason| {
+            crate::CliError::new(crate::Code::RuntimeProductionRefused, reason)
+                .with_detail("`charter dev` seeds an operator and prints their credentials.")
+                .with_step("Use `charter serve` against a real deployment.")
+                .with_step("Or pass --force to start anyway (add --reseed to also seed dev@local.host).")
+        })?;
 
         match action {
             DevAdminAction::Seed => {
@@ -394,10 +366,7 @@ fn bootstrap_dev_admin(
 }
 
 /// Create `dev@local.host` on a database with no such user yet.
-async fn seed_dev_admin(
-    db: &Arc<dyn kernel::db::Database>,
-    users: &Users,
-) -> crate::Result<SeededAdmin> {
+async fn seed_dev_admin(db: &Arc<dyn kernel::db::Database>, users: &Users) -> crate::Result<SeededAdmin> {
     let user = users
         .create(CreateUser {
             name: "Dev Admin".to_owned(),
@@ -416,8 +385,8 @@ async fn seed_dev_admin(
         .map_err(crate::CliError::from)?;
 
     let password = tokens::random_api_key("");
-    let password_hash = password::hash(&password)
-        .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))?;
+    let password_hash =
+        password::hash(&password).map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))?;
 
     Accounts::new(Arc::clone(db))
         .create(CreateAccount {
@@ -449,8 +418,8 @@ async fn rotate_dev_admin(
     user: &UserRow,
 ) -> crate::Result<SeededAdmin> {
     let password = tokens::random_api_key("");
-    let password_hash = password::hash(&password)
-        .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))?;
+    let password_hash =
+        password::hash(&password).map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))?;
 
     let accounts = Accounts::new(Arc::clone(db));
     let updated = accounts
@@ -492,10 +461,7 @@ async fn rotate_dev_admin(
 
 /// Mint and store a fresh "Dev key" API key for `user_id`, returning the raw
 /// key (only the hash is kept, so this is the only time it's visible).
-async fn mint_dev_api_key(
-    db: &Arc<dyn kernel::db::Database>,
-    user_id: Uuid,
-) -> crate::Result<String> {
+async fn mint_dev_api_key(db: &Arc<dyn kernel::db::Database>, user_id: Uuid) -> crate::Result<String> {
     let api_key = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
     ApiKeys::new(Arc::clone(db))
         .create(CreateApiKey {
@@ -595,10 +561,7 @@ mod tests {
     #[test]
     fn banner_host_shows_a_specific_bind_address() {
         assert_eq!(url_host(IpAddr::from([192, 168, 1, 20])), "192.168.1.20");
-        assert_eq!(
-            url_host(IpAddr::from([0xfd00, 0, 0, 0, 0, 0, 0, 1])),
-            "[fd00::1]"
-        );
+        assert_eq!(url_host(IpAddr::from([0xfd00, 0, 0, 0, 0, 0, 0, 1])), "[fd00::1]");
     }
 
     #[test]
@@ -636,11 +599,7 @@ mod tests {
     fn a_public_bind_without_a_signing_key_is_refused() {
         for host in ["0.0.0.0", "192.168.1.10", "::"] {
             let host: IpAddr = host.parse().expect("valid address");
-            assert_eq!(
-                public_bind_allowed(host, env(&[])),
-                Err(PUBLIC_BIND_REFUSAL),
-                "{host}"
-            );
+            assert_eq!(public_bind_allowed(host, env(&[])), Err(PUBLIC_BIND_REFUSAL), "{host}");
             assert_eq!(
                 public_bind_allowed(host, env(&[("COOKIE_SIGNING_KEY", "  ")])),
                 Err(PUBLIC_BIND_REFUSAL),
@@ -664,8 +623,8 @@ mod tests {
             .try_get_matches_from(["dev"])
             .expect("no required args");
         let config: &PathBuf = matches.get_one("config").expect("config has a default");
-        let expected = std::env::var("CHARTER_CONFIG_PATH")
-            .map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
+        let expected =
+            std::env::var("CHARTER_CONFIG_PATH").map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
         assert_eq!(config, &expected);
         let no_watch = std::env::var("CHARTER_NO_WATCH")
             .ok()
@@ -692,14 +651,8 @@ mod tests {
 
     #[test]
     fn seeds_on_a_fresh_database() {
-        assert_eq!(
-            dev_admin_action(false, false, false, false),
-            Ok(DevAdminAction::Seed)
-        );
-        assert_eq!(
-            dev_admin_action(false, false, true, false),
-            Ok(DevAdminAction::Seed)
-        );
+        assert_eq!(dev_admin_action(false, false, false, false), Ok(DevAdminAction::Seed));
+        assert_eq!(dev_admin_action(false, false, true, false), Ok(DevAdminAction::Seed));
     }
 
     #[test]
@@ -712,10 +665,7 @@ mod tests {
 
     #[test]
     fn rotates_existing_dev_admin_with_reseed() {
-        assert_eq!(
-            dev_admin_action(true, false, true, false),
-            Ok(DevAdminAction::Rotate)
-        );
+        assert_eq!(dev_admin_action(true, false, true, false), Ok(DevAdminAction::Rotate));
     }
 
     #[test]
@@ -724,10 +674,7 @@ mod tests {
             dev_admin_action(false, true, false, false),
             Err(EXISTING_ADMINS_REFUSAL)
         );
-        assert_eq!(
-            dev_admin_action(false, true, true, false),
-            Err(EXISTING_ADMINS_REFUSAL)
-        );
+        assert_eq!(dev_admin_action(false, true, true, false), Err(EXISTING_ADMINS_REFUSAL));
     }
 
     #[test]
@@ -740,10 +687,7 @@ mod tests {
 
     #[test]
     fn force_with_reseed_seeds_alongside_foreign_admins() {
-        assert_eq!(
-            dev_admin_action(false, true, true, true),
-            Ok(DevAdminAction::Seed)
-        );
+        assert_eq!(dev_admin_action(false, true, true, true), Ok(DevAdminAction::Seed));
     }
 
     #[test]
@@ -752,17 +696,11 @@ mod tests {
             dev_admin_action(true, true, false, false),
             Ok(DevAdminAction::KeepExisting)
         );
-        assert_eq!(
-            dev_admin_action(true, true, true, false),
-            Ok(DevAdminAction::Rotate)
-        );
+        assert_eq!(dev_admin_action(true, true, true, false), Ok(DevAdminAction::Rotate));
         assert_eq!(
             dev_admin_action(true, true, false, true),
             Ok(DevAdminAction::KeepExisting)
         );
-        assert_eq!(
-            dev_admin_action(true, true, true, true),
-            Ok(DevAdminAction::Rotate)
-        );
+        assert_eq!(dev_admin_action(true, true, true, true), Ok(DevAdminAction::Rotate));
     }
 }

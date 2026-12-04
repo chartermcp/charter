@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use crate::csv_import::{ParsedCsv, PreviewReport, RowErrors, preview, validate_rows};
 use crate::db::{
-    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, DbRead, Entity,
-    ReadRow, Record, ResourceField, Resources,
+    AppendRecord, CsvImportRows, CsvImports, Database, DatabaseError, DbFilter, DbRead, Entity, ReadRow, Record,
+    ResourceField, Resources,
 };
 use crate::jobs::{Queue, QueueExt};
 use crate::ledger::Ledger;
@@ -22,9 +22,7 @@ use crate::v1::hooks::{LifecycleBroadcast, LifecycleNotice, WebhookDispatch};
 use crate::v1::import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 use crate::v1::lifecycle::{LifecycleEvent, RecordVerb};
 use crate::v1::list_query::ListOptions;
-use crate::validation::{
-    DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes,
-};
+use crate::validation::{DbFailure, FieldError, OwnedDbFailure, ParamError, ValidationErrors, codes};
 
 mod checks;
 mod csv_staging;
@@ -233,26 +231,13 @@ impl ResourceService {
                     }
                 }
             })?;
-        self.hydrate_virtual_relation_attrs(
-            resource_name,
-            &mut page.rows,
-            &attribute_fields,
-            actor,
-            &ctx.role,
-        )
-        .await?;
+        self.hydrate_virtual_relation_attrs(resource_name, &mut page.rows, &attribute_fields, actor, &ctx.role)
+            .await?;
         let sideload = sideload::assemble(&page.rows, &planned);
         let data: Vec<Value> = page
             .rows
             .into_iter()
-            .map(|row| {
-                build_object(
-                    resource_name,
-                    row.record,
-                    &attribute_fields,
-                    &sideload.by_parent,
-                )
-            })
+            .map(|row| build_object(resource_name, row.record, &attribute_fields, &sideload.by_parent))
             .collect();
 
         Ok(ListResult {
@@ -315,24 +300,13 @@ impl ResourceService {
                     }
                 }
             })?;
-        self.hydrate_virtual_relation_attrs(
-            resource_name,
-            &mut page.rows,
-            &attribute_fields,
-            actor,
-            &ctx.role,
-        )
-        .await?;
+        self.hydrate_virtual_relation_attrs(resource_name, &mut page.rows, &attribute_fields, actor, &ctx.role)
+            .await?;
         let Some(row) = page.rows.into_iter().next() else {
             return Err(ServiceError::NotFound);
         };
         let sideload = sideload::assemble(std::slice::from_ref(&row), &planned);
-        let data = build_object(
-            resource_name,
-            row.record,
-            &attribute_fields,
-            &sideload.by_parent,
-        );
+        let data = build_object(resource_name, row.record, &attribute_fields, &sideload.by_parent);
         Ok(ShowResult {
             data,
             included: sideload.included,
@@ -416,11 +390,7 @@ impl ResourceService {
         for row in rows.iter_mut() {
             let mut data = match &row.record.data {
                 Value::Object(map) => map.clone(),
-                Value::Null
-                | Value::Bool(_)
-                | Value::Number(_)
-                | Value::String(_)
-                | Value::Array(_) => Map::new(),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
             };
             for field in &virtual_fields {
                 let (blocked, scope) = relations::lifecycle_membership_access();
@@ -444,10 +414,7 @@ impl ResourceService {
                         detail: "failed to load related ids",
                     }
                 })?;
-                let values: Vec<Value> = ids
-                    .into_iter()
-                    .map(|id| Value::String(id.to_string()))
-                    .collect();
+                let values: Vec<Value> = ids.into_iter().map(|id| Value::String(id.to_string())).collect();
                 data.insert(field.name.clone(), Value::Array(values));
             }
             row.record.data = Value::Object(data);
@@ -474,25 +441,20 @@ impl ResourceService {
         for row in rows.iter_mut() {
             let mut data = match &row.record.data {
                 Value::Object(map) => map.clone(),
-                Value::Null
-                | Value::Bool(_)
-                | Value::Number(_)
-                | Value::String(_)
-                | Value::Array(_) => Map::new(),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
             };
             for field in &virtual_fields {
                 let Some(rel) = field.relation() else {
                     continue;
                 };
-                let (blocked, scope) =
-                    relations::related_read_scope(&self.resources, &rel.resource, role, actor)
-                        .await
-                        .map_err(|detail| {
-                            tracing::error!(detail = %detail, field = %field.name, "hydrate scope");
-                            ServiceError::Internal {
-                                detail: "failed to load related ids",
-                            }
-                        })?;
+                let (blocked, scope) = relations::related_read_scope(&self.resources, &rel.resource, role, actor)
+                    .await
+                    .map_err(|detail| {
+                        tracing::error!(detail = %detail, field = %field.name, "hydrate scope");
+                        ServiceError::Internal {
+                            detail: "failed to load related ids",
+                        }
+                    })?;
                 let ids = relations::related_ids_for_field(
                     self.db.as_ref(),
                     &self.resources,
@@ -509,10 +471,7 @@ impl ResourceService {
                         detail: "failed to load related ids",
                     }
                 })?;
-                let values: Vec<Value> = ids
-                    .into_iter()
-                    .map(|id| Value::String(id.to_string()))
-                    .collect();
+                let values: Vec<Value> = ids.into_iter().map(|id| Value::String(id.to_string())).collect();
                 data.insert(field.name.clone(), Value::Array(values));
             }
             row.record.data = Value::Object(data);
@@ -530,9 +489,7 @@ impl ResourceService {
         // rather than a silent empty list.
         match sideload::plan(self, ctx, actor, &opts.include, &ctx.role).await {
             Ok(planned) => Ok(planned),
-            Err(sideload::SideloadError::BadRequest(errors)) => {
-                Err(ServiceError::BadParams(errors))
-            }
+            Err(sideload::SideloadError::BadRequest(errors)) => Err(ServiceError::BadParams(errors)),
             Err(sideload::SideloadError::Internal(detail)) => {
                 tracing::error!(detail = %detail, "include plan failed");
                 Err(ServiceError::Internal {
@@ -559,27 +516,22 @@ impl ResourceService {
 
         check_type(type_name.as_deref(), resource_name)?;
 
-        let mut projected =
-            validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
-                .map_err(ServiceError::Validation)?;
+        let mut projected = validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
+            .map_err(ServiceError::Validation)?;
         // `defaultValue` is a server stamp for the resource binding, not a
         // client write. Apply it for fields outside the create allow-list too
         // (e.g. parse_status=pending when users cannot set that field).
         let all_fields = self.lifecycle_relation_fields(ctx).await;
         crate::registry::values::apply_defaults(&all_fields, &mut projected);
-        checks::apply_checks(&mut projected, ctx.checks.as_ref(), actor, None)
-            .map_err(ServiceError::Validation)?;
+        checks::apply_checks(&mut projected, ctx.checks.as_ref(), actor, None).map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &projected)
             .await
             .map_err(ServiceError::Validation)?;
-        let virtuals = crate::registry::relation_provision::split_virtual_relations(
-            &ctx.allowed_fields,
-            &mut projected,
-        );
+        let virtuals =
+            crate::registry::relation_provision::split_virtual_relations(&ctx.allowed_fields, &mut projected);
 
         let candidate = Value::Object(projected);
-        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
-            .await?;
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate)).await?;
 
         match self.db.insert(resource_name, &candidate).await {
             Ok(record) => {
@@ -594,9 +546,7 @@ impl ResourceService {
                 )
                 .await
                 .map_err(ServiceError::Validation)?;
-                let after = self
-                    .lifecycle_image(resource_name, ctx, actor, record.clone())
-                    .await;
+                let after = self.lifecycle_image(resource_name, ctx, actor, record.clone()).await;
                 self.record_mutation(
                     RecordVerb::Created,
                     actor,
@@ -609,9 +559,7 @@ impl ResourceService {
                     Some(after),
                 )
                 .await;
-                let data = self
-                    .response_with_relations(resource_name, ctx, actor, record)
-                    .await?;
+                let data = self.response_with_relations(resource_name, ctx, actor, record).await?;
                 Ok(MutationResult { data })
             }
             Err(err) => Err(map_write_error(&err, "failed to create record")),
@@ -641,9 +589,8 @@ impl ResourceService {
         // Check row-ownership before spending validation cycles on the body.
         let existing = self.load_writable_row(ctx, id).await?;
 
-        let projected =
-            validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
-                .map_err(ServiceError::Validation)?;
+        let projected = validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
+            .map_err(ServiceError::Validation)?;
 
         let mut merged = if let Value::Object(map) = existing.data.clone() {
             map
@@ -655,22 +602,15 @@ impl ResourceService {
         }
         merged.extend(projected);
         crate::registry::values::apply_generated(&ctx.allowed_fields, &mut merged);
-        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor, None)
-            .map_err(ServiceError::Validation)?;
+        checks::apply_checks(&mut merged, ctx.checks.as_ref(), actor, None).map_err(ServiceError::Validation)?;
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
             .map_err(ServiceError::Validation)?;
-        let mut virtuals = crate::registry::relation_provision::split_virtual_relations(
-            &ctx.allowed_fields,
-            &mut merged,
-        );
+        let mut virtuals =
+            crate::registry::relation_provision::split_virtual_relations(&ctx.allowed_fields, &mut merged);
         // Replace clears to-many sets omitted from the body.
         for field in &ctx.allowed_fields {
-            if field
-                .relation()
-                .is_some_and(|rel| rel.cardinality.is_to_many())
-                && !virtuals.contains_key(&field.name)
-            {
+            if field.relation().is_some_and(|rel| rel.cardinality.is_to_many()) && !virtuals.contains_key(&field.name) {
                 virtuals.insert(field.name.clone(), Value::Array(Vec::new()));
             }
         }
@@ -678,20 +618,13 @@ impl ResourceService {
         // The pre-image was already in scope (`load_writable_row`); this stops
         // the write moving the row *out* of it.
         let candidate = Value::Object(merged);
-        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
-            .await?;
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate)).await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
 
         // Capture membership before junction sync rewrites edges.
-        let before = self
-            .lifecycle_image(resource_name, ctx, actor, existing.clone())
-            .await;
+        let before = self.lifecycle_image(resource_name, ctx, actor, existing.clone()).await;
 
-        match self
-            .db
-            .update(resource_name, existing.id, &candidate, scope)
-            .await
-        {
+        match self.db.update(resource_name, existing.id, &candidate, scope).await {
             Ok(Some(record)) => {
                 relations::sync_relation_sets(
                     self.db.as_ref(),
@@ -704,9 +637,7 @@ impl ResourceService {
                 )
                 .await
                 .map_err(ServiceError::Validation)?;
-                let after = self
-                    .lifecycle_image(resource_name, ctx, actor, record.clone())
-                    .await;
+                let after = self.lifecycle_image(resource_name, ctx, actor, record.clone()).await;
                 self.record_mutation(
                     RecordVerb::Replaced,
                     actor,
@@ -719,9 +650,7 @@ impl ResourceService {
                     Some(after),
                 )
                 .await;
-                let data = self
-                    .response_with_relations(resource_name, ctx, actor, record)
-                    .await?;
+                let data = self.response_with_relations(resource_name, ctx, actor, record).await?;
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
@@ -749,9 +678,8 @@ impl ResourceService {
 
         let existing = self.load_writable_row(ctx, id).await?;
 
-        let projected =
-            validate::project_partial(attributes, &envelope_extras, &ctx.allowed_fields)
-                .map_err(ServiceError::Validation)?;
+        let projected = validate::project_partial(attributes, &envelope_extras, &ctx.allowed_fields)
+            .map_err(ServiceError::Validation)?;
         let written: HashSet<String> = projected.keys().cloned().collect();
 
         let mut merged = if let Value::Object(map) = existing.data.clone() {
@@ -769,25 +697,15 @@ impl ResourceService {
         relations::ensure_relations(self.db.as_ref(), &ctx.allowed_fields, &merged)
             .await
             .map_err(ServiceError::Validation)?;
-        let virtuals = crate::registry::relation_provision::split_virtual_relations(
-            &ctx.allowed_fields,
-            &mut merged,
-        );
+        let virtuals = crate::registry::relation_provision::split_virtual_relations(&ctx.allowed_fields, &mut merged);
 
         let candidate = Value::Object(merged);
-        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate))
-            .await?;
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate)).await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
         // Capture membership before junction sync rewrites edges.
-        let before = self
-            .lifecycle_image(resource_name, ctx, actor, existing.clone())
-            .await;
+        let before = self.lifecycle_image(resource_name, ctx, actor, existing.clone()).await;
 
-        match self
-            .db
-            .update(resource_name, existing.id, &candidate, scope)
-            .await
-        {
+        match self.db.update(resource_name, existing.id, &candidate, scope).await {
             Ok(Some(record)) => {
                 relations::sync_relation_sets(
                     self.db.as_ref(),
@@ -800,9 +718,7 @@ impl ResourceService {
                 )
                 .await
                 .map_err(ServiceError::Validation)?;
-                let after = self
-                    .lifecycle_image(resource_name, ctx, actor, record.clone())
-                    .await;
+                let after = self.lifecycle_image(resource_name, ctx, actor, record.clone()).await;
                 self.record_mutation(
                     RecordVerb::Updated,
                     actor,
@@ -815,9 +731,7 @@ impl ResourceService {
                     Some(after),
                 )
                 .await;
-                let data = self
-                    .response_with_relations(resource_name, ctx, actor, record)
-                    .await?;
+                let data = self.response_with_relations(resource_name, ctx, actor, record).await?;
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
@@ -827,20 +741,13 @@ impl ResourceService {
 
     /// Soft-delete a record (sets `deleted_at`). Rows the caller can't see
     /// yield `NotFound` — never 403 — to avoid leaking row existence.
-    pub async fn destroy(
-        &self,
-        ctx: &ResourceContext,
-        actor: Option<&Actor>,
-        id: Uuid,
-    ) -> Result<(), ServiceError> {
+    pub async fn destroy(&self, ctx: &ResourceContext, actor: Option<&Actor>, id: Uuid) -> Result<(), ServiceError> {
         let resource_name = ctx.resource.name.as_str();
 
         let existing = self.load_writable_row(ctx, id).await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
         // Hydrate before soft-delete so junction membership is still readable.
-        let before = self
-            .lifecycle_image(resource_name, ctx, actor, existing.clone())
-            .await;
+        let before = self.lifecycle_image(resource_name, ctx, actor, existing.clone()).await;
 
         match self.db.delete(resource_name, existing.id, scope).await {
             Ok(true) => {
@@ -873,11 +780,7 @@ impl ResourceService {
     /// Load the row the caller's own row scope lets it reach. Missing and
     /// out-of-scope are both 404 — "exists but you can't touch it" is an info
     /// leak — so a caller can't probe which ids exist outside their scope.
-    async fn load_writable_row(
-        &self,
-        ctx: &ResourceContext,
-        id: Uuid,
-    ) -> Result<Record, ServiceError> {
+    async fn load_writable_row(&self, ctx: &ResourceContext, id: Uuid) -> Result<Record, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
         let Some(scope) = scope_of(ctx) else {
             return Err(ServiceError::NotFound);
@@ -900,32 +803,22 @@ impl ResourceService {
     ///
     /// One statement for the whole batch, because an import may carry fifty
     /// thousand rows and a round trip each would dominate the request.
-    async fn reject_out_of_scope(
-        &self,
-        ctx: &ResourceContext,
-        candidates: &[Value],
-    ) -> Result<(), ServiceError> {
+    async fn reject_out_of_scope(&self, ctx: &ResourceContext, candidates: &[Value]) -> Result<(), ServiceError> {
         let Some(scope) = scope_of(ctx) else {
             return Err(scope_violation_in(&ctx.role, None));
         };
         if scope.is_empty() {
             return Ok(());
         }
-        let rejected = self
-            .db
-            .scope_rejects_any(candidates, scope)
-            .await
-            .map_err(|err| {
-                tracing::error!(error = %err, role = %ctx.role, "scope pre-check failed");
-                ServiceError::Internal {
-                    detail: "failed to check record scope",
-                }
-            })?;
+        let rejected = self.db.scope_rejects_any(candidates, scope).await.map_err(|err| {
+            tracing::error!(error = %err, role = %ctx.role, "scope pre-check failed");
+            ServiceError::Internal {
+                detail: "failed to check record scope",
+            }
+        })?;
         match rejected {
             // A single-row write has no row number worth quoting back.
-            Some(index) if candidates.len() > 1 => {
-                Err(scope_violation_in(&ctx.role, Some(index + 1)))
-            }
+            Some(index) if candidates.len() > 1 => Err(scope_violation_in(&ctx.role, Some(index + 1))),
             Some(_) => Err(scope_violation_in(&ctx.role, None)),
             None => Ok(()),
         }
@@ -1056,8 +949,7 @@ impl ResourceService {
         };
 
         let (import_id, row_ids) =
-            csv_staging::stage_rows(self, ctx.resource.id, created_by, total_rows, validated)
-                .await?;
+            csv_staging::stage_rows(self, ctx.resource.id, created_by, total_rows, validated).await?;
 
         // Captured once so every job in the batch links back to the request
         // that triggered the import, same as webhook dispatch.
@@ -1078,11 +970,7 @@ impl ResourceService {
             "resource": resource_name,
         });
 
-        let dispatched = match self
-            .queue
-            .dispatch_batch(&batch_name, jobs, batch_options)
-            .await
-        {
+        let dispatched = match self.queue.dispatch_batch(&batch_name, jobs, batch_options).await {
             Ok(d) => d,
             Err(err) => {
                 tracing::error!(error = %err, "dispatch_batch failed");
@@ -1124,11 +1012,7 @@ impl ResourceService {
             &ctx.role,
         )
         .await?;
-        Ok(to_resource_object(
-            resource_name,
-            row.record,
-            &ctx.allowed_fields,
-        ))
+        Ok(to_resource_object(resource_name, row.record, &ctx.allowed_fields))
     }
 }
 
@@ -1143,11 +1027,7 @@ pub struct ImportDispatch {
 
 /// Build a JSON:API resource object `{ type, id, attributes }` from a record
 /// row, projecting `record.data` to `attribute_fields`.
-pub fn to_resource_object(
-    resource: &str,
-    record: Record,
-    attribute_fields: &[ResourceField],
-) -> Value {
+pub fn to_resource_object(resource: &str, record: Record, attribute_fields: &[ResourceField]) -> Value {
     let mut source = if let Value::Object(map) = record.data {
         map
     } else {
@@ -1212,10 +1092,7 @@ fn field_names(fields: &[ResourceField]) -> Vec<String> {
 
 /// Narrow `allowed_fields` to those requested via `?fields=...`, preserving
 /// registry order. Returns the full allowed set if no `fields` param was given.
-fn select_attribute_fields<'a>(
-    allowed: &'a [ResourceField],
-    requested: Option<&[String]>,
-) -> Cow<'a, [ResourceField]> {
+fn select_attribute_fields<'a>(allowed: &'a [ResourceField], requested: Option<&[String]>) -> Cow<'a, [ResourceField]> {
     let Some(requested) = requested else {
         return Cow::Borrowed(allowed);
     };
@@ -1259,9 +1136,9 @@ pub fn db_failure(err: &DatabaseError) -> DbFailure<'_> {
             constraint: constraint.as_deref(),
         },
         DatabaseError::ReservedTableName(name) => DbFailure::ReservedName(name),
-        DatabaseError::InvalidJsonKey(_)
-        | DatabaseError::Backend(_)
-        | DatabaseError::Internal(_) => DbFailure::Internal,
+        DatabaseError::InvalidJsonKey(_) | DatabaseError::Backend(_) | DatabaseError::Internal(_) => {
+            DbFailure::Internal
+        }
     }
 }
 

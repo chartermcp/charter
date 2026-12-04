@@ -47,9 +47,7 @@ pub(crate) fn shutdown(handle: &otel::Handle) {
     });
 
     if rx.recv_timeout(std::time::Duration::from_secs(3)).is_err() {
-        tracing::warn!(
-            "telemetry flush did not complete within 3s; some spans/metrics may be lost"
-        );
+        tracing::warn!("telemetry flush did not complete within 3s; some spans/metrics may be lost");
     }
 }
 

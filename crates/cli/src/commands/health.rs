@@ -53,9 +53,7 @@ impl HealthArgs {
             return output::status(format_args!("database: {label}"));
         }
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url)
@@ -64,9 +62,9 @@ impl HealthArgs {
             // `database_for_pool` rather than a dialect-specific backend:
             // `ping` lives on the `Database` port, and it touches no tables,
             // so this answers before `charter migrate` has ever run.
-            let pool = kernel::db::connect(&options).await.map_err(|e| {
-                crate::settings::connect_failed_with_detail(&options.url, e.to_string())
-            })?;
+            let pool = kernel::db::connect(&options)
+                .await
+                .map_err(|e| crate::settings::connect_failed_with_detail(&options.url, e.to_string()))?;
             let database = kernel::db::database_for_pool(&pool, otel::noop());
 
             kernel::db::Database::ping(database.as_ref())
@@ -179,11 +177,7 @@ mod tests {
 
         assert_eq!(err.code(), crate::Code::DbConnectFailed);
         assert_eq!(err.detail(), Some("connection refused"));
-        assert!(
-            !err.render_human().contains("charter health"),
-            "{}",
-            err.render_human()
-        );
+        assert!(!err.render_human().contains("charter health"), "{}", err.render_human());
     }
 
     #[test]

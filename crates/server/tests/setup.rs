@@ -40,46 +40,28 @@ async fn start(secret: Option<&str>) -> Running {
         .await
         .expect("private database");
     let pool = db.pool().clone();
-    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE)
-        .expect("app state");
+    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE).expect("app state");
     let mut app = server::router(state.clone());
     if let Some(secret) = secret {
-        app = app.merge(server::setup_router(
-            state,
-            server::tokens::hash_api_key(secret),
-        ));
+        app = app.merge(server::setup_router(state, server::tokens::hash_api_key(secret)));
     }
     let base = spawn(app).await;
-    Running {
-        _db: db,
-        pool,
-        base,
-    }
+    Running { _db: db, pool, base }
 }
 
 async fn spawn(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral port");
     let address = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        .expect("axum::serve");
+        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+            .await
+            .expect("axum::serve");
     });
     format!("http://{address}")
 }
 
 fn form_body(token: &str, name: &str, email: &str) -> String {
-    format!(
-        "token={}&name={}&email={}",
-        encode(token),
-        encode(name),
-        encode(email)
-    )
+    format!("token={}&name={}&email={}", encode(token), encode(name), encode(email))
 }
 
 fn encode(value: &str) -> String {
@@ -111,10 +93,7 @@ async fn post(base: &str, token: &str, name: &str, email: &str) -> reqwest::Resp
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql)
-        .fetch_one(pool)
-        .await
-        .expect("count")
+    sqlx::query_scalar(sql).fetch_one(pool).await.expect("count")
 }
 
 #[tokio::test]
@@ -146,10 +125,7 @@ async fn a_wrong_secret_does_not_create_an_operator_or_burn_the_token() {
     assert_eq!(rejected.status(), 400);
     let body = rejected.text().await.expect("body");
     assert!(body.contains("not accepted"));
-    assert_eq!(
-        count(&running.pool, "SELECT count(*) FROM metadata_users").await,
-        0
-    );
+    assert_eq!(count(&running.pool, "SELECT count(*) FROM metadata_users").await, 0);
     let consumed: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT consumed_at FROM metadata_setup_nonce")
             .fetch_one(&running.pool)
@@ -215,10 +191,7 @@ async fn a_correct_submit_creates_one_operator_and_then_closes() {
     assert_eq!(again.status(), 404);
     let posted = post(&running.base, TOKEN, "Ada Lovelace", "ada@example.com").await;
     assert_eq!(posted.status(), 404);
-    assert_eq!(
-        count(&running.pool, "SELECT count(*) FROM metadata_users").await,
-        1
-    );
+    assert_eq!(count(&running.pool, "SELECT count(*) FROM metadata_users").await, 1);
 }
 
 #[tokio::test]
@@ -238,10 +211,7 @@ async fn five_wrong_secrets_lock_the_correct_one_out() {
     assert_eq!(locked.status(), 429);
     let body = locked.text().await.expect("body");
     assert!(body.contains("Too many attempts"));
-    assert_eq!(
-        count(&running.pool, "SELECT count(*) FROM metadata_users").await,
-        0
-    );
+    assert_eq!(count(&running.pool, "SELECT count(*) FROM metadata_users").await, 0);
     let consumed: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT consumed_at FROM metadata_setup_nonce")
             .fetch_one(&running.pool)
@@ -267,10 +237,7 @@ async fn an_existing_operator_leaves_setup_closed() {
     assert_eq!(page.status(), 404);
     let posted = post(&running.base, TOKEN, "Ada", "ada@example.com").await;
     assert_eq!(posted.status(), 404);
-    assert_eq!(
-        count(&running.pool, "SELECT count(*) FROM metadata_users").await,
-        1
-    );
+    assert_eq!(count(&running.pool, "SELECT count(*) FROM metadata_users").await, 1);
 }
 
 #[tokio::test]
@@ -290,13 +257,7 @@ async fn a_bad_email_and_a_duplicate_email_do_not_burn_the_token() {
 
     let duplicate = post(&running.base, TOKEN, "Ada", "taken@example.com").await;
     assert_eq!(duplicate.status(), 400);
-    assert!(
-        duplicate
-            .text()
-            .await
-            .expect("body")
-            .contains("already in use")
-    );
+    assert!(duplicate.text().await.expect("body").contains("already in use"));
     let consumed: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT consumed_at FROM metadata_setup_nonce")
             .fetch_one(&running.pool)
@@ -317,9 +278,7 @@ async fn replacing_the_secret_before_submit_adopts_it_and_after_submit_does_not(
     let pool = db.pool().clone();
     let base = spawn_with(&pool, TOKEN).await;
 
-    let page = reqwest::get(format!("{base}/setup"))
-        .await
-        .expect("GET /setup");
+    let page = reqwest::get(format!("{base}/setup")).await.expect("GET /setup");
     assert_eq!(page.status(), 200);
 
     let base = spawn_with(&pool, OTHER_TOKEN).await;
@@ -329,20 +288,14 @@ async fn replacing_the_secret_before_submit_adopts_it_and_after_submit_does_not(
     assert_eq!(created.status(), 200);
 
     let base = spawn_with(&pool, TOKEN).await;
-    let closed = reqwest::get(format!("{base}/setup"))
-        .await
-        .expect("GET /setup");
+    let closed = reqwest::get(format!("{base}/setup")).await.expect("GET /setup");
     assert_eq!(closed.status(), 404);
     drop(db);
 }
 
 async fn spawn_with(pool: &PgPool, secret: &str) -> String {
-    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE)
-        .expect("app state");
-    let app = server::router(state.clone()).merge(server::setup_router(
-        state,
-        server::tokens::hash_api_key(secret),
-    ));
+    let state = server::AppState::new(kernel::db::Pool::new(pool.clone()), LOCAL_PROFILE).expect("app state");
+    let app = server::router(state.clone()).merge(server::setup_router(state, server::tokens::hash_api_key(secret)));
     spawn(app).await
 }
 
@@ -364,11 +317,7 @@ async fn two_overlapping_submits_create_one_operator() {
     let right = right.expect("second submit");
     let mut statuses = [left.status().as_u16(), right.status().as_u16()];
     statuses.sort_unstable();
-    assert_eq!(
-        statuses,
-        [200, 404],
-        "one submit wins and the other is closed"
-    );
+    assert_eq!(statuses, [200, 404], "one submit wins and the other is closed");
     assert_eq!(
         count(
             &running.pool,
@@ -377,10 +326,7 @@ async fn two_overlapping_submits_create_one_operator() {
         .await,
         1
     );
-    assert_eq!(
-        count(&running.pool, "SELECT count(*) FROM metadata_api_keys").await,
-        1
-    );
+    assert_eq!(count(&running.pool, "SELECT count(*) FROM metadata_api_keys").await, 1);
 }
 
 #[tokio::test]

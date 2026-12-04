@@ -84,11 +84,7 @@ fn checkmark_style(cx: &Cx) -> String {
 /// }
 /// ```
 #[component]
-pub async fn select(
-    cx: &Cx,
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn select(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     // `appearance: base-select` opts into the customizable picker. It is set
     // from the wrapper because the descendant selector outranks the
     // `appearance-none` fallback in specificity, making the outcome

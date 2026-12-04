@@ -51,8 +51,7 @@ fn hasher() -> Argon2<'static> {
     // Parameters are compile-time constants well within argon2's accepted
     // ranges (m >= 8, t >= 1, p >= 1); construction cannot fail.
     #[expect(clippy::expect_used)]
-    let params =
-        Params::new(memory, time, PARALLELISM, None).expect("argon2 params are constant and valid");
+    let params = Params::new(memory, time, PARALLELISM, None).expect("argon2 params are constant and valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
@@ -69,9 +68,7 @@ pub fn hash(password: &str) -> Result<String> {
 /// under either OWASP or test-cheap settings both verify.
 pub fn verify(password: &str, phc: &str) -> Result<bool> {
     let parsed = PasswordHash::new(phc)?;
-    Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok())
+    Ok(Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 }
 
 /// Run a throwaway verification so a request for a nonexistent account costs
@@ -79,8 +76,7 @@ pub fn verify(password: &str, phc: &str) -> Result<bool> {
 /// otherwise reveal which emails exist.
 pub fn verify_dummy(password: &str) {
     use std::sync::LazyLock;
-    static DUMMY: LazyLock<Option<String>> =
-        LazyLock::new(|| hash("charter-timing-equalizer").ok());
+    static DUMMY: LazyLock<Option<String>> = LazyLock::new(|| hash("charter-timing-equalizer").ok());
     if let Some(phc) = DUMMY.as_ref() {
         let _ = verify(password, phc);
     }
@@ -107,10 +103,7 @@ mod tests {
     fn different_salts_per_hash() {
         let a = hash("same").unwrap();
         let b = hash("same").unwrap();
-        assert_ne!(
-            a, b,
-            "two hashes of the same password should differ (random salts)"
-        );
+        assert_ne!(a, b, "two hashes of the same password should differ (random salts)");
     }
 
     #[test]

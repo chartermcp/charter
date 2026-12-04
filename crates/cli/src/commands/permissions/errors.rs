@@ -11,9 +11,7 @@ use kernel::registry::RegistryError;
 /// `charter permissions ls` is unscoped across all resources and has
 /// none.
 pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) -> crate::CliError {
-    let unique = |constraint: &str, value: Option<&str>| {
-        permission_unique_message(constraint, value, resource)
-    };
+    let unique = |constraint: &str, value: Option<&str>| permission_unique_message(constraint, value, resource);
     crate::registry_errors::render_registry_error(err, "permission", Some(&unique))
 }
 
@@ -23,11 +21,7 @@ pub(super) fn render_registry_error(err: RegistryError, resource: Option<&str>) 
 /// string's extracted value is `"<resource_id>, <role>, <action>"` — the
 /// caller's `resource` name is used instead of the raw uuid, and only the
 /// role and action segments are shown.
-fn permission_unique_message(
-    constraint: &str,
-    value: Option<&str>,
-    resource: Option<&str>,
-) -> Option<String> {
+fn permission_unique_message(constraint: &str, value: Option<&str>, resource: Option<&str>) -> Option<String> {
     if constraint != "metadata_permissions_resource_id_role_action_key" {
         return None;
     }
@@ -49,9 +43,7 @@ fn permission_unique_message(
         (None, Some(resource)) => {
             format!("a permission for that role and action already exists on resource `{resource}`")
         }
-        (None, None) => {
-            "a permission for that role and action already exists on this resource".to_owned()
-        }
+        (None, None) => "a permission for that role and action already exists on this resource".to_owned(),
     })
 }
 
@@ -97,8 +89,7 @@ mod tests {
             ),
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
+        let rendered = render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
 
         assert_eq!(
             rendered,
@@ -131,8 +122,7 @@ mod tests {
             detail: Some("Key (foo)=(bar) already exists.".to_owned()),
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
+        let rendered = render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
 
         assert_eq!(
             rendered,
@@ -147,8 +137,7 @@ mod tests {
             detail: Some("not a postgres detail string".to_owned()),
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
+        let rendered = render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
 
         assert_eq!(
             rendered,
@@ -161,13 +150,11 @@ mod tests {
         let err = kernel::db::Error::UniqueViolation {
             constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
-                "Key (resource_id, role)=(8c3e2f1a-0000-0000-0000-000000000000, editor) already exists."
-                    .to_owned(),
+                "Key (resource_id, role)=(8c3e2f1a-0000-0000-0000-000000000000, editor) already exists.".to_owned(),
             ),
         };
 
-        let rendered =
-            render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
+        let rendered = render_registry_error(RegistryError::Database(err), Some("posts")).to_string();
 
         assert_eq!(
             rendered,

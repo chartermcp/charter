@@ -125,6 +125,13 @@ cli = { path = "crates/cli" }
 name = "charter"
 path = "src/main.rs"
 
+# Workspace integration tests under `tests/` use the public `otel` API.
+# The binary itself still depends only on `cli`.
+[dev-dependencies]
+otel = { path = "crates/otel" }
+serde_json = "1"
+tokio = { version = "1.52.3", features = ["macros", "rt"] }
+
 # Profiles are workspace-level and only take effect in the root manifest. Kept
 # last, and after every lint table, so an appended key lands here rather than
 # silently becoming a profile setting (or a lint).

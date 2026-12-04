@@ -65,10 +65,7 @@ impl AppState {
     /// Propagates `AuthConfig::from_env`'s failure to load the auth config:
     /// no `COOKIE_SIGNING_KEY` where `profile` forbids the built-in one, or a
     /// key shorter than 64 bytes.
-    pub fn new(
-        pool: Pool,
-        profile: RuntimeProfile,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    pub fn new(pool: Pool, profile: RuntimeProfile) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         Ok(Self::from_pool(pool, AuthConfig::from_env(profile)?))
     }
 
@@ -161,8 +158,7 @@ impl AppState {
         let telemetry = otel::noop();
         let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
         let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
-        let queue: Arc<dyn Queue> =
-            Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
+        let queue: Arc<dyn Queue> = Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
         let auth = AuthState::new(Arc::clone(&db), config);
         let mailer = crate::services::mail::mailer_from_env(Arc::clone(&queue))
             .unwrap_or_else(|_| fallback_log_mailer(Arc::clone(&queue)));
@@ -290,9 +286,7 @@ impl AppState {
     }
 
     /// Process-local lifecycle bus for Resource MCP (same bus as REST SSE).
-    pub(crate) fn shared_lifecycle_bus(
-        &self,
-    ) -> crate::services::lifecycle_bus::SharedLifecycleBus {
+    pub(crate) fn shared_lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus {
         Arc::clone(&self.lifecycle_bus)
     }
 
@@ -346,8 +340,7 @@ fn fallback_log_mailer(queue: Arc<dyn Queue>) -> Mailer {
 /// existing `kernel::db::DatabaseResult` return type instead of gaining a second
 /// public error type.
 fn auth_config_from_env(profile: RuntimeProfile) -> kernel::db::DatabaseResult<AuthConfig> {
-    AuthConfig::from_env(profile)
-        .map_err(|err| kernel::db::DatabaseError::Internal(err.to_string()))
+    AuthConfig::from_env(profile).map_err(|err| kernel::db::DatabaseError::Internal(err.to_string()))
 }
 
 // Lets `SignedCookieJar` resolve its signing `Key` under `AppState`.

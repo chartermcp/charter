@@ -6,21 +6,12 @@
 /// Whether a disable env/flag value is truthy (`1`/`true`/`on`/`yes`).
 #[must_use]
 pub fn disables(raw: Option<&str>) -> bool {
-    raw.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 #[must_use]
 pub fn organizations_disabled_from_env() -> bool {
-    disables(
-        std::env::var("CHARTER_DISABLE_ORGANIZATIONS")
-            .ok()
-            .as_deref(),
-    )
+    disables(std::env::var("CHARTER_DISABLE_ORGANIZATIONS").ok().as_deref())
 }
 
 #[must_use]

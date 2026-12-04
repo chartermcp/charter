@@ -216,13 +216,7 @@ impl ImportArgs {
         }
     }
 
-    fn handle_config(
-        ctx: &crate::Ctx,
-        path: &Path,
-        apply: bool,
-        prune: bool,
-        yes: bool,
-    ) -> crate::Result<()> {
+    fn handle_config(ctx: &crate::Ctx, path: &Path, apply: bool, prune: bool, yes: bool) -> crate::Result<()> {
         let Some(path_str) = path.to_str() else {
             return Err(crate::CliError::new(
                 crate::Code::FileInvalidPath,
@@ -230,9 +224,8 @@ impl ImportArgs {
             ));
         };
 
-        let cfg = kernel::registry_config::from_path(path_str).map_err(|e| {
-            config_error::render_config_error(e, format!("could not load the config at {path_str}"))
-        })?;
+        let cfg = kernel::registry_config::from_path(path_str)
+            .map_err(|e| config_error::render_config_error(e, format!("could not load the config at {path_str}")))?;
         check_resource_references(&cfg)?;
 
         // Same guard as `resources delete`: never prompts, so this is safe
@@ -248,9 +241,7 @@ impl ImportArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -258,15 +249,12 @@ impl ImportArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            let store =
-                kernel::registry_config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            let store = kernel::registry_config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
 
             if !apply {
                 let live = match store.export().await {
                     Ok(live) => live,
-                    Err(err) if err.is_undefined_table() => {
-                        kernel::registry_config::Config::default()
-                    }
+                    Err(err) if err.is_undefined_table() => kernel::registry_config::Config::default(),
                     Err(err) => {
                         return Err(crate::CliError::new(
                             crate::Code::DbQueryFailed,
@@ -278,27 +266,24 @@ impl ImportArgs {
                 return Self::render_config_preview(ctx, path_str, &cfg, &live);
             }
 
-            kernel::db::migrate(&pool)
-                .await
-                .map_err(crate::CliError::from)?;
+            kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
             // Status, not result: confirms a precondition, not the thing
             // `import` was invoked to produce.
             output::status(format_args!("Database schema initialized"))?;
-            let imported = store.import(&cfg).await.map_err(|e| {
-                config_error::render_config_error(e, "could not apply the configuration")
-            })?;
+            let imported = store
+                .import(&cfg)
+                .await
+                .map_err(|e| config_error::render_config_error(e, "could not apply the configuration"))?;
 
-            let deleted = if prune {
-                Some(store.prune(&cfg).await.map_err(|e| {
-                    config_error::render_config_error(
-                        e,
-                        "could not prune rows missing from the file",
-                    )
-                })?)
-            } else {
-                None
-            };
+            let deleted =
+                if prune {
+                    Some(store.prune(&cfg).await.map_err(|e| {
+                        config_error::render_config_error(e, "could not prune rows missing from the file")
+                    })?)
+                } else {
+                    None
+                };
 
             Self::render_config_applied(ctx, path_str, &imported, deleted.as_ref())
         })
@@ -350,10 +335,7 @@ impl ImportArgs {
                 vec![
                     entry.name.clone(),
                     entry.change.as_str().to_owned(),
-                    resource
-                        .map(|r| r.fields.len())
-                        .unwrap_or_default()
-                        .to_string(),
+                    resource.map(|r| r.fields.len()).unwrap_or_default().to_string(),
                     source
                         .permissions
                         .iter()
@@ -478,9 +460,7 @@ impl ImportArgs {
             });
         }
 
-        let deleted_line = deleted.map_or_else(String::new, |report| {
-            format!("\n\t{} deleted", report.total())
-        });
+        let deleted_line = deleted.map_or_else(String::new, |report| format!("\n\t{} deleted", report.total()));
         output::result(format_args!(
             "Imported the following:\n\t{} created\n\t{} updated\n\t{} unchanged{deleted_line}\nFrom {path}",
             totals.created, totals.updated, totals.unchanged,
@@ -503,9 +483,7 @@ impl ImportArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -513,9 +491,7 @@ impl ImportArgs {
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            kernel::db::migrate(&pool)
-                .await
-                .map_err(crate::CliError::from)?;
+            kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
             output::status(format_args!("Database schema initialized"))?;
 
             let cfg = infer::to_config(inferred);
@@ -523,12 +499,7 @@ impl ImportArgs {
                 .with_telemetry(ctx.telemetry())
                 .import(&cfg)
                 .await
-                .map_err(|e| {
-                    config_error::render_config_error(
-                        e,
-                        "could not apply the inferred configuration",
-                    )
-                })?;
+                .map_err(|e| config_error::render_config_error(e, "could not apply the inferred configuration"))?;
 
             // After the import above, so the data tables the rows go into
             // exist.
@@ -598,12 +569,7 @@ impl ImportArgs {
         Ok(())
     }
 
-    fn render_preview(
-        ctx: &crate::Ctx,
-        path: &Path,
-        inferred: &[Inferred],
-        data: bool,
-    ) -> crate::Result<()> {
+    fn render_preview(ctx: &crate::Ctx, path: &Path, inferred: &[Inferred], data: bool) -> crate::Result<()> {
         let reports: Vec<Option<PreviewReport>> = inferred
             .iter()
             .map(|item| {
@@ -652,13 +618,7 @@ impl ImportArgs {
                     ]
                 })
                 .collect();
-            table::section(
-                "Fields",
-                &["NAME", "TYPE", "SOURCE COLUMN"],
-                &rows,
-                "field",
-                "fields",
-            )?;
+            table::section("Fields", &["NAME", "TYPE", "SOURCE COLUMN"], &rows, "field", "fields")?;
 
             if let Some(report) = report.as_ref() {
                 render_data_preview(report)?;
@@ -775,10 +735,7 @@ mod tests {
         assert!(!data);
 
         let args = parse(&["import", "config", "--path", "charter.toml"]);
-        let ImportCommand::Config {
-            apply, prune, yes, ..
-        } = args.command
-        else {
+        let ImportCommand::Config { apply, prune, yes, .. } = args.command else {
             panic!("parsed the config subcommand");
         };
         assert!(!apply, "a config import writes only under --apply too");
@@ -792,8 +749,8 @@ mod tests {
         let ImportCommand::Config { path, .. } = args.command else {
             panic!("parsed the config subcommand");
         };
-        let expected = std::env::var("CHARTER_CONFIG_PATH")
-            .map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
+        let expected =
+            std::env::var("CHARTER_CONFIG_PATH").map_or_else(|_| PathBuf::from("charter.toml"), PathBuf::from);
         assert_eq!(path, expected);
 
         let args = parse(&["import", "config", "--path", "other.toml"]);
@@ -805,38 +762,20 @@ mod tests {
 
     #[test]
     fn prune_requires_apply() {
-        let err =
-            OnlyImport::try_parse_from(["import", "config", "--path", "charter.toml", "--prune"])
-                .expect_err("--prune needs --apply");
-        assert_eq!(
-            err.kind(),
-            clap::error::ErrorKind::MissingRequiredArgument,
-            "{err}"
-        );
+        let err = OnlyImport::try_parse_from(["import", "config", "--path", "charter.toml", "--prune"])
+            .expect_err("--prune needs --apply");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument, "{err}");
     }
 
     #[test]
     fn prune_with_apply_parses_without_yes() {
-        let args = parse(&[
-            "import",
-            "config",
-            "--path",
-            "charter.toml",
-            "--apply",
-            "--prune",
-        ]);
-        let ImportCommand::Config {
-            apply, prune, yes, ..
-        } = args.command
-        else {
+        let args = parse(&["import", "config", "--path", "charter.toml", "--apply", "--prune"]);
+        let ImportCommand::Config { apply, prune, yes, .. } = args.command else {
             panic!("parsed the config subcommand");
         };
         assert!(apply);
         assert!(prune);
-        assert!(
-            !yes,
-            "confirmation is a run-time check, like resources delete"
-        );
+        assert!(!yes, "confirmation is a run-time check, like resources delete");
     }
 
     #[test]
@@ -850,10 +789,7 @@ mod tests {
             "--prune",
             "--yes",
         ]);
-        let ImportCommand::Config {
-            apply, prune, yes, ..
-        } = args.command
-        else {
+        let ImportCommand::Config { apply, prune, yes, .. } = args.command else {
             panic!("parsed the config subcommand");
         };
         assert!(apply && prune && yes);
@@ -862,10 +798,7 @@ mod tests {
     #[test]
     fn config_long_help_says_upsert_not_a_full_sync() {
         let cmd = OnlyImport::command();
-        let mut config = cmd
-            .find_subcommand("config")
-            .expect("config subcommand")
-            .clone();
+        let mut config = cmd.find_subcommand("config").expect("config subcommand").clone();
         let help = config.render_long_help().to_string();
         let lower = help.to_ascii_lowercase();
 
@@ -884,10 +817,7 @@ mod tests {
             help.contains("left alone") || lower.contains("does not delete"),
             "{help}"
         );
-        assert!(
-            !help.contains("this is the way to evolve an API definition"),
-            "{help}"
-        );
+        assert!(!help.contains("this is the way to evolve an API definition"), "{help}");
         assert!(help.contains("--prune"), "{help}");
         assert!(
             !help.contains("fully evolves") && !help.contains("fully evolve"),
@@ -932,20 +862,9 @@ mod tests {
 
     #[test]
     fn renaming_a_resource_requires_naming_the_sheet() {
-        let err = OnlyImport::try_parse_from([
-            "import",
-            "excel",
-            "--path",
-            "book.xlsx",
-            "--resource",
-            "orders",
-        ])
-        .expect_err("--resource alone is ambiguous across sheets");
-        assert_eq!(
-            err.kind(),
-            clap::error::ErrorKind::MissingRequiredArgument,
-            "{err}"
-        );
+        let err = OnlyImport::try_parse_from(["import", "excel", "--path", "book.xlsx", "--resource", "orders"])
+            .expect_err("--resource alone is ambiguous across sheets");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument, "{err}");
     }
 
     #[test]

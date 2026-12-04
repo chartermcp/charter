@@ -17,10 +17,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 /// Apply any pending migrations. Safe to run repeatedly and from several
 /// processes at once (sqlx takes a lock).
 pub async fn migrate(pool: &Pool) -> Result<()> {
-    MIGRATOR
-        .run(pool.as_postgres())
-        .await
-        .map_err(sqlx::Error::from)?;
+    MIGRATOR.run(pool.as_postgres()).await.map_err(sqlx::Error::from)?;
     Ok(())
 }
 
@@ -69,10 +66,7 @@ where
     C: Migrate,
 {
     let (applied, dirty) = if table_exists {
-        let dirty = conn
-            .dirty_version(table_name)
-            .await
-            .map_err(sqlx::Error::from)?;
+        let dirty = conn.dirty_version(table_name).await.map_err(sqlx::Error::from)?;
         let applied = conn
             .list_applied_migrations(table_name)
             .await

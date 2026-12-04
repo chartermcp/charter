@@ -93,10 +93,7 @@ impl UpgradeArgs {
             Some(version) => explicit_release(&downloads, target, current, version)?,
             None => published_release(&client, &downloads, target, current)?,
         };
-        if let Decision::Install {
-            version, target, ..
-        } = &decision
-        {
+        if let Decision::Install { version, target, .. } = &decision {
             if !ctx.json {
                 output::status(format_args!("Downloading Charter {version} ({target})"))?;
             }
@@ -168,11 +165,8 @@ fn http_client() -> crate::Result<reqwest::blocking::Client> {
         .user_agent(concat!("charter/", env!("CARGO_PKG_VERSION"), " upgrade"))
         .build()
         .map_err(|err| {
-            crate::CliError::new(
-                crate::Code::RuntimeInternal,
-                "could not build an HTTP client",
-            )
-            .with_detail(err.to_string())
+            crate::CliError::new(crate::Code::RuntimeInternal, "could not build an HTTP client")
+                .with_detail(err.to_string())
         })
 }
 
@@ -187,9 +181,7 @@ fn release_target(os: &str, arch: &str) -> crate::Result<&'static str> {
                 crate::Code::RuntimeInternal,
                 format!("unsupported platform {os}/{arch}"),
             )
-            .with_step(
-                "Charter publishes Linux (x86_64 and aarch64) and macOS (Apple silicon and Intel).",
-            ));
+            .with_step("Charter publishes Linux (x86_64 and aarch64) and macOS (Apple silicon and Intel)."));
         }
     };
     Ok(target)
@@ -197,11 +189,8 @@ fn release_target(os: &str, arch: &str) -> crate::Result<&'static str> {
 
 fn installed_path() -> crate::Result<PathBuf> {
     let exe = std::env::current_exe().map_err(|err| {
-        crate::CliError::new(
-            crate::Code::FileNotFound,
-            "could not find the running charter binary",
-        )
-        .with_detail(err.to_string())
+        crate::CliError::new(crate::Code::FileNotFound, "could not find the running charter binary")
+            .with_detail(err.to_string())
     })?;
     Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
 }
@@ -239,9 +228,7 @@ fn parse_downloads(raw: Option<&str>) -> crate::Result<Downloads> {
         "https" => {}
         "http" if is_loopback(&host) => {}
         "http" => {
-            return Err(invalid_downloads(
-                "http is only accepted for localhost and loopback",
-            ));
+            return Err(invalid_downloads("http is only accepted for localhost and loopback"));
         }
         _ => return Err(invalid_downloads("the origin must be https")),
     }
@@ -304,40 +291,29 @@ fn published_release(
     let body = download(client, downloads, &manifest_url, MAX_MANIFEST_BYTES)?;
     let manifest: LatestManifest = serde_json::from_slice(&body)
         .map_err(|err| bad_manifest("could not parse latest.json").with_detail(err.to_string()))?;
-    let published = canonical_version(&manifest.version).map_err(|err| {
-        bad_manifest("latest.json version is not a semantic version").with_detail(err)
-    })?;
+    let published = canonical_version(&manifest.version)
+        .map_err(|err| bad_manifest("latest.json version is not a semantic version").with_detail(err))?;
     let expected_tag = format!("v{published}");
     if manifest.tag != expected_tag {
-        return Err(
-            bad_manifest("latest.json tag does not match its version").with_detail(format!(
-                "tag {}, version {}",
-                manifest.tag, manifest.version
-            )),
-        );
+        return Err(bad_manifest("latest.json tag does not match its version")
+            .with_detail(format!("tag {}, version {}", manifest.tag, manifest.version)));
     }
     let archive_name = archive_name(&published, target);
     match manifest.assets.get(target) {
         Some(name) if name == &archive_name => {}
         Some(name) => {
-            return Err(
-                bad_manifest("latest.json names a different archive for this platform")
-                    .with_detail(format!("expected {archive_name}, got {name}")),
-            );
+            return Err(bad_manifest("latest.json names a different archive for this platform")
+                .with_detail(format!("expected {archive_name}, got {name}")));
         }
         None => {
-            return Err(crate::CliError::new(
-                crate::Code::RuntimeInternal,
-                format!("no published build for {target}"),
-            )
-            .with_step(
-                "Charter publishes Linux (x86_64 and aarch64) and macOS (Apple silicon and Intel).",
-            ));
+            return Err(
+                crate::CliError::new(crate::Code::RuntimeInternal, format!("no published build for {target}"))
+                    .with_step("Charter publishes Linux (x86_64 and aarch64) and macOS (Apple silicon and Intel)."),
+            );
         }
     }
     if manifest.checksums != CHECKSUMS_NAME {
-        return Err(bad_manifest("latest.json checksum file is not SHA256SUMS")
-            .with_detail(manifest.checksums));
+        return Err(bad_manifest("latest.json checksum file is not SHA256SUMS").with_detail(manifest.checksums));
     }
 
     match compare_versions(current, &published)? {
@@ -388,9 +364,8 @@ fn execute(
 
     let archive = download(client, downloads, archive_url, MAX_ARCHIVE_BYTES)?;
     let sums = download(client, downloads, checksum_url, MAX_MANIFEST_BYTES)?;
-    let sums = String::from_utf8(sums).map_err(|_| {
-        crate::CliError::new(crate::Code::RuntimeInternal, "SHA256SUMS is not valid text")
-    })?;
+    let sums = String::from_utf8(sums)
+        .map_err(|_| crate::CliError::new(crate::Code::RuntimeInternal, "SHA256SUMS is not valid text"))?;
     verify_checksum(&sums, archive_name, &archive)?;
     let binary = extract_charter(&archive)?;
     replace_executable(dest, &binary)?;
@@ -434,10 +409,7 @@ fn report_line(report: &Report) -> String {
                 format!("Reinstalled Charter {} at {path}", report.to)
             }
             Some(path) => {
-                format!(
-                    "Installed Charter {} at {path} (was {})",
-                    report.to, report.from
-                )
+                format!("Installed Charter {} at {path} (was {})", report.to, report.from)
             }
             None => format!("Installed Charter {}", report.to),
         },
@@ -467,9 +439,7 @@ fn endpoint(downloads: &Downloads, path: &str) -> crate::Result<String> {
 
 fn file_url(downloads: &Downloads, base_url: &str, name: &str) -> crate::Result<String> {
     if !file_name_ok(name) {
-        return Err(
-            bad_manifest("release file name is not a single path segment").with_detail(name),
-        );
+        return Err(bad_manifest("release file name is not a single path segment").with_detail(name));
     }
     let base = base_url.trim_end_matches('/');
     let url = format!("{base}/{name}");
@@ -478,11 +448,7 @@ fn file_url(downloads: &Downloads, base_url: &str, name: &str) -> crate::Result<
 }
 
 fn file_name_ok(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('.')
-        && !name.contains('/')
-        && !name.contains('\\')
-        && !name.contains("..")
+    !name.is_empty() && !name.starts_with('.') && !name.contains('/') && !name.contains('\\') && !name.contains("..")
 }
 
 fn ensure_url(url: &str, downloads: &Downloads) -> crate::Result<()> {
@@ -503,8 +469,7 @@ fn url_allowed(url: &reqwest::Url, downloads: &Downloads) -> bool {
     let Some(port) = url.port_or_known_default() else {
         return false;
     };
-    let on_origin =
-        url.scheme() == downloads.scheme && host == downloads.host && port == downloads.port;
+    let on_origin = url.scheme() == downloads.scheme && host == downloads.host && port == downloads.port;
     let on_official = url.scheme() == "https" && host == DOWNLOADS_HOST && port == 443;
     if downloads.is_official() {
         on_official
@@ -520,10 +485,7 @@ fn download(
     limit: u64,
 ) -> crate::Result<Vec<u8>> {
     ensure_url(url, downloads)?;
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|err| download_failed(url, &err))?;
+    let response = client.get(url).send().map_err(|err| download_failed(url, &err))?;
     ensure_url(response.url().as_str(), downloads)?;
     let status = response.status();
     if !status.is_success() {
@@ -533,14 +495,11 @@ fn download(
         return Err(too_large(url));
     }
     let mut body = Vec::new();
-    response
-        .take(limit + 1)
-        .read_to_end(&mut body)
-        .map_err(|err| {
-            crate::CliError::new(crate::Code::RuntimeInternal, "the download ended early")
-                .with_detail(format!("{url}: {err}"))
-                .with_step("Check the network, then run `charter upgrade` again.")
-        })?;
+    response.take(limit + 1).read_to_end(&mut body).map_err(|err| {
+        crate::CliError::new(crate::Code::RuntimeInternal, "the download ended early")
+            .with_detail(format!("{url}: {err}"))
+            .with_step("Check the network, then run `charter upgrade` again.")
+    })?;
     if u64::try_from(body.len()).unwrap_or(u64::MAX) > limit {
         return Err(too_large(url));
     }
@@ -618,8 +577,8 @@ fn extract_charter(archive: &[u8]) -> crate::Result<Vec<u8>> {
             continue;
         }
         let mut binary = Vec::new();
-        let copied = std::io::copy(&mut (&mut entry).take(MAX_ARCHIVE_BYTES + 1), &mut binary)
-            .map_err(archive_invalid)?;
+        let copied =
+            std::io::copy(&mut (&mut entry).take(MAX_ARCHIVE_BYTES + 1), &mut binary).map_err(archive_invalid)?;
         if copied == 0 || copied > MAX_ARCHIVE_BYTES {
             return Err(crate::CliError::new(
                 crate::Code::RuntimeInternal,
@@ -659,8 +618,7 @@ fn replace_executable(dest: &Path, bytes: &[u8]) -> crate::Result<()> {
             .mode(0o755)
             .open(&tmp.path)
             .map_err(|err| io_unwritable(dest, &err))?;
-        file.write_all(bytes)
-            .map_err(|err| io_unwritable(dest, &err))?;
+        file.write_all(bytes).map_err(|err| io_unwritable(dest, &err))?;
         file.sync_all().map_err(|err| io_unwritable(dest, &err))?;
     }
     std::fs::set_permissions(&tmp.path, std::fs::Permissions::from_mode(0o755))
@@ -675,18 +633,12 @@ fn temp_path(dest: &Path) -> crate::Result<PathBuf> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .ok_or_else(|| {
-            crate::CliError::new(
-                crate::Code::FileInvalidPath,
-                "the charter binary has no directory",
-            )
-            .with_detail(dest.display().to_string())
+            crate::CliError::new(crate::Code::FileInvalidPath, "the charter binary has no directory")
+                .with_detail(dest.display().to_string())
         })?;
     let name = dest.file_name().ok_or_else(|| {
-        crate::CliError::new(
-            crate::Code::FileInvalidPath,
-            "the charter binary has no file name",
-        )
-        .with_detail(dest.display().to_string())
+        crate::CliError::new(crate::Code::FileInvalidPath, "the charter binary has no file name")
+            .with_detail(dest.display().to_string())
     })?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -718,10 +670,8 @@ fn compare_versions(current: &str, published: &str) -> crate::Result<Ordering> {
         )
         .with_detail(current.to_owned())
     })?;
-    let published = semver::Version::parse(published).map_err(|_| {
-        bad_manifest("latest.json version is not a semantic version")
-            .with_detail(published.to_owned())
-    })?;
+    let published = semver::Version::parse(published)
+        .map_err(|_| bad_manifest("latest.json version is not a semantic version").with_detail(published.to_owned()))?;
     Ok(current.cmp(&published))
 }
 
@@ -731,8 +681,8 @@ fn canonical_version(raw: &str) -> Result<String, String> {
         .strip_prefix('v')
         .or_else(|| trimmed.strip_prefix('V'))
         .unwrap_or(trimmed);
-    let version = semver::Version::parse(stripped)
-        .map_err(|_| format!("version must look like 1.2.0 or v1.2.0, not {raw}"))?;
+    let version =
+        semver::Version::parse(stripped).map_err(|_| format!("version must look like 1.2.0 or v1.2.0, not {raw}"))?;
     if !version.build.is_empty() {
         return Err("version must not include build metadata".to_owned());
     }
@@ -749,9 +699,8 @@ fn invalid_downloads(detail: impl Into<String>) -> crate::CliError {
 }
 
 fn bad_manifest(summary: &str) -> crate::CliError {
-    crate::CliError::new(crate::Code::RuntimeInternal, summary).with_step(
-        "Run `charter upgrade` again. If it still fails, install from https://charterapp.dev/install.sh.",
-    )
+    crate::CliError::new(crate::Code::RuntimeInternal, summary)
+        .with_step("Run `charter upgrade` again. If it still fails, install from https://charterapp.dev/install.sh.")
 }
 
 fn rejected_url(url: &str) -> crate::CliError {
@@ -764,12 +713,9 @@ fn rejected_url(url: &str) -> crate::CliError {
 }
 
 fn download_failed(url: &str, err: &reqwest::Error) -> crate::CliError {
-    crate::CliError::new(
-        crate::Code::RuntimeInternal,
-        "could not download the release",
-    )
-    .with_detail(format!("{url}: {err}"))
-    .with_step("Check the network, then run `charter upgrade` again.")
+    crate::CliError::new(crate::Code::RuntimeInternal, "could not download the release")
+        .with_detail(format!("{url}: {err}"))
+        .with_step("Check the network, then run `charter upgrade` again.")
 }
 
 fn unexpected_status(url: &str, status: reqwest::StatusCode) -> crate::CliError {
@@ -784,11 +730,8 @@ fn unexpected_status(url: &str, status: reqwest::StatusCode) -> crate::CliError 
 }
 
 fn too_large(url: &str) -> crate::CliError {
-    crate::CliError::new(
-        crate::Code::RuntimeInternal,
-        "the download is larger than expected",
-    )
-    .with_detail(url.to_owned())
+    crate::CliError::new(crate::Code::RuntimeInternal, "the download is larger than expected")
+        .with_detail(url.to_owned())
 }
 
 fn archive_invalid(err: impl std::fmt::Display) -> crate::CliError {
@@ -807,9 +750,7 @@ fn io_unwritable(path: &Path, err: &std::io::Error) -> crate::CliError {
     };
     crate::CliError::new(code, format!("could not replace {}", path.display()))
         .with_detail(err.to_string())
-        .with_step(
-            "Re-run with permission to write that binary, or reinstall from https://charterapp.dev/install.sh.",
-        )
+        .with_step("Re-run with permission to write that binary, or reinstall from https://charterapp.dev/install.sh.")
 }
 
 #[cfg(test)]
@@ -850,8 +791,7 @@ mod tests {
 
     #[test]
     fn a_version_argument_is_canonical() {
-        let cli =
-            crate::args::Cli::try_parse_from(["charter", "upgrade", "v1.2.0"]).expect("parse");
+        let cli = crate::args::Cli::try_parse_from(["charter", "upgrade", "v1.2.0"]).expect("parse");
 
         assert!(matches!(
             cli.command,
@@ -890,14 +830,8 @@ mod tests {
             compare_versions("1.0.0-alpha.3", "1.0.0-alpha.4").unwrap(),
             Ordering::Less
         );
-        assert_eq!(
-            compare_versions("1.0.0-alpha.4", "1.0.0").unwrap(),
-            Ordering::Less
-        );
-        assert_eq!(
-            compare_versions("1.0.0", "1.0.0-alpha.5").unwrap(),
-            Ordering::Greater
-        );
+        assert_eq!(compare_versions("1.0.0-alpha.4", "1.0.0").unwrap(), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0", "1.0.0-alpha.5").unwrap(), Ordering::Greater);
         assert_eq!(compare_versions("1.2.0", "1.2.0").unwrap(), Ordering::Equal);
     }
 
@@ -952,9 +886,7 @@ mod tests {
         assert!(package_manager_owned(Path::new(
             "/home/linuxbrew/.linuxbrew/Cellar/charter/1.2.0/bin/charter"
         )));
-        assert!(!package_manager_owned(Path::new(
-            "/home/user/.local/bin/charter"
-        )));
+        assert!(!package_manager_owned(Path::new("/home/user/.local/bin/charter")));
     }
 
     #[test]
@@ -1059,11 +991,7 @@ abc  other.tar.gz
         );
         server.insert("/latest.json", 200, manifest.into_bytes());
         server.insert(&format!("/v{version}/{archive_name}"), 200, archive);
-        server.insert(
-            &format!("/v{version}/{CHECKSUMS_NAME}"),
-            200,
-            sums.into_bytes(),
-        );
+        server.insert(&format!("/v{version}/{CHECKSUMS_NAME}"), 200, sums.into_bytes());
 
         let downloads = parse_downloads(Some(&server.origin)).unwrap();
         let client = http_client().unwrap();
@@ -1122,13 +1050,10 @@ abc  other.tar.gz
         );
         server.insert("/latest.json", 200, manifest.into_bytes());
         let downloads = parse_downloads(Some(&server.origin)).unwrap();
-        let decision =
-            published_release(&http_client().unwrap(), &downloads, target, "1.0.0").unwrap();
+        let decision = published_release(&http_client().unwrap(), &downloads, target, "1.0.0").unwrap();
 
         match decision {
-            Decision::Keep {
-                status, published, ..
-            } => {
+            Decision::Keep { status, published, .. } => {
                 assert_eq!(status, STATUS_AHEAD);
                 assert_eq!(published, "1.0.0-alpha.1");
             }
@@ -1208,8 +1133,7 @@ abc  other.tar.gz
         server.insert("/latest.json", 200, manifest.into_bytes());
         let downloads = parse_downloads(Some(&server.origin)).unwrap();
 
-        let err =
-            published_release(&http_client().unwrap(), &downloads, target, "1.0.0").unwrap_err();
+        let err = published_release(&http_client().unwrap(), &downloads, target, "1.0.0").unwrap_err();
 
         assert!(err.to_string().contains("unexpected URL"), "{err}");
     }
@@ -1243,8 +1167,7 @@ abc  other.tar.gz
         }
         let mut encoded = Vec::new();
         {
-            let mut gzip =
-                flate2::write::GzEncoder::new(&mut encoded, flate2::Compression::default());
+            let mut gzip = flate2::write::GzEncoder::new(&mut encoded, flate2::Compression::default());
             gzip.write_all(&raw).unwrap();
             gzip.finish().unwrap();
         }
@@ -1313,9 +1236,7 @@ abc  other.tar.gz
                             Ok(0) | Err(_) => break,
                             Ok(read) => {
                                 buf.extend_from_slice(&tmp[..read]);
-                                if buf.windows(4).any(|window| window == b"\r\n\r\n")
-                                    || buf.len() > 16_384
-                                {
+                                if buf.windows(4).any(|window| window == b"\r\n\r\n") || buf.len() > 16_384 {
                                     break;
                                 }
                             }

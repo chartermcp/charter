@@ -35,10 +35,7 @@ impl IntoResponse for OrgError {
         }
 
         let (status, error) = self.into_jsonapi_error();
-        ErrorDocument {
-            errors: vec![error],
-        }
-        .into_response_with(status)
+        ErrorDocument { errors: vec![error] }.into_response_with(status)
     }
 }
 
@@ -51,9 +48,7 @@ impl OrgError {
                 "Validation Error",
                 detail,
             ),
-            Self::Forbidden(detail) => {
-                simple(StatusCode::FORBIDDEN, codes::FORBIDDEN, "Forbidden", detail)
-            }
+            Self::Forbidden(detail) => simple(StatusCode::FORBIDDEN, codes::FORBIDDEN, "Forbidden", detail),
             Self::NotFound(what) => simple(
                 StatusCode::NOT_FOUND,
                 codes::NOT_FOUND,
@@ -87,12 +82,7 @@ fn mapped_db(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
     (status_code(code), error)
 }
 
-fn simple(
-    status: StatusCode,
-    code: &'static str,
-    title: &'static str,
-    detail: String,
-) -> (StatusCode, JsonApiError) {
+fn simple(status: StatusCode, code: &'static str, title: &'static str, detail: String) -> (StatusCode, JsonApiError) {
     (
         status,
         JsonApiError {

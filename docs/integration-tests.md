@@ -1436,6 +1436,6 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 ## What stayed in the repo
 
 - Unit tests in `#[cfg(test)]` modules inside crates
-- `crates/server/tests/` (telemetry against private `AppState`)
-- `crates/otel/tests/` (library telemetry / propagation)
+- `crates/server/tests/` (telemetry against `AppState`)
+- `tests/` (`otel` library telemetry / propagation, public API only)
 

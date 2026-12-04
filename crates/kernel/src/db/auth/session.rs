@@ -109,9 +109,9 @@ impl Sessions {
                 ],
             )
             .await?;
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     pub async fn extend(&self, id: Uuid, expires_at: DateTime<Utc>) -> Result<Option<SessionRow>> {

@@ -31,7 +31,7 @@ Do not report a task as done if any of these fail.
 
 ## 4. Code Style & Idiomatic Rust
 
-When writing or reviewing Rust in the app crates, apply [`.ai/skills/rust-best-practices/SKILL.md`](.ai/skills/rust-best-practices/SKILL.md) (handlers, DB, security, jobs, config, etc.). Precedence when rules disagree: this file and workspace Clippy first, then [`.agents/skills/rust-ddd`](.agents/skills/rust-ddd/SKILL.md) for layout and style, then the best-practices skill. Prefer existing sibling patterns over introducing a second approach.
+When writing or reviewing Rust in the app crates, apply [`.ai/skills/rust-best-practices/SKILL.md`](.ai/skills/rust-best-practices/SKILL.md) (handlers, DB, security, jobs, config, etc.). Precedence when rules disagree: this file and workspace Clippy first, then [`.agents/skills/rust-ddd`](.agents/skills/rust-ddd/SKILL.md) inside `kernel`, then [`.agents/skills/rust-framework-style`](.agents/skills/rust-framework-style/SKILL.md) for module layout and rustfmt, then the best-practices skill. Prefer existing sibling patterns over introducing a second approach.
 
 ### Safety
 
@@ -79,7 +79,8 @@ For **live** multi-user API QA against a running `charter` binary (Compose Postg
 ### What runs in CI
 
 - Unit tests in `#[cfg(test)]` modules inside crates.
-- Crate-local integration tests under `crates/*/tests/` when they need access unreachable from outside the crate (for example `crates/server/tests` telemetry with a private `AppState`, and `crates/otel/tests`). Prefer adjusting the public API over growing that set.
+- Workspace integration tests under `tests/` when they use only a crate's public API (the `otel` propagation and recorder suite).
+- Crate-local integration tests under `crates/*/tests/` when they need access unreachable from outside the crate (for example `crates/server/tests` telemetry with `AppState`). Prefer adjusting the public API over growing that set.
 - `crates/server/tests` still uses Postgres (`TEST_DATABASE_URL` or testcontainers).
 
 ### Unit tests

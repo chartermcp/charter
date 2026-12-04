@@ -12,8 +12,8 @@ use serde_json::{Map, Value};
 
 use crate::example;
 use crate::model::{
-    AuthPageDoc, ErrorResponse, ExampleDoc, FilterGroup, FilterParam, NavItem, OperationDoc,
-    PropertyDoc, ResourceDoc, StructuralParam, TocItem,
+    AuthPageDoc, ErrorResponse, ExampleDoc, FilterGroup, FilterParam, NavItem, OperationDoc, PropertyDoc, ResourceDoc,
+    StructuralParam, TocItem,
 };
 
 /// JSON:API media type the spec keys request/response content under.
@@ -106,19 +106,13 @@ const AUTH_GROUPS: &[(&str, &str, &str, &[AuthOp])] = &[
     ),
 ];
 
-const CONTROL_PLANE_OPS: &[AuthOp] =
-    &[("admin-whoami", "Who am I", Verb::Get, "/api/admin/whoami")];
+const CONTROL_PLANE_OPS: &[AuthOp] = &[("admin-whoami", "Who am I", Verb::Get, "/api/admin/whoami")];
 
 const SESSION_OPS: &[AuthOp] = &[
     ("sign-up", "Sign up", Verb::Post, "/api/auth/sign-up/email"),
     ("sign-in", "Sign in", Verb::Post, "/api/auth/sign-in/email"),
     ("sign-out", "Sign out", Verb::Post, "/api/auth/sign-out"),
-    (
-        "get-session",
-        "Get session",
-        Verb::Get,
-        "/api/auth/get-session",
-    ),
+    ("get-session", "Get session", Verb::Get, "/api/auth/get-session"),
     (
         "change-password",
         "Change password",
@@ -140,30 +134,15 @@ const SESSION_OPS: &[AuthOp] = &[
 ];
 
 const API_KEY_OPS: &[AuthOp] = &[
-    (
-        "api-key-create",
-        "Create API key",
-        Verb::Post,
-        "/api/auth/api-key",
-    ),
-    (
-        "api-key-list",
-        "List API keys",
-        Verb::Get,
-        "/api/auth/api-key",
-    ),
+    ("api-key-create", "Create API key", Verb::Post, "/api/auth/api-key"),
+    ("api-key-list", "List API keys", Verb::Get, "/api/auth/api-key"),
     (
         "api-key-revoke",
         "Revoke API key",
         Verb::Delete,
         "/api/auth/api-key/{id}",
     ),
-    (
-        "token",
-        "Exchange credentials",
-        Verb::Post,
-        "/api/auth/token",
-    ),
+    ("token", "Exchange credentials", Verb::Post, "/api/auth/token"),
     ("whoami", "Who am I", Verb::Get, "/api/auth/whoami"),
 ];
 
@@ -232,42 +211,20 @@ macro_rules! registry_ops {
     };
 }
 
-registry_ops!(
-    RESOURCE_REGISTRY_OPS,
-    "/registry/resources",
-    "/registry/resources/{id}"
-);
-registry_ops!(
-    FIELD_REGISTRY_OPS,
-    "/registry/fields",
-    "/registry/fields/{id}"
-);
+registry_ops!(RESOURCE_REGISTRY_OPS, "/registry/resources", "/registry/resources/{id}");
+registry_ops!(FIELD_REGISTRY_OPS, "/registry/fields", "/registry/fields/{id}");
 registry_ops!(
     PERMISSION_REGISTRY_OPS,
     "/registry/permissions",
     "/registry/permissions/{id}"
 );
-registry_ops!(
-    WEBHOOK_REGISTRY_OPS,
-    "/registry/webhooks",
-    "/registry/webhooks/{id}"
-);
+registry_ops!(WEBHOOK_REGISTRY_OPS, "/registry/webhooks", "/registry/webhooks/{id}");
 
 /// Attach, update, and detach a field on one resource. Not the flat
 /// `/registry/fields` definition CRUD.
 const RESOURCE_FIELD_REGISTRY_OPS: &[AuthOp] = &[
-    (
-        "list",
-        "List",
-        Verb::Get,
-        "/registry/resources/{resource}/fields",
-    ),
-    (
-        "attach",
-        "Attach",
-        Verb::Post,
-        "/registry/resources/{resource}/fields",
-    ),
+    ("list", "List", Verb::Get, "/registry/resources/{resource}/fields"),
+    ("attach", "Attach", Verb::Post, "/registry/resources/{resource}/fields"),
     (
         "fetch",
         "Fetch",
@@ -356,26 +313,17 @@ pub(crate) fn resource_doc(
 
     let resource = resources.iter().find(|r| r.name == name);
     let description = resource.and_then(|r| r.description.clone());
-    let field_order: Vec<&ResourceField> = resource.map_or_else(Vec::new, |r| {
-        fields.iter().filter(|f| f.resource_id == r.id).collect()
-    });
+    let field_order: Vec<&ResourceField> =
+        resource.map_or_else(Vec::new, |r| fields.iter().filter(|f| f.resource_id == r.id).collect());
 
     let response_props = attributes_props(paths, &coll_key, "get", "responses", "200");
     let request_props = attributes_props(paths, &coll_key, "post", "requestBody", "");
     let required = required_set(paths, &coll_key);
 
-    let (properties, system_properties) =
-        build_properties(&response_props, &field_order, &required);
+    let (properties, system_properties) = build_properties(&response_props, &field_order, &required);
     let (filter_groups, structural_params) = build_filters(paths.get(&coll_key), &field_order);
     let anonymous_ok = resource.is_some_and(|row| row.allow_anonymous_access);
-    let operations = build_operations(
-        spec,
-        paths,
-        name,
-        &request_props,
-        &response_props,
-        anonymous_ok,
-    );
+    let operations = build_operations(spec, paths, name, &request_props, &response_props, anonymous_ok);
 
     Some(ResourceDoc {
         label: humanize(name),
@@ -428,10 +376,7 @@ fn build_properties(
     // Declared fields first, in DB order.
     for field in field_order {
         if let Some(schema) = response_props.get(&field.name) {
-            let label = field
-                .display_name
-                .clone()
-                .unwrap_or_else(|| humanize(&field.name));
+            let label = field.display_name.clone().unwrap_or_else(|| humanize(&field.name));
             properties.push(property_doc(
                 &field.name,
                 schema,
@@ -488,16 +433,10 @@ fn property_doc(
         label,
         type_label,
         required,
-        default: schema
-            .get("default")
-            .filter(|v| !v.is_null())
-            .map(render_value),
+        default: schema.get("default").filter(|v| !v.is_null()).map(render_value),
         constraints,
         enum_values: enum_values(schema),
-        description: schema
-            .get("description")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        description: schema.get("description").and_then(Value::as_str).map(str::to_owned),
     }
 }
 
@@ -544,10 +483,7 @@ fn enum_values(schema: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn build_filters(
-    coll: Option<&Value>,
-    field_order: &[&ResourceField],
-) -> (Vec<FilterGroup>, Vec<StructuralParam>) {
+fn build_filters(coll: Option<&Value>, field_order: &[&ResourceField]) -> (Vec<FilterGroup>, Vec<StructuralParam>) {
     let params = coll
         .and_then(|c| c.get("get"))
         .and_then(|g| g.get("parameters"))
@@ -564,19 +500,15 @@ fn build_filters(
             continue;
         };
         if let Some((field, op)) = name.split_once("__") {
-            let kind = param.get("schema").map_or_else(
-                || value_kind(op, &Value::Null),
-                |schema| value_kind(op, schema),
-            );
-            groups
-                .entry(field.to_owned())
-                .or_default()
-                .push(FilterParam {
-                    name: name.to_owned(),
-                    op: op.to_owned(),
-                    value_kind: kind,
-                    description: param_description(param),
-                });
+            let kind = param
+                .get("schema")
+                .map_or_else(|| value_kind(op, &Value::Null), |schema| value_kind(op, schema));
+            groups.entry(field.to_owned()).or_default().push(FilterParam {
+                name: name.to_owned(),
+                op: op.to_owned(),
+                value_kind: kind,
+                description: param_description(param),
+            });
         } else {
             structural.insert(name.to_owned(), structural_description(name, param));
         }
@@ -622,10 +554,7 @@ fn value_kind(op: &str, schema: &Value) -> String {
 }
 
 fn op_rank(op: &str) -> usize {
-    OP_ORDER
-        .iter()
-        .position(|o| *o == op)
-        .unwrap_or(OP_ORDER.len())
+    OP_ORDER.iter().position(|o| *o == op).unwrap_or(OP_ORDER.len())
 }
 
 fn param_description(param: &Value) -> String {
@@ -679,15 +608,8 @@ fn build_operations(
             label: (*label).to_owned(),
             method: (*method).to_owned(),
             path,
-            summary: op
-                .get("summary")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            description: op
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            summary: op.get("summary").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            description: op.get("description").and_then(Value::as_str).map(str::to_owned),
             request,
             responses,
             errors: error_responses(op),
@@ -711,47 +633,26 @@ fn examples_for(
     match id {
         "list" => (
             None,
-            vec![jsonapi(
-                "200 OK",
-                &example::collection_envelope(name, response_props),
-            )],
+            vec![jsonapi("200 OK", &example::collection_envelope(name, response_props))],
         ),
         "create" => (
-            Some(jsonapi(
-                "Request",
-                &example::request_envelope(name, request_props),
-            )),
-            vec![jsonapi(
-                "201 Created",
-                &example::write_envelope(name, response_props),
-            )],
+            Some(jsonapi("Request", &example::request_envelope(name, request_props))),
+            vec![jsonapi("201 Created", &example::write_envelope(name, response_props))],
         ),
         "show" => (
             None,
-            vec![jsonapi(
-                "200 OK",
-                &example::single_envelope(name, response_props),
-            )],
+            vec![jsonapi("200 OK", &example::single_envelope(name, response_props))],
         ),
         "replace" => (
-            Some(jsonapi(
-                "Request",
-                &example::request_envelope(name, request_props),
-            )),
-            vec![jsonapi(
-                "200 OK",
-                &example::write_envelope(name, response_props),
-            )],
+            Some(jsonapi("Request", &example::request_envelope(name, request_props))),
+            vec![jsonapi("200 OK", &example::write_envelope(name, response_props))],
         ),
         "update" => (
             Some(jsonapi(
                 "Request (partial)",
                 &example::request_envelope(name, &subset(request_props, 2)),
             )),
-            vec![jsonapi(
-                "200 OK",
-                &example::write_envelope(name, response_props),
-            )],
+            vec![jsonapi("200 OK", &example::write_envelope(name, response_props))],
         ),
         "import" => (
             Some(ExampleDoc {
@@ -764,10 +665,7 @@ fn examples_for(
                     "200 Preview (action=preview)",
                     &example::import_preview_envelope(name, request_props),
                 ),
-                jsonapi(
-                    "202 Accepted (action=import)",
-                    &example::import_accepted_envelope(),
-                ),
+                jsonapi("202 Accepted (action=import)", &example::import_accepted_envelope()),
             ],
         ),
         // delete (204) and any unknown: no bodies.
@@ -817,10 +715,7 @@ pub(crate) fn auth_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
     Some(AuthPageDoc {
         label: (*label).to_owned(),
         intro: (*intro).to_owned(),
-        operations: ops
-            .iter()
-            .filter_map(|op| auth_operation(spec, op))
-            .collect(),
+        operations: ops.iter().filter_map(|op| auth_operation(spec, op)).collect(),
     })
 }
 
@@ -847,15 +742,8 @@ fn auth_operation(spec: &Value, (id, label, verb, path): &AuthOp) -> Option<Oper
         label: (*label).to_owned(),
         method: verb.upper().to_owned(),
         path: (*path).to_owned(),
-        summary: op
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        description: op
-            .get("description")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        summary: op.get("summary").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        description: op.get("description").and_then(Value::as_str).map(str::to_owned),
         request: embedded_request_example(op),
         responses: embedded_response_examples(op),
         errors: client_server_errors(op),
@@ -941,10 +829,7 @@ pub(crate) fn registry_nav() -> Vec<NavItem> {
 /// unknown or the spec wasn't loaded with the registry routes.
 pub(crate) fn registry_page(spec: &Value, slug: &str) -> Option<AuthPageDoc> {
     let (_, label, intro, ops) = REGISTRY_GROUPS.iter().find(|(s, ..)| *s == slug)?;
-    let operations: Vec<OperationDoc> = ops
-        .iter()
-        .filter_map(|op| auth_operation(spec, op))
-        .collect();
+    let operations: Vec<OperationDoc> = ops.iter().filter_map(|op| auth_operation(spec, op)).collect();
     // Opt-in: an empty result means the spec wasn't built with `include_registry`.
     if operations.is_empty() {
         return None;
@@ -973,10 +858,7 @@ pub(crate) fn mcp_nav() -> Vec<NavItem> {
 
 /// Build the page model for `/docs/mcp`.
 pub(crate) fn mcp_page(spec: &Value) -> Option<AuthPageDoc> {
-    let operations: Vec<OperationDoc> = MCP_OPS
-        .iter()
-        .filter_map(|op| auth_operation(spec, op))
-        .collect();
+    let operations: Vec<OperationDoc> = MCP_OPS.iter().filter_map(|op| auth_operation(spec, op)).collect();
     if operations.is_empty() {
         return None;
     }
@@ -997,27 +879,18 @@ pub(crate) fn mcp_toc(page: &AuthPageDoc) -> Vec<TocItem> {
 
 /// Drill to an operation's attributes `properties` map. `container` is
 /// `"responses"` (then `status`) or `"requestBody"` (then `status` is unused).
-fn attributes_props(
-    paths: &Value,
-    path_key: &str,
-    verb: &str,
-    container: &str,
-    status: &str,
-) -> Map<String, Value> {
-    let schema = paths
-        .get(path_key)
-        .and_then(|p| p.get(verb))
-        .and_then(|op| {
-            let content = if container == "responses" {
-                op.get("responses").and_then(|r| r.get(status))
-            } else {
-                op.get("requestBody")
-            };
-            content
-                .and_then(|c| c.get("content"))
-                .and_then(|c| c.get(JSONAPI))
-                .and_then(|m| m.get("schema"))
-        });
+fn attributes_props(paths: &Value, path_key: &str, verb: &str, container: &str, status: &str) -> Map<String, Value> {
+    let schema = paths.get(path_key).and_then(|p| p.get(verb)).and_then(|op| {
+        let content = if container == "responses" {
+            op.get("responses").and_then(|r| r.get(status))
+        } else {
+            op.get("requestBody")
+        };
+        content
+            .and_then(|c| c.get("content"))
+            .and_then(|c| c.get(JSONAPI))
+            .and_then(|m| m.get("schema"))
+    });
     let Some(schema) = schema else {
         return Map::new();
     };
@@ -1052,30 +925,18 @@ fn required_set(paths: &Value, coll_key: &str) -> BTreeSet<String> {
         .and_then(|p| p.get("attributes"))
         .and_then(|a| a.get("required"))
         .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+        .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default()
 }
 
 fn subset(props: &Map<String, Value>, n: usize) -> Map<String, Value> {
-    props
-        .iter()
-        .take(n)
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
+    props.iter().take(n).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
 fn render_value(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
-            value.to_string()
-        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => value.to_string(),
     }
 }
 
@@ -1207,9 +1068,7 @@ mod tests {
         let ids: Vec<&str> = doc.operations.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(
             ids,
-            vec![
-                "list", "create", "show", "replace", "update", "delete", "import"
-            ]
+            vec!["list", "create", "show", "replace", "update", "delete", "import"]
         );
     }
 
@@ -1219,12 +1078,7 @@ mod tests {
         let r = resource(id, "things", true);
         let f = field(id, "title", "string");
         let perms = vec![permission(id, "read")];
-        let spec = openapi::build_spec(
-            std::slice::from_ref(&r),
-            std::slice::from_ref(&f),
-            &perms,
-            false,
-        );
+        let spec = openapi::build_spec(std::slice::from_ref(&r), std::slice::from_ref(&f), &perms, false);
         let doc = resource_doc(&spec, &[r], &[f], "things").unwrap();
         let ids: Vec<&str> = doc.operations.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, vec!["list", "show"]);
@@ -1235,20 +1089,12 @@ mod tests {
         let (spec, resources, fields) = fixture();
         let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
         let names: Vec<&str> = doc.properties.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec!["title", "count"],
-            "declared (DB) order preserved"
-        );
+        assert_eq!(names, vec!["title", "count"], "declared (DB) order preserved");
         let title = &doc.properties[0];
         assert_eq!(title.label, "Title");
         assert!(title.required);
         assert!(!doc.properties[1].required);
-        let sys: Vec<&str> = doc
-            .system_properties
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect();
+        let sys: Vec<&str> = doc.system_properties.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(sys, vec!["created_at", "updated_at"]);
     }
 
@@ -1339,8 +1185,7 @@ mod tests {
             .iter()
             .find(|response| response.label == "201 Created")
             .unwrap();
-        let created_body: Value =
-            serde_json::from_str(&created.body).expect("create example is json");
+        let created_body: Value = serde_json::from_str(&created.body).expect("create example is json");
         assert_eq!(
             created_body["data"]["attributes"]["author_id"],
             json!("9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d")
@@ -1379,11 +1224,7 @@ mod tests {
     fn searchable_string_has_text_operators() {
         let (spec, resources, fields) = fixture();
         let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
-        let title_group = doc
-            .filter_groups
-            .iter()
-            .find(|g| g.field == "title")
-            .unwrap();
+        let title_group = doc.filter_groups.iter().find(|g| g.field == "title").unwrap();
         let ops: Vec<&str> = title_group.params.iter().map(|p| p.op.as_str()).collect();
         assert!(ops.contains(&"ilike"), "searchable string exposes ilike");
         assert!(ops.contains(&"eq"));
@@ -1393,11 +1234,7 @@ mod tests {
     fn structural_params_present_and_ordered() {
         let (spec, resources, fields) = fixture();
         let doc = resource_doc(&spec, &resources, &fields, "things").unwrap();
-        let names: Vec<&str> = doc
-            .structural_params
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect();
+        let names: Vec<&str> = doc.structural_params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names.first(), Some(&"_limit"));
         assert!(names.contains(&"_sort"));
     }
@@ -1431,22 +1268,14 @@ mod tests {
             labels.iter().any(|l| l.contains("202")),
             "import documents the accepted response: {labels:?}"
         );
-        let preview = import
-            .responses
-            .iter()
-            .find(|r| r.label.contains("200"))
-            .unwrap();
+        let preview = import.responses.iter().find(|r| r.label.contains("200")).unwrap();
         assert_eq!(preview.media_type, JSONAPI);
         assert!(
             preview.body.contains("csv_import_preview"),
             "preview body shows the report envelope: {}",
             preview.body
         );
-        let accepted = import
-            .responses
-            .iter()
-            .find(|r| r.label.contains("202"))
-            .unwrap();
+        let accepted = import.responses.iter().find(|r| r.label.contains("202")).unwrap();
         assert!(
             accepted.body.contains("batch_id"),
             "accepted body shows the batch descriptor: {}",
@@ -1483,11 +1312,7 @@ mod tests {
         assert!(req.body.contains("\"email\""));
 
         let sign_in = page.operations.iter().find(|o| o.id == "sign-in").unwrap();
-        let ok = sign_in
-            .responses
-            .iter()
-            .find(|r| r.label == "200 OK")
-            .unwrap();
+        let ok = sign_in.responses.iter().find(|r| r.label == "200 OK").unwrap();
         assert_eq!(ok.media_type, JSONAPI);
         assert!(ok.body.contains("\"session\""));
         assert!(
@@ -1497,16 +1322,8 @@ mod tests {
         );
 
         let keys = auth_page(&spec, "api-keys").unwrap();
-        let create = keys
-            .operations
-            .iter()
-            .find(|o| o.id == "api-key-create")
-            .unwrap();
-        let created = create
-            .responses
-            .iter()
-            .find(|r| r.label == "201 Created")
-            .unwrap();
+        let create = keys.operations.iter().find(|o| o.id == "api-key-create").unwrap();
+        let created = create.responses.iter().find(|r| r.label == "201 Created").unwrap();
         assert!(created.body.contains("\"key\""));
     }
 
@@ -1514,11 +1331,7 @@ mod tests {
     fn auth_errors_exclude_redirects() {
         let (spec, ..) = fixture();
         let page = auth_page(&spec, "sessions").unwrap();
-        let authorize = page
-            .operations
-            .iter()
-            .find(|o| o.id == "oauth-authorize")
-            .unwrap();
+        let authorize = page.operations.iter().find(|o| o.id == "oauth-authorize").unwrap();
         assert!(
             authorize.errors.iter().all(|e| !e.status.starts_with('3')),
             "the OAuth 302 must not appear under Errors"
@@ -1551,11 +1364,7 @@ mod tests {
         let hrefs: Vec<String> = auth_nav().into_iter().map(|i| i.href).collect();
         assert_eq!(
             hrefs,
-            vec![
-                "/docs/auth/sessions",
-                "/docs/auth/api-keys",
-                "/docs/auth/control-plane",
-            ]
+            vec!["/docs/auth/sessions", "/docs/auth/api-keys", "/docs/auth/control-plane",]
         );
         assert!(
             auth_nav().iter().all(|i| i.name.contains('/')),
@@ -1599,11 +1408,7 @@ mod tests {
         // Fields are reusable definitions now, not bound to a single resource.
         assert!(!req.body.contains("\"resource_id\""));
 
-        let created = create
-            .responses
-            .iter()
-            .find(|r| r.label == "201 Created")
-            .unwrap();
+        let created = create.responses.iter().find(|r| r.label == "201 Created").unwrap();
         assert_eq!(created.media_type, JSONAPI);
         assert!(created.body.contains("\"fields\""));
 
@@ -1643,9 +1448,7 @@ mod tests {
                 documented.insert((verb.key(), *path));
             }
         }
-        let paths = spec["paths"]
-            .as_object()
-            .expect("OpenAPI document has a paths object");
+        let paths = spec["paths"].as_object().expect("OpenAPI document has a paths object");
         for (path, item) in paths {
             if !path.starts_with("/registry/") {
                 continue;

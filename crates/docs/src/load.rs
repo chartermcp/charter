@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use kernel::db::{
-    Database, Permissions, PermissionsFilter, ResourceField, ResourceFields, ResourceFieldsFilter,
-    ResourceRow, Resources,
+    Database, Permissions, PermissionsFilter, ResourceField, ResourceFields, ResourceFieldsFilter, ResourceRow,
+    Resources,
 };
 use serde_json::Value;
 

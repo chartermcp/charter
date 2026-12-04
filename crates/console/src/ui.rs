@@ -71,18 +71,11 @@ pub(crate) fn explain(err: &ConsoleError) -> String {
 }
 
 /// Field issues that didn't match a control, joined for a banner.
-pub(crate) fn unmatched_issues(
-    issues: &[crate::host::FieldIssue],
-    known: &[String],
-) -> Option<String> {
+pub(crate) fn unmatched_issues(issues: &[crate::host::FieldIssue], known: &[String]) -> Option<String> {
     let extra: Vec<&str> = issues
         .iter()
         .filter(|issue| !known.iter().any(|name| name == &issue.field))
         .map(|issue| issue.message.as_str())
         .collect();
-    if extra.is_empty() {
-        None
-    } else {
-        Some(extra.join(" "))
-    }
+    if extra.is_empty() { None } else { Some(extra.join(" ")) }
 }

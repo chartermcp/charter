@@ -230,9 +230,7 @@ impl Code {
             | Self::ConfigInvalidFile
             | Self::ConfigInvalidTls => 5,
 
-            Self::ArgsConfirmationRequired
-            | Self::UpgradePackageManager
-            | Self::RuntimeProductionRefused => 6,
+            Self::ArgsConfirmationRequired | Self::UpgradePackageManager | Self::RuntimeProductionRefused => 6,
 
             Self::PromptCancelled | Self::PromptInputEnded => 7,
 
@@ -332,8 +330,7 @@ impl CliError {
     /// `list_command` is the command that shows what does exist, which is
     /// almost always what the caller wants next.
     pub(crate) fn not_found(summary: impl Into<String>, list_command: &str) -> Self {
-        Self::new(Code::LookupNotFound, summary)
-            .with_step(format!("Run `{list_command}` to see what exists."))
+        Self::new(Code::LookupNotFound, summary).with_step(format!("Run `{list_command}` to see what exists."))
     }
 
     pub const fn code(&self) -> Code {
@@ -472,10 +469,7 @@ impl std::error::Error for CliError {}
 impl From<std::io::Error> for CliError {
     fn from(err: std::io::Error) -> Self {
         // `ErrorKind` is `#[non_exhaustive]`, so the wildcard is required.
-        #[expect(
-            clippy::wildcard_enum_match_arm,
-            reason = "std::io::ErrorKind is non_exhaustive"
-        )]
+        #[expect(clippy::wildcard_enum_match_arm, reason = "std::io::ErrorKind is non_exhaustive")]
         let code = match err.kind() {
             std::io::ErrorKind::NotFound => Code::FileNotFound,
             std::io::ErrorKind::AlreadyExists => Code::FileExists,
@@ -488,8 +482,7 @@ impl From<std::io::Error> for CliError {
 
 impl From<serde_json::Error> for CliError {
     fn from(err: serde_json::Error) -> Self {
-        Self::new(Code::RuntimeSerializationFailed, "could not render JSON")
-            .with_detail(err.to_string())
+        Self::new(Code::RuntimeSerializationFailed, "could not render JSON").with_detail(err.to_string())
     }
 }
 
@@ -517,8 +510,7 @@ mod tests {
             let text = code.as_str();
             assert!(text.contains('.'), "{text} is not namespaced");
             assert!(
-                text.chars()
-                    .all(|c| c.is_ascii_lowercase() || c == '.' || c == '_'),
+                text.chars().all(|c| c.is_ascii_lowercase() || c == '.' || c == '_'),
                 "{text} is not lowercase dotted snake_case"
             );
         }
@@ -567,10 +559,7 @@ mod tests {
     fn an_error_with_nothing_attached_renders_as_one_line() {
         let err = CliError::new(Code::RuntimeInternal, "something went wrong");
 
-        assert_eq!(
-            err.render_human(),
-            "error[runtime.internal]: something went wrong"
-        );
+        assert_eq!(err.render_human(), "error[runtime.internal]: something went wrong");
     }
 
     #[test]
@@ -590,8 +579,7 @@ mod tests {
 
     #[test]
     fn a_multi_line_detail_keeps_every_line_indented() {
-        let err = CliError::new(Code::ImportUndeclaredResource, "undeclared resources")
-            .with_detail("posts\ncomments");
+        let err = CliError::new(Code::ImportUndeclaredResource, "undeclared resources").with_detail("posts\ncomments");
 
         assert_eq!(
             err.render_human(),
@@ -602,16 +590,8 @@ mod tests {
     #[test]
     fn field_errors_keep_the_field_message_code_layout() {
         let err = CliError::new(Code::RegistryInvalid, "invalid resource").with_fields(vec![
-            field(
-                "name",
-                "invalid_identifier",
-                "contains invalid character `P`",
-            ),
-            field(
-                "description",
-                "max_length",
-                "must be at most 4096 characters",
-            ),
+            field("name", "invalid_identifier", "contains invalid character `P`"),
+            field("description", "max_length", "must be at most 4096 characters"),
         ]);
 
         assert_eq!(
@@ -642,14 +622,8 @@ mod tests {
         assert_eq!(body["exit_code"], 1);
         assert_eq!(body["fields"][0]["field"], "name");
         assert_eq!(body["fields"][0]["code"], "invalid_identifier");
-        assert_eq!(
-            body["fields"][0]["message"],
-            "contains invalid character `P`"
-        );
-        assert_eq!(
-            body["next_steps"][0],
-            "Use lowercase letters, digits and underscores."
-        );
+        assert_eq!(body["fields"][0]["message"], "contains invalid character `P`");
+        assert_eq!(body["next_steps"][0], "Use lowercase letters, digits and underscores.");
     }
 
     #[test]
@@ -666,17 +640,7 @@ mod tests {
             .map(String::as_str)
             .collect();
 
-        assert_eq!(
-            keys,
-            [
-                "code",
-                "detail",
-                "exit_code",
-                "fields",
-                "next_steps",
-                "summary"
-            ]
-        );
+        assert_eq!(keys, ["code", "detail", "exit_code", "fields", "next_steps", "summary"]);
         assert_eq!(value["error"]["detail"], serde_json::Value::Null);
         assert_eq!(value["error"]["fields"], serde_json::json!([]));
         assert_eq!(value["error"]["next_steps"], serde_json::json!([]));
@@ -716,8 +680,8 @@ mod tests {
 
     #[test]
     fn display_is_the_summary_alone() {
-        let err = CliError::new(Code::DbConnectFailed, "could not reach the database")
-            .with_detail("connection refused");
+        let err =
+            CliError::new(Code::DbConnectFailed, "could not reach the database").with_detail("connection refused");
 
         assert_eq!(err.to_string(), "could not reach the database");
     }

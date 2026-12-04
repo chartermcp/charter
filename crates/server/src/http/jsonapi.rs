@@ -8,8 +8,8 @@ use axum::extract::FromRequest;
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use kernel::validation::{
-    Document, ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError, ParamError, Validate,
-    ValidationErrors, field_to_pointer, path_to_pointer,
+    Document, ErrorDocument, ErrorSource, JSONAPI_CONTENT_TYPE, JsonApiError, ParamError, Validate, ValidationErrors,
+    field_to_pointer, path_to_pointer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -72,10 +72,8 @@ pub(crate) fn param_errors_response(errors: Vec<ParamError>) -> Response {
 fn jsonapi_bytes(status: StatusCode, body: Vec<u8>) -> Response {
     let mut resp = Response::new(body.into());
     *resp.status_mut() = status;
-    resp.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(JSONAPI_CONTENT_TYPE),
-    );
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(JSONAPI_CONTENT_TYPE));
     resp
 }
 
@@ -90,10 +88,7 @@ where
 {
     type Rejection = Response;
 
-    async fn from_request(
-        req: Request<axum::body::Body>,
-        state: &S,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request(req: Request<axum::body::Body>, state: &S) -> Result<Self, Self::Rejection> {
         let value: T = parse_json_body(req, state).await?;
         value.validate().map_err(validation_errors_response)?;
         Ok(Self(value))
@@ -110,10 +105,7 @@ where
 {
     type Rejection = Response;
 
-    async fn from_request(
-        req: Request<axum::body::Body>,
-        state: &S,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request(req: Request<axum::body::Body>, state: &S) -> Result<Self, Self::Rejection> {
         Ok(Self(parse_json_body(req, state).await?))
     }
 }
@@ -187,9 +179,7 @@ fn deserialize_error_response(err: &serde_path_to_error::Error<serde_json::Error
 }
 
 fn strip_position(message: &str) -> &str {
-    message
-        .split_once(" at line ")
-        .map_or(message, |(before, _)| before)
+    message.split_once(" at line ").map_or(message, |(before, _)| before)
 }
 
 fn parse_missing_field(message: &str) -> Option<&str> {
@@ -205,11 +195,7 @@ fn classify_data_error(path: &str, message: &str) -> (&'static str, String, Stri
         } else {
             format!("{base_pointer}/{}", escape_pointer_segment(field))
         };
-        return (
-            "missing_field",
-            pointer,
-            format!("missing required field `{field}`"),
-        );
+        return ("missing_field", pointer, format!("missing required field `{field}`"));
     }
     if message.starts_with("invalid type:") {
         let pointer = if base_pointer.is_empty() {
@@ -255,8 +241,7 @@ fn content_type_is_json(headers: &axum::http::HeaderMap) -> bool {
         return false;
     };
     let mime = s.split(';').next().unwrap_or("").trim();
-    mime.eq_ignore_ascii_case("application/json")
-        || mime.eq_ignore_ascii_case("application/vnd.api+json")
+    mime.eq_ignore_ascii_case("application/json") || mime.eq_ignore_ascii_case("application/vnd.api+json")
 }
 
 #[cfg(test)]
@@ -300,9 +285,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    fn expect_rejection<T>(
-        result: Result<T, axum::response::Response>,
-    ) -> axum::response::Response {
+    fn expect_rejection<T>(result: Result<T, axum::response::Response>) -> axum::response::Response {
         match result {
             Ok(_) => panic!("expected the request to be rejected"),
             Err(response) => response,

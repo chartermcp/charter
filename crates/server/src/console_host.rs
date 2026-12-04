@@ -9,28 +9,25 @@ use async_trait::async_trait;
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
 use console::{
-    ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags,
-    FieldIssue, FieldSettings, FormField, ImportRun, InputKind, McpPage, McpTool, NamedId,
-    NewField, NewResource, OrgDetail, OrgInvitationItem, OrgItem, OrgMemberItem, OrgSsoDraft,
-    OrgSsoItem, PermissionDraft, PermissionItem, PermissionsPage, RecordForm, RecordList,
-    RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField, SchemaResource,
-    SessionUpdate, SettingItem, UserItem, Viewer, WebhookItem,
+    ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags, FieldIssue,
+    FieldSettings, FormField, ImportRun, InputKind, McpPage, McpTool, NamedId, NewField, NewResource, OrgDetail,
+    OrgInvitationItem, OrgItem, OrgMemberItem, OrgSsoDraft, OrgSsoItem, PermissionDraft, PermissionItem,
+    PermissionsPage, RecordForm, RecordList, RecordRow, ResourceSettings, ResourceSummary, RoleItem, SchemaField,
+    SchemaResource, SessionUpdate, SettingItem, UserItem, Viewer, WebhookItem,
 };
 use kernel::db::DatabaseExt;
 use kernel::db::auth::{Accounts, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
 use kernel::db::{
-    CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, CsvImportStatus,
-    Invitations, Members, OrgRole, Organizations, PermissionRow, PermissionsFilter, ResourceField,
-    ResourceRow, ResourceWithRelations, Resources, SsoProviders, Webhooks,
+    CreateInvitation, CreateMember, CreateOrganization, CreateSsoProvider, CsvImportStatus, Invitations, Members,
+    OrgRole, Organizations, PermissionRow, PermissionsFilter, ResourceField, ResourceRow, ResourceWithRelations,
+    Resources, SsoProviders, Webhooks,
 };
 use kernel::ledger::{LedgerFilter, LedgerRecord};
 use kernel::registry::Permissions;
-use kernel::registry::{
-    Fields as FieldRegistry, ResourceFields as BindingRegistry, Resources as ResourceRegistry,
-};
+use kernel::registry::{Fields as FieldRegistry, ResourceFields as BindingRegistry, Resources as ResourceRegistry};
 use kernel::types::{
-    AttachFieldInput, CreateFieldInput, CreatePermissionInput, CreateResourceInput, Patch,
-    UpdateFieldInput, UpdatePermissionInput, UpdateResourceFieldInput, UpdateResourceInput,
+    AttachFieldInput, CreateFieldInput, CreatePermissionInput, CreateResourceInput, Patch, UpdateFieldInput,
+    UpdatePermissionInput, UpdateResourceFieldInput, UpdateResourceInput,
 };
 use kernel::v1::{Action, ListOptions, ResourceService, ServiceError, WriteEnvelope};
 
@@ -132,11 +129,7 @@ impl ConsoleHost for ConsoleService {
     async fn viewer(&self, headers: &HeaderMap) -> Result<Option<Viewer>, ConsoleError> {
         match principal_from_headers(&self.state, headers).await {
             Ok(principal) => Ok(Some(viewer_of(&principal))),
-            Err(
-                AuthError::Unauthenticated
-                | AuthError::InvalidCredentials
-                | AuthError::SessionExpired,
-            ) => Ok(None),
+            Err(AuthError::Unauthenticated | AuthError::InvalidCredentials | AuthError::SessionExpired) => Ok(None),
             Err(AuthError::Forbidden) => Err(ConsoleError::Forbidden),
             Err(err) => {
                 tracing::error!(error = %err, "console session lookup failed");
@@ -145,16 +138,9 @@ impl ConsoleHost for ConsoleService {
         }
     }
 
-    async fn sign_in(
-        &self,
-        email: &str,
-        password: &str,
-        peer: Option<IpAddr>,
-    ) -> Result<SessionUpdate, ConsoleError> {
+    async fn sign_in(&self, email: &str, password: &str, peer: Option<IpAddr>) -> Result<SessionUpdate, ConsoleError> {
         if !self.state.auth().config().email_password_enabled {
-            return Err(ConsoleError::Invalid(
-                "Password sign-in is turned off.".to_owned(),
-            ));
+            return Err(ConsoleError::Invalid("Password sign-in is turned off.".to_owned()));
         }
         let headers = HeaderMap::new();
         let jar = jar_from_headers(&self.state, &headers);
@@ -174,12 +160,12 @@ impl ConsoleHost for ConsoleService {
             Ok(established) => Ok(SessionUpdate {
                 set_cookie: set_cookie_values(established.jar),
             }),
-            Err(AuthError::InvalidCredentials) => Err(ConsoleError::Invalid(
-                "The email or password is wrong.".to_owned(),
-            )),
-            Err(AuthError::RateLimited { retry_after_secs }) => Err(ConsoleError::Invalid(
-                format!("Too many attempts. Try again in {retry_after_secs} seconds."),
-            )),
+            Err(AuthError::InvalidCredentials) => {
+                Err(ConsoleError::Invalid("The email or password is wrong.".to_owned()))
+            }
+            Err(AuthError::RateLimited { retry_after_secs }) => Err(ConsoleError::Invalid(format!(
+                "Too many attempts. Try again in {retry_after_secs} seconds."
+            ))),
             Err(AuthError::Forbidden) => Err(ConsoleError::Forbidden),
             Err(err) => {
                 tracing::error!(error = %err, "console sign-in failed");
@@ -202,13 +188,10 @@ impl ConsoleHost for ConsoleService {
     async fn resources(&self, headers: &HeaderMap) -> Result<Vec<ResourceSummary>, ConsoleError> {
         let principal = require_principal(&self.state, headers).await?;
         let operator = principal.user().is_admin();
-        let rows = Resources::new(self.state.db())
-            .list()
-            .await
-            .map_err(|err| {
-                tracing::error!(error = %err, "console resource list failed");
-                ConsoleError::Unavailable
-            })?;
+        let rows = Resources::new(self.state.db()).list().await.map_err(|err| {
+            tracing::error!(error = %err, "console resource list failed");
+            ConsoleError::Unavailable
+        })?;
         let mut summaries = Vec::new();
         for row in rows {
             if !row.enabled && !operator {
@@ -241,15 +224,9 @@ impl ConsoleHost for ConsoleService {
         Ok(summaries)
     }
 
-    async fn record_list(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        offset: i64,
-    ) -> Result<RecordList, ConsoleError> {
+    async fn record_list(&self, headers: &HeaderMap, resource: &str, offset: i64) -> Result<RecordList, ConsoleError> {
         let authorized = signed(authorize(&self.state, headers, resource, Action::Read).await)?;
-        let can_create =
-            signed(authorize(&self.state, headers, resource, Action::Create).await).is_ok();
+        let can_create = signed(authorize(&self.state, headers, resource, Action::Create).await).is_ok();
         let options = ListOptions::page(PAGE, offset.max(0));
         let listed = self
             .service()
@@ -280,14 +257,10 @@ impl ConsoleHost for ConsoleService {
         id: Option<&str>,
     ) -> Result<RecordForm, ConsoleError> {
         let read = signed(authorize(&self.state, headers, resource, Action::Read).await)?;
-        let write_action = if id.is_some() {
-            Action::Update
-        } else {
-            Action::Create
-        };
+        let write_action = if id.is_some() { Action::Update } else { Action::Create };
         let write = signed(authorize(&self.state, headers, resource, write_action).await).ok();
-        let can_delete = id.is_some()
-            && signed(authorize(&self.state, headers, resource, Action::Delete).await).is_ok();
+        let can_delete =
+            id.is_some() && signed(authorize(&self.state, headers, resource, Action::Delete).await).is_ok();
         let attributes = match id {
             Some(id) => {
                 let id = parse_id(id)?;
@@ -321,11 +294,7 @@ impl ConsoleHost for ConsoleService {
         id: Option<&str>,
         fields: Vec<(String, String)>,
     ) -> Result<String, ConsoleError> {
-        let action = if id.is_some() {
-            Action::Update
-        } else {
-            Action::Create
-        };
+        let action = if id.is_some() { Action::Update } else { Action::Create };
         let authorized = signed(authorize(&self.state, headers, resource, action).await)?;
         let attributes = submitted_attributes(&authorized.ctx.allowed_fields, &fields);
         let envelope = WriteEnvelope {
@@ -355,12 +324,7 @@ impl ConsoleHost for ConsoleService {
             .ok_or(ConsoleError::Unavailable)
     }
 
-    async fn delete_record(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        id: &str,
-    ) -> Result<(), ConsoleError> {
+    async fn delete_record(&self, headers: &HeaderMap, resource: &str, id: &str) -> Result<(), ConsoleError> {
         let authorized = signed(authorize(&self.state, headers, resource, Action::Delete).await)?;
         let id = parse_id(id)?;
         self.service()
@@ -369,21 +333,13 @@ impl ConsoleHost for ConsoleService {
             .map_err(map_service)
     }
 
-    async fn schema(
-        &self,
-        headers: &HeaderMap,
-        name: &str,
-    ) -> Result<SchemaResource, ConsoleError> {
+    async fn schema(&self, headers: &HeaderMap, name: &str) -> Result<SchemaResource, ConsoleError> {
         self.require_operator(headers).await?;
         let found = self.find_resource(name).await?;
         Ok(schema_of(found))
     }
 
-    async fn create_resource(
-        &self,
-        headers: &HeaderMap,
-        draft: NewResource,
-    ) -> Result<(), ConsoleError> {
+    async fn create_resource(&self, headers: &HeaderMap, draft: NewResource) -> Result<(), ConsoleError> {
         let operator = self.require_operator(headers).await?;
         let description = blank_to_none(draft.description);
         ResourceRegistry::new(self.state.db())
@@ -449,12 +405,7 @@ impl ConsoleHost for ConsoleService {
         Ok(())
     }
 
-    async fn add_field(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        field: NewField,
-    ) -> Result<(), ConsoleError> {
+    async fn add_field(&self, headers: &HeaderMap, resource: &str, field: NewField) -> Result<(), ConsoleError> {
         let operator = self.require_operator(headers).await?;
         let activity = self.activity(&operator);
         if field.field_type == "relation" {
@@ -568,12 +519,7 @@ impl ConsoleHost for ConsoleService {
         Ok(())
     }
 
-    async fn detach_field(
-        &self,
-        headers: &HeaderMap,
-        resource: &str,
-        field: &str,
-    ) -> Result<(), ConsoleError> {
+    async fn detach_field(&self, headers: &HeaderMap, resource: &str, field: &str) -> Result<(), ConsoleError> {
         let operator = self.require_operator(headers).await?;
         let removed = BindingRegistry::new(self.state.db())
             .with_activity(self.activity(&operator))
@@ -602,11 +548,7 @@ impl ConsoleHost for ConsoleService {
         Ok(rows.into_iter().map(key_item).collect())
     }
 
-    async fn create_api_key(
-        &self,
-        headers: &HeaderMap,
-        name: Option<String>,
-    ) -> Result<CreatedKey, ConsoleError> {
+    async fn create_api_key(&self, headers: &HeaderMap, name: Option<String>) -> Result<CreatedKey, ConsoleError> {
         let principal = require_principal(&self.state, headers).await?;
         let plaintext = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
         let row = self
@@ -704,13 +646,10 @@ impl ConsoleHost for ConsoleService {
             .list(PermissionsFilter::default())
             .await
             .map_err(map_registry)?;
-        let resources = Resources::new(self.state.db())
-            .list()
-            .await
-            .map_err(|err| {
-                tracing::error!(error = %err, "console permission resources failed");
-                ConsoleError::Unavailable
-            })?;
+        let resources = Resources::new(self.state.db()).list().await.map_err(|err| {
+            tracing::error!(error = %err, "console permission resources failed");
+            ConsoleError::Unavailable
+        })?;
         let names: Vec<NamedId> = resources
             .iter()
             .map(|resource| NamedId {
@@ -724,10 +663,7 @@ impl ConsoleHost for ConsoleService {
                 let resource_name = resources
                     .iter()
                     .find(|resource| resource.id == row.resource_id)
-                    .map_or_else(
-                        || row.resource_id.to_string(),
-                        |resource| resource.name.clone(),
-                    );
+                    .map_or_else(|| row.resource_id.to_string(), |resource| resource.name.clone());
                 PermissionItem {
                     id: row.id.to_string(),
                     resource_name,
@@ -743,17 +679,10 @@ impl ConsoleHost for ConsoleService {
         })
     }
 
-    async fn save_permission(
-        &self,
-        headers: &HeaderMap,
-        draft: PermissionDraft,
-    ) -> Result<(), ConsoleError> {
+    async fn save_permission(&self, headers: &HeaderMap, draft: PermissionDraft) -> Result<(), ConsoleError> {
         let operator = self.require_operator(headers).await?;
         let activity = self.activity(&operator);
-        if !matches!(
-            draft.action.as_str(),
-            "read" | "create" | "update" | "delete"
-        ) {
+        if !matches!(draft.action.as_str(), "read" | "create" | "update" | "delete") {
             return Err(ConsoleError::Invalid(
                 "That action can't be saved from the console.".to_owned(),
             ));
@@ -803,11 +732,7 @@ impl ConsoleHost for ConsoleService {
             .delete(id)
             .await
             .map_err(map_registry)?;
-        if deleted {
-            Ok(())
-        } else {
-            Err(ConsoleError::NotFound)
-        }
+        if deleted { Ok(()) } else { Err(ConsoleError::NotFound) }
     }
 
     async fn mcp(&self, headers: &HeaderMap) -> Result<McpPage, ConsoleError> {
@@ -910,11 +835,7 @@ impl ConsoleHost for ConsoleService {
 
     async fn settings(&self, headers: &HeaderMap) -> Result<Vec<SettingItem>, ConsoleError> {
         self.require_operator(headers).await?;
-        Ok(settings_of(
-            self.state.auth().config(),
-            &self.mcp,
-            self.mcp_enabled,
-        ))
+        Ok(settings_of(self.state.auth().config(), &self.mcp, self.mcp_enabled))
     }
 
     async fn organizations(&self, headers: &HeaderMap) -> Result<Vec<OrgItem>, ConsoleError> {
@@ -936,11 +857,7 @@ impl ConsoleHost for ConsoleService {
         let orgs = Organizations::new(self.state.db());
         let mut items = Vec::with_capacity(memberships.len());
         for membership in memberships {
-            if let Some(org) = orgs
-                .get(membership.org_id)
-                .await
-                .map_err(|err| query_failed(&err))?
-            {
+            if let Some(org) = orgs.get(membership.org_id).await.map_err(|err| query_failed(&err))? {
                 items.push(org_item(org));
             }
         }
@@ -985,11 +902,7 @@ impl ConsoleHost for ConsoleService {
         Ok(org_item(org))
     }
 
-    async fn organization(
-        &self,
-        headers: &HeaderMap,
-        org_id: &str,
-    ) -> Result<OrgDetail, ConsoleError> {
+    async fn organization(&self, headers: &HeaderMap, org_id: &str) -> Result<OrgDetail, ConsoleError> {
         if !self.features.organizations {
             return Err(ConsoleError::Forbidden);
         }
@@ -1017,10 +930,7 @@ impl ConsoleHost for ConsoleService {
         let users = Users::new(self.state.db());
         let mut members = Vec::with_capacity(member_rows.len());
         for row in member_rows {
-            let user = users
-                .get(row.user_id)
-                .await
-                .map_err(|err| query_failed(&err))?;
+            let user = users.get(row.user_id).await.map_err(|err| query_failed(&err))?;
             let (name, email) = match user {
                 Some(user) => (user.name, user.email),
                 None => ("Unknown".to_owned(), String::new()),
@@ -1087,9 +997,7 @@ impl ConsoleHost for ConsoleService {
         let principal = require_org_access(&self.state, headers, org_id, true).await?;
         let email = email.trim().to_ascii_lowercase();
         if email.is_empty() || !email.contains('@') {
-            return Err(ConsoleError::Invalid(
-                "A valid email is required.".to_owned(),
-            ));
+            return Err(ConsoleError::Invalid("A valid email is required.".to_owned()));
         }
         let role = match role.trim() {
             "" => OrgRole::Member,
@@ -1099,9 +1007,7 @@ impl ConsoleHost for ConsoleService {
                 }
                 Some(role) => role,
                 None => {
-                    return Err(ConsoleError::Invalid(
-                        "Role must be admin or member.".to_owned(),
-                    ));
+                    return Err(ConsoleError::Invalid("Role must be admin or member.".to_owned()));
                 }
             },
         };
@@ -1124,15 +1030,7 @@ impl ConsoleHost for ConsoleService {
             })
             .await
             .map_err(|err| query_failed(&err))?;
-        queue_invite_email(
-            &self.state,
-            &org.name,
-            &invite.email,
-            role.as_str(),
-            &token,
-            expires_at,
-        )
-        .await?;
+        queue_invite_email(&self.state, &org.name, &invite.email, role.as_str(), &token, expires_at).await?;
         Ok(())
     }
 
@@ -1156,9 +1054,7 @@ impl ConsoleHost for ConsoleService {
             .filter(|row| row.org_id == org_id)
             .ok_or(ConsoleError::NotFound)?;
         if !invite.is_pending(Utc::now()) {
-            return Err(ConsoleError::Invalid(
-                "Invitation is not pending.".to_owned(),
-            ));
+            return Err(ConsoleError::Invalid("Invitation is not pending.".to_owned()));
         }
         let org = Organizations::new(self.state.db())
             .get(org_id)
@@ -1174,9 +1070,7 @@ impl ConsoleHost for ConsoleService {
             .map_err(|err| query_failed(&err))?
             .is_none()
         {
-            return Err(ConsoleError::Invalid(
-                "Invitation is not pending.".to_owned(),
-            ));
+            return Err(ConsoleError::Invalid("Invitation is not pending.".to_owned()));
         }
         queue_invite_email(
             &self.state,
@@ -1257,11 +1151,7 @@ impl ConsoleHost for ConsoleService {
         Ok(())
     }
 
-    async fn delete_organization_sso(
-        &self,
-        headers: &HeaderMap,
-        org_id: &str,
-    ) -> Result<(), ConsoleError> {
+    async fn delete_organization_sso(&self, headers: &HeaderMap, org_id: &str) -> Result<(), ConsoleError> {
         if !self.features.organizations || !self.features.sso {
             return Err(ConsoleError::Forbidden);
         }
@@ -1312,21 +1202,14 @@ impl ConsoleHost for ConsoleService {
         let user = if let Some(user) = existing {
             user
         } else {
-            let wants_password = password
-                .map(str::trim)
-                .is_some_and(|value| !value.is_empty());
+            let wants_password = password.map(str::trim).is_some_and(|value| !value.is_empty());
             if wants_password && !self.state.auth().config().password_policy.signup_enabled {
-                return Err(ConsoleError::Invalid(
-                    "Password signup is disabled.".to_owned(),
-                ));
+                return Err(ConsoleError::Invalid("Password signup is disabled.".to_owned()));
             }
-            let name = name
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map_or_else(
-                    || invite.email.split('@').next().unwrap_or("user").to_owned(),
-                    str::to_owned,
-                );
+            let name = name.map(str::trim).filter(|value| !value.is_empty()).map_or_else(
+                || invite.email.split('@').next().unwrap_or("user").to_owned(),
+                str::to_owned,
+            );
             let created = users
                 .create(CreateUser {
                     name,
@@ -1338,8 +1221,7 @@ impl ConsoleHost for ConsoleService {
                 .await
                 .map_err(|err| query_failed(&err))?;
             if let Some(pwd) = password.map(str::trim).filter(|value| !value.is_empty()) {
-                let hash =
-                    password::hash(pwd).map_err(|err| ConsoleError::Invalid(err.to_string()))?;
+                let hash = password::hash(pwd).map_err(|err| ConsoleError::Invalid(err.to_string()))?;
                 Accounts::new(self.state.db())
                     .create(CreateAccount {
                         user_id: created.id,
@@ -1426,15 +1308,8 @@ struct ImportRow {
     created_at: DateTime<Utc>,
 }
 
-fn role_items(
-    users: &[UserRow],
-    permissions: &[PermissionRow],
-    resources: &[ResourceRow],
-) -> Vec<RoleItem> {
-    let resource_names: HashMap<Uuid, &str> = resources
-        .iter()
-        .map(|row| (row.id, row.name.as_str()))
-        .collect();
+fn role_items(users: &[UserRow], permissions: &[PermissionRow], resources: &[ResourceRow]) -> Vec<RoleItem> {
+    let resource_names: HashMap<Uuid, &str> = resources.iter().map(|row| (row.id, row.name.as_str())).collect();
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
     for user in users {
         let mut seen = BTreeSet::new();
@@ -1524,10 +1399,7 @@ fn settings_of(
     vec![
         setting("Base URL", config.base_url.clone()),
         setting("Default role", config.default_role.clone()),
-        setting(
-            "Email and password sign-in",
-            on_off(config.email_password_enabled),
-        ),
+        setting("Email and password sign-in", on_off(config.email_password_enabled)),
         setting("Password sign-up", on_off(policy.signup_enabled)),
         setting(
             "Email verification",
@@ -1689,15 +1561,12 @@ fn viewer_of(principal: &Principal) -> Viewer {
     }
 }
 
-async fn require_principal(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<Principal, ConsoleError> {
+async fn require_principal(state: &AppState, headers: &HeaderMap) -> Result<Principal, ConsoleError> {
     match principal_from_headers(state, headers).await {
         Ok(principal) => Ok(principal),
-        Err(
-            AuthError::Unauthenticated | AuthError::InvalidCredentials | AuthError::SessionExpired,
-        ) => Err(ConsoleError::Unauthenticated),
+        Err(AuthError::Unauthenticated | AuthError::InvalidCredentials | AuthError::SessionExpired) => {
+            Err(ConsoleError::Unauthenticated)
+        }
         Err(AuthError::Forbidden) => Err(ConsoleError::Forbidden),
         Err(err) => {
             tracing::error!(error = %err, "console session lookup failed");
@@ -1720,14 +1589,14 @@ fn signed(
 fn map_grant(err: GrantError) -> ConsoleError {
     match err.kind {
         GrantKind::NotFound => ConsoleError::NotFound,
-        GrantKind::ReadOnly | GrantKind::NoRole | GrantKind::NoPermission { .. } => {
-            ConsoleError::Forbidden
-        }
+        GrantKind::ReadOnly
+        | GrantKind::NoRole
+        | GrantKind::NoPermission { .. }
+        | GrantKind::Credential(AuthError::Forbidden) => ConsoleError::Forbidden,
         GrantKind::Unauthenticated
         | GrantKind::Credential(
             AuthError::Unauthenticated | AuthError::InvalidCredentials | AuthError::SessionExpired,
         ) => ConsoleError::Unauthenticated,
-        GrantKind::Credential(AuthError::Forbidden) => ConsoleError::Forbidden,
         GrantKind::Credential(err) => {
             tracing::error!(error = %err, "console authorization failed");
             ConsoleError::Unavailable
@@ -1761,12 +1630,10 @@ fn map_service(err: ServiceError) -> ConsoleError {
                 message
             })
         }
-        ServiceError::TypeMismatch { resource } => {
-            ConsoleError::Invalid(format!("`data.type` must be `{resource}`"))
+        ServiceError::TypeMismatch { resource } => ConsoleError::Invalid(format!("`data.type` must be `{resource}`")),
+        ServiceError::Db(_) => {
+            ConsoleError::Invalid("That value conflicts with a record that already exists.".to_owned())
         }
-        ServiceError::Db(_) => ConsoleError::Invalid(
-            "That value conflicts with a record that already exists.".to_owned(),
-        ),
         ServiceError::RowValidation(_) | ServiceError::EmptyCsv | ServiceError::TooManyRows => {
             ConsoleError::Unavailable
         }
@@ -1783,9 +1650,9 @@ fn map_schema(err: kernel::registry::RegistryError) -> ConsoleError {
         RegistryError::Database(kernel::db::Error::UniqueViolation { .. }) => {
             ConsoleError::Invalid("That name is already in use.".to_owned())
         }
-        RegistryError::Bound { count } => ConsoleError::Invalid(format!(
-            "Detach it from the other {count} resource(s) first."
-        )),
+        RegistryError::Bound { count } => {
+            ConsoleError::Invalid(format!("Detach it from the other {count} resource(s) first."))
+        }
         RegistryError::NotFound
         | RegistryError::Validation(_)
         | RegistryError::Database(_)
@@ -1813,13 +1680,7 @@ fn schema_field(field: ResourceField) -> SchemaField {
         .enum_values
         .as_ref()
         .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+        .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
         .unwrap_or_default();
     SchemaField {
         label: field_label(&field),
@@ -1946,9 +1807,7 @@ fn form_fields(
     fields
         .into_iter()
         .map(|field| {
-            let writable = writable
-                .iter()
-                .any(|candidate| candidate.name == field.name)
+            let writable = writable.iter().any(|candidate| candidate.name == field.name)
                 && field.generated_from.is_none()
                 && is_scalar(&field.field_type);
             let kind = if writable {
@@ -2023,10 +1882,7 @@ fn form_value(value: Option<&Value>, field_type: &str) -> String {
     }
 }
 
-fn submitted_attributes(
-    fields: &[ResourceField],
-    posted: &[(String, String)],
-) -> Map<String, Value> {
+fn submitted_attributes(fields: &[ResourceField], posted: &[(String, String)]) -> Map<String, Value> {
     let mut attributes = Map::new();
     for field in fields {
         if field.generated_from.is_some() || !is_scalar(&field.field_type) {
@@ -2050,8 +1906,7 @@ fn submitted_value(field_type: &str, raw: &str) -> Value {
             .map(Value::from)
             .or_else(|_| {
                 raw.parse::<f64>().map(|number| {
-                    serde_json::Number::from_f64(number)
-                        .map_or_else(|| Value::String(raw.to_owned()), Value::Number)
+                    serde_json::Number::from_f64(number).map_or_else(|| Value::String(raw.to_owned()), Value::Number)
                 })
             })
             .unwrap_or_else(|_| Value::String(raw.to_owned())),
@@ -2072,13 +1927,7 @@ fn key_item(row: kernel::db::auth::ApiKeyRow) -> ApiKeyItem {
 fn field_list(value: &Value) -> String {
     value
         .as_array()
-        .map(|fields| {
-            fields
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+        .map(|fields| fields.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
         .unwrap_or_default()
 }
 

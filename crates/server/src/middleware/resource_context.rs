@@ -14,8 +14,8 @@ use kernel::validation::{ErrorDocument, codes};
 use otel::AuthMethod;
 
 use kernel::v1::{
-    Action, Actor, DbFilterOutcome, RequestActor, ResourceContext, RowScope, filters_to_db,
-    pick_permission, project_fields,
+    Action, Actor, DbFilterOutcome, RequestActor, ResourceContext, RowScope, filters_to_db, pick_permission,
+    project_fields,
 };
 
 use crate::handlers::auth::principal::Principal;
@@ -52,10 +52,7 @@ pub(crate) async fn resource_context(
     };
 
     // Captured before `req` is consumed/rebuilt below.
-    let route_template = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|m| m.as_str().to_owned());
+    let route_template = req.extensions().get::<MatchedPath>().map(|m| m.as_str().to_owned());
 
     let Some(mut action) = action_from_method(req.method()) else {
         return ErrorDocument::single(
@@ -69,11 +66,7 @@ pub(crate) async fn resource_context(
 
     // Override based on the matched route pattern, not the raw URI, so
     // trailing slashes or query strings don't fool us.
-    if req.method() == Method::POST
-        && route_template
-            .as_deref()
-            .is_some_and(|t| t.ends_with("/import"))
-    {
+    if req.method() == Method::POST && route_template.as_deref().is_some_and(|t| t.ends_with("/import")) {
         action = Action::Import;
     }
 
@@ -112,8 +105,7 @@ pub(crate) async fn resource_context(
             scope.auth_method(authorized.auth_method);
             scope.user_role(&authorized.ctx.role);
             scope.has_filters(authorized.has_filters);
-            req.extensions_mut()
-                .insert(RequestActor(authorized.actor.clone()));
+            req.extensions_mut().insert(RequestActor(authorized.actor.clone()));
             req.extensions_mut().insert(authorized.ctx);
             next.run(req).await
         }
@@ -215,24 +207,23 @@ async fn grant(
     // A present-but-invalid credential must 401 even then: anonymous read is
     // often broader than a restricted authenticated role, so an expired or
     // garbage token must not be rewritten as a different principal.
-    let principal =
-        match crate::handlers::auth::principal::principal_from_headers(state, headers).await {
-            Ok(principal) => Some(principal),
-            Err(AuthError::Unauthenticated) => None,
-            Err(err) => {
-                tracing::warn!(
-                    resource = %resource_param,
-                    action = action.as_str(),
-                    auth.error = %err,
-                    "rejecting invalid or expired credentials",
-                );
-                return Err(GrantError {
-                    kind: GrantKind::Credential(err),
-                    auth_method: None,
-                    role: None,
-                });
-            }
-        };
+    let principal = match crate::handlers::auth::principal::principal_from_headers(state, headers).await {
+        Ok(principal) => Some(principal),
+        Err(AuthError::Unauthenticated) => None,
+        Err(err) => {
+            tracing::warn!(
+                resource = %resource_param,
+                action = action.as_str(),
+                auth.error = %err,
+                "rejecting invalid or expired credentials",
+            );
+            return Err(GrantError {
+                kind: GrantKind::Credential(err),
+                auth_method: None,
+                role: None,
+            });
+        }
+    };
 
     let auth_method = auth_method_of(principal.as_ref());
 
@@ -254,11 +245,7 @@ async fn grant(
             });
         }
         Some(principal) => {
-            let Some(named) = principal
-                .role()
-                .map(str::trim)
-                .filter(|role| !role.is_empty())
-            else {
+            let Some(named) = principal.role().map(str::trim).filter(|role| !role.is_empty()) else {
                 tracing::warn!(
                     resource = %resource_param,
                     action = action.as_str(),
@@ -286,11 +273,7 @@ async fn grant(
     let allowed_fields = project_fields(&loaded.fields, &permission.fields);
     // Resolved against every field on the resource, not just the readable ones:
     // a permission may scope on a column it doesn't expose.
-    let row_scope = resolve_row_scope(
-        permission.filters.as_ref(),
-        principal.as_ref(),
-        &loaded.fields,
-    );
+    let row_scope = resolve_row_scope(permission.filters.as_ref(), principal.as_ref(), &loaded.fields);
     let actor = principal
         .as_ref()
         .map(crate::handlers::auth::actor::actor_from_principal);
@@ -335,10 +318,9 @@ fn grant_response(kind: GrantKind, resource_param: &str, action: Action) -> Resp
         )
         .into_response_with(StatusCode::UNAUTHORIZED),
         GrantKind::NoRole => forbidden("authenticated identity has no role"),
-        GrantKind::NoPermission { role } => forbidden(format!(
-            "role `{role}` may not {} `{resource_param}`",
-            action.as_str()
-        )),
+        GrantKind::NoPermission { role } => {
+            forbidden(format!("role `{role}` may not {} `{resource_param}`", action.as_str()))
+        }
         GrantKind::Internal => internal_error("failed to load resource"),
     }
 }
@@ -359,13 +341,8 @@ fn resolve_row_scope(
 }
 
 fn forbidden(detail: impl Into<String>) -> Response {
-    ErrorDocument::single(
-        StatusCode::FORBIDDEN.as_u16(),
-        codes::FORBIDDEN,
-        "Forbidden",
-        detail,
-    )
-    .into_response_with(StatusCode::FORBIDDEN)
+    ErrorDocument::single(StatusCode::FORBIDDEN.as_u16(), codes::FORBIDDEN, "Forbidden", detail)
+        .into_response_with(StatusCode::FORBIDDEN)
 }
 
 /// Read-through cache lookup in front of `kernel::db::Resources::find`, deduping
@@ -379,9 +356,10 @@ async fn load_resource(
     let key = resource_param.to_owned();
     match state
         .resource_cache()
-        .get_or_fetch(resource_param.to_owned(), async move {
-            Resources::new(db).find(&key).await
-        })
+        .get_or_fetch(
+            resource_param.to_owned(),
+            async move { Resources::new(db).find(&key).await },
+        )
         .await
     {
         Ok(found) => Ok(Some(found)),
@@ -440,10 +418,7 @@ mod tests {
 
     #[test]
     fn substitutes_the_resource_segment_ahead_of_an_id_segment() {
-        assert_eq!(
-            substitute_resource("/v1/{resource}/{id}", "users"),
-            "/v1/users/{id}"
-        );
+        assert_eq!(substitute_resource("/v1/{resource}/{id}", "users"), "/v1/users/{id}");
     }
 
     #[test]

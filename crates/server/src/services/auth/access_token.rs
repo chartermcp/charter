@@ -6,8 +6,7 @@ use kernel::db::auth::{SessionRow, UserRow};
 use uuid::Uuid;
 
 pub(crate) use kernel::access_token::{
-    DEFAULT_ACCESS_TOKEN_TTL_SECS, derive_token_key, key_from_bytes, looks_like_access_token, mint,
-    verify,
+    DEFAULT_ACCESS_TOKEN_TTL_SECS, derive_token_key, key_from_bytes, looks_like_access_token, mint, verify,
 };
 
 use crate::services::auth::AuthState;
@@ -60,8 +59,6 @@ fn mint_access(
         AuthError::Password
     })?;
     let expires_at = Utc::now()
-        + chrono::Duration::seconds(
-            i64::try_from(auth.config().access_token_ttl.as_secs()).unwrap_or(i64::MAX),
-        );
+        + chrono::Duration::seconds(i64::try_from(auth.config().access_token_ttl.as_secs()).unwrap_or(i64::MAX));
     Ok((access, expires_at))
 }

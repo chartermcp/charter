@@ -42,10 +42,7 @@ pub fn apply_generated(fields: &[ResourceField], attrs: &mut Map<String, Value>)
         let Some(source) = gf.get("source_field").and_then(Value::as_str) else {
             continue;
         };
-        let transform = gf
-            .get("transform")
-            .and_then(Value::as_str)
-            .unwrap_or("trim");
+        let transform = gf.get("transform").and_then(Value::as_str).unwrap_or("trim");
         let Some(Value::String(src)) = attrs.get(source) else {
             continue;
         };
@@ -100,9 +97,7 @@ pub fn validate_field_value(v: &mut Validator, field: &ResourceField, value: &Va
 
 fn validate_relation_value(v: &mut Validator, field: &ResourceField, value: &Value) {
     let name = field.name.as_str();
-    let to_many = field
-        .relation()
-        .is_some_and(|rel| rel.cardinality.is_to_many());
+    let to_many = field.relation().is_some_and(|rel| rel.cardinality.is_to_many());
     if to_many {
         let Some(items) = value.as_array() else {
             v.push(name, "invalid_type", "must be an array of UUID strings");
@@ -110,19 +105,11 @@ fn validate_relation_value(v: &mut Validator, field: &ResourceField, value: &Val
         };
         for (i, item) in items.iter().enumerate() {
             let Some(s) = item.as_str() else {
-                v.push(
-                    format!("{name}[{i}]"),
-                    "invalid_type",
-                    "must be a UUID string",
-                );
+                v.push(format!("{name}[{i}]"), "invalid_type", "must be a UUID string");
                 continue;
             };
             if Uuid::parse_str(s).is_err() {
-                v.push(
-                    format!("{name}[{i}]"),
-                    "invalid_uuid",
-                    "must be a valid UUID",
-                );
+                v.push(format!("{name}[{i}]"), "invalid_uuid", "must be a valid UUID");
             }
         }
         return;
@@ -186,11 +173,7 @@ pub fn validate_named_value(
                 return;
             };
             if !is_iso8601(s) {
-                v.push(
-                    name,
-                    "invalid_datetime",
-                    "must be an ISO 8601 datetime string",
-                );
+                v.push(name, "invalid_datetime", "must be an ISO 8601 datetime string");
             }
         }
         Some(FieldType::Uuid | FieldType::Relation) => {
@@ -227,12 +210,7 @@ fn is_iso8601(s: &str) -> bool {
         || chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
 }
 
-fn apply_declared_validations(
-    v: &mut Validator,
-    name: &str,
-    validations: Option<&Value>,
-    value: &Value,
-) {
+fn apply_declared_validations(v: &mut Validator, name: &str, validations: Option<&Value>, value: &Value) {
     let Some(arr) = validations.and_then(Value::as_array) else {
         return;
     };
@@ -246,22 +224,14 @@ fn apply_declared_validations(
             continue;
         };
         let Some(rule_name) = canonicalize_rule(raw_name) else {
-            v.push(
-                name,
-                "invalid_rule",
-                format!("unknown validation rule `{raw_name}`"),
-            );
+            v.push(name, "invalid_rule", format!("unknown validation rule `{raw_name}`"));
             continue;
         };
         match rule_name {
             "minLength" => {
                 let Some(s) = value.as_str() else { continue };
                 let Some(min) = rule_usize(obj) else {
-                    v.push(
-                        name,
-                        "invalid_rule",
-                        "`minLength` needs a non-negative integer `value`",
-                    );
+                    v.push(name, "invalid_rule", "`minLength` needs a non-negative integer `value`");
                     continue;
                 };
                 if let Err((code, msg)) = rules::min_length(s, min) {
@@ -271,11 +241,7 @@ fn apply_declared_validations(
             "maxLength" => {
                 let Some(s) = value.as_str() else { continue };
                 let Some(max) = rule_usize(obj) else {
-                    v.push(
-                        name,
-                        "invalid_rule",
-                        "`maxLength` needs a non-negative integer `value`",
-                    );
+                    v.push(name, "invalid_rule", "`maxLength` needs a non-negative integer `value`");
                     continue;
                 };
                 if let Err((code, msg)) = max_length(s, max) {
@@ -315,11 +281,7 @@ fn apply_declared_validations(
                     .and_then(Value::as_str)
                     .or_else(|| obj.get("value").and_then(Value::as_str))
                 else {
-                    v.push(
-                        name,
-                        "invalid_rule",
-                        "`pattern` needs a string `pattern` or `value`",
-                    );
+                    v.push(name, "invalid_rule", "`pattern` needs a string `pattern` or `value`");
                     continue;
                 };
                 let flags = obj.get("flags").and_then(Value::as_str);
@@ -328,11 +290,7 @@ fn apply_declared_validations(
                 }
             }
             other => {
-                v.push(
-                    name,
-                    "invalid_rule",
-                    format!("unknown validation rule `{other}`"),
-                );
+                v.push(name, "invalid_rule", format!("unknown validation rule `{other}`"));
             }
         }
     }

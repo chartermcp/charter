@@ -106,8 +106,7 @@ impl Worker {
         let jobs: Arc<dyn JobStore> = Arc::new(Jobs::new(pg.clone()));
         let batches: Arc<dyn BatchesStore> = Arc::new(Batches::new(pg.clone()));
         let queue_handle: Arc<dyn Queue> = Arc::new(PostgresQueue::new(pg.clone()));
-        let db: Arc<dyn Database> =
-            Arc::new(Postgres::new(pg).with_telemetry(Arc::clone(&telemetry)));
+        let db: Arc<dyn Database> = Arc::new(Postgres::new(pg).with_telemetry(Arc::clone(&telemetry)));
         run_loop(
             jobs,
             batches,

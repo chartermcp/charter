@@ -83,9 +83,9 @@ impl TokenThrottles {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("UPSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("UPSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     /// Reset the counter for `(scope, ip)` after a successful auth.

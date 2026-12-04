@@ -32,16 +32,14 @@ pub(crate) mod errors;
 pub(crate) mod query;
 
 pub use dto::{
-    AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams,
-    DeleteFieldParams, DeletePermissionParams, DeleteResourceParams, DeleteResult,
-    DeleteWebhookParams, DetachFieldParams, FieldOut, FilterOp, FilterParam, GetRecordParams,
-    GetRecordResult, GetUserParams, GetUserResult, GetWebhookParams, GetWebhookResult,
-    GrantPermissionParams, ListRecordsParams, ListRecordsResult, ListResourceFieldsParams,
-    ListResourceFieldsResult, ListUsersParams, ListUsersResult, ListWebhooksResult, PermissionOut,
-    RecordOut, RelationParam, ResourceFieldOut, ResourceOut, SortDirection, SortParam,
-    UpdateFieldParams, UpdateFieldResult, UpdatePermissionParams, UpdatePermissionResult,
-    UpdateResourceFieldParams, UpdateResourceFieldResult, UpdateResourceParams,
-    UpdateResourceResult, UserOut, ValueKind, WebhookOut,
+    AttachFieldParams, CreateFieldParams, CreateResourceParams, CreateWebhookParams, DeleteFieldParams,
+    DeletePermissionParams, DeleteResourceParams, DeleteResult, DeleteWebhookParams, DetachFieldParams, FieldOut,
+    FilterOp, FilterParam, GetRecordParams, GetRecordResult, GetUserParams, GetUserResult, GetWebhookParams,
+    GetWebhookResult, GrantPermissionParams, ListRecordsParams, ListRecordsResult, ListResourceFieldsParams,
+    ListResourceFieldsResult, ListUsersParams, ListUsersResult, ListWebhooksResult, PermissionOut, RecordOut,
+    RelationParam, ResourceFieldOut, ResourceOut, SortDirection, SortParam, UpdateFieldParams, UpdateFieldResult,
+    UpdatePermissionParams, UpdatePermissionResult, UpdateResourceFieldParams, UpdateResourceFieldResult,
+    UpdateResourceParams, UpdateResourceResult, UserOut, ValueKind, WebhookOut,
 };
 use errors::{db_error, kernel_db_error, registry_error};
 use query::{authorize_list_params, build_query};
@@ -148,11 +146,7 @@ impl DatabaseService {
             id: tool.to_owned(),
             label: None,
         });
-        Some(kernel::ledger::Activity::new(
-            Arc::clone(ledger),
-            subject,
-            "mcp",
-        ))
+        Some(kernel::ledger::Activity::new(Arc::clone(ledger), subject, "mcp"))
     }
 
     fn resources(&self, tool: &'static str) -> Resources {
@@ -271,8 +265,7 @@ impl DatabaseService {
         // MCP carries no per-request identity, so a claim-based row filter
         // (e.g. "rows you own") can never resolve — `MatchNone` reports the row
         // as missing rather than leaking one it can't actually scope.
-        let scope = match authz::filters_to_db(permission.filters.as_ref(), None, &resource.fields)
-        {
+        let scope = match authz::filters_to_db(permission.filters.as_ref(), None, &resource.fields) {
             authz::DbFilterOutcome::AllowAll => Vec::new(),
             authz::DbFilterOutcome::MatchNone => {
                 return Ok(Json(GetRecordResult {
@@ -327,8 +320,8 @@ impl DatabaseService {
 
         let resource = require_enabled_resource(&self.db, &table).await?;
         let role = self.require_role()?;
-        let permission = authz::pick_permission(&resource.permissions, role, Action::Read)
-            .ok_or_else(|| forbidden(role, &table))?;
+        let permission =
+            authz::pick_permission(&resource.permissions, role, Action::Read).ok_or_else(|| forbidden(role, &table))?;
         let visible = authz::project_fields(&resource.fields, &permission.fields);
         if visible.is_empty() {
             return Err(forbidden(role, &table));
@@ -340,8 +333,8 @@ impl DatabaseService {
         authorize_list_params(&filters, sort.as_ref(), &visible, &table)
             .map_err(|detail| ErrorData::invalid_params(detail, None))?;
 
-        let mut query = build_query(filters, sort, limit, offset)
-            .map_err(|detail| ErrorData::invalid_params(detail, None))?;
+        let mut query =
+            build_query(filters, sort, limit, offset).map_err(|detail| ErrorData::invalid_params(detail, None))?;
 
         // MCP carries no per-request identity, so a claim-based row filter
         // (e.g. "rows you own") can never resolve — `MatchNone` short-circuits
@@ -484,10 +477,7 @@ impl DatabaseService {
     /// against the field's *effective* type — its current type unless this
     /// call also changes `type`. Changing `type` is rejected while the field
     /// is bound to any resource.
-    #[tool(
-        name = "update_field",
-        annotations(title = "Update field", idempotent_hint = true)
-    )]
+    #[tool(name = "update_field", annotations(title = "Update field", idempotent_hint = true))]
     async fn update_field(
         &self,
         Parameters(params): Parameters<UpdateFieldParams>,
@@ -512,10 +502,7 @@ impl DatabaseService {
     /// a value under this key keep it: nothing strips it from their stored data,
     /// it just stops being part of any resource's schema. Requires
     /// `confirm: true`.
-    #[tool(
-        name = "delete_field",
-        annotations(title = "Delete field", destructive_hint = true)
-    )]
+    #[tool(name = "delete_field", annotations(title = "Delete field", destructive_hint = true))]
     async fn delete_field(
         &self,
         Parameters(params): Parameters<DeleteFieldParams>,
@@ -538,11 +525,7 @@ impl DatabaseService {
     /// List the fields attached to a resource, with their per-resource rules.
     #[tool(
         name = "list_resource_fields",
-        annotations(
-            title = "List resource fields",
-            read_only_hint = true,
-            idempotent_hint = true
-        )
+        annotations(title = "List resource fields", read_only_hint = true, idempotent_hint = true)
     )]
     async fn list_resource_fields(
         &self,
@@ -617,10 +600,7 @@ impl DatabaseService {
     /// attached to, and the values already stored under this key in existing
     /// records are all untouched; the key just stops being part of this
     /// resource's schema. Requires `confirm: true`.
-    #[tool(
-        name = "detach_field",
-        annotations(title = "Detach field", destructive_hint = true)
-    )]
+    #[tool(name = "detach_field", annotations(title = "Detach field", destructive_hint = true))]
     async fn detach_field(
         &self,
         Parameters(params): Parameters<DetachFieldParams>,
@@ -866,10 +846,7 @@ impl DatabaseService {
         name = "get_user",
         annotations(title = "Get user", read_only_hint = true, idempotent_hint = true)
     )]
-    async fn get_user(
-        &self,
-        Parameters(params): Parameters<GetUserParams>,
-    ) -> Result<Json<GetUserResult>, ErrorData> {
+    async fn get_user(&self, Parameters(params): Parameters<GetUserParams>) -> Result<Json<GetUserResult>, ErrorData> {
         let row = kernel::db::auth::Users::new(Arc::clone(&self.db))
             .get(params.user_id)
             .await
@@ -1019,10 +996,7 @@ async fn require_enabled_resource(
 
     match found {
         Some(found) if found.resource.enabled => Ok(found),
-        Some(_) | None => Err(ErrorData::invalid_params(
-            format!("no such resource: {table:?}"),
-            None,
-        )),
+        Some(_) | None => Err(ErrorData::invalid_params(format!("no such resource: {table:?}"), None)),
     }
 }
 
@@ -1085,8 +1059,8 @@ mod tests {
 
     use chrono::Utc;
     use kernel::db::{
-        Database, DatabaseError, DatabaseResult, DbFilter, DbListQuery, PermissionRow, Record,
-        ResourceField, ResourceRow, Transaction,
+        Database, DatabaseError, DatabaseResult, DbFilter, DbListQuery, PermissionRow, Record, ResourceField,
+        ResourceRow, Transaction,
     };
     use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::{ErrorCode, ProtocolVersion};
@@ -1094,8 +1068,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        DatabaseService, DeleteResourceParams, FilterOp, FilterParam, GetRecordParams,
-        ListRecordsParams, ToolGroup, group_of, protocol_versions, require_enabled_resource, tools,
+        DatabaseService, DeleteResourceParams, FilterOp, FilterParam, GetRecordParams, ListRecordsParams, ToolGroup,
+        group_of, protocol_versions, require_enabled_resource, tools,
     };
 
     /// An in-memory [`Database`] standing in for Postgres, just enough to
@@ -1190,12 +1164,7 @@ mod tests {
 
     /// A `read` permission for `role`, granting `fields` and optionally
     /// scoped by `filters`.
-    fn read_permission(
-        resource_id: Uuid,
-        role: &str,
-        fields: Value,
-        filters: Option<Value>,
-    ) -> PermissionRow {
+    fn read_permission(resource_id: Uuid, role: &str, fields: Value, filters: Option<Value>) -> PermissionRow {
         let now = Utc::now();
         PermissionRow {
             id: Uuid::new_v4(),
@@ -1227,17 +1196,10 @@ mod tests {
         }
 
         async fn insert(&self, _table: &str, _data: &Value) -> DatabaseResult<Record> {
-            Err(DatabaseError::Internal(
-                "FakeDb: insert not supported".to_owned(),
-            ))
+            Err(DatabaseError::Internal("FakeDb: insert not supported".to_owned()))
         }
 
-        async fn get(
-            &self,
-            _table: &str,
-            id: Uuid,
-            scope: &[DbFilter],
-        ) -> DatabaseResult<Option<Record>> {
+        async fn get(&self, _table: &str, id: Uuid, scope: &[DbFilter]) -> DatabaseResult<Option<Record>> {
             // No SQL engine here, so a scope would be silently ignored — fail
             // loudly instead of letting a test pass on unenforced scoping.
             unscoped(scope, "get")?;
@@ -1248,19 +1210,9 @@ mod tests {
             Ok(self.records.clone())
         }
 
-        async fn list_by_ids(
-            &self,
-            _table: &str,
-            ids: &[Uuid],
-            scope: &[DbFilter],
-        ) -> DatabaseResult<Vec<Record>> {
+        async fn list_by_ids(&self, _table: &str, ids: &[Uuid], scope: &[DbFilter]) -> DatabaseResult<Vec<Record>> {
             unscoped(scope, "list_by_ids")?;
-            Ok(self
-                .records
-                .iter()
-                .filter(|r| ids.contains(&r.id))
-                .cloned()
-                .collect())
+            Ok(self.records.iter().filter(|r| ids.contains(&r.id)).cloned().collect())
         }
 
         async fn count(&self, _table: &str, _filter: Option<&DbListQuery>) -> DatabaseResult<i64> {
@@ -1274,30 +1226,15 @@ mod tests {
             _data: &Value,
             _scope: &[DbFilter],
         ) -> DatabaseResult<Option<Record>> {
-            Err(DatabaseError::Internal(
-                "FakeDb: update not supported".to_owned(),
-            ))
+            Err(DatabaseError::Internal("FakeDb: update not supported".to_owned()))
         }
 
-        async fn delete(
-            &self,
-            _table: &str,
-            _id: Uuid,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<bool> {
-            Err(DatabaseError::Internal(
-                "FakeDb: delete not supported".to_owned(),
-            ))
+        async fn delete(&self, _table: &str, _id: Uuid, _scope: &[DbFilter]) -> DatabaseResult<bool> {
+            Err(DatabaseError::Internal("FakeDb: delete not supported".to_owned()))
         }
 
-        async fn scope_admits(
-            &self,
-            _candidate: &Value,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<bool> {
-            Err(DatabaseError::Internal(
-                "FakeDb: scope_admits not supported".to_owned(),
-            ))
+        async fn scope_admits(&self, _candidate: &Value, _scope: &[DbFilter]) -> DatabaseResult<bool> {
+            Err(DatabaseError::Internal("FakeDb: scope_admits not supported".to_owned()))
         }
 
         // Mirrors the fixed SQL `kernel::db::Resources::find` issues, just enough to
@@ -1346,15 +1283,11 @@ mod tests {
                     .map(|r| vec![serde_json::to_value(r).expect("ResourceRow serializes")])
                     .unwrap_or_default());
             }
-            Err(DatabaseError::Internal(format!(
-                "FakeDb: unhandled query {sql:?}"
-            )))
+            Err(DatabaseError::Internal(format!("FakeDb: unhandled query {sql:?}")))
         }
 
         async fn begin(&self) -> DatabaseResult<Box<dyn Transaction>> {
-            Err(DatabaseError::Internal(
-                "FakeDb: transactions not supported".to_owned(),
-            ))
+            Err(DatabaseError::Internal("FakeDb: transactions not supported".to_owned()))
         }
     }
 
@@ -1422,12 +1355,7 @@ mod tests {
         let target = record(json!({ "name": "Widget" }));
         let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
             .fields(vec![field_row(resource.id, "name")])
-            .permissions(vec![read_permission(
-                resource.id,
-                "user",
-                json!(["name"]),
-                None,
-            )]);
+            .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         let result = service_over_with_role(db, "user")
             .get_record(Parameters(GetRecordParams {
                 table: "widgets".to_owned(),
@@ -1444,12 +1372,7 @@ mod tests {
         let target = record(json!({ "name": "Widget" }));
         let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
             .fields(vec![field_row(resource.id, "name")])
-            .permissions(vec![read_permission(
-                resource.id,
-                "user",
-                json!(["name"]),
-                None,
-            )]);
+            .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         // `service_over`, not `service_over_with_role` — `CHARTER_MCP_ROLE`
         // unset (no `.mcp_role(..)` call) must refuse, not fall through to an
         // unfiltered read.
@@ -1509,16 +1432,8 @@ mod tests {
         let resource = resource_row("widgets", true);
         let target = record(json!({ "name": "Widget", "secret": "shh" }));
         let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
-            .fields(vec![
-                field_row(resource.id, "name"),
-                field_row(resource.id, "secret"),
-            ])
-            .permissions(vec![read_permission(
-                resource.id,
-                "user",
-                json!(["name"]),
-                None,
-            )]);
+            .fields(vec![field_row(resource.id, "name"), field_row(resource.id, "secret")])
+            .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         let result = service_over_with_role(db, "user")
             .get_record(Parameters(GetRecordParams {
                 table: "widgets".to_owned(),
@@ -1543,10 +1458,7 @@ mod tests {
         let resource = resource_row("widgets", true);
         let target = record(json!({ "name": "Widget", "owner_id": Uuid::new_v4().to_string() }));
         let db = FakeDb::with_resource_and_record(resource.clone(), target.clone())
-            .fields(vec![
-                field_row(resource.id, "name"),
-                field_row(resource.id, "owner_id"),
-            ])
+            .fields(vec![field_row(resource.id, "name"), field_row(resource.id, "owner_id")])
             .permissions(vec![read_permission(
                 resource.id,
                 "user",
@@ -1599,15 +1511,9 @@ mod tests {
     #[tokio::test]
     async fn list_records_reads_through_for_an_enabled_resource_with_a_granted_role() {
         let resource = resource_row("widgets", true);
-        let db =
-            FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget" })))
-                .fields(vec![field_row(resource.id, "name")])
-                .permissions(vec![read_permission(
-                    resource.id,
-                    "user",
-                    json!(["name"]),
-                    None,
-                )]);
+        let db = FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget" })))
+            .fields(vec![field_row(resource.id, "name")])
+            .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         let result = service_over_with_role(db, "user")
             .list_records(Parameters(ListRecordsParams {
                 table: "widgets".to_owned(),
@@ -1624,15 +1530,9 @@ mod tests {
     #[tokio::test]
     async fn list_records_refuses_when_no_role_is_configured() {
         let resource = resource_row("widgets", true);
-        let db =
-            FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget" })))
-                .fields(vec![field_row(resource.id, "name")])
-                .permissions(vec![read_permission(
-                    resource.id,
-                    "user",
-                    json!(["name"]),
-                    None,
-                )]);
+        let db = FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget" })))
+            .fields(vec![field_row(resource.id, "name")])
+            .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         let result = service_over(db)
             .list_records(Parameters(ListRecordsParams {
                 table: "widgets".to_owned(),
@@ -1670,20 +1570,10 @@ mod tests {
     #[tokio::test]
     async fn list_records_projects_only_the_permitted_fields() {
         let resource = resource_row("widgets", true);
-        let db = FakeDb::with_resource_and_record(
-            resource.clone(),
-            record(json!({ "name": "Widget", "secret": "shh" })),
-        )
-        .fields(vec![
-            field_row(resource.id, "name"),
-            field_row(resource.id, "secret"),
-        ])
-        .permissions(vec![read_permission(
-            resource.id,
-            "user",
-            json!(["name"]),
-            None,
-        )]);
+        let db =
+            FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget", "secret": "shh" })))
+                .fields(vec![field_row(resource.id, "name"), field_row(resource.id, "secret")])
+                .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         let result = service_over_with_role(db, "user")
             .list_records(Parameters(ListRecordsParams {
                 table: "widgets".to_owned(),
@@ -1707,20 +1597,10 @@ mod tests {
     #[tokio::test]
     async fn list_records_rejects_a_filter_on_a_hidden_field() {
         let resource = resource_row("widgets", true);
-        let db = FakeDb::with_resource_and_record(
-            resource.clone(),
-            record(json!({ "name": "Widget", "secret": "shh" })),
-        )
-        .fields(vec![
-            field_row(resource.id, "name"),
-            field_row(resource.id, "secret"),
-        ])
-        .permissions(vec![read_permission(
-            resource.id,
-            "user",
-            json!(["name"]),
-            None,
-        )]);
+        let db =
+            FakeDb::with_resource_and_record(resource.clone(), record(json!({ "name": "Widget", "secret": "shh" })))
+                .fields(vec![field_row(resource.id, "name"), field_row(resource.id, "secret")])
+                .permissions(vec![read_permission(resource.id, "user", json!(["name"]), None)]);
         let result = service_over_with_role(db, "user")
             .list_records(Parameters(ListRecordsParams {
                 table: "widgets".to_owned(),
@@ -1756,10 +1636,7 @@ mod tests {
             resource.clone(),
             record(json!({ "name": "Widget", "owner_id": Uuid::new_v4().to_string() })),
         )
-        .fields(vec![
-            field_row(resource.id, "name"),
-            field_row(resource.id, "owner_id"),
-        ])
+        .fields(vec![field_row(resource.id, "name"), field_row(resource.id, "owner_id")])
         .permissions(vec![read_permission(
             resource.id,
             "user",
@@ -1814,16 +1691,8 @@ mod tests {
         assert_eq!(names, ALL_TOOL_NAMES);
 
         for tool in &tools {
-            assert!(
-                tool.description.is_some(),
-                "{} has no description",
-                tool.name
-            );
-            assert!(
-                tool.output_schema.is_some(),
-                "{} has no output schema",
-                tool.name
-            );
+            assert!(tool.description.is_some(), "{} has no description", tool.name);
+            assert!(tool.output_schema.is_some(), "{} has no output schema", tool.name);
         }
     }
 
@@ -1911,10 +1780,7 @@ mod tests {
         let tools = DatabaseService::tool_router().list_all();
         for name in ["get_record", "list_records"] {
             let tool = tools.iter().find(|t| t.name == name).unwrap();
-            let properties = tool
-                .input_schema
-                .get("properties")
-                .and_then(Value::as_object);
+            let properties = tool.input_schema.get("properties").and_then(Value::as_object);
             assert!(
                 properties.is_some_and(|p| p.contains_key("table")),
                 "{name} does not take a `table`"
@@ -1974,9 +1840,6 @@ mod tests {
 
     #[test]
     fn strict_protocol_versions_are_only_2026_07_28() {
-        assert_eq!(
-            protocol_versions(true).as_ref(),
-            [ProtocolVersion::V_2026_07_28]
-        );
+        assert_eq!(protocol_versions(true).as_ref(), [ProtocolVersion::V_2026_07_28]);
     }
 }

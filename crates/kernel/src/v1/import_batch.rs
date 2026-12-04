@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::db::{
-    CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database,
-    DatabaseError, Record, Resources, TransactionExt, safe_table_name,
+    CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows, CsvImports, Database, DatabaseError, Record,
+    Resources, TransactionExt, safe_table_name,
 };
 use crate::ledger::{Activity, Entity};
 use crate::v1::lifecycle::{LifecycleEvent, RecordVerb};
@@ -52,10 +52,7 @@ impl crate::jobs::Job for ImportBatchJob {
     const MAX_ATTEMPTS: i32 = 3;
 
     async fn handle(self, ctx: crate::jobs::JobContext) -> Result<(), crate::jobs::JobError> {
-        let import = match CsvImports::new(Arc::clone(&ctx.db))
-            .find(self.import_id)
-            .await
-        {
+        let import = match CsvImports::new(Arc::clone(&ctx.db)).find(self.import_id).await {
             Ok(Some(run)) => run,
             Ok(None) => {
                 // Parent import row disappeared — permanent no-op, not a retry.
@@ -99,9 +96,7 @@ impl crate::jobs::Job for ImportBatchJob {
         {
             Ok(rs) => rs,
             Err(err) => {
-                return Err(crate::jobs::JobError::msg(format!(
-                    "load csv_import_rows: {err}"
-                )));
+                return Err(crate::jobs::JobError::msg(format!("load csv_import_rows: {err}")));
             }
         };
 
@@ -121,9 +116,7 @@ impl crate::jobs::Job for ImportBatchJob {
         scope
             .run(async {
                 for row in rows {
-                    match insert_and_record_outcome(&ctx.db, &import_rows, &resource_name, &row)
-                        .await
-                    {
+                    match insert_and_record_outcome(&ctx.db, &import_rows, &resource_name, &row).await {
                         Ok(record) => {
                             let activity = Activity::new(
                                 Arc::clone(&ctx.ledger),
@@ -134,8 +127,7 @@ impl crate::jobs::Job for ImportBatchJob {
                                 },
                                 "csv.import",
                             );
-                            let lifecycle =
-                                LifecycleEvent::new(resource_name.clone(), RecordVerb::Created);
+                            let lifecycle = LifecycleEvent::new(resource_name.clone(), RecordVerb::Created);
                             activity
                                 .record_with(
                                     lifecycle.as_str(),
@@ -227,9 +219,7 @@ async fn insert_and_record_outcome(
         r#"INSERT INTO "{table}" AS t (data) VALUES ($1::jsonb)
            RETURNING to_jsonb(t)"#
     );
-    let inserted: Vec<Record> = tx
-        .query_as(&sql, std::slice::from_ref(&row.payload))
-        .await?;
+    let inserted: Vec<Record> = tx.query_as(&sql, std::slice::from_ref(&row.payload)).await?;
     let record = inserted
         .into_iter()
         .next()

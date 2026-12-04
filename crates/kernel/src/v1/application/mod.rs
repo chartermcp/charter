@@ -5,9 +5,7 @@
 //! aggregates.
 
 use crate::v1::list_query::ListOptions;
-use crate::v1::resource::{
-    ListResult, MutationResult, ResourceService, ServiceError, ShowResult, WriteEnvelope,
-};
+use crate::v1::resource::{ListResult, MutationResult, ResourceService, ServiceError, ShowResult, WriteEnvelope};
 use crate::v1::{Actor, RequestActor, ResourceContext};
 use uuid::Uuid;
 

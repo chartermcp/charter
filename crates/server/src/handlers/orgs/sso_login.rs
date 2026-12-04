@@ -9,9 +9,7 @@ use crate::handlers::orgs::error::OrgError;
 use crate::services::auth::cookies;
 use crate::services::auth::oauth::state as oauth_state;
 use crate::services::orgs::sso::flow as sso_flow;
-use crate::services::orgs::sso::flow::{
-    AuthorizeQuery, CallbackOutcome, CallbackQuery, SsoFlowError,
-};
+use crate::services::orgs::sso::flow::{AuthorizeQuery, CallbackOutcome, CallbackQuery, SsoFlowError};
 
 fn map_sso_err(err: SsoFlowError) -> OrgError {
     match err {
@@ -27,16 +25,9 @@ pub(crate) async fn authorize(
     state_jar: PrivateCookieJar,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, OrgError> {
-    let outcome = sso_flow::authorize(&state, &query)
-        .await
-        .map_err(map_sso_err)?;
+    let outcome = sso_flow::authorize(&state, &query).await.map_err(map_sso_err)?;
     let state_jar = oauth_state::set_state(state_jar, &outcome.state_cookie, outcome.cookie_secure);
-    Ok((
-        StatusCode::FOUND,
-        [(header::LOCATION, outcome.location)],
-        state_jar,
-    )
-        .into_response())
+    Ok((StatusCode::FOUND, [(header::LOCATION, outcome.location)], state_jar).into_response())
 }
 
 pub(crate) async fn callback(
@@ -48,10 +39,7 @@ pub(crate) async fn callback(
     let secure = state.auth().config().cookie_secure;
     let saved = oauth_state::read_state(&state_jar);
 
-    match sso_flow::callback(&state, &query, saved)
-        .await
-        .map_err(map_sso_err)?
-    {
+    match sso_flow::callback(&state, &query, saved).await.map_err(map_sso_err)? {
         CallbackOutcome::Redirect {
             location,
             session_token,
@@ -59,13 +47,7 @@ pub(crate) async fn callback(
         } => {
             let jar = cookies::set_session(jar, session_token, expires_at, secure);
             let state_jar = oauth_state::clear_state(state_jar, secure);
-            Ok((
-                StatusCode::FOUND,
-                [(header::LOCATION, location)],
-                jar,
-                state_jar,
-            )
-                .into_response())
+            Ok((StatusCode::FOUND, [(header::LOCATION, location)], jar, state_jar).into_response())
         }
         CallbackOutcome::Reject => {
             let state_jar = oauth_state::clear_state(state_jar, secure);

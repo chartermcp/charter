@@ -52,28 +52,15 @@ impl IntoResponse for MetadataError {
         }
 
         let (status, error) = self.into_jsonapi_error();
-        ErrorDocument {
-            errors: vec![error],
-        }
-        .into_response_with(status)
+        ErrorDocument { errors: vec![error] }.into_response_with(status)
     }
 }
 
 impl MetadataError {
     fn into_jsonapi_error(self) -> (StatusCode, JsonApiError) {
         match self {
-            Self::NotFound => simple(
-                StatusCode::NOT_FOUND,
-                codes::NOT_FOUND,
-                "Not Found",
-                self.to_string(),
-            ),
-            Self::Bound { .. } => simple(
-                StatusCode::CONFLICT,
-                codes::BOUND,
-                "Conflict",
-                self.to_string(),
-            ),
+            Self::NotFound => simple(StatusCode::NOT_FOUND, codes::NOT_FOUND, "Not Found", self.to_string()),
+            Self::Bound { .. } => simple(StatusCode::CONFLICT, codes::BOUND, "Conflict", self.to_string()),
             Self::Database(ref err) => {
                 log_database_error(err);
                 mapped_db(&db_failure(err))
@@ -102,12 +89,7 @@ fn mapped_db(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
     (status_code(code), error)
 }
 
-fn simple(
-    status: StatusCode,
-    code: &'static str,
-    title: &'static str,
-    detail: String,
-) -> (StatusCode, JsonApiError) {
+fn simple(status: StatusCode, code: &'static str, title: &'static str, detail: String) -> (StatusCode, JsonApiError) {
     (
         status,
         JsonApiError {
@@ -209,9 +191,7 @@ mod tests {
             }),
             MetadataError::Database(kernel::db::Error::NotNullViolation { column: None }),
             MetadataError::Database(kernel::db::Error::CheckViolation { constraint: None }),
-            MetadataError::Database(kernel::db::Error::ReservedTableName(
-                "metadata_x".to_owned(),
-            )),
+            MetadataError::Database(kernel::db::Error::ReservedTableName("metadata_x".to_owned())),
             MetadataError::Database(kernel::db::Error::Internal("boom".to_owned())),
         ];
         for case in cases {
@@ -254,9 +234,7 @@ mod tests {
 
     #[test]
     fn an_unclassified_failure_reveals_nothing() {
-        let err = MetadataError::Database(kernel::db::Error::Internal(
-            "table widgets is gone".to_owned(),
-        ));
+        let err = MetadataError::Database(kernel::db::Error::Internal("table widgets is gone".to_owned()));
         let (status, error) = err.into_jsonapi_error();
         assert_eq!(status, 500);
         assert_eq!(error.code, codes::INTERNAL_ERROR);

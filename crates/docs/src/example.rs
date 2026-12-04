@@ -277,11 +277,7 @@ fn field_type_label(schema: &Value) -> &'static str {
 
 /// A two-line CSV sample (header + one row) for the bulk-import endpoint.
 pub(crate) fn csv_example(props: &Map<String, Value>) -> String {
-    let header = props
-        .keys()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(",");
+    let header = props.keys().map(String::as_str).collect::<Vec<_>>().join(",");
     let row = props
         .iter()
         .map(|(name, schema)| cell(&scalar(name, schema)))
@@ -386,10 +382,7 @@ mod tests {
         );
         let env = collection_envelope("counties", &props);
 
-        assert_eq!(
-            env["data"][0]["attributes"]["state_id"],
-            json!(SAMPLE_RELATED_UUID)
-        );
+        assert_eq!(env["data"][0]["attributes"]["state_id"], json!(SAMPLE_RELATED_UUID));
         assert_eq!(
             env["data"][0]["relationships"]["state_id"]["data"],
             json!({ "type": "states", "id": SAMPLE_RELATED_UUID })
@@ -417,10 +410,7 @@ mod tests {
             }),
         );
         let env = single_envelope("properties", &props);
-        assert_eq!(
-            env["data"]["relationships"]["lister"]["data"]["type"],
-            json!("users")
-        );
+        assert_eq!(env["data"]["relationships"]["lister"]["data"]["type"], json!("users"));
         assert_eq!(env["included"][0]["type"], json!("users"));
         assert!(
             env["data"]["relationships"].get("listed_by").is_none(),
@@ -445,10 +435,7 @@ mod tests {
             }),
         );
         let env = single_envelope("posts", &props);
-        assert_eq!(
-            env["data"]["attributes"]["tags"],
-            json!([SAMPLE_RELATED_UUID])
-        );
+        assert_eq!(env["data"]["attributes"]["tags"], json!([SAMPLE_RELATED_UUID]));
         assert_eq!(
             env["data"]["relationships"]["tags"]["data"],
             json!([{ "type": "tags", "id": SAMPLE_RELATED_UUID }])
@@ -471,10 +458,7 @@ mod tests {
             }),
         );
         let env = write_envelope("posts", &props);
-        assert_eq!(
-            env["data"]["attributes"]["tags"],
-            json!([SAMPLE_RELATED_UUID])
-        );
+        assert_eq!(env["data"]["attributes"]["tags"], json!([SAMPLE_RELATED_UUID]));
         assert!(env["data"].get("relationships").is_none());
         assert!(env.get("included").is_none());
     }
@@ -483,10 +467,7 @@ mod tests {
     fn field_type_label_maps_schema_to_resource_type() {
         assert_eq!(field_type_label(&json!({ "type": "string" })), "string");
         assert_eq!(field_type_label(&json!({ "type": "number" })), "number");
-        assert_eq!(
-            field_type_label(&json!({ "type": "string", "format": "uuid" })),
-            "uuid"
-        );
+        assert_eq!(field_type_label(&json!({ "type": "string", "format": "uuid" })), "uuid");
         assert_eq!(
             field_type_label(&json!({
                 "type": "string",
@@ -495,10 +476,7 @@ mod tests {
             })),
             "relation"
         );
-        assert_eq!(
-            field_type_label(&json!({ "type": "string", "enum": ["a"] })),
-            "enum"
-        );
+        assert_eq!(field_type_label(&json!({ "type": "string", "enum": ["a"] })), "enum");
         assert_eq!(field_type_label(&json!({})), "json");
     }
 
@@ -540,13 +518,7 @@ mod tests {
         let env = import_accepted_envelope();
         assert_eq!(env["data"]["type"], json!("csv_import"));
         let attrs = &env["data"]["attributes"];
-        for key in [
-            "batch_id",
-            "total_rows",
-            "batch_count",
-            "rows_per_job",
-            "status",
-        ] {
+        for key in ["batch_id", "total_rows", "batch_count", "rows_per_job", "status"] {
             assert!(attrs.get(key).is_some(), "attributes missing `{key}`");
         }
         assert_eq!(attrs["status"], json!("pending"));

@@ -27,10 +27,7 @@ use topcoat::view::{Attributes, Child, StaticClass, View, attributes, class, com
 /// }
 /// ```
 #[component]
-pub async fn accordion(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn accordion(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div class=(class!("w-full", attrs.remove("class"))) (attrs)>(child)</div>
     })
@@ -54,10 +51,7 @@ const ANIMATION: StaticClass = class!(
 /// Items with the same `name` attribute form a group in which only one item can be
 /// open.
 #[component]
-pub async fn accordion_item(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn accordion_item(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <details
             class=(class!(
@@ -76,10 +70,7 @@ pub async fn accordion_item(
 ///
 /// Pass the heading as child content. A chevron shows whether the section is open.
 #[component]
-pub async fn accordion_trigger(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn accordion_trigger(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <summary
             class=(class!(
@@ -106,10 +97,7 @@ pub async fn accordion_trigger(
 
 /// The content shown when an accordion section is open.
 #[component]
-pub async fn accordion_content(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn accordion_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!("pb-4 text-sm text-muted-foreground", attrs.remove("class")))

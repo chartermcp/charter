@@ -64,9 +64,7 @@ fn best_media(accept: &str) -> MediaKind {
         if kind == MediaKind::Other {
             continue;
         }
-        if q > best_q
-            || (q.total_cmp(&best_q) == std::cmp::Ordering::Equal && kind == MediaKind::EventStream)
-        {
+        if q > best_q || (q.total_cmp(&best_q) == std::cmp::Ordering::Equal && kind == MediaKind::EventStream) {
             best_q = q;
             best = kind;
         }
@@ -79,11 +77,7 @@ fn classify_media(name: &str) -> MediaKind {
     if name == EVENT_STREAM {
         return MediaKind::EventStream;
     }
-    if name == "application/vnd.api+json"
-        || name == "application/json"
-        || name == "application/*"
-        || name == "*/*"
-    {
+    if name == "application/vnd.api+json" || name == "application/json" || name == "application/*" || name == "*/*" {
         // `*/*` and `application/*` count as JSON:API preference so bare
         // browsers and generic clients keep the document response.
         return MediaKind::JsonApi;
@@ -148,13 +142,7 @@ pub(crate) fn resource_sse_response(
             {
                 return None;
             }
-            let payload = scoped_lifecycle_payload(
-                &notice,
-                &row_filters,
-                &query_filters,
-                &allowed,
-                select.as_deref(),
-            )?;
+            let payload = scoped_lifecycle_payload(&notice, &row_filters, &query_filters, &allowed, select.as_deref())?;
             let event_name = notice.event.as_str();
             match Event::default()
                 .event(event_name)
@@ -173,11 +161,7 @@ pub(crate) fn resource_sse_response(
     let stream = stream::once(async move { Ok::<Event, Infallible>(snapshot_event) }).chain(live);
 
     Sse::new(stream)
-        .keep_alive(
-            KeepAlive::new()
-                .interval(Duration::from_secs(15))
-                .text("keepalive"),
-        )
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keepalive"))
         .into_response()
 }
 
@@ -202,11 +186,7 @@ fn scoped_lifecycle_payload(
     allowed: &[String],
     select: Option<&[String]>,
 ) -> Option<Value> {
-    let combined: Vec<DbFilter> = row_filters
-        .iter()
-        .chain(query_filters.iter())
-        .cloned()
-        .collect();
+    let combined: Vec<DbFilter> = row_filters.iter().chain(query_filters.iter()).cloned().collect();
     let before = notice.payload.get("before");
     let after = notice.payload.get("after");
     let before_ok = combined.is_empty()
@@ -242,18 +222,10 @@ fn scoped_lifecycle_payload(
             redacted.insert(key.clone(), value.clone());
         }
     }
-    Some(project_lifecycle_payload(
-        &Value::Object(redacted),
-        allowed,
-        select,
-    ))
+    Some(project_lifecycle_payload(&Value::Object(redacted), allowed, select))
 }
 
-fn project_lifecycle_payload(
-    payload: &Value,
-    allowed: &[String],
-    select: Option<&[String]>,
-) -> Value {
+fn project_lifecycle_payload(payload: &Value, allowed: &[String], select: Option<&[String]>) -> Value {
     let names: std::collections::HashSet<&str> = match select {
         Some(sel) if !sel.is_empty() => sel.iter().map(String::as_str).collect(),
         _ => allowed.iter().map(String::as_str).collect(),
@@ -270,10 +242,7 @@ fn project_lifecycle_payload(
                 let projected: Map<String, Value> = inner
                     .iter()
                     .filter(|(k, _)| {
-                        *k == "id"
-                            || *k == "created_at"
-                            || *k == "updated_at"
-                            || names.contains(k.as_str())
+                        *k == "id" || *k == "created_at" || *k == "updated_at" || names.contains(k.as_str())
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
@@ -305,10 +274,7 @@ mod tests {
     #[test]
     fn event_stream_alone_selects_sse() {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            header::ACCEPT,
-            HeaderValue::from_static("text/event-stream"),
-        );
+        headers.insert(header::ACCEPT, HeaderValue::from_static("text/event-stream"));
         assert!(prefers_event_stream(&headers));
     }
 

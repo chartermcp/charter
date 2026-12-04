@@ -126,11 +126,7 @@ fn sheet_data_from_range(name: String, range: &Range<Data>) -> SheetData {
             cells
         })
         .collect();
-    SheetData {
-        name,
-        headers,
-        rows,
-    }
+    SheetData { name, headers, rows }
 }
 
 fn cell_value(cell: &Data) -> String {
@@ -138,9 +134,9 @@ fn cell_value(cell: &Data) -> String {
         Data::Empty => String::new(),
         // An Excel date/time cell displays as its serial number (45306), so
         // render the date it stands for instead.
-        Data::DateTime(dt) if !dt.is_duration() => cell
-            .as_datetime()
-            .map_or_else(|| cell.to_string(), |dt| dt.to_string()),
+        Data::DateTime(dt) if !dt.is_duration() => {
+            cell.as_datetime().map_or_else(|| cell.to_string(), |dt| dt.to_string())
+        }
         Data::String(_)
         | Data::Int(_)
         | Data::Float(_)
@@ -263,14 +259,8 @@ mod tests {
         assert_eq!(classify(&Data::Int(1)), ColumnType::Integer);
         assert_eq!(classify(&Data::Float(1.5)), ColumnType::Float);
         assert_eq!(classify(&Data::Bool(true)), ColumnType::Boolean);
-        assert_eq!(
-            classify(&Data::DateTimeIso("2024-01-01".into())),
-            ColumnType::DateTime
-        );
-        assert_eq!(
-            classify(&Data::DurationIso("PT1H".into())),
-            ColumnType::Duration
-        );
+        assert_eq!(classify(&Data::DateTimeIso("2024-01-01".into())), ColumnType::DateTime);
+        assert_eq!(classify(&Data::DurationIso("PT1H".into())), ColumnType::Duration);
     }
 
     #[test]
@@ -423,11 +413,7 @@ mod tests {
         assert_eq!(names, vec!["Users", "Mixed"]);
 
         let users = wb.sheets.iter().find(|s| s.name == "Users").unwrap();
-        let users_cols: Vec<_> = users
-            .columns
-            .iter()
-            .map(|c| (c.name.as_str(), c.ty))
-            .collect();
+        let users_cols: Vec<_> = users.columns.iter().map(|c| (c.name.as_str(), c.ty)).collect();
         assert_eq!(
             users_cols,
             vec![
@@ -442,11 +428,7 @@ mod tests {
         );
 
         let mixed = wb.sheets.iter().find(|s| s.name == "Mixed").unwrap();
-        let mixed_cols: Vec<_> = mixed
-            .columns
-            .iter()
-            .map(|c| (c.name.as_str(), c.ty))
-            .collect();
+        let mixed_cols: Vec<_> = mixed.columns.iter().map(|c| (c.name.as_str(), c.ty)).collect();
         assert_eq!(
             mixed_cols,
             vec![
@@ -462,37 +444,13 @@ mod tests {
     fn reads_users_sheet_values_as_strings() {
         let data = read_sheet(fixture(), "Users").expect("read Users");
         assert_eq!(data.name, "Users");
-        assert_eq!(
-            data.headers,
-            vec!["id", "email", "name", "score", "active", "signup"]
-        );
+        assert_eq!(data.headers, vec!["id", "email", "name", "score", "active", "signup"]);
         assert_eq!(
             data.rows,
             vec![
-                vec![
-                    "1",
-                    "alice@example.com",
-                    "Alice",
-                    "9.5",
-                    "true",
-                    "2024-01-15 00:00:00"
-                ],
-                vec![
-                    "2",
-                    "bob@example.com",
-                    "Bob",
-                    "8",
-                    "false",
-                    "2024-02-20 00:00:00"
-                ],
-                vec![
-                    "3",
-                    "carol@example.com",
-                    "Carol",
-                    "7.25",
-                    "true",
-                    "2024-03-10 00:00:00"
-                ],
+                vec!["1", "alice@example.com", "Alice", "9.5", "true", "2024-01-15 00:00:00"],
+                vec!["2", "bob@example.com", "Bob", "8", "false", "2024-02-20 00:00:00"],
+                vec!["3", "carol@example.com", "Carol", "7.25", "true", "2024-03-10 00:00:00"],
             ]
         );
     }

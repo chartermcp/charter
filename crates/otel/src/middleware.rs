@@ -26,11 +26,7 @@ const DEFAULT_SERVER_ERROR_REASON: &str = "server error";
 #[derive(Clone, Debug, Default)]
 pub struct RouteOverride(pub Arc<OnceLock<String>>);
 
-pub(crate) async fn instrument(
-    State(telemetry): State<Handle>,
-    mut req: Request,
-    next: Next,
-) -> Response {
+pub(crate) async fn instrument(State(telemetry): State<Handle>, mut req: Request, next: Next) -> Response {
     let method = req.method().as_str().to_owned();
     let fallback_route = req
         .extensions()

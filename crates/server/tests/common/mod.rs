@@ -23,8 +23,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use kernel::db::auth::{ApiKeys, CreateApiKey, CreateUser, Users};
 use kernel::db::testing::TransactionGuard;
 use kernel::db::{
-    AttachField, CreateField, CreatePermission, CreateResource, Database, Fields, Manager,
-    Permissions, ResourceFields, Resources,
+    AttachField, CreateField, CreatePermission, CreateResource, Database, Fields, Manager, Permissions, ResourceFields,
+    Resources,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -54,10 +54,7 @@ pub async fn shared_database_url() -> &'static str {
 
 async fn init_server() -> SharedServer {
     if let Some(url) = kernel::db::testing::configured_database_url() {
-        return SharedServer {
-            url,
-            _container: None,
-        };
+        return SharedServer { url, _container: None };
     }
     let container = PostgresImage::default()
         .with_tag("17-alpine")
@@ -65,10 +62,7 @@ async fn init_server() -> SharedServer {
         .await
         .expect("start postgres container");
     let host = container.get_host().await.expect("container host");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("container port");
+    let port = container.get_host_port_ipv4(5432).await.expect("container port");
     let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
     SharedServer {
         url,
@@ -93,10 +87,7 @@ pub async fn start_db() -> TestDb {
         .await
         .expect("open transactional postgres");
     let pool = guard.pool().clone();
-    TestDb {
-        _guard: guard,
-        pool,
-    }
+    TestDb { _guard: guard, pool }
 }
 
 /// SHA-256(base64url, no pad) — matches the server's hashing of a bearer

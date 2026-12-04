@@ -34,9 +34,7 @@ pub struct CreatePermission {
 impl TryFrom<crate::types::CreatePermissionInput> for CreatePermission {
     type Error = serde_json::Error;
 
-    fn try_from(
-        input: crate::types::CreatePermissionInput,
-    ) -> std::result::Result<Self, Self::Error> {
+    fn try_from(input: crate::types::CreatePermissionInput) -> std::result::Result<Self, Self::Error> {
         Ok(Self {
             resource_id: input.resource_id,
             role: input.role,
@@ -60,17 +58,11 @@ pub struct UpdatePermission {
 impl TryFrom<crate::types::UpdatePermissionInput> for UpdatePermission {
     type Error = serde_json::Error;
 
-    fn try_from(
-        input: crate::types::UpdatePermissionInput,
-    ) -> std::result::Result<Self, Self::Error> {
+    fn try_from(input: crate::types::UpdatePermissionInput) -> std::result::Result<Self, Self::Error> {
         Ok(Self {
             role: input.role,
             action: input.action,
-            fields: input
-                .fields
-                .as_ref()
-                .map(serde_json::to_value)
-                .transpose()?,
+            fields: input.fields.as_ref().map(serde_json::to_value).transpose()?,
             filters: input.filters.map(Value::Array),
             checks: input.checks.map(Value::Array),
         })
@@ -179,9 +171,9 @@ impl Permissions {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     pub async fn update(&self, id: Uuid, input: UpdatePermission) -> Result<Option<PermissionRow>> {

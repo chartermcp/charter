@@ -6,12 +6,8 @@ use otel::DbOperation;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::registry_config::diff::{
-    self, ImportReport, OutcomeCounts, PruneReport, ReconcileReport,
-};
-use crate::registry_config::pool_sql::{
-    DbUuid, pool_execute, pool_query_as, pool_query_as_optional,
-};
+use crate::registry_config::diff::{self, ImportReport, OutcomeCounts, PruneReport, ReconcileReport};
+use crate::registry_config::pool_sql::{DbUuid, pool_execute, pool_query_as, pool_query_as_optional};
 use crate::registry_config::telemetry::{exactly_one, len_of, one_if_some, traced};
 use crate::registry_config::types::{Config, Field, FieldBinding, Permission, Resource, Webhook};
 use crate::registry_config::{Error, Result};
@@ -89,8 +85,7 @@ const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
          AND role = $2
          AND action = $3";
 const SELECT_FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE name = $1";
-const FIELD_BINDING_COUNT_SQL: &str =
-    "SELECT count(*) FROM metadata_resource_fields WHERE field_id = $1";
+const FIELD_BINDING_COUNT_SQL: &str = "SELECT count(*) FROM metadata_resource_fields WHERE field_id = $1";
 const DELETE_FIELD_SQL: &str = "DELETE FROM metadata_fields WHERE id = $1";
 
 type ExistingField = (
@@ -128,11 +123,7 @@ type ExistingWebhook = (
 ///
 /// The reference check and webhook range check run first, so a file that
 /// cannot be applied leaves the database untouched.
-pub(crate) async fn reconcile(
-    pool: &Pool,
-    cfg: &Config,
-    telemetry: &otel::Handle,
-) -> Result<ReconcileReport> {
+pub(crate) async fn reconcile(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<ReconcileReport> {
     crate::registry_config::check_resource_references(cfg)?;
     cfg.validate_webhooks()?;
     let import = import(pool, cfg, telemetry).await?;
@@ -150,11 +141,7 @@ pub(crate) async fn reconcile(
 ///
 /// Upsert order is fields → resources → bindings → permissions → webhooks.
 /// Outcomes use a portable read-then-write (no Postgres `xmax`).
-pub(crate) async fn import(
-    pool: &Pool,
-    cfg: &Config,
-    telemetry: &otel::Handle,
-) -> Result<ImportReport> {
+pub(crate) async fn import(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<ImportReport> {
     let mut field_ids: HashMap<String, Uuid> = HashMap::new();
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
     let mut changes: Vec<Change> = Vec::new();
@@ -196,11 +183,7 @@ pub(crate) async fn import(
             let field_id = *field_ids
                 .get(&b.field)
                 .ok_or_else(|| Error::UnknownField(b.field.clone()))?;
-            let siblings: Vec<&str> = sibling_names
-                .iter()
-                .copied()
-                .filter(|name| *name != b.field)
-                .collect();
+            let siblings: Vec<&str> = sibling_names.iter().copied().filter(|name| *name != b.field).collect();
             let target = BindingTarget {
                 resource_id,
                 field_id,
@@ -229,17 +212,12 @@ pub(crate) async fn import(
             .find(|r| r.name == p.resource_name)
             .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
             .unwrap_or_default();
-        let (id, outcome) =
-            upsert_permission(pool, resource_id, p, &known_fields, telemetry).await?;
+        let (id, outcome) = upsert_permission(pool, resource_id, p, &known_fields, telemetry).await?;
         record(&mut report.permissions, outcome);
         if let Some(verb) = outcome.verb() {
             changes.push(Change {
                 action: format!("permission.{verb}"),
-                object: entity(
-                    "permission",
-                    id,
-                    Some(format!("{} {}", p.role, p.action.as_str())),
-                ),
+                object: entity("permission", id, Some(format!("{} {}", p.role, p.action.as_str()))),
                 data: json!({ "after": p }),
             });
         }
@@ -260,8 +238,7 @@ pub(crate) async fn import(
     record_changes(pool, changes, telemetry).await;
 
     let manager = schema_manager(pool);
-    let field_defs: HashMap<&str, &Field> =
-        cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
+    let field_defs: HashMap<&str, &Field> = cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
     for r in &cfg.resources {
         if !r.enabled {
             continue;
@@ -354,11 +331,7 @@ fn needs_jsonb_key_index(b: &FieldBinding, field: &Field) -> bool {
             Some("many-to-one" | "one-to-one")
         );
     }
-    let unique = b.unique
-        || field
-            .relations
-            .as_ref()
-            .is_some_and(|rel| rel.ty == "one-to-one");
+    let unique = b.unique || field.relations.as_ref().is_some_and(|rel| rel.ty == "one-to-one");
     crate::db::needs_data_key_index(b.sortable, unique, field.ty.as_str())
 }
 
@@ -374,33 +347,21 @@ async fn ensure_binding_data_indexes(
     field: &Field,
 ) -> Result<()> {
     if !binding.unique_with.is_empty() {
-        manager
-            .drop_data_key_index(resource, &binding.field)
-            .await?;
+        manager.drop_data_key_index(resource, &binding.field).await?;
         let mut keys: Vec<&str> = Vec::with_capacity(1 + binding.unique_with.len());
         keys.push(binding.field.as_str());
         for sibling in &binding.unique_with {
             keys.push(sibling.as_str());
         }
-        manager
-            .ensure_compound_data_key_index(resource, &keys, true)
-            .await?;
+        manager.ensure_compound_data_key_index(resource, &keys, true).await?;
         if binding.sortable || field.ty.as_str() == "relation" {
-            manager
-                .ensure_data_key_index(resource, &binding.field, false)
-                .await?;
+            manager.ensure_data_key_index(resource, &binding.field, false).await?;
         }
         return Ok(());
     }
     if needs_jsonb_key_index(binding, field) {
-        let unique = binding.unique
-            || field
-                .relations
-                .as_ref()
-                .is_some_and(|rel| rel.ty == "one-to-one");
-        manager
-            .ensure_data_key_index(resource, &binding.field, unique)
-            .await?;
+        let unique = binding.unique || field.relations.as_ref().is_some_and(|rel| rel.ty == "one-to-one");
+        manager.ensure_data_key_index(resource, &binding.field, unique).await?;
     }
     Ok(())
 }
@@ -412,11 +373,7 @@ fn json_eq(stored: Option<&Value>, desired: &Value) -> bool {
     }
 }
 
-async fn upsert_resource(
-    pool: &Pool,
-    r: &Resource,
-    telemetry: &otel::Handle,
-) -> Result<(Uuid, Outcome)> {
+async fn upsert_resource(pool: &Pool, r: &Resource, telemetry: &otel::Handle) -> Result<(Uuid, Outcome)> {
     crate::registry::Resources::validate_shape(&crate::types::CreateResourceInput::from(r))
         .map_err(|e| Error::validation("resource", r.name.clone(), e))?;
 
@@ -634,29 +591,18 @@ async fn upsert_binding(
         &crate::registry_config::convert::binding_input(b),
         target.siblings,
     )
-    .map_err(|e| {
-        Error::validation(
-            "binding",
-            format!("{}.{}", target.resource_name, b.field),
-            e,
-        )
-    })?;
+    .map_err(|e| Error::validation("binding", format!("{}.{}", target.resource_name, b.field), e))?;
 
     let validations = if b.validations.is_empty() {
         Value::Null
     } else {
         Value::Array(b.validations.clone())
     };
-    let generated_from = b.generated_from.as_ref().map_or(
-        Value::Null,
-        crate::registry_config::convert::generated_from_value,
-    );
-    let unique_with = Value::Array(
-        b.unique_with
-            .iter()
-            .map(|s| Value::String(s.clone()))
-            .collect(),
-    );
+    let generated_from = b
+        .generated_from
+        .as_ref()
+        .map_or(Value::Null, crate::registry_config::convert::generated_from_value);
+    let unique_with = Value::Array(b.unique_with.iter().map(|s| Value::String(s.clone())).collect());
 
     let existing: Option<ExistingBinding> = traced(
         telemetry,
@@ -665,13 +611,7 @@ async fn upsert_binding(
         SELECT_BINDING_SQL,
         one_if_some,
         async {
-            let row = pool_query_as_optional!(
-                pool,
-                SELECT_BINDING_SQL,
-                target.resource_id,
-                target.field_id
-            )
-            .await?;
+            let row = pool_query_as_optional!(pool, SELECT_BINDING_SQL, target.resource_id, target.field_id).await?;
             Ok(row)
         },
     )
@@ -803,14 +743,8 @@ async fn upsert_permission(
         SELECT_PERMISSION_SQL,
         one_if_some,
         async {
-            let row = pool_query_as_optional!(
-                pool,
-                SELECT_PERMISSION_SQL,
-                resource_id,
-                &p.role,
-                p.action.as_str()
-            )
-            .await?;
+            let row =
+                pool_query_as_optional!(pool, SELECT_PERMISSION_SQL, resource_id, &p.role, p.action.as_str()).await?;
             Ok(row)
         },
     )
@@ -848,9 +782,8 @@ async fn upsert_permission(
         }
         Some((id, db_fields, db_filters, db_checks)) => {
             let id = Uuid::from(id);
-            let unchanged = db_fields == fields
-                && json_eq(db_filters.as_ref(), &filters)
-                && json_eq(db_checks.as_ref(), &checks);
+            let unchanged =
+                db_fields == fields && json_eq(db_filters.as_ref(), &filters) && json_eq(db_checks.as_ref(), &checks);
             if unchanged {
                 return Ok((id, Outcome::Unchanged));
             }
@@ -861,16 +794,7 @@ async fn upsert_permission(
                 UPDATE_PERMISSION_SQL,
                 exactly_one,
                 async {
-                    pool_execute!(
-                        pool,
-                        UPDATE_PERMISSION_SQL,
-                        id,
-                        &fields,
-                        &filters,
-                        &checks,
-                        now
-                    )
-                    .await?;
+                    pool_execute!(pool, UPDATE_PERMISSION_SQL, id, &fields, &filters, &checks, now).await?;
                     Ok(())
                 },
             )
@@ -880,11 +804,7 @@ async fn upsert_permission(
     }
 }
 
-async fn upsert_webhook(
-    pool: &Pool,
-    w: &Webhook,
-    telemetry: &otel::Handle,
-) -> Result<(Uuid, Outcome)> {
+async fn upsert_webhook(pool: &Pool, w: &Webhook, telemetry: &otel::Handle) -> Result<(Uuid, Outcome)> {
     w.validate_retry_config()?;
 
     let headers = match &w.headers {
@@ -984,11 +904,7 @@ async fn upsert_webhook(
     }
 }
 
-pub(crate) async fn delete_resource(
-    pool: &Pool,
-    name: &str,
-    telemetry: &otel::Handle,
-) -> Result<bool> {
+pub(crate) async fn delete_resource(pool: &Pool, name: &str, telemetry: &otel::Handle) -> Result<bool> {
     let removed = traced(
         telemetry,
         DbOperation::Delete,
@@ -1008,11 +924,7 @@ pub(crate) async fn delete_resource(
     Ok(removed)
 }
 
-pub(crate) async fn delete_webhook(
-    pool: &Pool,
-    name: &str,
-    telemetry: &otel::Handle,
-) -> Result<bool> {
+pub(crate) async fn delete_webhook(pool: &Pool, name: &str, telemetry: &otel::Handle) -> Result<bool> {
     traced(
         telemetry,
         DbOperation::Delete,
@@ -1027,11 +939,7 @@ pub(crate) async fn delete_webhook(
     .await
 }
 
-pub(crate) async fn prune(
-    pool: &Pool,
-    cfg: &Config,
-    telemetry: &otel::Handle,
-) -> Result<PruneReport> {
+pub(crate) async fn prune(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<PruneReport> {
     cfg.validate_webhooks()?;
     let live = crate::registry_config::export::export(pool, telemetry).await?;
     let plan = diff::diff(cfg, &live);
@@ -1046,11 +954,7 @@ pub(crate) async fn prune(
     let mut changes = Vec::new();
     let manager = schema_manager(pool);
 
-    for binding in plan
-        .bindings
-        .iter()
-        .filter(|e| e.change == diff::Change::WouldRemain)
-    {
+    for binding in plan.bindings.iter().filter(|e| e.change == diff::Change::WouldRemain) {
         report.bindings += 1;
         if orphan_resources.contains(binding.resource_name.as_str()) {
             continue;
@@ -1085,11 +989,7 @@ pub(crate) async fn prune(
         }
     }
 
-    for resource in plan
-        .resources
-        .iter()
-        .filter(|e| e.change == diff::Change::WouldRemain)
-    {
+    for resource in plan.resources.iter().filter(|e| e.change == diff::Change::WouldRemain) {
         let removed = delete_resource(pool, &resource.name, telemetry).await?;
         report.resources += 1;
         if removed {
@@ -1102,26 +1002,22 @@ pub(crate) async fn prune(
                 },
                 data: json!({ "before": { "name": resource.name } }),
             });
-            for binding in plan.bindings.iter().filter(|binding| {
-                binding.change == diff::Change::WouldRemain
-                    && binding.resource_name == resource.name
-            }) {
+            for binding in plan
+                .bindings
+                .iter()
+                .filter(|binding| binding.change == diff::Change::WouldRemain && binding.resource_name == resource.name)
+            {
                 changes.push(deleted_binding(binding));
             }
             for permission in plan.permissions.iter().filter(|permission| {
-                permission.change == diff::Change::WouldRemain
-                    && permission.resource_name == resource.name
+                permission.change == diff::Change::WouldRemain && permission.resource_name == resource.name
             }) {
                 changes.push(deleted_permission(permission));
             }
         }
     }
 
-    for webhook in plan
-        .webhooks
-        .iter()
-        .filter(|e| e.change == diff::Change::WouldRemain)
-    {
+    for webhook in plan.webhooks.iter().filter(|e| e.change == diff::Change::WouldRemain) {
         let removed = delete_webhook(pool, &webhook.name, telemetry).await?;
         report.webhooks += 1;
         if removed {
@@ -1183,11 +1079,7 @@ fn deleted_permission(permission: &diff::PermissionEntry) -> Change {
 ///
 /// Checks every candidate's binding count before deleting any of them, and
 /// refuses the whole step when one is still attached.
-async fn delete_absent_fields(
-    pool: &Pool,
-    cfg: &Config,
-    telemetry: &otel::Handle,
-) -> Result<usize> {
+async fn delete_absent_fields(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<usize> {
     let live = crate::registry_config::export::export(pool, telemetry).await?;
     let plan = diff::diff(cfg, &live);
     let mut doomed = Vec::new();
@@ -1261,12 +1153,7 @@ async fn delete_absent_fields(
     Ok(removed)
 }
 
-async fn delete_binding(
-    pool: &Pool,
-    resource_name: &str,
-    field_name: &str,
-    telemetry: &otel::Handle,
-) -> Result<bool> {
+async fn delete_binding(pool: &Pool, resource_name: &str, field_name: &str, telemetry: &otel::Handle) -> Result<bool> {
     traced(
         telemetry,
         DbOperation::Delete,
@@ -1330,26 +1217,17 @@ mod tests {
         async fn table_is_current(&self, _name: &str) -> DbResult<bool> {
             Ok(true)
         }
-        async fn ensure_index(
-            &self,
-            _table: &str,
-            _columns: &[&str],
-            _unique: bool,
-        ) -> DbResult<String> {
+        async fn ensure_index(&self, _table: &str, _columns: &[&str], _unique: bool) -> DbResult<String> {
             Ok(String::new())
         }
         async fn ensure_data_gin_index(&self, _table: &str) -> DbResult<String> {
             Ok(String::new())
         }
-        async fn ensure_data_key_index(
-            &self,
-            table: &str,
-            key: &str,
-            unique: bool,
-        ) -> DbResult<String> {
-            self.calls.lock().unwrap().push(format!(
-                "ensure_data_key_index:{table}:{key}:unique={unique}"
-            ));
+        async fn ensure_data_key_index(&self, table: &str, key: &str, unique: bool) -> DbResult<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("ensure_data_key_index:{table}:{key}:unique={unique}"));
             Ok(String::new())
         }
         async fn drop_data_key_index(&self, table: &str, key: &str) -> DbResult<()> {
@@ -1359,24 +1237,14 @@ mod tests {
                 .push(format!("drop_data_key_index:{table}:{key}"));
             Ok(())
         }
-        async fn ensure_compound_data_key_index(
-            &self,
-            table: &str,
-            keys: &[&str],
-            unique: bool,
-        ) -> DbResult<String> {
+        async fn ensure_compound_data_key_index(&self, table: &str, keys: &[&str], unique: bool) -> DbResult<String> {
             self.calls.lock().unwrap().push(format!(
                 "ensure_compound_data_key_index:{table}:{}:unique={unique}",
                 keys.join("+")
             ));
             Ok(String::new())
         }
-        async fn ensure_data_path_index(
-            &self,
-            _table: &str,
-            _path: &[&str],
-            _unique: bool,
-        ) -> DbResult<String> {
+        async fn ensure_data_path_index(&self, _table: &str, _path: &[&str], _unique: bool) -> DbResult<String> {
             Ok(String::new())
         }
         async fn ensure_junction_table(&self, _name: &str) -> DbResult<String> {
@@ -1469,9 +1337,6 @@ mod tests {
             .await
             .expect("index plan");
         let calls = manager.calls.lock().unwrap().clone();
-        assert_eq!(
-            calls,
-            vec!["ensure_data_key_index:posts:slug:unique=true".to_owned()]
-        );
+        assert_eq!(calls, vec!["ensure_data_key_index:posts:slug:unique=true".to_owned()]);
     }
 }

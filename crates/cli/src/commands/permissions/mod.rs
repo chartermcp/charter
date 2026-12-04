@@ -228,9 +228,7 @@ impl PermissionsArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -239,8 +237,7 @@ impl PermissionsArgs {
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
             let db = kernel::db::database_for_pool(&pool, otel::noop());
             let activity = crate::audit::for_pool(&pool, self.command.audit_id());
-            let registry =
-                kernel::registry::Permissions::new(Arc::clone(&db)).with_activity(activity);
+            let registry = kernel::registry::Permissions::new(Arc::clone(&db)).with_activity(activity);
             // `kernel::db::Resources` has `find()`, which accepts a UUID or a name
             // and also returns a resource's permissions; `kernel::registry::Permissions`
             // doesn't expose either.
@@ -248,21 +245,12 @@ impl PermissionsArgs {
 
             match &self.command {
                 PermissionsCommand::List { resource, role } => {
-                    handle_list(
-                        &registry,
-                        &finder,
-                        ctx.json,
-                        resource.as_deref(),
-                        role.as_deref(),
-                    )
-                    .await
+                    handle_list(&registry, &finder, ctx.json, resource.as_deref(), role.as_deref()).await
                 }
 
-                PermissionsCommand::View {
-                    resource,
-                    role,
-                    action,
-                } => handle_view(&finder, ctx.json, resource, role, action).await,
+                PermissionsCommand::View { resource, role, action } => {
+                    handle_view(&finder, ctx.json, resource, role, action).await
+                }
 
                 PermissionsCommand::Create {
                     resource,
@@ -283,12 +271,7 @@ impl PermissionsArgs {
                         Err(given) if interactive::available(ctx.json) => {
                             let choices = resource_names(&finder).await?;
                             let (mut reader, mut writer) = interactive::streams();
-                            given.prompt(
-                                &choices,
-                                interactive::Menus::detect(),
-                                &mut reader,
-                                &mut writer,
-                            )?
+                            given.prompt(&choices, interactive::Menus::detect(), &mut reader, &mut writer)?
                         }
                         Err(given) => {
                             return Err(interactive::missing(given.missing_arg(), ctx.json));
@@ -322,8 +305,7 @@ impl PermissionsArgs {
                     // Resolved here rather than inside `handle_update`, to
                     // keep that function's argument count under clippy's
                     // limit.
-                    let (resource_row, target) =
-                        require_permission(&finder, resource, role, action).await?;
+                    let (resource_row, target) = require_permission(&finder, resource, role, action).await?;
                     let input = kernel::types::UpdatePermissionInput {
                         role: None,
                         action: None,
@@ -335,13 +317,9 @@ impl PermissionsArgs {
                 }
 
                 PermissionsCommand::Delete {
-                    resource,
-                    role,
-                    action,
-                    ..
+                    resource, role, action, ..
                 } => {
-                    let (resource_row, target) =
-                        require_permission(&finder, resource, role, action).await?;
+                    let (resource_row, target) = require_permission(&finder, resource, role, action).await?;
                     handle_delete(&registry, ctx.json, resource_row, target).await
                 }
             }
@@ -388,11 +366,9 @@ impl Partial {
     /// `Ok` when the command line gave all four values, so nothing needs
     /// asking; `Err(self)` hands the partial back to prompt on.
     fn complete(self) -> Result<Answers, Self> {
-        let (Some(resource), Some(role), Some(action)) = (
-            self.resource.as_deref(),
-            self.role.as_deref(),
-            self.action.as_deref(),
-        ) else {
+        let (Some(resource), Some(role), Some(action)) =
+            (self.resource.as_deref(), self.role.as_deref(), self.action.as_deref())
+        else {
             return Err(self);
         };
         if self.fields.is_empty() {
@@ -432,9 +408,7 @@ impl Partial {
     ) -> crate::Result<Answers> {
         let resource = match self.resource {
             Some(given) => given,
-            None if choices.is_empty() => {
-                interactive::ask(interactive::identifier("Resource"), reader, writer)?
-            }
+            None if choices.is_empty() => interactive::ask(interactive::identifier("Resource"), reader, writer)?,
             None => interactive::select(
                 Select::new("Resource", choices.to_vec()).default(0),
                 menus,
@@ -452,11 +426,7 @@ impl Partial {
             Some(given) => given,
             None => interactive::select(
                 // Defaulting to `read`, the grant least likely to surprise.
-                Select::new(
-                    "Action",
-                    kernel::registry::rules::HTTP_ACTIONS.iter().copied(),
-                )
-                .default(1),
+                Select::new("Action", kernel::registry::rules::HTTP_ACTIONS.iter().copied()).default(1),
                 menus,
                 reader,
                 writer,
@@ -487,8 +457,7 @@ impl Partial {
 fn prompt_fields(reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<Vec<String>> {
     for _ in 0..MAX_ATTEMPTS {
         let answer = interactive::ask(
-            Ask::text("Fields visible to this role, comma-separated")
-                .default_labeled(String::new(), "none"),
+            Ask::text("Fields visible to this role, comma-separated").default_labeled(String::new(), "none"),
             reader,
             writer,
         )?;
@@ -552,10 +521,7 @@ async fn handle_list(
 
     if resource_id.is_some() {
         let table_rows: Vec<Vec<String>> = rows.iter().map(permission_row_cells).collect();
-        return crate::table::render(
-            &["ROLE", "ACTION", "FIELDS", "FILTERS", "CHECKS"],
-            &table_rows,
-        );
+        return crate::table::render(&["ROLE", "ACTION", "FIELDS", "FILTERS", "CHECKS"], &table_rows);
     }
 
     // Unscoped: one extra lookup to label each row with its resource name
@@ -566,13 +532,7 @@ async fn handle_list(
         .iter()
         .map(|row| {
             let mut cells = permission_row_cells(row);
-            cells.insert(
-                0,
-                name_by_id
-                    .get(&row.resource_id)
-                    .cloned()
-                    .unwrap_or_default(),
-            );
+            cells.insert(0, name_by_id.get(&row.resource_id).cloned().unwrap_or_default());
             cells
         })
         .collect();
@@ -742,21 +702,13 @@ async fn handle_delete(
 /// Resolve `name` (a UUID or a resource name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op. Mirrors
 /// `fields/mod.rs`'s `require_resource`.
-async fn require_resource(
-    finder: &kernel::db::Resources,
-    name: &str,
-) -> crate::Result<kernel::db::ResourceRow> {
+async fn require_resource(finder: &kernel::db::Resources, name: &str) -> crate::Result<kernel::db::ResourceRow> {
     finder
         .find(name)
         .await
         .map_err(crate::CliError::from)?
         .map(|found| found.resource)
-        .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("no resource named `{name}`"),
-                "charter resources ls",
-            )
-        })
+        .ok_or_else(|| crate::CliError::not_found(format!("no resource named `{name}`"), "charter resources ls"))
 }
 
 /// Resolve `resource` and then the permission granted to `role` for
@@ -773,12 +725,7 @@ async fn require_permission(
         .find(resource)
         .await
         .map_err(crate::CliError::from)?
-        .ok_or_else(|| {
-            crate::CliError::not_found(
-                format!("no resource named `{resource}`"),
-                "charter resources ls",
-            )
-        })?;
+        .ok_or_else(|| crate::CliError::not_found(format!("no resource named `{resource}`"), "charter resources ls"))?;
 
     let matched = found
         .permissions
@@ -826,9 +773,7 @@ fn patch_array(value: Option<&Value>, clear: bool) -> Patch<Vec<Value>> {
 /// `filters_to_db` resolves both to `AllowAll` — so only a non-empty array
 /// counts.
 fn has_restriction(value: Option<&Value>) -> bool {
-    value
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty())
+    value.and_then(Value::as_array).is_some_and(|a| !a.is_empty())
 }
 
 /// `resources` labels its flags with a category and a value (`state:
@@ -849,20 +794,16 @@ fn render_field_list(value: &Value) -> String {
     value.as_array().map_or_else(
         || value.to_string(),
         |items| {
-            items
-                .iter()
-                .map(Value::as_str)
-                .collect::<Option<Vec<_>>>()
-                .map_or_else(
-                    || value.to_string(),
-                    |strings| {
-                        if strings.is_empty() {
-                            "(none)".to_owned()
-                        } else {
-                            strings.join(",")
-                        }
-                    },
-                )
+            items.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map_or_else(
+                || value.to_string(),
+                |strings| {
+                    if strings.is_empty() {
+                        "(none)".to_owned()
+                    } else {
+                        strings.join(",")
+                    }
+                },
+            )
         },
     )
 }
@@ -922,8 +863,7 @@ mod tests {
 
     #[test]
     fn the_derive_is_well_formed() {
-        <PermissionsArgs as clap::Args>::augment_args(clap::Command::new("permissions"))
-            .debug_assert();
+        <PermissionsArgs as clap::Args>::augment_args(clap::Command::new("permissions")).debug_assert();
     }
 
     #[test]
@@ -954,15 +894,7 @@ mod tests {
 
     #[test]
     fn grant_alias_resolves_to_create() {
-        let args = parse(&[
-            "permissions",
-            "grant",
-            "posts",
-            "editor",
-            "read",
-            "--fields",
-            "title",
-        ]);
+        let args = parse(&["permissions", "grant", "posts", "editor", "read", "--fields", "title"]);
         assert!(matches!(
             args.command,
             PermissionsCommand::Create { resource, role, action, .. }
@@ -1037,10 +969,7 @@ mod tests {
         };
 
         assert_eq!(
-            given
-                .complete()
-                .expect_err("--fields missing")
-                .missing_arg(),
+            given.complete().expect_err("--fields missing").missing_arg(),
             "--fields"
         );
     }
@@ -1106,12 +1035,7 @@ mod tests {
         let mut out = Vec::new();
 
         let answers = Partial::default()
-            .prompt(
-                &only("posts"),
-                NUMBERED,
-                &mut input("1\neditor\n\ntitle\n"),
-                &mut out,
-            )
+            .prompt(&only("posts"), NUMBERED, &mut input("1\neditor\n\ntitle\n"), &mut out)
             .unwrap();
 
         assert_eq!(answers.action, "read");
@@ -1132,11 +1056,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(answers.fields, ["title"]);
-        assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("grants no fields at all")
-        );
+        assert!(String::from_utf8(out).unwrap().contains("grants no fields at all"));
     }
 
     #[test]
@@ -1144,12 +1064,7 @@ mod tests {
         let mut out = Vec::new();
 
         let answers = Partial::default()
-            .prompt(
-                &only("posts"),
-                NUMBERED,
-                &mut input("1\neditor\n\n\ny\n"),
-                &mut out,
-            )
+            .prompt(&only("posts"), NUMBERED, &mut input("1\neditor\n\n\ny\n"), &mut out)
             .unwrap();
 
         assert_eq!(answers.fields, Vec::<String>::new());
@@ -1187,10 +1102,7 @@ mod tests {
         let PermissionsCommand::Create { fields, .. } = args.command else {
             panic!("expected Create");
         };
-        assert_eq!(
-            fields,
-            vec!["title".to_owned(), "body".to_owned(), "slug".to_owned()]
-        );
+        assert_eq!(fields, vec!["title".to_owned(), "body".to_owned(), "slug".to_owned()]);
     }
 
     #[test]
@@ -1324,10 +1236,7 @@ mod tests {
     #[test]
     fn list_parses_without_the_optional_resource_positional() {
         let args = parse(&["permissions", "list"]);
-        assert!(matches!(
-            args.command,
-            PermissionsCommand::List { resource: None, .. }
-        ));
+        assert!(matches!(args.command, PermissionsCommand::List { resource: None, .. }));
     }
 
     #[test]
@@ -1342,10 +1251,7 @@ mod tests {
     #[test]
     fn delete_without_yes_still_parses() {
         let args = parse(&["permissions", "delete", "posts", "editor", "read"]);
-        assert!(matches!(
-            args.command,
-            PermissionsCommand::Delete { yes: false, .. }
-        ));
+        assert!(matches!(args.command, PermissionsCommand::Delete { yes: false, .. }));
     }
 
     // Built via `from_value` rather than a struct literal with a `chrono`
@@ -1406,17 +1312,13 @@ mod tests {
         }));
 
         let pairs = identity(&row, "posts");
-        let by_label: HashMap<&str, &String> =
-            pairs.iter().map(|(label, value)| (*label, value)).collect();
+        let by_label: HashMap<&str, &String> = pairs.iter().map(|(label, value)| (*label, value)).collect();
 
         assert_eq!(
             by_label["filters"],
             r#"[{"field":"author_id","op":"eq","value":"$user.id"}]"#
         );
-        assert_eq!(
-            by_label["checks"],
-            r#"[{"field":"published","op":"eq","value":true}]"#
-        );
+        assert_eq!(by_label["checks"], r#"[{"field":"published","op":"eq","value":true}]"#);
     }
 
     #[test]

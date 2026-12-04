@@ -30,11 +30,7 @@ impl ShutdownHandle {
         meter: SdkMeterProvider,
         logger: Option<SdkLoggerProvider>,
     ) -> Self {
-        Self {
-            tracer,
-            meter,
-            logger,
-        }
+        Self { tracer, meter, logger }
     }
 
     /// Flush all providers, giving each at most [`FLUSH_TIMEOUT`]. Errors are

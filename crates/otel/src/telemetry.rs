@@ -203,10 +203,7 @@ impl Scope {
     /// Wrap an already-built span with a recording sink
     /// ([`crate::testing::Recorder`] path).
     pub(crate) fn with_sink(span: tracing::Span, sink: Arc<dyn ScopeSink>) -> Self {
-        Self {
-            span,
-            sink: Some(sink),
-        }
+        Self { span, sink: Some(sink) }
     }
 
     /// The wrapped `tracing` span, for callers that need to interoperate
@@ -599,13 +596,9 @@ pub(crate) fn trace_context_from_current() -> Option<TraceContext> {
 /// and rejects `set_parent` afterward ("Span has already been started").
 pub(crate) fn build_linked_span(name: &str, cx: &TraceContext) -> tracing::Span {
     let mut carrier = MapCarrier(HashMap::new());
-    carrier
-        .0
-        .insert(TRACEPARENT_HEADER.to_owned(), cx.traceparent.clone());
+    carrier.0.insert(TRACEPARENT_HEADER.to_owned(), cx.traceparent.clone());
     if let Some(tracestate) = &cx.tracestate {
-        carrier
-            .0
-            .insert(TRACESTATE_HEADER.to_owned(), tracestate.clone());
+        carrier.0.insert(TRACESTATE_HEADER.to_owned(), tracestate.clone());
     }
 
     let parent_cx = global::get_text_map_propagator(|propagator| propagator.extract(&carrier));
@@ -677,10 +670,7 @@ mod tests {
 
     #[test]
     fn unrecognized_statement_classifies_as_other() {
-        assert_eq!(
-            DbOperation::from_sql("VACUUM ANALYZE users"),
-            DbOperation::Other
-        );
+        assert_eq!(DbOperation::from_sql("VACUUM ANALYZE users"), DbOperation::Other);
         assert_eq!(DbOperation::from_sql(""), DbOperation::Other);
     }
 
@@ -700,10 +690,7 @@ mod tests {
             traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736".to_owned(),
             tracestate: None,
         };
-        assert_eq!(
-            too_few_fields.trace_id(),
-            Some("4bf92f3577b34da6a3ce929d0e0e4736")
-        );
+        assert_eq!(too_few_fields.trace_id(), Some("4bf92f3577b34da6a3ce929d0e0e4736"));
         assert_eq!(too_few_fields.span_id(), None);
 
         let wrong_length_trace_id = TraceContext {

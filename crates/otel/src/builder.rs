@@ -190,20 +190,13 @@ impl OtelBuilder {
             &self.resource_attrs,
         );
 
-        let tracer_provider =
-            build_tracer_provider(&self.endpoint, self.sampling_ratio, resource.clone())?;
+        let tracer_provider = build_tracer_provider(&self.endpoint, self.sampling_ratio, resource.clone())?;
         let meter_provider = if self.metrics_enabled {
-            build_meter_provider(
-                &self.endpoint,
-                self.metric_export_interval,
-                resource.clone(),
-            )?
+            build_meter_provider(&self.endpoint, self.metric_export_interval, resource.clone())?
         } else {
             // No reader attached → instruments are still created but
             // measurements go nowhere. Cheaper than gating every metric call.
-            SdkMeterProvider::builder()
-                .with_resource(resource.clone())
-                .build()
+            SdkMeterProvider::builder().with_resource(resource.clone()).build()
         };
         let logger_provider = if self.logs_enabled {
             Some(build_logger_provider(&self.endpoint, resource)?)
@@ -228,8 +221,7 @@ impl OtelBuilder {
         let tracer = tracer_provider.tracer(self.service_name.clone());
         let capture_sql = self.capture_sql.unwrap_or_else(capture_sql_from_env);
 
-        let shutdown =
-            ShutdownHandle::new(tracer_provider, meter_provider.clone(), logger_provider);
+        let shutdown = ShutdownHandle::new(tracer_provider, meter_provider.clone(), logger_provider);
         Ok(Otel::new(
             self.service_name,
             tracer,
@@ -243,15 +235,10 @@ impl OtelBuilder {
 /// Parse [`CAPTURE_SQL_ENV`] as a boolean, accepting `1`, `true`, `on`, or
 /// `yes` case-insensitively. Unset or unrecognized values are `false`.
 fn capture_sql_from_env() -> bool {
-    env::var(CAPTURE_SQL_ENV)
-        .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+    env::var(CAPTURE_SQL_ENV).is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
-fn build_resource(
-    service_name: &str,
-    service_version: Option<&str>,
-    extras: &[KeyValue],
-) -> Resource {
+fn build_resource(service_name: &str, service_version: Option<&str>, extras: &[KeyValue]) -> Resource {
     let mut builder = Resource::builder().with_service_name(service_name.to_owned());
     if let Some(version) = service_version {
         builder = builder.with_attribute(KeyValue::new(
@@ -265,11 +252,7 @@ fn build_resource(
     builder.build()
 }
 
-fn build_tracer_provider(
-    endpoint: &str,
-    sampling_ratio: f64,
-    resource: Resource,
-) -> Result<SdkTracerProvider, Error> {
+fn build_tracer_provider(endpoint: &str, sampling_ratio: f64, resource: Resource) -> Result<SdkTracerProvider, Error> {
     let exporter = SpanExporter::builder()
         .with_tonic()
         .with_endpoint(endpoint)
@@ -291,20 +274,14 @@ fn build_tracer_provider(
         .build())
 }
 
-fn build_meter_provider(
-    endpoint: &str,
-    interval: Duration,
-    resource: Resource,
-) -> Result<SdkMeterProvider, Error> {
+fn build_meter_provider(endpoint: &str, interval: Duration, resource: Resource) -> Result<SdkMeterProvider, Error> {
     let exporter = MetricExporter::builder()
         .with_tonic()
         .with_endpoint(endpoint)
         .build()
         .map_err(|e| Error::MetricsExporter(e.to_string()))?;
 
-    let reader = PeriodicReader::builder(exporter)
-        .with_interval(interval)
-        .build();
+    let reader = PeriodicReader::builder(exporter).with_interval(interval).build();
 
     Ok(SdkMeterProvider::builder()
         .with_reader(reader)
@@ -345,8 +322,7 @@ fn install_subscriber(
     };
 
     let tracer = tracer_provider.tracer(service_name.to_owned());
-    let otel_trace_layer =
-        OpenTelemetryLayer::new(tracer).with_filter(filter_fn(internal::export_allows));
+    let otel_trace_layer = OpenTelemetryLayer::new(tracer).with_filter(filter_fn(internal::export_allows));
     let otel_metrics_layer = MetricsLayer::new(meter_provider.clone());
     let otel_log_bridge = logger_provider
         .map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new)

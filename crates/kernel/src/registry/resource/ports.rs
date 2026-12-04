@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::db::{
     AttachField, CreatePermission, CreateResource, PermissionRow, PermissionsFilter, ResourceField,
-    ResourceFieldsFilter, ResourceRow, ResourceWithRelations, Result, UpdatePermission,
-    UpdateResource, UpdateResourceField,
+    ResourceFieldsFilter, ResourceRow, ResourceWithRelations, Result, UpdatePermission, UpdateResource,
+    UpdateResourceField,
 };
 use crate::types::{FieldId, ResourceId};
 
@@ -29,11 +29,7 @@ pub trait ResourceRepository: Send + Sync {
 #[async_trait]
 pub trait BindingRepository: Send + Sync {
     async fn list(&self, filter: ResourceFieldsFilter) -> Result<Vec<ResourceField>>;
-    async fn get(
-        &self,
-        resource_id: ResourceId,
-        field_id: FieldId,
-    ) -> Result<Option<ResourceField>>;
+    async fn get(&self, resource_id: ResourceId, field_id: FieldId) -> Result<Option<ResourceField>>;
     async fn attach(&self, input: AttachField) -> Result<ResourceField>;
     async fn update(
         &self,
@@ -94,11 +90,7 @@ impl BindingRepository for crate::db::ResourceFields {
         self.list(filter).await
     }
 
-    async fn get(
-        &self,
-        resource_id: ResourceId,
-        field_id: FieldId,
-    ) -> Result<Option<ResourceField>> {
+    async fn get(&self, resource_id: ResourceId, field_id: FieldId) -> Result<Option<ResourceField>> {
         self.get(resource_id.as_uuid(), field_id.as_uuid()).await
     }
 
@@ -112,8 +104,7 @@ impl BindingRepository for crate::db::ResourceFields {
         field_id: FieldId,
         input: UpdateResourceField,
     ) -> Result<Option<ResourceField>> {
-        self.update(resource_id.as_uuid(), field_id.as_uuid(), input)
-            .await
+        self.update(resource_id.as_uuid(), field_id.as_uuid(), input).await
     }
 
     async fn detach(&self, resource_id: ResourceId, field_id: FieldId) -> Result<bool> {

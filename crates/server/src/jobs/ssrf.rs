@@ -89,12 +89,8 @@ pub(crate) async fn assert_public_url(raw: &str) -> Result<Vec<SocketAddr>, Ssrf
 /// what stops a stored URL reaching the cloud metadata endpoint or a service
 /// that only trusts traffic originating from this app.
 pub(crate) fn allow_internal_targets() -> bool {
-    std::env::var("CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    std::env::var("CHARTER_WEBHOOK_ALLOW_INTERNAL_TARGETS")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 /// [`assert_public_url`] with the opt-in passed explicitly, so the strict
@@ -109,9 +105,7 @@ async fn assert_url_allowed(raw: &str, allow_internal: bool) -> Result<Vec<Socke
         return Err(SsrfError::UnsupportedScheme);
     }
 
-    let port = url
-        .port_or_known_default()
-        .ok_or(SsrfError::UnsupportedScheme)?;
+    let port = url.port_or_known_default().ok_or(SsrfError::UnsupportedScheme)?;
 
     // Use the typed host, not `host_str()`: the latter keeps the brackets on
     // an IPv6 literal (`[::1]`), which then fails to parse as an `IpAddr` and
@@ -140,11 +134,7 @@ async fn assert_url_allowed(raw: &str, allow_internal: bool) -> Result<Vec<Socke
     Ok(resolved)
 }
 
-fn vetted_literal(
-    ip: IpAddr,
-    port: u16,
-    allow_internal: bool,
-) -> Result<Vec<SocketAddr>, SsrfError> {
+fn vetted_literal(ip: IpAddr, port: u16, allow_internal: bool) -> Result<Vec<SocketAddr>, SsrfError> {
     check_ip(ip, allow_internal)?;
     Ok(vec![SocketAddr::new(ip, port)])
 }
@@ -245,20 +235,14 @@ mod tests {
             "fe80::1",
             "::ffff:127.0.0.1",
         ] {
-            assert!(
-                is_blocked_ip(ip(blocked)),
-                "expected {blocked} to be blocked"
-            );
+            assert!(is_blocked_ip(ip(blocked)), "expected {blocked} to be blocked");
         }
     }
 
     #[test]
     fn allows_public_addresses() {
         for public in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
-            assert!(
-                !is_blocked_ip(ip(public)),
-                "expected {public} to be allowed"
-            );
+            assert!(!is_blocked_ip(ip(public)), "expected {public} to be allowed");
         }
     }
 
@@ -284,11 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn assert_public_url_allows_public_ip_literals() {
-        for url in [
-            "http://8.8.8.8/",
-            "https://1.1.1.1/",
-            "http://[2606:4700:4700::1111]/",
-        ] {
+        for url in ["http://8.8.8.8/", "https://1.1.1.1/", "http://[2606:4700:4700::1111]/"] {
             assert_public_url(url).await.expect("must be allowed");
         }
     }
@@ -321,9 +301,7 @@ mod tests {
 
     #[tokio::test]
     async fn assert_public_url_rejects_missing_host() {
-        let err = assert_public_url("http://")
-            .await
-            .expect_err("must be rejected");
+        let err = assert_public_url("http://").await.expect_err("must be rejected");
         assert!(matches!(err, SsrfError::MissingHost), "{err}");
     }
 
@@ -355,9 +333,7 @@ mod tests {
             assert_url_allowed(url, false)
                 .await
                 .expect_err("strict policy must block");
-            assert_url_allowed(url, true)
-                .await
-                .expect("the opt-in must allow");
+            assert_url_allowed(url, true).await.expect("the opt-in must allow");
         }
     }
 

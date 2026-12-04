@@ -15,10 +15,7 @@ const EXAMPLE_ID: &str = "0f5c2a1e-3b6d-4c8a-9f21-7d5e4b3a2c10";
 
 /// Register the control-plane operations onto `paths`.
 pub(crate) fn add_admin_paths(paths: &mut Map<String, Value>) {
-    paths.insert(
-        "/api/admin/whoami".to_owned(),
-        json!({ "get": whoami_operation() }),
-    );
+    paths.insert("/api/admin/whoami".to_owned(), json!({ "get": whoami_operation() }));
 }
 
 fn whoami_operation() -> Value {

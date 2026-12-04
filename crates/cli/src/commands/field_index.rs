@@ -24,12 +24,7 @@ pub(super) enum IndexChange {
 impl IndexChange {
     /// Classify the transition from `before` to `after`, each a `(needs an
     /// index, is unique)` pair for the binding's old and new shape.
-    pub(super) fn compute(
-        resource: &str,
-        field: &str,
-        before: (bool, bool),
-        after: (bool, bool),
-    ) -> Self {
+    pub(super) fn compute(resource: &str, field: &str, before: (bool, bool), after: (bool, bool)) -> Self {
         let name = kernel::db::Manager::data_key_index_name(resource, field);
         if before == after {
             return Self::Unchanged(after.0.then_some(name));
@@ -62,9 +57,7 @@ impl IndexChange {
 /// Prose fragment naming the index `attach` provisioned, or nothing when the
 /// binding didn't need one.
 pub(super) fn index_note(index: Option<&str>) -> String {
-    index.map_or_else(String::new, |name| {
-        format!(" and provisioned data index `{name}`")
-    })
+    index.map_or_else(String::new, |name| format!(" and provisioned data index `{name}`"))
 }
 
 /// Whether a binding needs a physical per-field jsonb index. Mirrors

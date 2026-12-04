@@ -80,21 +80,14 @@ pub struct RelationConfig {
 /// Parse `relations` if `field_type` is `relation`; `None` if not, or if the
 /// JSON shape is missing required keys. Shared by `FieldRow::relation()` and
 /// `ResourceField::relation()` so the two views can't drift on the parse.
-pub(crate) fn relation_config(
-    field_type: &str,
-    relations: Option<&Value>,
-) -> Option<RelationConfig> {
+pub(crate) fn relation_config(field_type: &str, relations: Option<&Value>) -> Option<RelationConfig> {
     if field_type != "relation" {
         return None;
     }
     let obj = relations?.as_object()?;
     let resource = obj.get("resource")?.as_str()?.to_owned();
     // Target field defaults to `id` when omitted in config or older rows.
-    let field = obj
-        .get("field")
-        .and_then(Value::as_str)
-        .unwrap_or("id")
-        .to_owned();
+    let field = obj.get("field").and_then(Value::as_str).unwrap_or("id").to_owned();
     let cardinality = match obj.get("type").and_then(Value::as_str) {
         Some("many-to-one") => Cardinality::ManyToOne,
         Some("one-to-one") => Cardinality::OneToOne,
@@ -196,10 +189,7 @@ impl Fields {
     pub async fn list(&self) -> Result<Vec<FieldRow>> {
         let rows = self
             .db
-            .query_as::<FieldRow>(
-                "SELECT to_jsonb(f) FROM metadata_fields f ORDER BY f.name",
-                &[],
-            )
+            .query_as::<FieldRow>("SELECT to_jsonb(f) FROM metadata_fields f ORDER BY f.name", &[])
             .await?;
         Ok(rows)
     }
@@ -263,9 +253,9 @@ impl Fields {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateField) -> Result<Option<FieldRow>> {

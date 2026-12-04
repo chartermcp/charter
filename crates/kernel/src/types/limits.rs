@@ -119,10 +119,7 @@ mod tests {
         let violations = policy.violations();
         assert_eq!(violations.len(), 1);
         assert_eq!(violations[0].field, "retry_config.max_attempts");
-        assert_eq!(
-            violations[0].message,
-            format!("must be at most {MAX_WEBHOOK_ATTEMPTS}")
-        );
+        assert_eq!(violations[0].message, format!("must be at most {MAX_WEBHOOK_ATTEMPTS}"));
     }
 
     #[test]

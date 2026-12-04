@@ -23,11 +23,7 @@ use crate::state::AppState;
 const ADMIN_ROLE_ATTR: &str = "admin";
 
 /// Reject anyone who isn't a control-plane operator.
-pub(crate) async fn require_admin(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
+pub(crate) async fn require_admin(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let (mut parts, body) = req.into_parts();
 
     let Ok(operator) = state.control_plane_auth().resolve(&mut parts, &state).await else {

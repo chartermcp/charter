@@ -15,10 +15,7 @@ use crate::registry_errors::{render_database_error, render_registry_error};
 pub(super) fn render_config_error(err: Error, summary: impl Into<String>) -> CliError {
     let summary = summary.into();
     match err {
-        err @ (Error::Io(_)
-        | Error::YamlUnsupported { .. }
-        | Error::Toml(_)
-        | Error::TomlSerialize(_)) => {
+        err @ (Error::Io(_) | Error::YamlUnsupported { .. } | Error::Toml(_) | Error::TomlSerialize(_)) => {
             CliError::new(Code::ConfigInvalidFile, summary).with_detail(err.to_string())
         }
         Error::Json(err) => render_registry_error(RegistryError::Json(err), "configuration", None),
@@ -26,17 +23,15 @@ pub(super) fn render_config_error(err: Error, summary: impl Into<String>) -> Cli
         err @ (Error::UnknownFieldType(_) | Error::UnknownAction(_)) => {
             CliError::new(Code::DbQueryFailed, err.to_string())
         }
-        err @ Error::DanglingForeignKey { .. } => {
-            CliError::new(Code::DbForeignKeyViolation, err.to_string())
-                .with_step("Create the referenced record first, then re-run.")
-        }
+        err @ Error::DanglingForeignKey { .. } => CliError::new(Code::DbForeignKeyViolation, err.to_string())
+            .with_step("Create the referenced record first, then re-run."),
         Error::Db(err) => render_database_error(err, None),
         // `Store::import` returns a raw `sqlx::Error`. Classify it the same way
         // `kernel::db::Error` does, so a unique violation stays `db.conflict`.
         Error::Sqlx(err) => render_database_error(kernel::db::Error::from(err), None),
-        Error::Validation {
-            kind, name, source, ..
-        } => render_registry_error(RegistryError::Validation(source), kind, None).with_detail(name),
+        Error::Validation { kind, name, source, .. } => {
+            render_registry_error(RegistryError::Validation(source), kind, None).with_detail(name)
+        }
         Error::WebhookRetryConfig {
             webhook,
             field,
@@ -56,8 +51,7 @@ pub(super) fn render_config_error(err: Error, summary: impl Into<String>) -> Cli
         .with_detail(format!("webhook `{webhook}`")),
         Error::UndeclaredReferences(err) => undeclared(err.details),
         Error::FieldStillBound { name, count } => {
-            render_registry_error(RegistryError::Bound { count }, "field", None)
-                .with_detail(format!("field `{name}`"))
+            render_registry_error(RegistryError::Bound { count }, "field", None).with_detail(format!("field `{name}`"))
         }
     }
 }
@@ -94,11 +88,7 @@ mod tests {
             name: "Posts".to_owned(),
             details: "name (invalid_identifier): contains invalid character `P`".to_owned(),
             source: ValidationErrors {
-                errors: vec![field(
-                    "name",
-                    "invalid_identifier",
-                    "contains invalid character `P`",
-                )],
+                errors: vec![field("name", "invalid_identifier", "contains invalid character `P`")],
             },
         };
 
@@ -113,10 +103,7 @@ mod tests {
         assert_eq!(rendered.fields().len(), 1);
         assert_eq!(rendered.fields()[0].field, "name");
         assert_eq!(rendered.fields()[0].code, "invalid_identifier");
-        assert_eq!(
-            rendered.fields()[0].message,
-            "contains invalid character `P`"
-        );
+        assert_eq!(rendered.fields()[0].message, "contains invalid character `P`");
     }
 
     #[test]
@@ -151,9 +138,7 @@ mod tests {
 
     #[test]
     fn a_sqlx_unique_violation_is_classified_as_a_conflict() {
-        let err = Error::Sqlx(sqlx_error_with_kind(
-            sqlx::error::ErrorKind::UniqueViolation,
-        ));
+        let err = Error::Sqlx(sqlx_error_with_kind(sqlx::error::ErrorKind::UniqueViolation));
 
         let rendered = render_config_error(err, "could not apply the configuration");
 
@@ -165,8 +150,8 @@ mod tests {
 
     #[test]
     fn a_toml_parse_failure_stays_an_invalid_file() {
-        let err = kernel::registry_config::from_toml("this is not = toml [")
-            .expect_err("broken toml must fail to parse");
+        let err =
+            kernel::registry_config::from_toml("this is not = toml [").expect_err("broken toml must fail to parse");
 
         let rendered = render_config_error(err, "could not apply the configuration");
 
@@ -211,16 +196,10 @@ mod tests {
             // `ErrorKind` is `#[non_exhaustive]` and not `Copy`.
             match self.kind {
                 sqlx::error::ErrorKind::UniqueViolation => sqlx::error::ErrorKind::UniqueViolation,
-                sqlx::error::ErrorKind::ForeignKeyViolation => {
-                    sqlx::error::ErrorKind::ForeignKeyViolation
-                }
-                sqlx::error::ErrorKind::NotNullViolation => {
-                    sqlx::error::ErrorKind::NotNullViolation
-                }
+                sqlx::error::ErrorKind::ForeignKeyViolation => sqlx::error::ErrorKind::ForeignKeyViolation,
+                sqlx::error::ErrorKind::NotNullViolation => sqlx::error::ErrorKind::NotNullViolation,
                 sqlx::error::ErrorKind::CheckViolation => sqlx::error::ErrorKind::CheckViolation,
-                sqlx::error::ErrorKind::ExclusionViolation => {
-                    sqlx::error::ErrorKind::ExclusionViolation
-                }
+                sqlx::error::ErrorKind::ExclusionViolation => sqlx::error::ErrorKind::ExclusionViolation,
                 sqlx::error::ErrorKind::Other | _ => sqlx::error::ErrorKind::Other,
             }
         }

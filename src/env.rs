@@ -20,11 +20,7 @@ fn init_from(dir: &Path, explicit: Option<&Path>) -> Result<(), cli::CliError> {
     }
 
     let default = dir.join(DEFAULT_ENV_FILE);
-    if default.is_file() {
-        load(&default)
-    } else {
-        Ok(())
-    }
+    if default.is_file() { load(&default) } else { Ok(()) }
 }
 
 /// Load environment variables from a `.env` file into the process
@@ -165,10 +161,7 @@ mod tests {
         let err = init(Some(&missing)).unwrap_err();
 
         assert_eq!(err.code(), cli::Code::ConfigEnvFileUnreadable);
-        assert!(
-            err.summary().starts_with("could not read the env file "),
-            "{err}"
-        );
+        assert!(err.summary().starts_with("could not read the env file "), "{err}");
     }
 
     #[test]
@@ -201,10 +194,7 @@ mod tests {
 
         init_from(&scratch.0, None).unwrap();
 
-        assert_eq!(
-            read("CHARTER_TEST_PRECEDENCE").as_deref(),
-            Some("from-shell")
-        );
+        assert_eq!(read("CHARTER_TEST_PRECEDENCE").as_deref(), Some("from-shell"));
     }
 
     #[test]
@@ -221,10 +211,7 @@ mod tests {
     #[test]
     fn empty_value_leaves_the_variable_unset() {
         let scratch = Scratch::new();
-        let path = scratch.write(
-            "empty.env",
-            "CHARTER_TEST_EMPTY=\nCHARTER_TEST_AFTER_EMPTY=set\n",
-        );
+        let path = scratch.write("empty.env", "CHARTER_TEST_EMPTY=\nCHARTER_TEST_AFTER_EMPTY=set\n");
 
         init(Some(&path)).unwrap();
 

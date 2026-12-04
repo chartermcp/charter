@@ -48,9 +48,7 @@ impl Principal {
     /// The user behind the credential, whichever kind it is.
     pub(crate) const fn user(&self) -> &UserRow {
         match self {
-            Self::Session { user, .. } | Self::ApiKey { user } | Self::AccessToken { user, .. } => {
-                user
-            }
+            Self::Session { user, .. } | Self::ApiKey { user } | Self::AccessToken { user, .. } => user,
         }
     }
 
@@ -85,10 +83,7 @@ impl kernel::registry::authz::Claims for Principal {
 }
 
 /// Resolve a principal from request headers, the same way a `/v1` request does.
-pub(crate) async fn principal_from_headers(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<Principal, AuthError> {
+pub(crate) async fn principal_from_headers(state: &AppState, headers: &HeaderMap) -> Result<Principal, AuthError> {
     let mut request = axum::http::Request::new(());
     *request.headers_mut() = headers.clone();
     let (mut parts, ()) = request.into_parts();
@@ -163,10 +158,7 @@ async fn reject_if_banned(auth: &AuthState, user: &UserRow) -> Result<(), AuthEr
 ///
 /// Used by Resource MCP (`/v1/mcp`) so tool calls share the data-plane principal
 /// model without accepting session cookies.
-pub(crate) async fn resolve_bearer_for_mcp(
-    auth: &AuthState,
-    plaintext: &str,
-) -> Result<Principal, AuthError> {
+pub(crate) async fn resolve_bearer_for_mcp(auth: &AuthState, plaintext: &str) -> Result<Principal, AuthError> {
     resolve_bearer(auth, plaintext).await
 }
 
@@ -243,8 +235,8 @@ async fn resolve_bearer(auth: &AuthState, plaintext: &str) -> Result<Principal, 
 }
 
 async fn resolve_access_token(auth: &AuthState, token: &str) -> Result<Principal, AuthError> {
-    let key = access_token::key_from_bytes(auth.token_signing_key().as_slice())
-        .map_err(|_| AuthError::InvalidCredentials)?;
+    let key =
+        access_token::key_from_bytes(auth.token_signing_key().as_slice()).map_err(|_| AuthError::InvalidCredentials)?;
     let claims = access_token::verify(&key, token).map_err(|err| match err {
         AccessTokenError::Expired => AuthError::SessionExpired,
         AccessTokenError::Invalid | AccessTokenError::Malformed => AuthError::InvalidCredentials,
@@ -265,10 +257,7 @@ async fn resolve_access_token(auth: &AuthState, token: &str) -> Result<Principal
 /// API-key tokens need a still-enabled `kid`; session tokens need a live `sid`
 /// when one was packed. Without this, revoke/disable would leave `/api` open
 /// until the short TTL elapsed while `/v1` already failed closed.
-async fn ensure_access_token_source(
-    auth: &AuthState,
-    claims: &AccessClaims,
-) -> Result<(), AuthError> {
+async fn ensure_access_token_source(auth: &AuthState, claims: &AccessClaims) -> Result<(), AuthError> {
     if let Some(kid) = claims.kid {
         let Some(row) = auth.api_keys().get(kid).await? else {
             return Err(AuthError::InvalidCredentials);
@@ -481,9 +470,7 @@ mod tests {
 
     fn uuid_param(params: &[Value]) -> DatabaseResult<Uuid> {
         let Some(raw) = params.first().and_then(Value::as_str) else {
-            return Err(DatabaseError::Internal(
-                "expected a uuid parameter".to_owned(),
-            ));
+            return Err(DatabaseError::Internal("expected a uuid parameter".to_owned()));
         };
         Uuid::parse_str(raw).map_err(|err| DatabaseError::Internal(err.to_string()))
     }
@@ -498,12 +485,7 @@ mod tests {
             Err(unused_db())
         }
 
-        async fn get(
-            &self,
-            _table: &str,
-            _id: Uuid,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<Option<Record>> {
+        async fn get(&self, _table: &str, _id: Uuid, _scope: &[DbFilter]) -> DatabaseResult<Option<Record>> {
             Err(unused_db())
         }
 
@@ -511,12 +493,7 @@ mod tests {
             Err(unused_db())
         }
 
-        async fn list_by_ids(
-            &self,
-            _table: &str,
-            _ids: &[Uuid],
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<Vec<Record>> {
+        async fn list_by_ids(&self, _table: &str, _ids: &[Uuid], _scope: &[DbFilter]) -> DatabaseResult<Vec<Record>> {
             Err(unused_db())
         }
 
@@ -534,20 +511,11 @@ mod tests {
             Err(unused_db())
         }
 
-        async fn delete(
-            &self,
-            _table: &str,
-            _id: Uuid,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<bool> {
+        async fn delete(&self, _table: &str, _id: Uuid, _scope: &[DbFilter]) -> DatabaseResult<bool> {
             Err(unused_db())
         }
 
-        async fn scope_admits(
-            &self,
-            _candidate: &Value,
-            _scope: &[DbFilter],
-        ) -> DatabaseResult<bool> {
+        async fn scope_admits(&self, _candidate: &Value, _scope: &[DbFilter]) -> DatabaseResult<bool> {
             Err(unused_db())
         }
 

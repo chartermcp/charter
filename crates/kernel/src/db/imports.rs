@@ -131,11 +131,7 @@ impl CsvImports {
 
     /// Insert a parent `csv_imports` row inside an existing transaction, so a
     /// worker never sees a half-populated import.
-    pub async fn create_in(
-        &self,
-        tx: &mut dyn Transaction,
-        input: &CreateCsvImport,
-    ) -> Result<Uuid> {
+    pub async fn create_in(&self, tx: &mut dyn Transaction, input: &CreateCsvImport) -> Result<Uuid> {
         let ids: Vec<Uuid> = tx
             .query_as(
                 r"INSERT INTO metadata_csv_imports (resource_id, created_by, total_rows, status)
@@ -148,18 +144,13 @@ impl CsvImports {
                 ],
             )
             .await?;
-        ids.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("csv_imports insert returned no id".to_owned()).into()
-        })
+        ids.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("csv_imports insert returned no id".to_owned()).into())
     }
 
     /// Attach the batch id once the queue has accepted it.
-    pub async fn set_batch_id_in(
-        &self,
-        tx: &mut dyn Transaction,
-        import_id: Uuid,
-        batch_id: Uuid,
-    ) -> Result<()> {
+    pub async fn set_batch_id_in(&self, tx: &mut dyn Transaction, import_id: Uuid, batch_id: Uuid) -> Result<()> {
         tx.execute(
             r"UPDATE metadata_csv_imports SET batch_id = $2::uuid WHERE id = $1::uuid",
             &[json!(import_id), json!(batch_id)],

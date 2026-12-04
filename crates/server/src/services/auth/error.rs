@@ -86,10 +86,7 @@ impl IntoResponse for AuthError {
         };
 
         let (status, error) = self.into_jsonapi_error();
-        let mut response = ErrorDocument {
-            errors: vec![error],
-        }
-        .into_response_with(status);
+        let mut response = ErrorDocument { errors: vec![error] }.into_response_with(status);
 
         if let Some(secs) = retry_after
             && let Ok(value) = HeaderValue::from_str(&secs.to_string())
@@ -103,24 +100,9 @@ impl IntoResponse for AuthError {
 impl AuthError {
     fn into_jsonapi_error(self) -> (StatusCode, JsonApiError) {
         match self {
-            Self::BadRequest(msg) => simple(
-                StatusCode::BAD_REQUEST,
-                codes::BAD_REQUEST,
-                "Bad Request",
-                msg,
-            ),
-            Self::InvalidJson(msg) => simple(
-                StatusCode::BAD_REQUEST,
-                codes::INVALID_JSON,
-                "Invalid JSON",
-                msg,
-            ),
-            Self::Forbidden => simple(
-                StatusCode::FORBIDDEN,
-                codes::FORBIDDEN,
-                "Forbidden",
-                self.to_string(),
-            ),
+            Self::BadRequest(msg) => simple(StatusCode::BAD_REQUEST, codes::BAD_REQUEST, "Bad Request", msg),
+            Self::InvalidJson(msg) => simple(StatusCode::BAD_REQUEST, codes::INVALID_JSON, "Invalid JSON", msg),
+            Self::Forbidden => simple(StatusCode::FORBIDDEN, codes::FORBIDDEN, "Forbidden", self.to_string()),
             Self::InvalidCredentials => simple(
                 StatusCode::UNAUTHORIZED,
                 codes::INVALID_CREDENTIALS,
@@ -173,12 +155,7 @@ fn mapped_db(failure: &DbFailure<'_>) -> (StatusCode, JsonApiError) {
     (status_code(code), error)
 }
 
-fn simple(
-    status: StatusCode,
-    code: &'static str,
-    title: &'static str,
-    detail: String,
-) -> (StatusCode, JsonApiError) {
+fn simple(status: StatusCode, code: &'static str, title: &'static str, detail: String) -> (StatusCode, JsonApiError) {
     (
         status,
         JsonApiError {
@@ -218,9 +195,7 @@ mod tests {
             AuthError::InvalidCredentials,
             AuthError::SessionExpired,
             AuthError::Unauthenticated,
-            AuthError::RateLimited {
-                retry_after_secs: 30,
-            },
+            AuthError::RateLimited { retry_after_secs: 30 },
             AuthError::Password,
             AuthError::Database(kernel::db::Error::Internal("boom".to_owned())),
         ]
@@ -248,9 +223,7 @@ mod tests {
 
     #[test]
     fn an_internal_failure_reveals_nothing_about_the_cause() {
-        let err = AuthError::Database(kernel::db::Error::Internal(
-            "users table is gone".to_owned(),
-        ));
+        let err = AuthError::Database(kernel::db::Error::Internal("users table is gone".to_owned()));
         let (status, error) = err.into_jsonapi_error();
         assert_eq!(status, 500);
         assert_eq!(error.code, codes::INTERNAL_ERROR);

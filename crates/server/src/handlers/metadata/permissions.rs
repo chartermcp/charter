@@ -15,9 +15,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::handlers::metadata::error::MetadataError;
-use crate::handlers::metadata::jsonapi::{
-    AsResource, Collection, Created, Document, Resource, one_relationship,
-};
+use crate::handlers::metadata::jsonapi::{AsResource, Collection, Created, Document, Resource, one_relationship};
 use crate::handlers::metadata::resources::TYPE_NAME as RESOURCE_TYPE;
 use crate::http::query::Query;
 use crate::state::AppState;
@@ -39,11 +37,7 @@ impl AsResource for PermissionRow {
                 "created_at": self.created_at,
                 "updated_at": self.updated_at,
             }),
-            relationships: Some(one_relationship(
-                "resource",
-                RESOURCE_TYPE,
-                self.resource_id,
-            )),
+            relationships: Some(one_relationship("resource", RESOURCE_TYPE, self.resource_id)),
         }
     }
 }
@@ -74,10 +68,7 @@ pub(crate) async fn list(
     .await
 }
 
-pub(crate) async fn get(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> Result<Document, MetadataError> {
+pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Document, MetadataError> {
     let telemetry = state.telemetry();
     crate::telemetry::with_resource_span(&telemetry, "read", "permissions", async {
         let row = kernel::registry::Permissions::new(state.db())

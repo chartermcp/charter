@@ -103,11 +103,7 @@ pub fn derive_token_key(secret: &[u8]) -> [u8; 32] {
 /// # Errors
 ///
 /// Returns a pasetors error when claims cannot be built or encryption fails.
-pub fn mint(
-    key: &SymmetricKey<V4>,
-    ttl: Duration,
-    input: &MintInput<'_>,
-) -> Result<String, pasetors::errors::Error> {
+pub fn mint(key: &SymmetricKey<V4>, ttl: Duration, input: &MintInput<'_>) -> Result<String, pasetors::errors::Error> {
     let mut claims = Claims::new_expires_in(&ttl)?;
     claims.subject(&input.user_id.to_string())?;
     claims.add_additional("tv", input.token_version)?;
@@ -135,10 +131,9 @@ pub fn verify(key: &SymmetricKey<V4>, token: &str) -> Result<AccessClaims, Acces
     if !looks_like_access_token(token) {
         return Err(AccessTokenError::Malformed);
     }
-    let untrusted =
-        UntrustedToken::<Local, V4>::try_from(token).map_err(|_| AccessTokenError::Invalid)?;
-    let trusted = local::decrypt(key, &untrusted, &ClaimsValidationRules::new(), None, None)
-        .map_err(|err| match err {
+    let untrusted = UntrustedToken::<Local, V4>::try_from(token).map_err(|_| AccessTokenError::Invalid)?;
+    let trusted =
+        local::decrypt(key, &untrusted, &ClaimsValidationRules::new(), None, None).map_err(|err| match err {
             pasetors::errors::Error::ClaimValidation(_) => AccessTokenError::Expired,
             pasetors::errors::Error::TokenFormat
             | pasetors::errors::Error::Base64
@@ -158,9 +153,7 @@ pub fn verify(key: &SymmetricKey<V4>, token: &str) -> Result<AccessClaims, Acces
             | pasetors::errors::Error::PayloadInvalidUtf8
             | pasetors::errors::Error::FooterParsing => AccessTokenError::Invalid,
         })?;
-    let claims = trusted
-        .payload_claims()
-        .ok_or(AccessTokenError::Malformed)?;
+    let claims = trusted.payload_claims().ok_or(AccessTokenError::Malformed)?;
     parse_claims(claims)
 }
 

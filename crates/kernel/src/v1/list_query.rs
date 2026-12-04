@@ -15,10 +15,9 @@ use std::hash::BuildHasher;
 use serde_json::Value;
 
 use crate::db::{
-    Cardinality, DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery,
-    DbRelationMembership, DbSort, FieldKind, ResourceField, escape_like_pattern,
-    is_timestamp_literal, junction_source_key, junction_table_name, junction_target_key,
-    validate_like_pattern,
+    Cardinality, DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbRelationMembership, DbSort,
+    FieldKind, ResourceField, escape_like_pattern, is_timestamp_literal, junction_source_key, junction_table_name,
+    junction_target_key, validate_like_pattern,
 };
 use crate::types::FieldType;
 use crate::v1::context::ResourceContext;
@@ -75,11 +74,7 @@ pub fn parse<S: BuildHasher>(
     ctx: &ResourceContext,
 ) -> Result<ListOptions, Vec<ParamError>> {
     let mut state = ParseState::new();
-    let allowed: HashMap<&str, &ResourceField> = ctx
-        .allowed_fields
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect();
+    let allowed: HashMap<&str, &ResourceField> = ctx.allowed_fields.iter().map(|f| (f.name.as_str(), f)).collect();
     let resource = ctx.resource.name.as_str();
 
     // Deterministic order for tests and humans reading errors.
@@ -140,13 +135,7 @@ impl ParseState {
     }
 }
 
-fn dispatch(
-    state: &mut ParseState,
-    key: &str,
-    value: &str,
-    allowed: &HashMap<&str, &ResourceField>,
-    resource: &str,
-) {
+fn dispatch(state: &mut ParseState, key: &str, value: &str, allowed: &HashMap<&str, &ResourceField>, resource: &str) {
     match key {
         "_limit" => parse_limit(state, key, value),
         "_offset" => parse_offset(state, key, value),
@@ -162,12 +151,7 @@ fn dispatch(
     }
 }
 
-fn parse_include(
-    state: &mut ParseState,
-    value: &str,
-    allowed: &HashMap<&str, &ResourceField>,
-    resource: &str,
-) {
+fn parse_include(state: &mut ParseState, value: &str, allowed: &HashMap<&str, &ResourceField>, resource: &str) {
     match include_query::parse_include(value, allowed, resource) {
         Ok(tree) => state.include = tree,
         Err(errs) => state.errors.extend(errs),
@@ -209,24 +193,12 @@ fn parse_offset(state: &mut ParseState, key: &str, value: &str) {
     }
 }
 
-fn parse_sort(
-    state: &mut ParseState,
-    key: &str,
-    value: &str,
-    allowed: &HashMap<&str, &ResourceField>,
-    resource: &str,
-) {
+fn parse_sort(state: &mut ParseState, key: &str, value: &str, allowed: &HashMap<&str, &ResourceField>, resource: &str) {
     let (direction, name) = value
         .strip_prefix('-')
-        .map_or((DbDirection::Asc, value), |stripped| {
-            (DbDirection::Desc, stripped)
-        });
+        .map_or((DbDirection::Asc, value), |stripped| (DbDirection::Desc, stripped));
     if name.is_empty() {
-        state.push_err(
-            key,
-            codes::INVALID_VALUE,
-            "_sort must name a field".to_owned(),
-        );
+        state.push_err(key, codes::INVALID_VALUE, "_sort must name a field".to_owned());
         return;
     }
     if let Some(column) = DbColumn::parse(name) {
@@ -409,11 +381,8 @@ fn relation_membership(
     let Some(rel) = field.relation() else {
         return Ok(None);
     };
-    let membership_ops_only = is_text_search_op(op)
-        || matches!(
-            op,
-            DbFilterOp::Gt | DbFilterOp::Gte | DbFilterOp::Lt | DbFilterOp::Lte
-        );
+    let membership_ops_only =
+        is_text_search_op(op) || matches!(op, DbFilterOp::Gt | DbFilterOp::Gte | DbFilterOp::Lt | DbFilterOp::Lte);
     match rel.cardinality {
         Cardinality::ManyToMany => {
             if membership_ops_only {
@@ -473,11 +442,7 @@ fn parse_op(s: &str) -> Option<DbFilterOp> {
 const fn is_text_search_op(op: DbFilterOp) -> bool {
     matches!(
         op,
-        DbFilterOp::Like
-            | DbFilterOp::ILike
-            | DbFilterOp::Contains
-            | DbFilterOp::StartsWith
-            | DbFilterOp::EndsWith
+        DbFilterOp::Like | DbFilterOp::ILike | DbFilterOp::Contains | DbFilterOp::StartsWith | DbFilterOp::EndsWith
     )
 }
 
@@ -523,24 +488,12 @@ fn build_filter_value(op: DbFilterOp, kind: FieldKind, raw: &str) -> Result<DbFi
             validate_like_pattern(raw)?;
             Ok(DbFilterValue::Text(raw.to_owned()))
         }
-        DbFilterOp::Contains => Ok(DbFilterValue::Text(format!(
-            "%{}%",
-            escape_like_pattern(raw)
-        ))),
-        DbFilterOp::StartsWith => Ok(DbFilterValue::Text(format!(
-            "{}%",
-            escape_like_pattern(raw)
-        ))),
-        DbFilterOp::EndsWith => Ok(DbFilterValue::Text(format!(
-            "%{}",
-            escape_like_pattern(raw)
-        ))),
-        DbFilterOp::Eq
-        | DbFilterOp::Neq
-        | DbFilterOp::Gt
-        | DbFilterOp::Gte
-        | DbFilterOp::Lt
-        | DbFilterOp::Lte => parse_scalar(kind, raw),
+        DbFilterOp::Contains => Ok(DbFilterValue::Text(format!("%{}%", escape_like_pattern(raw)))),
+        DbFilterOp::StartsWith => Ok(DbFilterValue::Text(format!("{}%", escape_like_pattern(raw)))),
+        DbFilterOp::EndsWith => Ok(DbFilterValue::Text(format!("%{}", escape_like_pattern(raw)))),
+        DbFilterOp::Eq | DbFilterOp::Neq | DbFilterOp::Gt | DbFilterOp::Gte | DbFilterOp::Lt | DbFilterOp::Lte => {
+            parse_scalar(kind, raw)
+        }
     }
 }
 
@@ -571,8 +524,8 @@ fn timestamp_expected(raw: &str) -> String {
 }
 
 fn parse_list(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
-    let parsed: Value = serde_json::from_str(raw)
-        .map_err(|_| format!("in/nin value must be a JSON array, got {raw:?}"))?;
+    let parsed: Value =
+        serde_json::from_str(raw).map_err(|_| format!("in/nin value must be a JSON array, got {raw:?}"))?;
     let Value::Array(items) = parsed else {
         return Err(format!("in/nin value must be a JSON array, got {raw:?}"));
     };
@@ -586,11 +539,7 @@ fn parse_list(kind: FieldKind, raw: &str) -> Result<DbFilterValue, String> {
             (FieldKind::Text | FieldKind::Number, Value::Number(n)) => n.to_string(),
             (FieldKind::Number, Value::String(s)) if s.trim().parse::<f64>().is_ok() => s.clone(),
             (FieldKind::Boolean, Value::Bool(b)) => b.to_string(),
-            (FieldKind::Boolean, Value::String(s))
-                if matches!(s.as_str(), "true" | "false" | "1" | "0") =>
-            {
-                s.clone()
-            }
+            (FieldKind::Boolean, Value::String(s)) if matches!(s.as_str(), "true" | "false" | "1" | "0") => s.clone(),
             (FieldKind::Timestamp, Value::String(s)) if is_timestamp_literal(s) => s.clone(),
             _ => {
                 return Err(format!(
@@ -613,9 +562,7 @@ mod tests {
 
     use crate::db::{DbFilterOp, ResourceRow};
 
-    use super::{
-        FieldKind, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, codes, parse,
-    };
+    use super::{FieldKind, HashMap, MAX_LIMIT, MAX_OFFSET, ResourceContext, ResourceField, codes, parse};
     use crate::v1::context::Action;
 
     /// Bare `ResourceField` fixture; tests override `sortable`/`searchable`/
@@ -665,10 +612,7 @@ mod tests {
     }
 
     fn raw_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect()
+        pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
     }
 
     #[test]
@@ -693,8 +637,7 @@ mod tests {
         let context = ctx(vec![field("address", "string", false, true)]);
         let raw = raw_params(&[("_sort", "address")]);
 
-        let errs =
-            parse(&raw, &context).expect_err("sorting a non-sortable field must be rejected");
+        let errs = parse(&raw, &context).expect_err("sorting a non-sortable field must be rejected");
         assert_eq!(errs[0].code, codes::FIELD_NOT_SORTABLE);
         assert_eq!(errs[0].parameter, "_sort");
     }
@@ -715,8 +658,7 @@ mod tests {
         let context = ctx(vec![field("status", "enum", true, false)]);
         let raw = raw_params(&[("status__contains", "active")]);
 
-        let errs = parse(&raw, &context)
-            .expect_err("text-search op on a non-searchable field must be rejected");
+        let errs = parse(&raw, &context).expect_err("text-search op on a non-searchable field must be rejected");
         assert_eq!(errs[0].code, codes::FIELD_NOT_SEARCHABLE);
         assert_eq!(errs[0].parameter, "status__contains");
     }
@@ -726,8 +668,7 @@ mod tests {
         let context = ctx(vec![field("status", "enum", true, false)]);
         let raw = raw_params(&[("status__ilike", "%a%")]);
 
-        let errs = parse(&raw, &context)
-            .expect_err("text-search op on a non-searchable field must be rejected");
+        let errs = parse(&raw, &context).expect_err("text-search op on a non-searchable field must be rejected");
         assert_eq!(errs[0].code, codes::FIELD_NOT_SEARCHABLE);
         assert_eq!(errs[0].parameter, "status__ilike");
     }
@@ -830,8 +771,7 @@ mod tests {
         let raw_pattern = "%".repeat(11);
         let raw = raw_params(&[("title__ilike", &raw_pattern)]);
 
-        let errs =
-            parse(&raw, &context).expect_err("wildcard-dense ilike pattern must be rejected");
+        let errs = parse(&raw, &context).expect_err("wildcard-dense ilike pattern must be rejected");
         assert_eq!(errs[0].code, codes::INVALID_VALUE);
         assert_eq!(errs[0].parameter, "title__ilike");
     }
@@ -886,8 +826,7 @@ mod tests {
         let context = ctx(vec![field("price", "number", true, true)]);
         let raw = raw_params(&[("price__contains", "10")]);
 
-        let errs = parse(&raw, &context)
-            .expect_err("a pattern operator on a number field must be rejected");
+        let errs = parse(&raw, &context).expect_err("a pattern operator on a number field must be rejected");
         assert_eq!(errs[0].code, codes::INVALID_QUERY_PARAM);
         assert_eq!(errs[0].parameter, "price__contains");
         assert!(
@@ -902,8 +841,7 @@ mod tests {
         let context = ctx(vec![field("listed_at", "datetime", true, true)]);
         let raw = raw_params(&[("listed_at__ilike", "2024%")]);
 
-        let errs = parse(&raw, &context)
-            .expect_err("a pattern operator on a datetime field must be rejected");
+        let errs = parse(&raw, &context).expect_err("a pattern operator on a datetime field must be rejected");
         assert_eq!(errs[0].code, codes::INVALID_QUERY_PARAM);
         assert_eq!(errs[0].parameter, "listed_at__ilike");
     }

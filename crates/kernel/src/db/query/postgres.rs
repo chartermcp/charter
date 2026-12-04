@@ -10,13 +10,11 @@ use uuid::Uuid;
 use crate::db::list_query::is_safe_field_name;
 
 use crate::db::list_query::{
-    DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead,
-    DbRelationMembership, DbSort, FieldKind,
+    DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead, DbRelationMembership,
+    DbSort, FieldKind,
 };
 
-use crate::db::{
-    DatabaseError as Error, DatabaseResult as Result, ReadPage, ReadRow, Record, safe_table_name,
-};
+use crate::db::{DatabaseError as Error, DatabaseResult as Result, ReadPage, ReadRow, Record, safe_table_name};
 
 /// `(data->>'name')` with the appropriate cast appended.
 ///
@@ -151,12 +149,7 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -
 }
 
 /// Compare against a real table column (`id` / `created_at` / `updated_at`).
-fn push_column_filter(
-    qb: &mut QueryBuilder<Postgres>,
-    filter: &DbFilter,
-    data: &str,
-    column: DbColumn,
-) -> Result<()> {
+fn push_column_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str, column: DbColumn) -> Result<()> {
     let col_sql = column_sql(data, column);
     match filter.op {
         DbFilterOp::IsNull => {
@@ -215,12 +208,7 @@ fn push_relation_filter(
     data: &str,
     rel: &DbRelationMembership,
 ) -> Result<()> {
-    if !is_safe_field_name(&rel.source_key)
-        || rel
-            .target_key
-            .as_deref()
-            .is_some_and(|k| !is_safe_field_name(k))
-    {
+    if !is_safe_field_name(&rel.source_key) || rel.target_key.as_deref().is_some_and(|k| !is_safe_field_name(k)) {
         return Err(Error::InvalidJsonKey(filter.field.clone()));
     }
     let table = safe_table_name(&rel.table);
@@ -228,10 +216,7 @@ fn push_relation_filter(
         return Err(Error::InvalidJsonKey(rel.table.clone()));
     }
     let parent_id = parent_id_sql(data);
-    let exists = !matches!(
-        filter.op,
-        DbFilterOp::Neq | DbFilterOp::Nin | DbFilterOp::IsNull
-    );
+    let exists = !matches!(filter.op, DbFilterOp::Neq | DbFilterOp::Nin | DbFilterOp::IsNull);
     if exists {
         qb.push("EXISTS (");
     } else {
@@ -323,10 +308,7 @@ fn push_comparison(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result
             push_scalar(qb, filter, "")?;
             qb.push(" ESCAPE '\\'");
         }
-        DbFilterOp::ILike
-        | DbFilterOp::Contains
-        | DbFilterOp::StartsWith
-        | DbFilterOp::EndsWith => {
+        DbFilterOp::ILike | DbFilterOp::Contains | DbFilterOp::StartsWith | DbFilterOp::EndsWith => {
             // Parser already escaped wildcards and wrapped the value, so all
             // four share this ILIKE arm. The pattern compares as text, so it
             // takes no cast of its own.
@@ -371,8 +353,7 @@ fn push_list(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter) -> Result<()> {
     let DbFilterValue::List(items) = &filter.value else {
         return Err(Error::InvalidJsonKey(filter.field.clone()));
     };
-    qb.push_bind(items.clone())
-        .push(array_cast_for(filter.kind));
+    qb.push_bind(items.clone()).push(array_cast_for(filter.kind));
     Ok(())
 }
 
@@ -416,12 +397,7 @@ fn push_sort(qb: &mut QueryBuilder<Postgres>, sort: &DbSort, data: &str, id_col:
 /// List sort, once for the limited page and again after the joins.
 ///
 /// A window rank over `filtered` would sort every match before `LIMIT`.
-fn push_page_order(
-    qb: &mut QueryBuilder<Postgres>,
-    sort: Option<&DbSort>,
-    data: &str,
-    created_at: &str,
-) {
+fn push_page_order(qb: &mut QueryBuilder<Postgres>, sort: Option<&DbSort>, data: &str, created_at: &str) {
     let id_col = order_id_column(created_at);
     if let Some(sort) = sort {
         push_sort(qb, sort, data, Some(&id_col));
@@ -501,9 +477,7 @@ pub(crate) async fn run_count(pool: &sqlx::PgPool, table: &str, opts: &DbListQue
 
     check_field_names(&opts.filters)?;
 
-    let mut qb = QueryBuilder::<Postgres>::new(format!(
-        r#"SELECT COUNT(*) FROM "{t}" WHERE deleted_at IS NULL"#
-    ));
+    let mut qb = QueryBuilder::<Postgres>::new(format!(r#"SELECT COUNT(*) FROM "{t}" WHERE deleted_at IS NULL"#));
 
     push_filters(&mut qb, &opts.filters, "data")?;
 
@@ -534,12 +508,7 @@ pub(crate) async fn run_update(
 }
 
 /// Soft-delete a live row, but only for a row that also satisfies `scope`.
-pub(crate) async fn run_delete(
-    pool: &sqlx::PgPool,
-    table: &str,
-    id: Uuid,
-    scope: &[DbFilter],
-) -> Result<bool> {
+pub(crate) async fn run_delete(pool: &sqlx::PgPool, table: &str, id: Uuid, scope: &[DbFilter]) -> Result<bool> {
     let t = safe_table_name(table);
     check_field_names(scope)?;
 
@@ -591,8 +560,8 @@ pub(crate) async fn run_scope_rejects_any(
     }
     check_field_names(scope)?;
 
-    let packed = serde_json::to_string(candidates)
-        .map_err(|err| Error::Internal(format!("packing scope candidates: {err}")))?;
+    let packed =
+        serde_json::to_string(candidates).map_err(|err| Error::Internal(format!("packing scope candidates: {err}")))?;
 
     let mut qb = QueryBuilder::<Postgres>::new("SELECT MIN(e.ord) FROM jsonb_array_elements(");
     qb.push_bind(packed);
@@ -606,8 +575,7 @@ pub(crate) async fn run_scope_rejects_any(
 }
 
 /// Eight-four-four-four-twelve hex, the only shape we will cast to `uuid`.
-const UUID_RE: &str =
-    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+const UUID_RE: &str = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
 fn push_key_list(qb: &mut QueryBuilder<Postgres>, fields: &[String]) {
     for (i, field) in fields.iter().enumerate() {
@@ -710,9 +678,7 @@ pub(crate) fn build_read(table: &str, read: &DbRead) -> Result<QueryBuilder<Post
         push_page_order(&mut qb, read.sort.as_ref(), "data", "created_at");
         qb.push(" LIMIT ").push_bind(read.limit);
         qb.push(" OFFSET ").push_bind(read.offset);
-        qb.push(
-            ") SELECT totals.total, page.id, page.created_at, page.updated_at, page.deleted_at, ",
-        );
+        qb.push(") SELECT totals.total, page.id, page.created_at, page.updated_at, page.deleted_at, ");
         push_projection(&mut qb, "page.data", &read.fields);
         for include in &read.includes {
             push_include_columns(&mut qb, include);
@@ -729,8 +695,7 @@ pub(crate) fn build_read(table: &str, read: &DbRead) -> Result<QueryBuilder<Post
     let id = read
         .id
         .ok_or_else(|| Error::Internal("show read is missing an id".to_owned()))?;
-    let mut qb =
-        QueryBuilder::<Postgres>::new("SELECT p.id, p.created_at, p.updated_at, p.deleted_at, ");
+    let mut qb = QueryBuilder::<Postgres>::new("SELECT p.id, p.created_at, p.updated_at, p.deleted_at, ");
     push_projection(&mut qb, "p.data", &read.fields);
     for include in &read.includes {
         push_include_columns(&mut qb, include);
@@ -739,8 +704,7 @@ pub(crate) fn build_read(table: &str, read: &DbRead) -> Result<QueryBuilder<Post
     for include in &read.includes {
         push_join(&mut qb, include, false)?;
     }
-    qb.push(" WHERE p.deleted_at IS NULL AND p.id = ")
-        .push_bind(id);
+    qb.push(" WHERE p.deleted_at IS NULL AND p.id = ").push_bind(id);
     push_filters(&mut qb, &read.filters, "p.data")?;
     if let Some(sort) = &read.sort {
         qb.push(" ORDER BY ");
@@ -764,11 +728,7 @@ fn record_at(row: &sqlx::postgres::PgRow, offset: usize) -> Result<Option<Record
     }))
 }
 
-fn included_at(
-    row: &sqlx::postgres::PgRow,
-    offset: usize,
-    count: usize,
-) -> Result<Vec<Vec<Record>>> {
+fn included_at(row: &sqlx::postgres::PgRow, offset: usize, count: usize) -> Result<Vec<Vec<Record>>> {
     let mut included = Vec::with_capacity(count);
     for index in 0..count {
         let slot = record_at(row, offset + index * 5)?.map_or_else(Vec::new, |record| vec![record]);
@@ -782,9 +742,7 @@ pub(crate) async fn run_read(pool: &sqlx::PgPool, table: &str, read: &DbRead) ->
     let rows = build_read(table, read)?.build().fetch_all(pool).await?;
     if read.with_total {
         let Some(first) = rows.first() else {
-            return Err(Error::Internal(
-                "resource read returned no total".to_owned(),
-            ));
+            return Err(Error::Internal("resource read returned no total".to_owned()));
         };
         let total: i64 = first.try_get(0)?;
         let mut page = Vec::new();
@@ -845,11 +803,7 @@ mod tests {
 
     #[test]
     fn in_with_scalar_value_errors_instead_of_matching_nothing() {
-        let f = filter(
-            DbFilterOp::In,
-            FieldKind::Text,
-            DbFilterValue::Text("draft".to_owned()),
-        );
+        let f = filter(DbFilterOp::In, FieldKind::Text, DbFilterValue::Text("draft".to_owned()));
         assert!(push_filter(&mut qb(), &f, "data").is_err());
     }
 
@@ -881,48 +835,29 @@ mod tests {
 
     #[test]
     fn eq_with_scalar_value_succeeds() {
-        let f = filter(
-            DbFilterOp::Eq,
-            FieldKind::Text,
-            DbFilterValue::Text("draft".to_owned()),
-        );
+        let f = filter(DbFilterOp::Eq, FieldKind::Text, DbFilterValue::Text("draft".to_owned()));
         assert!(push_filter(&mut qb(), &f, "data").is_ok());
     }
 
     #[test]
     fn is_null_accepts_an_absent_key_or_a_stored_json_null() {
-        let sql = rendered(&filter(
-            DbFilterOp::IsNull,
-            FieldKind::Text,
-            DbFilterValue::None,
-        ));
+        let sql = rendered(&filter(DbFilterOp::IsNull, FieldKind::Text, DbFilterValue::None));
         assert!(sql.contains("NOT (data ? 'status')"), "{sql}");
         assert!(sql.contains("data->'status' = 'null'::jsonb"), "{sql}");
     }
 
     #[test]
     fn is_not_null_requires_a_present_non_null_key() {
-        let sql = rendered(&filter(
-            DbFilterOp::IsNotNull,
-            FieldKind::Text,
-            DbFilterValue::None,
-        ));
+        let sql = rendered(&filter(DbFilterOp::IsNotNull, FieldKind::Text, DbFilterValue::None));
         assert!(sql.contains("data ? 'status'"), "{sql}");
         assert!(sql.contains("data->'status' <> 'null'::jsonb"), "{sql}");
     }
 
     #[test]
     fn a_number_comparison_casts_to_numeric_rather_than_comparing_text() {
-        let sql = rendered(&filter(
-            DbFilterOp::Gte,
-            FieldKind::Number,
-            DbFilterValue::Number(10.0),
-        ));
+        let sql = rendered(&filter(DbFilterOp::Gte, FieldKind::Number, DbFilterValue::Number(10.0)));
         assert!(sql.contains("::numeric"), "{sql}");
-        assert!(
-            sql.contains("jsonb_typeof(data->'status') = 'number'"),
-            "{sql}"
-        );
+        assert!(sql.contains("jsonb_typeof(data->'status') = 'number'"), "{sql}");
     }
 
     #[test]
@@ -1084,14 +1019,8 @@ mod tests {
         read.sort = None;
         let sql = read_sql(&read);
         assert!(!sql.contains("ROW_NUMBER"), "{sql}");
-        assert!(
-            sql.contains("FROM filtered ORDER BY created_at DESC, id DESC"),
-            "{sql}"
-        );
-        assert!(
-            sql.ends_with("ORDER BY page.created_at DESC, page.id DESC"),
-            "{sql}"
-        );
+        assert!(sql.contains("FROM filtered ORDER BY created_at DESC, id DESC"), "{sql}");
+        assert!(sql.ends_with("ORDER BY page.created_at DESC, page.id DESC"), "{sql}");
     }
 
     #[test]

@@ -33,8 +33,7 @@ pub mod rules;
 pub mod values;
 
 pub use application::{
-    attach_field, create_field, create_permission, create_resource, update_permission,
-    update_resource,
+    attach_field, create_field, create_permission, create_resource, update_permission, update_resource,
 };
 pub use audit::RegistryAction;
 pub use field_catalog::{FieldCatalog, field_id_from_str};
@@ -80,10 +79,7 @@ mod tests {
     #[test]
     fn bound_display_reports_the_binding_count() {
         let err = RegistryError::Bound { count: 3 };
-        assert_eq!(
-            err.to_string(),
-            "field is bound to 3 resource(s); detach it first"
-        );
+        assert_eq!(err.to_string(), "field is bound to 3 resource(s); detach it first");
     }
 
     #[test]

@@ -57,15 +57,13 @@ mod tests {
 
     #[test]
     fn display_name_key_present_as_null_is_clear() {
-        let input: UpdateFieldInput =
-            serde_json::from_str(r#"{"display_name": null}"#).expect("deserializes");
+        let input: UpdateFieldInput = serde_json::from_str(r#"{"display_name": null}"#).expect("deserializes");
         assert_eq!(input.display_name, Patch::Clear);
     }
 
     #[test]
     fn display_name_key_present_with_value_is_set() {
-        let input: UpdateFieldInput =
-            serde_json::from_str(r#"{"display_name": "Title"}"#).expect("deserializes");
+        let input: UpdateFieldInput = serde_json::from_str(r#"{"display_name": "Title"}"#).expect("deserializes");
         assert_eq!(input.display_name, Patch::Set("Title".to_owned()));
     }
 }

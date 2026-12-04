@@ -69,11 +69,7 @@ impl Accounts {
 
     /// Find a single (provider, accountId) row. `account_id` is the user's
     /// identifier within the provider.
-    pub async fn find_by_provider(
-        &self,
-        provider_id: &str,
-        account_id: &str,
-    ) -> Result<Option<AccountRow>> {
+    pub async fn find_by_provider(&self, provider_id: &str, account_id: &str) -> Result<Option<AccountRow>> {
         let rows = self
             .db
             .query_as::<AccountRow>(
@@ -157,10 +153,7 @@ impl Accounts {
             .await?;
 
         rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal(
-                "INSERT ... ON CONFLICT ... RETURNING produced no row".to_owned(),
-            )
-            .into()
+            DatabaseError::Internal("INSERT ... ON CONFLICT ... RETURNING produced no row".to_owned()).into()
         })
     }
 

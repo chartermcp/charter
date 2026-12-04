@@ -97,9 +97,9 @@ impl SsoProviders {
                 ],
             )
             .await?;
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("sso provider upsert returned no row".into()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("sso provider upsert returned no row".into()).into())
     }
 
     pub async fn delete_for_org(&self, org_id: Uuid) -> Result<bool> {

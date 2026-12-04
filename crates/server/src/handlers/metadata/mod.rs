@@ -23,15 +23,10 @@ use crate::state::AppState;
 /// Build the registry router; owns its full paths for `.merge`ing in.
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route(
-            "/registry/resources",
-            get(resources::list).post(resources::create),
-        )
+        .route("/registry/resources", get(resources::list).post(resources::create))
         .route(
             "/registry/resources/{resource}",
-            get(resources::get)
-                .patch(resources::update)
-                .delete(resources::delete),
+            get(resources::get).patch(resources::update).delete(resources::delete),
         )
         .route(
             "/registry/resources/{resource}/fields",
@@ -56,19 +51,12 @@ pub fn router(state: AppState) -> Router {
         .route("/registry/fields", get(fields::list).post(fields::create))
         .route(
             "/registry/fields/{id}",
-            get(fields::get)
-                .patch(fields::update)
-                .delete(fields::delete),
+            get(fields::get).patch(fields::update).delete(fields::delete),
         )
-        .route(
-            "/registry/webhooks",
-            get(webhooks::list).post(webhooks::create),
-        )
+        .route("/registry/webhooks", get(webhooks::list).post(webhooks::create))
         .route(
             "/registry/webhooks/{id}",
-            get(webhooks::get)
-                .patch(webhooks::update)
-                .delete(webhooks::delete),
+            get(webhooks::get).patch(webhooks::update).delete(webhooks::delete),
         )
         .with_state(state)
 }
@@ -77,10 +65,6 @@ pub fn router(state: AppState) -> Router {
 /// entirely, so an unmounted path falls through to the standard 404 handler.
 #[must_use]
 pub fn disabled_from_env() -> bool {
-    std::env::var("CHARTER_DISABLE_REGISTRY").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    std::env::var("CHARTER_DISABLE_REGISTRY")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }

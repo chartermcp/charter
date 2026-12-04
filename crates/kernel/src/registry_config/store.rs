@@ -11,8 +11,8 @@ use crate::registry_config::{ImportReport, PruneReport, ReconcileReport, Result,
 /// Telemetry does nothing until [`Store::with_telemetry`] supplies a handle.
 ///
 /// ```no_run
-/// # async fn run(pool: crate::db::Pool, telemetry: otel::Handle) -> Result<(), config::Error> {
-/// let store = config::Store::new(pool).with_telemetry(telemetry);
+/// # async fn run(pool: kernel::db::Pool, telemetry: otel::Handle) -> Result<(), kernel::registry_config::Error> {
+/// let store = kernel::registry_config::Store::new(pool).with_telemetry(telemetry);
 /// let cfg = store.export().await?;
 /// store.import(&cfg).await?;
 /// # Ok(()) }
@@ -201,10 +201,7 @@ type = "string"
         let before = store.export().await.expect("export");
 
         let broken = from_toml(BINDS_MISSING_FIELD).expect("parse");
-        let err = store
-            .reconcile(&broken)
-            .await
-            .expect_err("bio is not declared");
+        let err = store.reconcile(&broken).await.expect_err("bio is not declared");
         assert!(
             matches!(err, crate::registry_config::Error::UndeclaredReferences(_)),
             "{err}"

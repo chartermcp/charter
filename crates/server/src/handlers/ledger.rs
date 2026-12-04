@@ -91,10 +91,7 @@ fn pagination_meta(limit: i64, offset: i64, total: i64) -> Value {
     })
 }
 
-pub(crate) async fn index(
-    State(ledger): State<Arc<dyn Ledger>>,
-    Query(q): Query<ListQuery>,
-) -> Response {
+pub(crate) async fn index(State(ledger): State<Arc<dyn Ledger>>, Query(q): Query<ListQuery>) -> Response {
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = q.offset.unwrap_or(0).max(0);
     let filter = LedgerFilter {

@@ -10,15 +10,14 @@ use topcoat::router::{Slot, layout};
 use topcoat::view::{View, ViewExt, attributes, component, view};
 
 use crate::components::breadcrumb::{
-    breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page,
-    breadcrumb_separator,
+    breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page, breadcrumb_separator,
 };
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::separator::{SeparatorOrientation, separator};
 use crate::components::sidebar::{
-    SidebarCollapsible, SidebarVariant, sidebar, sidebar_content, sidebar_footer, sidebar_group,
-    sidebar_group_content, sidebar_group_label, sidebar_header, sidebar_inset, sidebar_menu,
-    sidebar_menu_button, sidebar_menu_item, sidebar_provider,
+    SidebarCollapsible, SidebarVariant, sidebar, sidebar_content, sidebar_footer, sidebar_group, sidebar_group_content,
+    sidebar_group_label, sidebar_header, sidebar_inset, sidebar_menu, sidebar_menu_button, sidebar_menu_item,
+    sidebar_provider,
 };
 use crate::state::ConsoleState;
 use crate::ui::lift;
@@ -67,10 +66,7 @@ pub(crate) async fn console_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View>
         return Err(redirect("/console/sign-in").into());
     }
 
-    let email = viewer
-        .as_ref()
-        .map(|viewer| viewer.email.clone())
-        .unwrap_or_default();
+    let email = viewer.as_ref().map(|viewer| viewer.email.clone()).unwrap_or_default();
     let role = viewer.as_ref().and_then(|viewer| viewer.role.clone());
 
     let crumbs = breadcrumbs(&path);
@@ -124,8 +120,7 @@ fn active_nav(path: &str) -> Nav {
     if resources_section(path) {
         return Nav::Resources;
     }
-    if path == "/console/access/organizations" || path.starts_with("/console/access/organizations/")
-    {
+    if path == "/console/access/organizations" || path.starts_with("/console/access/organizations/") {
         return Nav::Organizations;
     }
     match path {

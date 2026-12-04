@@ -195,10 +195,7 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
         let body = body_json(response).await;
-        assert_eq!(
-            body["errors"][0]["code"].as_str(),
-            Some(codes::METHOD_NOT_ALLOWED)
-        );
+        assert_eq!(body["errors"][0]["code"].as_str(), Some(codes::METHOD_NOT_ALLOWED));
     }
 
     /// `handlers::metadata::router` ships intentionally ungated — its module
@@ -230,11 +227,7 @@ mod tests {
                 .uri(&path)
                 .body(Body::empty())
                 .expect("build request");
-            let response = app
-                .clone()
-                .oneshot(request)
-                .await
-                .expect("request completes");
+            let response = app.clone().oneshot(request).await.expect("request completes");
             assert_eq!(
                 response.status(),
                 StatusCode::UNAUTHORIZED,
@@ -272,10 +265,7 @@ mod tests {
     async fn v1_mcp_static_path_beats_resource_param() {
         // A bare `/mcp` under `/v1` that 401s without a Bearer token — not the
         // records 500 from a failed resource lookup for name `mcp`.
-        let under_v1 = Router::new().route(
-            "/mcp",
-            axum::routing::get(|| async { StatusCode::UNAUTHORIZED }),
-        );
+        let under_v1 = Router::new().route("/mcp", axum::routing::get(|| async { StatusCode::UNAUTHORIZED }));
         let app = v1_runtime_router_with(&test_state(), Some(under_v1));
 
         let request = Request::builder()

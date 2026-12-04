@@ -59,8 +59,7 @@ pub use metrics::{CounterBuilder, GaugeBuilder, HistogramBuilder};
 pub use middleware::RouteOverride;
 pub use spans::SpanBuilder;
 pub use telemetry::{
-    AuthMethod, DbOperation, DbQueryMetric, Handle, HttpRequestMetric, Noop, Scope, Telemetry,
-    TraceContext, noop,
+    AuthMethod, DbOperation, DbQueryMetric, Handle, HttpRequestMetric, Noop, Scope, Telemetry, TraceContext, noop,
 };
 
 use crate::metrics::MetricRegistry;
@@ -161,9 +160,7 @@ impl Telemetry for Otel {
     }
 
     fn resource_span(&self, action: &str, resource: &str) -> Scope {
-        let scope = Scope::new(telemetry::dynamic_span(&format!(
-            "charter.handler.{action}"
-        )));
+        let scope = Scope::new(telemetry::dynamic_span(&format!("charter.handler.{action}")));
         telemetry::tag_resource_span(&scope, action, resource);
         scope
     }
@@ -180,8 +177,7 @@ impl Telemetry for Otel {
 
     fn record_http_request(&self, m: &HttpRequestMetric<'_>) {
         let attrs = telemetry::http_request_attrs(m);
-        let borrowed: Vec<(&'static str, &str)> =
-            attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let borrowed: Vec<(&'static str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.add_to_counter(telemetry::METRIC_HTTP_REQUESTS, 1, &borrowed);
         self.record_histogram(
             telemetry::METRIC_HTTP_REQUEST_DURATION,
@@ -192,8 +188,7 @@ impl Telemetry for Otel {
 
     fn record_db_query(&self, m: &DbQueryMetric<'_>) {
         let attrs = telemetry::db_query_attrs(m);
-        let borrowed: Vec<(&'static str, &str)> =
-            attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let borrowed: Vec<(&'static str, &str)> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.add_to_counter(telemetry::METRIC_DB_QUERIES, 1, &borrowed);
         self.record_histogram(
             telemetry::METRIC_DB_QUERY_DURATION,
@@ -251,10 +246,7 @@ pub fn instrument<S>(router: axum::Router<S>, telemetry: Handle) -> axum::Router
 where
     S: Clone + Send + Sync + 'static,
 {
-    router.layer(axum::middleware::from_fn_with_state(
-        telemetry,
-        middleware::instrument,
-    ))
+    router.layer(axum::middleware::from_fn_with_state(telemetry, middleware::instrument))
 }
 
 /// Re-export the official OpenTelemetry crates so callers don't need to

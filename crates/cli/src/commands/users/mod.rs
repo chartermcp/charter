@@ -156,11 +156,10 @@ impl UsersArgs {
                 clear_role: false,
                 ..
             } => {
-                return Err(crate::CliError::new(
-                    crate::Code::ArgsMissingRequired,
-                    "nothing to update",
-                )
-                .with_step("Pass --name, --role, or --clear-role."));
+                return Err(
+                    crate::CliError::new(crate::Code::ArgsMissingRequired, "nothing to update")
+                        .with_step("Pass --name, --role, or --clear-role."),
+                );
             }
             UsersCommand::List { .. }
             | UsersCommand::View { .. }
@@ -183,9 +182,7 @@ impl UsersArgs {
         self.preflight(ctx.json)?;
 
         let database_url = crate::settings::database_url()?;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(self.dispatch(ctx, database_url))
     }
 
@@ -200,9 +197,7 @@ impl UsersArgs {
         let accounts = Accounts::new(db);
 
         match &self.command {
-            UsersCommand::List { limit, offset } => {
-                handlers::list(&users, ctx.json, *limit, *offset).await
-            }
+            UsersCommand::List { limit, offset } => handlers::list(&users, ctx.json, *limit, *offset).await,
             UsersCommand::View { email } => handlers::view(&users, ctx.json, email).await,
             UsersCommand::Create {
                 email,
@@ -251,15 +246,9 @@ impl UsersArgs {
                 };
                 handlers::update(&users, &activity, ctx.json, email, name.clone(), role).await
             }
-            UsersCommand::Enable { email } => {
-                handlers::set_banned(&users, &activity, ctx.json, email, false).await
-            }
-            UsersCommand::Disable { email } => {
-                handlers::set_banned(&users, &activity, ctx.json, email, true).await
-            }
-            UsersCommand::Delete { email, .. } => {
-                handlers::delete(&users, &activity, ctx.json, email).await
-            }
+            UsersCommand::Enable { email } => handlers::set_banned(&users, &activity, ctx.json, email, false).await,
+            UsersCommand::Disable { email } => handlers::set_banned(&users, &activity, ctx.json, email, true).await,
+            UsersCommand::Delete { email, .. } => handlers::delete(&users, &activity, ctx.json, email).await,
         }
     }
 }
@@ -318,24 +307,15 @@ impl Partial {
     }
 
     const fn missing_arg(&self) -> &'static str {
-        if self.email.is_none() {
-            "--email"
-        } else {
-            "--name"
-        }
+        if self.email.is_none() { "--email" } else { "--name" }
     }
 
-    fn prompt(
-        self,
-        reader: &mut dyn BufRead,
-        writer: &mut dyn Write,
-    ) -> crate::Result<(String, String)> {
+    fn prompt(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<(String, String)> {
         let email = match self.email {
             Some(given) => given,
             None => interactive::ask(
-                Ask::text("Email").validate(|value: &String| {
-                    kernel::validation::rules::email(value).map_err(|(_, why)| why)
-                }),
+                Ask::text("Email")
+                    .validate(|value: &String| kernel::validation::rules::email(value).map_err(|(_, why)| why)),
                 reader,
                 writer,
             )?,

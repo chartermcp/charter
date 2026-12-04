@@ -80,13 +80,10 @@ pub(crate) enum CallbackOutcome {
     Reject,
 }
 
-pub(crate) async fn authorize(
-    state: &AppState,
-    query: &AuthorizeQuery,
-) -> Result<AuthorizeOutcome, SsoFlowError> {
+pub(crate) async fn authorize(state: &AppState, query: &AuthorizeQuery) -> Result<AuthorizeOutcome, SsoFlowError> {
     let provider = resolve_provider(state, query).await?;
-    let redirect_to = resolve_redirect(state.auth().config(), query.callback_url.as_deref())
-        .map_err(SsoFlowError::BadRequest)?;
+    let redirect_to =
+        resolve_redirect(state.auth().config(), query.callback_url.as_deref()).map_err(SsoFlowError::BadRequest)?;
     let discovery = fetch_discovery(&provider.issuer)
         .await
         .map_err(|err| SsoFlowError::BadRequest(format!("oidc discovery failed: {err}")))?;
@@ -98,9 +95,7 @@ pub(crate) async fn authorize(
         state.auth().config().base_url.trim_end_matches('/')
     );
     let Ok(mut location) = url::Url::parse(&discovery.authorization) else {
-        return Err(SsoFlowError::BadRequest(
-            "invalid authorization_endpoint".to_owned(),
-        ));
+        return Err(SsoFlowError::BadRequest("invalid authorization_endpoint".to_owned()));
     };
     {
         let mut q = location.query_pairs_mut();
@@ -137,9 +132,7 @@ pub(crate) async fn callback(
         return Ok(CallbackOutcome::Reject);
     };
     let Some(cookie) = saved else {
-        return Err(SsoFlowError::BadRequest(
-            "missing oauth state cookie".to_owned(),
-        ));
+        return Err(SsoFlowError::BadRequest("missing oauth state cookie".to_owned()));
     };
     if cookie.csrf != csrf {
         return Ok(CallbackOutcome::Reject);
@@ -195,14 +188,9 @@ pub(crate) async fn callback(
         .unwrap_or_default()
         .to_ascii_lowercase();
     if email.is_empty() {
-        return Err(SsoFlowError::BadRequest(
-            "userinfo missing email".to_owned(),
-        ));
+        return Err(SsoFlowError::BadRequest("userinfo missing email".to_owned()));
     }
-    let email_verified = profile
-        .get("email_verified")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let email_verified = profile.get("email_verified").and_then(Value::as_bool).unwrap_or(false);
     if !email_verified {
         return Err(SsoFlowError::BadRequest(
             "identity provider did not verify the email address".to_owned(),
@@ -213,15 +201,11 @@ pub(crate) async fn callback(
             "email domain is not allowed for this sso provider".to_owned(),
         ));
     }
-    let name = profile.get("name").and_then(Value::as_str).map_or_else(
-        || email.split('@').next().unwrap_or("user").to_owned(),
-        str::to_owned,
-    );
-    let subject = profile
-        .get("sub")
+    let name = profile
+        .get("name")
         .and_then(Value::as_str)
-        .unwrap_or(&email)
-        .to_owned();
+        .map_or_else(|| email.split('@').next().unwrap_or("user").to_owned(), str::to_owned);
+    let subject = profile.get("sub").and_then(Value::as_str).unwrap_or(&email).to_owned();
 
     let users = Users::new(state.db());
     let accounts = Accounts::new(state.db());
@@ -230,9 +214,7 @@ pub(crate) async fn callback(
         Ok(Some(account)) => match users.get(account.user_id).await {
             Ok(Some(u)) => u,
             Ok(None) => {
-                return Err(SsoFlowError::Internal(
-                    "sso account user missing".to_owned(),
-                ));
+                return Err(SsoFlowError::Internal("sso account user missing".to_owned()));
             }
             Err(err) => return Err(SsoFlowError::from(err)),
         },
@@ -317,8 +299,8 @@ pub(crate) async fn callback(
         return Err(SsoFlowError::from(err));
     }
 
-    let redirect_to = resolve_redirect(state.auth().config(), Some(&cookie.redirect_to))
-        .map_err(SsoFlowError::BadRequest)?;
+    let redirect_to =
+        resolve_redirect(state.auth().config(), Some(&cookie.redirect_to)).map_err(SsoFlowError::BadRequest)?;
 
     Ok(CallbackOutcome::Redirect {
         location: redirect_to,
@@ -327,10 +309,7 @@ pub(crate) async fn callback(
     })
 }
 
-async fn resolve_provider(
-    state: &AppState,
-    query: &AuthorizeQuery,
-) -> Result<SsoProviderRow, SsoFlowError> {
+async fn resolve_provider(state: &AppState, query: &AuthorizeQuery) -> Result<SsoProviderRow, SsoFlowError> {
     if let Some(org_id) = query.org_id {
         return match SsoProviders::new(state.db()).get_for_org(org_id).await {
             Ok(Some(p)) if p.enabled => Ok(p),
@@ -346,24 +325,16 @@ async fn resolve_provider(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| SsoFlowError::BadRequest("domain or org_id is required".to_owned()))?;
-    match SsoProviders::new(state.db())
-        .find_by_email_domain(domain)
-        .await
-    {
+    match SsoProviders::new(state.db()).find_by_email_domain(domain).await {
         Ok(Some(p)) => Ok(p),
-        Ok(None) => Err(SsoFlowError::BadRequest(
-            "no sso provider for that domain".to_owned(),
-        )),
+        Ok(None) => Err(SsoFlowError::BadRequest("no sso provider for that domain".to_owned())),
         Err(err) => Err(SsoFlowError::from(err)),
     }
 }
 
 /// Same trusted-origin rule as social OAuth, plus same-site relative paths
 /// (`/console`) so the console default works without an absolute URL.
-pub(crate) fn resolve_redirect(
-    config: &AuthConfig,
-    requested: Option<&str>,
-) -> Result<String, String> {
+pub(crate) fn resolve_redirect(config: &AuthConfig, requested: Option<&str>) -> Result<String, String> {
     let Some(url) = requested.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok("/console".to_owned());
     };
@@ -386,17 +357,11 @@ fn email_domain_allowed(email: &str, domains: &[String]) -> bool {
         return false;
     };
     let domain = domain.trim().to_ascii_lowercase();
-    !domain.is_empty()
-        && domains
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(&domain))
+    !domain.is_empty() && domains.iter().any(|allowed| allowed.eq_ignore_ascii_case(&domain))
 }
 
 async fn fetch_discovery(issuer: &str) -> Result<OidcDiscovery, String> {
-    let url = format!(
-        "{}/.well-known/openid-configuration",
-        issuer.trim_end_matches('/')
-    );
+    let url = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
     let client = public_client(&url).await?;
     let resp = client
         .get(&url)
@@ -405,9 +370,7 @@ async fn fetch_discovery(issuer: &str) -> Result<OidcDiscovery, String> {
         .map_err(|e| e.to_string())?
         .error_for_status()
         .map_err(|e| e.to_string())?;
-    resp.json::<OidcDiscovery>()
-        .await
-        .map_err(|e| e.to_string())
+    resp.json::<OidcDiscovery>().await.map_err(|e| e.to_string())
 }
 
 async fn exchange_code(
@@ -454,9 +417,7 @@ async fn fetch_userinfo(url: &str, access_token: &str) -> Result<Value, String> 
 /// DNS so a later rebinding cannot reach a private address. Redirects are off
 /// so a 302 cannot hop past the check.
 async fn public_client(url: &str) -> Result<reqwest::Client, String> {
-    let addrs = ssrf::assert_public_url(url)
-        .await
-        .map_err(|e| e.to_string())?;
+    let addrs = ssrf::assert_public_url(url).await.map_err(|e| e.to_string())?;
     let host = url::Url::parse(url)
         .ok()
         .and_then(|parsed| parsed.host_str().map(str::to_owned))
@@ -528,14 +489,8 @@ mod tests {
 
     #[test]
     fn email_domain_must_match_provider_list() {
-        assert!(email_domain_allowed(
-            "alice@acme.com",
-            &["acme.com".to_owned()]
-        ));
-        assert!(!email_domain_allowed(
-            "alice@other.com",
-            &["acme.com".to_owned()]
-        ));
+        assert!(email_domain_allowed("alice@acme.com", &["acme.com".to_owned()]));
+        assert!(!email_domain_allowed("alice@other.com", &["acme.com".to_owned()]));
         assert!(!email_domain_allowed("alice@acme.com", &[]));
     }
 }

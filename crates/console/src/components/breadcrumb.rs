@@ -22,10 +22,7 @@ use topcoat::view::{Attributes, Child, View, attributes, class, component, view}
 /// }
 /// ```
 #[component]
-pub async fn breadcrumb(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn breadcrumb(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <nav aria-label="breadcrumb" class=(attrs.remove("class")) (attrs)>(child)</nav>
     })
@@ -36,10 +33,7 @@ pub async fn breadcrumb(
 /// The steps wrap onto another line rather than overflowing when the trail
 /// outgrows its container.
 #[component]
-pub async fn breadcrumb_list(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn breadcrumb_list(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <ol
             class=(class!(
@@ -56,10 +50,7 @@ pub async fn breadcrumb_list(
 /// One step of a [`breadcrumb_list`], holding a [`breadcrumb_link`] or a
 /// [`breadcrumb_page`].
 #[component]
-pub async fn breadcrumb_item(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn breadcrumb_item(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <li
             class=(class!("inline-flex items-center gap-2", attrs.remove("class")))
@@ -72,10 +63,7 @@ pub async fn breadcrumb_item(
 
 /// A link to an ancestor page. Pass its destination as `href` in `attrs`.
 #[component]
-pub async fn breadcrumb_link(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn breadcrumb_link(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <a
             class=(class!(
@@ -93,10 +81,7 @@ pub async fn breadcrumb_link(
 ///
 /// Renders with `aria-current="page"` and does not navigate.
 #[component]
-pub async fn breadcrumb_page(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn breadcrumb_page(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <span
             aria-current="page"

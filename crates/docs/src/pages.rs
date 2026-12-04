@@ -10,20 +10,16 @@ use topcoat::view::{View, attributes, component, view};
 use crate::build;
 use crate::components::badge::{BadgeVariant, badge};
 use crate::components::breadcrumb::{
-    breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page,
-    breadcrumb_separator,
+    breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page, breadcrumb_separator,
 };
 use crate::components::button::{ButtonSize, ButtonVariant, button_variants};
 use crate::components::card::{card, card_content, card_header};
 use crate::components::separator::{SeparatorOrientation, separator};
 use crate::components::sidebar::{
-    SidebarCollapsible, sidebar, sidebar_content, sidebar_group, sidebar_group_content,
-    sidebar_group_label, sidebar_header, sidebar_inset, sidebar_menu, sidebar_menu_button,
-    sidebar_menu_item, sidebar_provider,
+    SidebarCollapsible, sidebar, sidebar_content, sidebar_group, sidebar_group_content, sidebar_group_label,
+    sidebar_header, sidebar_inset, sidebar_menu, sidebar_menu_button, sidebar_menu_item, sidebar_provider,
 };
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::error::DocsError;
 use crate::load::Loaded;
 use crate::loaded::request_loaded;
@@ -566,11 +562,7 @@ async fn toc_aside(items: &[TocItem]) -> Result<impl View> {
 
 fn current_key(path: &str) -> Option<String> {
     let rest = path.trim_start_matches("/docs").trim_matches('/');
-    if rest.is_empty() {
-        None
-    } else {
-        Some(rest.to_owned())
-    }
+    if rest.is_empty() { None } else { Some(rest.to_owned()) }
 }
 
 fn mark(items: Vec<NavItem>, current: Option<&str>) -> Vec<NavItem> {
@@ -588,12 +580,10 @@ fn toc_for(loaded: &Loaded, path: &str) -> Vec<TocItem> {
         return build::landing_toc();
     };
     if let Some(slug) = rest.strip_prefix("auth/") {
-        return build::auth_page(&loaded.spec, slug)
-            .map_or(Vec::new(), |doc| build::auth_toc(&doc));
+        return build::auth_page(&loaded.spec, slug).map_or(Vec::new(), |doc| build::auth_toc(&doc));
     }
     if let Some(slug) = rest.strip_prefix("registry/") {
-        return build::registry_page(&loaded.spec, slug)
-            .map_or(Vec::new(), |doc| build::registry_toc(&doc));
+        return build::registry_page(&loaded.spec, slug).map_or(Vec::new(), |doc| build::registry_toc(&doc));
     }
     if rest == "mcp" {
         return build::mcp_page(&loaded.spec).map_or(Vec::new(), |doc| build::mcp_toc(&doc));

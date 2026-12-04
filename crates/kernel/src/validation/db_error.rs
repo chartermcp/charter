@@ -236,10 +236,7 @@ fn unique_detail(constraint: Option<&str>, detail: Option<&str>) -> String {
         Some(columns) if columns.len() == 1 => {
             format!("the value for `{}` is already in use", columns[0])
         }
-        Some(columns) => format!(
-            "a record with the same {} already exists",
-            columns.join(", ")
-        ),
+        Some(columns) => format!("a record with the same {} already exists", columns.join(", ")),
         None => constraint.map_or_else(
             || "a record with the same unique value already exists".to_owned(),
             |c| format!("a record already exists with this value for `{c}`"),
@@ -265,7 +262,8 @@ mod tests {
     use super::{DbFailure, map_db_failure, parse_key_columns};
     use crate::validation::codes;
     const UNIQUE_DETAIL: &str = "Key (email)=(victim@example.com) already exists.";
-    const FK_DETAIL: &str = r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#;
+    const FK_DETAIL: &str =
+        r#"Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table "resources"."#;
 
     #[test]
     fn parse_key_columns_reads_a_single_column() {
@@ -285,18 +283,13 @@ mod tests {
 
     #[test]
     fn parse_key_columns_reads_a_foreign_key_line() {
-        assert_eq!(
-            parse_key_columns(FK_DETAIL),
-            Some(vec!["resource_id".to_owned()])
-        );
+        assert_eq!(parse_key_columns(FK_DETAIL), Some(vec!["resource_id".to_owned()]));
     }
 
     #[test]
     fn parse_key_columns_reduces_a_jsonb_expression_index_to_its_key() {
         assert_eq!(
-            parse_key_columns(
-                "Key ((data ->> 'email'::text))=(victim@example.com) already exists."
-            ),
+            parse_key_columns("Key ((data ->> 'email'::text))=(victim@example.com) already exists."),
             Some(vec!["email".to_owned()])
         );
     }
@@ -337,10 +330,7 @@ mod tests {
             constraint: None,
             detail: Some("Key (resource_id, name)=(abc, title) already exists."),
         });
-        assert_eq!(
-            error.detail,
-            "a record with the same resource_id, name already exists"
-        );
+        assert_eq!(error.detail, "a record with the same resource_id, name already exists");
         assert!(error.source.is_none());
     }
 
@@ -350,10 +340,7 @@ mod tests {
             constraint: None,
             detail: None,
         });
-        assert_eq!(
-            error.detail,
-            "a record with the same unique value already exists"
-        );
+        assert_eq!(error.detail, "a record with the same unique value already exists");
     }
 
     #[test]
@@ -364,18 +351,13 @@ mod tests {
         });
         assert_eq!(status, 422);
         assert_eq!(error.code, codes::FOREIGN_KEY_VIOLATION);
-        assert_eq!(
-            error.detail,
-            "the referenced record for `resource_id` does not exist"
-        );
+        assert_eq!(error.detail, "the referenced record for `resource_id` does not exist");
         assert!(!error.detail.contains("8c3e2f1a"));
     }
 
     #[test]
     fn a_not_null_violation_is_a_missing_field_pointing_at_the_column() {
-        let (status, error) = map_db_failure(&DbFailure::NotNull {
-            column: Some("title"),
-        });
+        let (status, error) = map_db_failure(&DbFailure::NotNull { column: Some("title") });
         assert_eq!(status, 422);
         assert_eq!(error.code, codes::MISSING_FIELD);
         assert_eq!(error.detail, "`title` is required");
@@ -444,21 +426,9 @@ mod tests {
                 422_u16,
                 codes::FOREIGN_KEY_VIOLATION,
             ),
-            (
-                DbFailure::NotNull { column: None },
-                422_u16,
-                codes::MISSING_FIELD,
-            ),
-            (
-                DbFailure::Check { constraint: None },
-                422_u16,
-                codes::CHECK_VIOLATION,
-            ),
-            (
-                DbFailure::ReservedName("metadata_x"),
-                422_u16,
-                codes::RESERVED_PREFIX,
-            ),
+            (DbFailure::NotNull { column: None }, 422_u16, codes::MISSING_FIELD),
+            (DbFailure::Check { constraint: None }, 422_u16, codes::CHECK_VIOLATION),
+            (DbFailure::ReservedName("metadata_x"), 422_u16, codes::RESERVED_PREFIX),
             (DbFailure::Internal, 500_u16, codes::INTERNAL_ERROR),
         ];
         for (failure, expected_status, expected_code) in cases {

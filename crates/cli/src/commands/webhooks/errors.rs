@@ -41,10 +41,7 @@ mod tests {
         let rendered = render(err);
 
         assert_eq!(rendered.code(), Code::DbConflict);
-        assert_eq!(
-            rendered.summary(),
-            "a webhook named `posts-hook` already exists"
-        );
+        assert_eq!(rendered.summary(), "a webhook named `posts-hook` already exists");
     }
 
     #[test]

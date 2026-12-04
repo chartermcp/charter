@@ -230,10 +230,7 @@ async fn connect_postgres(options: &ConnectOptions) -> Result<PgPool> {
         pool_options = pool_options.acquire_timeout(connect_timeout);
     }
 
-    pool_options
-        .connect_with(connect_options)
-        .await
-        .map_err(Into::into)
+    pool_options.connect_with(connect_options).await.map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -275,10 +272,7 @@ mod tests {
     #[test]
     fn converts_from_borrowed_and_owned_urls() {
         assert_eq!(ConnectOptions::from(URL), ConnectOptions::new(URL));
-        assert_eq!(
-            ConnectOptions::from(URL.to_owned()),
-            ConnectOptions::new(URL)
-        );
+        assert_eq!(ConnectOptions::from(URL.to_owned()), ConnectOptions::new(URL));
     }
 
     #[test]

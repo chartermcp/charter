@@ -8,9 +8,7 @@ use crate::validation::{ParamError, codes};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::{
-    ResourceService, filters, pick_permission, project_fields, relations, to_resource_object,
-};
+use super::{ResourceService, filters, pick_permission, project_fields, relations, to_resource_object};
 use crate::v1::actor::Actor;
 use crate::v1::context::{Action, ResourceContext};
 use crate::v1::include_query::IncludeTree;
@@ -139,11 +137,7 @@ pub(super) async fn materialize_includes(
         if !planned.cardinality.is_to_many() {
             continue;
         }
-        let fields: Vec<String> = planned
-            .allowed_fields
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
+        let fields: Vec<String> = planned.allowed_fields.iter().map(|f| f.name.clone()).collect();
         // Collect parent ids from the correct resource (root or nested to-one).
         let mut parent_ids: Vec<Uuid> = Vec::new();
         for row in rows.iter() {
@@ -282,10 +276,7 @@ async fn plan_relation(
     let field = frame
         .allowed_fields
         .iter()
-        .find(|f| {
-            f.name == relation_name
-                || f.relation().and_then(|rel| rel.name).as_deref() == Some(relation_name)
-        })
+        .find(|f| f.name == relation_name || f.relation().and_then(|rel| rel.name).as_deref() == Some(relation_name))
         .ok_or_else(|| {
             StepError::Bad(bad(format!(
                 "include {relation_name:?} is not a readable relation of {:?}",
@@ -309,10 +300,7 @@ async fn plan_relation(
     })?;
 
     match &rel.cardinality {
-        Cardinality::ManyToOne
-        | Cardinality::OneToOne
-        | Cardinality::OneToMany
-        | Cardinality::ManyToMany => {}
+        Cardinality::ManyToOne | Cardinality::OneToOne | Cardinality::OneToMany | Cardinality::ManyToMany => {}
         Cardinality::Unknown(other) => {
             return Err(StepError::Bad(bad(format!(
                 "relation {relation_name:?} of {:?} has unsupported cardinality `{other}`",
@@ -329,11 +317,7 @@ async fn plan_relation(
             .find(target_type)
             .await
             .map_err(|e| StepError::Fatal(format!("load target {target_type:?}: {e}")))?
-            .ok_or_else(|| {
-                StepError::Bad(bad(format!(
-                    "include target resource {target_type:?} does not exist"
-                )))
-            })?;
+            .ok_or_else(|| StepError::Bad(bad(format!("include target resource {target_type:?} does not exist"))))?;
         walk.cache.insert(target_type.to_owned(), loaded);
     }
     let target = &walk.cache[target_type];
@@ -347,12 +331,11 @@ async fn plan_relation(
     })?;
     let allowed = project_fields(&target.fields, &perm.fields);
 
-    let (blocked, scope_filters) =
-        match filters::filters_to_db(perm.filters.as_ref(), walk.actor, &target.fields) {
-            filters::DbFilterOutcome::AllowAll => (false, Vec::new()),
-            filters::DbFilterOutcome::MatchNone => (true, Vec::new()),
-            filters::DbFilterOutcome::Filters(filters) => (false, filters),
-        };
+    let (blocked, scope_filters) = match filters::filters_to_db(perm.filters.as_ref(), walk.actor, &target.fields) {
+        filters::DbFilterOutcome::AllowAll => (false, Vec::new()),
+        filters::DbFilterOutcome::MatchNone => (true, Vec::new()),
+        filters::DbFilterOutcome::Filters(filters) => (false, filters),
+    };
     let fields: Vec<String> = allowed.iter().map(|field| field.name.clone()).collect();
     let target_owned = target_type.to_owned();
     let alias_index = *walk.aliases;

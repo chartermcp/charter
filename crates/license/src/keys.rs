@@ -89,11 +89,7 @@ pub fn parse_trusted_keys(raw: &str) -> Result<Vec<TrustedKey>, LicenseError> {
 /// Returns an error when the operating system cannot supply random bytes.
 pub fn generate_signer(kid: impl Into<String>) -> Result<Signer, LicenseError> {
     let pair = AsymmetricKeyPair::<V4>::generate().map_err(|_| LicenseError::Invalid)?;
-    let secret = pair
-        .secret
-        .as_bytes()
-        .try_into()
-        .map_err(|_| LicenseError::Invalid)?;
+    let secret = pair.secret.as_bytes().try_into().map_err(|_| LicenseError::Invalid)?;
     Signer::from_secret(kid.into(), secret)
 }
 
@@ -118,10 +114,7 @@ mod tests {
 
     #[test]
     fn env_keys_can_replace_a_kid() {
-        let keys = trusted_keys(Some(
-            "charter-license-1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        ))
-        .unwrap();
+        let keys = trusted_keys(Some("charter-license-1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")).unwrap();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].public_key, [0u8; 32]);
     }

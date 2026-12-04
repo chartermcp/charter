@@ -69,10 +69,7 @@ pub(crate) fn binding_input(b: &FieldBinding) -> crate::types::AttachFieldInput 
 /// unlike the camelCase `GeneratedFrom` derives for TOML.
 pub(crate) fn generated_from_value(g: &GeneratedFrom) -> Value {
     let mut obj = serde_json::Map::new();
-    obj.insert(
-        "source_field".to_owned(),
-        Value::String(g.source_field.clone()),
-    );
+    obj.insert("source_field".to_owned(), Value::String(g.source_field.clone()));
     obj.insert("transform".to_owned(), Value::String(g.transform.clone()));
     if let Some(prefix) = &g.prefix {
         obj.insert("prefix".to_owned(), Value::String(prefix.clone()));
@@ -86,10 +83,7 @@ pub(crate) fn generated_from_value(g: &GeneratedFrom) -> Value {
 /// Converts a `Permission` into `CreatePermissionInput`, filling in the
 /// resolved `resource_id` (see the module doc for why this isn't a `From`
 /// impl).
-pub(crate) fn permission_input(
-    p: &Permission,
-    resource_id: Uuid,
-) -> crate::types::CreatePermissionInput {
+pub(crate) fn permission_input(p: &Permission, resource_id: Uuid) -> crate::types::CreatePermissionInput {
     crate::types::CreatePermissionInput {
         resource_id,
         role: p.role.clone(),
@@ -270,9 +264,7 @@ mod tests {
         );
         assert_eq!(
             input.checks,
-            Some(vec![
-                json!({ "field": "author_id", "operator": "eq", "claim": "id" })
-            ])
+            Some(vec![json!({ "field": "author_id", "operator": "eq", "claim": "id" })])
         );
     }
 
@@ -308,8 +300,8 @@ mod tests {
             fields: vec![],
         };
         let input = crate::types::CreateResourceInput::from(&r);
-        let err = crate::registry::Resources::validate_shape(&input)
-            .expect_err("hyphenated name is not identifier-safe");
+        let err =
+            crate::registry::Resources::validate_shape(&input).expect_err("hyphenated name is not identifier-safe");
         assert!(
             err.errors
                 .iter()
@@ -349,8 +341,7 @@ mod tests {
             relations: None,
         };
         let input = super::field_input(&f);
-        let err = crate::registry::Fields::validate_shape(&input)
-            .expect_err("enum type with no enumValues is invalid");
+        let err = crate::registry::Fields::validate_shape(&input).expect_err("enum type with no enumValues is invalid");
         assert!(
             err.errors
                 .iter()
@@ -370,11 +361,7 @@ mod tests {
 
             let sibling_names: Vec<&str> = r.fields.iter().map(|b| b.field.as_str()).collect();
             for b in &r.fields {
-                let siblings: Vec<&str> = sibling_names
-                    .iter()
-                    .copied()
-                    .filter(|name| *name != b.field)
-                    .collect();
+                let siblings: Vec<&str> = sibling_names.iter().copied().filter(|name| *name != b.field).collect();
                 let input = super::binding_input(b);
                 crate::registry::ResourceFields::validate_shape(&input, &siblings)
                     .unwrap_or_else(|e| panic!("binding `{}.{}`: {:?}", r.name, b.field, e.errors));
@@ -401,40 +388,36 @@ mod tests {
                 .find(|r| r.name == p.resource_name)
                 .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
                 .unwrap_or_default();
-            crate::registry::Permissions::validate_shape_with_fields(&input, &known)
-                .unwrap_or_else(|e| {
-                    panic!(
-                        "permission `{} {} {}`: {:?}",
-                        p.resource_name,
-                        p.role,
-                        p.action.as_str(),
-                        e.errors
-                    )
-                });
+            crate::registry::Permissions::validate_shape_with_fields(&input, &known).unwrap_or_else(|e| {
+                panic!(
+                    "permission `{} {} {}`: {:?}",
+                    p.resource_name,
+                    p.role,
+                    p.action.as_str(),
+                    e.errors
+                )
+            });
         }
     }
 
     #[test]
     fn homes_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_toml(include_str!("../../../../examples/homes.toml"))
-                .expect("parse toml");
+            crate::registry_config::from_toml(include_str!("../../../../examples/homes.toml")).expect("parse toml");
         assert_config_validates(&cfg);
     }
 
     #[test]
     fn config_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_toml(include_str!("../../../../examples/config.toml"))
-                .expect("parse toml");
+            crate::registry_config::from_toml(include_str!("../../../../examples/config.toml")).expect("parse toml");
         assert_config_validates(&cfg);
     }
 
     #[test]
     fn pocket_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_toml(include_str!("../../../../examples/pocket.toml"))
-                .expect("parse toml");
+            crate::registry_config::from_toml(include_str!("../../../../examples/pocket.toml")).expect("parse toml");
         assert_config_validates(&cfg);
     }
 }

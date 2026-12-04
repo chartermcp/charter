@@ -12,9 +12,7 @@ use uuid::Uuid;
 use crate::ledger::Activity;
 use crate::registry::RegistryError;
 use crate::registry::audit;
-use crate::registry::rules::{
-    LONG_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX, check_field_shape, is_standard_column,
-};
+use crate::registry::rules::{LONG_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX, check_field_shape, is_standard_column};
 
 /// Validate-then-persist wrapper over [`crate::db::Fields`].
 #[derive(Clone)]
@@ -53,8 +51,7 @@ impl Fields {
     /// Validate `input`, shape the jsonb columns, then insert.
     pub async fn create(&self, input: CreateFieldInput) -> Result<FieldRow, RegistryError> {
         Self::validate_create(&input)?;
-        self.ensure_relation_target(input.relations.as_ref())
-            .await?;
+        self.ensure_relation_target(input.relations.as_ref()).await?;
 
         let row = self.repo.create(input.try_into()?).await?;
         audit::wrote(
@@ -75,11 +72,7 @@ impl Fields {
     /// Needs a read first (unlike other `create`/`update` methods here)
     /// because `enum_values`/`relations` must be checked against the type
     /// the row will have *after* the write.
-    pub async fn update(
-        &self,
-        id: Uuid,
-        input: UpdateFieldInput,
-    ) -> Result<Option<FieldRow>, RegistryError> {
+    pub async fn update(&self, id: Uuid, input: UpdateFieldInput) -> Result<Option<FieldRow>, RegistryError> {
         let Some(existing) = self.repo.get(id).await? else {
             return Ok(None);
         };
@@ -132,21 +125,16 @@ impl Fields {
         );
 
         if let Some(d) = input.display_name.as_set() {
-            v.check("display_name", &d.as_str(), |s| {
-                max_length(s, SHORT_TEXT_MAX)
-            });
+            v.check("display_name", &d.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
         }
         if let Some(d) = input.description.as_set() {
             v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
         }
         if let Some(ct) = input.content_type.as_set() {
-            v.check("content_type", &ct.as_str(), |s| {
-                max_length(s, SHORT_TEXT_MAX)
-            });
+            v.check("content_type", &ct.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
         }
         v.finish()?;
-        self.ensure_relation_target(effective_relations.as_ref())
-            .await?;
+        self.ensure_relation_target(effective_relations.as_ref()).await?;
 
         let row = self.repo.update(id, input.try_into()?).await?;
         if let Some(row) = &row {
@@ -205,9 +193,7 @@ impl Fields {
     /// input.
     fn validate_create(input: &CreateFieldInput) -> Result<(), ValidationErrors> {
         let mut v = Validator::new();
-        v.check("type", &input.field_type.as_str(), |s| {
-            one_of(s, FieldType::ALL)
-        });
+        v.check("type", &input.field_type.as_str(), |s| one_of(s, FieldType::ALL));
         push_shape_errors(&mut v, input);
         v.finish()
     }
@@ -259,17 +245,13 @@ fn push_shape_errors(v: &mut Validator, input: &CreateFieldInput) {
     );
 
     if let Some(d) = &input.display_name {
-        v.check("display_name", &d.as_str(), |s| {
-            max_length(s, SHORT_TEXT_MAX)
-        });
+        v.check("display_name", &d.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
     }
     if let Some(d) = &input.description {
         v.check("description", &d.as_str(), |s| max_length(s, LONG_TEXT_MAX));
     }
     if let Some(ct) = &input.content_type {
-        v.check("content_type", &ct.as_str(), |s| {
-            max_length(s, SHORT_TEXT_MAX)
-        });
+        v.check("content_type", &ct.as_str(), |s| max_length(s, SHORT_TEXT_MAX));
     }
 }
 
@@ -304,9 +286,7 @@ mod tests {
         };
         let err = Fields::validate_shape(&input).expect_err("blank name is invalid");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "name" && e.code == "required"),
+            err.errors.iter().any(|e| e.field == "name" && e.code == "required"),
             "{:?}",
             err.errors
         );
@@ -320,9 +300,7 @@ mod tests {
         };
         let err = Fields::validate_shape(&input).expect_err("64 chars exceeds NAME_MAX");
         assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "name" && e.code == "max_length"),
+            err.errors.iter().any(|e| e.field == "name" && e.code == "max_length"),
             "{:?}",
             err.errors
         );
@@ -368,13 +346,10 @@ mod tests {
                 ..valid()
             };
 
-            let err = Fields::validate_shape(&input)
-                .expect_err("a field named after a column is never read back");
+            let err = Fields::validate_shape(&input).expect_err("a field named after a column is never read back");
 
             assert!(
-                err.errors
-                    .iter()
-                    .any(|e| e.field == "name" && e.code == "reserved"),
+                err.errors.iter().any(|e| e.field == "name" && e.code == "reserved"),
                 "{reserved}: {:?}",
                 err.errors
             );

@@ -6,9 +6,7 @@
 
 pub(crate) mod postgres;
 
-pub(crate) use postgres::{
-    run_count, run_delete, run_list, run_scope_admits, run_scope_rejects_any, run_update,
-};
+pub(crate) use postgres::{run_count, run_delete, run_list, run_scope_admits, run_scope_rejects_any, run_update};
 
 use crate::db::list_query::is_safe_field_name;
 use crate::db::{DatabaseError, DatabaseResult, DbRead};
@@ -53,9 +51,7 @@ pub(crate) fn check_read(read: &DbRead) -> DatabaseResult<()> {
         }
     }
     if !read.with_total && read.id.is_none() {
-        return Err(DatabaseError::Internal(
-            "show read is missing an id".to_owned(),
-        ));
+        return Err(DatabaseError::Internal("show read is missing an id".to_owned()));
     }
     Ok(())
 }

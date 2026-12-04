@@ -38,18 +38,12 @@ struct KeyRevoked {
 /// Look up a key owner by email, turning "no such user" into a clear error
 /// rather than a silent no-op. `ls_command` is what the caller offers as the
 /// way to see which emails exist.
-pub(crate) async fn require_user(
-    users: &Users,
-    email: &str,
-    ls_command: &str,
-) -> crate::Result<UserRow> {
+pub(crate) async fn require_user(users: &Users, email: &str, ls_command: &str) -> crate::Result<UserRow> {
     users
         .find_by_email(email)
         .await
         .map_err(crate::CliError::from)?
-        .ok_or_else(|| {
-            crate::CliError::not_found(format!("no user with email `{email}`"), ls_command)
-        })
+        .ok_or_else(|| crate::CliError::not_found(format!("no user with email `{email}`"), ls_command))
 }
 
 pub(crate) fn parse_rfc3339(s: &str) -> Result<DateTime<Utc>, String> {
@@ -114,10 +108,7 @@ pub(crate) async fn handle_key_list(
     ls_command: &str,
 ) -> crate::Result<()> {
     let user = require_user(users, email, ls_command).await?;
-    let rows = keys
-        .list_for_user(user.id)
-        .await
-        .map_err(crate::CliError::from)?;
+    let rows = keys.list_for_user(user.id).await.map_err(crate::CliError::from)?;
 
     if json {
         let payload: Vec<KeyListItem<'_>> = rows
@@ -158,10 +149,7 @@ pub(crate) async fn handle_key_revoke(
 ) -> crate::Result<()> {
     let deleted = keys.delete(id).await.map_err(crate::CliError::from)?;
     if !deleted {
-        return Err(crate::CliError::not_found(
-            format!("no key with id {id}"),
-            ls_command,
-        ));
+        return Err(crate::CliError::not_found(format!("no key with id {id}"), ls_command));
     }
     crate::audit::api_key_id(activity, id).await;
     note(

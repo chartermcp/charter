@@ -22,7 +22,7 @@ wins when flexibility is not needed.
 
 ## Formatting
 
-`rustfmt.toml` at the repo root sets `max_width = 100`. Do not hand-format
+`rustfmt.toml` at the repo root sets `max_width = 120`. Do not hand-format
 around that, and do not use `#[rustfmt::skip]` for taste. Skip only for
 deliberate alignment or generated code.
 

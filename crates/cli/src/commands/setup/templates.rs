@@ -168,10 +168,7 @@ mod tests {
     fn compose_uses_the_slug_for_postgres_credentials() {
         let compose = render_compose("dublin_rentals");
 
-        assert!(
-            compose.contains("POSTGRES_USER: dublin_rentals"),
-            "{compose}"
-        );
+        assert!(compose.contains("POSTGRES_USER: dublin_rentals"), "{compose}");
         assert!(compose.contains("POSTGRES_DB: dublin_rentals"), "{compose}");
     }
 
@@ -200,10 +197,7 @@ mod tests {
 
     #[test]
     fn env_declares_the_development_environment() {
-        assert!(
-            render_env("Acme", "postgres://acme:acme@localhost:5432/acme")
-                .contains("\nAPP_ENV=development\n")
-        );
+        assert!(render_env("Acme", "postgres://acme:acme@localhost:5432/acme").contains("\nAPP_ENV=development\n"));
     }
 
     /// The generated key must be one the server accepts, and must differ per
@@ -228,10 +222,7 @@ mod tests {
     #[test]
     fn env_pins_base_url_to_port_3000() {
         let env = render_env("Acme", "postgres://acme:acme@localhost:5432/acme");
-        assert!(
-            env.contains("CHARTER_BASE_URL=http://localhost:3000"),
-            "{env}"
-        );
+        assert!(env.contains("CHARTER_BASE_URL=http://localhost:3000"), "{env}");
         assert!(!env.contains("8000"), "{env}");
     }
 }

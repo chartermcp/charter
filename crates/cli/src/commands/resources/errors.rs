@@ -13,8 +13,7 @@ pub(super) fn render_registry_error(err: RegistryError) -> crate::CliError {
 /// (`attach`/`update-field`/`detach`) as a CLI-facing error. `resource` names
 /// the resource the binding belongs to, for the unique-constraint message.
 pub(super) fn render_binding_error(err: RegistryError, resource: &str) -> crate::CliError {
-    let unique =
-        |constraint: &str, _value: Option<&str>| binding_unique_message(constraint, resource);
+    let unique = |constraint: &str, _value: Option<&str>| binding_unique_message(constraint, resource);
     crate::registry_errors::render_registry_error(err, "field binding", Some(&unique))
 }
 
@@ -27,9 +26,7 @@ fn binding_unique_message(constraint: &str, resource: &str) -> Option<String> {
     if constraint != "metadata_resource_fields_resource_id_field_id_key" {
         return None;
     }
-    Some(format!(
-        "that field is already bound to resource `{resource}`"
-    ))
+    Some(format!("that field is already bound to resource `{resource}`"))
 }
 
 /// `resources_name_key` gets a name-shaped message because

@@ -35,12 +35,7 @@ pub(super) async fn view(webhooks: &Webhooks, json: bool, name: &str) -> crate::
     }
 }
 
-pub(super) async fn create(
-    webhooks: &Webhooks,
-    activity: &Activity,
-    json: bool,
-    draft: Draft,
-) -> crate::Result<()> {
+pub(super) async fn create(webhooks: &Webhooks, activity: &Activity, json: bool, draft: Draft) -> crate::Result<()> {
     validate::create(&draft).map_err(errors::invalid)?;
     let retry_config = draft
         .retry
@@ -149,12 +144,7 @@ pub(super) async fn set_enabled(
     changed(json, &updated)
 }
 
-pub(super) async fn delete(
-    webhooks: &Webhooks,
-    activity: &Activity,
-    json: bool,
-    name: &str,
-) -> crate::Result<()> {
+pub(super) async fn delete(webhooks: &Webhooks, activity: &Activity, json: bool, name: &str) -> crate::Result<()> {
     let row = require(webhooks, name).await?;
     let deleted = webhooks.delete(row.id).await.map_err(errors::render)?;
     if !deleted {

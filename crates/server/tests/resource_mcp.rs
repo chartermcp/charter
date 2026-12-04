@@ -45,9 +45,7 @@ fn test_auth_config(base_url: &str) -> server::AuthConfig {
 async fn spawn_with_resource_mcp(state: server::AppState) -> String {
     let under_v1 = Some(server::mcp_api_router(&state));
     let app = server::router_with_v1_extra(state, under_v1);
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind ephemeral port");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral port");
     let address = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
         axum::serve(
@@ -99,8 +97,7 @@ async fn v1_mcp_tool_call_with_crt_key_succeeds_authorization() {
     .await;
 
     let widget_id = {
-        let database: Arc<dyn kernel::db::Database> =
-            Arc::new(kernel::db::Postgres::new(db.pool.clone()));
+        let database: Arc<dyn kernel::db::Database> = Arc::new(kernel::db::Postgres::new(db.pool.clone()));
         database
             .insert("widgets", &json!({"name": "Widget One"}))
             .await
@@ -217,8 +214,7 @@ async fn v1_mcp_tool_call_rejects_other_users_crt_key_on_session() {
     .await;
 
     let widget_id = {
-        let database: Arc<dyn kernel::db::Database> =
-            Arc::new(kernel::db::Postgres::new(db.pool.clone()));
+        let database: Arc<dyn kernel::db::Database> = Arc::new(kernel::db::Postgres::new(db.pool.clone()));
         database
             .insert("widgets", &json!({"name": "Widget One"}))
             .await
@@ -294,11 +290,7 @@ async fn v1_mcp_tool_call_rejects_other_users_crt_key_on_session() {
     .await;
     let mismatched_status = mismatched.status();
     let mismatched_body = mismatched.text().await.expect("body");
-    assert_eq!(
-        mismatched_status,
-        reqwest::StatusCode::OK,
-        "{mismatched_body}"
-    );
+    assert_eq!(mismatched_status, reqwest::StatusCode::OK, "{mismatched_body}");
     assert!(
         mismatched_body.contains("does not match this MCP session"),
         "user B must not act as session owner A, got: {mismatched_body}"

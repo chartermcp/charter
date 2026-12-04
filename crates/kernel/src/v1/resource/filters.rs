@@ -16,11 +16,7 @@ pub(super) fn resolve_claim(claim: &str, actor: Option<&Actor>) -> Option<Value>
 
 /// Translate a permission's `filters` into SQL predicates for this caller.
 #[must_use]
-pub fn filters_to_db(
-    filters: Option<&Value>,
-    actor: Option<&Actor>,
-    fields: &[ResourceField],
-) -> DbFilterOutcome {
+pub fn filters_to_db(filters: Option<&Value>, actor: Option<&Actor>, fields: &[ResourceField]) -> DbFilterOutcome {
     let claims = actor.map(|p| -> &dyn authz::Claims { p });
     authz::filters_to_db(filters, claims, fields)
 }

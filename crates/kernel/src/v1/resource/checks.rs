@@ -42,30 +42,18 @@ pub(super) fn apply_checks(
     let mut v = Validator::new();
     for entry in array {
         let Some(obj) = entry.as_object() else {
-            v.push(
-                "checks",
-                "invalid_check",
-                "permission check must be an object",
-            );
+            v.push("checks", "invalid_check", "permission check must be an object");
             continue;
         };
         let Some(field) = obj.get("field").and_then(Value::as_str) else {
-            v.push(
-                "checks",
-                "invalid_check",
-                "permission check is missing `field`",
-            );
+            v.push("checks", "invalid_check", "permission check is missing `field`");
             continue;
         };
         let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
         match operator {
             "eq" => apply_eq_check(&mut v, projected, field, obj, actor),
             "in" => apply_in_check(&mut v, projected, field, obj, written),
-            other => v.push(
-                field,
-                "invalid_check",
-                format!("unsupported check operator `{other}`"),
-            ),
+            other => v.push(field, "invalid_check", format!("unsupported check operator `{other}`")),
         }
     }
     v.finish()
@@ -95,11 +83,7 @@ fn apply_eq_check(
         projected.insert(field.to_owned(), literal.clone());
         return;
     }
-    v.push(
-        field,
-        "invalid_check",
-        "permission check needs `claim` or `value`",
-    );
+    v.push(field, "invalid_check", "permission check needs `claim` or `value`");
 }
 
 fn apply_in_check(
@@ -115,18 +99,10 @@ fn apply_in_check(
     let Some(allowed) = obj.get("values").and_then(Value::as_array).or_else(|| {
         obj.get("value").and_then(|v| match v {
             Value::Array(arr) => Some(arr),
-            Value::Null
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::String(_)
-            | Value::Object(_) => None,
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => None,
         })
     }) else {
-        v.push(
-            field,
-            "invalid_check",
-            "permission check `in` needs a `values` array",
-        );
+        v.push(field, "invalid_check", "permission check `in` needs a `values` array");
         return;
     };
     let Some(actual) = projected.get(field) else {
@@ -135,11 +111,7 @@ fn apply_in_check(
     if allowed.iter().any(|candidate| candidate == actual) {
         return;
     }
-    let list = allowed
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let list = allowed.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
     v.push(field, "forbidden_value", format!("must be one of: {list}"));
 }
 
@@ -219,8 +191,7 @@ mod tests {
     #[test]
     fn unresolvable_claim_fails_the_write() {
         let mut projected = map(json!({ "author_id": "whatever" }));
-        let checks =
-            json!([{ "field": "author_id", "operator": "eq", "claim": "service_account_id" }]);
+        let checks = json!([{ "field": "author_id", "operator": "eq", "claim": "service_account_id" }]);
         let actor = actor_with_id(Uuid::new_v4());
 
         let err = apply_checks(&mut projected, Some(&checks), Some(&actor), None)
@@ -243,8 +214,7 @@ mod tests {
         let mut projected = map(json!({}));
         let checks = json!([{ "operator": "eq", "value": "x" }]);
 
-        apply_checks(&mut projected, Some(&checks), None, None)
-            .expect_err("a check missing `field` must fail closed");
+        apply_checks(&mut projected, Some(&checks), None, None).expect_err("a check missing `field` must fail closed");
     }
 
     #[test]

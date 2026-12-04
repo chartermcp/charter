@@ -8,10 +8,9 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::db::{
-    AttachField, Cardinality, CreateField, Database, Fields, RelationConfig, ResourceField,
-    ResourceFields, Resources, SchemaManager, UpdateField, create_table_sql, data_gin_index_sql,
-    data_key_index_sql, inverse_fk_field, junction_fk_keys, junction_table_name,
-    relation_needs_data_key_index, safe_table_name,
+    AttachField, Cardinality, CreateField, Database, Fields, RelationConfig, ResourceField, ResourceFields, Resources,
+    SchemaManager, UpdateField, create_table_sql, data_gin_index_sql, data_key_index_sql, inverse_fk_field,
+    junction_fk_keys, junction_table_name, relation_needs_data_key_index, safe_table_name,
 };
 use crate::registry::RegistryError;
 use crate::registry_config::types::{Config, Field, FieldType, Relation};
@@ -29,8 +28,7 @@ pub(crate) async fn provision_from_config(
     let resources = Resources::new(Arc::clone(&db));
     let bindings = ResourceFields::new(db);
 
-    let field_defs: std::collections::HashMap<&str, &Field> =
-        cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
+    let field_defs: std::collections::HashMap<&str, &Field> = cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
 
     for resource in &cfg.resources {
         if !resource.enabled {
@@ -67,9 +65,7 @@ pub(crate) async fn provision_from_config(
 
 fn map_provision_error(field_name: &str, err: RegistryError) -> crate::registry_config::Error {
     match err {
-        RegistryError::Validation(v) => {
-            crate::registry_config::Error::validation("field", field_name.to_owned(), v)
-        }
+        RegistryError::Validation(v) => crate::registry_config::Error::validation("field", field_name.to_owned(), v),
         other @ (RegistryError::NotFound
         | RegistryError::Bound { .. }
         | RegistryError::Database(_)
@@ -110,9 +106,7 @@ pub async fn provision_bound_relation(
     let cardinality = parse_cardinality(&rel.ty);
     match &cardinality {
         Cardinality::OneToOne => {
-            manager
-                .ensure_data_key_index(source_resource, field_name, true)
-                .await?;
+            manager.ensure_data_key_index(source_resource, field_name, true).await?;
         }
         Cardinality::ManyToOne => {
             if relation_needs_data_key_index(&cardinality) {
@@ -122,15 +116,7 @@ pub async fn provision_bound_relation(
             }
         }
         Cardinality::OneToMany => {
-            ensure_inverse_fk(
-                manager,
-                fields,
-                resources,
-                bindings,
-                source_resource,
-                &rel.resource,
-            )
-            .await?;
+            ensure_inverse_fk(manager, fields, resources, bindings, source_resource, &rel.resource).await?;
         }
         Cardinality::ManyToMany => {
             ensure_junction(manager, source_resource, &rel.resource).await?;
@@ -184,23 +170,14 @@ pub async fn provision_after_attach(
 ) -> Result<(), RegistryError> {
     match &rel.cardinality {
         Cardinality::OneToOne => {
-            let (_, sql) = data_key_index_sql(source_resource, &row.name, true)
-                .map_err(RegistryError::Database)?;
+            let (_, sql) = data_key_index_sql(source_resource, &row.name, true).map_err(RegistryError::Database)?;
             db.execute(&sql, &[])
                 .await
                 .map_err(|e| RegistryError::Database(e.into()))?;
         }
         Cardinality::ManyToOne | Cardinality::Unknown(_) => {}
         Cardinality::OneToMany => {
-            ensure_inverse_fk_via_db(
-                db,
-                fields,
-                resources,
-                bindings,
-                source_resource,
-                &rel.resource,
-            )
-            .await?;
+            ensure_inverse_fk_via_db(db, fields, resources, bindings, source_resource, &rel.resource).await?;
         }
         Cardinality::ManyToMany => {
             ensure_junction_via_db(db, source_resource, &rel.resource).await?;
@@ -224,8 +201,8 @@ async fn ensure_inverse_fk_via_db(
         f.relation()
             .is_some_and(|rel| rel.cardinality.stores_local_fk() && rel.resource == parent_resource)
     }) {
-        let (_, sql) = data_key_index_sql(child_resource, &existing.name, existing.is_unique)
-            .map_err(RegistryError::Database)?;
+        let (_, sql) =
+            data_key_index_sql(child_resource, &existing.name, existing.is_unique).map_err(RegistryError::Database)?;
         db.execute(&sql, &[])
             .await
             .map_err(|e| RegistryError::Database(e.into()))?;
@@ -234,9 +211,9 @@ async fn ensure_inverse_fk_via_db(
     let preferred = inverse_fk_field(parent_resource);
     let field_id = match fields.get_by_name(&preferred).await? {
         Some(existing)
-            if existing.relation().is_some_and(|rel| {
-                rel.cardinality.stores_local_fk() && rel.resource == parent_resource
-            }) =>
+            if existing
+                .relation()
+                .is_some_and(|rel| rel.cardinality.stores_local_fk() && rel.resource == parent_resource) =>
         {
             existing.id
         }
@@ -264,8 +241,7 @@ async fn ensure_inverse_fk_via_db(
                 generated_from: None,
             })
             .await?;
-        let (_, sql) = data_key_index_sql(child_resource, &attached.name, false)
-            .map_err(RegistryError::Database)?;
+        let (_, sql) = data_key_index_sql(child_resource, &attached.name, false).map_err(RegistryError::Database)?;
         db.execute(&sql, &[])
             .await
             .map_err(|e| RegistryError::Database(e.into()))?;
@@ -281,9 +257,9 @@ async fn ensure_junction_via_db(
     let table = junction_table_name(left_resource, right_resource);
     let safe = safe_table_name(&table);
     if !safe.starts_with(crate::db::RELATION_JUNCTION_PREFIX) {
-        return Err(RegistryError::Database(crate::db::Error::Internal(
-            format!("junction table `{safe}` must start with `rel_`"),
-        )));
+        return Err(RegistryError::Database(crate::db::Error::Internal(format!(
+            "junction table `{safe}` must start with `rel_`"
+        ))));
     }
     db.execute(&create_table_sql(&safe), &[])
         .await
@@ -293,13 +269,11 @@ async fn ensure_junction_via_db(
         .await
         .map_err(|e| RegistryError::Database(e.into()))?;
     let (left_key, right_key) = junction_fk_keys(left_resource, right_resource);
-    let (_, left_idx) =
-        data_key_index_sql(&table, &left_key, false).map_err(RegistryError::Database)?;
+    let (_, left_idx) = data_key_index_sql(&table, &left_key, false).map_err(RegistryError::Database)?;
     db.execute(&left_idx, &[])
         .await
         .map_err(|e| RegistryError::Database(e.into()))?;
-    let (_, right_idx) =
-        data_key_index_sql(&table, &right_key, false).map_err(RegistryError::Database)?;
+    let (_, right_idx) = data_key_index_sql(&table, &right_key, false).map_err(RegistryError::Database)?;
     db.execute(&right_idx, &[])
         .await
         .map_err(|e| RegistryError::Database(e.into()))?;
@@ -350,9 +324,9 @@ async fn ensure_inverse_fk(
     let preferred = inverse_fk_field(parent_resource);
     let field_id = match fields.get_by_name(&preferred).await? {
         Some(existing)
-            if existing.relation().is_some_and(|rel| {
-                rel.cardinality.stores_local_fk() && rel.resource == parent_resource
-            }) =>
+            if existing
+                .relation()
+                .is_some_and(|rel| rel.cardinality.stores_local_fk() && rel.resource == parent_resource) =>
         {
             existing.id
         }
@@ -397,18 +371,12 @@ async fn ensure_inverse_fk(
                 generated_from: None,
             })
             .await?;
-        manager
-            .ensure_data_key_index(child_resource, &row.name, false)
-            .await?;
+        manager.ensure_data_key_index(child_resource, &row.name, false).await?;
     }
     Ok(())
 }
 
-async fn create_inverse_field(
-    fields: &Fields,
-    name: &str,
-    parent_resource: &str,
-) -> Result<Uuid, RegistryError> {
+async fn create_inverse_field(fields: &Fields, name: &str, parent_resource: &str) -> Result<Uuid, RegistryError> {
     if let Some(existing) = fields.get_by_name(name).await? {
         return Ok(existing.id);
     }
@@ -439,12 +407,8 @@ async fn ensure_junction(
     let (left_key, right_key) = junction_fk_keys(left_resource, right_resource);
     manager.ensure_junction_table(&table).await?;
     manager.ensure_data_gin_index(&table).await?;
-    manager
-        .ensure_data_key_index(&table, &left_key, false)
-        .await?;
-    manager
-        .ensure_data_key_index(&table, &right_key, false)
-        .await?;
+    manager.ensure_data_key_index(&table, &left_key, false).await?;
+    manager.ensure_data_key_index(&table, &right_key, false).await?;
     manager
         .ensure_junction_pair_unique(&table, &left_key, &right_key)
         .await?;
@@ -492,10 +456,7 @@ pub fn virtual_relation_keys(fields: &[ResourceField]) -> HashSet<String> {
 
 /// Strip virtual relation keys from a write blob; return them for set-sync.
 #[must_use]
-pub fn split_virtual_relations(
-    fields: &[ResourceField],
-    attrs: &mut Map<String, Value>,
-) -> Map<String, Value> {
+pub fn split_virtual_relations(fields: &[ResourceField], attrs: &mut Map<String, Value>) -> Map<String, Value> {
     let keys = virtual_relation_keys(fields);
     let mut virtuals = Map::new();
     for key in keys {

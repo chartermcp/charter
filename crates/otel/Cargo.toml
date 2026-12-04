@@ -28,9 +28,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 default = ["axum"]
 axum = ["dep:axum"]
 
-[dev-dependencies]
-serde_json = "1"
-tokio = { version = "1.52.3", features = ["macros", "rt"] }
-
 [lints]
 workspace = true

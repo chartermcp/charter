@@ -23,29 +23,21 @@ type UniqueMessage<'a> = &'a dyn Fn(&str, Option<&str>) -> Option<String>;
 /// [`kernel::db::Error::UniqueViolation`]'s `(constraint, extracted value)`; if it
 /// returns `None` — or there's no `unique`, or the violation names no
 /// constraint — the generic constraint-shaped message is used instead.
-pub(crate) fn render_registry_error(
-    err: RegistryError,
-    noun: &str,
-    unique: Option<UniqueMessage<'_>>,
-) -> CliError {
+pub(crate) fn render_registry_error(err: RegistryError, noun: &str, unique: Option<UniqueMessage<'_>>) -> CliError {
     // No `_` fallback: a new `RegistryError` variant must fail to compile
     // here rather than silently falling through to a generic message.
     match err {
-        RegistryError::NotFound => {
-            CliError::new(Code::RegistryNotFound, format!("{noun} not found"))
-                .with_step(format!("Run `charter {noun}s ls` to see what exists."))
+        RegistryError::NotFound => CliError::new(Code::RegistryNotFound, format!("{noun} not found"))
+            .with_step(format!("Run `charter {noun}s ls` to see what exists.")),
+        RegistryError::Bound { count } => {
+            CliError::new(Code::RegistryBound, format!("{noun} is bound to {count} resource(s)"))
+                .with_step("Detach it first: charter resources detach <resource> <field>")
         }
-        RegistryError::Bound { count } => CliError::new(
-            Code::RegistryBound,
-            format!("{noun} is bound to {count} resource(s)"),
-        )
-        .with_step("Detach it first: charter resources detach <resource> <field>"),
         RegistryError::Validation(errors) => render_validation_errors(errors, noun),
         RegistryError::Database(db_err) => render_database_error(db_err, unique),
-        RegistryError::Json(json_err) => CliError::new(
-            Code::RuntimeSerializationFailed,
-            format!("invalid JSON: {json_err}"),
-        ),
+        RegistryError::Json(json_err) => {
+            CliError::new(Code::RuntimeSerializationFailed, format!("invalid JSON: {json_err}"))
+        }
     }
 }
 
@@ -59,10 +51,7 @@ fn render_validation_errors(errors: ValidationErrors, noun: &str) -> CliError {
 /// its database variant.
 ///
 /// `unique`, when given, gets first refusal on a unique-constraint name.
-pub(crate) fn render_database_error(
-    err: kernel::db::Error,
-    unique: Option<UniqueMessage<'_>>,
-) -> CliError {
+pub(crate) fn render_database_error(err: kernel::db::Error, unique: Option<UniqueMessage<'_>>) -> CliError {
     // No `_` fallback, same reasoning as `render_registry_error`.
     match err {
         kernel::db::Error::UniqueViolation { constraint, detail } => CliError::new(
@@ -76,9 +65,7 @@ pub(crate) fn render_database_error(
                 |constraint| {
                     value.map_or_else(
                         || format!("references a row that does not exist (constraint `{constraint}`)"),
-                        |value| format!(
-                            "references `{value}` which does not exist (constraint `{constraint}`)"
-                        ),
+                        |value| format!("references `{value}` which does not exist (constraint `{constraint}`)"),
                     )
                 },
             );
@@ -99,10 +86,9 @@ pub(crate) fn render_database_error(
                 |constraint| format!("violates check constraint `{constraint}`"),
             ),
         ),
-        kernel::db::Error::InvalidJsonKey(key) => CliError::new(
-            Code::DbInvalidJsonKey,
-            format!("invalid jsonb key or path: {key}"),
-        ),
+        kernel::db::Error::InvalidJsonKey(key) => {
+            CliError::new(Code::DbInvalidJsonKey, format!("invalid jsonb key or path: {key}"))
+        }
         kernel::db::Error::ReservedTableName(name) => CliError::new(
             Code::DbReservedPrefix,
             format!("`{name}` is reserved for Charter's own tables"),
@@ -198,16 +184,8 @@ mod tests {
     fn validation_errors_are_kept_per_field_rather_than_flattened() {
         let errors = ValidationErrors {
             errors: vec![
-                field_error(
-                    "name",
-                    "invalid_identifier",
-                    "contains invalid character `d`",
-                ),
-                field_error(
-                    "description",
-                    "max_length",
-                    "must be at most 4096 characters",
-                ),
+                field_error("name", "invalid_identifier", "contains invalid character `d`"),
+                field_error("description", "max_length", "must be at most 4096 characters"),
             ],
         };
 
@@ -349,10 +327,8 @@ mod tests {
     #[tokio::test]
     async fn render_database_error_sqlx_relays_the_underlying_message() {
         // An unsupported scheme fails before any socket I/O.
-        let result =
-            kernel::db::connect(&kernel::db::ConnectOptions::new("not-postgres://nope")).await;
-        let kernel::db::Error::UnsupportedScheme(scheme) =
-            result.expect_err("unsupported scheme must fail to connect")
+        let result = kernel::db::connect(&kernel::db::ConnectOptions::new("not-postgres://nope")).await;
+        let kernel::db::Error::UnsupportedScheme(scheme) = result.expect_err("unsupported scheme must fail to connect")
         else {
             panic!("expected UnsupportedScheme for a non-postgres url");
         };
@@ -391,8 +367,8 @@ mod tests {
 
     #[test]
     fn render_registry_error_json() {
-        let json_err = serde_json::from_str::<serde_json::Value>("not json")
-            .expect_err("malformed input must fail to parse");
+        let json_err =
+            serde_json::from_str::<serde_json::Value>("not json").expect_err("malformed input must fail to parse");
         let expected = format!("invalid JSON: {json_err}");
 
         let rendered = render_registry_error(RegistryError::Json(json_err), "resource", None);

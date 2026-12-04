@@ -25,10 +25,7 @@ const TEXTAREA: StaticClass = class!(
 /// }
 /// ```
 #[component]
-pub async fn textarea(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn textarea(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <textarea class=(class!(TEXTAREA, attrs.remove("class"))) (attrs)>
             (child)

@@ -20,18 +20,12 @@ fn the_derive_is_well_formed() {
 
 #[test]
 fn ls_is_the_canonical_name_for_list() {
-    assert!(matches!(
-        parse(&["webhooks", "ls"]).command,
-        WebhooksCommand::List
-    ));
+    assert!(matches!(parse(&["webhooks", "ls"]).command, WebhooksCommand::List));
 }
 
 #[test]
 fn list_still_works_as_an_alias_for_ls() {
-    assert!(matches!(
-        parse(&["webhooks", "list"]).command,
-        WebhooksCommand::List
-    ));
+    assert!(matches!(parse(&["webhooks", "list"]).command, WebhooksCommand::List));
 }
 
 #[test]
@@ -63,10 +57,7 @@ fn enabled_and_disabled_conflict() {
 #[test]
 fn create_parses_without_a_name_so_it_can_be_prompted_for() {
     let args = parse(&["webhooks", "create"]);
-    assert!(matches!(
-        args.command,
-        WebhooksCommand::Create { name: None, .. }
-    ));
+    assert!(matches!(args.command, WebhooksCommand::Create { name: None, .. }));
 }
 
 #[test]

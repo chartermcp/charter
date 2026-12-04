@@ -57,11 +57,7 @@ pub(crate) fn from_command(cmd: &Command) -> CommandNode {
         long_about: styled(cmd.get_long_about()),
         after_long_help: styled(cmd.get_after_long_help()),
         version: cmd.get_version().map(str::to_owned),
-        args: cmd
-            .get_arguments()
-            .filter(|arg| !skip_arg(arg))
-            .map(arg_node)
-            .collect(),
+        args: cmd.get_arguments().filter(|arg| !skip_arg(arg)).map(arg_node).collect(),
         subcommands: cmd
             .get_subcommands()
             .filter(|sub| !sub.is_hide_set())
@@ -94,9 +90,7 @@ pub(crate) fn schema_markdown(cmd: &Command) -> String {
     }
 
     out.push_str("## Commands\n\n");
-    out.push_str(
-        "Every command below comes from the live `charter` binary. Hidden tooling commands are omitted.\n\n",
-    );
+    out.push_str("Every command below comes from the live `charter` binary. Hidden tooling commands are omitted.\n\n");
 
     for sub in &root.subcommands {
         write_command_section(&mut out, sub, 3, "charter");
@@ -200,12 +194,7 @@ fn write_arg_bullet(out: &mut String, arg: &ArgNode) {
         let _ = write!(label, " [default: `{default}`]");
     }
 
-    let help = arg
-        .help
-        .as_deref()
-        .or(arg.long_help.as_deref())
-        .unwrap_or("")
-        .trim();
+    let help = arg.help.as_deref().or(arg.long_help.as_deref()).unwrap_or("").trim();
 
     if help.is_empty() {
         let _ = writeln!(out, "- {label}");
@@ -315,15 +304,7 @@ mod tests {
     fn known_top_level_commands_appear() {
         let root = root();
         let names: Vec<_> = root.subcommands.iter().map(|c| c.name.as_str()).collect();
-        for expected in [
-            "serve",
-            "dev",
-            "resources",
-            "export",
-            "import",
-            "fields",
-            "users",
-        ] {
+        for expected in ["serve", "dev", "resources", "export", "import", "fields", "users"] {
             assert!(names.contains(&expected), "missing {expected} in {names:?}");
         }
     }
@@ -353,11 +334,7 @@ mod tests {
     #[test]
     fn export_path_flag_is_present_with_help() {
         let root = root();
-        let export = root
-            .subcommands
-            .iter()
-            .find(|c| c.name == "export")
-            .expect("export");
+        let export = root.subcommands.iter().find(|c| c.name == "export").expect("export");
         let path = export
             .args
             .iter()
@@ -366,11 +343,7 @@ mod tests {
         assert!(!path.required, "charter.toml is the default path");
         assert_eq!(path.default.as_deref(), Some("charter.toml"));
         assert_eq!(path.env.as_deref(), Some("CHARTER_EXPORT_PATH"));
-        assert!(
-            path.help
-                .as_deref()
-                .is_some_and(|h| h.contains("configuration file"))
-        );
+        assert!(path.help.as_deref().is_some_and(|h| h.contains("configuration file")));
     }
 
     #[test]

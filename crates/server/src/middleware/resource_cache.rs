@@ -50,10 +50,7 @@ impl ResourceCache {
     pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
-                by_key: Cache::builder()
-                    .max_capacity(MAX_CAPACITY)
-                    .time_to_live(TTL)
-                    .build(),
+                by_key: Cache::builder().max_capacity(MAX_CAPACITY).time_to_live(TTL).build(),
             }),
         }
     }
@@ -66,11 +63,7 @@ impl ResourceCache {
     /// and lookup failures are deliberately never cached, so a just-created
     /// resource is found on the next request rather than waiting out the
     /// TTL.
-    pub(crate) async fn get_or_fetch<F>(
-        &self,
-        key: String,
-        find: F,
-    ) -> Result<ResourceWithRelations, Arc<LookupError>>
+    pub(crate) async fn get_or_fetch<F>(&self, key: String, find: F) -> Result<ResourceWithRelations, Arc<LookupError>>
     where
         F: Future<Output = kernel::db::Result<Option<ResourceWithRelations>>>,
     {

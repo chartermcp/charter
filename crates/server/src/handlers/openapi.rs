@@ -28,8 +28,7 @@ use crate::state::AppState;
 const REGISTRY_FLAG: &str = "registry";
 
 /// RFC 9727 profile parameter. Tells a client this linkset is an API catalog.
-const API_CATALOG_CONTENT_TYPE: &str =
-    "application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"";
+const API_CATALOG_CONTENT_TYPE: &str = "application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"";
 
 /// `Link` header for `GET` and `HEAD`. A relative target resolves against
 /// the request URI, so the header does not depend on `CHARTER_BASE_URL`.
@@ -73,21 +72,14 @@ pub(crate) fn router_with(state: AppState, companions: CatalogCompanions) -> Rou
         .route("/openapi.json", get(json))
         .route("/openapi.yaml", get(yaml))
         .route("/.well-known/api-catalog", get(api_catalog))
-        .with_state(OpenApiState {
-            app: state,
-            companions,
-        })
+        .with_state(OpenApiState { app: state, companions })
 }
 
 /// Whether `CHARTER_DISABLE_OPENAPI` opts out of mounting the endpoints.
 #[must_use]
 pub fn disabled_from_env() -> bool {
-    std::env::var("CHARTER_DISABLE_OPENAPI").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    std::env::var("CHARTER_DISABLE_OPENAPI")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 async fn json(
@@ -168,10 +160,7 @@ fn catalog_response(document: &Value) -> Response {
     };
     let mut resp = Response::new(Body::from(bytes));
     let headers = resp.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(API_CATALOG_CONTENT_TYPE),
-    );
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(API_CATALOG_CONTENT_TYPE));
     headers.insert(header::LINK, HeaderValue::from_static(API_CATALOG_LINK));
     resp
 }
@@ -179,11 +168,7 @@ fn catalog_response(document: &Value) -> Response {
 // The error is an already-rendered `Response`, which the caller hands straight
 // back to axum. Boxing it would only be unboxed one line later.
 #[allow(clippy::result_large_err)]
-async fn build(
-    state: &AppState,
-    params: &HashMap<String, String>,
-    parts: &mut Parts,
-) -> Result<Value, Response> {
+async fn build(state: &AppState, params: &HashMap<String, String>, parts: &mut Parts) -> Result<Value, Response> {
     let include_registry = params
         .get(REGISTRY_FLAG)
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"));
@@ -192,13 +177,7 @@ async fn build(
     // `?registry=true` documents the admin-only `/registry/*` path
     // shapes, so that variant needs the same credential the routes
     // themselves require.
-    if include_registry
-        && state
-            .control_plane_auth()
-            .resolve(parts, state)
-            .await
-            .is_err()
-    {
+    if include_registry && state.control_plane_auth().resolve(parts, state).await.is_err() {
         return Err(unauthorized());
     }
 
@@ -216,12 +195,7 @@ async fn build(
         .await
         .map_err(|err| internal_error(&format!("failed to list permissions: {err}")))?;
 
-    Ok(openapi::build_spec(
-        &resources,
-        &fields,
-        &permissions,
-        include_registry,
-    ))
+    Ok(openapi::build_spec(&resources, &fields, &permissions, include_registry))
 }
 
 fn json_response(value: &Value) -> Response {
@@ -242,10 +216,7 @@ fn yaml_response(value: &Value) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/yaml; charset=utf-8"),
     );
-    headers.insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_static("inline"),
-    );
+    headers.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("inline"));
     resp
 }
 
@@ -269,10 +240,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use tower::ServiceExt;
 
-    use super::{
-        API_CATALOG_CONTENT_TYPE, API_CATALOG_LINK, CatalogCompanions, catalog_document,
-        router_with,
-    };
+    use super::{API_CATALOG_CONTENT_TYPE, API_CATALOG_LINK, CatalogCompanions, catalog_document, router_with};
     use crate::services::auth::AuthConfig;
     use crate::services::auth::oauth::OAuthProviders;
     use crate::state::AppState;
@@ -302,10 +270,7 @@ mod tests {
         let entry = &doc["linkset"][0];
         assert_eq!(entry["service-doc"][0]["href"], "http://example.test/docs");
         assert_eq!(entry["service-doc"][0]["type"], "text/html");
-        assert_eq!(
-            entry["service-meta"][0]["href"],
-            "http://example.test/llms.txt"
-        );
+        assert_eq!(entry["service-meta"][0]["href"], "http://example.test/llms.txt");
         assert_eq!(entry["service-meta"][0]["type"], "text/plain");
     }
 
@@ -353,15 +318,10 @@ mod tests {
             Some(API_CATALOG_CONTENT_TYPE)
         );
         assert_eq!(
-            response
-                .headers()
-                .get(header::LINK)
-                .and_then(|v| v.to_str().ok()),
+            response.headers().get(header::LINK).and_then(|v| v.to_str().ok()),
             Some(API_CATALOG_LINK)
         );
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             body["linkset"][0]["service-desc"][0]["href"],
@@ -381,15 +341,10 @@ mod tests {
         let response = app.oneshot(head).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response
-                .headers()
-                .get(header::LINK)
-                .and_then(|v| v.to_str().ok()),
+            response.headers().get(header::LINK).and_then(|v| v.to_str().ok()),
             Some(API_CATALOG_LINK)
         );
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert_eq!(bytes.len(), 0);
     }
 }

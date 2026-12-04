@@ -83,10 +83,7 @@ impl Webhooks {
     pub async fn list(&self) -> Result<Vec<WebhookRow>> {
         let rows = self
             .db
-            .query_as::<WebhookRow>(
-                "SELECT to_jsonb(w) FROM metadata_webhooks w ORDER BY w.name",
-                &[],
-            )
+            .query_as::<WebhookRow>("SELECT to_jsonb(w) FROM metadata_webhooks w ORDER BY w.name", &[])
             .await?;
         Ok(rows)
     }
@@ -138,9 +135,9 @@ impl Webhooks {
             )
             .await?;
 
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()).into())
     }
 
     pub async fn update(&self, id: Uuid, input: UpdateWebhook) -> Result<Option<WebhookRow>> {

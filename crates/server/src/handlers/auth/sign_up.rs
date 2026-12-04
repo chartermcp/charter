@@ -35,9 +35,7 @@ pub(crate) async fn handler(
         }
 
         // Static email/name checks ran in `SignUpRequest::validate`; policy is config-driven.
-        config
-            .password_policy
-            .validate(&body.password, "password")?;
+        config.password_policy.validate(&body.password, "password")?;
 
         let email = body.email.trim().to_lowercase();
 
@@ -141,21 +139,15 @@ pub(crate) async fn handler(
         let jar = cookies::set_session(jar, token, expires_at, config.cookie_secure);
         let (access_token, access_expires) =
             crate::services::auth::access_token::mint_session_access(auth, &user, &session)?;
-        let jar = cookies::set_access(
-            jar,
-            access_token.clone(),
-            access_expires,
-            config.cookie_secure,
-        );
+        let jar = cookies::set_access(jar, access_token.clone(), access_expires, config.cookie_secure);
 
         let user_id = user.id;
-        let doc: Document<Value> =
-            Document::new(resource("user", user_id, &user)).with_meta(json!({
-                "apiKey": api_key_plaintext,
-                "session": session,
-                "accessToken": access_token,
-                "url": body.callback_url,
-            }));
+        let doc: Document<Value> = Document::new(resource("user", user_id, &user)).with_meta(json!({
+            "apiKey": api_key_plaintext,
+            "session": session,
+            "accessToken": access_token,
+            "url": body.callback_url,
+        }));
 
         Ok((StatusCode::OK, jar, doc.into_response_with(StatusCode::OK)))
     })
@@ -180,17 +172,13 @@ mod tests {
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
     /// `JsonBody<T>` doesn't derive `Debug`, so `Result::unwrap_err` isn't
     /// available directly.
-    fn expect_rejection(
-        result: Result<JsonBody<SignUpRequest>, super::AuthError>,
-    ) -> super::AuthError {
+    fn expect_rejection(result: Result<JsonBody<SignUpRequest>, super::AuthError>) -> super::AuthError {
         match result {
             Ok(_) => panic!("expected the request to be rejected"),
             Err(err) => err,
@@ -207,10 +195,7 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(
-            body["errors"][0]["code"],
-            kernel::validation::codes::INVALID_JSON
-        );
+        assert_eq!(body["errors"][0]["code"], kernel::validation::codes::INVALID_JSON);
         assert!(
             body["errors"][0]["detail"]
                 .as_str()
@@ -229,9 +214,6 @@ mod tests {
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
-        assert_eq!(
-            body["errors"][0]["code"],
-            kernel::validation::codes::INVALID_JSON
-        );
+        assert_eq!(body["errors"][0]["code"], kernel::validation::codes::INVALID_JSON);
     }
 }

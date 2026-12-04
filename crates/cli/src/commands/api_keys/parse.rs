@@ -7,9 +7,7 @@ struct OnlyApiKeys {
 }
 
 fn parse(argv: &[&str]) -> ApiKeysArgs {
-    <OnlyApiKeys as clap::Parser>::try_parse_from(argv)
-        .expect("parse")
-        .args
+    <OnlyApiKeys as clap::Parser>::try_parse_from(argv).expect("parse").args
 }
 
 #[test]
@@ -46,26 +44,14 @@ fn create_missing_email_under_json_is_an_error() {
 
 #[test]
 fn a_fully_specified_create_passes_json_preflight() {
-    let args = parse(&[
-        "api-keys",
-        "create",
-        "--email",
-        "jane@example.com",
-        "--label",
-        "laptop",
-    ]);
+    let args = parse(&["api-keys", "create", "--email", "jane@example.com", "--label", "laptop"]);
 
     args.preflight(true).expect("complete");
 }
 
 #[test]
 fn revoke_without_yes_is_refused_before_any_database_work() {
-    let args = parse(&[
-        "api-keys",
-        "revoke",
-        "--id",
-        "00000000-0000-0000-0000-000000000000",
-    ]);
+    let args = parse(&["api-keys", "revoke", "--id", "00000000-0000-0000-0000-000000000000"]);
 
     let err = args.preflight(false).expect_err("needs --yes");
 

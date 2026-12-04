@@ -63,14 +63,12 @@ pub trait Queue: Send + Sync {
 pub trait QueueExt: Queue {
     /// Run as soon as a worker is free.
     async fn dispatch<J: Job>(&self, job: J) -> Result<Uuid> {
-        self.enqueue(spec_for::<J>(J::QUEUE, &job, Duration::ZERO)?)
-            .await
+        self.enqueue(spec_for::<J>(J::QUEUE, &job, Duration::ZERO)?).await
     }
 
     /// Run on a specific queue name (overrides [`Job::QUEUE`]).
     async fn dispatch_on<J: Job>(&self, queue: &str, job: J) -> Result<Uuid> {
-        self.enqueue(spec_for::<J>(queue, &job, Duration::ZERO)?)
-            .await
+        self.enqueue(spec_for::<J>(queue, &job, Duration::ZERO)?).await
     }
 
     /// Delay before the job becomes claimable.
@@ -89,12 +87,7 @@ pub trait QueueExt: Queue {
     }
 
     /// Dispatch every job in `jobs` as one batch (see [`Queue::enqueue_batch`]).
-    async fn dispatch_batch<J, I>(
-        &self,
-        name: &str,
-        jobs: I,
-        options: Value,
-    ) -> Result<DispatchedBatch>
+    async fn dispatch_batch<J, I>(&self, name: &str, jobs: I, options: Value) -> Result<DispatchedBatch>
     where
         J: Job,
         I: IntoIterator<Item = J> + Send,

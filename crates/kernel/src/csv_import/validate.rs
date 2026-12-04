@@ -32,10 +32,7 @@ pub struct ValidatedRow {
 ///
 /// Unmapped headers are silently dropped; call [`super::preview`] first to
 /// catch them as `unknown_headers`.
-pub fn validate_rows(
-    parsed: &ParsedCsv,
-    writable_fields: &[ResourceField],
-) -> Result<Vec<ValidatedRow>, RowErrors> {
+pub fn validate_rows(parsed: &ParsedCsv, writable_fields: &[ResourceField]) -> Result<Vec<ValidatedRow>, RowErrors> {
     let specs: Vec<FieldSpec<'_>> = writable_fields.iter().map(FieldSpec::from).collect();
     validate_rows_with(parsed, &specs)
 }
@@ -46,8 +43,7 @@ pub fn validate_rows_with(
     parsed: &ParsedCsv,
     writable_fields: &[FieldSpec<'_>],
 ) -> Result<Vec<ValidatedRow>, RowErrors> {
-    let by_name: HashMap<&str, &FieldSpec<'_>> =
-        writable_fields.iter().map(|f| (f.name, f)).collect();
+    let by_name: HashMap<&str, &FieldSpec<'_>> = writable_fields.iter().map(|f| (f.name, f)).collect();
 
     // Map each CSV column index to the field it targets (or None for
     // unknown headers).
@@ -138,17 +134,10 @@ pub fn validate_rows_with(
             });
         }
 
-        out.push(ValidatedRow {
-            row_index,
-            attributes,
-        });
+        out.push(ValidatedRow { row_index, attributes });
     }
 
-    if errors.is_empty() {
-        Ok(out)
-    } else {
-        Err(errors)
-    }
+    if errors.is_empty() { Ok(out) } else { Err(errors) }
 }
 
 #[cfg(test)]
@@ -289,14 +278,8 @@ mod tests {
                 .map(str::to_owned)
                 .collect(),
             rows: vec![
-                ["A", "1", "1", "1"]
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-                ["B", "2", "2", "2"]
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
+                ["A", "1", "1", "1"].into_iter().map(str::to_owned).collect(),
+                ["B", "2", "2", "2"].into_iter().map(str::to_owned).collect(),
             ],
         };
         let fields = vec![
@@ -318,11 +301,7 @@ mod tests {
         let fields = properties_writable_fields();
         let errs = validate_rows(&parsed, &fields).expect_err("zip_code missing entirely");
 
-        let zip_errors: Vec<_> = errs
-            .errors
-            .iter()
-            .filter(|e| e.field == "zip_code")
-            .collect();
+        let zip_errors: Vec<_> = errs.errors.iter().filter(|e| e.field == "zip_code").collect();
         assert_eq!(
             zip_errors.len(),
             2,
@@ -352,10 +331,7 @@ mod tests {
             "exactly one `one_of` error for property_type: {:?}",
             errs.errors
         );
-        assert_eq!(
-            one_of_errors[0].row_index, 0,
-            "row 0 has the bad enum value"
-        );
+        assert_eq!(one_of_errors[0].row_index, 0, "row 0 has the bad enum value");
 
         assert!(
             errs.errors

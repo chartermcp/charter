@@ -74,10 +74,7 @@ mod tests {
     #[test]
     fn pads_short_rows() {
         let p = parse("a,b,c\n1,2\n");
-        assert_eq!(
-            p.rows,
-            vec![vec!["1".to_owned(), "2".to_owned(), String::new()]]
-        );
+        assert_eq!(p.rows, vec![vec!["1".to_owned(), "2".to_owned(), String::new()]]);
     }
 
     #[test]

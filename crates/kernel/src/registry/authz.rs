@@ -26,11 +26,7 @@ pub trait Claims {
 
 /// Find the `(role, action)` permission row for the caller, or `None` if the
 /// role has no permission for that action on the resource.
-pub fn pick_permission<'a>(
-    permissions: &'a [PermissionRow],
-    role: &str,
-    action: Action,
-) -> Option<&'a PermissionRow> {
+pub fn pick_permission<'a>(permissions: &'a [PermissionRow], role: &str, action: Action) -> Option<&'a PermissionRow> {
     permissions
         .iter()
         .find(|p| p.role == role && p.action == action.as_str())
@@ -237,11 +233,7 @@ fn kind_of(field_type: &str) -> Option<FieldKind> {
         .map(FieldKind::from)
 }
 
-fn clause_to_db_filter(
-    clause: &Clause,
-    claims: Option<&dyn Claims>,
-    fields: &[ResourceField],
-) -> Option<DbFilter> {
+fn clause_to_db_filter(clause: &Clause, claims: Option<&dyn Claims>, fields: &[ResourceField]) -> Option<DbFilter> {
     let Some(field) = fields.iter().find(|f| f.name == clause.field) else {
         tracing::warn!(
             field = clause.field.as_str(),
@@ -284,19 +276,11 @@ fn clause_to_db_filter(
 /// item is rendered as text — but an item that can't be that type at all (a
 /// word where the field is a number) fails the clause closed instead of
 /// reaching Postgres as a cast error.
-fn expected_db_list(
-    clause: &Clause,
-    claims: Option<&dyn Claims>,
-    kind: FieldKind,
-) -> Option<DbFilterValue> {
+fn expected_db_list(clause: &Clause, claims: Option<&dyn Claims>, kind: FieldKind) -> Option<DbFilterValue> {
     let expected = resolve_expected(clause, claims)?;
     let values: Vec<Value> = match expected {
         Value::Array(values) => values,
-        other @ (Value::Null
-        | Value::Bool(_)
-        | Value::Number(_)
-        | Value::String(_)
-        | Value::Object(_)) => vec![other],
+        other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => vec![other],
     };
     let items = values
         .iter()
@@ -305,11 +289,7 @@ fn expected_db_list(
     Some(DbFilterValue::List(items))
 }
 
-fn expected_db_value(
-    clause: &Clause,
-    claims: Option<&dyn Claims>,
-    kind: FieldKind,
-) -> Option<DbFilterValue> {
+fn expected_db_value(clause: &Clause, claims: Option<&dyn Claims>, kind: FieldKind) -> Option<DbFilterValue> {
     let expected = resolve_expected(clause, claims)?;
     match kind {
         FieldKind::Text => Some(DbFilterValue::Text(value_to_text(&expected))),
@@ -498,10 +478,7 @@ mod tests {
 
     #[test]
     fn filters_to_db_allows_all_when_absent() {
-        assert!(matches!(
-            filters_to_db(None, None, &[]),
-            DbFilterOutcome::AllowAll
-        ));
+        assert!(matches!(filters_to_db(None, None, &[]), DbFilterOutcome::AllowAll));
     }
 
     #[test]
@@ -550,10 +527,7 @@ mod tests {
         for bad in [json!("tomorrow"), json!("12:34:56"), json!(1_717_200_000)] {
             let filters = json!([{ "field": "closes_at", "operator": "gt", "value": bad }]);
             assert!(
-                matches!(
-                    filters_to_db(Some(&filters), None, &fields),
-                    DbFilterOutcome::MatchNone
-                ),
+                matches!(filters_to_db(Some(&filters), None, &fields), DbFilterOutcome::MatchNone),
                 "{bad} is not a timestamp Postgres would accept"
             );
         }
@@ -562,8 +536,7 @@ mod tests {
     #[test]
     fn filters_to_db_keeps_a_readable_timestamp_literal() {
         let fields = vec![typed_field("closes_at", "datetime")];
-        let filters =
-            json!([{ "field": "closes_at", "operator": "gt", "value": "2024-06-01T00:00:00Z" }]);
+        let filters = json!([{ "field": "closes_at", "operator": "gt", "value": "2024-06-01T00:00:00Z" }]);
         let filter = only_filter(filters_to_db(Some(&filters), None, &fields));
         assert_eq!(filter.kind, FieldKind::Timestamp);
         assert!(matches!(&filter.value, DbFilterValue::Text(s) if s == "2024-06-01T00:00:00Z"));
@@ -624,9 +597,7 @@ mod tests {
         let fields = vec![typed_field("level", "number")];
         let filter = only_filter(filters_to_db(Some(&filters), None, &fields));
         assert_eq!(filter.kind, FieldKind::Number);
-        assert!(
-            matches!(filter.value, DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON)
-        );
+        assert!(matches!(filter.value, DbFilterValue::Number(n) if (n - 10.0).abs() < f64::EPSILON));
     }
 
     #[test]
@@ -657,10 +628,9 @@ mod tests {
         assert_eq!(filter.kind, FieldKind::Number);
         match &filter.value {
             DbFilterValue::List(items) => assert_eq!(items, &["1".to_owned(), "2".to_owned()]),
-            DbFilterValue::Text(_)
-            | DbFilterValue::Number(_)
-            | DbFilterValue::Bool(_)
-            | DbFilterValue::None => panic!("expected a list of numeric text items"),
+            DbFilterValue::Text(_) | DbFilterValue::Number(_) | DbFilterValue::Bool(_) | DbFilterValue::None => {
+                panic!("expected a list of numeric text items")
+            }
         }
     }
 }

@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 
 use kernel::db::{
-    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind,
-    ResourceField, escape_like_pattern, validate_like_pattern,
+    DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, DbSort, FieldKind, ResourceField,
+    escape_like_pattern, validate_like_pattern,
 };
 use serde_json::Value;
 
@@ -129,18 +129,13 @@ pub(crate) fn authorize_list_params(
     visible: &[ResourceField],
     resource: &str,
 ) -> Result<(), String> {
-    let allowed: HashMap<&str, &ResourceField> = visible
-        .iter()
-        .map(|field| (field.name.as_str(), field))
-        .collect();
+    let allowed: HashMap<&str, &ResourceField> = visible.iter().map(|field| (field.name.as_str(), field)).collect();
 
     for filter in filters {
         match allowed.get(filter.field.as_str()) {
             None => {
                 let name = filter.field.as_str();
-                return Err(format!(
-                    "field {name:?} is not a readable attribute of {resource:?}"
-                ));
+                return Err(format!("field {name:?} is not a readable attribute of {resource:?}"));
             }
             Some(field) if is_text_search_op(filter.op) && !field.searchable => {
                 let name = filter.field.as_str();
@@ -158,9 +153,7 @@ pub(crate) fn authorize_list_params(
         match allowed.get(sort.field.as_str()) {
             None => {
                 let name = sort.field.as_str();
-                return Err(format!(
-                    "field {name:?} is not a readable attribute of {resource:?}"
-                ));
+                return Err(format!("field {name:?} is not a readable attribute of {resource:?}"));
             }
             Some(field) if !field.sortable => {
                 let name = sort.field.as_str();
@@ -178,11 +171,7 @@ pub(crate) fn authorize_list_params(
 const fn is_text_search_op(op: FilterOp) -> bool {
     matches!(
         op,
-        FilterOp::Like
-            | FilterOp::Ilike
-            | FilterOp::Contains
-            | FilterOp::StartsWith
-            | FilterOp::EndsWith
+        FilterOp::Like | FilterOp::Ilike | FilterOp::Contains | FilterOp::StartsWith | FilterOp::EndsWith
     )
 }
 
@@ -239,25 +228,21 @@ fn build_filter_value(
             validate_like_pattern(&raw)?;
             Ok(DbFilterValue::Text(raw))
         }
-        FilterOp::Contains => text_value(value, field)
-            .map(|raw| DbFilterValue::Text(format!("%{}%", escape_like_pattern(&raw)))),
-        FilterOp::StartsWith => text_value(value, field)
-            .map(|raw| DbFilterValue::Text(format!("{}%", escape_like_pattern(&raw)))),
-        FilterOp::EndsWith => text_value(value, field)
-            .map(|raw| DbFilterValue::Text(format!("%{}", escape_like_pattern(&raw)))),
-        FilterOp::Eq
-        | FilterOp::Neq
-        | FilterOp::Gt
-        | FilterOp::Gte
-        | FilterOp::Lt
-        | FilterOp::Lte => match kind {
+        FilterOp::Contains => {
+            text_value(value, field).map(|raw| DbFilterValue::Text(format!("%{}%", escape_like_pattern(&raw))))
+        }
+        FilterOp::StartsWith => {
+            text_value(value, field).map(|raw| DbFilterValue::Text(format!("{}%", escape_like_pattern(&raw))))
+        }
+        FilterOp::EndsWith => {
+            text_value(value, field).map(|raw| DbFilterValue::Text(format!("%{}", escape_like_pattern(&raw))))
+        }
+        FilterOp::Eq | FilterOp::Neq | FilterOp::Gt | FilterOp::Gte | FilterOp::Lt | FilterOp::Lte => match kind {
             FieldKind::Number => number_value(value, field).map(DbFilterValue::Number),
             FieldKind::Boolean => bool_value(value, field).map(DbFilterValue::Bool),
             // Timestamps bind as text and are cast to `timestamptz` in the SQL the
             // port builds, so they take the same path as plain text.
-            FieldKind::Text | FieldKind::Timestamp => {
-                text_value(value, field).map(DbFilterValue::Text)
-            }
+            FieldKind::Text | FieldKind::Timestamp => text_value(value, field).map(DbFilterValue::Text),
         },
     }
 }
@@ -271,9 +256,7 @@ fn list_value(value: Option<&Value>, field: &str) -> Result<DbFilterValue, Strin
         ));
     };
     if items.is_empty() {
-        return Err(format!(
-            "filter on {field:?}: `in` and `nin` need a non-empty array"
-        ));
+        return Err(format!("filter on {field:?}: `in` and `nin` need a non-empty array"));
     }
     let mut out = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
@@ -290,8 +273,7 @@ fn list_value(value: Option<&Value>, field: &str) -> Result<DbFilterValue, Strin
 
 fn text_value(value: Option<&Value>, field: &str) -> Result<String, String> {
     let value = require_value(value, field)?;
-    scalar_to_string(value)
-        .ok_or_else(|| format!("filter on {field:?}: `value` must be a string, number, or boolean"))
+    scalar_to_string(value).ok_or_else(|| format!("filter on {field:?}: `value` must be a string, number, or boolean"))
 }
 
 fn number_value(value: Option<&Value>, field: &str) -> Result<f64, String> {
@@ -315,9 +297,7 @@ fn bool_value(value: Option<&Value>, field: &str) -> Result<bool, String> {
         Value::String(s) => match s.as_str() {
             "true" | "1" => Ok(true),
             "false" | "0" => Ok(false),
-            _ => Err(format!(
-                "filter on {field:?}: expected true or false, got {s:?}"
-            )),
+            _ => Err(format!("filter on {field:?}: expected true or false, got {s:?}")),
         },
         Value::Null | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
             Err(format!("filter on {field:?}: expected true or false"))
@@ -345,8 +325,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        FieldKind, FilterOp, FilterParam, MAX_OFFSET, SortDirection, SortParam, ValueKind,
-        authorize_list_params, build_query,
+        FieldKind, FilterOp, FilterParam, MAX_OFFSET, SortDirection, SortParam, ValueKind, authorize_list_params,
+        build_query,
     };
 
     /// `FilterOp` isn't a re-export of [`kernel::db::DbFilterOp`], so nothing forces
@@ -438,10 +418,7 @@ mod tests {
     #[test]
     fn limit_defaults_and_clamps() {
         assert_eq!(build_query(vec![], None, None, None).unwrap().limit, 100);
-        assert_eq!(
-            build_query(vec![], None, Some(5000), None).unwrap().limit,
-            1000
-        );
+        assert_eq!(build_query(vec![], None, Some(5000), None).unwrap().limit, 1000);
         assert!(build_query(vec![], None, Some(0), None).is_err());
         assert!(build_query(vec![], None, None, Some(-1)).is_err());
     }
@@ -449,9 +426,7 @@ mod tests {
     #[test]
     fn offset_at_max_is_accepted() {
         assert_eq!(
-            build_query(vec![], None, None, Some(MAX_OFFSET))
-                .unwrap()
-                .offset,
+            build_query(vec![], None, None, Some(MAX_OFFSET)).unwrap().offset,
             MAX_OFFSET
         );
     }
@@ -499,34 +474,16 @@ mod tests {
 
     #[test]
     fn presence_operators_need_no_value() {
-        let f = filter("nickname", FilterOp::IsNull, None)
-            .into_db()
-            .unwrap();
+        let f = filter("nickname", FilterOp::IsNull, None).into_db().unwrap();
         assert!(matches!(f.value, DbFilterValue::None));
     }
 
     #[test]
     fn in_requires_a_non_empty_array_of_scalars() {
-        assert!(
-            filter("tag", FilterOp::In, Some(json!("a")))
-                .into_db()
-                .is_err()
-        );
-        assert!(
-            filter("tag", FilterOp::In, Some(json!([])))
-                .into_db()
-                .is_err()
-        );
-        assert!(
-            filter("tag", FilterOp::In, Some(json!([{}])))
-                .into_db()
-                .is_err()
-        );
-        assert!(
-            filter("tag", FilterOp::In, Some(json!(["a", 2])))
-                .into_db()
-                .is_ok()
-        );
+        assert!(filter("tag", FilterOp::In, Some(json!("a"))).into_db().is_err());
+        assert!(filter("tag", FilterOp::In, Some(json!([]))).into_db().is_err());
+        assert!(filter("tag", FilterOp::In, Some(json!([{}]))).into_db().is_err());
+        assert!(filter("tag", FilterOp::In, Some(json!(["a", 2]))).into_db().is_ok());
     }
 
     #[test]
@@ -551,9 +508,7 @@ mod tests {
 
     #[test]
     fn reasonable_like_pattern_is_accepted() {
-        let f = filter("title", FilterOp::Like, Some(json!("%foo%")))
-            .into_db()
-            .unwrap();
+        let f = filter("title", FilterOp::Like, Some(json!("%foo%"))).into_db().unwrap();
         assert!(matches!(f.value, DbFilterValue::Text(p) if p == "%foo%"));
     }
 

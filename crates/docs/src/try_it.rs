@@ -357,11 +357,7 @@ async fn field_section(cx: &Cx, legend: &str, fields: &[FormField]) -> Result<im
 
 /// One nested group's controls under its legend.
 #[component]
-async fn group_controls(
-    legend: &str,
-    fields: &[FormField],
-    selected_type: &Signal<String>,
-) -> Result<impl View> {
+async fn group_controls(legend: &str, fields: &[FormField], selected_type: &Signal<String>) -> Result<impl View> {
     Ok(view! {
         labeled_fields(
             legend: legend,
@@ -527,11 +523,7 @@ async fn form_control(form_field: &FormField, selected_type: &Signal<String>) ->
 }
 
 #[component]
-async fn control_input(
-    form_field: &FormField,
-    id: &str,
-    selected_type: &Signal<String>,
-) -> Result<impl View> {
+async fn control_input(form_field: &FormField, id: &str, selected_type: &Signal<String>) -> Result<impl View> {
     let name = form_field.name.clone();
     let placeholder = form_field.placeholder.clone();
     let required = form_field.required;
@@ -674,10 +666,7 @@ mod tests {
         cardinality.kind = ControlKind::Enum;
         cardinality.options = vec!["many-to-one".to_owned()];
         assert!(!is_type_driver(&cardinality));
-        assert!(is_type_driver(&type_field(
-            true,
-            &["string", "enum", "relation"]
-        )));
+        assert!(is_type_driver(&type_field(true, &["string", "enum", "relation"])));
     }
 
     #[test]
@@ -688,10 +677,7 @@ mod tests {
         resource.shown_for = Some("relation");
         let mut target = sample("body:relations.field");
         target.shown_for = Some("relation");
-        assert_eq!(
-            shared_gate(std::slice::from_ref(&enum_values)),
-            Some("enum")
-        );
+        assert_eq!(shared_gate(std::slice::from_ref(&enum_values)), Some("enum"));
         assert_eq!(shared_gate(&[resource, target]), Some("relation"));
         let name = sample("body:name");
         assert_eq!(shared_gate(&[enum_values, name]), None);

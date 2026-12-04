@@ -32,9 +32,7 @@ pub(crate) async fn handler(
         let ip = client_ip(&headers, Some(peer.ip()), &auth.config().trusted_proxies);
 
         if body.email.is_empty() || body.password.is_empty() {
-            return Err(AuthError::BadRequest(
-                "email and password are required".to_owned(),
-            ));
+            return Err(AuthError::BadRequest("email and password are required".to_owned()));
         }
 
         let email = body.email.trim().to_lowercase();
@@ -89,18 +87,17 @@ pub(crate) async fn handler(
             "tokenPrefix": row.token_prefix,
         });
 
-        let doc: Document<Value> =
-            Document::new(resource("apiKey", row.id, key_attrs)).with_meta(json!({
-                "token": plaintext,
-                "user": {
-                    "id": user.id,
-                    "email": user.email,
-                    "name": user.name,
-                    "emailVerified": user.email_verified,
-                    "role": user.role,
-                    "roles": roles,
-                },
-            }));
+        let doc: Document<Value> = Document::new(resource("apiKey", row.id, key_attrs)).with_meta(json!({
+            "token": plaintext,
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "emailVerified": user.email_verified,
+                "role": user.role,
+                "roles": roles,
+            },
+        }));
         Ok(doc.into_response_with(StatusCode::OK))
     })
     .await

@@ -77,15 +77,11 @@ fn recorder_captures_http_request_metrics() {
     assert!((durations[0] - 42.0).abs() < 0.5);
 
     assert_eq!(
-        recorder
-            .metric_attr("charter.http.requests", "http.method")
-            .as_deref(),
+        recorder.metric_attr("charter.http.requests", "http.method").as_deref(),
         Some("GET")
     );
     assert_eq!(
-        recorder
-            .metric_attr("charter.http.requests", "http.route")
-            .as_deref(),
+        recorder.metric_attr("charter.http.requests", "http.route").as_deref(),
         Some("/v1/users/{id}")
     );
     assert_eq!(
@@ -108,20 +104,13 @@ fn recorder_captures_db_query_metrics() {
     });
 
     assert_eq!(recorder.counter_total("charter.db.queries"), 1);
+    assert_eq!(recorder.histogram_values("charter.db.query.duration").len(), 1);
     assert_eq!(
-        recorder.histogram_values("charter.db.query.duration").len(),
-        1
-    );
-    assert_eq!(
-        recorder
-            .metric_attr("charter.db.queries", "db.operation")
-            .as_deref(),
+        recorder.metric_attr("charter.db.queries", "db.operation").as_deref(),
         Some("insert")
     );
     assert_eq!(
-        recorder
-            .metric_attr("charter.db.queries", "db.sql.table")
-            .as_deref(),
+        recorder.metric_attr("charter.db.queries", "db.sql.table").as_deref(),
         Some("users")
     );
 }
@@ -157,16 +146,11 @@ fn gauges_are_queryable_by_attribute_and_absent_from_other_accessors() {
         .set_gauge("charter.queue.depth", 9.0, &[("queue", "webhooks")]);
 
     assert_eq!(
-        recorder
-            .metric_attr("charter.queue.depth", "queue")
-            .as_deref(),
+        recorder.metric_attr("charter.queue.depth", "queue").as_deref(),
         Some("webhooks")
     );
     assert_eq!(recorder.counter_total("charter.queue.depth"), 0);
-    assert_eq!(
-        recorder.histogram_values("charter.queue.depth"),
-        Vec::<f64>::new()
-    );
+    assert_eq!(recorder.histogram_values("charter.queue.depth"), Vec::<f64>::new());
     assert_eq!(recorder.spans().len(), 0);
     assert_eq!(recorder.events().len(), 1);
 }
@@ -219,10 +203,7 @@ fn trace_context_round_trips_through_serde() {
     let round_tripped: TraceContext = serde_json::from_str(&json).expect("deserialize");
 
     assert_eq!(round_tripped, cx);
-    assert_eq!(
-        round_tripped.trace_id(),
-        Some("4bf92f3577b34da6a3ce929d0e0e4736")
-    );
+    assert_eq!(round_tripped.trace_id(), Some("4bf92f3577b34da6a3ce929d0e0e4736"));
     assert_eq!(round_tripped.span_id(), Some("00f067aa0ba902b7"));
 }
 

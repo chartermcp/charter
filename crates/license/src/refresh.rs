@@ -33,12 +33,7 @@ pub enum Refresh {
 /// not check out is ignored while the current token is still inside its
 /// grace window.
 #[must_use]
-pub fn decide(
-    current: &Verified,
-    remote: Remote,
-    keys: &[TrustedKey],
-    now: DateTime<Utc>,
-) -> Refresh {
+pub fn decide(current: &Verified, remote: Remote, keys: &[TrustedKey], now: DateTime<Utc>) -> Refresh {
     match remote {
         Remote::Unreachable => Refresh::Keep,
         Remote::Gone => Refresh::Clear,
@@ -86,24 +81,14 @@ mod tests {
     #[test]
     fn a_network_failure_keeps_the_stored_token() {
         let (signer, verified) = current();
-        let decision = decide(
-            &verified,
-            Remote::Unreachable,
-            &[signer.trusted_key()],
-            at(2026, 6, 1),
-        );
+        let decision = decide(&verified, Remote::Unreachable, &[signer.trusted_key()], at(2026, 6, 1));
         assert!(matches!(decision, Refresh::Keep));
     }
 
     #[test]
     fn a_missing_license_clears_the_stored_token() {
         let (signer, verified) = current();
-        let decision = decide(
-            &verified,
-            Remote::Gone,
-            &[signer.trusted_key()],
-            at(2026, 6, 1),
-        );
+        let decision = decide(&verified, Remote::Gone, &[signer.trusted_key()], at(2026, 6, 1));
         assert!(matches!(decision, Refresh::Clear));
     }
 

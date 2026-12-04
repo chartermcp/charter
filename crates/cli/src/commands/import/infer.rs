@@ -56,18 +56,10 @@ impl Inferred {
     /// map to rather than the file's own headers, so the importer maps every
     /// column to the field inference created for it.
     pub(super) fn rows(&self) -> crate::Result<ParsedCsv> {
-        let headers: Vec<String> = self
-            .fields
-            .iter()
-            .map(|f| f.field.name.clone())
-            .collect::<Vec<_>>();
+        let headers: Vec<String> = self.fields.iter().map(|f| f.field.name.clone()).collect::<Vec<_>>();
 
         let rows = match &self.origin {
-            Origin::Excel { path, sheet } => {
-                excel::read_sheet(path, sheet)
-                    .map_err(|e| parse_failed(path, &e))?
-                    .rows
-            }
+            Origin::Excel { path, sheet } => excel::read_sheet(path, sheet).map_err(|e| parse_failed(path, &e))?.rows,
             Origin::Csv { path } => read_csv(path)?.rows,
         };
 
@@ -88,9 +80,8 @@ fn parse_failed(path: &Path, err: &impl std::fmt::Display) -> crate::CliError {
 /// Read a CSV file, naming the path in any failure — `File::open`'s own error
 /// says only "No such file or directory".
 fn read_csv(path: &Path) -> crate::Result<ParsedCsv> {
-    let file = std::fs::File::open(path).map_err(|e| {
-        crate::CliError::from(io::Error::new(e.kind(), format!("{}: {e}", path.display())))
-    })?;
+    let file = std::fs::File::open(path)
+        .map_err(|e| crate::CliError::from(io::Error::new(e.kind(), format!("{}: {e}", path.display()))))?;
     csv_import::parse_csv(io::BufReader::new(file)).map_err(|e| parse_failed(path, &e))
 }
 
@@ -132,11 +123,7 @@ pub(super) fn to_config(inferred: &[Inferred]) -> kernel::registry_config::Confi
 ///
 /// `resource` renames the single selected sheet's resource; clap only accepts
 /// it alongside `--sheet`.
-pub(super) fn from_excel(
-    path: &Path,
-    sheet: Option<&str>,
-    resource: Option<&str>,
-) -> crate::Result<Vec<Inferred>> {
+pub(super) fn from_excel(path: &Path, sheet: Option<&str>, resource: Option<&str>) -> crate::Result<Vec<Inferred>> {
     let workbook = excel::parse(path).map_err(|e| parse_failed(path, &e))?;
 
     let sheets = match sheet {
@@ -149,18 +136,14 @@ pub(super) fn from_excel(
                 .map(|s| s.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            let found = workbook
-                .sheets
-                .into_iter()
-                .find(|s| s.name == wanted)
-                .ok_or_else(|| {
-                    crate::CliError::new(
-                        crate::Code::ImportSheetNotFound,
-                        format!("{} has no sheet named `{wanted}`", path.display()),
-                    )
-                    .with_detail(format!("sheets in this workbook: {available}"))
-                    .with_step("Pass --sheet with one of the names above.")
-                })?;
+            let found = workbook.sheets.into_iter().find(|s| s.name == wanted).ok_or_else(|| {
+                crate::CliError::new(
+                    crate::Code::ImportSheetNotFound,
+                    format!("{} has no sheet named `{wanted}`", path.display()),
+                )
+                .with_detail(format!("sheets in this workbook: {available}"))
+                .with_step("Pass --sheet with one of the names above.")
+            })?;
             vec![found]
         }
         None => workbook.sheets,
@@ -174,10 +157,7 @@ pub(super) fn from_excel(
                 sheet: sheet.name.clone(),
             };
             let name = resource_name(resource.unwrap_or(&sheet.name), &origin)?;
-            let columns = sheet
-                .columns
-                .into_iter()
-                .map(|c| (c.name, field_type(c.ty)));
+            let columns = sheet.columns.into_iter().map(|c| (c.name, field_type(c.ty)));
             build(name, columns, origin)
         })
         .collect()
@@ -199,10 +179,7 @@ pub(super) fn from_csv(path: &Path, resource: Option<&str>) -> crate::Result<Vec
             .ok_or_else(|| {
                 crate::CliError::new(
                     crate::Code::ImportUnusableColumn,
-                    format!(
-                        "{} has no file name to take a resource name from",
-                        path.display()
-                    ),
+                    format!("{} has no file name to take a resource name from", path.display()),
                 )
                 .with_step("Pass --resource to name the resource explicitly.")
             })?
@@ -326,9 +303,7 @@ const fn field_binding(name: String) -> kernel::registry_config::FieldBinding {
 /// have no closer target than `string`.
 const fn field_type(ty: excel::ColumnType) -> kernel::registry_config::FieldType {
     match ty {
-        excel::ColumnType::Integer | excel::ColumnType::Float => {
-            kernel::registry_config::FieldType::Number
-        }
+        excel::ColumnType::Integer | excel::ColumnType::Float => kernel::registry_config::FieldType::Number,
         excel::ColumnType::Boolean => kernel::registry_config::FieldType::Boolean,
         excel::ColumnType::DateTime => kernel::registry_config::FieldType::Datetime,
         excel::ColumnType::String | excel::ColumnType::Duration | excel::ColumnType::Empty => {
@@ -426,22 +401,13 @@ mod tests {
     #[test]
     fn display_name_is_set_only_when_the_header_was_rewritten() {
         let columns = [
-            (
-                "Full Name".to_owned(),
-                kernel::registry_config::FieldType::String,
-            ),
-            (
-                "email".to_owned(),
-                kernel::registry_config::FieldType::String,
-            ),
+            ("Full Name".to_owned(), kernel::registry_config::FieldType::String),
+            ("email".to_owned(), kernel::registry_config::FieldType::String),
         ];
         let inferred = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap();
 
         assert_eq!(inferred.fields[0].field.name, "full_name");
-        assert_eq!(
-            inferred.fields[0].field.display_name.as_deref(),
-            Some("Full Name")
-        );
+        assert_eq!(inferred.fields[0].field.display_name.as_deref(), Some("Full Name"));
         assert_eq!(inferred.fields[1].field.name, "email");
         assert_eq!(inferred.fields[1].field.display_name, None);
     }
@@ -449,14 +415,8 @@ mod tests {
     #[test]
     fn rejects_columns_that_collide_after_slugification() {
         let columns = [
-            (
-                "First Name".to_owned(),
-                kernel::registry_config::FieldType::String,
-            ),
-            (
-                "first name".to_owned(),
-                kernel::registry_config::FieldType::String,
-            ),
+            ("First Name".to_owned(), kernel::registry_config::FieldType::String),
+            ("first name".to_owned(), kernel::registry_config::FieldType::String),
         ];
         let err = build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap_err();
         assert!(
@@ -492,10 +452,7 @@ mod tests {
 
     #[test]
     fn to_config_flattens_every_resource_and_field() {
-        let columns = [(
-            "email".to_owned(),
-            kernel::registry_config::FieldType::String,
-        )];
+        let columns = [("email".to_owned(), kernel::registry_config::FieldType::String)];
         let inferred = vec![build("people".to_owned(), columns.into_iter(), csv_origin()).unwrap()];
 
         let cfg = to_config(&inferred);

@@ -19,18 +19,12 @@ fn the_derive_is_well_formed() {
 
 #[test]
 fn ls_is_the_canonical_name_for_list() {
-    assert!(matches!(
-        parse(&["users", "ls"]).command,
-        UsersCommand::List { .. }
-    ));
+    assert!(matches!(parse(&["users", "ls"]).command, UsersCommand::List { .. }));
 }
 
 #[test]
 fn list_still_works_as_an_alias_for_ls() {
-    assert!(matches!(
-        parse(&["users", "list"]).command,
-        UsersCommand::List { .. }
-    ));
+    assert!(matches!(parse(&["users", "list"]).command, UsersCommand::List { .. }));
 }
 
 #[test]

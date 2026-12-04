@@ -9,10 +9,7 @@ pub(crate) fn has_uppercase(value: &str) -> Result<(), (&'static str, String)> {
     if value.chars().any(char::is_uppercase) {
         Ok(())
     } else {
-        Err((
-            "password_uppercase",
-            "must contain an uppercase letter".to_owned(),
-        ))
+        Err(("password_uppercase", "must contain an uppercase letter".to_owned()))
     }
 }
 
@@ -21,10 +18,7 @@ pub(crate) fn has_lowercase(value: &str) -> Result<(), (&'static str, String)> {
     if value.chars().any(char::is_lowercase) {
         Ok(())
     } else {
-        Err((
-            "password_lowercase",
-            "must contain a lowercase letter".to_owned(),
-        ))
+        Err(("password_lowercase", "must contain a lowercase letter".to_owned()))
     }
 }
 
@@ -40,16 +34,10 @@ pub(crate) fn has_number(value: &str) -> Result<(), (&'static str, String)> {
 /// Require at least one special character: not a letter, digit, or
 /// whitespace.
 pub(crate) fn has_special(value: &str) -> Result<(), (&'static str, String)> {
-    if value
-        .chars()
-        .any(|c| !c.is_alphanumeric() && !c.is_whitespace())
-    {
+    if value.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()) {
         Ok(())
     } else {
-        Err((
-            "password_special",
-            "must contain a special character".to_owned(),
-        ))
+        Err(("password_special", "must contain a special character".to_owned()))
     }
 }
 

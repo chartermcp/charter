@@ -98,12 +98,7 @@ pub trait Ledger: Send + Sync {
 
     /// List records matching `filter`, newest first, paginated by
     /// `limit`/`offset` (caller clamps these).
-    async fn list(
-        &self,
-        filter: &LedgerFilter,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<LedgerRecord>>;
+    async fn list(&self, filter: &LedgerFilter, limit: i64, offset: i64) -> Result<Vec<LedgerRecord>>;
 
     /// Count records matching `filter`, ignoring pagination.
     async fn count(&self, filter: &LedgerFilter) -> Result<i64>;
@@ -114,10 +109,7 @@ pub trait Ledger: Send + Sync {
 
 /// Serialize an optional [`Entity`] into its jsonb [`Value`] for binding.
 pub(crate) fn optional_entity(entity: Option<Entity>) -> Result<Option<Value>> {
-    entity
-        .map(serde_json::to_value)
-        .transpose()
-        .map_err(Error::Serialize)
+    entity.map(serde_json::to_value).transpose().map_err(Error::Serialize)
 }
 
 pub(crate) fn empty_object() -> Value {
@@ -130,9 +122,7 @@ pub(crate) fn empty_object() -> Value {
 pub(crate) fn merge_context(enrich: &Value, context: Option<Value>) -> Value {
     let mut map = match enrich {
         Value::Object(m) => m.clone(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-            Map::new()
-        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
     };
     match context {
         Some(Value::Object(m)) => {
@@ -156,10 +146,7 @@ mod tests {
             id: "1".to_owned(),
             label: None,
         };
-        assert_eq!(
-            serde_json::to_value(e).unwrap(),
-            json!({ "type": "user", "id": "1" })
-        );
+        assert_eq!(serde_json::to_value(e).unwrap(), json!({ "type": "user", "id": "1" }));
     }
 
     #[test]
@@ -193,9 +180,6 @@ mod tests {
     #[test]
     fn enrich_only_is_preserved() {
         let enrich = json!({ "service": "billing" });
-        assert_eq!(
-            merge_context(&enrich, None),
-            json!({ "service": "billing" })
-        );
+        assert_eq!(merge_context(&enrich, None), json!({ "service": "billing" }));
     }
 }

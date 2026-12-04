@@ -48,12 +48,10 @@ pub struct LocalAdminAuth;
 #[async_trait::async_trait]
 impl ControlPlaneAuth for LocalAdminAuth {
     async fn resolve(&self, parts: &mut Parts, state: &AppState) -> Result<Operator, Unauthorized> {
-        let principal = Principal::from_request_parts(parts, state)
-            .await
-            .map_err(|err| {
-                tracing::warn!(auth.error = %err, "control-plane credential rejected");
-                Unauthorized
-            })?;
+        let principal = Principal::from_request_parts(parts, state).await.map_err(|err| {
+            tracing::warn!(auth.error = %err, "control-plane credential rejected");
+            Unauthorized
+        })?;
 
         let user = principal.user();
         if !user.is_admin() {
@@ -64,9 +62,7 @@ impl ControlPlaneAuth for LocalAdminAuth {
         let auth_method = match &principal {
             Principal::Session { .. } => otel::AuthMethod::Session,
             Principal::ApiKey { .. } => otel::AuthMethod::ApiKey,
-            Principal::AccessToken { claims, .. } => {
-                crate::handlers::auth::principal::access_token_auth_method(claims)
-            }
+            Principal::AccessToken { claims, .. } => crate::handlers::auth::principal::access_token_auth_method(claims),
         };
 
         Ok(Operator {

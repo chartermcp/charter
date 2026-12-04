@@ -88,16 +88,12 @@ impl Organizations {
                 &[json!(input.name), json!(input.slug)],
             )
             .await?;
-        rows.into_iter().next().ok_or_else(|| {
-            DatabaseError::Internal("organization insert returned no row".into()).into()
-        })
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| DatabaseError::Internal("organization insert returned no row".into()).into())
     }
 
-    pub async fn update(
-        &self,
-        id: Uuid,
-        input: UpdateOrganization,
-    ) -> Result<Option<OrganizationRow>> {
+    pub async fn update(&self, id: Uuid, input: UpdateOrganization) -> Result<Option<OrganizationRow>> {
         let rows = self
             .db
             .query_as::<OrganizationRow>(

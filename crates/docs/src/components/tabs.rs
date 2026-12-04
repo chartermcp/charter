@@ -28,10 +28,7 @@ use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view
 /// }
 /// ```
 #[component]
-pub async fn tabs(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn tabs(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div class=(class!("flex flex-col gap-4", attrs.remove("class"))) (attrs)>
             (child)
@@ -41,10 +38,7 @@ pub async fn tabs(
 
 /// A row of controls for selecting a panel.
 #[component]
-pub async fn tabs_list(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn tabs_list(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!(
@@ -104,9 +98,6 @@ pub async fn tabs_trigger(
 /// Render only the selected panel on the server, or render all panels with `:hidden`
 /// bindings to switch between them in the browser.
 #[component]
-pub async fn tabs_content(
-    #[default] mut attrs: Attributes,
-    #[default] child: Child<'_>,
-) -> Result<impl View> {
+pub async fn tabs_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! { <div class=(attrs.remove("class")) (attrs)>(child)</div> })
 }

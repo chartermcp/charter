@@ -8,9 +8,7 @@ use topcoat::router::request::headers;
 use topcoat::view::{View, ViewExt, component, view};
 
 use crate::components::card::card;
-use crate::components::table::{
-    table, table_body, table_cell, table_head, table_header, table_row,
-};
+use crate::components::table::{table, table_body, table_cell, table_head, table_header, table_row};
 use crate::host::SettingItem;
 use crate::page_chrome::{notice, page_header, unavailable};
 use crate::state::ConsoleState;
@@ -22,12 +20,8 @@ pub(crate) async fn settings_page(cx: &Cx) -> Result<impl View> {
     match outcome(state.host.settings(headers(cx)).await) {
         Outcome::Ready(rows) => Ok(view! { cx => render_settings(rows: rows) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => {
-            Ok(view! { cx => unavailable(title: "Settings".to_owned()) }.boxed())
-        }
-        Outcome::Failed(detail) => {
-            Ok(view! { cx => notice(title: "Settings".to_owned(), detail: detail) }.boxed())
-        }
+        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Settings".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Settings".to_owned(), detail: detail) }.boxed()),
     }
 }
 

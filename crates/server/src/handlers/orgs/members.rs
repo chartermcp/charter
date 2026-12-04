@@ -52,10 +52,7 @@ pub(crate) async fn add(
         return *resp;
     }
     let role = optional_org_role(body.role.as_deref());
-    let user = match Users::new(state.db())
-        .find_by_email(body.email.trim())
-        .await
-    {
+    let user = match Users::new(state.db()).find_by_email(body.email.trim()).await {
         Ok(Some(u)) => u,
         Ok(None) => return not_found("user"),
         Err(err) => return server_error(err),
@@ -94,10 +91,7 @@ pub(crate) async fn set_role(
         return *resp;
     }
     let role = required_org_role(&body.role);
-    match Members::new(state.db())
-        .set_role(org_id, user_id, role)
-        .await
-    {
+    match Members::new(state.db()).set_role(org_id, user_id, role).await {
         Ok(Some(m)) => {
             let doc: Document<Value> = Document::new(resource(
                 "organization_member",

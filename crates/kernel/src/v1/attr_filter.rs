@@ -52,19 +52,14 @@ fn match_one(obj: &serde_json::Map<String, serde_json::Value>, filter: &DbFilter
             }
             !list_contains(raw, &filter.value, filter.kind)
         }
-        DbFilterOp::Gt => {
-            cmp_ord(raw, &filter.value, filter.kind).is_some_and(std::cmp::Ordering::is_gt)
-        }
+        DbFilterOp::Gt => cmp_ord(raw, &filter.value, filter.kind).is_some_and(std::cmp::Ordering::is_gt),
         DbFilterOp::Gte => cmp_ord(raw, &filter.value, filter.kind).is_some_and(|o| !o.is_lt()),
-        DbFilterOp::Lt => {
-            cmp_ord(raw, &filter.value, filter.kind).is_some_and(std::cmp::Ordering::is_lt)
-        }
+        DbFilterOp::Lt => cmp_ord(raw, &filter.value, filter.kind).is_some_and(std::cmp::Ordering::is_lt),
         DbFilterOp::Lte => cmp_ord(raw, &filter.value, filter.kind).is_some_and(|o| !o.is_gt()),
         // Parser stores contains/starts_with/ends_with as ready-made ILIKE patterns.
-        DbFilterOp::Contains
-        | DbFilterOp::StartsWith
-        | DbFilterOp::EndsWith
-        | DbFilterOp::ILike => text_like(raw, &filter.value, true),
+        DbFilterOp::Contains | DbFilterOp::StartsWith | DbFilterOp::EndsWith | DbFilterOp::ILike => {
+            text_like(raw, &filter.value, true)
+        }
         DbFilterOp::Like => text_like(raw, &filter.value, false),
     }
 }
@@ -77,44 +72,28 @@ fn match_one(obj: &serde_json::Map<String, serde_json::Value>, filter: &DbFilter
 fn match_relation_membership(raw: Option<&serde_json::Value>, filter: &DbFilter) -> bool {
     let members: Vec<String> = raw
         .and_then(serde_json::Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
         .unwrap_or_default();
     match filter.op {
         DbFilterOp::IsNull => members.is_empty(),
         DbFilterOp::IsNotNull => !members.is_empty(),
         DbFilterOp::Eq => match &filter.value {
             DbFilterValue::Text(id) => members.iter().any(|m| m == id),
-            DbFilterValue::Number(_)
-            | DbFilterValue::Bool(_)
-            | DbFilterValue::List(_)
-            | DbFilterValue::None => false,
+            DbFilterValue::Number(_) | DbFilterValue::Bool(_) | DbFilterValue::List(_) | DbFilterValue::None => false,
         },
         DbFilterOp::Neq => match &filter.value {
             // Mirrors `NOT EXISTS (… AND target = $1)` — empty membership matches.
             DbFilterValue::Text(id) => members.iter().all(|m| m != id),
-            DbFilterValue::Number(_)
-            | DbFilterValue::Bool(_)
-            | DbFilterValue::List(_)
-            | DbFilterValue::None => false,
+            DbFilterValue::Number(_) | DbFilterValue::Bool(_) | DbFilterValue::List(_) | DbFilterValue::None => false,
         },
         DbFilterOp::In => match &filter.value {
             DbFilterValue::List(ids) => members.iter().any(|m| ids.iter().any(|id| id == m)),
-            DbFilterValue::Text(_)
-            | DbFilterValue::Number(_)
-            | DbFilterValue::Bool(_)
-            | DbFilterValue::None => false,
+            DbFilterValue::Text(_) | DbFilterValue::Number(_) | DbFilterValue::Bool(_) | DbFilterValue::None => false,
         },
         DbFilterOp::Nin => match &filter.value {
             // Mirrors `NOT EXISTS (… AND target = ANY($1))` — empty matches.
             DbFilterValue::List(ids) => members.iter().all(|m| ids.iter().all(|id| id != m)),
-            DbFilterValue::Text(_)
-            | DbFilterValue::Number(_)
-            | DbFilterValue::Bool(_)
-            | DbFilterValue::None => false,
+            DbFilterValue::Text(_) | DbFilterValue::Number(_) | DbFilterValue::Bool(_) | DbFilterValue::None => false,
         },
         DbFilterOp::Gt
         | DbFilterOp::Gte
@@ -138,12 +117,8 @@ fn values_eq(raw: Option<&serde_json::Value>, expected: &DbFilterValue, kind: Fi
     match expected {
         DbFilterValue::Text(s) => match kind {
             FieldKind::Boolean => raw.as_bool().map(|b| b.to_string()) == Some(s.clone()),
-            FieldKind::Number => number_from_value(raw)
-                .zip(parse_number(s))
-                .is_some_and(|(a, b)| a == b),
-            FieldKind::Text | FieldKind::Timestamp => {
-                value_as_text(raw).as_deref() == Some(s.as_str())
-            }
+            FieldKind::Number => number_from_value(raw).zip(parse_number(s)).is_some_and(|(a, b)| a == b),
+            FieldKind::Text | FieldKind::Timestamp => value_as_text(raw).as_deref() == Some(s.as_str()),
         },
         DbFilterValue::Number(n) => number_from_value(raw) == Some(*n),
         DbFilterValue::Bool(b) => raw.as_bool() == Some(*b),
@@ -151,11 +126,7 @@ fn values_eq(raw: Option<&serde_json::Value>, expected: &DbFilterValue, kind: Fi
     }
 }
 
-fn list_contains(
-    raw: Option<&serde_json::Value>,
-    expected: &DbFilterValue,
-    kind: FieldKind,
-) -> bool {
+fn list_contains(raw: Option<&serde_json::Value>, expected: &DbFilterValue, kind: FieldKind) -> bool {
     let DbFilterValue::List(items) = expected else {
         return false;
     };
@@ -170,11 +141,7 @@ fn list_contains(
         .any(|item| values_eq(Some(raw), &DbFilterValue::Text(item.clone()), kind))
 }
 
-fn cmp_ord(
-    raw: Option<&serde_json::Value>,
-    expected: &DbFilterValue,
-    kind: FieldKind,
-) -> Option<std::cmp::Ordering> {
+fn cmp_ord(raw: Option<&serde_json::Value>, expected: &DbFilterValue, kind: FieldKind) -> Option<std::cmp::Ordering> {
     let raw = raw?;
     if raw.is_null() {
         return None;
@@ -205,11 +172,7 @@ fn cmp_ord(
     }
 }
 
-fn text_like(
-    raw: Option<&serde_json::Value>,
-    expected: &DbFilterValue,
-    case_insensitive: bool,
-) -> bool {
+fn text_like(raw: Option<&serde_json::Value>, expected: &DbFilterValue, case_insensitive: bool) -> bool {
     let DbFilterValue::Text(pattern) = expected else {
         return false;
     };
@@ -313,9 +276,7 @@ fn value_as_text(v: &serde_json::Value) -> Option<String> {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Number(n) => Some(n.to_string()),
         serde_json::Value::Bool(b) => Some(b.to_string()),
-        serde_json::Value::Null | serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            None
-        }
+        serde_json::Value::Null | serde_json::Value::Array(_) | serde_json::Value::Object(_) => None,
     }
 }
 
@@ -381,44 +342,26 @@ mod tests {
     #[test]
     fn eq_matches_string_attribute() {
         let attrs = json!({ "status": "draft" });
-        assert!(attributes_match_filters(
-            &attrs,
-            &[eq_text("status", "draft")]
-        ));
-        assert!(!attributes_match_filters(
-            &attrs,
-            &[eq_text("status", "published")]
-        ));
+        assert!(attributes_match_filters(&attrs, &[eq_text("status", "draft")]));
+        assert!(!attributes_match_filters(&attrs, &[eq_text("status", "published")]));
     }
 
     #[test]
     fn contains_uses_stored_ilike_pattern() {
         let attrs = json!({ "title": "Hello World" });
-        assert!(attributes_match_filters(
-            &attrs,
-            &[contains("title", "hello")]
-        ));
-        assert!(!attributes_match_filters(
-            &attrs,
-            &[contains("title", "missing")]
-        ));
+        assert!(attributes_match_filters(&attrs, &[contains("title", "hello")]));
+        assert!(!attributes_match_filters(&attrs, &[contains("title", "missing")]));
     }
 
     #[test]
     fn contains_respects_escaped_percent_in_needle() {
         let attrs = json!({ "title": "save 100% now" });
-        assert!(attributes_match_filters(
-            &attrs,
-            &[contains("title", "100%")]
-        ));
+        assert!(attributes_match_filters(&attrs, &[contains("title", "100%")]));
     }
 
     #[test]
     fn neq_rejects_missing_and_null_like_sql() {
-        assert!(!attributes_match_filters(
-            &json!({}),
-            &[neq_text("status", "draft")]
-        ));
+        assert!(!attributes_match_filters(&json!({}), &[neq_text("status", "draft")]));
         assert!(!attributes_match_filters(
             &json!({ "status": null }),
             &[neq_text("status", "draft")]
@@ -484,10 +427,7 @@ mod tests {
     fn empty_relation_neq_matches_like_sql_not_exists() {
         // SQL: NOT EXISTS (… tag = $1) is true when the parent has no edges.
         assert!(attributes_match_filters(&json!({}), &[tags_neq("tag-1")]));
-        assert!(attributes_match_filters(
-            &json!({ "tags": [] }),
-            &[tags_neq("tag-1")]
-        ));
+        assert!(attributes_match_filters(&json!({ "tags": [] }), &[tags_neq("tag-1")]));
         assert!(!attributes_match_filters(
             &json!({ "tags": ["tag-1"] }),
             &[tags_neq("tag-1")]
@@ -500,10 +440,7 @@ mod tests {
 
     #[test]
     fn empty_relation_nin_matches_like_sql_not_exists() {
-        assert!(attributes_match_filters(
-            &json!({}),
-            &[tags_nin(&["tag-1", "tag-2"])]
-        ));
+        assert!(attributes_match_filters(&json!({}), &[tags_nin(&["tag-1", "tag-2"])]));
         assert!(attributes_match_filters(
             &json!({ "tags": [] }),
             &[tags_nin(&["tag-1"])]
@@ -547,10 +484,7 @@ mod tests {
             column: None,
             relation: Some(relation_membership()),
         };
-        assert!(!attributes_match_filters(
-            &json!({}),
-            std::slice::from_ref(&filter)
-        ));
+        assert!(!attributes_match_filters(&json!({}), std::slice::from_ref(&filter)));
         assert!(attributes_match_filters(
             &json!({ "tags": ["tag-1"] }),
             std::slice::from_ref(&filter)

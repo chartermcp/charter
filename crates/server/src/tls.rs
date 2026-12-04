@@ -69,11 +69,7 @@ impl TlsConfig {
     ///
     /// Returns [`TlsConfigError`] when any PEM is empty/unparseable, the cert
     /// and key do not match, or the client CA verifier cannot be built.
-    pub fn from_pem(
-        cert_pem: &[u8],
-        key_pem: &[u8],
-        client_ca_pem: Option<&[u8]>,
-    ) -> Result<Self, TlsConfigError> {
+    pub fn from_pem(cert_pem: &[u8], key_pem: &[u8], client_ca_pem: Option<&[u8]>) -> Result<Self, TlsConfigError> {
         ensure_crypto_provider();
 
         let cert_pem = normalize_pem(cert_pem);
@@ -81,9 +77,7 @@ impl TlsConfig {
 
         let certs = parse_certs(cert_pem.as_ref()).map_err(TlsConfigError::InvalidCert)?;
         if certs.is_empty() {
-            return Err(TlsConfigError::InvalidCert(
-                "no certificates found".to_owned(),
-            ));
+            return Err(TlsConfigError::InvalidCert("no certificates found".to_owned()));
         }
 
         let key = parse_private_key(key_pem.as_ref()).map_err(TlsConfigError::InvalidKey)?;
@@ -91,12 +85,9 @@ impl TlsConfig {
         let builder = match client_ca_pem {
             Some(ca_pem) => {
                 let ca_pem = normalize_pem(ca_pem);
-                let ca_certs =
-                    parse_certs(ca_pem.as_ref()).map_err(TlsConfigError::InvalidClientCa)?;
+                let ca_certs = parse_certs(ca_pem.as_ref()).map_err(TlsConfigError::InvalidClientCa)?;
                 if ca_certs.is_empty() {
-                    return Err(TlsConfigError::InvalidClientCa(
-                        "no certificates found".to_owned(),
-                    ));
+                    return Err(TlsConfigError::InvalidClientCa("no certificates found".to_owned()));
                 }
                 let mut roots = RootCertStore::empty();
                 for cert in ca_certs {
@@ -134,8 +125,7 @@ impl ClientCertificate {
     ///
     /// Returns an error string when the DER is not a parseable X.509 certificate.
     pub fn from_der(der: &[u8]) -> Result<Self, String> {
-        let (_, cert) = x509_parser::parse_x509_certificate(der)
-            .map_err(|err| format!("x509 parse failed: {err}"))?;
+        let (_, cert) = x509_parser::parse_x509_certificate(der).map_err(|err| format!("x509 parse failed: {err}"))?;
         let subject = cert.subject().to_string();
         let mut sans = Vec::new();
         if let Ok(Some(ext)) = cert.subject_alternative_name() {
@@ -219,10 +209,7 @@ impl AsyncWrite for TlsConn {
         std::pin::Pin::new(&mut self.get_mut().stream).poll_write(cx, buf)
     }
 
-    fn poll_flush(
-        self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
+    fn poll_flush(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<io::Result<()>> {
         std::pin::Pin::new(&mut self.get_mut().stream).poll_flush(cx)
     }
 
@@ -345,9 +332,7 @@ fn format_ip_san(bytes: &[u8]) -> Option<String> {
 async fn handle_accept_error(err: io::Error) {
     if matches!(
         err.kind(),
-        io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
+        io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
     ) {
         return;
     }
@@ -366,8 +351,8 @@ mod tests {
     use axum::middleware::from_fn;
     use axum::routing::get;
     use rcgen::{
-        BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-        IsCa, Issuer, KeyPair, KeyUsagePurpose,
+        BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+        KeyUsagePurpose,
     };
     use rustls::ClientConfig;
     use rustls::pki_types::ServerName;
@@ -376,9 +361,7 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
     use tokio_rustls::TlsConnector;
 
-    use super::{
-        ClientCertificate, TlsConfig, TlsConfigError, TlsListener, TlsPeerInfo, tls_peer_middleware,
-    };
+    use super::{ClientCertificate, TlsConfig, TlsConfigError, TlsListener, TlsPeerInfo, tls_peer_middleware};
     use crate::handlers::health::healthz_only_router;
 
     #[expect(clippy::struct_field_names)]
@@ -438,15 +421,12 @@ mod tests {
         let other_issuer = Issuer::new(other_ca_params, &other_ca_key);
 
         let other_client_key = KeyPair::generate().unwrap();
-        let mut other_client_params =
-            CertificateParams::new(vec!["other-client.example".to_owned()]).unwrap();
+        let mut other_client_params = CertificateParams::new(vec!["other-client.example".to_owned()]).unwrap();
         let mut other_dn = DistinguishedName::new();
         other_dn.push(DnType::CommonName, "other-client");
         other_client_params.distinguished_name = other_dn;
         other_client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-        let other_client_cert = other_client_params
-            .signed_by(&other_client_key, &other_issuer)
-            .unwrap();
+        let other_client_cert = other_client_params.signed_by(&other_client_key, &other_issuer).unwrap();
 
         Fixture {
             ca_cert_pem: ca_cert.pem(),
@@ -462,12 +442,7 @@ mod tests {
     #[test]
     fn from_pem_accepts_matching_cert_and_key() {
         let f = mint_fixture();
-        TlsConfig::from_pem(
-            f.server_cert_pem.as_bytes(),
-            f.server_key_pem.as_bytes(),
-            None,
-        )
-        .unwrap();
+        TlsConfig::from_pem(f.server_cert_pem.as_bytes(), f.server_key_pem.as_bytes(), None).unwrap();
     }
 
     #[test]
@@ -482,8 +457,7 @@ mod tests {
     fn from_pem_rejects_cert_key_mismatch() {
         let f = mint_fixture();
         let other_key = KeyPair::generate().unwrap().serialize_pem();
-        let err = TlsConfig::from_pem(f.server_cert_pem.as_bytes(), other_key.as_bytes(), None)
-            .unwrap_err();
+        let err = TlsConfig::from_pem(f.server_cert_pem.as_bytes(), other_key.as_bytes(), None).unwrap_err();
         assert!(
             matches!(err, TlsConfigError::CertKeyMismatch(_)),
             "unexpected error: {err}"
@@ -508,14 +482,9 @@ mod tests {
     #[test]
     fn client_certificate_extracts_subject_and_dns_san() {
         let f = mint_fixture();
-        let der = rustls::pki_types::CertificateDer::from_pem_slice(f.client_cert_pem.as_bytes())
-            .unwrap();
+        let der = rustls::pki_types::CertificateDer::from_pem_slice(f.client_cert_pem.as_bytes()).unwrap();
         let parsed = ClientCertificate::from_der(der.as_ref()).unwrap();
-        assert!(
-            parsed.subject.contains("CN=mtls-client"),
-            "subject={}",
-            parsed.subject
-        );
+        assert!(parsed.subject.contains("CN=mtls-client"), "subject={}", parsed.subject);
         assert!(
             parsed.sans.iter().any(|s| s == "client.example"),
             "sans={:?}",
@@ -525,25 +494,19 @@ mod tests {
 
     // Path vs inline PEM loading lives in the CLI; TlsConfig::from_pem only sees bytes.
 
-    async fn spawn_tls_app(
-        tls: TlsConfig,
-        app: Router,
-    ) -> (SocketAddr, tokio::sync::oneshot::Sender<()>) {
+    async fn spawn_tls_app(tls: TlsConfig, app: Router) -> (SocketAddr, tokio::sync::oneshot::Sender<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let tls_listener = TlsListener::new(listener, &tls);
         let app = app.layer(from_fn(tls_peer_middleware));
         tokio::spawn(async move {
-            axum::serve(
-                tls_listener,
-                app.into_make_service_with_connect_info::<TlsPeerInfo>(),
-            )
-            .with_graceful_shutdown(async {
-                let _ = rx.await;
-            })
-            .await
-            .ok();
+            axum::serve(tls_listener, app.into_make_service_with_connect_info::<TlsPeerInfo>())
+                .with_graceful_shutdown(async {
+                    let _ = rx.await;
+                })
+                .await
+                .ok();
         });
         // Let the accept loop start.
         tokio::task::yield_now().await;
@@ -562,37 +525,22 @@ mod tests {
                 let certs: Vec<_> = rustls_pemfile::certs(&mut cert_pem.as_bytes())
                     .collect::<Result<_, _>>()
                     .unwrap();
-                let key = rustls_pemfile::private_key(&mut key_pem.as_bytes())
-                    .unwrap()
-                    .unwrap();
+                let key = rustls_pemfile::private_key(&mut key_pem.as_bytes()).unwrap().unwrap();
                 builder.with_client_auth_cert(certs, key).unwrap()
             }
             None => builder.with_no_client_auth(),
         }
     }
 
-    async fn tls_http_get(
-        addr: SocketAddr,
-        client_cfg: ClientConfig,
-        path: &str,
-    ) -> Result<(u16, String), String> {
+    async fn tls_http_get(addr: SocketAddr, client_cfg: ClientConfig, path: &str) -> Result<(u16, String), String> {
         let connector = TlsConnector::from(Arc::new(client_cfg));
         let tcp = TcpStream::connect(addr).await.map_err(|e| e.to_string())?;
         let server_name = ServerName::try_from("localhost").unwrap();
-        let mut stream = connector
-            .connect(server_name, tcp)
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut stream = connector.connect(server_name, tcp).await.map_err(|e| e.to_string())?;
         let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
+        stream.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
         let mut buf = Vec::new();
-        stream
-            .read_to_end(&mut buf)
-            .await
-            .map_err(|e| e.to_string())?;
+        stream.read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&buf);
         let status = text
             .lines()
@@ -606,12 +554,7 @@ mod tests {
     #[tokio::test]
     async fn plaintext_on_tls_port_gets_no_http_response() {
         let f = mint_fixture();
-        let tls = TlsConfig::from_pem(
-            f.server_cert_pem.as_bytes(),
-            f.server_key_pem.as_bytes(),
-            None,
-        )
-        .unwrap();
+        let tls = TlsConfig::from_pem(f.server_cert_pem.as_bytes(), f.server_key_pem.as_bytes(), None).unwrap();
         let app = Router::new().route("/", get(|| async { "ok" }));
         let (addr, shutdown) = spawn_tls_app(tls, app).await;
 
@@ -626,10 +569,7 @@ mod tests {
             Ok(Ok(0) | Err(_)) | Err(_) => {}
             Ok(Ok(n)) => {
                 let body = String::from_utf8_lossy(&buf[..n]);
-                assert!(
-                    !body.starts_with("HTTP/"),
-                    "unexpected HTTP response: {body}"
-                );
+                assert!(!body.starts_with("HTTP/"), "unexpected HTTP response: {body}");
             }
         }
 
@@ -698,10 +638,7 @@ mod tests {
         let app = Router::new().route("/", get(handler));
         let (addr, shutdown) = spawn_tls_app(tls, app).await;
 
-        let cfg = client_config(
-            &f.ca_cert_pem,
-            Some((&f.client_cert_pem, &f.client_key_pem)),
-        );
+        let cfg = client_config(&f.ca_cert_pem, Some((&f.client_cert_pem, &f.client_key_pem)));
         let (status, body) = tls_http_get(addr, cfg, "/").await.unwrap();
         assert_eq!(status, 200);
         assert!(
@@ -728,19 +665,11 @@ mod tests {
         tokio::task::yield_now().await;
 
         let client = reqwest::Client::new();
-        let ok = client
-            .get(format!("http://{addr}/healthz"))
-            .send()
-            .await
-            .unwrap();
+        let ok = client.get(format!("http://{addr}/healthz")).send().await.unwrap();
         assert_eq!(ok.status(), 200);
         assert_eq!(ok.text().await.unwrap(), "ok");
 
-        let missing = client
-            .get(format!("http://{addr}/readyz"))
-            .send()
-            .await
-            .unwrap();
+        let missing = client.get(format!("http://{addr}/readyz")).send().await.unwrap();
         assert_eq!(missing.status(), 404);
 
         let _ = tx.send(());

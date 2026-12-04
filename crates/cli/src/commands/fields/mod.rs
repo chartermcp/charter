@@ -199,9 +199,7 @@ impl FieldsArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -332,8 +330,7 @@ impl Partial {
     /// `Ok` when the command line named a name and a type, so nothing needs
     /// asking; `Err(self)` hands the partial back to prompt on.
     fn complete(self) -> Result<Answers, Self> {
-        let (Some(name), Some(field_type)) = (self.name.as_deref(), self.field_type.as_deref())
-        else {
+        let (Some(name), Some(field_type)) = (self.name.as_deref(), self.field_type.as_deref()) else {
             return Err(self);
         };
         Ok(Answers {
@@ -345,11 +342,7 @@ impl Partial {
 
     /// The first absent required argument, named the way its help text does.
     const fn missing_arg(&self) -> &'static str {
-        if self.name.is_none() {
-            "NAME"
-        } else {
-            "--type"
-        }
+        if self.name.is_none() { "NAME" } else { "--type" }
     }
 
     /// Ask for everything the command line didn't supply.
@@ -411,12 +404,7 @@ fn resolve_answers(given: Partial, json: bool, relations_given: bool) -> crate::
         Ok(answers) => Ok(answers),
         Err(given) if interactive::available(json) => {
             let (mut reader, mut writer) = interactive::streams();
-            given.prompt(
-                relations_given,
-                interactive::Menus::detect(),
-                &mut reader,
-                &mut writer,
-            )
+            given.prompt(relations_given, interactive::Menus::detect(), &mut reader, &mut writer)
         }
         Err(given) => Err(interactive::missing(given.missing_arg(), json)),
     }
@@ -424,10 +412,7 @@ fn resolve_answers(given: Partial, json: bool, relations_given: bool) -> crate::
 
 /// An `enum` field with no values is rejected by the registry, so keep asking
 /// until there is at least one.
-fn prompt_enum_values(
-    reader: &mut dyn BufRead,
-    writer: &mut dyn Write,
-) -> crate::Result<Vec<String>> {
+fn prompt_enum_values(reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<Vec<String>> {
     let answer = interactive::ask(
         crate::prompt::Ask::text("Allowed values, comma-separated").validate(|value: &String| {
             if interactive::split_list(value).is_empty() {
@@ -443,10 +428,7 @@ fn prompt_enum_values(
 }
 
 async fn handle_list(registry: &kernel::registry::Fields, json: bool) -> crate::Result<()> {
-    let rows = registry
-        .list()
-        .await
-        .map_err(errors::render_registry_error)?;
+    let rows = registry.list().await.map_err(errors::render_registry_error)?;
 
     if json {
         return crate::json::print(&rows);
@@ -477,10 +459,7 @@ async fn handle_create(
     json: bool,
     input: kernel::types::CreateFieldInput,
 ) -> crate::Result<()> {
-    let row = registry
-        .create(input)
-        .await
-        .map_err(errors::render_registry_error)?;
+    let row = registry.create(input).await.map_err(errors::render_registry_error)?;
 
     note(
         json,
@@ -566,21 +545,13 @@ async fn handle_delete(
 
 /// Resolve `field` (a UUID or a field name) to its row, turning "no match"
 /// into a clear CLI error rather than a silent no-op.
-async fn require_field(
-    finder: &kernel::db::Fields,
-    field: &str,
-) -> crate::Result<kernel::db::FieldRow> {
+async fn require_field(finder: &kernel::db::Fields, field: &str) -> crate::Result<kernel::db::FieldRow> {
     let found = if let Ok(id) = Uuid::parse_str(field) {
         finder.get(id).await.map_err(crate::CliError::from)?
     } else {
-        finder
-            .get_by_name(field)
-            .await
-            .map_err(crate::CliError::from)?
+        finder.get_by_name(field).await.map_err(crate::CliError::from)?
     };
-    found.ok_or_else(|| {
-        crate::CliError::not_found(format!("no field named `{field}`"), "charter fields ls")
-    })
+    found.ok_or_else(|| crate::CliError::not_found(format!("no field named `{field}`"), "charter fields ls"))
 }
 
 /// Progress prose, suppressed under `--json` since stdout there is pure JSON.
@@ -688,15 +659,8 @@ mod tests {
 
     #[test]
     fn description_and_clear_description_conflict() {
-        let err = OnlyFields::try_parse_from([
-            "fields",
-            "update",
-            "slug",
-            "--description",
-            "x",
-            "--clear-description",
-        ])
-        .expect_err("--description and --clear-description conflict");
+        let err = OnlyFields::try_parse_from(["fields", "update", "slug", "--description", "x", "--clear-description"])
+            .expect_err("--description and --clear-description conflict");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
@@ -716,15 +680,8 @@ mod tests {
 
     #[test]
     fn relations_and_clear_relations_conflict() {
-        let err = OnlyFields::try_parse_from([
-            "fields",
-            "update",
-            "slug",
-            "--relations",
-            "{}",
-            "--clear-relations",
-        ])
-        .expect_err("--relations and --clear-relations conflict");
+        let err = OnlyFields::try_parse_from(["fields", "update", "slug", "--relations", "{}", "--clear-relations"])
+            .expect_err("--relations and --clear-relations conflict");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
@@ -755,10 +712,7 @@ mod tests {
     fn create_parses_with_a_name_but_no_type() {
         let args = parse(&["fields", "create", "slug"]);
 
-        assert!(matches!(
-            args.command,
-            FieldsCommand::Create { r#type: None, .. }
-        ));
+        assert!(matches!(args.command, FieldsCommand::Create { r#type: None, .. }));
     }
 
     #[test]
@@ -828,19 +782,11 @@ mod tests {
 
         // Type 9 is `enum`.
         let answers = Partial::default()
-            .prompt(
-                false,
-                NUMBERED,
-                &mut input("status\n9\ndraft, live\n"),
-                &mut out,
-            )
+            .prompt(false, NUMBERED, &mut input("status\n9\ndraft, live\n"), &mut out)
             .unwrap();
 
         assert_eq!(answers.field_type, "enum");
-        assert_eq!(
-            answers.enum_values,
-            Some(vec!["draft".to_owned(), "live".to_owned()])
-        );
+        assert_eq!(answers.enum_values, Some(vec!["draft".to_owned(), "live".to_owned()]));
     }
 
     #[test]
@@ -848,20 +794,11 @@ mod tests {
         let mut out = Vec::new();
 
         let answers = Partial::default()
-            .prompt(
-                false,
-                NUMBERED,
-                &mut input("status\n9\n,\ndraft\n"),
-                &mut out,
-            )
+            .prompt(false, NUMBERED, &mut input("status\n9\n,\ndraft\n"), &mut out)
             .unwrap();
 
         assert_eq!(answers.enum_values, Some(vec!["draft".to_owned()]));
-        assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("needs at least one value")
-        );
+        assert!(String::from_utf8(out).unwrap().contains("needs at least one value"));
     }
 
     #[test]
@@ -889,18 +826,12 @@ mod tests {
 
     #[test]
     fn ls_is_the_canonical_name_for_list() {
-        assert!(matches!(
-            parse(&["fields", "ls"]).command,
-            FieldsCommand::List
-        ));
+        assert!(matches!(parse(&["fields", "ls"]).command, FieldsCommand::List));
     }
 
     #[test]
     fn list_still_works_as_an_alias_for_ls() {
-        assert!(matches!(
-            parse(&["fields", "list"]).command,
-            FieldsCommand::List
-        ));
+        assert!(matches!(parse(&["fields", "list"]).command, FieldsCommand::List));
     }
 
     #[test]
@@ -919,19 +850,13 @@ mod tests {
         let FieldsCommand::Create { enum_values, .. } = args.command else {
             panic!("expected Create");
         };
-        assert_eq!(
-            enum_values,
-            vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]
-        );
+        assert_eq!(enum_values, vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]);
     }
 
     #[test]
     fn delete_without_yes_still_parses() {
         let args = parse(&["fields", "delete", "slug"]);
-        assert!(matches!(
-            args.command,
-            FieldsCommand::Delete { yes: false, .. }
-        ));
+        assert!(matches!(args.command, FieldsCommand::Delete { yes: false, .. }));
     }
 
     #[test]
@@ -941,10 +866,7 @@ mod tests {
 
     #[test]
     fn patch_string_set_when_value_present() {
-        assert_eq!(
-            patch_string(Some("x".to_owned()), false),
-            Patch::Set("x".to_owned())
-        );
+        assert_eq!(patch_string(Some("x".to_owned()), false), Patch::Set("x".to_owned()));
     }
 
     #[test]

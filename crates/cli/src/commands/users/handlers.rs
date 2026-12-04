@@ -52,10 +52,7 @@ pub(super) async fn list(users: &Users, json: bool, limit: i64, offset: i64) -> 
         return Ok(());
     }
     let table_rows: Vec<Vec<String>> = rows.iter().map(list_cells).collect();
-    table::render(
-        &["ID", "EMAIL", "NAME", "ROLE", "OPERATOR", "STATE"],
-        &table_rows,
-    )
+    table::render(&["ID", "EMAIL", "NAME", "ROLE", "OPERATOR", "STATE"], &table_rows)
 }
 
 pub(super) async fn view(users: &Users, json: bool, who: &str) -> crate::Result<()> {
@@ -79,8 +76,7 @@ pub(super) async fn create(
         .password
         .as_deref()
         .map(|p| {
-            server::password::hash(p)
-                .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))
+            server::password::hash(p).map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))
         })
         .transpose()?;
 
@@ -120,10 +116,7 @@ pub(super) async fn create(
     } else {
         "They have no password, so they cannot sign in until one is set."
     };
-    note(
-        json,
-        format_args!("Created user `{}`. {credential}", row.email),
-    )?;
+    note(json, format_args!("Created user `{}`. {credential}", row.email))?;
     if json {
         crate::json::print(&UserJson::from(&row))
     } else {
@@ -204,12 +197,7 @@ pub(super) async fn set_banned(
     changed(json, &updated)
 }
 
-pub(super) async fn delete(
-    users: &Users,
-    activity: &Activity,
-    json: bool,
-    who: &str,
-) -> crate::Result<()> {
+pub(super) async fn delete(users: &Users, activity: &Activity, json: bool, who: &str) -> crate::Result<()> {
     let row = require(users, who).await?;
     let deleted = users.delete(row.id).await.map_err(errors::render)?;
     if !deleted {
@@ -218,10 +206,7 @@ pub(super) async fn delete(
     crate::audit::user(activity, "user.deleted", &row).await;
     note(
         json,
-        format_args!(
-            "Deleted `{}` and every key and session they owned.",
-            row.email
-        ),
+        format_args!("Deleted `{}` and every key and session they owned.", row.email),
     )?;
     if json {
         crate::json::print(&UserDeleted {
@@ -292,10 +277,9 @@ fn validate_identity(email: &str, name: &str, role: Option<&str>) -> Result<(), 
             max_length(s, kernel::registry::rules::SHORT_TEXT_MAX)
         });
     if let Some(role) = role {
-        v.check("role", &role, |s| required_str(s))
-            .check("role", &role, |s| {
-                max_length(s, kernel::registry::rules::SHORT_TEXT_MAX)
-            });
+        v.check("role", &role, |s| required_str(s)).check("role", &role, |s| {
+            max_length(s, kernel::registry::rules::SHORT_TEXT_MAX)
+        });
     }
     v.finish()
 }

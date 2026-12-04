@@ -54,10 +54,7 @@ impl kernel::jobs::Job for WebhookDeliveryJob {
     const MAX_ATTEMPTS: i32 = MAX_WEBHOOK_ATTEMPTS_BUDGET;
 
     async fn handle(self, ctx: kernel::jobs::JobContext) -> Result<(), kernel::jobs::JobError> {
-        let webhook = match Webhooks::new(Arc::clone(&ctx.db))
-            .get(self.webhook_id)
-            .await
-        {
+        let webhook = match Webhooks::new(Arc::clone(&ctx.db)).get(self.webhook_id).await {
             Ok(Some(w)) => w,
             Ok(None) => {
                 tracing::warn!(webhook_id = %self.webhook_id, "webhook not found, dropping delivery");
@@ -193,10 +190,7 @@ fn retry_max_attempts(config: Option<&Value>) -> u32 {
 
 /// Client that can only dial `host` at the SSRF-vetted `addrs`. Built per
 /// delivery because `resolve` is a builder option, not a per-request one.
-fn pinned_client(
-    host: &str,
-    addrs: &[SocketAddr],
-) -> Result<reqwest::Client, kernel::jobs::JobError> {
+fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, kernel::jobs::JobError> {
     let Some((first, rest)) = addrs.split_first() else {
         return Err(kernel::jobs::JobError::msg("no vetted addresses to pin"));
     };
@@ -243,9 +237,6 @@ mod tests {
     #[test]
     fn hmac_sha256_known_vector() {
         let got = sign(b"Jefe", b"what do ya want for nothing?").expect("sign");
-        assert_eq!(
-            got,
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
+        assert_eq!(got, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
     }
 }

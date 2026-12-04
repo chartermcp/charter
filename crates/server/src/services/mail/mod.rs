@@ -21,9 +21,7 @@ use crate::jobs::mail_send::build_transport;
 ///
 /// # Errors
 /// Propagates [`MailConfigError`] or transport construction failures.
-pub(crate) fn mailer_from_env(
-    queue: Arc<dyn Queue>,
-) -> Result<Mailer, Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) fn mailer_from_env(queue: Arc<dyn Queue>) -> Result<Mailer, Box<dyn std::error::Error + Send + Sync>> {
     let config = MailConfig::from_env()?;
     let transport = build_transport(&config)?;
     crate::jobs::mail_send::install_transport(Arc::clone(&transport));
@@ -40,10 +38,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Queue for MemoryQueue {
-        async fn enqueue(
-            &self,
-            _spec: kernel::jobs::EnqueueSpec,
-        ) -> kernel::jobs::Result<uuid::Uuid> {
+        async fn enqueue(&self, _spec: kernel::jobs::EnqueueSpec) -> kernel::jobs::Result<uuid::Uuid> {
             Ok(uuid::Uuid::nil())
         }
 
@@ -81,10 +76,6 @@ mod tests {
         let body = invite.body();
         assert_eq!(envelope.to[0].email, "jane@example.com");
         assert!(envelope.subject.contains("Acme"));
-        assert!(
-            body.text
-                .as_ref()
-                .is_some_and(|t| t.contains("accept?t=abc"))
-        );
+        assert!(body.text.as_ref().is_some_and(|t| t.contains("accept?t=abc")));
     }
 }

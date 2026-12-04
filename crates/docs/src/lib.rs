@@ -99,12 +99,8 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
 /// Whether `CHARTER_DISABLE_DOCS` asks for the docs to be left unmounted.
 /// Accepts `1`, `true`, `on`, or `yes`.
 pub fn disabled_from_env() -> bool {
-    std::env::var("CHARTER_DISABLE_DOCS").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on" | "yes"
-        )
-    })
+    std::env::var("CHARTER_DISABLE_DOCS")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 /// `GET /docs/metadata/{group}` — permanent redirect to the renamed registry path.

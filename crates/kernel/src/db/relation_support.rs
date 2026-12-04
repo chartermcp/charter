@@ -43,11 +43,7 @@ pub fn junction_source_key(source_resource: &str, target_resource: &str) -> Stri
     if source_resource == target_resource {
         return a;
     }
-    if source_resource <= target_resource {
-        a
-    } else {
-        b
-    }
+    if source_resource <= target_resource { a } else { b }
 }
 
 /// Junction JSON key for the related endpoint opposite [`junction_source_key`].
@@ -57,29 +53,17 @@ pub fn junction_target_key(source_resource: &str, target_resource: &str) -> Stri
     if source_resource == target_resource {
         return b;
     }
-    if source_resource <= target_resource {
-        b
-    } else {
-        a
-    }
+    if source_resource <= target_resource { b } else { a }
 }
 
 /// Canonical `(a_id, b_id)` values for an undirected self many-to-many edge.
 #[must_use]
 pub fn self_edge_ordered_ids(left: Uuid, right: Uuid) -> (Uuid, Uuid) {
-    if left <= right {
-        (left, right)
-    } else {
-        (right, left)
-    }
+    if left <= right { (left, right) } else { (right, left) }
 }
 
 fn ordered_pair<'a>(left: &'a str, right: &'a str) -> (&'a str, &'a str) {
-    if left <= right {
-        (left, right)
-    } else {
-        (right, left)
-    }
+    if left <= right { (left, right) } else { (right, left) }
 }
 
 /// Whether a relation binding should get a btree on `data->>'field'`.
@@ -121,10 +105,7 @@ mod tests {
     fn self_edge_ids_are_order_independent() {
         let left = Uuid::from_u128(1);
         let right = Uuid::from_u128(2);
-        assert_eq!(
-            self_edge_ordered_ids(left, right),
-            self_edge_ordered_ids(right, left)
-        );
+        assert_eq!(self_edge_ordered_ids(left, right), self_edge_ordered_ids(right, left));
         assert_eq!(self_edge_ordered_ids(left, right), (left, right));
     }
 

@@ -37,12 +37,7 @@ impl Drop for RawMode {
 /// Up/Down (or `k`/`j`) move and wrap, Enter picks, Esc or Ctrl-C returns
 /// [`Error::Cancelled`]. Keystrokes come from the real stdin; everything drawn
 /// goes to `writer`, so a caller rendering to stderr keeps stdout clean.
-pub(crate) fn pick<W: Write>(
-    message: &str,
-    labels: &[String],
-    start: usize,
-    writer: &mut W,
-) -> Result<usize> {
+pub(crate) fn pick<W: Write>(message: &str, labels: &[String], start: usize, writer: &mut W) -> Result<usize> {
     let _raw = RawMode::enter()?;
     execute!(writer, cursor::Hide)?;
     let chosen = run(message, labels, start, writer);
@@ -177,9 +172,7 @@ fn cancelled<W: Write>(drawn: usize, writer: &mut W) -> Result<usize> {
 
 /// How many items fit. An unreadable terminal size shows the whole list.
 fn visible_rows(total: usize) -> usize {
-    let rows = terminal::size().map_or(total, |(_, rows)| {
-        usize::from(rows.saturating_sub(CHROME_ROWS))
-    });
+    let rows = terminal::size().map_or(total, |(_, rows)| usize::from(rows.saturating_sub(CHROME_ROWS)));
     total.min(rows.max(MIN_VISIBLE))
 }
 

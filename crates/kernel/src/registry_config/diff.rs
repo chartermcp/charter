@@ -241,12 +241,7 @@ pub fn diff(file: &Config, live: &Config) -> Diff {
             |r: &Resource| r.name.as_str(),
             Resource::attrs_eq,
         ),
-        fields: diff_named(
-            &file.fields,
-            &live.fields,
-            |f: &Field| f.name.as_str(),
-            PartialEq::eq,
-        ),
+        fields: diff_named(&file.fields, &live.fields, |f: &Field| f.name.as_str(), PartialEq::eq),
         bindings: diff_bindings(&file.resources, &live.resources),
         permissions: diff_permissions(&file.permissions, &live.permissions),
         webhooks: diff_named(
@@ -307,11 +302,7 @@ fn diff_bindings(file: &[Resource], live: &[Resource]) -> Vec<BindingEntry> {
 
     let live_by_key: HashMap<(&str, &str), &FieldBinding> = live
         .iter()
-        .flat_map(|r| {
-            r.fields
-                .iter()
-                .map(move |b| ((r.name.as_str(), b.field.as_str()), b))
-        })
+        .flat_map(|r| r.fields.iter().map(move |b| ((r.name.as_str(), b.field.as_str()), b)))
         .collect();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -353,22 +344,13 @@ fn diff_permissions(file: &[Permission], live: &[Permission]) -> Vec<PermissionE
 
     let live_by_key: HashMap<(&str, &str, &str), &Permission> = live
         .iter()
-        .map(|p| {
-            (
-                (p.resource_name.as_str(), p.role.as_str(), p.action.as_str()),
-                p,
-            )
-        })
+        .map(|p| ((p.resource_name.as_str(), p.role.as_str(), p.action.as_str()), p))
         .collect();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
 
     for item in file {
-        let k = (
-            item.resource_name.as_str(),
-            item.role.as_str(),
-            item.action.as_str(),
-        );
+        let k = (item.resource_name.as_str(), item.role.as_str(), item.action.as_str());
         seen.insert(k);
         let change = match live_by_key.get(&k) {
             None => Change::Created,
@@ -384,11 +366,7 @@ fn diff_permissions(file: &[Permission], live: &[Permission]) -> Vec<PermissionE
     }
 
     for item in live {
-        let k = (
-            item.resource_name.as_str(),
-            item.role.as_str(),
-            item.action.as_str(),
-        );
+        let k = (item.resource_name.as_str(), item.role.as_str(), item.action.as_str());
         if !seen.contains(&k) {
             out.push(PermissionEntry {
                 change: Change::WouldRemain,

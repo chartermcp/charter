@@ -32,13 +32,7 @@ struct SignInQuery {
 #[page("/console/sign-in")]
 pub(crate) async fn sign_in_page(cx: &Cx) -> Result<impl View> {
     let state: &ConsoleState = app_context(cx);
-    if state
-        .host
-        .viewer(headers(cx))
-        .await
-        .map_err(lift)?
-        .is_some()
-    {
+    if state.host.viewer(headers(cx)).await.map_err(lift)?.is_some() {
         return Err(redirect("/console").into());
     }
     let display_name = state.display_name.clone();
@@ -104,12 +98,7 @@ fn message(err: &ConsoleError) -> String {
 }
 
 #[component]
-async fn render_sign_in(
-    display_name: String,
-    error: Option<String>,
-    accepted: bool,
-    sso: bool,
-) -> Result<impl View> {
+async fn render_sign_in(display_name: String, error: Option<String>, accepted: bool, sso: bool) -> Result<impl View> {
     let heading = if display_name.is_empty() {
         "Sign in".to_owned()
     } else {

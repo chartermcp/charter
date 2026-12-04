@@ -44,9 +44,7 @@ pub fn identifier(value: &str) -> Result<(), (&'static str, String)> {
         if !(ch.is_ascii_alphanumeric() || ch == '_') {
             return Err((
                 "invalid_identifier",
-                format!(
-                    "contains invalid character `{ch}`; only letters, digits, and underscores are allowed"
-                ),
+                format!("contains invalid character `{ch}`; only letters, digits, and underscores are allowed"),
             ));
         }
     }
@@ -59,18 +57,15 @@ pub fn identifier(value: &str) -> Result<(), (&'static str, String)> {
 /// `Posts` and `posts` would share one table — two resources reading and
 /// writing each other's rows, and either one's deletion dropping both.
 pub fn lowercase(value: &str) -> Result<(), (&'static str, String)> {
-    value
-        .chars()
-        .find(char::is_ascii_uppercase)
-        .map_or(Ok(()), |upper| {
-            Err((
-                "not_lowercase",
-                format!(
-                    "must be lowercase; `{upper}` is not. The data table's name is lowercased, so \
+    value.chars().find(char::is_ascii_uppercase).map_or(Ok(()), |upper| {
+        Err((
+            "not_lowercase",
+            format!(
+                "must be lowercase; `{upper}` is not. The data table's name is lowercased, so \
                  two names differing only in case would share one table"
-                ),
-            ))
-        })
+            ),
+        ))
+    })
 }
 
 /// Require an `http://` or `https://` URL. The intent is "looks like an HTTP
@@ -80,10 +75,7 @@ pub fn http_url(value: &str) -> Result<(), (&'static str, String)> {
     let lower = value.trim();
     let lc = lower.to_ascii_lowercase();
     if !(lc.starts_with("http://") || lc.starts_with("https://")) {
-        return Err((
-            "invalid_url",
-            "must start with http:// or https://".to_owned(),
-        ));
+        return Err(("invalid_url", "must start with http:// or https://".to_owned()));
     }
     let scheme_end = if lc.starts_with("https://") { 8 } else { 7 };
     #[expect(clippy::string_slice)] // invariant: scheme prefix is ASCII (checked above)
@@ -125,10 +117,7 @@ pub fn email(value: &str) -> Result<(), (&'static str, String)> {
         return Err(("invalid_email", "must contain exactly one @".to_owned()));
     }
     if domain.starts_with('.') || domain.ends_with('.') {
-        return Err((
-            "invalid_email",
-            "domain must not start or end with a dot".to_owned(),
-        ));
+        return Err(("invalid_email", "domain must not start or end with a dot".to_owned()));
     }
     let mut labels = domain.split('.');
     let mut label_count = 0;
@@ -141,10 +130,7 @@ pub fn email(value: &str) -> Result<(), (&'static str, String)> {
         last_label_len = label.chars().count();
     }
     if label_count < 2 {
-        return Err((
-            "invalid_email",
-            "domain must include a top-level domain".to_owned(),
-        ));
+        return Err(("invalid_email", "domain must include a top-level domain".to_owned()));
     }
     if last_label_len < 2 {
         return Err((
@@ -197,17 +183,10 @@ pub fn pattern(value: &str, pattern: &str) -> Result<(), (&'static str, String)>
 }
 
 /// Like [`pattern`], with an optional `flags` string (`i` = case-insensitive).
-pub fn pattern_with_flags(
-    value: &str,
-    pattern: &str,
-    flags: Option<&str>,
-) -> Result<(), (&'static str, String)> {
+pub fn pattern_with_flags(value: &str, pattern: &str, flags: Option<&str>) -> Result<(), (&'static str, String)> {
     const MAX_PATTERN: usize = 256;
     if pattern.chars().count() > MAX_PATTERN {
-        return Err((
-            "invalid_rule",
-            "pattern is at most 256 characters".to_owned(),
-        ));
+        return Err(("invalid_rule", "pattern is at most 256 characters".to_owned()));
     }
     let mut builder = regex::RegexBuilder::new(pattern);
     if let Some(flags) = flags {
@@ -217,20 +196,14 @@ pub fn pattern_with_flags(
                     builder.case_insensitive(true);
                 }
                 other => {
-                    return Err((
-                        "invalid_rule",
-                        format!("unsupported pattern flag `{other}`; valid: i"),
-                    ));
+                    return Err(("invalid_rule", format!("unsupported pattern flag `{other}`; valid: i")));
                 }
             }
         }
     }
-    let re = builder.build().map_err(|_| {
-        (
-            "invalid_rule",
-            "must be a valid regular expression".to_owned(),
-        )
-    })?;
+    let re = builder
+        .build()
+        .map_err(|_| ("invalid_rule", "must be a valid regular expression".to_owned()))?;
     if re.is_match(value) {
         Ok(())
     } else {
@@ -244,10 +217,7 @@ pub fn one_of(value: &str, allowed: &[&str]) -> Result<(), (&'static str, String
     if allowed.contains(&value) {
         Ok(())
     } else {
-        Err((
-            "invalid_value",
-            format!("must be one of: {}", allowed.join(", ")),
-        ))
+        Err(("invalid_value", format!("must be one of: {}", allowed.join(", "))))
     }
 }
 
@@ -375,9 +345,7 @@ mod tests {
 
     #[test]
     fn pattern_with_s_rejects_whitespace_in_url_shape() {
-        assert!(
-            pattern_with_flags("https://example.com/a b", r"^https?://\S+$", Some("i")).is_err()
-        );
+        assert!(pattern_with_flags("https://example.com/a b", r"^https?://\S+$", Some("i")).is_err());
     }
 
     #[test]

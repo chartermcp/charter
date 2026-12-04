@@ -92,9 +92,7 @@ impl McpArgs {
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             } else {
-                kernel::db::migrate(&pool)
-                    .await
-                    .map_err(crate::CliError::from)?;
+                kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
             }
 
             let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
@@ -145,20 +143,11 @@ impl McpArgs {
 
         let database_url = crate::settings::database_url()?;
         let server_name = format!("{}-api", crate::settings::mcp_server_name());
-        let credential = api
-            .api_key
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                crate::CliError::new(
-                    crate::Code::ArgsMissingRequired,
-                    "Resource MCP needs an API principal",
-                )
+        let credential = api.api_key.clone().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+            crate::CliError::new(crate::Code::ArgsMissingRequired, "Resource MCP needs an API principal")
                 .with_step("Pass --api-key crt_… or set CHARTER_API_KEY.")
-                .with_step(
-                    "Mint a key with `charter api-keys create` or sign in and use an access token.",
-                )
-            })?;
+                .with_step("Mint a key with `charter api-keys create` or sign in and use an access token.")
+        })?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -169,9 +158,7 @@ impl McpArgs {
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             } else {
-                kernel::db::migrate(&pool)
-                    .await
-                    .map_err(crate::CliError::from)?;
+                kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
             }
 
             let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
@@ -226,10 +213,7 @@ impl McpArgs {
 }
 
 /// Resolve `credential` (API key or access token) to a data-plane [`Actor`].
-async fn resolve_actor(
-    db: Arc<dyn kernel::db::Database>,
-    credential: &str,
-) -> crate::Result<Actor> {
+async fn resolve_actor(db: Arc<dyn kernel::db::Database>, credential: &str) -> crate::Result<Actor> {
     let credential = credential.trim();
     if access_token::looks_like_access_token(credential) {
         return resolve_access_token_actor(db, credential).await;
@@ -241,39 +225,29 @@ async fn resolve_actor(
         .await
         .map_err(crate::CliError::from)?
     else {
-        return Err(crate::CliError::new(
-            crate::Code::LookupNotFound,
-            "API key was not recognized",
-        )
-        .with_step("Check CHARTER_API_KEY / --api-key, or mint a new key."));
+        return Err(
+            crate::CliError::new(crate::Code::LookupNotFound, "API key was not recognized")
+                .with_step("Check CHARTER_API_KEY / --api-key, or mint a new key."),
+        );
     };
 
     if let Some(expires_at) = row.expires_at
         && expires_at <= chrono::Utc::now()
     {
-        return Err(
-            crate::CliError::new(crate::Code::LookupNotFound, "API key has expired")
-                .with_step("Mint a new key with `charter api-keys create`."),
-        );
+        return Err(crate::CliError::new(crate::Code::LookupNotFound, "API key has expired")
+            .with_step("Mint a new key with `charter api-keys create`."));
     }
 
-    let Some(user) = Users::new(db)
-        .get(row.user_id)
-        .await
-        .map_err(crate::CliError::from)?
-    else {
-        return Err(crate::CliError::new(
-            crate::Code::LookupNotFound,
-            "API key has no matching user",
-        )
-        .with_step("The key's user may have been deleted."));
+    let Some(user) = Users::new(db).get(row.user_id).await.map_err(crate::CliError::from)? else {
+        return Err(
+            crate::CliError::new(crate::Code::LookupNotFound, "API key has no matching user")
+                .with_step("The key's user may have been deleted."),
+        );
     };
 
     if user.is_actively_banned() {
-        return Err(
-            crate::CliError::new(crate::Code::LookupNotFound, "user is banned")
-                .with_step("Unban the user before using Resource MCP."),
-        );
+        return Err(crate::CliError::new(crate::Code::LookupNotFound, "user is banned")
+            .with_step("Unban the user before using Resource MCP."));
     }
 
     Ok(Actor {
@@ -283,10 +257,7 @@ async fn resolve_actor(
     })
 }
 
-async fn resolve_access_token_actor(
-    db: Arc<dyn kernel::db::Database>,
-    token: &str,
-) -> crate::Result<Actor> {
+async fn resolve_access_token_actor(db: Arc<dyn kernel::db::Database>, token: &str) -> crate::Result<Actor> {
     let key_bytes = token_signing_key_from_env()?;
     let key = access_token::key_from_bytes(key_bytes.as_slice()).map_err(|err| {
         crate::CliError::new(
@@ -297,15 +268,12 @@ async fn resolve_access_token_actor(
     })?;
 
     let claims = access_token::verify(&key, token).map_err(|err| match err {
-        AccessTokenError::Expired => {
-            crate::CliError::new(crate::Code::LookupNotFound, "access token has expired")
-                .with_step("Exchange an API key for a fresh token via POST /api/auth/exchange.")
+        AccessTokenError::Expired => crate::CliError::new(crate::Code::LookupNotFound, "access token has expired")
+            .with_step("Exchange an API key for a fresh token via POST /api/auth/exchange."),
+        AccessTokenError::Invalid | AccessTokenError::Malformed => {
+            crate::CliError::new(crate::Code::LookupNotFound, "access token was not recognized")
+                .with_step("Pass a crt_… API key, or a token minted by this Charter deployment.")
         }
-        AccessTokenError::Invalid | AccessTokenError::Malformed => crate::CliError::new(
-            crate::Code::LookupNotFound,
-            "access token was not recognized",
-        )
-        .with_step("Pass a crt_… API key, or a token minted by this Charter deployment."),
     })?;
 
     let Some(user) = Users::new(db)
@@ -313,11 +281,10 @@ async fn resolve_access_token_actor(
         .await
         .map_err(crate::CliError::from)?
     else {
-        return Err(crate::CliError::new(
-            crate::Code::LookupNotFound,
-            "access token has no matching user",
-        )
-        .with_step("The token's user may have been deleted."));
+        return Err(
+            crate::CliError::new(crate::Code::LookupNotFound, "access token has no matching user")
+                .with_step("The token's user may have been deleted."),
+        );
     };
 
     if user.token_version != claims.token_version {
@@ -328,10 +295,8 @@ async fn resolve_access_token_actor(
     }
 
     if user.is_actively_banned() {
-        return Err(
-            crate::CliError::new(crate::Code::LookupNotFound, "user is banned")
-                .with_step("Unban the user before using Resource MCP."),
-        );
+        return Err(crate::CliError::new(crate::Code::LookupNotFound, "user is banned")
+            .with_step("Unban the user before using Resource MCP."));
     }
 
     Ok(Actor {
@@ -376,13 +341,8 @@ fn token_signing_key_from_env() -> crate::Result<[u8; 32]> {
     }
 
     let cookie = std::env::var("COOKIE_SIGNING_KEY").map_err(|_| {
-        crate::CliError::new(
-            crate::Code::ConfigMissingEnv,
-            "COOKIE_SIGNING_KEY is not set",
-        )
-        .with_step(
-            "Set COOKIE_SIGNING_KEY to verify access tokens (or pass a crt_… API key instead).",
-        )
+        crate::CliError::new(crate::Code::ConfigMissingEnv, "COOKIE_SIGNING_KEY is not set")
+            .with_step("Set COOKIE_SIGNING_KEY to verify access tokens (or pass a crt_… API key instead).")
     })?;
     Ok(access_token::derive_token_key(cookie.as_bytes()))
 }
@@ -452,13 +412,7 @@ fn desktop_config(server_name: &str, api: bool) -> String {
     }
 }
 
-fn banner(
-    target: &str,
-    tools: &[ToolInfo],
-    queues: &[&str],
-    server_name: &str,
-    api: bool,
-) -> String {
+fn banner(target: &str, tools: &[ToolInfo], queues: &[&str], server_name: &str, api: bool) -> String {
     let listing: String = group(tools)
         .into_iter()
         .map(|(group, names)| tool_line(group.label(), &names))
@@ -482,8 +436,7 @@ fn banner(
         plural = if tools.len() == 1 { "" } else { "s" },
         worker = "worker running",
         queues = queues.join(", "),
-        agents =
-            agent_register_commands(server_name.strip_suffix("-api").unwrap_or(server_name), api),
+        agents = agent_register_commands(server_name.strip_suffix("-api").unwrap_or(server_name), api),
         config = indent(&desktop_config(server_name, api)),
     )
 }
@@ -585,10 +538,7 @@ mod tests {
             env!("CARGO_PKG_VERSION")
         );
 
-        assert_eq!(
-            banner("localhost/charter", &tools, QUEUES, "charter", false),
-            expected
-        );
+        assert_eq!(banner("localhost/charter", &tools, QUEUES, "charter", false), expected);
     }
 
     #[test]
@@ -616,10 +566,7 @@ mod tests {
             help.contains("claude mcp add charter-api -e CHARTER_API_KEY -- charter mcp api"),
             "{help}"
         );
-        assert!(
-            help.contains("claude mcp add charter -- charter mcp"),
-            "{help}"
-        );
+        assert!(help.contains("claude mcp add charter -- charter mcp"), "{help}");
     }
 
     #[test]

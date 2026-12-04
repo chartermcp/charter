@@ -3,9 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::db::{
-    Cardinality, Database, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, FieldKind, Record,
-    ResourceField, Resources, junction_fk_keys, junction_source_key, junction_table_name,
-    junction_target_key, self_edge_ordered_ids,
+    Cardinality, Database, DbFilter, DbFilterOp, DbFilterValue, DbListQuery, FieldKind, Record, ResourceField,
+    Resources, junction_fk_keys, junction_source_key, junction_table_name, junction_target_key, self_edge_ordered_ids,
 };
 use crate::registry::authz::pick_permission;
 use crate::registry::relation_provision::resolve_inverse_fk_name;
@@ -101,31 +100,15 @@ pub(super) async fn sync_relation_sets(
         let ids = relation_ids(raw);
         match rel.cardinality {
             Cardinality::OneToMany => {
-                if let Err(msg) = sync_one_to_many(
-                    db,
-                    resources,
-                    source_resource,
-                    source_id,
-                    &rel.resource,
-                    &ids,
-                    actor,
-                )
-                .await
+                if let Err(msg) =
+                    sync_one_to_many(db, resources, source_resource, source_id, &rel.resource, &ids, actor).await
                 {
                     v.push(&field.name, "invalid_relation", msg);
                 }
             }
             Cardinality::ManyToMany => {
-                if let Err(msg) = sync_many_to_many(
-                    db,
-                    resources,
-                    source_resource,
-                    source_id,
-                    &rel.resource,
-                    &ids,
-                    actor,
-                )
-                .await
+                if let Err(msg) =
+                    sync_many_to_many(db, resources, source_resource, source_id, &rel.resource, &ids, actor).await
                 {
                     v.push(&field.name, "invalid_relation", msg);
                 }
@@ -156,22 +139,20 @@ async fn sync_one_to_many(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("child resource `{child_resource}` does not exist"))?;
-    let child_ctx =
-        crate::v1::authorize_for_actor(&child_loaded, actor, crate::v1::context::Action::Update)
-            .map_err(|e| match e {
-                crate::v1::AuthorizeError::NoPermission { role } => format!(
-                    "role `{role}` may not update `{child_resource}` — cannot sync one-to-many"
-                ),
-                crate::v1::AuthorizeError::NoRole => {
-                    "an authenticated role is required to sync one-to-many".to_owned()
-                }
-                crate::v1::AuthorizeError::ReadOnly => {
-                    format!("`{child_resource}` is read-only — cannot sync one-to-many")
-                }
-                crate::v1::AuthorizeError::NotFound => {
-                    format!("child resource `{child_resource}` is not available")
-                }
-            })?;
+    let child_ctx = crate::v1::authorize_for_actor(&child_loaded, actor, crate::v1::context::Action::Update).map_err(
+        |e| match e {
+            crate::v1::AuthorizeError::NoPermission { role } => {
+                format!("role `{role}` may not update `{child_resource}` — cannot sync one-to-many")
+            }
+            crate::v1::AuthorizeError::NoRole => "an authenticated role is required to sync one-to-many".to_owned(),
+            crate::v1::AuthorizeError::ReadOnly => {
+                format!("`{child_resource}` is read-only — cannot sync one-to-many")
+            }
+            crate::v1::AuthorizeError::NotFound => {
+                format!("child resource `{child_resource}` is not available")
+            }
+        },
+    )?;
     let child_scope: &[DbFilter] = match &child_ctx.row_scope {
         crate::v1::context::RowScope::AllowAll => &[],
         crate::v1::context::RowScope::MatchNone => {
@@ -221,11 +202,7 @@ async fn sync_one_to_many(
             ));
         };
         // Only attach unassigned children — never steal a row owned by another parent.
-        let existing_fk = child
-            .data
-            .get(&fk)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
+        let existing_fk = child.data.get(&fk).and_then(Value::as_str).filter(|s| !s.is_empty());
         if let Some(owner) = existing_fk
             && owner != parent_id.to_string()
         {
@@ -235,11 +212,7 @@ async fn sync_one_to_many(
         }
         let mut data = match child.data {
             Value::Object(map) => map,
-            Value::Null
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::String(_)
-            | Value::Array(_) => Map::new(),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
         };
         data.insert(fk.clone(), Value::String(parent_id.to_string()));
         to_attach.push((*id, data));
@@ -249,11 +222,7 @@ async fn sync_one_to_many(
         if !desired_set.contains(&child.id) {
             let mut data = match &child.data {
                 Value::Object(map) => map.clone(),
-                Value::Null
-                | Value::Bool(_)
-                | Value::Number(_)
-                | Value::String(_)
-                | Value::Array(_) => Map::new(),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
             };
             data.insert(fk.clone(), Value::Null);
             db.update(child_resource, child.id, &Value::Object(data), child_scope)
@@ -289,8 +258,7 @@ async fn sync_many_to_many(
         .role
         .as_deref()
         .ok_or_else(|| "an authenticated role is required to sync many-to-many".to_owned())?;
-    let (read_blocked, read_scope) =
-        related_read_scope(resources, target_resource, role, Some(actor)).await?;
+    let (read_blocked, read_scope) = related_read_scope(resources, target_resource, role, Some(actor)).await?;
 
     let table = junction_table_name(source_resource, target_resource);
     let self_relation = source_resource == target_resource;
@@ -397,11 +365,7 @@ async fn list_children_by_fk(
 /// Hard cap so include/sync loads cannot page without bound.
 const LIST_ALL_MATCHING_CAP: i64 = 10_000;
 
-async fn list_all_matching(
-    db: &dyn Database,
-    table: &str,
-    filters: Vec<DbFilter>,
-) -> Result<Vec<Record>, String> {
+async fn list_all_matching(db: &dyn Database, table: &str, filters: Vec<DbFilter>) -> Result<Vec<Record>, String> {
     const PAGE: i64 = 1_000;
     let mut offset = 0_i64;
     let mut all = Vec::new();
@@ -480,8 +444,7 @@ async fn list_junction_neighbors(
     target_resource: &str,
     source_id: Uuid,
 ) -> Result<Vec<JunctionNeighbor>, String> {
-    let mut by_source =
-        list_junction_neighbors_batch(db, source_resource, target_resource, &[source_id]).await?;
+    let mut by_source = list_junction_neighbors_batch(db, source_resource, target_resource, &[source_id]).await?;
     Ok(by_source.remove(&source_id).unwrap_or_default())
 }
 
@@ -518,10 +481,9 @@ async fn list_junction_neighbors_batch(
                 else {
                     continue;
                 };
-                out.entry(source_id).or_default().push(JunctionNeighbor {
-                    edge,
-                    other_id: other,
-                });
+                out.entry(source_id)
+                    .or_default()
+                    .push(JunctionNeighbor { edge, other_id: other });
             }
         }
         for (source_id, edges) in as_b {
@@ -537,10 +499,9 @@ async fn list_junction_neighbors_batch(
                 else {
                     continue;
                 };
-                out.entry(source_id).or_default().push(JunctionNeighbor {
-                    edge,
-                    other_id: other,
-                });
+                out.entry(source_id)
+                    .or_default()
+                    .push(JunctionNeighbor { edge, other_id: other });
             }
         }
         return Ok(out);
@@ -603,8 +564,7 @@ pub(super) async fn related_ids_for_field(
             Ok(rows.into_iter().map(|r| r.id).collect())
         }
         Cardinality::ManyToMany => {
-            let neighbors =
-                list_junction_neighbors(db, source_resource, &rel.resource, source_id).await?;
+            let neighbors = list_junction_neighbors(db, source_resource, &rel.resource, source_id).await?;
             let target_ids: Vec<Uuid> = neighbors.into_iter().map(|n| n.other_id).collect();
             if target_ids.is_empty() {
                 return Ok(Vec::new());
@@ -647,8 +607,7 @@ pub(super) async fn load_to_many_records(
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "missing inverse FK".to_owned())?;
-            let mut by_parent =
-                list_children_by_fk_in(db, &rel.resource, &fk, source_ids, scope).await?;
+            let mut by_parent = list_children_by_fk_in(db, &rel.resource, &fk, source_ids, scope).await?;
             for source_id in source_ids {
                 let mut rows = by_parent.remove(source_id).unwrap_or_default();
                 project_records(&mut rows, target_fields);
@@ -657,8 +616,7 @@ pub(super) async fn load_to_many_records(
         }
         Cardinality::ManyToMany => {
             let neighbors_by_source =
-                list_junction_neighbors_batch(db, source_resource, &rel.resource, source_ids)
-                    .await?;
+                list_junction_neighbors_batch(db, source_resource, &rel.resource, source_ids).await?;
             let all_target_ids: Vec<Uuid> = neighbors_by_source
                 .values()
                 .flat_map(|ns| ns.iter().map(|n| n.other_id))
@@ -676,9 +634,7 @@ pub(super) async fn load_to_many_records(
                     .collect()
             };
             for source_id in source_ids {
-                let neighbors = neighbors_by_source
-                    .get(source_id)
-                    .map_or(&[][..], Vec::as_slice);
+                let neighbors = neighbors_by_source.get(source_id).map_or(&[][..], Vec::as_slice);
                 let mut rows: Vec<Record> = neighbors
                     .iter()
                     .filter_map(|n| targets_by_id.get(&n.other_id).cloned())
@@ -704,8 +660,7 @@ pub(super) async fn related_read_scope(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("related resource `{target}` does not exist"))?;
-    let Some(perm) = pick_permission(&loaded.permissions, role, crate::v1::context::Action::Read)
-    else {
+    let Some(perm) = pick_permission(&loaded.permissions, role, crate::v1::context::Action::Read) else {
         return Ok((true, Vec::new()));
     };
     Ok(

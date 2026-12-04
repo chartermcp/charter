@@ -36,11 +36,7 @@ pub struct Mailer {
 
 impl Mailer {
     #[must_use]
-    pub(crate) fn new(
-        config: MailConfig,
-        transport: Arc<dyn Transport>,
-        queue: Arc<dyn Queue>,
-    ) -> Self {
+    pub(crate) fn new(config: MailConfig, transport: Arc<dyn Transport>, queue: Arc<dyn Queue>) -> Self {
         Self {
             config,
             transport,

@@ -170,9 +170,7 @@ impl AdminArgs {
 
         let database_url = crate::settings::database_url()?;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -186,11 +184,7 @@ impl AdminArgs {
             let keys = ApiKeys::new(db);
 
             match &self.command {
-                AdminCommand::Create {
-                    email,
-                    name,
-                    password,
-                } => {
+                AdminCommand::Create { email, name, password } => {
                     let given = Partial {
                         email: email.clone(),
                         name: name.clone(),
@@ -209,17 +203,11 @@ impl AdminArgs {
 
                 AdminCommand::List => handle_list(&users, ctx.json).await,
 
-                AdminCommand::Grant { email } => {
-                    handle_grant(&users, &activity, ctx.json, email).await
-                }
+                AdminCommand::Grant { email } => handle_grant(&users, &activity, ctx.json, email).await,
 
-                AdminCommand::Revoke { email } => {
-                    handle_revoke(&users, &activity, ctx.json, email).await
-                }
+                AdminCommand::Revoke { email } => handle_revoke(&users, &activity, ctx.json, email).await,
 
-                AdminCommand::Key { command } => {
-                    handle_key(&users, &keys, &activity, ctx.json, command).await
-                }
+                AdminCommand::Key { command } => handle_key(&users, &keys, &activity, ctx.json, command).await,
             }
         })
     }
@@ -277,25 +265,16 @@ impl Partial {
     }
 
     const fn missing_arg(&self) -> &'static str {
-        if self.email.is_none() {
-            "--email"
-        } else {
-            "--name"
-        }
+        if self.email.is_none() { "--email" } else { "--name" }
     }
 
     /// `--password` is deliberately absent here; see its help text.
-    fn prompt(
-        self,
-        reader: &mut dyn BufRead,
-        writer: &mut dyn Write,
-    ) -> crate::Result<(String, String)> {
+    fn prompt(self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> crate::Result<(String, String)> {
         let email = match self.email {
             Some(given) => given,
             None => interactive::ask(
-                Ask::text("Email").validate(|value: &String| {
-                    kernel::validation::rules::email(value).map_err(|(_, why)| why)
-                }),
+                Ask::text("Email")
+                    .validate(|value: &String| kernel::validation::rules::email(value).map_err(|(_, why)| why)),
                 reader,
                 writer,
             )?,

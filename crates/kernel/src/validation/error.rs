@@ -113,12 +113,7 @@ pub struct ErrorDocument {
 }
 
 impl ErrorDocument {
-    pub fn single(
-        status: u16,
-        code: &'static str,
-        title: &'static str,
-        detail: impl Into<String>,
-    ) -> Self {
+    pub fn single(status: u16, code: &'static str, title: &'static str, detail: impl Into<String>) -> Self {
         Self {
             errors: vec![JsonApiError {
                 status: status.to_string(),
@@ -227,10 +222,7 @@ mod tests {
     fn path_to_pointer_envelope_paths() {
         assert_eq!(path_to_pointer("data"), "/data");
         assert_eq!(path_to_pointer("data.type"), "/data/type");
-        assert_eq!(
-            path_to_pointer("data.attributes.title"),
-            "/data/attributes/title"
-        );
+        assert_eq!(path_to_pointer("data.attributes.title"), "/data/attributes/title");
         assert_eq!(path_to_pointer("tags[0]"), "/tags/0");
     }
 
@@ -244,10 +236,7 @@ mod tests {
 
     #[test]
     fn field_to_pointer_converts_a_bracketed_index_to_a_numeric_segment() {
-        assert_eq!(
-            field_to_pointer("enum_values[0]"),
-            "/data/attributes/enum_values/0"
-        );
+        assert_eq!(field_to_pointer("enum_values[0]"), "/data/attributes/enum_values/0");
     }
 
     #[test]

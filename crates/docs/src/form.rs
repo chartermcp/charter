@@ -65,13 +65,7 @@ const CONTENT_TYPES: &[&str] = &[
 /// `anonymous_ok` is the resource's `allow_anonymous_access` flag. Auth and
 /// registry callers pass `false`; `/v1` routes have no `OpenAPI` security
 /// block, so the flag is what marks them as bearer-protected.
-pub(crate) fn try_form(
-    spec: &Value,
-    method: &str,
-    path: &str,
-    op: &Value,
-    anonymous_ok: bool,
-) -> TryForm {
+pub(crate) fn try_form(spec: &Value, method: &str, path: &str, op: &Value, anonymous_ok: bool) -> TryForm {
     let mut path_fields = Vec::new();
     let mut query_fields = Vec::new();
     if let Some(parameters) = op.get("parameters").and_then(Value::as_array) {
@@ -86,39 +80,20 @@ pub(crate) fn try_form(
             let schema = parameter
                 .get("schema")
                 .map_or(&Value::Null, |schema| resolve(spec, schema));
-            let required = parameter
-                .get("required")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let required = parameter.get("required").and_then(Value::as_bool).unwrap_or(false);
             match location {
                 "path" => {
-                    push_unique(
-                        &mut path_fields,
-                        field("path", name, schema, true, spec, false),
-                    );
+                    push_unique(&mut path_fields, field("path", name, schema, true, spec, false));
                 }
-                "query" => push_unique(
-                    &mut query_fields,
-                    field("query", name, schema, required, spec, false),
-                ),
+                "query" => push_unique(&mut query_fields, field("query", name, schema, required, spec, false)),
                 // Header and cookie parameters are not form fields.
                 _ => {}
             }
         }
     }
     for name in template_params(path) {
-        if path_fields
-            .iter()
-            .all(|field| field_leaf(&field.name) != name)
-        {
-            path_fields.push(field(
-                "path",
-                &name,
-                &Value::String(String::new()),
-                true,
-                spec,
-                false,
-            ));
+        if path_fields.iter().all(|field| field_leaf(&field.name) != name) {
+            path_fields.push(field("path", &name, &Value::String(String::new()), true, spec, false));
         }
     }
 
@@ -193,9 +168,7 @@ fn body_fields(spec: &Value, path: &str, op: &Value) -> (BodyShape, Vec<FormFiel
         .unwrap_or(false);
 
     if let Some(media) = content.get(CSV) {
-        let schema = media
-            .get("schema")
-            .map_or(&Value::Null, |schema| resolve(spec, schema));
+        let schema = media.get("schema").map_or(&Value::Null, |schema| resolve(spec, schema));
         return (
             BodyShape::Csv,
             vec![FormField {
@@ -213,9 +186,7 @@ fn body_fields(spec: &Value, path: &str, op: &Value) -> (BodyShape, Vec<FormFiel
     }
 
     if let Some(media) = content.get(JSONAPI) {
-        let schema = media
-            .get("schema")
-            .map_or(&Value::Null, |schema| resolve(spec, schema));
+        let schema = media.get("schema").map_or(&Value::Null, |schema| resolve(spec, schema));
         let type_name = schema
             .pointer("/properties/data/properties/type/const")
             .and_then(Value::as_str)
@@ -228,19 +199,11 @@ fn body_fields(spec: &Value, path: &str, op: &Value) -> (BodyShape, Vec<FormFiel
     }
 
     if let Some(media) = content.get(JSON) {
-        let schema = media
-            .get("schema")
-            .map_or(&Value::Null, |schema| resolve(spec, schema));
+        let schema = media.get("schema").map_or(&Value::Null, |schema| resolve(spec, schema));
         let registry_field = path == "/registry/fields" || path == "/registry/fields/{id}";
         return (
             BodyShape::Json,
-            object_fields(
-                spec,
-                "body",
-                schema,
-                registry_field,
-                registry_body_order(path),
-            ),
+            object_fields(spec, "body", schema, registry_field, registry_body_order(path)),
         );
     }
 
@@ -259,21 +222,12 @@ fn registry_body_order(path: &str) -> Option<&'static [&'static str]> {
             "enum_values",
             "relations",
         ]),
-        "/registry/resources" | "/registry/resources/{id}" => Some(&[
-            "name",
-            "description",
-            "enabled",
-            "read_only",
-            "allow_anonymous_access",
-        ]),
-        "/registry/permissions" | "/registry/permissions/{id}" => Some(&[
-            "resource_id",
-            "role",
-            "action",
-            "fields",
-            "filters",
-            "checks",
-        ]),
+        "/registry/resources" | "/registry/resources/{id}" => {
+            Some(&["name", "description", "enabled", "read_only", "allow_anonymous_access"])
+        }
+        "/registry/permissions" | "/registry/permissions/{id}" => {
+            Some(&["resource_id", "role", "action", "fields", "filters", "checks"])
+        }
         "/registry/webhooks" | "/registry/webhooks/{id}" => Some(&[
             "name",
             "url",
@@ -283,8 +237,7 @@ fn registry_body_order(path: &str) -> Option<&'static [&'static str]> {
             "retry_config",
             "field_ids",
         ]),
-        "/registry/resources/{resource}/fields"
-        | "/registry/resources/{resource}/fields/{field}" => Some(&[
+        "/registry/resources/{resource}/fields" | "/registry/resources/{resource}/fields/{field}" => Some(&[
             "field",
             "required",
             "sortable",
@@ -312,12 +265,7 @@ fn object_fields(
     let required = required_names(schema);
     let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
     if let Some(order) = order {
-        names.sort_by_key(|name| {
-            order
-                .iter()
-                .position(|item| item == name)
-                .unwrap_or(usize::MAX)
-        });
+        names.sort_by_key(|name| order.iter().position(|item| item == name).unwrap_or(usize::MAX));
     }
     names
         .into_iter()
@@ -327,14 +275,7 @@ fn object_fields(
             if registry_field && name == "relations" {
                 relation_fields(prefix, &build::resource_names(spec))
             } else {
-                vec![field(
-                    prefix,
-                    name,
-                    child,
-                    is_required,
-                    spec,
-                    registry_field,
-                )]
+                vec![field(prefix, name, child, is_required, spec, registry_field)]
             }
         })
         .collect()
@@ -344,34 +285,20 @@ fn object_fields(
 fn relation_fields(prefix: &str, resources: &[String]) -> Vec<FormField> {
     [
         ("relations.resource", "Resource", "Registered resources"),
-        (
-            "relations.field",
-            "Field",
-            "v1 resolves the target row by id",
-        ),
+        ("relations.field", "Field", "v1 resolves the target row by id"),
         (
             "relations.type",
             "Cardinality",
             "many-to-one, one-to-one, one-to-many, or many-to-many",
         ),
-        (
-            "relations.name",
-            "Include name",
-            "Optional alias for ?include=",
-        ),
+        ("relations.name", "Include name", "Optional alias for ?include="),
     ]
     .into_iter()
     .map(|(name, label, hint)| relation_field(prefix, name, label, hint, resources))
     .collect()
 }
 
-fn relation_field(
-    prefix: &str,
-    name: &str,
-    label: &str,
-    hint: &str,
-    resources: &[String],
-) -> FormField {
+fn relation_field(prefix: &str, name: &str, label: &str, hint: &str, resources: &[String]) -> FormField {
     let (kind, placeholder, options) = match name {
         "relations.resource" => (ControlKind::Enum, "", resources.to_vec()),
         "relations.field" => (ControlKind::Enum, "", vec!["id".to_owned()]),
@@ -408,24 +335,18 @@ fn relation_field(
 fn shown_for_name(name: &str) -> Option<&'static str> {
     match name {
         "enum_values" => Some("enum"),
-        "relations" | "relations.resource" | "relations.field" | "relations.type"
-        | "relations.name" => Some("relation"),
+        "relations" | "relations.resource" | "relations.field" | "relations.type" | "relations.name" => {
+            Some("relation")
+        }
         _ => None,
     }
 }
 
-fn registry_control(
-    name: &str,
-    schema: &Value,
-    registry_field: bool,
-) -> (ControlKind, Vec<String>, String) {
+fn registry_control(name: &str, schema: &Value, registry_field: bool) -> (ControlKind, Vec<String>, String) {
     if registry_field && name == "content_type" {
         return (
             ControlKind::Enum,
-            CONTENT_TYPES
-                .iter()
-                .map(|value| (*value).to_owned())
-                .collect(),
+            CONTENT_TYPES.iter().map(|value| (*value).to_owned()).collect(),
             "Semantic display hint. Optional.".to_owned(),
         );
     }
@@ -449,27 +370,12 @@ fn registry_control(
             .get("description")
             .and_then(Value::as_str)
             .unwrap_or("JSON array of strings");
-        return (
-            kind,
-            enum_strings(schema).unwrap_or_default(),
-            hint.to_owned(),
-        );
+        return (kind, enum_strings(schema).unwrap_or_default(), hint.to_owned());
     }
-    (
-        kind,
-        enum_strings(schema).unwrap_or_default(),
-        hint_for(kind, schema),
-    )
+    (kind, enum_strings(schema).unwrap_or_default(), hint_for(kind, schema))
 }
 
-fn field(
-    prefix: &str,
-    name: &str,
-    schema: &Value,
-    required: bool,
-    spec: &Value,
-    registry_field: bool,
-) -> FormField {
+fn field(prefix: &str, name: &str, schema: &Value, required: bool, spec: &Value, registry_field: bool) -> FormField {
     let schema = resolve(spec, schema);
     let (kind, options, hint) = registry_control(name, schema, registry_field);
     FormField {
@@ -531,23 +437,14 @@ fn required_names(schema: &Value) -> Vec<String> {
     schema
         .get("required")
         .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+        .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default()
 }
 
 fn schema_type(schema: &Value) -> Option<&str> {
     match schema.get("type") {
         Some(Value::String(kind)) => Some(kind.as_str()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .find(|kind| *kind != "null"),
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).find(|kind| *kind != "null"),
         Some(_) | None => None,
     }
 }
@@ -762,31 +659,13 @@ mod tests {
             control_kind(&json!({"type": "string", "enum": ["preview", "import"]})),
             ControlKind::Enum
         );
-        assert_eq!(
-            control_kind(&json!({"type": "number"})),
-            ControlKind::Number
-        );
-        assert_eq!(
-            control_kind(&json!({"type": "integer"})),
-            ControlKind::Number
-        );
-        assert_eq!(
-            control_kind(&json!({"type": "boolean"})),
-            ControlKind::Boolean
-        );
-        assert_eq!(
-            control_kind(&json!({"type": ["string", "null"]})),
-            ControlKind::Text
-        );
+        assert_eq!(control_kind(&json!({"type": "number"})), ControlKind::Number);
+        assert_eq!(control_kind(&json!({"type": "integer"})), ControlKind::Number);
+        assert_eq!(control_kind(&json!({"type": "boolean"})), ControlKind::Boolean);
+        assert_eq!(control_kind(&json!({"type": ["string", "null"]})), ControlKind::Text);
         assert_eq!(control_kind(&json!({})), ControlKind::TextArea);
-        assert_eq!(
-            control_kind(&json!({"type": "object"})),
-            ControlKind::TextArea
-        );
-        assert_eq!(
-            control_kind(&json!({"type": "array"})),
-            ControlKind::TextArea
-        );
+        assert_eq!(control_kind(&json!({"type": "object"})), ControlKind::TextArea);
+        assert_eq!(control_kind(&json!({"type": "array"})), ControlKind::TextArea);
     }
 
     #[test]
@@ -827,10 +706,7 @@ mod tests {
         let action = find_field(&form, "query:action").expect("action");
         assert_eq!(action.kind, ControlKind::Enum);
         assert!(action.required);
-        assert_eq!(
-            action.options,
-            vec!["preview".to_owned(), "import".to_owned()]
-        );
+        assert_eq!(action.options, vec!["preview".to_owned(), "import".to_owned()]);
     }
 
     #[test]
@@ -871,18 +747,8 @@ mod tests {
         let content_type = find_field(&form, "body:content_type").expect("content type");
         assert_eq!(content_type.kind, ControlKind::Enum);
         assert!(!content_type.required);
-        assert!(
-            content_type
-                .options
-                .iter()
-                .any(|option| option == "markdown")
-        );
-        assert!(
-            content_type
-                .options
-                .iter()
-                .any(|option| option == "plain_text")
-        );
+        assert!(content_type.options.iter().any(|option| option == "markdown"));
+        assert!(content_type.options.iter().any(|option| option == "plain_text"));
 
         assert!(find_field(&form, "body:relations").is_none());
         let enum_values = find_field(&form, "body:enum_values").expect("enum values");
@@ -894,12 +760,7 @@ mod tests {
         assert_eq!(resource.options, Vec::<String>::new());
         assert_eq!(resource.hint, "No resources registered yet.");
 
-        let listed = openapi::build_spec(
-            &[named_resource("properties"), named_resource("lists")],
-            &[],
-            &[],
-            true,
-        );
+        let listed = openapi::build_spec(&[named_resource("properties"), named_resource("lists")], &[], &[], true);
         let listed_form = try_form(
             &listed,
             "POST",
@@ -907,8 +768,7 @@ mod tests {
             &listed["paths"]["/registry/fields"]["post"],
             false,
         );
-        let listed_resource =
-            find_field(&listed_form, "body:relations.resource").expect("listed resource");
+        let listed_resource = find_field(&listed_form, "body:relations.resource").expect("listed resource");
         assert_eq!(
             listed_resource.options,
             vec!["lists".to_owned(), "properties".to_owned()]
@@ -928,14 +788,8 @@ mod tests {
         assert_eq!(cardinality.shown_for, Some("relation"));
         let include_name = find_field(&form, "body:relations.name").expect("include name");
         assert_eq!(include_name.shown_for, Some("relation"));
-        assert_eq!(
-            find_field(&form, "body:type").expect("type").shown_for,
-            None
-        );
-        assert_eq!(
-            find_field(&form, "body:name").expect("name").shown_for,
-            None
-        );
+        assert_eq!(find_field(&form, "body:type").expect("type").shown_for, None);
+        assert_eq!(find_field(&form, "body:name").expect("name").shown_for, None);
         assert_eq!(
             body_leaf_names(&form),
             [
@@ -994,35 +848,17 @@ mod tests {
             (
                 "POST",
                 "/registry/resources",
-                &[
-                    "name",
-                    "description",
-                    "enabled",
-                    "read_only",
-                    "allow_anonymous_access",
-                ],
+                &["name", "description", "enabled", "read_only", "allow_anonymous_access"],
             ),
             (
                 "PATCH",
                 "/registry/resources/{id}",
-                &[
-                    "description",
-                    "enabled",
-                    "read_only",
-                    "allow_anonymous_access",
-                ],
+                &["description", "enabled", "read_only", "allow_anonymous_access"],
             ),
             (
                 "POST",
                 "/registry/permissions",
-                &[
-                    "resource_id",
-                    "role",
-                    "action",
-                    "fields",
-                    "filters",
-                    "checks",
-                ],
+                &["resource_id", "role", "action", "fields", "filters", "checks"],
             ),
             (
                 "POST",
@@ -1080,12 +916,7 @@ mod tests {
     fn body_leaf_names(form: &TryForm) -> Vec<&str> {
         form.body_fields
             .iter()
-            .map(|field| {
-                field
-                    .name
-                    .strip_prefix("body:")
-                    .unwrap_or(field.name.as_str())
-            })
+            .map(|field| field.name.strip_prefix("body:").unwrap_or(field.name.as_str()))
             .collect()
     }
 

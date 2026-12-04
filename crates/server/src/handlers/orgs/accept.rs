@@ -12,10 +12,7 @@ use crate::http::{JsonApiRespond, Valid};
 use crate::services::auth::password;
 use crate::state::AppState;
 
-pub(crate) async fn handler(
-    State(state): State<AppState>,
-    Valid(body): Valid<AcceptBody>,
-) -> axum::response::Response {
+pub(crate) async fn handler(State(state): State<AppState>, Valid(body): Valid<AcceptBody>) -> axum::response::Response {
     let token = body.token.trim();
     let token_hash = hash_token(token);
     let invites = Invitations::new(state.db());
@@ -38,11 +35,7 @@ pub(crate) async fn handler(
     let user = if let Some(user) = existing {
         user
     } else {
-        let wants_password = body
-            .password
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|p| !p.is_empty());
+        let wants_password = body.password.as_deref().map(str::trim).is_some_and(|p| !p.is_empty());
         if wants_password && !state.auth().config().password_policy.signup_enabled {
             return bad_request("password signup is disabled");
         }
@@ -68,12 +61,7 @@ pub(crate) async fn handler(
             Ok(u) => u,
             Err(err) => return server_error(err),
         };
-        if let Some(pwd) = body
-            .password
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
+        if let Some(pwd) = body.password.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
             let hash = match password::hash(pwd) {
                 Ok(h) => h,
                 Err(err) => return bad_request(&err.to_string()),

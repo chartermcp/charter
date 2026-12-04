@@ -53,9 +53,7 @@ impl ExportArgs {
             .with_step("Or remove the existing file first."));
         }
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
             let options = kernel::db::ConnectOptions::new(database_url);
@@ -132,10 +130,8 @@ mod tests {
 
     #[test]
     fn the_path_defaults_to_charter_toml_unless_overridden() {
-        let expected = std::env::var("CHARTER_EXPORT_PATH").map_or_else(
-            |_| std::path::PathBuf::from("charter.toml"),
-            std::path::PathBuf::from,
-        );
+        let expected = std::env::var("CHARTER_EXPORT_PATH")
+            .map_or_else(|_| std::path::PathBuf::from("charter.toml"), std::path::PathBuf::from);
         assert_eq!(parse(&["export"]).path, expected);
         assert_eq!(
             parse(&["export", "--path", "other.toml"]).path,

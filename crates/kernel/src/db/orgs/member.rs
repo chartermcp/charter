@@ -139,12 +139,7 @@ impl Members {
             .ok_or_else(|| DatabaseError::Internal("member insert returned no row".into()).into())
     }
 
-    pub async fn set_role(
-        &self,
-        org_id: Uuid,
-        user_id: Uuid,
-        role: OrgRole,
-    ) -> Result<Option<MemberRow>> {
+    pub async fn set_role(&self, org_id: Uuid, user_id: Uuid, role: OrgRole) -> Result<Option<MemberRow>> {
         let rows = self
             .db
             .query_as::<MemberRow>(
