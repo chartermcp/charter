@@ -1,7 +1,7 @@
 //! Database work for `charter users`, after the arguments are complete.
 
-use kernel::db::auth::{Accounts, CreateAccount, CreateUser, UpdateUser, UserRow, Users};
-use kernel::ledger::Activity;
+use database::db::auth::{Accounts, CreateAccount, CreateUser, UpdateUser, UserRow, Users};
+use database::ledger::Activity;
 use kernel::types::Patch;
 use kernel::validation::rules::{max_length, required_str};
 use kernel::validation::{ValidationErrors, Validator};
@@ -76,7 +76,8 @@ pub(super) async fn create(
         .password
         .as_deref()
         .map(|p| {
-            server::password::hash(p).map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))
+            charter_http::password::hash(p)
+                .map_err(|err| crate::CliError::new(crate::Code::AuthHashFailed, err.to_string()))
         })
         .transpose()?;
 
@@ -274,11 +275,11 @@ fn validate_identity(email: &str, name: &str, role: Option<&str>) -> Result<(), 
         .check("email", &email, |s| kernel::validation::rules::email(s))
         .check("name", &name, |s| required_str(s))
         .check("name", &name, |s| {
-            max_length(s, kernel::registry::rules::SHORT_TEXT_MAX)
+            max_length(s, database::registry::rules::SHORT_TEXT_MAX)
         });
     if let Some(role) = role {
         v.check("role", &role, |s| required_str(s)).check("role", &role, |s| {
-            max_length(s, kernel::registry::rules::SHORT_TEXT_MAX)
+            max_length(s, database::registry::rules::SHORT_TEXT_MAX)
         });
     }
     v.finish()

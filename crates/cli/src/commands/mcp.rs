@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use charter_http::tokens;
 use clap::Subcommand;
+use database::db::auth::{ApiKeys, Users};
+use database::v1::Actor;
 use kernel::access_token::{self, AccessTokenError};
-use kernel::db::auth::{ApiKeys, Users};
-use kernel::v1::Actor;
-use mcp_server::{ApiService, DatabaseService, ToolGroup, ToolInfo};
-use server::tokens;
+use mcp::{ApiService, DatabaseService, ToolGroup, ToolInfo};
 
 /// Postgres' default, left implicit in the connection label.
 /// Width of the status text before the connection target.
@@ -84,24 +84,24 @@ impl McpArgs {
         let server_name = crate::settings::mcp_server_name();
 
         rt.block_on(async {
-            let options = kernel::db::ConnectOptions::new(database_url);
-            let pool = kernel::db::connect(&options)
+            let options = database::db::ConnectOptions::new(database_url);
+            let pool = database::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             } else {
-                kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
+                database::db::migrate(&pool).await.map_err(crate::CliError::from)?;
             }
 
-            let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
-            let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
+            let db = database::db::database_for_pool(&pool, Arc::clone(&telemetry));
+            let ledger = database::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
 
             let banner = banner(
                 &crate::settings::connection_label(&options.url),
-                &mcp_server::tools(),
-                server::jobs::QUEUES,
+                &mcp::tools(),
+                charter_http::jobs::QUEUES,
                 &server_name,
                 false,
             );
@@ -109,7 +109,7 @@ impl McpArgs {
 
             let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
             let worker = tokio::spawn(async move {
-                server::jobs::worker(pool, telemetry)
+                charter_http::jobs::worker(pool, telemetry)
                     .run(async move {
                         drop(shutdown_rx.await);
                     })
@@ -118,8 +118,8 @@ impl McpArgs {
 
             let session = DatabaseService::new(db)
                 .with_ledger(ledger)
-                .strict(mcp_server::strict_from_env())
-                .mcp_role(mcp_server::role_from_env())
+                .strict(mcp::strict_from_env())
+                .mcp_role(mcp::role_from_env())
                 .as_stdio()
                 .await;
 
@@ -150,28 +150,28 @@ impl McpArgs {
         })?;
 
         rt.block_on(async {
-            let options = kernel::db::ConnectOptions::new(database_url);
-            let pool = kernel::db::connect(&options)
+            let options = database::db::ConnectOptions::new(database_url);
+            let pool = database::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
             if self.no_schema_init {
                 tracing::info!("schema init disabled; assuming an already-migrated database");
             } else {
-                kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
+                database::db::migrate(&pool).await.map_err(crate::CliError::from)?;
             }
 
-            let db = kernel::db::database_for_pool(&pool, Arc::clone(&telemetry));
-            let ledger = kernel::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
-            let queue: Arc<dyn kernel::jobs::Queue> =
-                Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
+            let db = database::db::database_for_pool(&pool, Arc::clone(&telemetry));
+            let ledger = database::ledger::ledger_for_pool(&pool, Arc::clone(&telemetry));
+            let queue: Arc<dyn database::jobs::Queue> =
+                Arc::new(database::jobs::PostgresQueue::new(pool.as_postgres().clone()));
 
             let actor = resolve_actor(Arc::clone(&db), &credential).await?;
 
             let banner = banner(
                 &crate::settings::connection_label(&options.url),
-                &mcp_server::api_tools(),
-                server::jobs::QUEUES,
+                &mcp::api_tools(),
+                charter_http::jobs::QUEUES,
                 &server_name,
                 true,
             );
@@ -181,7 +181,7 @@ impl McpArgs {
             let worker_pool = pool.clone();
             let worker_telemetry = Arc::clone(&telemetry);
             let worker = tokio::spawn(async move {
-                server::jobs::worker(worker_pool, worker_telemetry)
+                charter_http::jobs::worker(worker_pool, worker_telemetry)
                     .run(async move {
                         drop(shutdown_rx.await);
                     })
@@ -192,11 +192,11 @@ impl McpArgs {
                 db,
                 ledger,
                 queue,
-                Arc::new(kernel::v1::NoopWebhookDispatch),
-                Arc::new(kernel::v1::NoopLifecycleBroadcast),
+                Arc::new(database::v1::NoopWebhookDispatch),
+                Arc::new(database::v1::NoopLifecycleBroadcast),
             )
             .with_actor(actor)
-            .strict(mcp_server::strict_from_env())
+            .strict(mcp::strict_from_env())
             .as_stdio()
             .await;
 
@@ -213,7 +213,7 @@ impl McpArgs {
 }
 
 /// Resolve `credential` (API key or access token) to a data-plane [`Actor`].
-async fn resolve_actor(db: Arc<dyn kernel::db::Database>, credential: &str) -> crate::Result<Actor> {
+async fn resolve_actor(db: Arc<dyn database::db::Database>, credential: &str) -> crate::Result<Actor> {
     let credential = credential.trim();
     if access_token::looks_like_access_token(credential) {
         return resolve_access_token_actor(db, credential).await;
@@ -257,7 +257,7 @@ async fn resolve_actor(db: Arc<dyn kernel::db::Database>, credential: &str) -> c
     })
 }
 
-async fn resolve_access_token_actor(db: Arc<dyn kernel::db::Database>, token: &str) -> crate::Result<Actor> {
+async fn resolve_access_token_actor(db: Arc<dyn database::db::Database>, token: &str) -> crate::Result<Actor> {
     let key_bytes = token_signing_key_from_env()?;
     let key = access_token::key_from_bytes(key_bytes.as_slice()).map_err(|err| {
         crate::CliError::new(

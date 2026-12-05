@@ -28,7 +28,7 @@ pub enum FieldType {
 impl FieldType {
     /// The allow-list checked by `validation::rules::one_of` at the wire
     /// layer. Order matches the historical `FIELD_TYPES` const in
-    /// `crates/server/src/handlers/metadata/inputs.rs` so error messages
+    /// `crates/http/src/handlers/metadata/inputs.rs` so error messages
     /// ("must be one of: ...") don't shuffle between releases.
     pub const ALL: &'static [&'static str] = &[
         "string",

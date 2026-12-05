@@ -10,26 +10,11 @@
         clippy::str_to_string,
     )
 )]
-//! Connect, migrate, and the services for resources, fields, webhooks, and metadata.
+//! Domain types, shared validation, and access-token claims.
 //!
-//! Callers pass a finished [`ConnectOptions`]. This crate does not read the environment.
-
-mod boot;
-mod connect;
+//! Persistence, the registry, the job queue, and the `/v1` records service
+//! live in `database`. This crate does not read the environment.
 
 pub mod access_token;
-pub mod csv_import;
-pub mod db;
-pub mod jobs;
-pub mod ledger;
-pub mod registry;
-pub mod registry_config;
 pub mod types;
-pub mod v1;
 pub mod validation;
-
-pub use boot::Kernel;
-pub use connect::{
-    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RELATION_JUNCTION_PREFIX, RESERVED_TABLE_PREFIX, Result,
-    STANDARD_COLUMNS, connect, require_postgres_url,
-};

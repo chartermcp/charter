@@ -27,7 +27,7 @@ pub(super) struct KindDiff {
 }
 
 impl KindDiff {
-    pub(super) const fn from_counts(counts: kernel::registry_config::Counts) -> Self {
+    pub(super) const fn from_counts(counts: database::registry_config::Counts) -> Self {
         Self {
             created: counts.created,
             updated: counts.updated,
@@ -51,7 +51,7 @@ pub(super) struct ConfigPreview<'a> {
     pub bindings: KindDiff,
     pub permissions: KindDiff,
     pub webhooks: KindDiff,
-    pub config: &'a kernel::registry_config::Config,
+    pub config: &'a database::registry_config::Config,
 }
 
 /// `--json` shape for `import excel|csv` without `--apply`: the config the run
@@ -59,7 +59,7 @@ pub(super) struct ConfigPreview<'a> {
 #[derive(Serialize)]
 pub(super) struct Preview<'a> {
     pub path: String,
-    pub config: &'a kernel::registry_config::Config,
+    pub config: &'a database::registry_config::Config,
     pub resources: Vec<ResourcePreview<'a>>,
 }
 
@@ -127,7 +127,7 @@ pub(super) fn fields_of(inferred: &Inferred) -> Vec<FieldPreview<'_>> {
         .collect()
 }
 
-pub(super) fn data_of(report: &csv_import::PreviewReport) -> DataPreview<'_> {
+pub(super) fn data_of(report: &charter_csv::PreviewReport) -> DataPreview<'_> {
     DataPreview {
         total_rows: report.total_rows,
         unknown_headers: &report.unknown_headers,
@@ -163,11 +163,11 @@ mod tests {
 
     #[test]
     fn a_data_preview_projects_every_mismatch() {
-        let report = csv_import::PreviewReport {
+        let report = charter_csv::PreviewReport {
             mapping: Vec::new(),
             unknown_headers: vec!["extra".to_owned()],
             missing_required: Vec::new(),
-            type_mismatches: vec![csv_import::TypeMismatch {
+            type_mismatches: vec![charter_csv::TypeMismatch {
                 header: "score".to_owned(),
                 expected: "number".to_owned(),
                 sample_row: 2,

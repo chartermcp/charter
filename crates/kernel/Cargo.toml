@@ -5,46 +5,18 @@ edition = "2024"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Connect, migrate, and the registry, ledger, and job services"
-
-[features]
-# Crate-local tests (e.g. server/tests) enable this so `kernel::db::testing`
-# is available outside `cfg(test)`.
-testing = []
+description = "Domain types, validation, and access tokens"
 
 [dependencies]
-async-trait = "0.1"
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-csv = "1.3"
-futures = "0.3"
-indexmap = { version = "2", features = ["serde"] }
-otel = { path = "../otel", default-features = false }
 pasetors = "0.8"
 regex = "1"
+thiserror = "2"
 schemars = { version = "1", features = ["chrono04", "uuid1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.0"
-sqlx = { version = "0.9.0", default-features = false, features = [
-    "runtime-tokio",
-    "postgres",
-    "tls-rustls-ring",
-    "uuid",
-    "chrono",
-    "json",
-    "macros",
-    "migrate",
-    "sqlx-toml",
-] }
-thiserror = "2"
-tokio = { version = "1.52.3", features = ["macros", "net", "rt", "sync", "time"] }
-toml = "1"
-tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
-
-[dev-dependencies]
-tokio = { version = "1.52.3", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

@@ -220,9 +220,9 @@ mod tests {
         for target in [
             "charter",
             "cli::telemetry",
-            "server::handlers::records",
-            "kernel::db::postgres",
-            "kernel::jobs::worker",
+            "charter_http::handlers::records",
+            "database::db::postgres",
+            "database::jobs::worker",
             "sqlx::query",
             "axum::routing",
         ] {
@@ -254,7 +254,7 @@ mod tests {
                 tracing::error!(name: "Export", target: "opentelemetry_sdk", error = "boom");
                 tracing::warn!(name: "Queue", target: "opentelemetry_sdk", message = "full");
                 tracing::info!(name: "Start", target: "opentelemetry_sdk", message = "up");
-                tracing::error!(target: "server::handlers", "a real error");
+                tracing::error!(target: "charter_http::handlers", "a real error");
             },
         );
 
@@ -265,7 +265,7 @@ mod tests {
                 ("opentelemetry_sdk".to_owned(), true),
                 ("opentelemetry_sdk".to_owned(), true),
                 ("opentelemetry_sdk".to_owned(), false),
-                ("server::handlers".to_owned(), false),
+                ("charter_http::handlers".to_owned(), false),
             ]
         );
     }

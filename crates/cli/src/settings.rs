@@ -173,7 +173,7 @@ fn split_host_port(value: &str) -> (&str, Option<u16>) {
 /// True when `url` targets loopback Postgres (Compose-friendly auto-start).
 #[must_use]
 pub(crate) fn is_loopback_postgres_url(url: &str) -> bool {
-    let Ok(()) = kernel::require_postgres_url(url) else {
+    let Ok(()) = database::require_postgres_url(url) else {
         return false;
     };
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);

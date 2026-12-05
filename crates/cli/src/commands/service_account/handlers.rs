@@ -1,6 +1,6 @@
 use crate::prompt::Select;
-use kernel::db::auth::{ApiKeys, UpdateUser, UserRow, Users};
-use kernel::ledger::Activity;
+use database::db::auth::{ApiKeys, UpdateUser, UserRow, Users};
+use database::ledger::Activity;
 use kernel::types::Patch;
 
 use super::json::{AccountDeleted, AccountJson};

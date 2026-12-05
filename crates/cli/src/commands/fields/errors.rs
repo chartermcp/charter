@@ -1,7 +1,7 @@
 //! `charter fields`-specific wiring over [`crate::registry_errors`]: just the
 //! "field" noun and the `metadata_fields_name_key` unique-constraint message.
 
-use kernel::registry::RegistryError;
+use database::registry::RegistryError;
 
 /// Render a [`RegistryError`] as a CLI-facing error for `charter fields`.
 pub(super) fn render_registry_error(err: RegistryError) -> crate::CliError {
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn unique_violation_names_the_field() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_fields_name_key".to_owned()),
             detail: Some("Key (name)=(title) already exists.".to_owned()),
         };
@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn unique_violation_falls_back_to_generic_message_for_unrelated_constraint() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("some_other_constraint".to_owned()),
             detail: Some("Key (foo)=(bar) already exists.".to_owned()),
         };
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn unique_violation_with_malformed_detail_does_not_panic() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_fields_name_key".to_owned()),
             detail: Some("not a postgres detail string".to_owned()),
         };

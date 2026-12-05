@@ -622,6 +622,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "charter-csv"
+version = "1.0.0-alpha.6"
+dependencies = [
+ "csv",
+ "kernel",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "charter-http"
+version = "1.0.0-alpha.6"
+dependencies = [
+ "argon2",
+ "async-trait",
+ "axum",
+ "axum-extra",
+ "base64 0.22.1",
+ "charter-csv",
+ "chrono",
+ "console",
+ "cookie",
+ "database",
+ "docs",
+ "futures-util",
+ "hmac 0.12.1",
+ "indexmap 2.14.2",
+ "kernel",
+ "lettre",
+ "mcp",
+ "moka",
+ "openapi",
+ "otel",
+ "rand 0.10.2",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "testcontainers",
+ "testcontainers-modules",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tower",
+ "tower-http 0.6.11",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "x509-parser",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -689,22 +752,23 @@ version = "1.0.0-alpha.6"
 dependencies = [
  "base64 0.22.1",
  "calamine",
+ "charter-csv",
+ "charter-http",
  "chrono",
  "clap",
  "comfy-table",
  "crossterm",
- "csv_import",
+ "database",
  "flate2",
  "kernel",
  "license",
- "mcp_server",
+ "mcp",
  "notify",
  "otel",
  "reqwest",
  "semver",
  "serde",
  "serde_json",
- "server",
  "sha2 0.10.9",
  "sqlx",
  "tar",
@@ -995,13 +1059,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "csv_import"
-version = "1.0.0-alpha.6"
-dependencies = [
- "kernel",
-]
-
-[[package]]
 name = "ct-codecs"
 version = "1.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1064,6 +1121,31 @@ name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
+name = "database"
+version = "1.0.0-alpha.6"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "charter-csv",
+ "chrono",
+ "futures",
+ "indexmap 2.14.2",
+ "kernel",
+ "otel",
+ "regex",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "toml 1.1.5+spec-1.1.0",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "debug_unsafe"
@@ -1198,6 +1280,7 @@ version = "1.0.0-alpha.6"
 dependencies = [
  "axum",
  "chrono",
+ "database",
  "kernel",
  "libc",
  "openapi",
@@ -2153,24 +2236,14 @@ dependencies = [
 name = "kernel"
 version = "1.0.0-alpha.6"
 dependencies = [
- "async-trait",
- "base64 0.22.1",
  "chrono",
- "csv",
- "futures",
- "indexmap 2.14.2",
- "otel",
  "pasetors",
  "regex",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "sha2 0.11.0",
- "sqlx",
  "thiserror",
- "tokio",
- "toml 1.1.5+spec-1.1.0",
- "tracing",
  "uuid",
 ]
 
@@ -2335,12 +2408,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8863b587001c1b9a8a4e36008cebc6b3612cb1226fe2de94858e06092687b608"
 
 [[package]]
-name = "mcp_server"
+name = "mcp"
 version = "1.0.0-alpha.6"
 dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "database",
  "kernel",
  "rmcp",
  "schemars 1.2.2",
@@ -2616,6 +2690,7 @@ name = "openapi"
 version = "1.0.0-alpha.6"
 dependencies = [
  "chrono",
+ "database",
  "kernel",
  "serde_json",
  "serde_yaml_ng",
@@ -3689,57 +3764,6 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
-]
-
-[[package]]
-name = "server"
-version = "1.0.0-alpha.6"
-dependencies = [
- "argon2",
- "async-trait",
- "axum",
- "axum-extra",
- "base64 0.22.1",
- "chrono",
- "console",
- "cookie",
- "csv_import",
- "docs",
- "futures-util",
- "hmac 0.12.1",
- "indexmap 2.14.2",
- "kernel",
- "lettre",
- "mcp_server",
- "moka",
- "openapi",
- "otel",
- "rand 0.10.2",
- "rcgen",
- "reqwest",
- "ring",
- "rustls",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "testcontainers",
- "testcontainers-modules",
- "thiserror",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tower",
- "tower-http 0.6.11",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "x509-parser",
 ]
 
 [[package]]

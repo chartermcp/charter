@@ -6,7 +6,7 @@ use crate::error::{CliError, Code};
 
 /// Render a database error, naming a duplicate webhook when the unique name
 /// constraint is the one that fired.
-pub(super) fn render(err: kernel::db::Error) -> CliError {
+pub(super) fn render(err: database::db::Error) -> CliError {
     crate::registry_errors::render_database_error(err, Some(&unique_name))
 }
 
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn unique_name_says_which_webhook_already_exists() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_webhooks_name_key".to_owned()),
             detail: Some("Key (name)=(posts-hook) already exists.".to_owned()),
         };
@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn another_constraint_keeps_the_generic_message() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_webhooks_pkey".to_owned()),
             detail: None,
         };

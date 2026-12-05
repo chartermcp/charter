@@ -1,11 +1,11 @@
-//! Renders a [`kernel::registry::RegistryError`] as a [`crate::CliError`], shared by
-//! every command group that talks to a `kernel::registry::*` type directly.
+//! Renders a [`database::registry::RegistryError`] as a [`crate::CliError`], shared by
+//! every command group that talks to a `database::registry::*` type directly.
 //!
 //! Each variant is unpacked rather than flattened to a string, so a validation
 //! failure keeps one entry per field and a constraint violation keeps its own
 //! error code — both of which the `--json` output then carries verbatim.
 
-use kernel::registry::RegistryError;
+use database::registry::RegistryError;
 use kernel::validation::ValidationErrors;
 
 use crate::error::{CliError, Code};
@@ -20,7 +20,7 @@ type UniqueMessage<'a> = &'a dyn Fn(&str, Option<&str>) -> Option<String>;
 ///
 /// `noun` names the kind of record in the message (`"resource"`,
 /// `"field"`, ...). `unique`, when given, gets first refusal on a
-/// [`kernel::db::Error::UniqueViolation`]'s `(constraint, extracted value)`; if it
+/// [`database::db::Error::UniqueViolation`]'s `(constraint, extracted value)`; if it
 /// returns `None` — or there's no `unique`, or the violation names no
 /// constraint — the generic constraint-shaped message is used instead.
 pub(crate) fn render_registry_error(err: RegistryError, noun: &str, unique: Option<UniqueMessage<'_>>) -> CliError {
@@ -47,18 +47,18 @@ fn render_validation_errors(errors: ValidationErrors, noun: &str) -> CliError {
     CliError::new(Code::RegistryInvalid, format!("invalid {noun}")).with_fields(errors.errors)
 }
 
-/// Render a [`kernel::db::Error`] the same way [`render_registry_error`] does for
+/// Render a [`database::db::Error`] the same way [`render_registry_error`] does for
 /// its database variant.
 ///
 /// `unique`, when given, gets first refusal on a unique-constraint name.
-pub(crate) fn render_database_error(err: kernel::db::Error, unique: Option<UniqueMessage<'_>>) -> CliError {
+pub(crate) fn render_database_error(err: database::db::Error, unique: Option<UniqueMessage<'_>>) -> CliError {
     // No `_` fallback, same reasoning as `render_registry_error`.
     match err {
-        kernel::db::Error::UniqueViolation { constraint, detail } => CliError::new(
+        database::db::Error::UniqueViolation { constraint, detail } => CliError::new(
             Code::DbConflict,
             unique_violation_message(constraint.as_deref(), detail.as_deref(), unique),
         ),
-        kernel::db::Error::ForeignKeyViolation { constraint, detail } => {
+        database::db::Error::ForeignKeyViolation { constraint, detail } => {
             let value = detail.as_deref().and_then(extract_key_value);
             let message = constraint.as_deref().map_or_else(
                 || "references a row that does not exist".to_owned(),
@@ -72,31 +72,31 @@ pub(crate) fn render_database_error(err: kernel::db::Error, unique: Option<Uniqu
             CliError::new(Code::DbForeignKeyViolation, message)
                 .with_step("Create the referenced record first, then re-run.")
         }
-        kernel::db::Error::NotNullViolation { column } => CliError::new(
+        database::db::Error::NotNullViolation { column } => CliError::new(
             Code::DbMissingField,
             column.map_or_else(
                 || "a required field cannot be empty".to_owned(),
                 |column| format!("`{column}` is required and cannot be empty"),
             ),
         ),
-        kernel::db::Error::CheckViolation { constraint } => CliError::new(
+        database::db::Error::CheckViolation { constraint } => CliError::new(
             Code::DbCheckViolation,
             constraint.map_or_else(
                 || "violates a check constraint".to_owned(),
                 |constraint| format!("violates check constraint `{constraint}`"),
             ),
         ),
-        kernel::db::Error::InvalidJsonKey(key) => {
+        database::db::Error::InvalidJsonKey(key) => {
             CliError::new(Code::DbInvalidJsonKey, format!("invalid jsonb key or path: {key}"))
         }
-        kernel::db::Error::ReservedTableName(name) => CliError::new(
+        database::db::Error::ReservedTableName(name) => CliError::new(
             Code::DbReservedPrefix,
             format!("`{name}` is reserved for Charter's own tables"),
         )
         .with_step("Choose a name that does not start with Charter's reserved prefix."),
-        kernel::db::Error::Sqlx(err) => CliError::new(Code::DbQueryFailed, err.to_string()),
-        kernel::db::Error::Internal(message) => CliError::new(Code::DbQueryFailed, message),
-        kernel::db::Error::UnsupportedScheme(scheme) => CliError::new(
+        database::db::Error::Sqlx(err) => CliError::new(Code::DbQueryFailed, err.to_string()),
+        database::db::Error::Internal(message) => CliError::new(Code::DbQueryFailed, message),
+        database::db::Error::UnsupportedScheme(scheme) => CliError::new(
             Code::ConfigInvalidEnv,
             format!("unsupported DATABASE_URL scheme `{scheme}`"),
         )
@@ -107,7 +107,7 @@ pub(crate) fn render_database_error(err: kernel::db::Error, unique: Option<Uniqu
 /// Plain-language message for a unique-constraint violation.
 ///
 /// `unique` gets first refusal at naming a specific constraint (e.g.
-/// `resources_name_key`, synthesized by `kernel::registry::Resources::create`'s
+/// `resources_name_key`, synthesized by `database::registry::Resources::create`'s
 /// pre-flight name-conflict check,
 /// `crates/registry/src/resources.rs:50-55`, so that pre-flight rejection
 /// and a real Postgres race read identically). Any constraint it declines,
@@ -134,7 +134,7 @@ fn unique_violation_message(
 
 /// Pulls the value out of Postgres' `Key (name)=(posts) already exists.`
 /// detail string, e.g. `posts`. Reimplements `parse_key_detail` from
-/// `crates/server/src/handlers/metadata/error.rs`, which is crate-private
+/// `crates/http/src/handlers/metadata/error.rs`, which is crate-private
 /// to `server`.
 pub(crate) fn extract_key_value(detail: &str) -> Option<String> {
     let after_key = detail.trim_start().strip_prefix("Key (")?;
@@ -150,19 +150,19 @@ pub(crate) fn extract_key_value(detail: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Every `kernel::db::Error` becomes a `CliError` with its own code; the generic
+/// Every `database::db::Error` becomes a `CliError` with its own code; the generic
 /// constraint messages apply when no command-specific `unique` callback does.
-impl From<kernel::db::Error> for CliError {
-    fn from(err: kernel::db::Error) -> Self {
+impl From<database::db::Error> for CliError {
+    fn from(err: database::db::Error) -> Self {
         render_database_error(err, None)
     }
 }
 
 /// The `Database` port's error, routed through `db`'s own lossless conversion
 /// so both spellings of a constraint violation get the same code.
-impl From<kernel::db::DatabaseError> for CliError {
-    fn from(err: kernel::db::DatabaseError) -> Self {
-        Self::from(kernel::db::Error::from(err))
+impl From<database::db::DatabaseError> for CliError {
+    fn from(err: database::db::DatabaseError) -> Self {
+        Self::from(database::db::Error::from(err))
     }
 }
 
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn render_database_error_foreign_key_violation() {
-        let err = kernel::db::Error::ForeignKeyViolation {
+        let err = database::db::Error::ForeignKeyViolation {
             constraint: Some("metadata_fields_resource_id_fkey".to_owned()),
             detail: Some(
                 "Key (resource_id)=(8c3e2f1a-0000-0000-0000-000000000000) is not present in table \"resources\"."
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn render_database_error_not_null_violation() {
-        let err = kernel::db::Error::NotNullViolation {
+        let err = database::db::Error::NotNullViolation {
             column: Some("name".to_owned()),
         };
 
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn render_database_error_check_violation() {
-        let err = kernel::db::Error::CheckViolation {
+        let err = database::db::Error::CheckViolation {
             constraint: Some("metadata_resources_name_check".to_owned()),
         };
 
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn render_database_error_invalid_json_key() {
-        let err = kernel::db::Error::InvalidJsonKey("bad.key".to_owned());
+        let err = database::db::Error::InvalidJsonKey("bad.key".to_owned());
 
         let rendered = render_database_error(err, None);
 
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn render_database_error_internal_relays_the_message_verbatim() {
-        let err = kernel::db::Error::Internal("something went wrong internally".to_owned());
+        let err = database::db::Error::Internal("something went wrong internally".to_owned());
 
         let rendered = render_database_error(err, None);
 
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn render_database_error_reserved_table_name_names_the_way_out() {
-        let err = kernel::db::Error::ReservedTableName("charter_x".to_owned());
+        let err = database::db::Error::ReservedTableName("charter_x".to_owned());
 
         let rendered = render_database_error(err, None);
 
@@ -327,14 +327,15 @@ mod tests {
     #[tokio::test]
     async fn render_database_error_sqlx_relays_the_underlying_message() {
         // An unsupported scheme fails before any socket I/O.
-        let result = kernel::db::connect(&kernel::db::ConnectOptions::new("not-postgres://nope")).await;
-        let kernel::db::Error::UnsupportedScheme(scheme) = result.expect_err("unsupported scheme must fail to connect")
+        let result = database::db::connect(&database::db::ConnectOptions::new("not-postgres://nope")).await;
+        let database::db::Error::UnsupportedScheme(scheme) =
+            result.expect_err("unsupported scheme must fail to connect")
         else {
             panic!("expected UnsupportedScheme for a non-postgres url");
         };
         assert_eq!(scheme, "not-postgres");
 
-        let rendered = render_database_error(kernel::db::Error::UnsupportedScheme(scheme), None);
+        let rendered = render_database_error(database::db::Error::UnsupportedScheme(scheme), None);
 
         assert_eq!(rendered.code(), Code::ConfigInvalidEnv);
         assert!(rendered.summary().contains("not-postgres"), "{rendered}");

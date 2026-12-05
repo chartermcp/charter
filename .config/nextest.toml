@@ -1,6 +1,6 @@
 # nextest config — https://nexte.st/docs/configuration
 #
-# crates/server/tests share one Postgres and take an advisory lock, so they
+# crates/http/tests share one Postgres and take an advisory lock, so they
 # queue on that lock instead of running fully in parallel. Four threads keeps
 # unit-test overlap without flooding a laptop.
 [profile.default]

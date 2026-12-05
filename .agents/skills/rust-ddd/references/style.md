@@ -15,8 +15,8 @@ When rules disagree, use the first one that applies:
    modules stay. Async ports stay.
 3. This file.
 
-`kernel` and `otel` are the library-shaped crates: API-design rules below bind
-on their public items. `cli`, `server`, `console`, `docs`, and `mcp_server` are
+`kernel`, `database`, and `otel` are the library-shaped crates: API-design rules below bind
+on their public items. `cli`, `charter_http`, `console`, `docs`, and `mcp` are
 application code: the same rules are a strong default, and a simpler signature
 wins when flexibility is not needed.
 
@@ -55,30 +55,15 @@ them). Follow them by hand until this toolchain accepts them:
 - Do not split a crate into one-file libraries, and do not flatten a Cargo
   crate into a single directory, to match the Chromium layout rules.
 
-### When you edit these files
+### Single-file modules
 
-These non-leaf modules still hold a large body next to child modules. On a
-change that already touches one, move the primary type into a leaf file and
-leave `mod` plus re-exports behind. Do not batch them into an unrelated edit.
-Suggested order: kernel domain, then `mcp_server`, then one CLI command group.
+These files are one module with no child modules, so the body stays in the file:
 
-- `crates/kernel/src/v1/resource/mod.rs` (`ResourceService`)
-- `crates/kernel/src/registry_config/mod.rs`
-- `crates/kernel/src/db/postgres.rs`
-- `crates/kernel/src/db/queue/mod.rs`
-- `crates/mcp_server/src/service/mod.rs` (`DatabaseService`)
-- `crates/mcp_server/src/api/mod.rs`
-- `crates/cli/src/commands/resources/mod.rs`
-- `crates/cli/src/commands/permissions/mod.rs`
-- `crates/cli/src/commands/fields/mod.rs`
-- `crates/cli/src/commands/import/mod.rs`
-- `crates/cli/src/excel/mod.rs`
-- `crates/cli/src/commands/setup/mod.rs`
-- `crates/cli/src/commands/webhooks/mod.rs`
-- `crates/cli/src/commands/users/mod.rs`
-- `crates/cli/src/commands/service_account/mod.rs`
+- `crates/database/src/db/postgres.rs` (`Postgres`)
+- `crates/database/src/db/queue/mod.rs` (job and batch stores)
+- `crates/cli/src/excel/mod.rs` (workbook reader)
 
-`crates/kernel/src/csv_import/mod.rs` can stay. `SUPPORTED_FIELD_TYPES` is the
+`crates/csv/src/lib.rs` can stay. `SUPPORTED_FIELD_TYPES` is the
 small glue exception.
 
 ## Ownership

@@ -2,7 +2,7 @@
 //! just the "permission" noun and the
 //! `permissions_resource_id_role_action_key` unique-constraint message.
 
-use kernel::registry::RegistryError;
+use database::registry::RegistryError;
 
 /// Render a [`RegistryError`] as a CLI-facing error for `charter permissions`.
 ///
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn unique_violation_names_role_action_and_resource_for_compound_key() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
                 "Key (resource_id, role, action)=(8c3e2f1a-0000-0000-0000-000000000000, editor, read) already exists."
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn unique_violation_names_role_and_action_without_resource_when_resource_is_none() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
                 "Key (resource_id, role, action)=(8c3e2f1a-0000-0000-0000-000000000000, editor, read) already exists."
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn unique_violation_falls_back_to_generic_message_for_unrelated_constraint() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("some_other_constraint".to_owned()),
             detail: Some("Key (foo)=(bar) already exists.".to_owned()),
         };
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn unique_violation_with_malformed_detail_does_not_panic() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some("not a postgres detail string".to_owned()),
         };
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn unique_violation_with_wrong_segment_count_is_treated_as_unparseable() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_permissions_resource_id_role_action_key".to_owned()),
             detail: Some(
                 "Key (resource_id, role)=(8c3e2f1a-0000-0000-0000-000000000000, editor) already exists.".to_owned(),

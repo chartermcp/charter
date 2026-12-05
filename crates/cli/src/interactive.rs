@@ -79,10 +79,10 @@ impl Menus {
 /// and [`field_name`] for the two that carry extra rules.
 pub(crate) fn identifier(message: &str) -> Ask<String> {
     Ask::text(message).validate(|value: &String| {
-        if value.len() > kernel::registry::rules::NAME_MAX {
+        if value.len() > database::registry::rules::NAME_MAX {
             return Err(format!(
                 "must be {} characters or fewer",
-                kernel::registry::rules::NAME_MAX
+                database::registry::rules::NAME_MAX
             ));
         }
         kernel::validation::rules::identifier(value).map_err(|(_, why)| why)
@@ -99,7 +99,7 @@ pub(crate) fn resource_name(message: &str) -> Ask<String> {
 /// field named `created_at` is stored but never read back.
 pub(crate) fn field_name(message: &str) -> Ask<String> {
     identifier(message).validate(|value: &String| {
-        if kernel::registry::rules::is_standard_column(value) {
+        if database::registry::rules::is_standard_column(value) {
             Err(format!("`{value}` is one of the row's own columns; pick another name"))
         } else {
             Ok(())
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn identifier_rejects_a_name_past_the_length_limit() {
-        let long = "a".repeat(kernel::registry::rules::NAME_MAX + 1);
+        let long = "a".repeat(database::registry::rules::NAME_MAX + 1);
         let mut out = Vec::new();
 
         let got = ask(identifier("Name"), &mut input(&format!("{long}\nposts\n")), &mut out).unwrap();

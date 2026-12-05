@@ -17,8 +17,8 @@ pub(super) struct WebhookListItem<'a> {
     pub enabled: bool,
 }
 
-impl<'a> From<&'a kernel::db::WebhookRow> for WebhookListItem<'a> {
-    fn from(row: &'a kernel::db::WebhookRow) -> Self {
+impl<'a> From<&'a database::db::WebhookRow> for WebhookListItem<'a> {
+    fn from(row: &'a database::db::WebhookRow) -> Self {
         Self {
             id: row.id,
             name: &row.name,
@@ -45,8 +45,8 @@ pub(super) struct WebhookView<'a> {
     pub updated_at: &'a DateTime<Utc>,
 }
 
-impl<'a> From<&'a kernel::db::WebhookRow> for WebhookView<'a> {
-    fn from(row: &'a kernel::db::WebhookRow) -> Self {
+impl<'a> From<&'a database::db::WebhookRow> for WebhookView<'a> {
+    fn from(row: &'a database::db::WebhookRow) -> Self {
         Self {
             id: row.id,
             name: &row.name,
@@ -78,7 +78,7 @@ mod tests {
     const TIMESTAMP: &str = "2026-08-12T03:04:05Z";
     const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-    fn sample() -> kernel::db::WebhookRow {
+    fn sample() -> database::db::WebhookRow {
         serde_json::from_value(json!({
             "id": NIL_ID,
             "name": "posts-hook",

@@ -3,7 +3,7 @@
 use crate::error::CliError;
 
 /// Render a database error, naming a duplicate email when that constraint fired.
-pub(super) fn render(err: kernel::db::Error) -> CliError {
+pub(super) fn render(err: database::db::Error) -> CliError {
     crate::registry_errors::render_database_error(err, Some(&unique_email))
 }
 
@@ -24,7 +24,7 @@ mod tests {
 
     #[test]
     fn unique_email_says_which_address_already_exists() {
-        let err = kernel::db::Error::UniqueViolation {
+        let err = database::db::Error::UniqueViolation {
             constraint: Some("metadata_users_email_key".to_owned()),
             detail: Some("Key (email)=(jane@example.com) already exists.".to_owned()),
         };

@@ -14,7 +14,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use kernel::registry_config::Config;
+use database::registry_config::Config;
 use notify::Watcher;
 
 const POLL: Duration = Duration::from_millis(500);
@@ -174,7 +174,7 @@ async fn prepare(path: &Path, database_url: &str, telemetry: &otel::Handle) -> c
     let parsed = file_text.as_deref().map(|text| parse_config(path, text));
     let file_parses = matches!(parsed, Some(Ok(_)));
     let equivalent = match &parsed {
-        Some(Ok(cfg)) => kernel::registry_config::configs_equivalent(cfg, &db_cfg),
+        Some(Ok(cfg)) => database::registry_config::configs_equivalent(cfg, &db_cfg),
         Some(Err(_)) | None => false,
     };
     let action = startup_action(file_text.is_some(), file_parses, db_cfg.is_empty(), equivalent);
@@ -201,8 +201,8 @@ async fn prepare(path: &Path, database_url: &str, telemetry: &otel::Handle) -> c
 
 async fn apply_on_start(
     path: &Path,
-    store: &kernel::registry_config::Store,
-    parsed: Option<kernel::registry_config::Result<Config>>,
+    store: &database::registry_config::Store,
+    parsed: Option<database::registry_config::Result<Config>>,
     file_text: Option<String>,
 ) -> crate::Result<Baseline> {
     let cfg = match parsed {
@@ -230,10 +230,10 @@ async fn apply_on_start(
     })
 }
 
-fn report_hold(path: &Path, parsed: Option<&kernel::registry_config::Result<Config>>, db_cfg: &Config) {
+fn report_hold(path: &Path, parsed: Option<&database::registry_config::Result<Config>>, db_cfg: &Config) {
     match parsed {
         Some(Ok(cfg)) => {
-            let totals = kernel::registry_config::diff(cfg, db_cfg).totals();
+            let totals = database::registry_config::diff(cfg, db_cfg).totals();
             tracing::warn!(
                 path = %path.display(),
                 created = totals.created,
@@ -285,7 +285,7 @@ async fn run_loop(
 }
 
 async fn tick_once(
-    store: &kernel::registry_config::Store,
+    store: &database::registry_config::Store,
     path: &Path,
     state: &mut Baseline,
     pending_since: &mut Option<Instant>,
@@ -320,7 +320,7 @@ fn file_is_dirty(text: Option<&str>, state: &Baseline) -> bool {
 }
 
 async fn on_file_change(
-    store: &kernel::registry_config::Store,
+    store: &database::registry_config::Store,
     path: &Path,
     state: &mut Baseline,
     file_text: Option<String>,
@@ -360,7 +360,7 @@ async fn on_file_change(
 }
 
 async fn reconcile_file(
-    store: &kernel::registry_config::Store,
+    store: &database::registry_config::Store,
     path: &Path,
     state: &mut Baseline,
     file_text: Option<String>,
@@ -394,7 +394,7 @@ async fn reconcile_file(
     Ok(())
 }
 
-async fn on_db_poll(store: &kernel::registry_config::Store, path: &Path, state: &mut Baseline) -> crate::Result<()> {
+async fn on_db_poll(store: &database::registry_config::Store, path: &Path, state: &mut Baseline) -> crate::Result<()> {
     let db_text = export_text(store, path).await?;
     let action = tick_action(&TickInput {
         file_changed: false,
@@ -417,18 +417,21 @@ fn write_snapshot(path: &Path, state: &mut Baseline, db_text: String) -> crate::
     Ok(())
 }
 
-async fn export_text(store: &kernel::registry_config::Store, path: &Path) -> crate::Result<String> {
+async fn export_text(store: &database::registry_config::Store, path: &Path) -> crate::Result<String> {
     let cfg = store.export().await.map_err(|err| export_failed(&err))?;
     serialize(path, &cfg).map_err(|err| serialize_failed(&err))
 }
 
-async fn connect_store(database_url: &str, telemetry: &otel::Handle) -> crate::Result<kernel::registry_config::Store> {
-    let options = kernel::db::ConnectOptions::new(database_url);
-    let pool = kernel::db::connect(&options)
+async fn connect_store(
+    database_url: &str,
+    telemetry: &otel::Handle,
+) -> crate::Result<database::registry_config::Store> {
+    let options = database::db::ConnectOptions::new(database_url);
+    let pool = database::db::connect(&options)
         .await
         .map_err(|err| crate::settings::connect_failed(&options.url, err))?;
-    kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
-    Ok(kernel::registry_config::Store::new(pool).with_telemetry(Arc::clone(telemetry)))
+    database::db::migrate(&pool).await.map_err(crate::CliError::from)?;
+    Ok(database::registry_config::Store::new(pool).with_telemetry(Arc::clone(telemetry)))
 }
 
 fn wait_notify(rx: &Receiver<()>, timeout: Duration) -> bool {
@@ -467,22 +470,22 @@ fn is_yaml(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
 }
 
-fn parse_config(path: &Path, text: &str) -> kernel::registry_config::Result<Config> {
+fn parse_config(path: &Path, text: &str) -> database::registry_config::Result<Config> {
     if is_yaml(path) {
-        return Err(kernel::registry_config::Error::YamlUnsupported {
+        return Err(database::registry_config::Error::YamlUnsupported {
             path: path.display().to_string(),
         });
     }
-    kernel::registry_config::from_toml(text)
+    database::registry_config::from_toml(text)
 }
 
-fn serialize(path: &Path, cfg: &Config) -> kernel::registry_config::Result<String> {
+fn serialize(path: &Path, cfg: &Config) -> database::registry_config::Result<String> {
     if is_yaml(path) {
-        return Err(kernel::registry_config::Error::YamlUnsupported {
+        return Err(database::registry_config::Error::YamlUnsupported {
             path: path.display().to_string(),
         });
     }
-    kernel::registry_config::to_toml(cfg)
+    database::registry_config::to_toml(cfg)
 }
 
 fn read_to_string(path: &Path) -> crate::Result<Option<String>> {
@@ -529,12 +532,12 @@ fn watch_setup(err: impl std::fmt::Display) -> crate::CliError {
         .with_step("Pass --no-watch to start without mirroring the file.")
 }
 
-fn export_failed(err: &kernel::registry_config::Error) -> crate::CliError {
+fn export_failed(err: &database::registry_config::Error) -> crate::CliError {
     crate::CliError::new(crate::Code::DbQueryFailed, "could not read the current configuration")
         .with_detail(err.to_string())
 }
 
-fn serialize_failed(err: &kernel::registry_config::Error) -> crate::CliError {
+fn serialize_failed(err: &database::registry_config::Error) -> crate::CliError {
     crate::CliError::new(
         crate::Code::RuntimeSerializationFailed,
         "could not serialize the configuration",
@@ -542,7 +545,7 @@ fn serialize_failed(err: &kernel::registry_config::Error) -> crate::CliError {
     .with_detail(err.to_string())
 }
 
-fn parse_failed(path: &Path, err: &kernel::registry_config::Error) -> crate::CliError {
+fn parse_failed(path: &Path, err: &database::registry_config::Error) -> crate::CliError {
     crate::CliError::new(
         crate::Code::ConfigInvalidFile,
         format!("could not load the config at {}", path.display()),
@@ -550,31 +553,33 @@ fn parse_failed(path: &Path, err: &kernel::registry_config::Error) -> crate::Cli
     .with_detail(err.to_string())
 }
 
-fn reconcile_failed(path: &Path, err: &kernel::registry_config::Error) -> crate::CliError {
+fn reconcile_failed(path: &Path, err: &database::registry_config::Error) -> crate::CliError {
     let (code, summary) = match err {
-        kernel::registry_config::Error::UndeclaredReferences(_) => (
+        database::registry_config::Error::UndeclaredReferences(_) => (
             crate::Code::ImportUndeclaredResource,
             "the file does not declare every resource it references",
         ),
-        kernel::registry_config::Error::FieldStillBound { .. } => {
+        database::registry_config::Error::FieldStillBound { .. } => {
             (crate::Code::RegistryBound, "a field in the database is still bound")
         }
-        kernel::registry_config::Error::Io(_)
-        | kernel::registry_config::Error::YamlUnsupported { .. }
-        | kernel::registry_config::Error::Toml(_)
-        | kernel::registry_config::Error::TomlSerialize(_)
-        | kernel::registry_config::Error::Validation { .. }
-        | kernel::registry_config::Error::WebhookRetryConfig { .. }
-        | kernel::registry_config::Error::UnknownResource(_)
-        | kernel::registry_config::Error::UnknownField(_) => {
+        database::registry_config::Error::Io(_)
+        | database::registry_config::Error::YamlUnsupported { .. }
+        | database::registry_config::Error::Toml(_)
+        | database::registry_config::Error::TomlSerialize(_)
+        | database::registry_config::Error::Validation { .. }
+        | database::registry_config::Error::WebhookRetryConfig { .. }
+        | database::registry_config::Error::UnknownResource(_)
+        | database::registry_config::Error::UnknownField(_) => {
             (crate::Code::ConfigInvalidFile, "could not apply the configuration")
         }
-        kernel::registry_config::Error::Json(_)
-        | kernel::registry_config::Error::UnknownFieldType(_)
-        | kernel::registry_config::Error::UnknownAction(_)
-        | kernel::registry_config::Error::DanglingForeignKey { .. }
-        | kernel::registry_config::Error::Db(_)
-        | kernel::registry_config::Error::Sqlx(_) => (crate::Code::DbQueryFailed, "could not apply the configuration"),
+        database::registry_config::Error::Json(_)
+        | database::registry_config::Error::UnknownFieldType(_)
+        | database::registry_config::Error::UnknownAction(_)
+        | database::registry_config::Error::DanglingForeignKey { .. }
+        | database::registry_config::Error::Db(_)
+        | database::registry_config::Error::Sqlx(_) => {
+            (crate::Code::DbQueryFailed, "could not apply the configuration")
+        }
     };
     crate::CliError::new(code, format!("{summary} ({})", path.display())).with_detail(err.to_string())
 }

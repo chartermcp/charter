@@ -16,8 +16,8 @@ pub(super) struct UserJson<'a> {
     pub banned: bool,
 }
 
-impl<'a> From<&'a kernel::db::auth::UserRow> for UserJson<'a> {
-    fn from(row: &'a kernel::db::auth::UserRow) -> Self {
+impl<'a> From<&'a database::db::auth::UserRow> for UserJson<'a> {
+    fn from(row: &'a database::db::auth::UserRow) -> Self {
         Self {
             id: row.id,
             email: &row.email,
@@ -45,7 +45,7 @@ mod tests {
     const TIMESTAMP: &str = "2026-08-12T03:04:05Z";
     const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-    fn sample(admin_since: Option<&str>) -> kernel::db::auth::UserRow {
+    fn sample(admin_since: Option<&str>) -> database::db::auth::UserRow {
         serde_json::from_value(json!({
             "id": NIL_ID,
             "name": "Jane Doe",

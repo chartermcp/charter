@@ -1,6 +1,6 @@
 //! `charter org` — manage platform organizations (Pro).
 
-use kernel::db::{CreateOrganization, Organizations};
+use database::db::{CreateOrganization, Organizations};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -57,11 +57,11 @@ impl OrgArgs {
     }
 
     async fn dispatch(&self, ctx: &Ctx, database_url: String) -> crate::Result<()> {
-        let options = kernel::db::ConnectOptions::new(database_url);
-        let pool = kernel::db::connect(&options)
+        let options = database::db::ConnectOptions::new(database_url);
+        let pool = database::db::connect(&options)
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-        let db = kernel::db::database_for_pool(&pool, otel::noop());
+        let db = database::db::database_for_pool(&pool, otel::noop());
         let orgs = Organizations::new(db);
         match &self.command {
             OrgCommand::List { limit, offset } => {

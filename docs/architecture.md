@@ -22,21 +22,22 @@ The HTTP surface is organized into three planes (see also
 | **Auth** | `/api/auth/*` | Users, sessions, API keys, OAuth, access tokens |
 
 Adapters that are not HTTP — CLI, MCP, config import, console — call the same
-kernel services so validation and persistence cannot drift by door.
+`database` services so validation and persistence cannot drift by door.
+`kernel` holds the shared types and validators those services use.
 
 ## Bounded contexts
 
-These are conceptual ownership boundaries inside the modular monolith. They are
-not separate crates yet; module edges should respect them before any crate
-split.
+These are conceptual ownership boundaries. Registry, records, and jobs share
+the `database` crate because they call each other's concrete ports. `kernel`
+holds types and validation only.
 
 | Context | Owns | Lives today |
 | --- | --- | --- |
-| **Registry** | Resource aggregate (resource + field bindings + permissions), field catalog, schema validation | `kernel::registry` (ports under `registry::resource` / `registry::field_catalog`; services validate-then-persist), `kernel::types` (`ResourceId` / `FieldId`), registry rows in `kernel::db` |
-| **Records** | Interpreting schemas against jsonb records: validate, write, query, sideload | `kernel::v1` (`ResourceService`, actor, context) |
-| **Identity** | Users, sessions, API keys, password/OAuth flows, principal → actor mapping | Persistence in `kernel::db::auth`; application logic in `server::services::auth` / `server::handlers::auth` |
-| **Delivery** | Webhook subscriptions, outbound mail (`MAIL_*`, `mail` queue), job queue, retry policy, delivery workers; process-local SSE fan-out for resource GETs | `kernel::jobs`, webhook metadata; `server::services::mail`; workers in `server::jobs`; `LifecycleBroadcast` / `LifecycleEventBus` |
-| **Audit** | Append-only ledger of mutations | `kernel::ledger` |
+| **Registry** | Resource aggregate (resource + field bindings + permissions), field catalog, schema validation | `database::registry` (ports under `registry::resource` / `registry::field_catalog`; services validate-then-persist), `kernel::types` (`ResourceId` / `FieldId`), registry rows in `database::db` |
+| **Records** | Interpreting schemas against jsonb records: validate, write, query, sideload | `database::v1` (`ResourceService`, actor, context) |
+| **Identity** | Users, sessions, API keys, password/OAuth flows, principal → actor mapping | Persistence in `database::db::auth`; application logic in `charter_http::services::auth` / `charter_http::handlers::auth` |
+| **Delivery** | Webhook subscriptions, outbound mail (`MAIL_*`, `mail` queue), job queue, retry policy, delivery workers; process-local SSE fan-out for resource GETs | `database::jobs`, webhook metadata; `charter_http::services::mail`; workers in `charter_http::jobs`; `LifecycleBroadcast` / `LifecycleEventBus` |
+| **Audit** | Append-only ledger of mutations | `database::ledger` |
 | **Observability** | Traces, metrics, logs | `otel` crate |
 
 ### Aggregate note (Registry)
@@ -49,43 +50,42 @@ and control-plane views.
 
 ### Identity seam
 
-Kernel data-plane code speaks only [`Actor`](../crates/kernel/src/v1/actor.rs)
+Kernel data-plane code speaks only [`Actor`](../crates/database/src/v1/actor.rs)
 (and `registry::authz::Claims`). The server resolves HTTP credentials into a
 `Principal`, then maps that to `Actor` in middleware before records handlers
-run. Do not pull `Principal` into `kernel`.
+run. Do not pull `Principal` into `database` or `kernel`.
 
 | Layer | Location |
 | --- | --- |
-| Persistence | `crates/kernel/src/db/auth/` (`Users`, `Sessions`, `ApiKeys`, …) |
-| Application | `crates/server/src/services/auth/` |
-| HTTP | `crates/server/src/handlers/auth/` (`Principal`, sign-in/up, tokens) |
-| Edge mapping | `crates/server/src/middleware/resource_context.rs` → `Actor` |
+| Persistence | `crates/database/src/db/auth/` (`Users`, `Sessions`, `ApiKeys`, …) |
+| Application | `crates/http/src/services/auth/` |
+| HTTP | `crates/http/src/handlers/auth/` (`Principal`, sign-in/up, tokens) |
+| Edge mapping | `crates/http/src/middleware/resource_context.rs` → `Actor` |
 
-Physical crate extraction waits until this seam is stable; see the crate
-extraction gate below. Mapping helper: `server::handlers::auth::actor::actor_from_principal`.
-Ledger stamps use [`AuditSubject`](../crates/kernel/src/ledger/repository.rs),
+Mapping helper: `charter_http::handlers::auth::actor::actor_from_principal`.
+Ledger stamps use [`AuditSubject`](../crates/database/src/ledger/repository.rs),
 not the data-plane `Actor`.
 
 ### Delivery HTTP boundary
 
-Domain services stay in `kernel`; axum routers live in `server`:
+Domain services stay in `database`; axum routers live in `charter_http`:
 
 | Surface | Domain | HTTP |
 | --- | --- | --- |
-| Records `/v1` | `kernel::v1::ResourceService`, `LifecycleEvent` | `server::handlers::records` |
-| Ledger read | `kernel::ledger::Ledger` | `server::handlers::ledger` |
-| Registry `/registry` | `kernel::registry::*`, `RegistryAction` | `server::handlers::metadata` |
+| Records `/v1` | `database::v1::ResourceService`, `LifecycleEvent` | `charter_http::handlers::records` |
+| Ledger read | `database::ledger::Ledger` | `charter_http::handlers::ledger` |
+| Registry `/registry` | `database::registry::*`, `RegistryAction` | `charter_http::handlers::metadata` |
 
 **Live data plane:** HTTP `/v1` always goes through `ResourceService` (filters,
 checks, sideload, import, webhooks). There is no parallel one-SQL Tower path.
 
-Webhook fan-out takes [`LifecycleEvent`](../crates/kernel/src/v1/lifecycle.rs);
+Webhook fan-out takes [`LifecycleEvent`](../crates/database/src/v1/lifecycle.rs);
 registry mutations append ledger rows via
-[`RegistryAction`](../crates/kernel/src/registry/audit.rs).
+[`RegistryAction`](../crates/database/src/registry/audit.rs).
 
 ### Delivery adapters
 
-HTTP (`server`), CLI (`cli`), MCP (`mcp_server`), and the console UI
+HTTP (`charter_http`), CLI (`cli`), MCP (`mcp`), and the console UI
 (`console` via `ConsoleHost`) are delivery adapters. OpenAPI/docs consume
 registry read models; they must not own schema rules.
 
@@ -93,24 +93,24 @@ registry read models; they must not own schema rules.
 
 Cross-cutting ports keep infrastructure swappable:
 
-- `kernel::db::Database` — DML for Postgres
-- `kernel::ledger::Ledger` — audit append/read
-- `kernel::jobs::Queue` — background work
-- `kernel::v1::WebhookDispatch` — fan-out after record mutations
+- `database::db::Database` — DML for Postgres
+- `database::ledger::Ledger` — audit append/read
+- `database::jobs::Queue` — background work
+- `database::v1::WebhookDispatch` — fan-out after record mutations
 - `console::ConsoleHost` — SSR UI → server
 - `otel` telemetry handle
 
-Registry aggregate ports (implemented by `kernel::db` façades):
+Registry aggregate ports (implemented by `database::db` façades):
 
-- `kernel::registry::ResourceRepository` / `BindingRepository` / `PermissionRepository`
-- `kernel::registry::FieldCatalog`
+- `database::registry::ResourceRepository` / `BindingRepository` / `PermissionRepository`
+- `database::registry::FieldCatalog`
 
 Typed IDs at those boundaries: `kernel::types::{ResourceId, FieldId}`.
 
 Application entry points (thin wrappers over validate-then-persist services):
 
-- `kernel::registry::application` — create/update resource, field, permission, attach
-- `kernel::v1::application` — list/get/create/update/replace/delete record helpers
+- `database::registry::application` — create/update resource, field, permission, attach
+- `database::v1::application` — list/get/create/update/replace/delete record helpers
 
 ### Consistency
 
@@ -125,15 +125,15 @@ route that through `Database`/`Transaction` when claiming needs port coverage.
 
 Stay a modular monolith until all of the following hold:
 
-1. `kernel` has no HTTP framework deps (done).
-2. Identity seam stays `Principal` (server) → `Actor` (kernel) with
+1. `kernel` and `database` have no HTTP framework deps (done).
+2. Identity seam stays `Principal` (`charter_http`) → `Actor` (`database::v1`) with
    `AuditSubject` for ledger stamps (done).
 3. Registry callers go through ports / application entry points, not raw row
    types as the public domain API (in progress at the edges).
 
-Default: **do not** extract `charter-registry` / `charter-records` / Identity
-crates. Revisit only when a second team or a hard dependency firewall requires
-compiler-enforced crate boundaries.
+Registry, records, and jobs stay in `database`. Do not extract separate
+`charter-registry`, `charter-records`, or Identity crates: `v1` dispatches
+jobs whose context holds `Database` and `Ledger`, so those crates would cycle.
 
 ## What not to do
 

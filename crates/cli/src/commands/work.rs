@@ -45,7 +45,7 @@ pub(crate) struct WorkArgs {
         short,
         value_name = "N",
         env = "CHARTER_WORK_CONCURRENCY",
-        default_value_t = server::DEFAULT_WORKER_CONCURRENCY
+        default_value_t = charter_http::DEFAULT_WORKER_CONCURRENCY
     )]
     concurrency: usize,
 
@@ -67,16 +67,16 @@ impl WorkArgs {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
 
         rt.block_on(async {
-            let options = kernel::db::ConnectOptions::new(database_url);
-            let pool = kernel::db::connect(&options)
+            let options = database::db::ConnectOptions::new(database_url);
+            let pool = database::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
+            database::db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
             // The shared allow-list unless `--queue` narrowed it.
             let queues = if self.queues.is_empty() {
-                server::jobs::QUEUES.join(", ")
+                charter_http::jobs::QUEUES.join(", ")
             } else {
                 self.queues.join(", ")
             };
@@ -86,7 +86,7 @@ impl WorkArgs {
             ))?;
 
             // An empty `--queue` list is a documented builder no-op.
-            let mut worker = server::jobs::worker(pool, ctx.telemetry())
+            let mut worker = charter_http::jobs::worker(pool, ctx.telemetry())
                 .queues(self.queues.clone())
                 .concurrency(self.concurrency);
 
@@ -140,7 +140,7 @@ mod tests {
         let args = WorkArgs::try_parse_from_args(["work"]);
 
         assert_eq!(args.queues, Vec::<String>::new());
-        assert_eq!(args.concurrency, server::DEFAULT_WORKER_CONCURRENCY);
+        assert_eq!(args.concurrency, charter_http::DEFAULT_WORKER_CONCURRENCY);
         assert_eq!(args.visibility_timeout, None);
     }
 

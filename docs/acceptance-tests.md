@@ -332,7 +332,7 @@ env -u DATABASE_URL "$CHARTER" serve
 
 **Expected.** Each exits 5, `config.missing_env`. The message names `DATABASE_URL`. There is no `--database-url` flag.
 
-**Negative.** `env -u DATABASE_URL "$CHARTER" dev` derives a Compose URL from `CHARTER_API_NAME` (or the project slug) and runs `docker compose up -d postgres` when needed. `sqlite:` URLs are not a supported product path. Do not file a SQLite case unless `kernel::db::connect` grows that scheme again.
+**Negative.** `env -u DATABASE_URL "$CHARTER" dev` derives a Compose URL from `CHARTER_API_NAME` (or the project slug) and runs `docker compose up -d postgres` when needed. `sqlite:` URLs are not a supported product path. Do not file a SQLite case unless `database::db::connect` grows that scheme again.
 
 ### AT-ENV-004 `DATABASE_URL` with a bad host
 
@@ -724,7 +724,7 @@ CHARTER_MCP_STRICT=true "$CHARTER" mcp
 
 **Steps.** Start serve with no OTLP endpoint and request `/healthz`. Then set `OTEL_EXPORTER_OTLP_ENDPOINT` to a collector you control, and `CHARTER_OTEL_CAPTURE_SQL=true`.
 
-**Expected.** Unset endpoint: telemetry is a no-op and logs go to stderr. A broken exporter warns and falls back. It does not fail startup. `RUST_LOG=info,charter_server=debug` overrides the level `-v` would pick. An unparseable `RUST_LOG` is discarded. SQL text is absent from spans until `CHARTER_OTEL_CAPTURE_SQL=true`.
+**Expected.** Unset endpoint: telemetry is a no-op and logs go to stderr. A broken exporter warns and falls back. It does not fail startup. `RUST_LOG=info,charter_http=debug` overrides the level `-v` would pick. An unparseable `RUST_LOG` is discarded. SQL text is absent from spans until `CHARTER_OTEL_CAPTURE_SQL=true`.
 
 SDK variables still apply because Charter does not set them: `OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_HEADERS`, `_PROTOCOL`, and the per-signal `_TRACES_`, `_METRICS_`, and `_LOGS_` forms. `OTEL_RESOURCE_ATTRIBUTES` is read, then Charter sets `service.name` and `service.version`, and those win. `OTEL_SERVICE_NAME` has no effect.
 
@@ -1329,7 +1329,7 @@ curl -sS -D- -X POST "$BASE/setup" \
 
 ## HTTP auth plane
 
-Routes are mounted at `/api/auth`. Handlers: `crates/server/src/handlers/auth/mod.rs`.
+Routes are mounted at `/api/auth`. Handlers: `crates/http/src/handlers/auth/mod.rs`.
 
 | Method | Path |
 | --- | --- |

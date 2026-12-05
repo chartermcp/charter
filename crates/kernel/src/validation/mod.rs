@@ -1,18 +1,20 @@
 //! Strict JSON input validation shared by every delivery adapter.
 //!
 //! Parsing and rule aggregation live here. HTTP extractors and `IntoResponse`
-//! mapping live in `server::http::jsonapi`.
+//! mapping live in `charter_http::http::jsonapi`.
 
 pub mod codes;
 mod db_error;
 mod error;
 pub mod rules;
+mod value;
 
 pub use db_error::{DbFailure, OwnedDbFailure, map_db_failure, parse_key_columns};
 pub use error::{
     Document, ErrorDocument, ErrorSource, FieldError, JSONAPI_CONTENT_TYPE, JsonApiError, ParamError, ValidationErrors,
     field_to_pointer, path_to_pointer, resource,
 };
+pub use value::{apply_declared_validations, canonicalize_rule, validate_named_value};
 
 /// Implemented by request-body types to declare their validation rules.
 ///

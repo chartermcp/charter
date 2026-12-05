@@ -1,4 +1,4 @@
-//! `--json` output shape for `charter permissions`. `kernel::db::PermissionRow`
+//! `--json` output shape for `charter permissions`. `database::db::PermissionRow`
 //! already derives `Serialize` and carries every field the CLI needs, so
 //! `list`, `view`, `create`, and `update` print it (or a `Vec` of it)
 //! directly with no wrapper. `delete` is the only command that needs a shape

@@ -1,31 +1,33 @@
 [workspace]
 members = [
     ".",
-    "crates/csv_import",
+    "crates/cli",
     "crates/console",
+    "crates/csv",
+    "crates/database",
     "crates/docs",
+    "crates/http",
     "crates/kernel",
     "crates/license",
     "crates/license_signer",
+    "crates/mcp",
     "crates/openapi",
     "crates/otel",
-    "crates/server",
-    "crates/mcp_server",
-    "crates/cli",
 ]
 default-members = [
     ".",
-    "crates/csv_import",
+    "crates/cli",
     "crates/console",
+    "crates/csv",
+    "crates/database",
     "crates/docs",
+    "crates/http",
     "crates/kernel",
     "crates/license",
     "crates/license_signer",
+    "crates/mcp",
     "crates/openapi",
     "crates/otel",
-    "crates/server",
-    "crates/mcp_server",
-    "crates/cli",
 ]
 # Nested Cargo workspace scheduled for deletion. Not part of this build.
 exclude = ["pending-removal/charterapp.dev"]

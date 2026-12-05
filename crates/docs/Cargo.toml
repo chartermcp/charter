@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 kernel = { path = "../kernel" }
+database = { path = "../database" }
 axum = "0.8.9"
 openapi = { path = "../openapi" }
 serde_json = "1"

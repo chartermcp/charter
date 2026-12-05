@@ -305,7 +305,7 @@ fn relation_field(prefix: &str, name: &str, label: &str, hint: &str, resources: 
         "relations.type" => (
             ControlKind::Enum,
             "",
-            kernel::registry::rules::RELATION_CARDINALITIES
+            database::registry::rules::RELATION_CARDINALITIES
                 .iter()
                 .map(|value| (*value).to_owned())
                 .collect(),
@@ -544,7 +544,7 @@ pub(crate) fn find_field<'a>(form: &'a TryForm, name: &str) -> Option<&'a FormFi
 #[cfg(test)]
 pub(crate) fn things_spec() -> Value {
     use chrono::Utc;
-    use kernel::db::{PermissionRow, ResourceField, ResourceRow};
+    use database::db::{PermissionRow, ResourceField, ResourceRow};
     use uuid::Uuid;
 
     let id = Uuid::new_v4();
@@ -920,11 +920,11 @@ mod tests {
             .collect()
     }
 
-    fn named_resource(name: &str) -> kernel::db::ResourceRow {
+    fn named_resource(name: &str) -> database::db::ResourceRow {
         use chrono::Utc;
         use uuid::Uuid;
 
-        kernel::db::ResourceRow {
+        database::db::ResourceRow {
             id: Uuid::new_v4(),
             name: name.to_owned(),
             description: None,

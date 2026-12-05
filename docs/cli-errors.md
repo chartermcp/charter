@@ -91,7 +91,7 @@ The environment and config files.
 ### `db.*`
 
 Database failures. These codes are the dotted form of the API's own error strings
-(`crates/server/src/handlers/metadata/error.rs`), so one constraint failure is recognisable
+(`crates/http/src/handlers/metadata/error.rs`), so one constraint failure is recognisable
 whether it surfaced over HTTP or here.
 
 | Code | Exit | Fires when | What to do |

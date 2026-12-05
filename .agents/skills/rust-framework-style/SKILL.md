@@ -14,7 +14,20 @@ paths:
 
 Match the **file layout and rustfmt** of [laravel/rust-framework](https://github.com/laravel/rust-framework). Look at that repo's [`src/`](https://github.com/laravel/rust-framework/tree/0.x/src) and [`crates/`](https://github.com/laravel/rust-framework/tree/0.x/crates). Do not depend on `laravel-rust`, and do not copy its runtime.
 
-Charter stays a workspace of product crates. Do not merge them into one `src/auth|db|queue` monolith. Keep `kernel`, `server`, `cli`, `console`, `docs`, `openapi`, `otel`, `mcp_server`, and `csv_import` as separate crates.
+Charter stays a workspace of product crates. Do not merge them into one `src/auth|db|queue` monolith, and do not depend on `laravel-rust`.
+
+Directories follow rust-framework where the name is honest:
+
+- `crates/http` (package `charter-http`) — the HTTP server. The package is not named `http` because that name is the HTTP types crate, which `console` already uses.
+- `crates/database` — Postgres, the registry, the ledger, jobs, and the `/v1` records service.
+- `crates/kernel` — domain types, validation, and access tokens. Inside this crate, rust-ddd wins.
+- `crates/csv` (package `charter-csv`) — CSV parse and validate. The package is not named `csv` because that name is the parser crate.
+- `crates/mcp` — the MCP server.
+- `crates/cli` — the command-line interface. rust-framework calls this role `console`; Charter's `console` crate is the admin UI, so the CLI keeps its name.
+- `crates/console`, `crates/docs`, `crates/openapi`, `crates/otel` — one subsystem each.
+- `crates/license` and `crates/license_signer` stay while the binary depends on `license`.
+
+Do not add empty `cache`, `redis`, `reverb`, `search`, `notifications`, or `workflow` crates. Jobs stay in `database` (`database::jobs`): the worker context holds `Database` and `Ledger`, and `v1` dispatches those jobs, so a separate `queue` crate would cycle.
 
 ## Precedence
 

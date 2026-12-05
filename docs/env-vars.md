@@ -172,7 +172,7 @@ The three URL overrides exist for staging identity providers and test mocks. Sco
 
 Outbound email for invitations (and future verification). Laravel-shaped: pick a
 mailer, set a global From, and configure that transport. The `mail` queue
-delivers via [`MailSendJob`](../crates/server/src/jobs/mail_send.rs).
+delivers via [`MailSendJob`](../crates/http/src/jobs/mail_send.rs).
 
 | Variable | Default | Controls |
 | --- | --- | --- |
@@ -224,7 +224,7 @@ Public setup guide: [OpenTelemetry](https://charterapp.dev/docs/opentelemetry/).
 | Variable | Default | Controls |
 | --- | --- | --- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | The switch for OTLP export. When it is set and non-empty, Charter exports traces, metrics and logs there. Otherwise telemetry is a no-op and plain stderr logging installs instead. A broken setup warns and falls back rather than failing startup. |
-| `RUST_LOG` | `info` | `tracing-subscriber` filter directives, e.g. `info,charter_server=debug`. Overrides the verbosity `-v` computes. A value that does not parse is discarded silently. |
+| `RUST_LOG` | `info` | `tracing-subscriber` filter directives, e.g. `info,charter_http=debug`. Overrides the verbosity `-v` computes. A value that does not parse is discarded silently. |
 | `CHARTER_OTEL_CAPTURE_SQL` | `false` | Records `db.query.text` on database spans. Off by default because query text can carry literal values from the row. |
 
 The OTLP exporters do not set a timeout, compression, headers or protocol explicitly, so the

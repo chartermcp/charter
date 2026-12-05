@@ -1,7 +1,7 @@
 //! Error type for the docs handlers.
 //!
 //! Database failures surface as a plain-text 500, mirroring `internal_error`
-//! in `crates/server/src/handlers/openapi.rs`. A missing resource is not an
+//! in `crates/http/src/handlers/openapi.rs`. A missing resource is not an
 //! error — pages render the HTML 404 directly.
 
 use std::fmt;
@@ -12,11 +12,11 @@ use axum::response::{IntoResponse, Response};
 #[derive(Debug)]
 pub(crate) enum DocsError {
     /// Failed to load registry rows.
-    Database(kernel::db::Error),
+    Database(database::db::Error),
 }
 
-impl From<kernel::db::Error> for DocsError {
-    fn from(err: kernel::db::Error) -> Self {
+impl From<database::db::Error> for DocsError {
+    fn from(err: database::db::Error) -> Self {
         Self::Database(err)
     }
 }

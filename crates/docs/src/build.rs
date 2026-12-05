@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kernel::db::{ResourceField, ResourceRow};
+use database::db::{ResourceField, ResourceRow};
 use serde_json::{Map, Value};
 
 use crate::example;
@@ -20,8 +20,8 @@ use crate::model::{
 const JSONAPI: &str = "application/vnd.api+json";
 
 /// Canonical operator order for a tidy filter list, sourced from
-/// `kernel::db::DbFilterOp::ALL` (also consumed by `operators_for` in openapi/spec.rs).
-const OP_ORDER: &[&str] = kernel::db::DbFilterOp::ALL;
+/// `database::db::DbFilterOp::ALL` (also consumed by `operators_for` in openapi/spec.rs).
+const OP_ORDER: &[&str] = database::db::DbFilterOp::ALL;
 
 /// Structural (non-filter) list query parameters, in display order.
 const STRUCTURAL: &[&str] = &["_limit", "_offset", "_sort", "fields", "include"];
@@ -980,7 +980,7 @@ fn capitalize(word: &str) -> String {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use kernel::db::{PermissionRow, ResourceRow};
+    use database::db::{PermissionRow, ResourceRow};
     use serde_json::{Value, json};
     use uuid::Uuid;
 

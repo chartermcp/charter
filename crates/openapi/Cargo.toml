@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 kernel = { path = "../kernel" }
+database = { path = "../database" }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 

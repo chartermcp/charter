@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use kernel::db::{Cardinality, PermissionRow, ResourceField, ResourceRow};
+use database::db::{Cardinality, PermissionRow, ResourceField, ResourceRow};
 use serde_json::{Map, Value, json};
 
 use crate::schemas;
@@ -416,7 +416,7 @@ fn import_operation(resource_name: &str, tag: &str) -> Value {
 }
 
 /// Response body for `POST /v1/{resource}/import?action=preview` (200).
-/// Mirrors `preview_response` in `crates/server/src/handlers/records.rs` — keep in sync.
+/// Mirrors `preview_response` in `crates/http/src/handlers/records.rs` — keep in sync.
 fn import_preview_response_schema(resource_name: &str) -> Value {
     json!({
         "type": "object",
@@ -545,7 +545,7 @@ fn import_type_mismatch_schema() -> Value {
 }
 
 /// Response body for `POST /v1/{resource}/import?action=import` (202).
-/// Mirrors `import_accepted_response` in `crates/server/src/handlers/records.rs` — keep in sync.
+/// Mirrors `import_accepted_response` in `crates/http/src/handlers/records.rs` — keep in sync.
 fn import_accepted_response_schema() -> Value {
     json!({
         "type": "object",
@@ -698,12 +698,12 @@ fn include_parameter(fields: &[&ResourceField]) -> Value {
     param
 }
 
-/// Filter operators for a field. `kernel::db::DbFilterOp` is the source of truth for
+/// Filter operators for a field. `database::db::DbFilterOp` is the source of truth for
 /// the vocabulary; mirrors `parse_op` in `crates/db/src/list_query.rs`.
 fn operators_for(field: &ResourceField) -> Vec<&'static str> {
-    let mut ops = kernel::db::DbFilterOp::BASE.to_vec();
+    let mut ops = database::db::DbFilterOp::BASE.to_vec();
     if field.searchable && matches!(field.field_type.as_str(), "string" | "text") {
-        ops.extend_from_slice(kernel::db::DbFilterOp::TEXT_EXTRAS);
+        ops.extend_from_slice(database::db::DbFilterOp::TEXT_EXTRAS);
     }
     ops
 }
@@ -1076,7 +1076,7 @@ use crate::schemas::error_response as error_ref;
 mod tests {
     use super::*;
     use chrono::Utc;
-    use kernel::db::{PermissionRow, ResourceField, ResourceRow};
+    use database::db::{PermissionRow, ResourceField, ResourceRow};
     use uuid::Uuid;
 
     fn resource(name: &str, enabled: bool, read_only: bool) -> ResourceRow {

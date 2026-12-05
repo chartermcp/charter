@@ -1,7 +1,7 @@
 //! Database work for `charter webhooks`, after the arguments are complete.
 
-use kernel::db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
-use kernel::ledger::Activity;
+use database::db::{CreateWebhook, UpdateWebhook, WebhookRow, Webhooks};
+use database::ledger::Activity;
 use kernel::types::Patch;
 use serde_json::{Value, json};
 use uuid::Uuid;

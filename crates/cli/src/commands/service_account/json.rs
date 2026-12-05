@@ -13,8 +13,8 @@ pub(super) struct AccountJson<'a> {
     pub disabled: bool,
 }
 
-impl<'a> From<&'a kernel::db::auth::UserRow> for AccountJson<'a> {
-    fn from(row: &'a kernel::db::auth::UserRow) -> Self {
+impl<'a> From<&'a database::db::auth::UserRow> for AccountJson<'a> {
+    fn from(row: &'a database::db::auth::UserRow) -> Self {
         Self {
             id: row.id,
             email: &row.email,

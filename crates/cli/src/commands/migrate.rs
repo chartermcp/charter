@@ -53,20 +53,20 @@ impl MigrateArgs {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
-            let options = kernel::ConnectOptions::new(database_url);
+            let options = database::ConnectOptions::new(database_url);
 
             if self.reset {
-                let pool = kernel::connect(&options)
+                let pool = database::connect(&options)
                     .await
                     .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
-                kernel::db::reset_schema(&pool).await.map_err(crate::CliError::from)?;
+                database::db::reset_schema(&pool).await.map_err(crate::CliError::from)?;
 
                 output::status(format_args!("Database schema reset"))?;
                 return Ok(());
             }
 
             let url = options.url.clone();
-            kernel::Kernel::boot(options)
+            database::Kernel::boot(options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&url, e))?;
 

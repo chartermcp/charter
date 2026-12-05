@@ -1,8 +1,8 @@
-//! Maps a [`kernel::registry_config::Error`] from import apply or prune onto
+//! Maps a [`database::registry_config::Error`] from import apply or prune onto
 //! the same CLI codes the registry commands already use.
 
-use kernel::registry::RegistryError;
-use kernel::registry_config::Error;
+use database::registry::RegistryError;
+use database::registry_config::Error;
 use kernel::validation::{FieldError, ValidationErrors};
 
 use crate::error::{CliError, Code};
@@ -27,8 +27,8 @@ pub(super) fn render_config_error(err: Error, summary: impl Into<String>) -> Cli
             .with_step("Create the referenced record first, then re-run."),
         Error::Db(err) => render_database_error(err, None),
         // `Store::import` returns a raw `sqlx::Error`. Classify it the same way
-        // `kernel::db::Error` does, so a unique violation stays `db.conflict`.
-        Error::Sqlx(err) => render_database_error(kernel::db::Error::from(err), None),
+        // `database::db::Error` does, so a unique violation stays `db.conflict`.
+        Error::Sqlx(err) => render_database_error(database::db::Error::from(err), None),
         Error::Validation { kind, name, source, .. } => {
             render_registry_error(RegistryError::Validation(source), kind, None).with_detail(name)
         }
@@ -67,7 +67,7 @@ fn undeclared(detail: impl Into<String>) -> CliError {
 
 #[cfg(test)]
 mod tests {
-    use kernel::registry_config::Error;
+    use database::registry_config::Error;
     use kernel::validation::{FieldError, ValidationErrors};
 
     use super::render_config_error;
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_unique_violation_is_a_conflict_not_an_invalid_file() {
-        let err = Error::Db(kernel::db::Error::UniqueViolation {
+        let err = Error::Db(database::db::Error::UniqueViolation {
             constraint: Some("metadata_resources_name_key".to_owned()),
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         });
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn a_toml_parse_failure_stays_an_invalid_file() {
         let err =
-            kernel::registry_config::from_toml("this is not = toml [").expect_err("broken toml must fail to parse");
+            database::registry_config::from_toml("this is not = toml [").expect_err("broken toml must fail to parse");
 
         let rendered = render_config_error(err, "could not apply the configuration");
 

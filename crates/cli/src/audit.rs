@@ -1,15 +1,15 @@
 //! Ledger subjects for CLI mutations. There is no signed-in user; the subject
 //! is the command that wrote the row.
 
-use kernel::db::WebhookRow;
-use kernel::db::auth::{ApiKeyRow, UserRow};
-use kernel::ledger::{Activity, Entity};
+use database::db::WebhookRow;
+use database::db::auth::{ApiKeyRow, UserRow};
+use database::ledger::{Activity, Entity};
 use serde_json::{Map, Value, json};
 
 /// Build a ledger for `pool` and tag rows as coming from `command`.
-pub(crate) fn for_pool(pool: &kernel::db::Pool, command: &str) -> Activity {
+pub(crate) fn for_pool(pool: &database::db::Pool, command: &str) -> Activity {
     Activity::new(
-        kernel::ledger::ledger_for_pool(pool, otel::noop()),
+        database::ledger::ledger_for_pool(pool, otel::noop()),
         Entity {
             kind: "cli".to_owned(),
             id: command.to_owned(),

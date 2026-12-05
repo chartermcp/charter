@@ -1,5 +1,5 @@
 //! `--json` output shapes for `charter resources` and the writer that prints
-//! them. `kernel::db::ResourceRow`, `kernel::db::ResourceField`, and `kernel::db::PermissionRow`
+//! them. `database::db::ResourceRow`, `database::db::ResourceField`, and `database::db::PermissionRow`
 //! already derive `Serialize`; the wrappers here exist only where the shape
 //! on the wire differs from what the database types provide directly.
 
@@ -8,9 +8,9 @@ use serde::Serialize;
 /// `--json` shape for `resources view`.
 #[derive(Serialize)]
 pub(super) struct ResourceView<'a> {
-    pub resource: &'a kernel::db::ResourceRow,
-    pub fields: &'a [kernel::db::ResourceField],
-    pub permissions: &'a [kernel::db::PermissionRow],
+    pub resource: &'a database::db::ResourceRow,
+    pub fields: &'a [database::db::ResourceField],
+    pub permissions: &'a [database::db::PermissionRow],
 }
 
 /// `--json` shape for `resources attach`; `index` is the per-field jsonb
@@ -18,7 +18,7 @@ pub(super) struct ResourceView<'a> {
 #[derive(Serialize)]
 pub(super) struct BindingAttached<'a> {
     #[serde(flatten)]
-    pub binding: &'a kernel::db::ResourceField,
+    pub binding: &'a database::db::ResourceField,
     pub index: Option<&'a str>,
 }
 
@@ -26,7 +26,7 @@ pub(super) struct BindingAttached<'a> {
 #[derive(Serialize)]
 pub(super) struct BindingUpdated<'a> {
     #[serde(flatten)]
-    pub binding: &'a kernel::db::ResourceField,
+    pub binding: &'a database::db::ResourceField,
     pub index: Option<&'a str>,
 }
 
@@ -44,8 +44,8 @@ pub(super) struct BindingDetached<'a> {
 #[derive(Serialize)]
 pub(super) struct ResourceCreated<'a> {
     #[serde(flatten)]
-    pub resource: &'a kernel::db::ResourceRow,
-    // `kernel::db::safe_table_name` can lowercase, substitute characters, or
+    pub resource: &'a database::db::ResourceRow,
+    // `database::db::safe_table_name` can lowercase, substitute characters, or
     // truncate-with-hash, so the caller can't reliably re-derive the
     // physical table name from the resource name.
     pub table: &'a str,
@@ -72,7 +72,7 @@ mod tests {
     const TIMESTAMP: &str = "2026-08-12T03:04:05Z";
     const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-    fn sample_resource() -> kernel::db::ResourceRow {
+    fn sample_resource() -> database::db::ResourceRow {
         serde_json::from_value(json!({
             "id": NIL_ID,
             "name": "posts",
@@ -86,7 +86,7 @@ mod tests {
         .unwrap()
     }
 
-    fn sample_field() -> kernel::db::ResourceField {
+    fn sample_field() -> database::db::ResourceField {
         serde_json::from_value(json!({
             "id": NIL_ID,
             "field_id": NIL_ID,
@@ -111,7 +111,7 @@ mod tests {
         .unwrap()
     }
 
-    fn sample_permission() -> kernel::db::PermissionRow {
+    fn sample_permission() -> database::db::PermissionRow {
         serde_json::from_value(json!({
             "id": NIL_ID,
             "resource_id": NIL_ID,
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn list_shape_is_a_bare_array_that_serializes_empty_as_bracket_bracket() {
-        let rows: Vec<kernel::db::ResourceRow> = Vec::new();
+        let rows: Vec<database::db::ResourceRow> = Vec::new();
 
         let value = serde_json::to_value(&rows).unwrap();
 

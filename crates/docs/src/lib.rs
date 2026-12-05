@@ -52,7 +52,7 @@ use axum::extract::Path;
 use axum::http::header;
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
-use kernel::db::Database;
+use database::db::Database;
 use topcoat::router::tower::TowerService;
 use topcoat::runtime::RouterBuilderRuntimeExt;
 

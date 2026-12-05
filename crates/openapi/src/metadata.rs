@@ -1,6 +1,6 @@
 //! Static path definitions for the admin-only `/registry/*` registry router.
 //!
-//! Mirrors `crates/server/src/handlers/metadata/{mod,inputs,resources,fields,
+//! Mirrors `crates/http/src/handlers/metadata/{mod,inputs,resources,fields,
 //! permissions,webhooks}.rs` — keep in sync by hand. Request bodies are plain
 //! JSON; responses are JSON:API with a deterministic embedded `example`.
 //! Opt-in: emitted only when `build_spec` is called with `include_registry`.

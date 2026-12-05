@@ -131,7 +131,7 @@ fn initialize_example(client: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use kernel::db::{PermissionRow, ResourceRow};
+    use database::db::{PermissionRow, ResourceRow};
     use serde_json::json;
     use uuid::Uuid;
 

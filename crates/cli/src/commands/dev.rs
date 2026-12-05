@@ -2,8 +2,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kernel::db::auth::{Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
-use server::{Server, ServerOptions, password, tokens};
+use charter_http::{Server, ServerOptions, password, tokens};
+use database::db::auth::{Accounts, ApiKeys, CreateAccount, CreateApiKey, CreateUser, UserRow, Users};
 use uuid::Uuid;
 
 /// Email of the operator seeded on a first run.
@@ -121,7 +121,7 @@ pub(crate) struct DevArgs {
 impl DevArgs {
     pub(crate) fn run(&self, ctx: &crate::Ctx) -> crate::Result<()> {
         // Catches running the wrong subcommand on a real host.
-        if server::RuntimeProfile::from_env(self.host.is_loopback()).is_production() {
+        if charter_http::RuntimeProfile::from_env(self.host.is_loopback()).is_production() {
             return Err(
                 crate::CliError::new(crate::Code::RuntimeProductionRefused, PRODUCTION_REFUSAL)
                     .with_step("Use `charter serve`, then `charter admin create` for an operator."),
@@ -144,9 +144,9 @@ impl DevArgs {
         let server_url = format!("http://{}:{}", url_host(self.host), self.port);
         let paid = super::license::paid_features(
             console_disabled(),
-            server::organizations_disabled_from_env(),
-            server::invitations_disabled_from_env(),
-            server::sso_disabled_from_env(),
+            charter_http::organizations_disabled_from_env(),
+            charter_http::invitations_disabled_from_env(),
+            charter_http::sso_disabled_from_env(),
         )?;
         let mut banner = surface_banner(&server_url, paid.console);
 
@@ -198,7 +198,7 @@ impl DevArgs {
 
         Server::new(
             SocketAddr::new(self.host, self.port),
-            kernel::db::ConnectOptions::new(database_url),
+            database::db::ConnectOptions::new(database_url),
             Some(4),
             env!("CARGO_PKG_VERSION"),
             ServerOptions {
@@ -211,12 +211,12 @@ impl DevArgs {
                 // imports fire without a second terminal running `charter work`.
                 schema_init_enabled: true,
                 worker_enabled: true,
-                worker_concurrency: server::DEFAULT_WORKER_CONCURRENCY,
+                worker_concurrency: charter_http::DEFAULT_WORKER_CONCURRENCY,
                 telemetry: ctx.telemetry(),
                 // This subcommand exists only for local work, so it says so
                 // outright rather than making the operator set APP_ENV to get
                 // the built-in dev signing key.
-                app_env: server::AppEnv::Development,
+                app_env: charter_http::AppEnv::Development,
                 tls: None,
                 health_addr: None,
                 console_enabled: paid.console,
@@ -315,15 +315,15 @@ fn bootstrap_dev_admin(database_url: &str, reseed: bool, force: bool) -> crate::
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
     rt.block_on(async {
-        let options = kernel::db::ConnectOptions::new(database_url.to_owned());
-        let pool = kernel::db::connect(&options)
+        let options = database::db::ConnectOptions::new(database_url.to_owned());
+        let pool = database::db::connect(&options)
             .await
             .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
         // The server does this too, but seeding needs the tables now.
-        kernel::db::migrate(&pool).await.map_err(crate::CliError::from)?;
+        database::db::migrate(&pool).await.map_err(crate::CliError::from)?;
 
-        let db = kernel::db::database_for_pool(&pool, otel::noop());
+        let db = database::db::database_for_pool(&pool, otel::noop());
         let users = Users::new(Arc::clone(&db));
 
         let dev_user = users
@@ -366,7 +366,7 @@ fn bootstrap_dev_admin(database_url: &str, reseed: bool, force: bool) -> crate::
 }
 
 /// Create `dev@local.host` on a database with no such user yet.
-async fn seed_dev_admin(db: &Arc<dyn kernel::db::Database>, users: &Users) -> crate::Result<SeededAdmin> {
+async fn seed_dev_admin(db: &Arc<dyn database::db::Database>, users: &Users) -> crate::Result<SeededAdmin> {
     let user = users
         .create(CreateUser {
             name: "Dev Admin".to_owned(),
@@ -413,7 +413,7 @@ async fn seed_dev_admin(db: &Arc<dyn kernel::db::Database>, users: &Users) -> cr
 /// is deleted: older keys and the account row (if one already exists) stay
 /// valid alongside the new ones.
 async fn rotate_dev_admin(
-    db: &Arc<dyn kernel::db::Database>,
+    db: &Arc<dyn database::db::Database>,
     users: &Users,
     user: &UserRow,
 ) -> crate::Result<SeededAdmin> {
@@ -461,7 +461,7 @@ async fn rotate_dev_admin(
 
 /// Mint and store a fresh "Dev key" API key for `user_id`, returning the raw
 /// key (only the hash is kept, so this is the only time it's visible).
-async fn mint_dev_api_key(db: &Arc<dyn kernel::db::Database>, user_id: Uuid) -> crate::Result<String> {
+async fn mint_dev_api_key(db: &Arc<dyn database::db::Database>, user_id: Uuid) -> crate::Result<String> {
     let api_key = tokens::random_api_key(tokens::DEFAULT_API_KEY_PREFIX);
     ApiKeys::new(Arc::clone(db))
         .create(CreateApiKey {
@@ -516,7 +516,7 @@ fn surface_banner(server_url: &str, console: bool) -> String {
     if console {
         let _ = writeln!(banner, "    ✓ Console   {server_url}/console");
     }
-    let queues = server::jobs::QUEUES.join(", ");
+    let queues = charter_http::jobs::QUEUES.join(", ");
     let _ = writeln!(banner, "    ✓ LLMs      {server_url}/llms.txt");
     let _ = writeln!(banner, "    ✓ MCP       {server_url}/mcp");
     let _ = writeln!(banner, "    ✓ MCP API   {server_url}/v1/mcp");
@@ -525,7 +525,7 @@ fn surface_banner(server_url: &str, console: bool) -> String {
 }
 
 fn console_disabled() -> bool {
-    server::console_disabled_from_env()
+    charter_http::console_disabled_from_env()
 }
 
 #[cfg(test)]

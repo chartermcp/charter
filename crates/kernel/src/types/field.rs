@@ -27,7 +27,7 @@ pub struct CreateFieldInput {
 /// `display_name`, `description`, `content_type`, and `relations` are
 /// nullable columns, so each needs the 3-state encoding of [`Patch`] to
 /// distinguish "leave unchanged" from "clear to SQL NULL". `enum_values`
-/// stays a plain `Option<T>` — the original in `crates/server` never gave it
+/// stays a plain `Option<T>` — the original in `crates/http` never gave it
 /// a NULL state, so this mirrors that rather than introducing new behavior.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct UpdateFieldInput {

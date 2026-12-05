@@ -56,7 +56,7 @@ pub(super) fn render_compose(slug: &str) -> String {
 /// two `charter setup` runs share one. `database_url` must match the Postgres
 /// service in `compose.yaml`; `charter dev` starts that service when needed.
 pub(super) fn render_env(name: &str, database_url: &str) -> String {
-    let cookie_signing_key = server::generate_cookie_signing_key();
+    let cookie_signing_key = charter_http::generate_cookie_signing_key();
     format!(
         r#"# Charter environment settings. `charter` loads ./.env automatically.
 

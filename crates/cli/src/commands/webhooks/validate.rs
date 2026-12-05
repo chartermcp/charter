@@ -1,6 +1,6 @@
 //! The same checks `/registry/webhooks` applies before a row is stored.
 
-use kernel::registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
+use database::registry::rules::{NAME_MAX, SHORT_TEXT_MAX};
 use kernel::types::limits::RetryPolicy;
 use kernel::validation::rules::{http_url, max_length, required_str};
 use kernel::validation::{FieldError, ValidationErrors, Validator};
@@ -77,7 +77,7 @@ pub(super) fn url_message(value: &str) -> Result<(), String> {
     if let Err((_, why)) = http_url(value) {
         return Err(why);
     }
-    if server::jobs::ssrf::is_obviously_internal_host(value) {
+    if charter_http::jobs::ssrf::is_obviously_internal_host(value) {
         return Err(INTERNAL_URL.to_owned());
     }
     Ok(())
@@ -109,7 +109,7 @@ fn check_url(v: &mut Validator, url: &str) {
     v.check("url", &url, |s| required_str(s))
         .check("url", &url, |s| max_length(s, URL_MAX))
         .check("url", &url, |s| http_url(s));
-    if server::jobs::ssrf::is_obviously_internal_host(url) {
+    if charter_http::jobs::ssrf::is_obviously_internal_host(url) {
         v.push("url", "invalid_url", INTERNAL_URL);
     }
 }

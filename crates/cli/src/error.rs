@@ -14,7 +14,7 @@ use serde::Serialize;
 /// code, so the two can never disagree.
 ///
 /// The `db.*` variants use the dotted form of the server's own error strings
-/// (`crates/server/src/handlers/metadata/error.rs`) so the same constraint
+/// (`crates/http/src/handlers/metadata/error.rs`) so the same constraint
 /// failure is recognisable whether it surfaced over HTTP or here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {

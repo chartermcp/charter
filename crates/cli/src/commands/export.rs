@@ -56,12 +56,12 @@ impl ExportArgs {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
-            let options = kernel::db::ConnectOptions::new(database_url);
-            let pool = kernel::db::connect(&options)
+            let options = database::db::ConnectOptions::new(database_url);
+            let pool = database::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed(&options.url, e))?;
 
-            let store = kernel::registry_config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
+            let store = database::registry_config::Store::new(pool.clone()).with_telemetry(ctx.telemetry());
             let cfg = match store.export().await {
                 Ok(cfg) => cfg,
                 Err(e) => {
@@ -73,7 +73,7 @@ impl ExportArgs {
                 }
             };
 
-            let contents = match kernel::registry_config::to_toml(&cfg) {
+            let contents = match database::registry_config::to_toml(&cfg) {
                 Ok(contents) => contents,
                 Err(e) => {
                     return Err(crate::CliError::new(
@@ -141,8 +141,8 @@ mod tests {
 
     #[test]
     fn serializes_as_toml() {
-        let cfg = kernel::registry_config::from_toml("[[resources]]\nname = \"posts\"\n").unwrap();
-        let toml = kernel::registry_config::to_toml(&cfg).unwrap();
-        assert_eq!(kernel::registry_config::from_toml(&toml).unwrap(), cfg);
+        let cfg = database::registry_config::from_toml("[[resources]]\nname = \"posts\"\n").unwrap();
+        let toml = database::registry_config::to_toml(&cfg).unwrap();
+        assert_eq!(database::registry_config::from_toml(&toml).unwrap(), cfg);
     }
 }

@@ -5,11 +5,11 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use csv_import::ParsedCsv;
-use kernel::db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources};
-use kernel::jobs::QueueExt;
+use charter_csv::ParsedCsv;
+use charter_http::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
+use database::db::{CreateCsvImport, CreateCsvImportRow, CsvImportRows, CsvImports, Resources};
+use database::jobs::QueueExt;
 use serde_json::{Value, json};
-use server::jobs::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};
 use uuid::Uuid;
 
 /// Soft cap on the per-row validation errors reported, so a garbage file
@@ -30,12 +30,12 @@ pub(super) struct Staged {
 /// All or nothing: a row that fails validation fails the whole call, before
 /// anything is written.
 pub(super) async fn stage(
-    pool: &kernel::db::Pool,
+    pool: &database::db::Pool,
     telemetry: &otel::Handle,
     resource_name: &str,
     parsed: &ParsedCsv,
 ) -> crate::Result<Staged> {
-    let db = kernel::db::database_for_pool(pool, otel::noop());
+    let db = database::db::database_for_pool(pool, otel::noop());
 
     let resource = Resources::new(Arc::clone(&db))
         .find(resource_name)
@@ -45,7 +45,7 @@ pub(super) async fn stage(
             crate::CliError::not_found(format!("resource `{resource_name}` not found"), "charter resources ls")
         })?;
 
-    let validated = csv_import::validate_rows(parsed, &resource.fields).map_err(|errs| {
+    let validated = database::csv::validate_rows(parsed, &resource.fields).map_err(|errs| {
         crate::CliError::new(
             crate::Code::ImportRowInvalid,
             format!("`{resource_name}` has rows that do not match its fields"),
@@ -113,7 +113,8 @@ pub(super) async fn stage(
         .collect();
     let batch_count = jobs.len();
 
-    let queue: Arc<dyn kernel::jobs::Queue> = Arc::new(kernel::jobs::PostgresQueue::new(pool.as_postgres().clone()));
+    let queue: Arc<dyn database::jobs::Queue> =
+        Arc::new(database::jobs::PostgresQueue::new(pool.as_postgres().clone()));
     let dispatched = queue
         .dispatch_batch(
             &format!("import:{resource_name}"),
@@ -145,7 +146,7 @@ pub(super) async fn stage(
 
 /// Render row failures as `row {n}, field {f}: {message}`, truncated at
 /// [`ROW_ERROR_LIMIT`].
-fn row_errors(resource_name: &str, errs: &csv_import::RowErrors) -> String {
+fn row_errors(resource_name: &str, errs: &charter_csv::RowErrors) -> String {
     let mut out = format!(
         "`{resource_name}` has {} row error(s); nothing was imported",
         errs.errors.len()
@@ -161,7 +162,7 @@ fn row_errors(resource_name: &str, errs: &csv_import::RowErrors) -> String {
 
 #[cfg(test)]
 mod tests {
-    use csv_import::{RowError, RowErrors};
+    use charter_csv::{RowError, RowErrors};
 
     use super::{ROW_ERROR_LIMIT, row_errors};
 

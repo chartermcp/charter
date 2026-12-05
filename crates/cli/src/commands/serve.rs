@@ -1,4 +1,4 @@
-use server::{Server, ServerOptions, TlsConfig, TlsConfigError};
+use charter_http::{Server, ServerOptions, TlsConfig, TlsConfigError};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
@@ -60,7 +60,7 @@ pub(crate) struct ServeArgs {
     // clap's default `bool` parser rejects anything but byte-exact
     // `"true"`/`"false"`, which would abort on `CHARTER_DISABLE_DOCS=1`,
     // hence `value_parser`. Names reuse the `CHARTER_DISABLE_*` vars
-    // `crates/server/src/lib.rs` already gates each router mount on.
+    // `crates/http/src/lib.rs` already gates each router mount on.
     /// Disable the docs page
     #[arg(long, env = "CHARTER_DISABLE_DOCS", value_parser = crate::flags::truthy)]
     no_docs: bool,
@@ -119,7 +119,7 @@ pub(crate) struct ServeArgs {
         long,
         value_name = "N",
         env = "CHARTER_WORKER_CONCURRENCY",
-        default_value_t = server::DEFAULT_WORKER_CONCURRENCY
+        default_value_t = charter_http::DEFAULT_WORKER_CONCURRENCY
     )]
     worker_concurrency: usize,
 
@@ -161,12 +161,12 @@ impl ServeArgs {
         // history or `ps`, and the sizing knobs follow it into one place.
         let database_url = crate::settings::database_url()?;
         let max_connections = crate::settings::env_number("DATABASE_MAX_CONNECTIONS", |key| std::env::var(key))?
-            .unwrap_or(kernel::db::DEFAULT_MAX_CONNECTIONS);
+            .unwrap_or(database::db::DEFAULT_MAX_CONNECTIONS);
         let workers = crate::settings::env_number("CHARTER_HTTP_WORKERS", |key| std::env::var(key))?;
         let statement_timeout_ms: Option<u64> =
             crate::settings::env_number("CHARTER_STATEMENT_TIMEOUT_MS", |key| std::env::var(key))?;
 
-        let mut db_options = kernel::db::ConnectOptions::new(database_url).with_max_connections(max_connections);
+        let mut db_options = database::db::ConnectOptions::new(database_url).with_max_connections(max_connections);
         if let Some(timeout_ms) = statement_timeout_ms {
             db_options = db_options.with_statement_timeout_ms(timeout_ms);
         }
@@ -193,7 +193,7 @@ impl ServeArgs {
                 telemetry: ctx.telemetry(),
                 // `serve` claims nothing about the environment: APP_ENV and
                 // the bind address decide how strict startup is.
-                app_env: server::AppEnv::Unspecified,
+                app_env: charter_http::AppEnv::Unspecified,
                 tls,
                 health_addr,
                 console_enabled: paid.console,
@@ -260,7 +260,7 @@ fn setup_token_hash_from(lookup: impl Fn(&str) -> Result<String, std::env::VarEr
             format!("CHARTER_SETUP_TOKEN must be at least {MIN_SETUP_TOKEN_CHARS} characters"),
         )
         .with_step("Generate one with `openssl rand -base64 32`.")),
-        Ok(value) => Ok(Some(server::tokens::hash_api_key(&value))),
+        Ok(value) => Ok(Some(charter_http::tokens::hash_api_key(&value))),
     }
 }
 
@@ -509,7 +509,7 @@ mod tests {
     fn setup_token_is_stored_as_a_hash() {
         let secret = "0123456789abcdef0123456789abcdef";
         let hash = setup_token_hash_from(|_| Ok(secret.to_owned())).unwrap().expect("hash");
-        assert_eq!(hash, server::tokens::hash_api_key(secret));
+        assert_eq!(hash, charter_http::tokens::hash_api_key(secret));
         assert_ne!(hash, secret);
     }
 

@@ -80,8 +80,8 @@ For **live** multi-user API QA against a running `charter` binary (Compose Postg
 
 - Unit tests in `#[cfg(test)]` modules inside crates.
 - Workspace integration tests under `tests/` when they use only a crate's public API (the `otel` propagation and recorder suite).
-- Crate-local integration tests under `crates/*/tests/` when they need access unreachable from outside the crate (for example `crates/server/tests` telemetry with `AppState`). Prefer adjusting the public API over growing that set.
-- `crates/server/tests` still uses Postgres (`TEST_DATABASE_URL` or testcontainers).
+- Crate-local integration tests under `crates/*/tests/` when they need access unreachable from outside the crate (for example `crates/http/tests` telemetry with `AppState`). Prefer adjusting the public API over growing that set.
+- `crates/http/tests` still uses Postgres (`TEST_DATABASE_URL` or testcontainers).
 
 ### Unit tests
 

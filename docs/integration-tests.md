@@ -1117,7 +1117,7 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 
 ### `permissions_repository_contract` (Non-HTTP)
 
-**Setup / resources:** raw_postgres; kernel::registry::Permissions.
+**Setup / resources:** raw_postgres; database::registry::Permissions.
 
 **Procedure:**
 
@@ -1436,6 +1436,6 @@ These scenarios never (or barely) used the HTTP app. Reproduce with library call
 ## What stayed in the repo
 
 - Unit tests in `#[cfg(test)]` modules inside crates
-- `crates/server/tests/` (telemetry against `AppState`)
+- `crates/http/tests/` (telemetry against `AppState`)
 - `tests/` (`otel` library telemetry / propagation, public API only)
 

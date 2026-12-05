@@ -516,11 +516,11 @@ mod tests {
         assert!(body.get("content_type").is_none());
     }
 
-    fn named_resource(name: &str) -> kernel::db::ResourceRow {
+    fn named_resource(name: &str) -> database::db::ResourceRow {
         use chrono::Utc;
         use uuid::Uuid;
 
-        kernel::db::ResourceRow {
+        database::db::ResourceRow {
             id: Uuid::new_v4(),
             name: name.to_owned(),
             description: None,

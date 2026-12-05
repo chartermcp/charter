@@ -56,25 +56,25 @@ impl HealthArgs {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         rt.block_on(async {
-            let options = kernel::db::ConnectOptions::new(database_url)
+            let options = database::db::ConnectOptions::new(database_url)
                 .with_max_connections(1)
                 .with_connect_timeout(CONNECT_TIMEOUT);
             // `database_for_pool` rather than a dialect-specific backend:
             // `ping` lives on the `Database` port, and it touches no tables,
             // so this answers before `charter migrate` has ever run.
-            let pool = kernel::db::connect(&options)
+            let pool = database::db::connect(&options)
                 .await
                 .map_err(|e| crate::settings::connect_failed_with_detail(&options.url, e.to_string()))?;
-            let database = kernel::db::database_for_pool(&pool, otel::noop());
+            let database = database::db::database_for_pool(&pool, otel::noop());
 
-            kernel::db::Database::ping(database.as_ref())
+            database::db::Database::ping(database.as_ref())
                 .await
                 .map_err(|e| connect_failed(&options.url, &e))?;
 
             output::status(format_args!("database: {label} answered"))?;
 
             if self.migrations {
-                let status = kernel::db::migration_status(&pool)
+                let status = database::db::migration_status(&pool)
                     .await
                     .map_err(crate::CliError::from)?;
                 report_migrations(&status)?;
@@ -86,7 +86,7 @@ impl HealthArgs {
 }
 
 /// sqlx describes a connect timeout in pool terms; name the timeout instead.
-fn connect_failed(url: &str, err: &kernel::db::DatabaseError) -> crate::CliError {
+fn connect_failed(url: &str, err: &database::db::DatabaseError) -> crate::CliError {
     let detail = if err.is_connect_timeout() {
         format!("no connection within {} seconds", CONNECT_TIMEOUT.as_secs())
     } else {
@@ -95,7 +95,7 @@ fn connect_failed(url: &str, err: &kernel::db::DatabaseError) -> crate::CliError
     crate::settings::connect_failed_with_detail(url, detail)
 }
 
-fn report_migrations(status: &kernel::db::MigrationStatus) -> crate::Result<()> {
+fn report_migrations(status: &database::db::MigrationStatus) -> crate::Result<()> {
     if let Some(version) = status.dirty {
         return Err(crate::CliError::new(
             crate::Code::DbMigrationFailed,
@@ -103,7 +103,7 @@ fn report_migrations(status: &kernel::db::MigrationStatus) -> crate::Result<()> 
         )
         .with_step(format!(
             "Undo what migration {version} changed, then remove its row from `{}`.",
-            kernel::db::MIGRATOR.table_name
+            database::db::MIGRATOR.table_name
         ))
         .with_step("Run `charter migrate` to apply it again."));
     }
@@ -172,7 +172,7 @@ mod tests {
     fn a_connect_failure_keeps_the_driver_detail_and_drops_the_self_referential_step() {
         let err = connect_failed(
             "postgres://u:p@db.internal/charter",
-            &kernel::db::DatabaseError::Internal("connection refused".to_owned()),
+            &database::db::DatabaseError::Internal("connection refused".to_owned()),
         );
 
         assert_eq!(err.code(), crate::Code::DbConnectFailed);
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_dirty_migration_is_a_migration_failed_error() {
-        let status = kernel::db::MigrationStatus {
+        let status = database::db::MigrationStatus {
             applied: vec![1, 2],
             pending: vec![3],
             dirty: Some(2),
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn pending_migrations_do_not_fail_the_check() {
-        let status = kernel::db::MigrationStatus {
+        let status = database::db::MigrationStatus {
             applied: vec![1],
             pending: vec![2, 3],
             dirty: None,
