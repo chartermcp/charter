@@ -47,7 +47,7 @@ Credentials written by `charter setup` are for local development only. The admin
 Import a schema, or let an agent build it over MCP:
 
 ```sh
-charter import config --path examples/config.toml --apply
+charter import config --path ./charter.toml --apply
 ```
 
 `charter setup` also prints the command that registers the MCP server with an agent CLI it finds on `PATH`.

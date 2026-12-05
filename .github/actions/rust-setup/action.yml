@@ -12,7 +12,7 @@
 # Cache poison rules: GitHub scopes cache writes to the writing branch, with
 # read-only fallback to the base branch, so a PR can never overwrite what main
 # restores. Swatinem `ci-nodebug` is only saved when save-cache=true (main's
-# test job). Vendor uses an exact lockfile+toolchain key (no restore-keys
+# CI job). Vendor uses an exact lockfile+toolchain key (no restore-keys
 # prefix — a stale tree would be wiped by cargo vendor anyway).
 #
 # Env order: Swatinem hashes CARGO_* / RUST* into the cache key. Export
@@ -100,9 +100,10 @@ runs:
     - name: Cache cargo/target
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        # Named rather than derived from the job, so lint/test share one key.
-        # Debug info is off in CI, so do not restore a line-tables cache and
-        # then write a second copy of every artifact beside it.
+        # Named rather than derived from the job, so CI / main-artifacts /
+        # release restore the same key. Debug info is off in CI, so do not
+        # restore a line-tables cache and then write a second copy of every
+        # artifact beside it.
         shared-key: ci-nodebug
         save-if: ${{ inputs.save-cache }}
         # A failing test on main still leaves the dependency build cached.

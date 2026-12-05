@@ -403,21 +403,21 @@ mod tests {
     #[test]
     fn homes_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_toml(include_str!("../../../../examples/homes.toml")).expect("parse toml");
+            crate::registry_config::from_toml(include_str!("../../tests/fixtures/homes.toml")).expect("parse toml");
         assert_config_validates(&cfg);
     }
 
     #[test]
     fn config_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_toml(include_str!("../../../../examples/config.toml")).expect("parse toml");
+            crate::registry_config::from_toml(include_str!("../../tests/fixtures/config.toml")).expect("parse toml");
         assert_config_validates(&cfg);
     }
 
     #[test]
     fn pocket_example_passes_validation() {
         let cfg =
-            crate::registry_config::from_toml(include_str!("../../../../examples/pocket.toml")).expect("parse toml");
+            crate::registry_config::from_toml(include_str!("../../tests/fixtures/pocket.toml")).expect("parse toml");
         assert_config_validates(&cfg);
     }
 }

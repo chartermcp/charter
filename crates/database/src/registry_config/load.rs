@@ -262,7 +262,7 @@ retryConfig = { maxAttempts = 5, backoffMultiplier = 2.0, initialDelayMs = 1000,
     /// trip TOML's values-before-tables ordering rule.
     #[test]
     fn round_trips_the_reference_example_through_toml() {
-        let cfg = from_toml(include_str!("../../../../examples/config.toml")).expect("parse toml");
+        let cfg = from_toml(include_str!("../../tests/fixtures/config.toml")).expect("parse toml");
         let s = to_toml(&cfg).expect("serialize");
         let again = from_toml(&s).expect("reparse");
         assert_eq!(cfg, again);
@@ -293,7 +293,7 @@ name = "posts"
 
     #[test]
     fn from_path_reads_toml() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let cfg = from_path(dir.join("config.toml")).expect("parse toml path");
         assert_ne!(cfg.resources, []);
     }

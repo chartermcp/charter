@@ -90,9 +90,9 @@ just test        # cargo nextest (default and pro feature sets)
 
 `cargo test` without nextest is not what CI runs. Prefer `just test` / `just ok`.
 
-On every pull request, GitHub Actions runs `just lint` and `just test` as
-parallel jobs, then a `just ci` umbrella check that requires both. Locally,
-`just ci` still runs them in sequence; `just ok` runs them in parallel.
+On every pull request, GitHub Actions runs lint then test in one `just ci`
+job (shared vendor/toolchain setup). Locally, `just ci` is the same sequence;
+`just ok` runs them in parallel.
 
 ## Code conventions
 

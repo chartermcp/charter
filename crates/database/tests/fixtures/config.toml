@@ -1,0 +1,434 @@
+# ============================================================================
+# Charter Registry — Complete Reference TOML
+# ============================================================================
+# `charter import config` reads this file. `charter export` writes the same shape.
+#
+# Whole-registry I/O is CLI, not HTTP:
+#   charter import config --path crates/database/tests/fixtures/config.toml
+#   charter export --path ./charter.toml
+# HTTP is per-entity CRUD on
+# /registry/{resources,fields,permissions,webhooks}.
+#
+# Four top-level sections:
+#   [[resources]]    resource (table) definitions, each carrying the field
+#                    bindings (per-resource rules) for the fields it uses
+#   [[fields]]       reusable field DEFINITIONS — name/type/display metadata
+#                    only. A definition is declared once no matter how many
+#                    resources bind it.
+#   [[permissions]]  per-role, per-action field/filter/check rules (flat form)
+#   [[webhooks]]     outbound webhook subscriptions (optional)
+#
+# Roles are NOT a top-level section — they are auto-created on import from
+# the `role` values referenced in [[permissions]].
+#
+# TOML notes:
+#   * TOML has no `null`. Omit an optional key — every optional field defaults.
+#   * Floats and integers are distinct types. `backoffMultiplier` is a float
+#     and must be written `2.0`, not `2`.
+#   * Inside a [[table]] entry, every plain key must appear BEFORE any
+#     [sub.table] header, or the keys after it land in the sub-table. Small
+#     nested blocks below use inline tables ({ … }) to avoid that trap.
+# ---------------------------------------------------------------------------
+#   Array-of-tables gotcha: `[[resources.fields]]` below is an array of
+#   inline tables (`fields = [ { … }, { … } ]`), not `[[resources.fields]]`
+#   headers — TOML doesn't allow a nested array-of-tables to interleave with
+#   sibling [[resources]] entries in a readable way, so bindings are written
+#   as inline tables instead.
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# RESOURCES
+# ---------------------------------------------------------------------------
+
+[[resources]]
+name = "posts"                 # required — snake_case, regex ^[A-Za-z_][A-Za-z0-9_]*$
+description = "Blog posts"     # optional — 1..500 chars
+enabled = true                 # optional — default true; disable to keep schema but block routes
+readOnly = false               # optional — true blocks all writes (sync-from-auth resources, etc.)
+allowAnonymousAccess = false   # optional — allow unauthenticated requests on this resource
+# Every array element below is kept on a single physical line: TOML inline
+# tables (`{ … }`) may not contain a newline anywhere inside them, including
+# inside a nested array or inline table.
+fields = [
+  # --- Simple string with full validation set ------------------------------
+  { field = "title", required = true, sortable = true, searchable = true, unique = false, defaultValue = "Untitled", validations = [{ rule = "minLength", value = 3 }, { rule = "maxLength", value = 200 }, { rule = "regex", pattern = "^[^<>]+$", flags = "i" }] },
+  # --- Auto-generated field (slug from title) ------------------------------
+  # sourceField must reference a sibling binding on this resource.
+  # transform ∈ slug | lowercase | uppercase | trim | prefix | suffix
+  { field = "slug", required = false, sortable = true, searchable = false, unique = true, generatedFrom = { sourceField = "title", transform = "slug", prefix = "post-", suffix = "" } },
+  # --- Long-form text -------------------------------------------------------
+  { field = "body", required = true, sortable = false, searchable = true, unique = false },
+  # --- Number with min/max + integer rule -----------------------------------
+  { field = "view_count", required = false, sortable = true, searchable = false, unique = false, defaultValue = 0, validations = [{ rule = "integer" }, { rule = "minValue", value = 0 }, { rule = "maxValue", value = 1000000000 }] },
+  # --- Boolean ---------------------------------------------------------------
+  { field = "published", required = true, sortable = true, searchable = false, unique = false, defaultValue = false },
+  # --- Datetime / Timestamp ---------------------------------------------------
+  { field = "published_at", required = false, sortable = true, searchable = false, unique = false },
+  # --- Enum (definition must include enumValues) ------------------------------
+  { field = "status", required = true, sortable = true, searchable = false, unique = false, defaultValue = "draft" },
+  # --- UUID (free-form, e.g. external IDs) -------------------------------------
+  { field = "external_id", required = false, sortable = false, searchable = false, unique = true },
+  # --- JSON blob -----------------------------------------------------------------
+  { field = "metadata", required = false, sortable = false, searchable = false, unique = false, defaultValue = {} },
+  # --- Relation (definition must include relations block) -------------------------
+  { field = "author_id", required = true, sortable = false, searchable = false, unique = false },
+]
+
+[[resources]]
+name = "comments"
+description = "Comments on posts"
+enabled = true
+fields = [
+  { field = "post_id", required = true, sortable = true, searchable = false, unique = false },
+  { field = "user_id", required = true, sortable = false, searchable = false, unique = false },
+  # `comment_body` — renamed from `body` to avoid colliding with the
+  # `posts.body` definition (field definitions are global; the two
+  # resources' text bodies don't share a definition, so they can't share a
+  # name).
+  { field = "comment_body", required = true, sortable = false, searchable = true, unique = false, validations = [{ rule = "minLength", value = 1 }, { rule = "maxLength", value = 5000 }] },
+]
+
+[[resources]]
+name = "users"
+description = "User profiles (a regular resource; not synced from metadata_users)"
+readOnly = true
+enabled = true
+fields = [
+  { field = "name", required = false, sortable = true, searchable = true, unique = false },
+  { field = "email", required = false, sortable = false, searchable = false, unique = true },
+]
+
+# ---------------------------------------------------------------------------
+# FIELDS — reusable definitions
+# ---------------------------------------------------------------------------
+# Declared once by name, regardless of how many resources bind it above.
+# System fields (id, created_at, updated_at, deleted_at) are reserved — do
+# not redeclare.
+#
+# type ∈ string | number | boolean | datetime | timestamp | json | uuid
+#       | text | enum | relation
+#
+# contentType is a semantic display hint (optional). Allowed values:
+#   plain_text rich_text markdown code
+#   first_name last_name full_name username email url phone
+#   color currency percentage age quantity rating
+#   image_url file_url avatar_url slug ip_address
+#   address city state zip_code latitude longitude
+#   country_code language_code company_name job_title description
+#   mime_type cron_expression semantic_version
+# ---------------------------------------------------------------------------
+
+[[fields]]
+name = "title"
+type = "string"
+displayName = "Title"          # human-friendly label (UI)
+description = "Post headline"
+contentType = "plain_text"
+
+[[fields]]
+name = "slug"
+type = "string"
+contentType = "slug"
+
+[[fields]]
+name = "body"
+type = "text"
+contentType = "markdown"
+
+[[fields]]
+name = "view_count"
+type = "number"
+contentType = "quantity"
+
+[[fields]]
+name = "published"
+type = "boolean"
+
+[[fields]]
+name = "published_at"
+type = "datetime"
+
+[[fields]]
+name = "status"
+type = "enum"
+enumValues = ["draft", "review", "published", "archived"]
+
+[[fields]]
+name = "external_id"
+type = "uuid"
+
+[[fields]]
+name = "metadata"
+type = "json"
+
+# resource — target resource name; field defaults to id
+# type ∈ many-to-one | one-to-one | one-to-many | many-to-many
+# name — optional alias used by ?include=author
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "users", type = "many-to-one", name = "author" }
+
+[[fields]]
+name = "post_id"
+type = "relation"
+relations = { resource = "posts", field = "id", type = "many-to-one", name = "post" }
+
+[[fields]]
+name = "comment_body"
+type = "text"
+
+[[fields]]
+name = "user_id"
+type = "relation"
+relations = { resource = "users", field = "id", type = "many-to-one" }
+
+# --- User profile fields (read-only resource) ------------------------------
+[[fields]]
+name = "name"
+type = "string"
+contentType = "full_name"
+
+[[fields]]
+name = "email"
+type = "string"
+contentType = "email"
+
+# ---------------------------------------------------------------------------
+# PERMISSIONS
+# ---------------------------------------------------------------------------
+# One entry per (resource, role, action) triplet.
+#
+# action ∈ create | read | update | delete
+#
+# role        — any name; auto-created on import. Conventional roles:
+#                 public  — unauthenticated requests (only honored if
+#                           the resource has allowAnonymousAccess = true
+#                           OR you serve the route publicly)
+#                 user    — any authenticated user
+#                 admin   — admin tokens (see admin rules below)
+#               Custom roles (agent, editor, owner, …) are fine.
+#
+# fields      — field names this role may read/write. Required for
+#                create/read/update; empty [] is fine for delete.
+#
+# filters     — row-level WHERE clauses applied to read/update/delete.
+#                Each item is a Constraint (see operator list below).
+#
+# checks      — row-level constraints enforced on create/update.
+#                When a check has operator = "eq" and a claim/value, the
+#                field becomes OPTIONAL in the input schema and the
+#                claim/value is auto-injected (overriding any
+#                client-supplied value — this is intentional).
+#
+# Constraint shape:
+#   field:    field name on the resource
+#   operator: eq | neq | gt | lt | gte | lte | in | nin
+#             | is_null | is_not_null
+#             | like | ilike | similar | regex | iregex
+#             | contains | contained_in | has_key | has_keys_any | has_keys_all
+#             | exists | not_exists
+#             | _and | _or | _not
+#   value:    literal — string | number | boolean | array           (optional)
+#   claim:    token/session claim path, e.g. id, email, role,
+#             metadata.org_id (dotted)                              (optional)
+#   refTable: { table, field } — pull value from another table      (optional)
+#
+# Role `admin` is matched like any other role. There is no implicit
+# read or delete bypass: every action needs its own [[permissions]]
+# entry. An `eq` check still overwrites the client value on create
+# and update, including for `admin`.
+# ---------------------------------------------------------------------------
+
+# ----- posts: public read of safe fields -----------------------------------
+[[permissions]]
+resourceName = "posts"
+role = "public"
+action = "read"
+fields = ["id", "title", "slug", "body", "status", "published_at", "author_id"]
+filters = [
+  { field = "status", operator = "eq", value = "published" },
+  { field = "published_at", operator = "is_not_null" },
+]
+
+# ----- posts: any logged-in user reads everything --------------------------
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "read"
+fields = [
+  "id",
+  "title",
+  "slug",
+  "body",
+  "view_count",
+  "published",
+  "published_at",
+  "status",
+  "external_id",
+  "metadata",
+  "author_id",
+]
+
+# ----- posts: author creates own (author_id auto-injected) -----------------
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "create"
+fields = ["title", "slug", "body", "status", "published_at", "metadata", "author_id"]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+# ----- posts: author updates only own --------------------------------------
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "update"
+fields = ["title", "body", "status", "published_at", "metadata"]
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+# ----- posts: author deletes only own --------------------------------------
+[[permissions]]
+resourceName = "posts"
+role = "user"
+action = "delete"
+fields = []
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+# ----- posts: explicit admin perms so auto-injection still applies ---------
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "create"
+fields = ["title", "slug", "body", "status", "published_at", "metadata", "author_id"]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "read"
+fields = [
+  "id",
+  "title",
+  "slug",
+  "body",
+  "view_count",
+  "published",
+  "published_at",
+  "status",
+  "external_id",
+  "metadata",
+  "author_id",
+]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "update"
+fields = ["title", "body", "status", "published_at", "metadata"]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "delete"
+fields = []
+
+# ----- comments: user reads all, creates/deletes own -----------------------
+[[permissions]]
+resourceName = "comments"
+role = "user"
+action = "read"
+fields = ["id", "post_id", "user_id", "comment_body"]
+
+[[permissions]]
+resourceName = "comments"
+role = "user"
+action = "create"
+fields = ["post_id", "user_id", "comment_body"]
+checks = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "comments"
+role = "user"
+action = "delete"
+fields = []
+filters = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "comments"
+role = "admin"
+action = "read"
+fields = ["id", "post_id", "user_id", "comment_body"]
+
+[[permissions]]
+resourceName = "comments"
+role = "admin"
+action = "create"
+fields = ["post_id", "user_id", "comment_body"]
+checks = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "comments"
+role = "admin"
+action = "delete"
+fields = []
+
+# ----- users: public sees only display fields ------------------------------
+[[permissions]]
+resourceName = "users"
+role = "public"
+action = "read"
+fields = ["id", "name"]
+
+[[permissions]]
+resourceName = "users"
+role = "user"
+action = "read"
+fields = ["id", "name", "email"]
+
+[[permissions]]
+resourceName = "users"
+role = "admin"
+action = "read"
+fields = ["id", "name", "email"]
+
+# ---------------------------------------------------------------------------
+# WEBHOOKS  (optional)
+# ---------------------------------------------------------------------------
+# eventPattern supports glob-style wildcards:
+#   posts.created           — exact event
+#   posts.*                 — all events on posts
+#   *.created               — created events on any resource
+#   *                       — everything
+#
+# On import the server generates the HMAC `secret` automatically; do NOT
+# supply it here.
+# ---------------------------------------------------------------------------
+
+[[webhooks]]
+name = "posts-to-slack"
+url = "https://hooks.example.com/charter/posts"
+eventPattern = "posts.*"
+enabled = true
+# `fieldIds` omitted = full record. To whitelist instead, list field UUIDs:
+#   fieldIds = ["…uuid…", "…uuid…"]
+# Note: `fieldIds` is stored but not currently enforced — every webhook
+# delivers the full record regardless of this list.
+
+# max 20 entries; Host/Content-Type/Content-Length/Transfer-Encoding reserved
+[webhooks.headers]
+X-Source = "charter"
+X-Env = "production"
+
+[webhooks.retryConfig]
+maxAttempts = 5                # 1..20
+backoffMultiplier = 2.0        # 1..10  — float; `2` would be an integer and fail
+initialDelayMs = 1000          # 100..60000
+maxDelayMs = 300000            # 1000..3600000  (5 min here)
+
+[[webhooks]]
+name = "catch-all-audit"
+url = "https://audit.internal.example/charter"
+eventPattern = "*"
+enabled = false
+# headers, retryConfig and fieldIds all omitted — TOML has no `null`.
+# Omitted means: no custom headers, server-default retry policy, full record.

@@ -3,8 +3,8 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  # Also on main: rust-cache save-if on the test job writes only from there, so
-  # these runs are what every PR restores from.
+  # Also on main: rust-cache save-if writes only from there, so these runs
+  # are what every PR restores from.
   push:
     branches: [main]
 
@@ -34,31 +34,10 @@ env:
 # ubuntu-24.04 is pinned. ubuntu-latest is moving to Ubuntu 26 and annotates
 # every job that still uses the floating label.
 jobs:
-  lint:
-    name: lint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Keep the ephemeral GITHUB_TOKEN out of .git/config so no later step
-          # (including a cargo build script) can reuse it to push.
-          persist-credentials: false
-      - name: Setup
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: just
-          # Only the test job writes the shared Swatinem cache on main (avoids
-          # a dual save race on the same ci-nodebug key).
-          save-cache: "false"
-      - name: just lint
-        run: |
-          export CARGO_BUILD_JOBS=4
-          just lint
-
-  test:
-    name: test
+  # Stable check name for branch protection. One job so vendor/toolchain
+  # setup runs once and clippy warms target/ for nextest.
+  ci:
+    name: just ci
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -82,24 +61,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Keep the ephemeral GITHUB_TOKEN out of .git/config so no later step
+          # (including a cargo build script) can reuse it to push.
           persist-credentials: false
       - name: Setup
         uses: ./.github/actions/rust-setup
         with:
           tools: just,nextest
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: just test
+      - name: just lint && just test
         # justfile arg sets nextest --build-jobs without changing the rust-cache key.
-        run: just test 4
-
-  # Stable check name for branch protection; wall clock is max(lint, test).
-  ci:
-    name: just ci
-    runs-on: ubuntu-24.04
-    needs: [lint, test]
-    if: ${{ always() }}
-    steps:
-      - name: Require lint and test
         run: |
-          test "${{ needs.lint.result }}" = "success"
-          test "${{ needs.test.result }}" = "success"
+          export CARGO_BUILD_JOBS=4
+          just lint
+          just test 4

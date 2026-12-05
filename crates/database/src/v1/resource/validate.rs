@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn attribute_outside_allowed_set_is_unknown_field_on_partial_update() {
         // `listed_by` isn't in the update-action field set (mirrors the
-        // agent-role permission in examples/homes.toml).
+        // agent-role permission in tests/fixtures/homes.toml).
         let fields: Vec<ResourceField> = vec![];
         let attributes = attrs(&json!({ "listed_by": Uuid::nil().to_string() }));
 

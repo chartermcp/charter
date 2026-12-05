@@ -11,8 +11,8 @@ use crate::{output, table};
 const EXAMPLES: &str = "\
 Examples:
   charter import config
-  charter import config --path examples/config.toml --apply
-  charter import config --path examples/config.toml --apply --prune --yes
+  charter import config --path ./charter.toml --apply
+  charter import config --path ./charter.toml --apply --prune --yes
   CHARTER_CONFIG_PATH=./charter.toml charter import config --apply
   charter import excel --path ./sales.xlsx
   charter import excel --path ./sales.xlsx --data

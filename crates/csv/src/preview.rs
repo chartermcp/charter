@@ -213,7 +213,7 @@ mod tests {
         fields.iter().map(OwnedField::spec).collect()
     }
 
-    /// Mirrors the `properties` resource shape from `examples/homes.toml`.
+    /// Mirrors the `properties` resource shape from `crates/database/tests/fixtures/homes.toml`.
     fn properties_writable_fields() -> Vec<OwnedField> {
         vec![
             OwnedField {

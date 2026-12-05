@@ -1,6 +1,0 @@
-# Site package only. Use stable so Laravel Cloud's Rust buildpack can resolve
-# the channel from its toolchain store.
-[toolchain]
-channel = "stable"
-components = ["rustfmt", "clippy"]
-profile = "minimal"

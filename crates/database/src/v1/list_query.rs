@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn sort_on_non_sortable_field_returns_error() {
-        // `address` is `sortable: false` in examples/homes.toml.
+        // `address` is `sortable: false` in tests/fixtures/homes.toml.
         let context = ctx(vec![field("address", "string", false, true)]);
         let raw = raw_params(&[("_sort", "address")]);
 
@@ -654,7 +654,7 @@ mod tests {
 
     #[test]
     fn filter_contains_on_non_searchable_field_returns_error() {
-        // `status` is `searchable: false` in examples/homes.toml.
+        // `status` is `searchable: false` in tests/fixtures/homes.toml.
         let context = ctx(vec![field("status", "enum", true, false)]);
         let raw = raw_params(&[("status__contains", "active")]);
 
