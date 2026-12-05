@@ -1,6 +1,5 @@
 # Line width matches laravel/rust-framework (layout and rustfmt only).
-# See .agents/skills/rust-framework-style/SKILL.md.
-# Domain rules inside kernel still come from .agents/skills/rust-ddd.
+# See .agents/skills/rust-best-practices/SKILL.md.
 #
 # imports_granularity, hex_literal_case, and format_macro_matchers are still
 # unstable on Rust 1.98 stable rustfmt: cargo fmt warns and ignores them.
