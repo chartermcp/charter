@@ -86,10 +86,11 @@ dist-stage TARGET ARCH:
 fmt:
     cargo fmt --all
 
-# Formatting check + clippy lints (no tests).
+# Formatting check + clippy. `--no-deps` keeps dependency builds on rustc
+# so `just test` reuses those artifacts instead of compiling the graph again.
 lint:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
 
 # Fast local gate: formatting, lints, and tests must all pass.
 [parallel]
