@@ -172,6 +172,7 @@ impl crate::telemetry::HandlerErrorCode for MetadataError {
 mod tests {
     use super::{MetadataError, db_failure};
     use crate::telemetry::HandlerErrorCode;
+    use kernel::testing::TestResponse;
     use kernel::validation::{DbFailure, codes, map_db_failure};
 
     /// Every variant's span tag must be the code the caller sees, or a
@@ -208,14 +209,11 @@ mod tests {
             detail: Some("Key (name)=(posts) already exists.".to_owned()),
         });
         let (status, error) = err.into_jsonapi_error();
-        assert_eq!(status, 409);
-        assert_eq!(error.code, codes::CONFLICT);
-        assert_eq!(error.detail, "the value for `name` is already in use");
-        assert!(
-            !error.detail.contains("posts"),
-            "the conflicting value must stay server-side: {}",
-            error.detail
-        );
+        TestResponse::from_error(status.as_u16(), &error)
+            .assert_conflict()
+            .assert_error_code(codes::CONFLICT)
+            .assert_json_path("errors.0.detail", "the value for `name` is already in use")
+            .assert_json_path_where("errors.0.detail", |detail: String| !detail.contains("posts"));
     }
 
     #[test]
@@ -228,17 +226,19 @@ mod tests {
             ),
         });
         let (status, error) = err.into_jsonapi_error();
-        assert_eq!(status, 422);
-        assert_eq!(error.code, codes::FOREIGN_KEY_VIOLATION);
+        TestResponse::from_error(status.as_u16(), &error)
+            .assert_unprocessable()
+            .assert_error_code(codes::FOREIGN_KEY_VIOLATION);
     }
 
     #[test]
     fn an_unclassified_failure_reveals_nothing() {
         let err = MetadataError::Database(database::db::Error::Internal("table widgets is gone".to_owned()));
         let (status, error) = err.into_jsonapi_error();
-        assert_eq!(status, 500);
-        assert_eq!(error.code, codes::INTERNAL_ERROR);
-        assert_eq!(error.detail, "an internal error occurred");
+        TestResponse::from_error(status.as_u16(), &error)
+            .assert_internal_server_error()
+            .assert_error_code(codes::INTERNAL_ERROR)
+            .assert_json_path("errors.0.detail", "an internal error occurred");
     }
 
     #[test]

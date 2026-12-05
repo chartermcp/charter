@@ -16,5 +16,6 @@
 //! live in `database`. This crate does not read the environment.
 
 pub mod access_token;
+pub mod testing;
 pub mod types;
 pub mod validation;

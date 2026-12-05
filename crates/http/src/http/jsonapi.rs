@@ -248,12 +248,12 @@ fn content_type_is_json(headers: &axum::http::HeaderMap) -> bool {
 mod tests {
     use axum::body::Body;
     use axum::extract::FromRequest;
-    use axum::http::{Request, StatusCode, header};
-    use kernel::validation::{FieldError, Validate, ValidationErrors};
+    use axum::http::{Request, header};
+    use kernel::validation::{FieldError, JSONAPI_CONTENT_TYPE, Validate, ValidationErrors};
     use serde::Deserialize;
-    use serde_json::Value;
 
     use super::{Parsed, Valid};
+    use crate::testing::{TestResponse, from_response};
 
     #[derive(Debug, Deserialize)]
     struct Thing {
@@ -280,11 +280,6 @@ mod tests {
         builder.body(Body::from(body)).unwrap()
     }
 
-    async fn body_json(body: Body) -> Value {
-        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-        serde_json::from_slice(&bytes).unwrap()
-    }
-
     fn expect_rejection<T>(result: Result<T, axum::response::Response>) -> axum::response::Response {
         match result {
             Ok(_) => panic!("expected the request to be rejected"),
@@ -303,43 +298,68 @@ mod tests {
     async fn valid_still_runs_validation_on_the_same_body() {
         let req = request(Some("application/json"), r#"{"name":"ok"}"#);
         let err = expect_rejection(Valid::<Thing>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body = body_json(err.into_body()).await;
-        assert_eq!(body["errors"][0]["code"], "always_fails");
+        let response = from_response(err).await.unwrap();
+        let expected = TestResponse::from_validation(&ValidationErrors {
+            errors: vec![FieldError {
+                field: "name".to_owned(),
+                code: "always_fails",
+                message: "this type always fails validation".to_owned(),
+            }],
+        });
+        response
+            .assert_unprocessable()
+            .assert_exact_json(expected.json())
+            .assert_invalid(&["name"])
+            .assert_error_code("always_fails")
+            .assert_header("content-type", JSONAPI_CONTENT_TYPE);
     }
 
     #[tokio::test]
     async fn parsed_rejects_wrong_content_type() {
         let req = request(Some("text/plain"), r#"{"name":"ok"}"#);
         let err = expect_rejection(Parsed::<Thing>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_unsupported_media_type()
+            .assert_error_code("unsupported_media_type")
+            .assert_header("content-type", JSONAPI_CONTENT_TYPE);
     }
 
     #[tokio::test]
     async fn parsed_rejects_empty_body() {
         let req = request(Some("application/json"), "");
         let err = expect_rejection(Parsed::<Thing>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
-        let body = body_json(err.into_body()).await;
-        assert_eq!(body["errors"][0]["code"], "invalid_json");
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_bad_request()
+            .assert_error_code("invalid_json")
+            .assert_header_missing("set-cookie");
     }
 
     #[tokio::test]
     async fn parsed_rejects_malformed_json() {
         let req = request(Some("application/json"), "{not json");
         let err = expect_rejection(Parsed::<Thing>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
-        let body = body_json(err.into_body()).await;
-        assert_eq!(body["errors"][0]["code"], "invalid_json");
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_bad_request()
+            .assert_error_code("invalid_json")
+            .assert_json_missing_path("errors.0.source");
     }
 
     #[tokio::test]
     async fn parsed_rejects_missing_required_field() {
         let req = request(Some("application/json"), "{}");
         let err = expect_rejection(Parsed::<Thing>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body = body_json(err.into_body()).await;
-        assert_eq!(body["errors"][0]["code"], "missing_field");
-        assert_eq!(body["errors"][0]["source"]["pointer"], "/name");
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_unprocessable()
+            .assert_invalid(&["name"])
+            .assert_error_code("missing_field")
+            .assert_json_path("errors.0.source.pointer", "/name");
     }
 }

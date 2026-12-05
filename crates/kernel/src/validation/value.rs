@@ -211,6 +211,7 @@ mod tests {
     use serde_json::json;
 
     use super::validate_named_value;
+    use crate::testing::TestResponse;
     use crate::validation::Validator;
 
     #[test]
@@ -226,8 +227,11 @@ mod tests {
             &json!("nope"),
         );
         let err = validator.finish().expect_err("invalid enum");
-        assert_eq!(err.errors[0].field, "status");
-        assert_eq!(err.errors[0].code, "invalid_value");
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_invalid(&["status"])
+            .assert_error_code("invalid_value")
+            .assert_json_path("errors.0.source.pointer", "/data/attributes/status");
     }
 
     #[test]
@@ -235,6 +239,10 @@ mod tests {
         let mut validator = Validator::new();
         validate_named_value(&mut validator, "title", "string", true, None, None, &json!("  "));
         let err = validator.finish().expect_err("blank string");
-        assert_eq!(err.errors[0].code, "required");
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_invalid(&["title"])
+            .assert_error_code("required")
+            .assert_valid(&["status"]);
     }
 }

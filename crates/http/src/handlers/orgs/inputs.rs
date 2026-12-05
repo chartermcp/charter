@@ -172,6 +172,7 @@ impl Validate for UpdateOrgBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kernel::testing::TestResponse;
     use kernel::validation::Validate;
 
     #[test]
@@ -181,11 +182,11 @@ mod tests {
             role: Some("owner".to_owned()),
         };
         let err = body.validate().unwrap_err();
-        assert!(
-            err.errors
-                .iter()
-                .any(|e| e.field == "role" && e.code == "invalid_value")
-        );
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_invalid(&["role"])
+            .assert_valid(&["email"])
+            .assert_error_code("invalid_value");
     }
 
     #[test]
@@ -195,6 +196,9 @@ mod tests {
             slug: None,
         };
         let err = body.validate().unwrap_err();
-        assert!(err.errors.iter().any(|e| e.field == "name"));
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_invalid(&["name"])
+            .assert_error_code("required");
     }
 }

@@ -185,6 +185,7 @@ pub(crate) fn email_rejected() -> AuthError {
 mod tests {
     use super::AuthError;
     use crate::telemetry::HandlerErrorCode;
+    use kernel::testing::TestResponse;
     use kernel::validation::codes;
 
     fn one_of_each_variant() -> Vec<AuthError> {
@@ -225,8 +226,10 @@ mod tests {
     fn an_internal_failure_reveals_nothing_about_the_cause() {
         let err = AuthError::Database(database::db::Error::Internal("users table is gone".to_owned()));
         let (status, error) = err.into_jsonapi_error();
-        assert_eq!(status, 500);
-        assert_eq!(error.code, codes::INTERNAL_ERROR);
-        assert_eq!(error.detail, "an internal error occurred");
+        TestResponse::from_error(status.as_u16(), &error)
+            .assert_internal_server_error()
+            .assert_error_code(codes::INTERNAL_ERROR)
+            .assert_json_path("errors.0.detail", "an internal error occurred")
+            .assert_json_missing_path("errors.0.source");
     }
 }

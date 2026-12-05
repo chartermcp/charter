@@ -260,6 +260,7 @@ fn foreign_key_detail(constraint: Option<&str>, detail: Option<&str>) -> String 
 #[cfg(test)]
 mod tests {
     use super::{DbFailure, map_db_failure, parse_key_columns};
+    use crate::testing::TestResponse;
     use crate::validation::codes;
     const UNIQUE_DETAIL: &str = "Key (email)=(victim@example.com) already exists.";
     const FK_DETAIL: &str =
@@ -310,18 +311,14 @@ mod tests {
             constraint: Some("users_email_key"),
             detail: Some(UNIQUE_DETAIL),
         });
-        assert_eq!(status, 409);
-        assert_eq!(error.code, codes::CONFLICT);
-        assert_eq!(error.detail, "the value for `email` is already in use");
-        assert!(
-            !error.detail.contains("victim@example.com"),
-            "the conflicting value must not reach the caller: {}",
-            error.detail
-        );
-        assert_eq!(
-            error.source.and_then(|s| s.pointer).as_deref(),
-            Some("/data/attributes/email")
-        );
+        TestResponse::from_error(status, &error)
+            .assert_conflict()
+            .assert_error_code(codes::CONFLICT)
+            .assert_json_path("errors.0.detail", "the value for `email` is already in use")
+            .assert_json_path("errors.0.source.pointer", "/data/attributes/email")
+            .assert_json_path_where("errors.0.detail", |detail: String| {
+                !detail.contains("victim@example.com")
+            });
     }
 
     #[test]
@@ -349,22 +346,25 @@ mod tests {
             constraint: Some("fk_resource"),
             detail: Some(FK_DETAIL),
         });
-        assert_eq!(status, 422);
-        assert_eq!(error.code, codes::FOREIGN_KEY_VIOLATION);
-        assert_eq!(error.detail, "the referenced record for `resource_id` does not exist");
-        assert!(!error.detail.contains("8c3e2f1a"));
+        TestResponse::from_error(status, &error)
+            .assert_unprocessable()
+            .assert_error_code(codes::FOREIGN_KEY_VIOLATION)
+            .assert_json_path(
+                "errors.0.detail",
+                "the referenced record for `resource_id` does not exist",
+            )
+            .assert_json_path_where("errors.0.detail", |detail: String| !detail.contains("8c3e2f1a"));
     }
 
     #[test]
     fn a_not_null_violation_is_a_missing_field_pointing_at_the_column() {
         let (status, error) = map_db_failure(&DbFailure::NotNull { column: Some("title") });
-        assert_eq!(status, 422);
-        assert_eq!(error.code, codes::MISSING_FIELD);
-        assert_eq!(error.detail, "`title` is required");
-        assert_eq!(
-            error.source.and_then(|s| s.pointer).as_deref(),
-            Some("/data/attributes/title")
-        );
+        TestResponse::from_error(status, &error)
+            .assert_unprocessable()
+            .assert_invalid(&["title"])
+            .assert_error_code(codes::MISSING_FIELD)
+            .assert_json_path("errors.0.detail", "`title` is required")
+            .assert_json_path("errors.0.source.pointer", "/data/attributes/title");
     }
 
     #[test]
@@ -372,25 +372,29 @@ mod tests {
         let (status, error) = map_db_failure(&DbFailure::Check {
             constraint: Some("positive_amount"),
         });
-        assert_eq!(status, 422);
-        assert_eq!(error.code, codes::CHECK_VIOLATION);
-        assert!(error.detail.contains("positive_amount"));
+        TestResponse::from_error(status, &error)
+            .assert_unprocessable()
+            .assert_error_code(codes::CHECK_VIOLATION)
+            .assert_json_path_where("errors.0.detail", |detail: String| detail.contains("positive_amount"));
     }
 
     #[test]
     fn a_reserved_name_is_unprocessable() {
         let (status, error) = map_db_failure(&DbFailure::ReservedName("metadata_users"));
-        assert_eq!(status, 422);
-        assert_eq!(error.code, codes::RESERVED_PREFIX);
-        assert!(error.detail.contains("metadata_users"));
+        TestResponse::from_error(status, &error)
+            .assert_unprocessable()
+            .assert_error_code(codes::RESERVED_PREFIX)
+            .assert_json_path_where("errors.0.detail", |detail: String| detail.contains("metadata_users"));
     }
 
     #[test]
     fn an_internal_failure_says_nothing_about_the_cause() {
         let (status, error) = map_db_failure(&DbFailure::Internal);
-        assert_eq!(status, 500);
-        assert_eq!(error.code, codes::INTERNAL_ERROR);
-        assert_eq!(error.detail, "an internal error occurred");
+        TestResponse::from_error(status, &error)
+            .assert_internal_server_error()
+            .assert_server_error()
+            .assert_error_code(codes::INTERNAL_ERROR)
+            .assert_json_path("errors.0.detail", "an internal error occurred");
     }
 
     #[test]

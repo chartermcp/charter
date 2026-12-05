@@ -22,6 +22,7 @@ mod router;
 mod services;
 mod state;
 mod telemetry;
+pub mod testing;
 mod tls;
 
 pub use console_host::{console_disabled_from_env, console_router};

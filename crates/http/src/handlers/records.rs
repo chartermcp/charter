@@ -747,14 +747,10 @@ mod tests {
     use axum::body::Body;
     use axum::extract::FromRequest;
     use axum::http::{Request, header};
-    use serde_json::Value;
+    use serde_json::json;
 
     use super::*;
-
-    async fn body_json(resp: Response) -> Value {
-        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-        serde_json::from_slice(&bytes).unwrap()
-    }
+    use crate::testing::from_response;
 
     fn json_request(body: &'static str) -> Request<Body> {
         Request::builder()
@@ -779,43 +775,60 @@ mod tests {
     async fn missing_data_member_is_missing_field_at_data_pointer() {
         let req = json_request("{}");
         let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body = body_json(err).await;
-        assert_eq!(body["errors"][0]["code"], "missing_field");
-        assert_eq!(body["errors"][0]["source"]["pointer"], "/data");
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_unprocessable()
+            .assert_json(json!({
+                "errors": [{
+                    "code": "missing_field",
+                    "source": { "pointer": "/data" }
+                }]
+            }));
     }
 
     #[tokio::test]
     async fn wrong_type_on_data_is_invalid_type_at_data_pointer() {
         let req = json_request(r#"{"data": 5}"#);
         let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body = body_json(err).await;
-        assert_eq!(body["errors"][0]["code"], "invalid_type");
-        assert_eq!(body["errors"][0]["source"]["pointer"], "/data");
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_unprocessable()
+            .assert_json(json!({
+                "errors": [{
+                    "code": "invalid_type",
+                    "source": { "pointer": "/data" }
+                }]
+            }));
     }
 
     #[tokio::test]
     async fn wrong_type_on_nested_attributes_is_invalid_type_at_nested_pointer() {
         let req = json_request(r#"{"data":{"attributes":5}}"#);
         let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body = body_json(err).await;
-        assert_eq!(body["errors"][0]["code"], "invalid_type");
-        assert_eq!(body["errors"][0]["source"]["pointer"], "/data/attributes");
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_unprocessable()
+            .assert_json(json!({
+                "errors": [{
+                    "code": "invalid_type",
+                    "source": { "pointer": "/data/attributes" }
+                }]
+            }));
     }
 
     #[tokio::test]
     async fn malformed_json_stays_400_with_no_pointer() {
         let req = json_request("{not json");
         let err = expect_rejection(Valid::<StoreRequest>::from_request(req, &()).await);
-        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
-        let body = body_json(err).await;
-        assert_eq!(body["errors"][0]["code"], "invalid_json");
-        assert!(
-            body["errors"][0].get("source").is_none() || body["errors"][0]["source"].is_null(),
-            "syntax errors have no field pointer: {body}"
-        );
+        from_response(err)
+            .await
+            .unwrap()
+            .assert_bad_request()
+            .assert_error_code("invalid_json")
+            .assert_json_missing_path("errors.0.source");
     }
 
     #[tokio::test]
@@ -886,16 +899,13 @@ mod tests {
     async fn missing_action_is_a_json_api_bad_request() {
         let detail = parse_import_action(None).expect_err("missing action must be rejected");
         let response = bad_request(codes::INVALID_ACTION, detail);
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-
-        let body = body_json(response).await;
-        assert_eq!(body["errors"][0]["status"], "400");
-        assert_eq!(body["errors"][0]["code"], codes::INVALID_ACTION);
-        assert_eq!(body["errors"][0]["title"], "Bad Request");
-        let detail = body["errors"][0]["detail"].as_str().unwrap_or_default();
-        assert!(
-            detail.contains("required"),
-            "detail should say `action` is required, not merely unrecognized: {detail}"
-        );
+        from_response(response)
+            .await
+            .unwrap()
+            .assert_bad_request()
+            .assert_error_code(codes::INVALID_ACTION)
+            .assert_json_path("errors.0.status", "400")
+            .assert_json_path("errors.0.title", "Bad Request")
+            .assert_json_path_where("errors.0.detail", |detail: String| detail.contains("required"));
     }
 }

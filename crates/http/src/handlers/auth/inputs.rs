@@ -174,6 +174,7 @@ pub(crate) struct AuthorizeQuery {
 #[cfg(test)]
 mod tests {
     use super::{EMAIL_REJECTED_CODE, SignUpRequest};
+    use kernel::testing::TestResponse;
     use kernel::validation::Validate;
 
     fn req(name: &str, email: &str, password: &str) -> SignUpRequest {
@@ -199,20 +200,27 @@ mod tests {
             ("only whitespace", "   "),
         ];
 
-        for (case, email) in cases {
+        for (_case, email) in cases {
             let err = req("Alice", email, "long-enough-pw").validate().unwrap_err();
-            assert_eq!(err.errors.len(), 1, "case {case:?}: expected exactly one error");
-            assert_eq!(err.errors[0].field, "email", "case {case:?}");
-            assert_eq!(err.errors[0].code, EMAIL_REJECTED_CODE, "case {case:?}");
+            TestResponse::from_validation(&err)
+                .assert_unprocessable()
+                .assert_json_count_at("errors", 1)
+                .assert_invalid(&["email"])
+                .assert_valid(&["name", "password"])
+                .assert_error_code(EMAIL_REJECTED_CODE)
+                .assert_invalid_messages(&[("email", EMAIL_REJECTED_CODE)]);
         }
     }
 
     #[test]
     fn rejects_blank_name() {
         let err = req("", "alice@example.test", "long-enough-pw").validate().unwrap_err();
-        assert_eq!(err.errors.len(), 1);
-        assert_eq!(err.errors[0].field, "name");
-        assert_eq!(err.errors[0].code, "required");
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_json_count_at("errors", 1)
+            .assert_invalid(&["name"])
+            .assert_valid(&["email"])
+            .assert_error_code("required");
     }
 
     #[test]
@@ -220,9 +228,10 @@ mod tests {
         let err = req("   ", "alice@example.test", "long-enough-pw")
             .validate()
             .unwrap_err();
-        assert_eq!(err.errors.len(), 1);
-        assert_eq!(err.errors[0].field, "name");
-        assert_eq!(err.errors[0].code, "required");
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_invalid(&["name"])
+            .assert_invalid_messages(&[("name", "required")]);
     }
 
     #[test]
