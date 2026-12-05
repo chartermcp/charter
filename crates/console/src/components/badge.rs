@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Attributes, Child, Class, StaticClass, View, class, component, view};
 
 /// The visual style of a [`badge`].
@@ -66,6 +67,7 @@ pub fn badge_variants(variant: BadgeVariant) -> Class<(StaticClass, StaticClass)
 /// ```
 #[component]
 pub async fn badge(
+    cx: &Cx,
     #[default] variant: BadgeVariant,
     #[default] mut attrs: Attributes,
     #[default] child: Child<'_>,

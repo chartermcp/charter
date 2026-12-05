@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Attributes, StaticClass, View, class, component, view};
 
 /// Classes for a pulsing placeholder with a muted background.
@@ -19,6 +20,6 @@ const SKELETON: StaticClass = class!("animate-pulse rounded-md bg-foreground/10"
 /// }
 /// ```
 #[component]
-pub async fn skeleton(#[default] mut attrs: Attributes) -> Result<impl View> {
+pub async fn skeleton(cx: &Cx, #[default] mut attrs: Attributes) -> Result<impl View> {
     Ok(view! { <div class=(class!(SKELETON, attrs.remove("class"))) (attrs)></div> })
 }

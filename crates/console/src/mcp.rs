@@ -1,7 +1,7 @@
 //! MCP tools and how this process serves them.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -16,17 +16,17 @@ use crate::ui::{Outcome, count_label, outcome};
 
 #[page("/console/mcp")]
 pub(crate) async fn mcp_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.mcp(headers(cx)).await) {
-        Outcome::Ready(page) => Ok(view! { cx => render_mcp(page: page) }.boxed()),
+        Outcome::Ready(page) => Ok(view! { render_mcp(page: page) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "MCP".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "MCP".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "MCP".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "MCP".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_mcp(page: McpPage) -> Result<impl View> {
+async fn render_mcp(cx: &Cx, page: McpPage) -> Result<impl View> {
     let server = if page.enabled { "On" } else { "Off" };
     let protocol = if page.strict {
         "2026-07-28 only"
@@ -78,7 +78,7 @@ async fn render_mcp(page: McpPage) -> Result<impl View> {
 }
 
 #[component]
-async fn fact(label: &'static str, value: String) -> Result<impl View> {
+async fn fact(cx: &Cx, label: &'static str, value: String) -> Result<impl View> {
     Ok(view! {
         <div class="flex flex-wrap items-baseline gap-x-6 gap-y-2 border-b border-border px-4 py-3 text-sm last:border-b-0">
             <span class="w-28 text-muted-foreground">(label)</span>
@@ -88,7 +88,7 @@ async fn fact(label: &'static str, value: String) -> Result<impl View> {
 }
 
 #[component]
-async fn tool_row(tool: &McpTool) -> Result<impl View> {
+async fn tool_row(cx: &Cx, tool: &McpTool) -> Result<impl View> {
     Ok(view! {
         table_row(
             table_cell((tool.group.as_str()))

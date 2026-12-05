@@ -262,10 +262,18 @@ fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+fn mozilla_root_certs() -> Vec<reqwest::Certificate> {
+    webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .filter_map(|der| reqwest::Certificate::from_der(der.as_ref()).ok())
+        .collect()
+}
+
 fn blocking_http_client() -> Result<reqwest::blocking::Client, DirectoryError> {
     reqwest::blocking::Client::builder()
         .timeout(StdDuration::from_secs(10))
         .connect_timeout(StdDuration::from_secs(3))
+        .tls_certs_only(mozilla_root_certs())
         .build()
         .map_err(|err| DirectoryError::Api(format!("http client: {err}")))
 }

@@ -25,7 +25,7 @@ fn export_runtime() -> Option<&'static tokio::runtime::Runtime> {
 /// Flush and shut down the exporters, waiting at most 3 seconds.
 ///
 /// The wait is capped here rather than by asking the SDK, because
-/// `opentelemetry_sdk` 0.32.1 ignores the timeout passed to
+/// `opentelemetry_sdk` 0.33 ignores the timeout passed to
 /// `SdkMeterProvider::shutdown_with_timeout` — an unreachable collector can
 /// otherwise stall for around 15 seconds. Running it on its own thread also
 /// avoids a deadlock warning from the SDK's periodic reader.

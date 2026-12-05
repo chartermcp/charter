@@ -32,7 +32,7 @@ use crate::model::{AuthHint, ControlKind, ExampleDoc, FormField, OperationDoc, T
 
 /// Colored method label. Colors live in `styles.css` under `.docs-method`.
 #[component]
-pub(crate) async fn method_badge(method: &str) -> Result<impl View> {
+pub(crate) async fn method_badge(cx: &Cx, method: &str) -> Result<impl View> {
     Ok(view! {
         badge(
             variant: BadgeVariant::Outline,
@@ -44,7 +44,7 @@ pub(crate) async fn method_badge(method: &str) -> Result<impl View> {
 
 /// A preformatted example on the docs code surface.
 #[component]
-pub(crate) async fn code_block(label: &str, media_type: &str, body: &str) -> Result<impl View> {
+pub(crate) async fn code_block(cx: &Cx, label: &str, media_type: &str, body: &str) -> Result<impl View> {
     Ok(view! {
         <div class="flex flex-col gap-1">
             <p class="text-xs text-muted-foreground">(label) " · " (media_type)</p>
@@ -55,7 +55,7 @@ pub(crate) async fn code_block(label: &str, media_type: &str, body: &str) -> Res
 
 /// One documented operation, including its try-it form.
 #[component]
-pub(crate) async fn operation_card(op: &OperationDoc) -> Result<impl View> {
+pub(crate) async fn operation_card(cx: &Cx, op: &OperationDoc) -> Result<impl View> {
     let anchor = format!("op-{}", op.id);
     let form_id = format!("try-{}", op.id);
     Ok(view! {
@@ -186,7 +186,7 @@ pub(crate) async fn sign_in_controls(cx: &Cx) -> Result<impl View> {
 }
 
 #[component]
-async fn try_panel(form: &TryForm, form_id: &str) -> Result<impl View> {
+async fn try_panel(cx: &Cx, form: &TryForm, form_id: &str) -> Result<impl View> {
     let auth = match form.auth {
         AuthHint::Bearer => "bearer",
         AuthHint::Optional => "optional",
@@ -252,7 +252,7 @@ async fn try_panel(form: &TryForm, form_id: &str) -> Result<impl View> {
 
 /// Request example first, then the response examples, on one tab pair.
 #[component]
-async fn example_tabs(request: Option<&ExampleDoc>, responses: &[ExampleDoc]) -> Result<impl View> {
+async fn example_tabs(cx: &Cx, request: Option<&ExampleDoc>, responses: &[ExampleDoc]) -> Result<impl View> {
     Ok(view! {
         if let Some(request) = request {
             if responses.is_empty() {
@@ -357,7 +357,12 @@ async fn field_section(cx: &Cx, legend: &str, fields: &[FormField]) -> Result<im
 
 /// One nested group's controls under its legend.
 #[component]
-async fn group_controls(legend: &str, fields: &[FormField], selected_type: &Signal<String>) -> Result<impl View> {
+async fn group_controls(
+    cx: &Cx,
+    legend: &str,
+    fields: &[FormField],
+    selected_type: &Signal<String>,
+) -> Result<impl View> {
     Ok(view! {
         labeled_fields(
             legend: legend,
@@ -499,7 +504,7 @@ fn query_groups(fields: &[FormField]) -> (Vec<FormField>, Vec<FieldGroup>) {
 }
 
 #[component]
-async fn form_control(form_field: &FormField, selected_type: &Signal<String>) -> Result<impl View> {
+async fn form_control(cx: &Cx, form_field: &FormField, selected_type: &Signal<String>) -> Result<impl View> {
     let id = format!("f-{}", form_field.name.replace(':', "-"));
     Ok(view! {
         field_row(
@@ -523,7 +528,7 @@ async fn form_control(form_field: &FormField, selected_type: &Signal<String>) ->
 }
 
 #[component]
-async fn control_input(form_field: &FormField, id: &str, selected_type: &Signal<String>) -> Result<impl View> {
+async fn control_input(cx: &Cx, form_field: &FormField, id: &str, selected_type: &Signal<String>) -> Result<impl View> {
     let name = form_field.name.clone();
     let placeholder = form_field.placeholder.clone();
     let required = form_field.required;

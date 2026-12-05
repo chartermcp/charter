@@ -16,7 +16,6 @@ testing = []
 kernel = { path = "../kernel" }
 charter-csv = { path = "../csv" }
 async-trait = "0.1"
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 futures = "0.3"
 indexmap = { version = "2", features = ["serde"] }
@@ -25,8 +24,8 @@ regex = "1"
 schemars = { version = "1", features = ["chrono04", "uuid1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11.0"
-sqlx = { version = "0.9.0", default-features = false, features = [
+sha2 = "0.11"
+sqlx = { version = "0.9.1", default-features = false, features = [
     "runtime-tokio",
     "postgres",
     "tls-rustls-ring",
@@ -38,13 +37,13 @@ sqlx = { version = "0.9.0", default-features = false, features = [
     "sqlx-toml",
 ] }
 thiserror = "2"
-tokio = { version = "1.52.3", features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1.54", features = ["macros", "net", "rt", "sync", "time"] }
 toml = "1"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
-tokio = { version = "1.52.3", features = ["macros", "rt"] }
+tokio = { version = "1.54", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::see_other;
 use topcoat::router::request::headers;
@@ -34,7 +34,7 @@ pub(crate) struct AcceptForm {
 
 #[page("/console/invitations/accept")]
 pub(crate) async fn accept_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     if !state.org_features.invitations {
         return Ok(view! {
             render_accept(
@@ -52,7 +52,7 @@ pub(crate) async fn accept_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/invitations/accept")]
 pub(crate) async fn accept_submit(cx: &Cx, Form(form): Form<AcceptForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let token = form.token.trim().to_owned();
     if !state.org_features.invitations {
         return Ok(view! {
@@ -104,7 +104,7 @@ fn message(err: &ConsoleError) -> String {
 }
 
 #[component]
-async fn render_accept(token: String, error: Option<String>) -> Result<impl View> {
+async fn render_accept(cx: &Cx, token: String, error: Option<String>) -> Result<impl View> {
     Ok(view! {
         card(
             card_header(

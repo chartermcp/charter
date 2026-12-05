@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Attributes, StaticClass, View, class, component, view};
 
 /// Classes for the checkbox input that forms the switch track.
@@ -31,7 +32,7 @@ const THUMB: StaticClass = class!(
 /// }
 /// ```
 #[component]
-pub async fn switch(#[default] mut attrs: Attributes) -> Result<impl View> {
+pub async fn switch(cx: &Cx, #[default] mut attrs: Attributes) -> Result<impl View> {
     // The thumb cannot be drawn by the `<input>` itself, which renders no
     // children or pseudo-elements: it is a sibling overlaid on the track,
     // slid to the far end by the input's `peer` state while checked.

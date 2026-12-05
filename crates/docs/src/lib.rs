@@ -54,7 +54,7 @@ use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use database::db::Database;
 use topcoat::router::tower::TowerService;
-use topcoat::runtime::RouterBuilderRuntimeExt;
+use topcoat::runtime::RuntimeLayer;
 
 use crate::pages::{auth_page, docs_layout, landing, mcp_page, registry_page, resource_page};
 use crate::prepare::prepare_call;
@@ -72,7 +72,7 @@ pub use llms::{llms_disabled_from_env, llms_router};
 /// `/docs/assets`. There is no asset directory beside the executable.
 pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str) -> Router {
     let topcoat = topcoat::router::Router::builder()
-        .app_context(DocsState {
+        .with(DocsState {
             db,
             display_name,
             version,
@@ -84,7 +84,7 @@ pub fn router(db: Arc<dyn Database>, display_name: String, version: &'static str
         .page(registry_page)
         .page(resource_page)
         .route(prepare_call)
-        .runtime()
+        .layer(RuntimeLayer::new())
         .build();
     let service = TowerService::new(topcoat);
     Router::new()

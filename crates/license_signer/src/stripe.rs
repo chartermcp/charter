@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use hmac::Mac;
+use hmac::{KeyInit, Mac};
 use sha2::Sha256;
 
 /// A Checkout Session the website asks Stripe to open.

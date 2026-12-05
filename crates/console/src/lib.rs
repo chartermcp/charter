@@ -52,7 +52,7 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use topcoat::router::tower::TowerService;
-use topcoat::runtime::RouterBuilderRuntimeExt;
+use topcoat::runtime::RuntimeLayer;
 
 pub use host::{
     ApiKeyItem, AuditItem, Choice, Column, ConsoleError, ConsoleHost, CreatedKey, FieldFlags, FieldIssue,
@@ -77,7 +77,7 @@ pub fn router(
     org_features: OrgFeatures,
 ) -> Router {
     let topcoat = topcoat::router::Router::builder()
-        .app_context(ConsoleState {
+        .with(ConsoleState {
             host,
             display_name,
             version,
@@ -117,7 +117,7 @@ pub fn router(
         .page(schema::edit_submit)
         .page(keys::keys_submit)
         .page(permissions::permissions_submit)
-        .runtime()
+        .layer(RuntimeLayer::new())
         .build();
     let service = TowerService::new(topcoat);
     Router::new()

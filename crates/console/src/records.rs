@@ -1,9 +1,10 @@
 //! Record list, create, and edit.
 
+#![allow(clippy::empty_enums)] // topcoat path_param! marker enums
 use std::collections::HashMap;
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::{redirect, see_other};
 use topcoat::router::request::headers;
@@ -33,11 +34,11 @@ struct OffsetQuery {
 
 #[page("/console/resources/{name}")]
 pub(crate) async fn list_page(cx: &Cx) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
+    let name = name(cx).to_owned();
     let offset = query_params::<OffsetQuery>(cx)
         .map_or(0, |query| query.offset.unwrap_or(0))
         .max(0);
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match state.host.record_list(headers(cx), &name, offset).await {
         Ok(list) => Ok(view! { render_list(list: list) }.boxed()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
@@ -50,8 +51,8 @@ pub(crate) async fn list_page(cx: &Cx) -> Result<impl View> {
 
 #[page("/console/resources/{name}/new")]
 pub(crate) async fn new_page(cx: &Cx) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
-    let state: &ConsoleState = app_context(cx);
+    let name = name(cx).to_owned();
+    let state: &ConsoleState = context(cx);
     match state.host.record_form(headers(cx), &name, None).await {
         Ok(form) => Ok(view! { render_form(form: form, banner: None) }.boxed()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
@@ -64,9 +65,9 @@ pub(crate) async fn new_page(cx: &Cx) -> Result<impl View> {
 
 #[page("/console/resources/{name}/{id}")]
 pub(crate) async fn edit_page(cx: &Cx) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
-    let id = path_param::<Id>(cx).to_owned();
-    let state: &ConsoleState = app_context(cx);
+    let name = name(cx).to_owned();
+    let id = id(cx).to_owned();
+    let state: &ConsoleState = context(cx);
     match state.host.record_form(headers(cx), &name, Some(&id)).await {
         Ok(form) => Ok(view! { render_form(form: form, banner: None) }.boxed()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
@@ -79,22 +80,22 @@ pub(crate) async fn edit_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/resources/{name}/new")]
 pub(crate) async fn create_submit(cx: &Cx, Form(fields): Form<HashMap<String, String>>) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
+    let name = name(cx).to_owned();
     save(cx, name, None, fields).await
 }
 
 #[page(POST "/console/resources/{name}/{id}")]
 pub(crate) async fn save_submit(cx: &Cx, Form(fields): Form<HashMap<String, String>>) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
-    let id = path_param::<Id>(cx).to_owned();
+    let name = name(cx).to_owned();
+    let id = id(cx).to_owned();
     save(cx, name, Some(id), fields).await
 }
 
 #[page(POST "/console/resources/{name}/{id}/delete")]
 pub(crate) async fn delete_submit(cx: &Cx) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
-    let id = path_param::<Id>(cx).to_owned();
-    let state: &ConsoleState = app_context(cx);
+    let name = name(cx).to_owned();
+    let id = id(cx).to_owned();
+    let state: &ConsoleState = context(cx);
     match state.host.delete_record(headers(cx), &name, &id).await {
         Ok(()) => Err(see_other(format!("/console/resources/{name}")).into()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
@@ -106,7 +107,7 @@ pub(crate) async fn delete_submit(cx: &Cx) -> Result<impl View> {
 }
 
 async fn save(cx: &Cx, name: String, id: Option<String>, fields: HashMap<String, String>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let posted: Vec<(String, String)> = fields.into_iter().collect();
     match state.host.save_record(headers(cx), &name, id.as_deref(), posted).await {
         Ok(saved) => Err(see_other(format!("/console/resources/{name}/{saved}")).into()),
@@ -119,7 +120,7 @@ async fn save(cx: &Cx, name: String, id: Option<String>, fields: HashMap<String,
                 }
                 Err(load_err) => {
                     let detail = load_err.to_string();
-                    return Ok(view! { cx => render_problem(heading: name, detail: detail) }.boxed());
+                    return Ok(view! { render_problem(heading: name, detail: detail) }.boxed());
                 }
             };
             let banner = match &err {
@@ -138,7 +139,7 @@ async fn save(cx: &Cx, name: String, id: Option<String>, fields: HashMap<String,
                 | ConsoleError::NotFound
                 | ConsoleError::Unavailable => Some(err.to_string()),
             };
-            Ok(view! { cx => render_form(form: form, banner: banner) }.boxed())
+            Ok(view! { render_form(form: form, banner: banner) }.boxed())
         }
     }
 }
@@ -150,7 +151,7 @@ struct ListedRow {
 }
 
 #[component]
-async fn render_list(list: RecordList) -> Result<impl View> {
+async fn render_list(cx: &Cx, list: RecordList) -> Result<impl View> {
     let from = if list.total == 0 { 0 } else { list.offset + 1 };
     let to = list.offset + i64::try_from(list.rows.len()).unwrap_or(list.total);
     let prev = (list.offset - list.limit).max(0);
@@ -262,7 +263,7 @@ async fn render_list(list: RecordList) -> Result<impl View> {
 }
 
 #[component]
-async fn render_form(form: RecordForm, banner: Option<String>) -> Result<impl View> {
+async fn render_form(cx: &Cx, form: RecordForm, banner: Option<String>) -> Result<impl View> {
     let title = match &form.id {
         Some(_) => format!("Edit {}", form.resource),
         None => format!("New {}", form.resource),
@@ -333,7 +334,7 @@ async fn render_form(form: RecordForm, banner: Option<String>) -> Result<impl Vi
 }
 
 #[component]
-async fn field_control(field: &FormField, can_save: bool) -> Result<impl View> {
+async fn field_control(cx: &Cx, field: &FormField, can_save: bool) -> Result<impl View> {
     let editable = can_save && field.kind != InputKind::ReadOnly;
     let required = if field.required { "Required" } else { "Optional" };
     let shown = if field.value.is_empty() {
@@ -381,7 +382,7 @@ async fn field_control(field: &FormField, can_save: bool) -> Result<impl View> {
 }
 
 #[component]
-async fn render_problem(heading: String, detail: String) -> Result<impl View> {
+async fn render_problem(cx: &Cx, heading: String, detail: String) -> Result<impl View> {
     Ok(view! {
         page_header(title: heading)
         alert(

@@ -1,11 +1,13 @@
 //! Shared page header for signed-in console pages.
 
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Child, View, component, view};
 
 /// Title, muted subtitle, and an optional primary-action slot (children).
 #[component]
 pub(crate) async fn page_header(
+    cx: &Cx,
     title: String,
     #[default] subtitle: Option<String>,
     #[default] child: Child<'_>,
@@ -25,7 +27,7 @@ pub(crate) async fn page_header(
 
 /// The signed-in user is not an operator, so this screen stays blank.
 #[component]
-pub(crate) async fn unavailable(title: String) -> Result<impl View> {
+pub(crate) async fn unavailable(cx: &Cx, title: String) -> Result<impl View> {
     Ok(view! {
         page_header(
             title: title,
@@ -36,7 +38,7 @@ pub(crate) async fn unavailable(title: String) -> Result<impl View> {
 
 /// The host could not load the page.
 #[component]
-pub(crate) async fn notice(title: String, detail: String) -> Result<impl View> {
+pub(crate) async fn notice(cx: &Cx, title: String, detail: String) -> Result<impl View> {
     Ok(view! {
         page_header(title: title)
         <p class="text-sm text-muted-foreground">(detail)</p>

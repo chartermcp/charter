@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::runtime::Expr;
 use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
@@ -42,6 +43,7 @@ const FADE: StaticClass = class!(
 /// ```
 #[component]
 pub async fn sheet(
+    cx: &Cx,
     /// Whether the sheet shows.
     #[into]
     open: Expr<bool>,
@@ -127,6 +129,7 @@ const CONTENT: StaticClass = class!(
 /// dimensions.
 #[component]
 pub async fn sheet_content(
+    cx: &Cx,
     /// The edge the panel lies against.
     #[default]
     side: SheetSide,

@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::icon::icon;
 use topcoat::icon::iconify::iconify_icon;
 use topcoat::runtime::Expr;
@@ -90,7 +91,11 @@ impl SidebarCollapsible {
 /// page content. State belongs to the caller, which passes expressions to
 /// [`sidebar`] and event handlers to [`sidebar_trigger`] and [`sidebar_rail`].
 #[component]
-pub async fn sidebar_provider(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_provider(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="provider"
@@ -133,6 +138,7 @@ const PANEL_THEME: StaticClass = class!(
 /// visual overlay; focus trapping requires additional application scripting.
 #[component]
 pub async fn sidebar(
+    cx: &Cx,
     #[into]
     #[default(true.into())]
     open: Expr<bool>,
@@ -211,6 +217,7 @@ pub async fn sidebar(
 /// desktop and mobile expressions and handlers.
 #[component]
 pub async fn sidebar_trigger(
+    cx: &Cx,
     #[into]
     #[default(true.into())]
     open: Expr<bool>,
@@ -237,6 +244,7 @@ pub async fn sidebar_trigger(
 /// Pass its signal update as an `@click` attribute.
 #[component]
 pub async fn sidebar_rail(
+    cx: &Cx,
     #[into]
     #[default(true.into())]
     open: Expr<bool>,
@@ -263,7 +271,11 @@ pub async fn sidebar_rail(
 /// An immediate [`sidebar_header`] child becomes a sticky toolbar. Its height
 /// and bottom border match the sidebar header without extra classes.
 #[component]
-pub async fn sidebar_inset(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_inset(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <main
             data-sidebar="inset"
@@ -283,7 +295,11 @@ pub async fn sidebar_inset(#[default] mut attrs: Attributes, #[default] child: C
 /// Its height and divider stay fixed when menu buttons collapse to icons.
 /// Inside [`sidebar_inset`], it lays out its children as a sticky toolbar.
 #[component]
-pub async fn sidebar_header(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_header(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="header"
@@ -300,7 +316,11 @@ pub async fn sidebar_header(#[default] mut attrs: Attributes, #[default] child: 
 
 /// The fixed footer below the sidebar's scrolling content.
 #[component]
-pub async fn sidebar_footer(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_footer(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="footer"
@@ -314,7 +334,11 @@ pub async fn sidebar_footer(#[default] mut attrs: Attributes, #[default] child: 
 
 /// The scrollable region between the header and footer.
 #[component]
-pub async fn sidebar_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_content(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="content"
@@ -331,7 +355,11 @@ pub async fn sidebar_content(#[default] mut attrs: Attributes, #[default] child:
 
 /// A section containing a label, an optional action and related menu items.
 #[component]
-pub async fn sidebar_group(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_group(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="group"
@@ -348,7 +376,11 @@ pub async fn sidebar_group(#[default] mut attrs: Attributes, #[default] child: C
 
 /// A group's caption, hidden when the desktop sidebar collapses to icons.
 #[component]
-pub async fn sidebar_group_label(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_group_label(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="group-label"
@@ -370,7 +402,11 @@ const ACTION: StaticClass = class!(
 
 /// An icon button beside the group label. Give it an accessible label.
 #[component]
-pub async fn sidebar_group_action(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_group_action(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <button
             type="button"
@@ -385,7 +421,11 @@ pub async fn sidebar_group_action(#[default] mut attrs: Attributes, #[default] c
 
 /// The body of a sidebar group.
 #[component]
-pub async fn sidebar_group_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_group_content(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="group-content"
@@ -399,7 +439,7 @@ pub async fn sidebar_group_content(#[default] mut attrs: Attributes, #[default] 
 
 /// A list of sidebar menu items.
 #[component]
-pub async fn sidebar_menu(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_menu(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <ul
             data-sidebar="menu"
@@ -413,7 +453,11 @@ pub async fn sidebar_menu(#[default] mut attrs: Attributes, #[default] child: Ch
 
 /// One menu row containing a button or link and optional actions or submenus.
 #[component]
-pub async fn sidebar_menu_item(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_menu_item(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <li
             data-sidebar="menu-item"
@@ -427,7 +471,7 @@ pub async fn sidebar_menu_item(#[default] mut attrs: Attributes, #[default] chil
 
 /// A text input styled for a sidebar header or group.
 #[component]
-pub async fn sidebar_input(#[default] mut attrs: Attributes) -> Result<impl View> {
+pub async fn sidebar_input(cx: &Cx, #[default] mut attrs: Attributes) -> Result<impl View> {
     Ok(view! {
         input(
             attrs: attributes! {
@@ -444,7 +488,7 @@ pub async fn sidebar_input(#[default] mut attrs: Attributes) -> Result<impl View
 
 /// A rule between sidebar sections.
 #[component]
-pub async fn sidebar_separator(#[default] attrs: Attributes) -> Result<impl View> {
+pub async fn sidebar_separator(cx: &Cx, #[default] attrs: Attributes) -> Result<impl View> {
     Ok(view! { separator(attrs: attributes! { data-sidebar="separator" (attrs) }) })
 }
 
@@ -509,6 +553,7 @@ pub fn sidebar_menu_button_variants(
 /// runtime expression. Event handlers and other attributes are forwarded.
 #[component]
 pub async fn sidebar_menu_button(
+    cx: &Cx,
     #[default] variant: SidebarMenuButtonVariant,
     #[default] size: SidebarMenuButtonSize,
     #[into]
@@ -543,6 +588,7 @@ pub async fn sidebar_menu_button(
 /// An independent action beside a menu button. Give it an accessible label.
 #[component]
 pub async fn sidebar_menu_action(
+    cx: &Cx,
     #[default] show_on_hover: bool,
     #[default] mut attrs: Attributes,
     #[default] child: Child<'_>,
@@ -566,7 +612,11 @@ pub async fn sidebar_menu_action(
 
 /// A count or status beside a menu button.
 #[component]
-pub async fn sidebar_menu_badge(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_menu_badge(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <span
             data-sidebar="menu-badge"
@@ -583,7 +633,11 @@ pub async fn sidebar_menu_badge(#[default] mut attrs: Attributes, #[default] chi
 
 /// A placeholder matching a menu row, optionally including an icon.
 #[component]
-pub async fn sidebar_menu_skeleton(#[default] show_icon: bool, #[default] mut attrs: Attributes) -> Result<impl View> {
+pub async fn sidebar_menu_skeleton(
+    cx: &Cx,
+    #[default] show_icon: bool,
+    #[default] mut attrs: Attributes,
+) -> Result<impl View> {
     Ok(view! {
         <div
             data-sidebar="menu-skeleton"
@@ -608,7 +662,11 @@ pub async fn sidebar_menu_skeleton(#[default] show_icon: bool, #[default] mut at
 
 /// A nested menu, hidden when the sidebar collapses to icons.
 #[component]
-pub async fn sidebar_menu_sub(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_menu_sub(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <ul
             data-sidebar="menu-sub"
@@ -625,7 +683,11 @@ pub async fn sidebar_menu_sub(#[default] mut attrs: Attributes, #[default] child
 
 /// One row of a nested sidebar menu.
 #[component]
-pub async fn sidebar_menu_sub_item(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn sidebar_menu_sub_item(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <li
             data-sidebar="menu-sub-item"
@@ -640,6 +702,7 @@ pub async fn sidebar_menu_sub_item(#[default] mut attrs: Attributes, #[default] 
 /// A nested menu link. Pass its destination through the `href` attribute.
 #[component]
 pub async fn sidebar_menu_sub_button(
+    cx: &Cx,
     #[into]
     #[default(false.into())]
     active: Expr<bool>,

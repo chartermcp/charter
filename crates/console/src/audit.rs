@@ -1,7 +1,7 @@
 //! Recent rows from the ledger.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -16,17 +16,17 @@ use crate::ui::{Outcome, count_label, outcome};
 
 #[page("/console/monitor/audit")]
 pub(crate) async fn audit_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.audit(headers(cx)).await) {
-        Outcome::Ready(rows) => Ok(view! { cx => render_audit(rows: rows) }.boxed()),
+        Outcome::Ready(rows) => Ok(view! { render_audit(rows: rows) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Audit".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Audit".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Audit".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Audit".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_audit(rows: Vec<AuditItem>) -> Result<impl View> {
+async fn render_audit(cx: &Cx, rows: Vec<AuditItem>) -> Result<impl View> {
     let empty = rows.is_empty();
     let count = count_label(rows.len(), "record", "records");
     Ok(view! {
@@ -63,7 +63,7 @@ async fn render_audit(rows: Vec<AuditItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn audit_row(row: &AuditItem) -> Result<impl View> {
+async fn audit_row(cx: &Cx, row: &AuditItem) -> Result<impl View> {
     Ok(view! {
         table_row(
             table_cell((row.at.as_str()))

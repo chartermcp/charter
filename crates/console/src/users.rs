@@ -1,7 +1,7 @@
 //! Accounts that can sign in.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -17,17 +17,17 @@ use crate::ui::{Outcome, count_label, outcome};
 
 #[page("/console/access/users")]
 pub(crate) async fn users_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.users(headers(cx)).await) {
-        Outcome::Ready(users) => Ok(view! { cx => render_users(users: users) }.boxed()),
+        Outcome::Ready(users) => Ok(view! { render_users(users: users) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Users".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Users".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Users".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Users".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_users(users: Vec<UserItem>) -> Result<impl View> {
+async fn render_users(cx: &Cx, users: Vec<UserItem>) -> Result<impl View> {
     let empty = users.is_empty();
     let count = count_label(users.len(), "account", "accounts");
     Ok(view! {
@@ -64,7 +64,7 @@ async fn render_users(users: Vec<UserItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn user_row(user: &UserItem) -> Result<impl View> {
+async fn user_row(cx: &Cx, user: &UserItem) -> Result<impl View> {
     let roles = if user.roles.is_empty() {
         "None".to_owned()
     } else {

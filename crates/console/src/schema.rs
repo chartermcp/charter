@@ -1,8 +1,9 @@
 //! Operator editor for resource definitions and their fields.
 
+#![allow(clippy::empty_enums)] // topcoat path_param! marker enums
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::{redirect, see_other};
 use topcoat::router::request::headers;
@@ -91,7 +92,7 @@ pub(crate) async fn new_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/registry/new")]
 pub(crate) async fn create_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let name = form.name.trim().to_owned();
     let draft = Draft {
         name: name.clone(),
@@ -113,7 +114,7 @@ pub(crate) async fn create_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Resu
     {
         Ok(()) => Err(see_other(format!("/console/registry/{}", draft.name)).into()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
-        Err(ConsoleError::Forbidden) => Ok(view! { cx => render_absent() }.boxed()),
+        Err(ConsoleError::Forbidden) => Ok(view! { render_absent() }.boxed()),
         Err(err) => render_new(
             cx,
             Draft {
@@ -133,8 +134,8 @@ pub(crate) async fn edit_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/registry/{name}")]
 pub(crate) async fn edit_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
-    let state: &ConsoleState = app_context(cx);
+    let name = name(cx).to_owned();
+    let state: &ConsoleState = context(cx);
     let headers = headers(cx);
     let flags = flags_from(&form);
     let result = match form.intent.as_str() {
@@ -191,31 +192,31 @@ pub(crate) async fn edit_submit(cx: &Cx, Form(form): Form<SchemaForm>) -> Result
         Ok(()) if form.intent == "delete" => Err(see_other("/console/resources").into()),
         Ok(()) => Err(see_other(format!("/console/registry/{name}")).into()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
-        Err(ConsoleError::Forbidden) => Ok(view! { cx => render_absent() }.boxed()),
+        Err(ConsoleError::Forbidden) => Ok(view! { render_absent() }.boxed()),
         Err(err) => load(cx, Some(explain(&err))).await.map(ViewExt::boxed),
     }
 }
 
 async fn render_new(cx: &Cx, draft: Draft) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match state.host.viewer(headers(cx)).await {
-        Ok(Some(viewer)) if viewer.operator => Ok(view! { cx => render_create(draft: draft) }.boxed()),
-        Ok(Some(_)) => Ok(view! { cx => render_absent() }.boxed()),
+        Ok(Some(viewer)) if viewer.operator => Ok(view! { render_create(draft: draft) }.boxed()),
+        Ok(Some(_)) => Ok(view! { render_absent() }.boxed()),
         Ok(None) | Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
         Err(err) => Err(lift(err)),
     }
 }
 
 async fn load(cx: &Cx, banner: Option<String>) -> Result<impl View> {
-    let name = path_param::<Name>(cx).to_owned();
-    let state: &ConsoleState = app_context(cx);
+    let name = name(cx).to_owned();
+    let state: &ConsoleState = context(cx);
     match state.host.schema(headers(cx), &name).await {
-        Ok(resource) => Ok(view! { cx => render_edit(resource: resource, banner: banner) }.boxed()),
+        Ok(resource) => Ok(view! { render_edit(resource: resource, banner: banner) }.boxed()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
-        Err(ConsoleError::Forbidden) => Ok(view! { cx => render_absent() }.boxed()),
+        Err(ConsoleError::Forbidden) => Ok(view! { render_absent() }.boxed()),
         Err(err) => {
             let detail = explain(&err);
-            Ok(view! { cx => render_problem(heading: name, detail: detail) }.boxed())
+            Ok(view! { render_problem(heading: name, detail: detail) }.boxed())
         }
     }
 }
@@ -242,7 +243,7 @@ fn split_list(raw: &str) -> Vec<String> {
 }
 
 #[component]
-async fn render_absent() -> Result<impl View> {
+async fn render_absent(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         page_header(
             title: "Resource".to_owned(),
@@ -252,7 +253,7 @@ async fn render_absent() -> Result<impl View> {
 }
 
 #[component]
-async fn render_problem(heading: String, detail: String) -> Result<impl View> {
+async fn render_problem(cx: &Cx, heading: String, detail: String) -> Result<impl View> {
     Ok(view! {
         page_header(title: heading)
         alert(
@@ -264,7 +265,7 @@ async fn render_problem(heading: String, detail: String) -> Result<impl View> {
 }
 
 #[component]
-async fn render_create(draft: Draft) -> Result<impl View> {
+async fn render_create(cx: &Cx, draft: Draft) -> Result<impl View> {
     let name = draft.name;
     let description = draft.description;
     let enabled = draft.enabled;
@@ -306,7 +307,7 @@ async fn render_create(draft: Draft) -> Result<impl View> {
 }
 
 #[component]
-async fn render_edit(resource: SchemaResource, banner: Option<String>) -> Result<impl View> {
+async fn render_edit(cx: &Cx, resource: SchemaResource, banner: Option<String>) -> Result<impl View> {
     let action = format!("/console/registry/{}", resource.name);
     let records = format!("/console/resources/{}", resource.name);
     let name = resource.name;
@@ -428,7 +429,7 @@ async fn render_edit(resource: SchemaResource, banner: Option<String>) -> Result
 }
 
 #[component]
-async fn field_form(action: &str, field: &crate::host::SchemaField) -> Result<impl View> {
+async fn field_form(cx: &Cx, action: &str, field: &crate::host::SchemaField) -> Result<impl View> {
     let show_enum = field.field_type == "enum";
     Ok(view! {
         <form method="post" action=(action) class="flex flex-col gap-3 px-4 py-4">
@@ -476,7 +477,7 @@ async fn field_form(action: &str, field: &crate::host::SchemaField) -> Result<im
 }
 
 #[component]
-async fn check(name: &'static str, caption: &'static str, checked: bool) -> Result<impl View> {
+async fn check(cx: &Cx, name: &'static str, caption: &'static str, checked: bool) -> Result<impl View> {
     Ok(view! {
         <label class="flex items-center gap-2 text-sm">
             if checked {

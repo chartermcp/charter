@@ -201,13 +201,14 @@ fn fetch_remote(current: &Verified) -> crate::Result<Remote> {
         base.trim_end_matches('/'),
         current.license_id
     );
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|err| {
-            crate::CliError::new(crate::Code::RuntimeInternal, "could not build an HTTP client")
-                .with_detail(err.to_string())
-        })?;
+    let client = crate::http_client::with_mozilla_roots(
+        reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(10)),
+    )
+    .build()
+    .map_err(|err| {
+        crate::CliError::new(crate::Code::RuntimeInternal, "could not build an HTTP client")
+            .with_detail(err.to_string())
+    })?;
     let mut request = client.get(url);
     if let Ok(key) = std::env::var("CHARTER_LICENSE_API_KEY") {
         request = request.header("Authorization", format!("Bearer {key}"));

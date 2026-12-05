@@ -10,7 +10,7 @@ repository.workspace = true
 kernel = { path = "../kernel" }
 database = { path = "../database" }
 console = { path = "../console" }
-argon2 = "0.5"
+argon2 = "0.6"
 async-trait = "0.1"
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", default-features = false, features = [
@@ -18,22 +18,24 @@ axum-extra = { version = "0.12.6", default-features = false, features = [
     "cookie-signed",
     "cookie-private",
 ] }
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 charter-csv = { path = "../csv" }
 docs = { path = "../docs" }
 futures-util = "0.3"
-hmac = "0.12"
+hmac = "0.13"
 mcp = { path = "../mcp" }
 otel = { path = "../otel" }
 indexmap = { version = "2", features = ["serde"] }
 moka = { version = "0.12", features = ["future"] }
 openapi = { path = "../openapi" }
-rand = "0.10.1"
-reqwest = { version = "0.12", default-features = false, features = [
+rand = "0.10.4"
+reqwest = { version = "0.13", default-features = false, features = [
+    "form",
     "json",
-    "rustls-tls",
+    "rustls",
 ] }
+webpki-root-certs = "1"
 rustls = { version = "0.23", default-features = false, features = [
     "logging",
     "ring",
@@ -44,8 +46,8 @@ rustls-pemfile = "2.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"
-sha2 = "0.10"
-sqlx = { version = "0.9.0", default-features = false, features = [
+sha2 = "0.11"
+sqlx = { version = "0.9.1", default-features = false, features = [
     "postgres",
     "runtime-tokio",
     "uuid",
@@ -53,14 +55,14 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 subtle = "2"
 thiserror = "2"
 time = "0.3"
-tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { version = "1.54", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = [
     "logging",
     "ring",
     "tls12",
 ] }
-tower-http = { version = "0.6.11", default-features = false, features = ["catch-panic", "cors", "set-header"] }
+tower-http = { version = "0.7.1", default-features = false, features = ["catch-panic", "cors", "set-header"] }
 tracing = "0.1"
 url = "2"
 uuid = { version = "1" }
@@ -70,20 +72,20 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 [dev-dependencies]
 database = { path = "../database", features = ["testing"] }
 futures-util = "0.3"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cookie = { version = "0.18", features = ["signed"] }
 rcgen = "0.14"
-reqwest = { version = "0.12", default-features = false, features = [
+reqwest = { version = "0.13", default-features = false, features = [
     "cookies",
     "json",
-    "rustls-tls",
+    "rustls",
     "stream",
 ] }
 ring = "0.17"
 serde_json = "1"
-sha2 = "0.10"
-sqlx = { version = "0.9.0", default-features = false, features = [
+sha2 = "0.11"
+sqlx = { version = "0.9.1", default-features = false, features = [
     "postgres",
     "runtime-tokio",
     "uuid",
@@ -94,7 +96,7 @@ testcontainers = "0.27"
 testcontainers-modules = { version = "0.15", features = ["postgres"] }
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-tokio = { version = "1.52.3", features = [
+tokio = { version = "1.54", features = [
     "macros",
     "rt-multi-thread",
     "net",

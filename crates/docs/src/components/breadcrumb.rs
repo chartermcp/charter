@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::icon::icon;
 use topcoat::icon::iconify::iconify_icon;
 use topcoat::view::{Attributes, Child, View, attributes, class, component, view};
@@ -22,7 +23,7 @@ use topcoat::view::{Attributes, Child, View, attributes, class, component, view}
 /// }
 /// ```
 #[component]
-pub async fn breadcrumb(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn breadcrumb(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <nav aria-label="breadcrumb" class=(attrs.remove("class")) (attrs)>(child)</nav>
     })
@@ -33,7 +34,11 @@ pub async fn breadcrumb(#[default] mut attrs: Attributes, #[default] child: Chil
 /// The steps wrap onto another line rather than overflowing when the trail
 /// outgrows its container.
 #[component]
-pub async fn breadcrumb_list(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn breadcrumb_list(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <ol
             class=(class!(
@@ -50,7 +55,11 @@ pub async fn breadcrumb_list(#[default] mut attrs: Attributes, #[default] child:
 /// One step of a [`breadcrumb_list`], holding a [`breadcrumb_link`] or a
 /// [`breadcrumb_page`].
 #[component]
-pub async fn breadcrumb_item(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn breadcrumb_item(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <li
             class=(class!("inline-flex items-center gap-2", attrs.remove("class")))
@@ -63,7 +72,11 @@ pub async fn breadcrumb_item(#[default] mut attrs: Attributes, #[default] child:
 
 /// A link to an ancestor page. Pass its destination as `href` in `attrs`.
 #[component]
-pub async fn breadcrumb_link(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn breadcrumb_link(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <a
             class=(class!(
@@ -81,7 +94,11 @@ pub async fn breadcrumb_link(#[default] mut attrs: Attributes, #[default] child:
 ///
 /// Renders with `aria-current="page"` and does not navigate.
 #[component]
-pub async fn breadcrumb_page(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn breadcrumb_page(
+    cx: &Cx,
+    #[default] mut attrs: Attributes,
+    #[default] child: Child<'_>,
+) -> Result<impl View> {
     Ok(view! {
         <span
             aria-current="page"
@@ -95,7 +112,7 @@ pub async fn breadcrumb_page(#[default] mut attrs: Attributes, #[default] child:
 
 /// A decorative chevron between breadcrumb items, hidden from assistive technology.
 #[component]
-pub async fn breadcrumb_separator(#[default] mut attrs: Attributes) -> Result<impl View> {
+pub async fn breadcrumb_separator(cx: &Cx, #[default] mut attrs: Attributes) -> Result<impl View> {
     Ok(view! {
         <li aria-hidden="true" class=(attrs.remove("class")) (attrs)>
             icon(
@@ -108,7 +125,7 @@ pub async fn breadcrumb_separator(#[default] mut attrs: Attributes) -> Result<im
 
 /// An ellipsis representing omitted breadcrumb items, with an accessible text label.
 #[component]
-pub async fn breadcrumb_ellipsis(#[default] mut attrs: Attributes) -> Result<impl View> {
+pub async fn breadcrumb_ellipsis(cx: &Cx, #[default] mut attrs: Attributes) -> Result<impl View> {
     Ok(view! {
         <span class=(class!("flex items-center", attrs.remove("class"))) (attrs)>
             icon(

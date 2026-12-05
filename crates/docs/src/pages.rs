@@ -1,8 +1,9 @@
 //! Docs pages. Content comes from the live registry via [`crate::load`] and
 //! [`crate::build`]; this module only renders it.
 
+#![allow(clippy::empty_enums)] // topcoat path_param! marker enums
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::request::uri;
 use topcoat::router::{Slot, StatusCode, layout, page, path_param};
 use topcoat::view::{View, attributes, component, view};
@@ -36,7 +37,7 @@ fn lift(err: &DocsError) -> topcoat::Error {
 
 #[layout("/docs")]
 pub(crate) async fn docs_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
-    let state: &DocsState = app_context(cx);
+    let state: &DocsState = context(cx);
     let display_name = state.display_name.clone();
     let version = state.version;
     let loaded = request_loaded(cx).await.map_err(lift)?;
@@ -129,7 +130,7 @@ pub(crate) async fn docs_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
 
 #[page("/docs")]
 pub(crate) async fn landing(cx: &Cx) -> Result<impl View> {
-    let state: &DocsState = app_context(cx);
+    let state: &DocsState = context(cx);
     let display_name = state.display_name.clone();
     let loaded = request_loaded(cx).await.map_err(lift)?;
     let description = build::spec_description(&loaded.spec);
@@ -254,7 +255,7 @@ pub(crate) async fn landing(cx: &Cx) -> Result<impl View> {
 
 #[page("/docs/auth/{group}")]
 pub(crate) async fn auth_page(cx: &Cx) -> Result<impl View> {
-    let slug = path_param::<Group>(cx).to_owned();
+    let slug = group(cx).to_owned();
     let loaded = request_loaded(cx).await.map_err(lift)?;
     let doc = build::auth_page(&loaded.spec, &slug);
     let message = format!("No authentication page named \u{201c}{slug}\u{201d} is documented.");
@@ -305,7 +306,7 @@ pub(crate) async fn mcp_page(cx: &Cx) -> Result<impl View> {
 
 #[page("/docs/registry/{group}")]
 pub(crate) async fn registry_page(cx: &Cx) -> Result<impl View> {
-    let slug = path_param::<Group>(cx).to_owned();
+    let slug = group(cx).to_owned();
     let loaded = request_loaded(cx).await.map_err(lift)?;
     let doc = build::registry_page(&loaded.spec, &slug);
     let message = format!("No registry page named \u{201c}{slug}\u{201d} is documented.");
@@ -331,7 +332,7 @@ pub(crate) async fn registry_page(cx: &Cx) -> Result<impl View> {
 
 #[page("/docs/{resource}")]
 pub(crate) async fn resource_page(cx: &Cx) -> Result<impl View> {
-    let name = path_param::<Resource>(cx).to_owned();
+    let name = resource(cx).to_owned();
     let loaded = request_loaded(cx).await.map_err(lift)?;
     let doc = build::resource_doc(&loaded.spec, &loaded.resources, &loaded.fields, &name);
     let message = format!("No resource named \u{201c}{name}\u{201d} is documented.");
@@ -349,7 +350,7 @@ pub(crate) async fn resource_page(cx: &Cx) -> Result<impl View> {
 }
 
 #[component]
-async fn resource_body(doc: &ResourceDoc) -> Result<impl View> {
+async fn resource_body(cx: &Cx, doc: &ResourceDoc) -> Result<impl View> {
     let collection = format!("/v1/{}", doc.name);
     Ok(view! {
         <div class="flex flex-col gap-8">
@@ -421,7 +422,7 @@ async fn resource_body(doc: &ResourceDoc) -> Result<impl View> {
 }
 
 #[component]
-async fn property_table(rows: &[PropertyDoc], system: bool) -> Result<impl View> {
+async fn property_table(cx: &Cx, rows: &[PropertyDoc], system: bool) -> Result<impl View> {
     Ok(view! {
         table(
             if !system {
@@ -478,7 +479,7 @@ async fn property_table(rows: &[PropertyDoc], system: bool) -> Result<impl View>
 }
 
 #[component]
-async fn page_heading(section: &str, title: &str) -> Result<impl View> {
+async fn page_heading(cx: &Cx, section: &str, title: &str) -> Result<impl View> {
     Ok(view! {
         <div class="flex flex-col gap-3">
             breadcrumb(
@@ -498,7 +499,7 @@ async fn page_heading(section: &str, title: &str) -> Result<impl View> {
 }
 
 #[component]
-async fn nav_group(label: &str, items: &[NavItem]) -> Result<impl View> {
+async fn nav_group(cx: &Cx, label: &str, items: &[NavItem]) -> Result<impl View> {
     Ok(view! {
         sidebar_group(
             sidebar_group_label((label))
@@ -520,7 +521,7 @@ async fn nav_group(label: &str, items: &[NavItem]) -> Result<impl View> {
 }
 
 #[component]
-async fn doc_link(item: &NavItem, v1: bool) -> Result<impl View> {
+async fn doc_link(cx: &Cx, item: &NavItem, v1: bool) -> Result<impl View> {
     let path_label = if v1 {
         format!("/v1/{}", item.name)
     } else {
@@ -537,7 +538,7 @@ async fn doc_link(item: &NavItem, v1: bool) -> Result<impl View> {
 }
 
 #[component]
-async fn toc_aside(items: &[TocItem]) -> Result<impl View> {
+async fn toc_aside(cx: &Cx, items: &[TocItem]) -> Result<impl View> {
     Ok(view! {
         if !items.is_empty() {
             <aside class="hidden w-56 shrink-0 px-4 py-6 xl:block">

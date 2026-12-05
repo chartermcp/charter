@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Attributes, PromotedStr, StaticClass, View, class, component, view};
 
 /// The direction a [`separator`] runs in.
@@ -58,6 +59,7 @@ const SEPARATOR: StaticClass = class!("shrink-0 border-0 bg-border");
 /// ```
 #[component]
 pub async fn separator(
+    cx: &Cx,
     /// The direction the rule runs in.
     #[default]
     orientation: SeparatorOrientation,

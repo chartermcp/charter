@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::redirect;
 use topcoat::router::page;
@@ -44,7 +44,7 @@ pub(crate) async fn permissions_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/access/permissions")]
 pub(crate) async fn permissions_submit(cx: &Cx, Form(form): Form<PermissionForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let result = if form.intent == "delete" {
         state.host.delete_permission(headers(cx), &form.id).await
     } else {
@@ -70,20 +70,20 @@ pub(crate) async fn permissions_submit(cx: &Cx, Form(form): Form<PermissionForm>
 }
 
 async fn load(cx: &Cx, banner: Option<String>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match state.host.permissions(headers(cx)).await {
-        Ok(page) => Ok(view! { cx => render_page(page: page, banner: banner) }.boxed()),
+        Ok(page) => Ok(view! { render_page(page: page, banner: banner) }.boxed()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
-        Err(ConsoleError::Forbidden) => Ok(view! { cx => render_absent() }.boxed()),
+        Err(ConsoleError::Forbidden) => Ok(view! { render_absent() }.boxed()),
         Err(err) => {
             let detail = err.to_string();
-            Ok(view! { cx => render_message(detail: detail) }.boxed())
+            Ok(view! { render_message(detail: detail) }.boxed())
         }
     }
 }
 
 #[component]
-async fn render_absent() -> Result<impl View> {
+async fn render_absent(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         page_header(
             title: "Permissions".to_owned(),
@@ -93,7 +93,7 @@ async fn render_absent() -> Result<impl View> {
 }
 
 #[component]
-async fn render_message(detail: String) -> Result<impl View> {
+async fn render_message(cx: &Cx, detail: String) -> Result<impl View> {
     Ok(view! {
         page_header(title: "Permissions".to_owned())
         <p class="text-sm text-muted-foreground">(detail)</p>
@@ -101,7 +101,7 @@ async fn render_message(detail: String) -> Result<impl View> {
 }
 
 #[component]
-async fn render_page(page: PermissionsPage, banner: Option<String>) -> Result<impl View> {
+async fn render_page(cx: &Cx, page: PermissionsPage, banner: Option<String>) -> Result<impl View> {
     let rows = page.rows;
     let resources = page.resources;
     let empty = rows.is_empty();
@@ -180,7 +180,7 @@ async fn render_page(page: PermissionsPage, banner: Option<String>) -> Result<im
 }
 
 #[component]
-async fn permission_row(row: &PermissionItem) -> Result<impl View> {
+async fn permission_row(cx: &Cx, row: &PermissionItem) -> Result<impl View> {
     let extra = !ACTIONS.contains(&row.action.as_str());
     Ok(view! {
         <form method="post" action="/console/access/permissions" class="flex flex-col gap-3 px-4 py-4">

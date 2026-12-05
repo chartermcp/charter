@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::icon::icon;
 use topcoat::icon::iconify::iconify_icon;
 use topcoat::view::{Attributes, Length, View, attributes, class, component, view};
@@ -20,6 +21,7 @@ use topcoat::view::{Attributes, Length, View, attributes, class, component, view
 /// ```
 #[component]
 pub async fn spinner(
+    cx: &Cx,
     /// The rendered width and height.
     #[into]
     #[default(Length::em(1.0))]

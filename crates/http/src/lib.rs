@@ -17,6 +17,7 @@ mod handlers;
 mod http;
 pub mod jobs;
 mod middleware;
+mod outbound;
 pub mod pro_features;
 mod router;
 mod services;

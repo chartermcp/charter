@@ -1,7 +1,7 @@
 //! The resource index. Opening one resource shows its records.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -29,7 +29,7 @@ struct CatalogRow {
 
 #[page("/console/resources")]
 pub(crate) async fn resources_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let viewer = match state.host.viewer(headers(cx)).await {
         Ok(Some(viewer)) => viewer,
         Ok(None) | Err(ConsoleError::Unauthenticated) => {
@@ -68,7 +68,13 @@ fn catalog_row(resource: ResourceSummary) -> CatalogRow {
 }
 
 #[component]
-async fn render_catalog(rows: Vec<CatalogRow>, operator: bool, empty: bool, count: String) -> Result<impl View> {
+async fn render_catalog(
+    cx: &Cx,
+    rows: Vec<CatalogRow>,
+    operator: bool,
+    empty: bool,
+    count: String,
+) -> Result<impl View> {
     let new_href = "/console/registry/new";
     Ok(view! {
         page_header(
@@ -117,7 +123,7 @@ async fn render_catalog(rows: Vec<CatalogRow>, operator: bool, empty: bool, coun
 }
 
 #[component]
-async fn catalog_row_view(item: &CatalogRow, operator: bool) -> Result<impl View> {
+async fn catalog_row_view(cx: &Cx, item: &CatalogRow, operator: bool) -> Result<impl View> {
     let no_access = item.actions.is_empty();
     Ok(view! {
         table_row(

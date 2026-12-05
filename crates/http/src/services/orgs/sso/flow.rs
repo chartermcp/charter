@@ -429,11 +429,13 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, St
     let Some((first, rest)) = addrs.split_first() else {
         return Err("no vetted addresses to pin".to_owned());
     };
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .connect_timeout(Duration::from_secs(3))
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve(host, *first);
+    let mut builder = crate::outbound::with_mozilla_roots(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(3))
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve(host, *first),
+    );
     if !rest.is_empty() {
         builder = builder.resolve_to_addrs(host, addrs);
     }

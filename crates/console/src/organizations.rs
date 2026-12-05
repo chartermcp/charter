@@ -1,8 +1,9 @@
 //! Organizations list and detail (members, invites, SSO).
 
+#![allow(clippy::empty_enums)] // topcoat path_param! marker enums
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::{redirect, see_other};
 use topcoat::router::request::headers;
@@ -63,7 +64,7 @@ pub(crate) async fn organizations_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/access/organizations")]
 pub(crate) async fn organizations_submit(cx: &Cx, Form(form): Form<OrgListForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     if !state.org_features.organizations || form.intent != "create" {
         return load_list(cx, None).await;
     }
@@ -87,8 +88,8 @@ pub(crate) async fn organization_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/access/organizations/{org_id}")]
 pub(crate) async fn organization_submit(cx: &Cx, Form(form): Form<OrgDetailForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
-    let org_id = path_param::<OrgId>(cx).to_owned();
+    let state: &ConsoleState = context(cx);
+    let org_id = org_id(cx).to_owned();
     let banner = if state.org_features.organizations {
         let result = match form.intent.as_str() {
             "invite" => {
@@ -144,9 +145,9 @@ pub(crate) async fn organization_submit(cx: &Cx, Form(form): Form<OrgDetailForm>
 }
 
 async fn load_list(cx: &Cx, banner: Option<String>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     if !state.org_features.organizations {
-        return Ok(view! { cx => unavailable(title: "Organizations".to_owned()) }.boxed());
+        return Ok(view! { unavailable(title: "Organizations".to_owned()) }.boxed());
     }
     let can_create = match state.host.viewer(headers(cx)).await {
         Ok(Some(viewer)) => viewer.operator,
@@ -157,29 +158,29 @@ async fn load_list(cx: &Cx, banner: Option<String>) -> Result<impl View> {
     };
     match outcome(state.host.organizations(headers(cx)).await) {
         Outcome::Ready(orgs) => Ok(view! {
-            cx => render_list(orgs: orgs, can_create: can_create, banner: banner)
+            render_list(orgs: orgs, can_create: can_create, banner: banner)
         }
         .boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Organizations".to_owned()) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Organizations".to_owned()) }.boxed()),
         Outcome::Failed(detail) => Ok(view! {
-            cx => notice(title: "Organizations".to_owned(), detail: detail)
+            notice(title: "Organizations".to_owned(), detail: detail)
         }
         .boxed()),
     }
 }
 
 async fn load_detail(cx: &Cx, banner: Option<String>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     if !state.org_features.organizations {
-        return Ok(view! { cx => unavailable(title: "Organization".to_owned()) }.boxed());
+        return Ok(view! { unavailable(title: "Organization".to_owned()) }.boxed());
     }
-    let org_id = path_param::<OrgId>(cx).to_owned();
+    let org_id = org_id(cx).to_owned();
     match outcome(state.host.organization(headers(cx), &org_id).await) {
-        Outcome::Ready(detail) => Ok(view! { cx => render_detail(detail: detail, banner: banner) }.boxed()),
+        Outcome::Ready(detail) => Ok(view! { render_detail(detail: detail, banner: banner) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Organization".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Organization".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Organization".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Organization".to_owned(), detail: detail) }.boxed()),
     }
 }
 
@@ -188,7 +189,7 @@ fn flagged(value: &str) -> bool {
 }
 
 #[component]
-async fn render_list(orgs: Vec<OrgItem>, can_create: bool, banner: Option<String>) -> Result<impl View> {
+async fn render_list(cx: &Cx, orgs: Vec<OrgItem>, can_create: bool, banner: Option<String>) -> Result<impl View> {
     let empty = orgs.is_empty();
     let count = count_label(orgs.len(), "organization", "organizations");
     Ok(view! {
@@ -269,7 +270,7 @@ async fn render_list(orgs: Vec<OrgItem>, can_create: bool, banner: Option<String
 }
 
 #[component]
-async fn render_detail(detail: OrgDetail, banner: Option<String>) -> Result<impl View> {
+async fn render_detail(cx: &Cx, detail: OrgDetail, banner: Option<String>) -> Result<impl View> {
     let org = detail.org;
     let action = format!("/console/access/organizations/{}", org.id);
     let subtitle = format!("Slug · {}", org.slug);
@@ -298,7 +299,7 @@ async fn render_detail(detail: OrgDetail, banner: Option<String>) -> Result<impl
 }
 
 #[component]
-async fn members_card(members: Vec<OrgMemberItem>) -> Result<impl View> {
+async fn members_card(cx: &Cx, members: Vec<OrgMemberItem>) -> Result<impl View> {
     let empty = members.is_empty();
     let count = count_label(members.len(), "member", "members");
     Ok(view! {
@@ -335,7 +336,7 @@ async fn members_card(members: Vec<OrgMemberItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn invite_forms(action: String, invitations: Vec<OrgInvitationItem>) -> Result<impl View> {
+async fn invite_forms(cx: &Cx, action: String, invitations: Vec<OrgInvitationItem>) -> Result<impl View> {
     let empty = invitations.is_empty();
     let count = count_label(invitations.len(), "invitation", "invitations");
     Ok(view! {
@@ -421,7 +422,7 @@ async fn invite_forms(action: String, invitations: Vec<OrgInvitationItem>) -> Re
 }
 
 #[component]
-async fn sso_card(action: String, sso: Option<OrgSsoItem>) -> Result<impl View> {
+async fn sso_card(cx: &Cx, action: String, sso: Option<OrgSsoItem>) -> Result<impl View> {
     let issuer = sso.as_ref().map(|row| row.issuer.clone()).unwrap_or_default();
     let client_id = sso.as_ref().map(|row| row.client_id.clone()).unwrap_or_default();
     let domains = sso.as_ref().map(|row| row.domains.clone()).unwrap_or_default();

@@ -195,12 +195,14 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, da
         return Err(database::jobs::JobError::msg("no vetted addresses to pin"));
     };
 
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        // A redirect could take a benign-looking URL into the internal
-        // network after the SSRF guard already approved it; never follow one.
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve(host, *first);
+    let mut builder = crate::outbound::with_mozilla_roots(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            // A redirect could take a benign-looking URL into the internal
+            // network after the SSRF guard already approved it; never follow one.
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve(host, *first),
+    );
     if !rest.is_empty() {
         // `resolve` overwrites the host mapping; keep every vetted address.
         builder = builder.resolve_to_addrs(host, addrs);
@@ -215,7 +217,7 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, da
 /// avoid an `unwrap`/`expect`, though `new_from_slice` accepts any key length
 /// so this never errors in practice.
 fn sign(secret: &[u8], body: &[u8]) -> Result<String, database::jobs::JobError> {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
 
     let mut mac = <Hmac<Sha256>>::new_from_slice(secret)

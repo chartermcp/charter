@@ -132,7 +132,7 @@ path = "src/main.rs"
 [dev-dependencies]
 otel = { path = "crates/otel" }
 serde_json = "1"
-tokio = { version = "1.52.3", features = ["macros", "rt"] }
+tokio = { version = "1.54", features = ["macros", "rt"] }
 
 # Profiles are workspace-level and only take effect in the root manifest. Kept
 # last, and after every lint table, so an appended key lands here rather than

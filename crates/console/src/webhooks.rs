@@ -1,7 +1,7 @@
 //! Registered webhooks. Signing secrets stay on the server.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -17,17 +17,17 @@ use crate::ui::{Outcome, count_label, outcome};
 
 #[page("/console/webhooks")]
 pub(crate) async fn webhooks_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.webhooks(headers(cx)).await) {
-        Outcome::Ready(hooks) => Ok(view! { cx => render_webhooks(hooks: hooks) }.boxed()),
+        Outcome::Ready(hooks) => Ok(view! { render_webhooks(hooks: hooks) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Webhooks".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Webhooks".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Webhooks".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Webhooks".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_webhooks(hooks: Vec<WebhookItem>) -> Result<impl View> {
+async fn render_webhooks(cx: &Cx, hooks: Vec<WebhookItem>) -> Result<impl View> {
     let empty = hooks.is_empty();
     let count = count_label(hooks.len(), "webhook", "webhooks");
     Ok(view! {
@@ -64,7 +64,7 @@ async fn render_webhooks(hooks: Vec<WebhookItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn webhook_row(hook: &WebhookItem) -> Result<impl View> {
+async fn webhook_row(cx: &Cx, hook: &WebhookItem) -> Result<impl View> {
     let enabled = hook.enabled;
     Ok(view! {
         table_row(

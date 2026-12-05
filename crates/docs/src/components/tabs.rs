@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::runtime::Expr;
 use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
@@ -28,7 +29,7 @@ use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view
 /// }
 /// ```
 #[component]
-pub async fn tabs(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn tabs(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div class=(class!("flex flex-col gap-4", attrs.remove("class"))) (attrs)>
             (child)
@@ -38,7 +39,7 @@ pub async fn tabs(#[default] mut attrs: Attributes, #[default] child: Child<'_>)
 
 /// A row of controls for selecting a panel.
 #[component]
-pub async fn tabs_list(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn tabs_list(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <div
             class=(class!(
@@ -71,6 +72,7 @@ const TRIGGER: StaticClass = class!(
 /// signal.
 #[component]
 pub async fn tabs_trigger(
+    cx: &Cx,
     /// Whether this trigger selects the visible panel.
     #[into]
     #[default(false.into())]
@@ -98,6 +100,6 @@ pub async fn tabs_trigger(
 /// Render only the selected panel on the server, or render all panels with `:hidden`
 /// bindings to switch between them in the browser.
 #[component]
-pub async fn tabs_content(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn tabs_content(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! { <div class=(attrs.remove("class")) (attrs)>(child)</div> })
 }

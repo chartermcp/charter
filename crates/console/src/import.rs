@@ -1,7 +1,7 @@
 //! CSV import runs the server has already accepted.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -16,17 +16,17 @@ use crate::ui::{Outcome, count_label, outcome};
 
 #[page("/console/import")]
 pub(crate) async fn import_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.imports(headers(cx)).await) {
-        Outcome::Ready(runs) => Ok(view! { cx => render_imports(runs: runs) }.boxed()),
+        Outcome::Ready(runs) => Ok(view! { render_imports(runs: runs) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Import".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Import".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Import".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Import".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_imports(runs: Vec<ImportRun>) -> Result<impl View> {
+async fn render_imports(cx: &Cx, runs: Vec<ImportRun>) -> Result<impl View> {
     let empty = runs.is_empty();
     let count = count_label(runs.len(), "import", "imports");
     Ok(view! {
@@ -63,7 +63,7 @@ async fn render_imports(runs: Vec<ImportRun>) -> Result<impl View> {
 }
 
 #[component]
-async fn import_row(run: &ImportRun) -> Result<impl View> {
+async fn import_row(cx: &Cx, run: &ImportRun) -> Result<impl View> {
     let rows = run.rows.to_string();
     Ok(view! {
         table_row(

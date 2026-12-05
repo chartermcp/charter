@@ -12,7 +12,7 @@ database = { path = "../database" }
 # `transport-io` is what gives us `stdio()`. It only turns on tokio's `io-std`
 # feature — the stdin/stdout handles, not a runtime. Every caller of
 # `DatabaseService::as_stdio` brings its own.
-rmcp = { version = "3.1.2", features = [
+rmcp = { version = "3.12.1", features = [
     "server",
     "transport-io",
     "transport-streamable-http-server",
@@ -30,7 +30,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 schemars = { version = "1", features = ["chrono04", "uuid1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.9.0", default-features = false }
+sqlx = { version = "0.9.1", default-features = false }
 tracing = "0.1"
 uuid = { version = "1", features = ["serde"] }
 
@@ -45,7 +45,7 @@ uuid = { version = "1", features = ["serde"] }
 # for the real port, so the fake's method signatures match without hand-writing
 # the desugared `async_trait` shape.
 async-trait = "0.1"
-tokio = { version = "1.52.3", features = ["macros", "rt"] }
+tokio = { version = "1.54", features = ["macros", "rt"] }
 # HTTP oneshot helpers for Resource MCP Host allowlist + actor-binding
 # regression tests against `ApiService::to_http`.
 tower = { version = "0.5", features = ["util"] }

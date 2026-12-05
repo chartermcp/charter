@@ -1,7 +1,7 @@
 //! Roles named on accounts, and the permissions that mention them.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -16,17 +16,17 @@ use crate::ui::{Outcome, count_label, outcome};
 
 #[page("/console/access/roles")]
 pub(crate) async fn roles_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.roles(headers(cx)).await) {
-        Outcome::Ready(roles) => Ok(view! { cx => render_roles(roles: roles) }.boxed()),
+        Outcome::Ready(roles) => Ok(view! { render_roles(roles: roles) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Roles".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Roles".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Roles".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Roles".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_roles(roles: Vec<RoleItem>) -> Result<impl View> {
+async fn render_roles(cx: &Cx, roles: Vec<RoleItem>) -> Result<impl View> {
     let empty = roles.is_empty();
     let count = count_label(roles.len(), "role", "roles");
     Ok(view! {
@@ -64,7 +64,7 @@ async fn render_roles(roles: Vec<RoleItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn role_row(role: &RoleItem) -> Result<impl View> {
+async fn role_row(cx: &Cx, role: &RoleItem) -> Result<impl View> {
     let accounts = role.users.to_string();
     let grants = if role.grants.is_empty() {
         "No permissions".to_owned()

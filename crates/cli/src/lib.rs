@@ -25,6 +25,7 @@ mod ctx;
 mod error;
 mod excel;
 mod flags;
+mod http_client;
 mod interactive;
 mod json;
 mod logging;

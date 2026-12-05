@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::redirect;
 use topcoat::router::page;
@@ -31,7 +31,7 @@ pub(crate) struct KeyForm {
 
 #[page("/console/access/api-keys")]
 pub(crate) async fn keys_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match state.host.api_keys(headers(cx)).await {
         Ok(keys) => Ok(view! { render_keys(keys: keys, secret: None, banner: None) }.boxed()),
         Err(ConsoleError::Unauthenticated) => Err(redirect("/console/sign-in").into()),
@@ -44,7 +44,7 @@ pub(crate) async fn keys_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/access/api-keys")]
 pub(crate) async fn keys_submit(cx: &Cx, Form(form): Form<KeyForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     if form.intent == "revoke" {
         match state.host.revoke_api_key(headers(cx), &form.id).await {
             Ok(()) => match state.host.api_keys(headers(cx)).await {
@@ -93,7 +93,12 @@ pub(crate) async fn keys_submit(cx: &Cx, Form(form): Form<KeyForm>) -> Result<im
 }
 
 #[component]
-async fn render_keys(keys: Vec<ApiKeyItem>, secret: Option<String>, banner: Option<String>) -> Result<impl View> {
+async fn render_keys(
+    cx: &Cx,
+    keys: Vec<ApiKeyItem>,
+    secret: Option<String>,
+    banner: Option<String>,
+) -> Result<impl View> {
     let empty = keys.is_empty();
     let toolbar = if keys.len() == 1 {
         "1 key".to_owned()

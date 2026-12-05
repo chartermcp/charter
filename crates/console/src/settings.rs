@@ -1,7 +1,7 @@
 //! Process settings an operator can read. Nothing here is editable.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
 use topcoat::router::page;
 use topcoat::router::request::headers;
@@ -16,17 +16,17 @@ use crate::ui::{Outcome, outcome};
 
 #[page("/console/configure/settings")]
 pub(crate) async fn settings_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     match outcome(state.host.settings(headers(cx)).await) {
-        Outcome::Ready(rows) => Ok(view! { cx => render_settings(rows: rows) }.boxed()),
+        Outcome::Ready(rows) => Ok(view! { render_settings(rows: rows) }.boxed()),
         Outcome::SignIn => Err(redirect("/console/sign-in").into()),
-        Outcome::Unavailable => Ok(view! { cx => unavailable(title: "Settings".to_owned()) }.boxed()),
-        Outcome::Failed(detail) => Ok(view! { cx => notice(title: "Settings".to_owned(), detail: detail) }.boxed()),
+        Outcome::Unavailable => Ok(view! { unavailable(title: "Settings".to_owned()) }.boxed()),
+        Outcome::Failed(detail) => Ok(view! { notice(title: "Settings".to_owned(), detail: detail) }.boxed()),
     }
 }
 
 #[component]
-async fn render_settings(rows: Vec<SettingItem>) -> Result<impl View> {
+async fn render_settings(cx: &Cx, rows: Vec<SettingItem>) -> Result<impl View> {
     Ok(view! {
         page_header(
             title: "Settings".to_owned(),
@@ -52,7 +52,7 @@ async fn render_settings(rows: Vec<SettingItem>) -> Result<impl View> {
 }
 
 #[component]
-async fn setting_row(row: &SettingItem) -> Result<impl View> {
+async fn setting_row(cx: &Cx, row: &SettingItem) -> Result<impl View> {
     Ok(view! {
         table_row(
             table_cell(

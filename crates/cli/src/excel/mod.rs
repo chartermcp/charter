@@ -299,7 +299,8 @@ mod tests {
                     calamine::Cell::new((row, col), v)
                 })
                 .collect(),
-        );
+        )
+        .expect("test fixture is within the cell limit");
         let sheet = sheet_from_range("Sheet1".into(), &range);
         assert_eq!(sheet.name, "Sheet1");
         assert_eq!(
@@ -343,7 +344,8 @@ mod tests {
                     calamine::Cell::new((row, col), v)
                 })
                 .collect(),
-        );
+        )
+        .expect("test fixture is within the cell limit");
         let sheet = sheet_from_range("S".into(), &range);
         assert_eq!(sheet.columns[0].ty, ColumnType::Integer);
         assert_eq!(sheet.columns[1].ty, ColumnType::Empty);
@@ -369,7 +371,8 @@ mod tests {
                     calamine::Cell::new((row, col), v)
                 })
                 .collect(),
-        );
+        )
+        .expect("test fixture is within the cell limit");
         let data = sheet_data_from_range("S".into(), &range);
         assert_eq!(data.headers, vec!["a", "b"]);
         assert_eq!(data.rows, vec![vec!["1", ""], vec!["2", "x"]]);
@@ -394,7 +397,8 @@ mod tests {
                     calamine::Cell::new((row, 0), v)
                 })
                 .collect(),
-        );
+        )
+        .expect("test fixture is within the cell limit");
         let sheet = sheet_from_range("S".into(), &range);
         assert_eq!(sheet.columns[0].ty, ColumnType::String);
     }

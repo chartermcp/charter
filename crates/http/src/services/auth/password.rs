@@ -11,9 +11,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use argon2::password_hash::SaltString;
-use argon2::password_hash::rand_core::OsRng;
-use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
+use argon2::{Algorithm, Argon2, Params, Version};
 
 type Result<T> = std::result::Result<T, argon2::password_hash::Error>;
 
@@ -57,8 +56,8 @@ fn hasher() -> Argon2<'static> {
 
 /// Hash a plaintext password. Returns the standard `$argon2id$...` PHC string.
 pub fn hash(password: &str) -> Result<String> {
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = hasher().hash_password(password.as_bytes(), &salt)?;
+    // argon2 0.6 draws a random salt inside `hash_password`.
+    let hash = hasher().hash_password(password.as_bytes())?;
     Ok(hash.to_string())
 }
 

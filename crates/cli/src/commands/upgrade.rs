@@ -158,16 +158,18 @@ struct LatestManifest {
 }
 
 fn http_client() -> crate::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(180))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent(concat!("charter/", env!("CARGO_PKG_VERSION"), " upgrade"))
-        .build()
-        .map_err(|err| {
-            crate::CliError::new(crate::Code::RuntimeInternal, "could not build an HTTP client")
-                .with_detail(err.to_string())
-        })
+    crate::http_client::with_mozilla_roots(
+        reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(180))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .user_agent(concat!("charter/", env!("CARGO_PKG_VERSION"), " upgrade")),
+    )
+    .build()
+    .map_err(|err| {
+        crate::CliError::new(crate::Code::RuntimeInternal, "could not build an HTTP client")
+            .with_detail(err.to_string())
+    })
 }
 
 fn release_target(os: &str, arch: &str) -> crate::Result<&'static str> {

@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Form;
 use topcoat::router::error::{redirect, see_other};
 use topcoat::router::request::{headers, remote_addr};
@@ -31,7 +31,7 @@ struct SignInQuery {
 
 #[page("/console/sign-in")]
 pub(crate) async fn sign_in_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     if state.host.viewer(headers(cx)).await.map_err(lift)?.is_some() {
         return Err(redirect("/console").into());
     }
@@ -55,7 +55,7 @@ pub(crate) async fn sign_in_page(cx: &Cx) -> Result<impl View> {
 
 #[page(POST "/console/sign-in")]
 pub(crate) async fn sign_in_submit(cx: &Cx, Form(form): Form<SignInForm>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let peer = remote_addr(cx).map(|addr| addr.ip());
     match state.host.sign_in(&form.email, &form.password, peer).await {
         Ok(update) => {
@@ -80,7 +80,7 @@ pub(crate) async fn sign_in_submit(cx: &Cx, Form(form): Form<SignInForm>) -> Res
 
 #[route(POST "/console/sign-out")]
 pub(crate) async fn sign_out_submit(cx: &Cx) -> Result<()> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let update = state.host.sign_out(headers(cx)).await.map_err(lift)?;
     apply_cookies(cx, &update).map_err(lift)?;
     Err(see_other("/console/sign-in").into())
@@ -98,7 +98,13 @@ fn message(err: &ConsoleError) -> String {
 }
 
 #[component]
-async fn render_sign_in(display_name: String, error: Option<String>, accepted: bool, sso: bool) -> Result<impl View> {
+async fn render_sign_in(
+    cx: &Cx,
+    display_name: String,
+    error: Option<String>,
+    accepted: bool,
+    sso: bool,
+) -> Result<impl View> {
     let heading = if display_name.is_empty() {
         "Sign in".to_owned()
     } else {

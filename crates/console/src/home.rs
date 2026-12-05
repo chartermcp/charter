@@ -1,7 +1,7 @@
 //! The signed-in overview.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::icon::icon;
 use topcoat::icon::iconify::iconify_icon;
 use topcoat::router::error::redirect;
@@ -17,7 +17,7 @@ use crate::ui::lift;
 
 #[page("/console")]
 pub(crate) async fn home_page(cx: &Cx) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let viewer = match state.host.viewer(headers(cx)).await {
         Ok(Some(viewer)) => viewer,
         Ok(None) => return Err(redirect("/console/sign-in").into()),
@@ -28,7 +28,7 @@ pub(crate) async fn home_page(cx: &Cx) -> Result<impl View> {
 }
 
 #[component]
-async fn render_overview(operator: bool) -> Result<impl View> {
+async fn render_overview(cx: &Cx, operator: bool) -> Result<impl View> {
     Ok(view! {
         page_header(
             title: "Overview".to_owned(),
@@ -95,6 +95,7 @@ async fn render_overview(operator: bool) -> Result<impl View> {
 
 #[component]
 async fn step_card(
+    cx: &Cx,
     step: &'static str,
     title: &'static str,
     body: &'static str,

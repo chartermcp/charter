@@ -101,9 +101,11 @@ impl AuthState {
 
 fn build_http_client() -> reqwest::Client {
     let builder = || {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .connect_timeout(Duration::from_secs(3))
+        crate::outbound::with_mozilla_roots(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .connect_timeout(Duration::from_secs(3)),
+        )
     };
     builder().build().unwrap_or_else(|err| {
         tracing::warn!(%err, "failed to build auth http client, retrying");

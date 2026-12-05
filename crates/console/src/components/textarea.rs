@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Attributes, Child, StaticClass, View, class, component, view};
 
 /// Classes for a textarea that grows with its content. Browsers without content sizing
@@ -25,7 +26,7 @@ const TEXTAREA: StaticClass = class!(
 /// }
 /// ```
 #[component]
-pub async fn textarea(#[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
+pub async fn textarea(cx: &Cx, #[default] mut attrs: Attributes, #[default] child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <textarea class=(class!(TEXTAREA, attrs.remove("class"))) (attrs)>
             (child)

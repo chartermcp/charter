@@ -1,4 +1,5 @@
 use topcoat::Result;
+use topcoat::context::Cx;
 use topcoat::view::{Attributes, Child, Class, StaticClass, View, class, component, view};
 
 /// The visual style of a [`button`].
@@ -128,6 +129,7 @@ pub fn button_variants(variant: ButtonVariant, size: ButtonSize) -> Class<(Stati
 /// ```
 #[component]
 pub async fn button(
+    cx: &Cx,
     #[default] variant: ButtonVariant,
     #[default] size: ButtonSize,
     #[default] mut attrs: Attributes,

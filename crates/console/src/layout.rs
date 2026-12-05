@@ -1,7 +1,7 @@
 //! The console shell: a sidebar for signed-in pages, and a plain column for sign-in.
 
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::icon::icon;
 use topcoat::icon::iconify::iconify_icon;
 use topcoat::router::error::redirect;
@@ -48,7 +48,7 @@ enum Nav {
 
 #[layout("/console")]
 pub(crate) async fn console_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
-    let state: &ConsoleState = app_context(cx);
+    let state: &ConsoleState = context(cx);
     let display_name = state.display_name.clone();
     let version = state.version;
     let show_organizations = state.org_features.organizations;
@@ -286,8 +286,7 @@ fn push_record_crumbs(crumbs: &mut Vec<Crumb>, rest: &str) {
 }
 
 fn guest_document(cx: &Cx, title: String, bits: String, slot: Slot<'_>) -> impl View {
-    view! { cx =>
-        <!DOCTYPE html>
+    view! { <!DOCTYPE html>
         <html lang="en">
             <head>
                 <meta charset="utf-8">
@@ -321,8 +320,7 @@ fn shell_document(cx: &Cx, shell: Shell, slot: Slot<'_>) -> impl View {
         show_organizations,
     } = shell;
 
-    view! { cx =>
-            <!DOCTYPE html>
+    view! { <!DOCTYPE html>
             <html lang="en">
                 <head>
                     <meta charset="utf-8">
@@ -372,7 +370,7 @@ fn shell_document(cx: &Cx, shell: Shell, slot: Slot<'_>) -> impl View {
 }
 
 #[component]
-async fn group_label(text: &'static str) -> Result<impl View> {
+async fn group_label(cx: &Cx, text: &'static str) -> Result<impl View> {
     Ok(view! {
         sidebar_group_label(
             attrs: attributes! { class="text-[11px] font-semibold uppercase tracking-wider" },
@@ -382,7 +380,7 @@ async fn group_label(text: &'static str) -> Result<impl View> {
 }
 
 #[component]
-async fn manage_nav(nav: Nav) -> Result<impl View> {
+async fn manage_nav(cx: &Cx, nav: Nav) -> Result<impl View> {
     let overview = nav == Nav::Overview;
     let resources = nav == Nav::Resources;
     let mcp = nav == Nav::Mcp;
@@ -440,7 +438,7 @@ async fn manage_nav(nav: Nav) -> Result<impl View> {
 }
 
 #[component]
-async fn access_nav(nav: Nav, show_organizations: bool) -> Result<impl View> {
+async fn access_nav(cx: &Cx, nav: Nav, show_organizations: bool) -> Result<impl View> {
     let keys = nav == Nav::Keys;
     let roles = nav == Nav::Roles;
     let permissions = nav == Nav::Permissions;
@@ -500,7 +498,7 @@ async fn access_nav(nav: Nav, show_organizations: bool) -> Result<impl View> {
 }
 
 #[component]
-async fn monitor_nav(nav: Nav) -> Result<impl View> {
+async fn monitor_nav(cx: &Cx, nav: Nav) -> Result<impl View> {
     let audit = nav == Nav::Audit;
     let logs = nav == Nav::Logs;
     Ok(view! {
@@ -531,7 +529,7 @@ async fn monitor_nav(nav: Nav) -> Result<impl View> {
 }
 
 #[component]
-async fn configure_nav(nav: Nav) -> Result<impl View> {
+async fn configure_nav(cx: &Cx, nav: Nav) -> Result<impl View> {
     let settings = nav == Nav::Settings;
     Ok(view! {
         sidebar_group(
@@ -553,7 +551,7 @@ async fn configure_nav(nav: Nav) -> Result<impl View> {
 }
 
 #[component]
-async fn top_bar(crumbs: &[Crumb], email: &str, role: Option<&str>) -> Result<impl View> {
+async fn top_bar(cx: &Cx, crumbs: &[Crumb], email: &str, role: Option<&str>) -> Result<impl View> {
     Ok(view! {
         sidebar_header(
             <div class="flex w-full items-center gap-3">
