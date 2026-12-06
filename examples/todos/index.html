@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Todos — Charter example</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%239a3412' width='16' height='16' rx='2'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6efe6;
+      --ink: #24170f;
+      --muted: #6e5c50;
+      --panel: #fffaf4;
+      --line: #e2d3c4;
+      --accent: #9a3412;
+      --accent-ink: #fff7f2;
+      --danger: #8d2b2b;
+      --warn: #8a5a12;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+    }
+    header, .wrap { width: min(1100px, calc(100% - 2rem)); margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: center; padding: 1rem 0; }
+    .brand { font-family: Georgia, "Iowan Old Style", serif; font-size: 1.6rem; margin-right: auto; }
+    .brand span { color: var(--accent); }
+    label.inline { display: flex; gap: 0.4rem; align-items: center; color: var(--muted); font-size: 0.85rem; }
+    input, button { font: inherit; color: inherit; }
+    input {
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.45rem 0.6rem;
+    }
+    button { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 0.45rem 0.75rem; cursor: pointer; }
+    button.ghost, button.danger { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #banner { width: min(1100px, calc(100% - 2rem)); margin: 0 auto 0.75rem; min-height: 1.2rem; color: var(--warn); }
+    #banner.error { color: var(--danger); }
+    .card, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+    #auth { max-width: 28rem; padding: 1.25rem; }
+    .tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .tabs button { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    .tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+    form { display: grid; gap: 0.65rem; }
+    form label { display: grid; gap: 0.25rem; font-size: 0.9rem; }
+    .hint, .note { color: var(--muted); font-size: 0.85rem; }
+    .layout { display: grid; grid-template-columns: 18rem 1fr; gap: 0.8rem; align-items: start; }
+    .panel { padding: 0.9rem; }
+    .panel h2 { font-size: 1rem; margin: 0 0 0.4rem; }
+    .list-btn { display: block; width: 100%; text-align: left; background: transparent; color: inherit; border: 0; border-radius: 8px; padding: 0.4rem 0.45rem; }
+    .list-btn[aria-current="true"] { background: #f3e2d6; }
+    .item { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+    .item.done span { text-decoration: line-through; color: var(--muted); }
+    .item span { flex: 1; }
+    .invite { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; padding: 0.35rem 0; }
+    dialog { border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem; width: min(32rem, calc(100% - 2rem)); background: var(--panel); color: inherit; }
+    dialog::backdrop { background: rgba(36, 23, 15, 0.35); }
+    dialog h2 { margin-top: 0; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Charter <span>todos</span></div>
+    <label class="inline">API <input id="api-base" type="url" size="28" spellcheck="false" value="http://127.0.0.1:3000"></label>
+    <span id="who"></span>
+    <button type="button" id="profile-btn" class="ghost" hidden>Profile</button>
+    <button type="button" id="sign-out" class="ghost" hidden>Sign out</button>
+  </header>
+  <p id="banner" role="status"></p>
+
+  <main id="auth" class="card wrap">
+    <div class="tabs">
+      <button type="button" id="tab-up" aria-selected="true">Sign up</button>
+      <button type="button" id="tab-in" aria-selected="false">Sign in</button>
+    </div>
+    <form id="form-up">
+      <label>Name <input name="name" required autocomplete="name"></label>
+      <label>Email <input name="email" type="email" required autocomplete="username"></label>
+      <label>Password <input name="password" type="password" required minlength="12" autocomplete="new-password"></label>
+      <p class="hint">Use the email address an invite names. Charter cannot match an invite to you. Password must be at least 12 characters.</p>
+      <button type="submit">Create account</button>
+    </form>
+    <form id="form-in" hidden>
+      <label>Email <input name="email" type="email" required autocomplete="username"></label>
+      <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <div id="app" class="wrap" hidden>
+    <section class="panel" style="margin-bottom: 0.8rem;">
+      <h2>Invites for this email</h2>
+      <p class="note">The page compares <code>invites.email</code> to whoami. The server does not. Accept creates a membership with your user id and does not check that an invite exists.</p>
+      <div id="inbox"></div>
+    </section>
+    <div class="layout">
+      <section class="panel">
+        <h2>Your lists</h2>
+        <form id="form-list" class="row">
+          <input name="name" required maxlength="80" placeholder="New list" aria-label="New list name">
+          <button type="submit">Add</button>
+        </form>
+        <div id="list-names"></div>
+      </section>
+      <section class="panel">
+        <h2 id="list-title">Pick a list</h2>
+        <p id="list-note" class="note"></p>
+        <form id="form-item" class="row" hidden>
+          <input name="title" required maxlength="200" placeholder="New task" aria-label="New task">
+          <button type="submit">Add</button>
+        </form>
+        <div id="items"></div>
+        <form id="form-invite" hidden>
+          <h3>Invite by email</h3>
+          <p class="note">Stored as email plus list id. Ask them to sign up with that exact address, then accept.</p>
+          <div class="row">
+            <input name="email" type="email" required placeholder="ada@example.com" aria-label="Invite email">
+            <button type="submit">Invite</button>
+          </div>
+        </form>
+        <div id="sent"></div>
+      </section>
+    </div>
+  </div>
+
+  <dialog id="profile">
+    <form method="dialog"><button class="ghost">Close</button></form>
+    <h2>Profile</h2>
+    <p class="hint">Name and email are read-only here. Updating a name or deleting an account is <code>charter users update</code> / <code>charter users delete</code>. There is no HTTP route for either.</p>
+    <dl>
+      <dt>Name</dt><dd id="profile-name"></dd>
+      <dt>Email</dt><dd id="profile-email"></dd>
+      <dt>Role</dt><dd id="profile-role"></dd>
+      <dt>User id</dt><dd id="profile-id"></dd>
+    </dl>
+    <h3>Change password</h3>
+    <form id="form-password">
+      <label>Current <input name="currentPassword" type="password" required autocomplete="current-password"></label>
+      <label>New <input name="newPassword" type="password" required minlength="12" autocomplete="new-password"></label>
+      <label class="inline"><input name="revokeOtherSessions" type="checkbox"> Sign out other sessions</label>
+      <button type="submit">Update password</button>
+    </form>
+    <h3>Delete my data</h3>
+    <p class="hint">Deletes lists you own (and their items), items you added, memberships you hold, and invites you sent. It does not delete the account. Invites addressed to you stay, because delete is limited to the inviter. Soft-delete does not cascade, so the page deletes items before the list.</p>
+    <button type="button" id="delete-data" class="danger">Delete my todo data</button>
+  </dialog>
+
+  <script>
+    "use strict";
+
+    const apiInput = document.querySelector("#api-base");
+    const banner = document.querySelector("#banner");
+    let user = null;
+    let owned = [];
+    let shared = [];
+    let memberships = [];
+    let invites = [];
+    let selectedId = null;
+
+    apiInput.value = localStorage.getItem("charter.apiBase") || apiInput.value;
+    apiInput.addEventListener("change", () => {
+      localStorage.setItem("charter.apiBase", apiInput.value.trim());
+      boot();
+    });
+
+    function apiBase() { return apiInput.value.trim().replace(/\/$/, ""); }
+    function setBanner(text, kind) {
+      banner.textContent = text || "";
+      banner.className = kind === "error" ? "error" : "";
+    }
+    function messageFrom(payload, status) {
+      const errors = payload && payload.errors;
+      if (Array.isArray(errors) && errors.length) {
+        return errors.map((e) => e.detail || e.title || e.code).filter(Boolean).join(" ");
+      }
+      return "Request failed (" + status + ")";
+    }
+    async function charter(path, options) {
+      const opts = options || {};
+      const headers = new Headers(opts.headers || {});
+      if (opts.body && !headers.has("Content-Type")) headers.set("Content-Type", opts.contentType || "application/json");
+      const response = await fetch(apiBase() + path, {
+        method: opts.method || "GET",
+        headers,
+        body: opts.body,
+        credentials: "include",
+      });
+      const text = await response.text();
+      let payload = null;
+      if (text) { try { payload = JSON.parse(text); } catch { payload = { raw: text }; } }
+      if (!response.ok) {
+        const error = new Error(messageFrom(payload, response.status));
+        error.status = response.status;
+        error.payload = payload;
+        throw error;
+      }
+      return payload;
+    }
+    function rows(doc) { return doc && Array.isArray(doc.data) ? doc.data : []; }
+    function attr(row, name) { return row && row.attributes ? row.attributes[name] : undefined; }
+    function listRecords(type, params) {
+      const query = new URLSearchParams(params || {});
+      const suffix = query.toString();
+      return charter("/v1/" + type + (suffix ? "?" + suffix : ""));
+    }
+    function createRecord(type, attributes) {
+      return charter("/v1/" + type, {
+        method: "POST",
+        contentType: "application/vnd.api+json",
+        body: JSON.stringify({ data: { type, attributes } }),
+      });
+    }
+    function patchRecord(type, id, attributes) {
+      return charter("/v1/" + type + "/" + id, {
+        method: "PATCH",
+        contentType: "application/vnd.api+json",
+        body: JSON.stringify({ data: { type, attributes } }),
+      });
+    }
+    function deleteRecord(type, id) {
+      return charter("/v1/" + type + "/" + id, { method: "DELETE" });
+    }
+    async function listAll(type, params) {
+      const out = [];
+      let offset = 0;
+      for (;;) {
+        const doc = await listRecords(type, Object.assign({}, params, { _limit: "100", _offset: String(offset) }));
+        const batch = rows(doc);
+        out.push.apply(out, batch);
+        const total = doc && doc.meta ? doc.meta.total : null;
+        offset += batch.length;
+        if (!batch.length || batch.length < 100 || (typeof total === "number" && offset >= total)) break;
+      }
+      return out;
+    }
+
+    function allLists() { return owned.concat(shared); }
+    function selectedList() { return allLists().find((row) => row.id === selectedId) || null; }
+    function isOwner(list) { return list && attr(list, "owner_id") === user.id; }
+
+    function showSignedIn(on) {
+      document.querySelector("#auth").hidden = on;
+      document.querySelector("#app").hidden = !on;
+      document.querySelector("#profile-btn").hidden = !on;
+      document.querySelector("#sign-out").hidden = !on;
+      document.querySelector("#who").textContent = on && user ? user.email : "";
+    }
+
+    function renderInbox() {
+      const box = document.querySelector("#inbox");
+      box.replaceChildren();
+      const email = (user.email || "").toLowerCase();
+      const mine = invites.filter((row) => String(attr(row, "email") || "").toLowerCase() === email);
+      if (!mine.length) {
+        const empty = document.createElement("p");
+        empty.className = "note";
+        empty.textContent = "No invites stored for " + user.email + ". Sign up with the address the invite used.";
+        box.append(empty);
+        return;
+      }
+      for (const row of mine) {
+        const line = document.createElement("div");
+        line.className = "invite";
+        const label = document.createElement("span");
+        const known = allLists().some((list) => list.id === attr(row, "list_id"));
+        label.textContent = (known ? "Joined" : "List") + " " + attr(row, "list_id");
+        line.append(label);
+        if (!known) {
+          const accept = document.createElement("button");
+          accept.type = "button";
+          accept.textContent = "Accept";
+          accept.addEventListener("click", () => acceptInvite(attr(row, "list_id")));
+          line.append(accept);
+        }
+        box.append(line);
+      }
+    }
+
+    function renderLists() {
+      const box = document.querySelector("#list-names");
+      box.replaceChildren();
+      const add = (title, group) => {
+        const heading = document.createElement("p");
+        heading.className = "note";
+        heading.textContent = title;
+        box.append(heading);
+        if (!group.length) {
+          const empty = document.createElement("p");
+          empty.className = "note";
+          empty.textContent = "None.";
+          box.append(empty);
+        }
+        for (const list of group) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "list-btn";
+          btn.textContent = attr(list, "name") || "Untitled";
+          if (list.id === selectedId) btn.setAttribute("aria-current", "true");
+          btn.addEventListener("click", () => selectList(list.id));
+          box.append(btn);
+        }
+      };
+      add("Owned", owned);
+      add("Shared with you", shared);
+    }
+
+    function renderItems(list) {
+      const box = document.querySelector("#items");
+      box.replaceChildren();
+      for (const row of list) {
+        const line = document.createElement("div");
+        line.className = attr(row, "done") ? "item done" : "item";
+        const boxInput = document.createElement("input");
+        boxInput.type = "checkbox";
+        boxInput.checked = Boolean(attr(row, "done"));
+        boxInput.addEventListener("change", () => toggleItem(row, boxInput.checked));
+        const title = document.createElement("span");
+        title.textContent = attr(row, "title") || "";
+        const who = document.createElement("small");
+        who.className = "note";
+        who.textContent = attr(row, "author_id") === user.id ? "you" : String(attr(row, "author_id") || "").slice(0, 8);
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "ghost";
+        del.textContent = "Delete";
+        del.addEventListener("click", () => removeItem(row.id));
+        line.append(boxInput, title, who, del);
+        box.append(line);
+      }
+    }
+
+    function renderSent() {
+      const box = document.querySelector("#sent");
+      box.replaceChildren();
+      const list = selectedList();
+      if (!list || !isOwner(list)) return;
+      const sent = invites.filter((row) => attr(row, "list_id") === list.id && attr(row, "inviter_id") === user.id);
+      if (!sent.length) return;
+      const heading = document.createElement("h3");
+      heading.textContent = "Invites you sent";
+      box.append(heading);
+      for (const row of sent) {
+        const line = document.createElement("div");
+        line.className = "invite";
+        const label = document.createElement("span");
+        label.textContent = attr(row, "email");
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "ghost";
+        del.textContent = "Revoke";
+        del.addEventListener("click", () => revokeInvite(row.id));
+        line.append(label, del);
+        box.append(line);
+      }
+    }
+
+    async function selectList(id) {
+      selectedId = id;
+      const list = selectedList();
+      document.querySelector("#list-title").textContent = list ? attr(list, "name") : "List";
+      const note = document.querySelector("#list-note");
+      note.textContent = list
+        ? (isOwner(list) ? "You own this list." : "You are a member. The server cannot prove that from the item row.")
+        : "";
+      document.querySelector("#form-item").hidden = !list;
+      document.querySelector("#form-invite").hidden = !list || !isOwner(list);
+      if (list && !isOwner(list)) {
+        const leave = document.createElement("button");
+        leave.type = "button";
+        leave.className = "ghost";
+        leave.textContent = "Leave";
+        leave.addEventListener("click", () => leaveList(id));
+        note.append(" ", leave);
+      }
+      if (list && isOwner(list)) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "danger";
+        del.textContent = "Delete list";
+        del.addEventListener("click", () => removeList(id));
+        note.append(" ", del);
+      }
+      renderLists();
+      renderSent();
+      const items = document.querySelector("#items");
+      items.replaceChildren();
+      if (!list) return;
+      const doc = await listRecords("items", { list_id__eq: id, _sort: "created_at", _limit: "200" });
+      if (selectedId !== id) return;
+      renderItems(rows(doc));
+    }
+
+    async function reload() {
+      memberships = rows(await listRecords("memberships", { _limit: "200" }));
+      invites = rows(await listRecords("invites", { _limit: "200" }));
+      owned = rows(await listRecords("lists", { owner_id__eq: user.id, _sort: "name", _limit: "200" }));
+      shared = [];
+      for (const member of memberships) {
+        const id = attr(member, "list_id");
+        if (owned.some((list) => list.id === id) || shared.some((list) => list.id === id)) continue;
+        try {
+          const doc = await charter("/v1/lists/" + id);
+          if (doc && doc.data && doc.data.id) shared.push(doc.data);
+        } catch (err) {
+          if (err.status !== 404) throw err;
+        }
+      }
+      renderInbox();
+      renderLists();
+      if (selectedId && allLists().some((list) => list.id === selectedId)) await selectList(selectedId);
+      else {
+        selectedId = null;
+        document.querySelector("#list-title").textContent = "Pick a list";
+        document.querySelector("#list-note").textContent = "Lists you do not own or belong to are not shown. The read permission is still open.";
+        document.querySelector("#items").replaceChildren();
+        document.querySelector("#form-item").hidden = true;
+        document.querySelector("#form-invite").hidden = true;
+        document.querySelector("#sent").replaceChildren();
+      }
+    }
+
+    async function boot() {
+      setBanner("");
+      try {
+        const doc = await charter("/api/auth/whoami");
+        user = {
+          id: doc.data.id,
+          name: doc.data.attributes.name,
+          email: doc.data.attributes.email,
+          role: doc.data.attributes.role,
+        };
+        showSignedIn(true);
+        await reload();
+      } catch (err) {
+        user = null;
+        showSignedIn(false);
+        if (err.status !== 401) setBanner(err.message, "error");
+      }
+    }
+
+    document.querySelector("#tab-up").addEventListener("click", () => {
+      document.querySelector("#form-up").hidden = false;
+      document.querySelector("#form-in").hidden = true;
+      document.querySelector("#tab-up").setAttribute("aria-selected", "true");
+      document.querySelector("#tab-in").setAttribute("aria-selected", "false");
+    });
+    document.querySelector("#tab-in").addEventListener("click", () => {
+      document.querySelector("#form-up").hidden = true;
+      document.querySelector("#form-in").hidden = false;
+      document.querySelector("#tab-up").setAttribute("aria-selected", "false");
+      document.querySelector("#tab-in").setAttribute("aria-selected", "true");
+    });
+
+    document.querySelector("#form-up").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      try {
+        await charter("/api/auth/sign-up/email", {
+          method: "POST",
+          body: JSON.stringify({ name: data.get("name"), email: data.get("email"), password: data.get("password") }),
+        });
+        event.target.reset();
+        await boot();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#form-in").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      try {
+        await charter("/api/auth/sign-in/email", {
+          method: "POST",
+          body: JSON.stringify({ email: data.get("email"), password: data.get("password") }),
+        });
+        event.target.reset();
+        await boot();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#sign-out").addEventListener("click", async () => {
+      try { await charter("/api/auth/sign-out", { method: "POST" }); }
+      catch (err) { setBanner(err.message, "error"); }
+      user = null;
+      showSignedIn(false);
+    });
+    document.querySelector("#profile-btn").addEventListener("click", () => {
+      document.querySelector("#profile-name").textContent = user.name || "";
+      document.querySelector("#profile-email").textContent = user.email || "";
+      document.querySelector("#profile-role").textContent = user.role || "";
+      document.querySelector("#profile-id").textContent = user.id || "";
+      document.querySelector("#profile").showModal();
+    });
+    document.querySelector("#form-password").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      try {
+        await charter("/api/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({
+            currentPassword: data.get("currentPassword"),
+            newPassword: data.get("newPassword"),
+            revokeOtherSessions: data.get("revokeOtherSessions") === "on",
+          }),
+        });
+        event.target.reset();
+        setBanner("Password updated.");
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+
+    document.querySelector("#form-list").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = new FormData(event.target).get("name");
+      try {
+        const created = await createRecord("lists", { name, owner_id: user.id });
+        event.target.reset();
+        await reload();
+        await selectList(created.data.id);
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#form-item").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = new FormData(event.target).get("title");
+      try {
+        await createRecord("items", { title, list_id: selectedId, author_id: user.id });
+        event.target.reset();
+        await selectList(selectedId);
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#form-invite").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const email = String(new FormData(event.target).get("email") || "").trim().toLowerCase();
+      try {
+        await createRecord("invites", { email, list_id: selectedId, inviter_id: user.id });
+        event.target.reset();
+        await reload();
+        await selectList(selectedId);
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+
+    async function acceptInvite(listId) {
+      try {
+        await createRecord("memberships", { list_id: listId, user_id: user.id });
+        await reload();
+        await selectList(listId);
+        setBanner("Membership created. Charter did not check that this invite matches your email.");
+      } catch (err) { setBanner(err.message, "error"); }
+    }
+    async function toggleItem(row, done) {
+      try { await patchRecord("items", row.id, { done }); await selectList(selectedId); }
+      catch (err) { setBanner(err.message, "error"); }
+    }
+    async function removeItem(id) {
+      try { await deleteRecord("items", id); await selectList(selectedId); }
+      catch (err) { setBanner(err.message, "error"); }
+    }
+    async function revokeInvite(id) {
+      try { await deleteRecord("invites", id); await reload(); if (selectedId) await selectList(selectedId); }
+      catch (err) { setBanner(err.message, "error"); }
+    }
+    async function leaveList(listId) {
+      const member = memberships.find((row) => attr(row, "list_id") === listId);
+      if (!member) return;
+      try { await deleteRecord("memberships", member.id); selectedId = null; await reload(); }
+      catch (err) { setBanner(err.message, "error"); }
+    }
+    async function removeList(listId) {
+      if (!confirm("Delete this list and its items? Items are removed first because delete does not cascade.")) return;
+      try {
+        const items = await listAll("items", { list_id__eq: listId });
+        for (const row of items) await deleteRecord("items", row.id);
+        await deleteRecord("lists", listId);
+        selectedId = null;
+        await reload();
+      } catch (err) { setBanner(err.message, "error"); }
+    }
+
+    document.querySelector("#delete-data").addEventListener("click", async () => {
+      if (!confirm("Delete your lists, items, memberships, and invites you sent? The account stays.")) return;
+      try {
+        const myLists = await listAll("lists", { owner_id__eq: user.id });
+        for (const list of myLists) {
+          const items = await listAll("items", { list_id__eq: list.id });
+          for (const item of items) await deleteRecord("items", item.id);
+        }
+        const authored = await listAll("items", { author_id__eq: user.id });
+        for (const item of authored) {
+          try { await deleteRecord("items", item.id); } catch (err) { if (err.status !== 404) throw err; }
+        }
+        const joined = await listAll("memberships", {});
+        for (const row of joined) await deleteRecord("memberships", row.id);
+        const sent = await listAll("invites", { inviter_id__eq: user.id });
+        for (const row of sent) await deleteRecord("invites", row.id);
+        for (const list of myLists) await deleteRecord("lists", list.id);
+        selectedId = null;
+        document.querySelector("#profile").close();
+        setBanner("Your todo rows were deleted. The account is still there.");
+        await reload();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+
+    boot();
+  </script>
+</body>
+</html>

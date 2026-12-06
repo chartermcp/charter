@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Map — Charter example</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%231e3a5f' width='16' height='16' rx='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #e7eef5;
+      --ink: #142033;
+      --muted: #5c6b7c;
+      --panel: #f8fbfe;
+      --line: #c9d5e2;
+      --accent: #1e3a5f;
+      --accent-ink: #f4f8fc;
+      --mine: #0f6e56;
+      --danger: #8d2b2b;
+      --warn: #8a5a12;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+    }
+    header, .wrap { width: min(1100px, calc(100% - 2rem)); margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: center; padding: 1rem 0; }
+    .brand { font-family: Georgia, "Iowan Old Style", serif; font-size: 1.6rem; margin-right: auto; }
+    .brand span { color: var(--accent); }
+    label.inline { display: flex; gap: 0.4rem; align-items: center; color: var(--muted); font-size: 0.85rem; }
+    input, button, textarea { font: inherit; color: inherit; }
+    input, textarea { background: white; border: 1px solid var(--line); border-radius: 8px; padding: 0.45rem 0.6rem; }
+    button { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 0.45rem 0.75rem; cursor: pointer; }
+    button.ghost, button.danger { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    button.danger { color: var(--danger); }
+    #banner { width: min(1100px, calc(100% - 2rem)); margin: 0 auto 0.75rem; min-height: 1.2rem; color: var(--warn); }
+    #banner.error { color: var(--danger); }
+    .card, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+    #auth { max-width: 28rem; padding: 1.25rem; }
+    .tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .tabs button { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    .tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+    form { display: grid; gap: 0.65rem; }
+    form label { display: grid; gap: 0.25rem; font-size: 0.9rem; }
+    .hint, .note { color: var(--muted); font-size: 0.85rem; }
+    .layout { display: grid; grid-template-columns: 1fr 20rem; gap: 0.8rem; align-items: start; }
+    #map { height: min(70vh, 40rem); border-radius: 14px; border: 1px solid var(--line); }
+    .panel { padding: 0.9rem; }
+    .pin { display: block; width: 100%; text-align: left; background: transparent; color: inherit; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.45rem 0; }
+    .pin strong { display: block; }
+    .pin.mine strong { color: var(--mine); }
+    dialog { border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem; width: min(32rem, calc(100% - 2rem)); background: var(--panel); color: inherit; }
+    dialog::backdrop { background: rgba(20, 32, 51, 0.35); }
+    dialog h2 { margin-top: 0; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    @media (max-width: 800px) {
+      .layout { grid-template-columns: 1fr; }
+      #map { height: 22rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Charter <span>map</span></div>
+    <label class="inline">API <input id="api-base" type="url" size="28" spellcheck="false" value="http://127.0.0.1:3000"></label>
+    <span id="who"></span>
+    <button type="button" id="profile-btn" class="ghost" hidden>Profile</button>
+    <button type="button" id="sign-out" class="ghost" hidden>Sign out</button>
+  </header>
+  <p id="banner" role="status"></p>
+
+  <main id="auth" class="card wrap">
+    <div class="tabs">
+      <button type="button" id="tab-up" aria-selected="true">Sign up</button>
+      <button type="button" id="tab-in" aria-selected="false">Sign in</button>
+    </div>
+    <form id="form-up">
+      <label>Name <input name="name" required autocomplete="name"></label>
+      <label>Email <input name="email" type="email" required autocomplete="username"></label>
+      <label>Password <input name="password" type="password" required minlength="12" autocomplete="new-password"></label>
+      <p class="hint">Anyone signed in can read pins. You can edit and delete only pins you created. Password must be at least 12 characters.</p>
+      <button type="submit">Create account</button>
+    </form>
+    <form id="form-in" hidden>
+      <label>Email <input name="email" type="email" required autocomplete="username"></label>
+      <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <div id="app" class="wrap layout" hidden>
+    <div id="map"></div>
+    <section class="panel">
+      <h2 id="form-title">Add a pin</h2>
+      <p class="note">Click the map to fill latitude and longitude. Saving posts <code>/v1/pins</code>. Live updates use <code>GET /v1/pins</code> with <code>Accept: text/event-stream</code>.</p>
+      <form id="form-pin">
+        <label>Title <input name="title" required maxlength="120"></label>
+        <label>Note <textarea name="note" maxlength="2000" rows="3"></textarea></label>
+        <label>Latitude <input name="lat" type="number" required min="-90" max="90" step="any"></label>
+        <label>Longitude <input name="lng" type="number" required min="-180" max="180" step="any"></label>
+        <div class="row">
+          <button type="submit" id="save-pin">Add pin</button>
+          <button type="button" id="cancel-edit" class="ghost" hidden>Cancel edit</button>
+          <button type="button" id="delete-pin" class="danger" hidden>Delete pin</button>
+        </div>
+      </form>
+      <h2>Pins</h2>
+      <div id="pin-list"></div>
+    </section>
+  </div>
+
+  <dialog id="profile">
+    <form method="dialog"><button class="ghost">Close</button></form>
+    <h2>Profile</h2>
+    <p class="hint">Name and email are display-only. There is no HTTP route to change your name or delete the account (<code>charter users update</code>, <code>charter users delete</code>).</p>
+    <dl>
+      <dt>Name</dt><dd id="profile-name"></dd>
+      <dt>Email</dt><dd id="profile-email"></dd>
+      <dt>Role</dt><dd id="profile-role"></dd>
+      <dt>User id</dt><dd id="profile-id"></dd>
+    </dl>
+    <h3>Change password</h3>
+    <form id="form-password">
+      <label>Current <input name="currentPassword" type="password" required autocomplete="current-password"></label>
+      <label>New <input name="newPassword" type="password" required minlength="12" autocomplete="new-password"></label>
+      <label class="inline"><input name="revokeOtherSessions" type="checkbox"> Sign out other sessions</label>
+      <button type="submit">Update password</button>
+    </form>
+    <h3>Delete my data</h3>
+    <p class="hint">Deletes pins whose author is you. Other people’s pins stay. This does not delete the account.</p>
+    <button type="button" id="delete-data" class="danger">Delete my pins</button>
+  </dialog>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    "use strict";
+
+    const apiInput = document.querySelector("#api-base");
+    const banner = document.querySelector("#banner");
+    let user = null;
+    let pins = [];
+    let editingId = null;
+    let map = null;
+    let markers = null;
+    let fitted = false;
+    let stopStream = null;
+    let streamGen = 0;
+
+    apiInput.value = localStorage.getItem("charter.apiBase") || apiInput.value;
+    apiInput.addEventListener("change", () => {
+      localStorage.setItem("charter.apiBase", apiInput.value.trim());
+      boot();
+    });
+
+    function apiBase() { return apiInput.value.trim().replace(/\/$/, ""); }
+    function setBanner(text, kind) {
+      banner.textContent = text || "";
+      banner.className = kind === "error" ? "error" : "";
+    }
+    function messageFrom(payload, status) {
+      const errors = payload && payload.errors;
+      if (Array.isArray(errors) && errors.length) {
+        return errors.map((e) => e.detail || e.title || e.code).filter(Boolean).join(" ");
+      }
+      return "Request failed (" + status + ")";
+    }
+    async function charter(path, options) {
+      const opts = options || {};
+      const headers = new Headers(opts.headers || {});
+      if (opts.body && !headers.has("Content-Type")) headers.set("Content-Type", opts.contentType || "application/json");
+      const response = await fetch(apiBase() + path, {
+        method: opts.method || "GET",
+        headers,
+        body: opts.body,
+        credentials: "include",
+      });
+      const text = await response.text();
+      let payload = null;
+      if (text) { try { payload = JSON.parse(text); } catch { payload = { raw: text }; } }
+      if (!response.ok) {
+        const error = new Error(messageFrom(payload, response.status));
+        error.status = response.status;
+        error.payload = payload;
+        throw error;
+      }
+      return payload;
+    }
+    function rows(doc) { return doc && Array.isArray(doc.data) ? doc.data : []; }
+    function attr(row, name) { return row && row.attributes ? row.attributes[name] : undefined; }
+    function listRecords(type, params) {
+      const query = new URLSearchParams(params || {});
+      const suffix = query.toString();
+      return charter("/v1/" + type + (suffix ? "?" + suffix : ""));
+    }
+    function createRecord(type, attributes) {
+      return charter("/v1/" + type, {
+        method: "POST",
+        contentType: "application/vnd.api+json",
+        body: JSON.stringify({ data: { type, attributes } }),
+      });
+    }
+    function patchRecord(type, id, attributes) {
+      return charter("/v1/" + type + "/" + id, {
+        method: "PATCH",
+        contentType: "application/vnd.api+json",
+        body: JSON.stringify({ data: { type, attributes } }),
+      });
+    }
+    function deleteRecord(type, id) {
+      return charter("/v1/" + type + "/" + id, { method: "DELETE" });
+    }
+    async function listAll(type, params) {
+      const out = [];
+      let offset = 0;
+      for (;;) {
+        const doc = await listRecords(type, Object.assign({}, params, { _limit: "100", _offset: String(offset) }));
+        const batch = rows(doc);
+        out.push.apply(out, batch);
+        const total = doc && doc.meta ? doc.meta.total : null;
+        offset += batch.length;
+        if (!batch.length || batch.length < 100 || (typeof total === "number" && offset >= total)) break;
+      }
+      return out;
+    }
+
+    function parseSseBlock(block) {
+      let event = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (!line || line.startsWith(":")) continue;
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (!data.length) return null;
+      const raw = data.join("\n");
+      try { return { event, data: JSON.parse(raw) }; }
+      catch { return { event, data: raw }; }
+    }
+
+    function openEventStream(path, handlers) {
+      const ctrl = new AbortController();
+      let stopped = false;
+      const run = async () => {
+        while (!stopped) {
+          try {
+            const response = await fetch(apiBase() + path, {
+              headers: { Accept: "text/event-stream" },
+              credentials: "include",
+              signal: ctrl.signal,
+            });
+            if (!response.ok || !response.body) {
+              const text = await response.text();
+              let payload = null;
+              try { payload = JSON.parse(text); } catch { payload = null; }
+              const error = new Error(messageFrom(payload, response.status));
+              error.status = response.status;
+              handlers.onError(error);
+              if (response.status === 401 || response.status === 403 || response.status === 404) return;
+              throw error;
+            }
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = "";
+            for (;;) {
+              const chunk = await reader.read();
+              if (chunk.done) break;
+              buf += decoder.decode(chunk.value, { stream: true });
+              buf = buf.replace(/\r\n/g, "\n");
+              let split;
+              while ((split = buf.indexOf("\n\n")) >= 0) {
+                const evt = parseSseBlock(buf.slice(0, split));
+                buf = buf.slice(split + 2);
+                if (evt) handlers.onEvent(evt);
+              }
+            }
+          } catch (err) {
+            if (stopped || err.name === "AbortError") return;
+            handlers.onError(err);
+          }
+          if (stopped) return;
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+        }
+      };
+      run();
+      return () => { stopped = true; ctrl.abort(); };
+    }
+
+    function showSignedIn(on) {
+      document.querySelector("#auth").hidden = on;
+      document.querySelector("#app").hidden = !on;
+      document.querySelector("#profile-btn").hidden = !on;
+      document.querySelector("#sign-out").hidden = !on;
+      document.querySelector("#who").textContent = on && user ? user.email : "";
+    }
+
+    function ensureMap() {
+      if (typeof L === "undefined") {
+        setBanner("Leaflet did not load from the CDN.", "error");
+        return;
+      }
+      if (map) {
+        map.invalidateSize();
+        return;
+      }
+      map = L.map("map").setView([20, 0], 2);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap",
+      }).addTo(map);
+      markers = L.layerGroup().addTo(map);
+      map.on("click", (event) => {
+        if (editingId) return;
+        document.querySelector("#form-pin [name=lat]").value = event.latlng.lat.toFixed(5);
+        document.querySelector("#form-pin [name=lng]").value = event.latlng.lng.toFixed(5);
+      });
+    }
+
+    function mine(row) { return attr(row, "author_id") === user.id; }
+
+    function drawPins() {
+      if (!markers) return;
+      markers.clearLayers();
+      const bounds = [];
+      for (const row of pins) {
+        const lat = Number(attr(row, "lat"));
+        const lng = Number(attr(row, "lng"));
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const marker = L.circleMarker([lat, lng], {
+          radius: 8,
+          color: mine(row) ? "#0f6e56" : "#1e3a5f",
+          fillColor: mine(row) ? "#0f6e56" : "#1e3a5f",
+          fillOpacity: 0.85,
+          weight: 2,
+        });
+        marker.bindPopup("<strong></strong>");
+        marker.on("popupopen", (event) => {
+          const node = event.popup.getElement().querySelector("strong");
+          node.textContent = attr(row, "title") || "Pin";
+        });
+        marker.on("click", () => focusPin(row));
+        marker.addTo(markers);
+        bounds.push([lat, lng]);
+      }
+      if (!fitted && bounds.length) {
+        map.fitBounds(bounds, { padding: [24, 24], maxZoom: 12 });
+        fitted = true;
+      }
+    }
+
+    function renderList() {
+      const box = document.querySelector("#pin-list");
+      box.replaceChildren();
+      if (!pins.length) {
+        const empty = document.createElement("p");
+        empty.className = "note";
+        empty.textContent = "No pins yet.";
+        box.append(empty);
+        return;
+      }
+      for (const row of pins) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = mine(row) ? "pin mine" : "pin";
+        const title = document.createElement("strong");
+        title.textContent = attr(row, "title") || "Pin";
+        const meta = document.createElement("span");
+        meta.className = "note";
+        meta.textContent = Number(attr(row, "lat")).toFixed(4) + ", " + Number(attr(row, "lng")).toFixed(4) + (mine(row) ? " · yours" : "");
+        btn.append(title, meta);
+        btn.addEventListener("click", () => focusPin(row));
+        box.append(btn);
+      }
+    }
+
+    function applyPins(doc) {
+      pins = rows(doc);
+      drawPins();
+      renderList();
+    }
+
+    function focusPin(row) {
+      const lat = Number(attr(row, "lat"));
+      const lng = Number(attr(row, "lng"));
+      if (map && Number.isFinite(lat) && Number.isFinite(lng)) map.setView([lat, lng], Math.max(map.getZoom(), 8));
+      if (!mine(row)) {
+        clearEdit();
+        return;
+      }
+      editingId = row.id;
+      const form = document.querySelector("#form-pin");
+      form.title.value = attr(row, "title") || "";
+      form.note.value = attr(row, "note") || "";
+      form.lat.value = lat;
+      form.lng.value = lng;
+      document.querySelector("#form-title").textContent = "Edit your pin";
+      document.querySelector("#save-pin").textContent = "Save pin";
+      document.querySelector("#cancel-edit").hidden = false;
+      document.querySelector("#delete-pin").hidden = false;
+    }
+
+    function clearEdit() {
+      editingId = null;
+      document.querySelector("#form-pin").reset();
+      document.querySelector("#form-title").textContent = "Add a pin";
+      document.querySelector("#save-pin").textContent = "Add pin";
+      document.querySelector("#cancel-edit").hidden = true;
+      document.querySelector("#delete-pin").hidden = true;
+    }
+
+    function openPinStream() {
+      if (stopStream) stopStream();
+      const gen = ++streamGen;
+      stopStream = openEventStream("/v1/pins?_limit=200", {
+        onEvent(evt) {
+          if (gen !== streamGen) return;
+          if (evt.event === "snapshot") applyPins(evt.data);
+          else if (String(evt.event).startsWith("pins.")) refreshPins();
+        },
+        onError(err) {
+          if (gen !== streamGen) return;
+          setBanner("Live updates stopped: " + err.message, "error");
+        },
+      });
+    }
+
+    async function refreshPins() {
+      const doc = await listRecords("pins", { _limit: "200" });
+      applyPins(doc);
+    }
+
+    async function boot() {
+      setBanner("");
+      try {
+        const doc = await charter("/api/auth/whoami");
+        user = {
+          id: doc.data.id,
+          name: doc.data.attributes.name,
+          email: doc.data.attributes.email,
+          role: doc.data.attributes.role,
+        };
+        showSignedIn(true);
+        requestAnimationFrame(() => {
+          ensureMap();
+          if (map) map.invalidateSize();
+        });
+        openPinStream();
+      } catch (err) {
+        user = null;
+        if (stopStream) stopStream();
+        showSignedIn(false);
+        if (err.status !== 401) setBanner(err.message, "error");
+      }
+    }
+
+    document.querySelector("#tab-up").addEventListener("click", () => {
+      document.querySelector("#form-up").hidden = false;
+      document.querySelector("#form-in").hidden = true;
+      document.querySelector("#tab-up").setAttribute("aria-selected", "true");
+      document.querySelector("#tab-in").setAttribute("aria-selected", "false");
+    });
+    document.querySelector("#tab-in").addEventListener("click", () => {
+      document.querySelector("#form-up").hidden = true;
+      document.querySelector("#form-in").hidden = false;
+      document.querySelector("#tab-up").setAttribute("aria-selected", "false");
+      document.querySelector("#tab-in").setAttribute("aria-selected", "true");
+    });
+    document.querySelector("#form-up").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      try {
+        await charter("/api/auth/sign-up/email", {
+          method: "POST",
+          body: JSON.stringify({ name: data.get("name"), email: data.get("email"), password: data.get("password") }),
+        });
+        event.target.reset();
+        await boot();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#form-in").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      try {
+        await charter("/api/auth/sign-in/email", {
+          method: "POST",
+          body: JSON.stringify({ email: data.get("email"), password: data.get("password") }),
+        });
+        event.target.reset();
+        await boot();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#sign-out").addEventListener("click", async () => {
+      try { await charter("/api/auth/sign-out", { method: "POST" }); }
+      catch (err) { setBanner(err.message, "error"); }
+      if (stopStream) stopStream();
+      user = null;
+      showSignedIn(false);
+    });
+    document.querySelector("#profile-btn").addEventListener("click", () => {
+      document.querySelector("#profile-name").textContent = user.name || "";
+      document.querySelector("#profile-email").textContent = user.email || "";
+      document.querySelector("#profile-role").textContent = user.role || "";
+      document.querySelector("#profile-id").textContent = user.id || "";
+      document.querySelector("#profile").showModal();
+    });
+    document.querySelector("#form-password").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      try {
+        await charter("/api/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({
+            currentPassword: data.get("currentPassword"),
+            newPassword: data.get("newPassword"),
+            revokeOtherSessions: data.get("revokeOtherSessions") === "on",
+          }),
+        });
+        event.target.reset();
+        setBanner("Password updated.");
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+
+    document.querySelector("#form-pin").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.target);
+      const attributes = {
+        title: data.get("title"),
+        note: data.get("note") || "",
+        lat: Number(data.get("lat")),
+        lng: Number(data.get("lng")),
+      };
+      try {
+        if (editingId) await patchRecord("pins", editingId, attributes);
+        else await createRecord("pins", Object.assign({ author_id: user.id }, attributes));
+        clearEdit();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#cancel-edit").addEventListener("click", clearEdit);
+    document.querySelector("#delete-pin").addEventListener("click", async () => {
+      if (!editingId) return;
+      try {
+        await deleteRecord("pins", editingId);
+        clearEdit();
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+    document.querySelector("#delete-data").addEventListener("click", async () => {
+      if (!confirm("Delete every pin you created? The account stays.")) return;
+      try {
+        const minePins = await listAll("pins", { author_id__eq: user.id });
+        for (const row of minePins) await deleteRecord("pins", row.id);
+        clearEdit();
+        document.querySelector("#profile").close();
+        setBanner("Your pins were deleted. The account is still there.");
+      } catch (err) { setBanner(err.message, "error"); }
+    });
+
+    boot();
+  </script>
+</body>
+</html>

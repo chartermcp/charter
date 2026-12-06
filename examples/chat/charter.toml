@@ -1,0 +1,165 @@
+# Chat example. Import into its own database:
+#   charter import config --path examples/chat/charter.toml --apply
+#
+# Do not import this into the same database as examples/todos. Both files
+# define a resource named memberships, and a later import rewrites that
+# resource. Field definitions are global too.
+#
+# created_by, user_id, and author_id are required. An eq claim check
+# overwrites the client value, but it runs after required validation, so
+# omitting the field is 422 must not be empty. The page sends the caller id.
+#
+# Auth users live in metadata_users, not in a resource. Ownership columns are
+# uuid fields stamped from claim "id". A relation to a users resource would
+# require a row the client cannot create with the auth user's id.
+#
+# Read of messages cannot be limited to "channels I belong to". Permission
+# filters are an AND of comparisons on this row only. Import accepts
+# eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null.
+# There is no exists, join, or subquery, and the only claim is "id".
+# The page loads memberships (filtered to the caller) and then requests
+# messages with channel_id__eq for those ids. See examples/README.md.
+
+[[resources]]
+name = "channels"
+description = "Chat channels"
+enabled = true
+fields = [
+  { field = "name", required = true, sortable = true, searchable = true, validations = [{ rule = "minLength", value = 1 }, { rule = "maxLength", value = 80 }] },
+  { field = "created_by", required = true },
+]
+
+[[resources]]
+name = "memberships"
+description = "Which user is in which channel"
+enabled = true
+fields = [
+  { field = "user_id", required = true, unique = true, uniqueWith = ["channel_id"] },
+  { field = "channel_id", required = true, sortable = true },
+]
+
+[[resources]]
+name = "messages"
+description = "Messages posted to a channel"
+enabled = true
+fields = [
+  { field = "body", required = true, searchable = true, validations = [{ rule = "minLength", value = 1 }, { rule = "maxLength", value = 4000 }] },
+  { field = "channel_id", required = true, sortable = true },
+  { field = "author_id", required = true },
+]
+
+[[fields]]
+name = "name"
+type = "string"
+displayName = "Name"
+contentType = "plain_text"
+
+[[fields]]
+name = "created_by"
+type = "uuid"
+displayName = "Created by"
+
+[[fields]]
+name = "user_id"
+type = "uuid"
+displayName = "User"
+
+[[fields]]
+name = "channel_id"
+type = "relation"
+displayName = "Channel"
+relations = { resource = "channels", type = "many-to-one", name = "channel" }
+
+[[fields]]
+name = "body"
+type = "text"
+displayName = "Body"
+contentType = "plain_text"
+
+[[fields]]
+name = "author_id"
+type = "uuid"
+displayName = "Author"
+
+# --- channels ---
+
+[[permissions]]
+resourceName = "channels"
+role = "user"
+action = "create"
+fields = ["name", "created_by"]
+checks = [{ field = "created_by", operator = "eq", claim = "id" }]
+
+# No row filter: a filter cannot name "channels where a membership row has my id".
+[[permissions]]
+resourceName = "channels"
+role = "user"
+action = "read"
+fields = ["name", "created_by"]
+
+[[permissions]]
+resourceName = "channels"
+role = "user"
+action = "update"
+fields = ["name"]
+filters = [{ field = "created_by", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "channels"
+role = "user"
+action = "delete"
+fields = []
+filters = [{ field = "created_by", operator = "eq", claim = "id" }]
+
+# --- memberships ---
+
+[[permissions]]
+resourceName = "memberships"
+role = "user"
+action = "create"
+fields = ["user_id", "channel_id"]
+checks = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "memberships"
+role = "user"
+action = "read"
+fields = ["user_id", "channel_id"]
+filters = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "memberships"
+role = "user"
+action = "delete"
+fields = []
+filters = [{ field = "user_id", operator = "eq", claim = "id" }]
+
+# --- messages ---
+
+[[permissions]]
+resourceName = "messages"
+role = "user"
+action = "create"
+fields = ["body", "channel_id", "author_id"]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+# No membership filter. Any signed-in caller can read every message.
+[[permissions]]
+resourceName = "messages"
+role = "user"
+action = "read"
+fields = ["body", "channel_id", "author_id"]
+
+[[permissions]]
+resourceName = "messages"
+role = "user"
+action = "update"
+fields = ["body"]
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "messages"
+role = "user"
+action = "delete"
+fields = []
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
