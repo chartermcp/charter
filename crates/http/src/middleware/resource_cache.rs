@@ -4,8 +4,9 @@
 //! A resource can be cached under both its name and its id, so mutations clear
 //! the whole cache rather than a single key. The MCP schema tools bypass the
 //! handlers, so they clear it through `DatabaseService::on_schema_change`.
-//! CLI `config import` runs in another process, where the TTL is the only
-//! thing keeping entries fresh.
+//! CLI `config import` runs in another process, where the TTL is the usual
+//! freshness bound; a request that hits a dropped table (`42P01`) also clears
+//! the cache so the next lookup re-reads the registry instead of returning 500.
 
 use std::future::Future;
 use std::sync::Arc;

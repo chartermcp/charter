@@ -317,6 +317,10 @@ impl crate::handlers::records::RecordsState for AppState {
     fn lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus {
         Arc::clone(&self.lifecycle_bus)
     }
+
+    fn forget_cached_resources(&self) {
+        self.resource_cache().invalidate_all();
+    }
 }
 
 fn fallback_log_mailer(queue: Arc<dyn Queue>) -> Mailer {

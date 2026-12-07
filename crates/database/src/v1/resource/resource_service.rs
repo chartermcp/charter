@@ -98,6 +98,10 @@ pub enum ServiceError {
     /// row-filter → 404 (never 403, to avoid leaking existence).
     #[error("record not found")]
     NotFound,
+    /// The resource's table is gone (`42P01`) while this process still has it
+    /// cached — same 404 a restart returns when the registry row is absent.
+    #[error("resource `{resource}` does not exist")]
+    ResourceMissing { resource: String },
     #[error("one or more CSV rows failed validation")]
     RowValidation(RowErrors),
     #[error("CSV must contain at least one data row")]
@@ -203,12 +207,11 @@ impl ResourceService {
             id: None,
             with_total: true,
         };
-        let mut page = self.db.read(resource_name, &read).await.map_err(|err| {
-            tracing::error!(error = %err, resource = %resource_name, "list failed");
-            ServiceError::Internal {
-                detail: "failed to list records",
-            }
-        })?;
+        let mut page = self
+            .db
+            .read(resource_name, &read)
+            .await
+            .map_err(|err| map_query_error(&err, resource_name, "failed to list records"))?;
         sideload::materialize_includes(self, resource_name, &mut page.rows, &planned)
             .await
             .map_err(|err| match err {
@@ -271,12 +274,7 @@ impl ResourceService {
         };
         let mut page = match self.db.read(resource_name, &read).await {
             Ok(page) => page,
-            Err(err) => {
-                tracing::error!(error = %err, resource = %resource_name, id = %id, "get failed");
-                return Err(ServiceError::Internal {
-                    detail: "failed to get record",
-                });
-            }
+            Err(err) => return Err(map_query_error(&err, resource_name, "failed to get record")),
         };
         sideload::materialize_includes(self, resource_name, &mut page.rows, &planned)
             .await
@@ -555,7 +553,7 @@ impl ResourceService {
                 let data = self.response_with_relations(resource_name, ctx, actor, record).await?;
                 Ok(MutationResult { data })
             }
-            Err(err) => Err(map_write_error(&err, "failed to create record")),
+            Err(err) => Err(map_write_error(&err, resource_name, "failed to create record")),
         }
     }
 
@@ -649,7 +647,7 @@ impl ResourceService {
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => Err(map_write_error(&err, "failed to replace record")),
+            Err(err) => Err(map_write_error(&err, resource_name, "failed to replace record")),
         }
     }
 
@@ -730,7 +728,7 @@ impl ResourceService {
                 Ok(MutationResult { data })
             }
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => Err(map_write_error(&err, "failed to update record")),
+            Err(err) => Err(map_write_error(&err, resource_name, "failed to update record")),
         }
     }
 
@@ -763,12 +761,7 @@ impl ResourceService {
             // `false` means another request deleted the row between load and
             // delete; treat it as a fresh 404.
             Ok(false) => Err(ServiceError::NotFound),
-            Err(err) => {
-                tracing::error!(error = %err, resource = %resource_name, %id, "delete failed");
-                Err(ServiceError::Internal {
-                    detail: "failed to delete record",
-                })
-            }
+            Err(err) => Err(map_query_error(&err, resource_name, "failed to delete record")),
         }
     }
 
@@ -783,12 +776,7 @@ impl ResourceService {
         match self.db.get(resource_name, id, scope).await {
             Ok(Some(row)) => Ok(row),
             Ok(None) => Err(ServiceError::NotFound),
-            Err(err) => {
-                tracing::error!(error = %err, resource = %resource_name, %id, "load failed");
-                Err(ServiceError::Internal {
-                    detail: "failed to load record",
-                })
-            }
+            Err(err) => Err(map_query_error(&err, resource_name, "failed to load record")),
         }
     }
 
@@ -805,12 +793,11 @@ impl ResourceService {
         if scope.is_empty() {
             return Ok(());
         }
-        let rejected = self.db.scope_rejects_any(candidates, scope).await.map_err(|err| {
-            tracing::error!(error = %err, role = %ctx.role, "scope pre-check failed");
-            ServiceError::Internal {
-                detail: "failed to check record scope",
-            }
-        })?;
+        let rejected = self
+            .db
+            .scope_rejects_any(candidates, scope)
+            .await
+            .map_err(|err| map_query_error(&err, &ctx.resource.name, "failed to check record scope"))?;
         match rejected {
             // A single-row write has no row number worth quoting back.
             Some(index) if candidates.len() > 1 => Err(scope_violation_in(&ctx.role, Some(index + 1))),
@@ -1142,10 +1129,31 @@ pub fn db_failure(err: &DatabaseError) -> DbFailure<'_> {
     }
 }
 
+/// Classify a failed read/delete against a resource table. A dropped table
+/// (`42P01`) is reported as [`ServiceError::ResourceMissing`] so a stale
+/// in-process cache does not surface as a 500 after `--prune`.
+fn map_query_error(err: &DatabaseError, resource: &str, context: &'static str) -> ServiceError {
+    if err.is_undefined_table() {
+        tracing::warn!(error = %err, resource, "{context}: relation missing");
+        return ServiceError::ResourceMissing {
+            resource: resource.to_owned(),
+        };
+    }
+    tracing::error!(error = %err, resource, "{context}");
+    ServiceError::Internal { detail: context }
+}
+
 /// Classify a failed write, logging the driver error here so the Postgres
 /// `DETAIL` — which spells out the conflicting column values — never travels
-/// any further towards the caller.
-fn map_write_error(err: &DatabaseError, context: &'static str) -> ServiceError {
+/// any further towards the caller. A dropped table maps like a read: the
+/// resource is gone, not a constraint failure.
+fn map_write_error(err: &DatabaseError, resource: &str, context: &'static str) -> ServiceError {
+    if err.is_undefined_table() {
+        tracing::warn!(error = %err, resource, "{context}: relation missing");
+        return ServiceError::ResourceMissing {
+            resource: resource.to_owned(),
+        };
+    }
     let failure = db_failure(err);
     let code = failure.code();
     if matches!(failure, DbFailure::Internal) {
@@ -1185,7 +1193,15 @@ fn fields_with_eq_checks_optional(fields: &[ResourceField], server_filled: &Hash
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_IMPORT_ROWS, exceeds_max_import_rows};
+    use std::borrow::Cow;
+    use std::error::Error as StdError;
+    use std::fmt;
+
+    use sqlx::error::{DatabaseError as SqlxDatabaseError, ErrorKind};
+
+    use super::{
+        DatabaseError, MAX_IMPORT_ROWS, ServiceError, exceeds_max_import_rows, map_query_error, map_write_error,
+    };
 
     #[test]
     fn accepts_row_count_at_the_max() {
@@ -1195,5 +1211,85 @@ mod tests {
     #[test]
     fn rejects_row_count_above_the_max() {
         assert!(exceeds_max_import_rows(MAX_IMPORT_ROWS + 1));
+    }
+
+    #[derive(Debug)]
+    struct FakeDbError {
+        code: &'static str,
+        message: &'static str,
+    }
+
+    impl fmt::Display for FakeDbError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.message)
+        }
+    }
+
+    impl StdError for FakeDbError {}
+
+    impl SqlxDatabaseError for FakeDbError {
+        fn message(&self) -> &str {
+            self.message
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.code))
+        }
+
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::Other
+        }
+    }
+
+    fn undefined_table_err() -> DatabaseError {
+        DatabaseError::Backend(sqlx::Error::Database(Box::new(FakeDbError {
+            code: "42P01",
+            message: "relation \"lists\" does not exist",
+        })))
+    }
+
+    #[test]
+    fn query_maps_undefined_table_to_resource_missing() {
+        let err = map_query_error(&undefined_table_err(), "lists", "failed to list records");
+        let ServiceError::ResourceMissing { resource } = err else {
+            panic!("expected ResourceMissing, got {err:?}");
+        };
+        assert_eq!(resource, "lists");
+    }
+
+    #[test]
+    fn query_keeps_other_failures_internal() {
+        let err = map_query_error(
+            &DatabaseError::Internal("boom".to_owned()),
+            "lists",
+            "failed to list records",
+        );
+        assert!(matches!(
+            err,
+            ServiceError::Internal {
+                detail: "failed to list records"
+            }
+        ));
+    }
+
+    #[test]
+    fn write_maps_undefined_table_to_resource_missing() {
+        let err = map_write_error(&undefined_table_err(), "lists", "failed to create record");
+        let ServiceError::ResourceMissing { resource } = err else {
+            panic!("expected ResourceMissing, got {err:?}");
+        };
+        assert_eq!(resource, "lists");
     }
 }

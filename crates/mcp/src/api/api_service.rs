@@ -445,6 +445,9 @@ fn forbidden(role: &str, table: &str) -> ErrorData {
 fn service_error(err: ServiceError) -> ErrorData {
     match err {
         ServiceError::NotFound => ErrorData::invalid_params("record not found", None),
+        ServiceError::ResourceMissing { resource } => {
+            ErrorData::invalid_params(format!("resource `{resource}` does not exist"), None)
+        }
         ServiceError::BadParams(errors) => {
             let detail = errors.into_iter().map(|e| e.detail).collect::<Vec<_>>().join("; ");
             ErrorData::invalid_params(detail, None)

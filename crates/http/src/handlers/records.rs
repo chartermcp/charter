@@ -39,6 +39,10 @@ pub(crate) trait RecordsState: Clone + Send + Sync + 'static {
     fn resource_service(&self) -> ResourceService;
     /// Process-local lifecycle bus for Server-Sent Events.
     fn lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus;
+    /// Drop cached resource metadata after a request learns a table is gone
+    /// (`42P01`), so the next lookup re-reads the registry instead of routing
+    /// to a dropped relation again.
+    fn forget_cached_resources(&self) {}
 }
 
 /// Relative-path `/v1` records tree for [`Router::nest_service`].
@@ -106,7 +110,7 @@ async fn index<S: RecordsState>(
             }
             doc.into_response_with(StatusCode::OK)
         }
-        Err(err) => map_error(&scope, err),
+        Err(err) => map_error(&state, &scope, err),
     }
 }
 
@@ -152,7 +156,7 @@ async fn show<S: RecordsState>(
             if matches!(err, ServiceError::NotFound) {
                 scope.record_found(false);
             }
-            map_error(&scope, err)
+            map_error(&state, &scope, err)
         }
     }
 }
@@ -238,7 +242,7 @@ async fn store<S: RecordsState>(
         .await
     {
         Ok(MutationResult { data }) => Document::new(data).into_response_with(StatusCode::CREATED),
-        Err(err) => map_error(&scope, err),
+        Err(err) => map_error(&state, &scope, err),
     }
 }
 
@@ -303,7 +307,7 @@ async fn replace<S: RecordsState>(
             if matches!(err, ServiceError::NotFound) {
                 scope.record_found(false);
             }
-            map_error(&scope, err)
+            map_error(&state, &scope, err)
         }
     }
 }
@@ -338,7 +342,7 @@ async fn update<S: RecordsState>(
             if matches!(err, ServiceError::NotFound) {
                 scope.record_found(false);
             }
-            map_error(&scope, err)
+            map_error(&state, &scope, err)
         }
     }
 }
@@ -371,7 +375,7 @@ async fn destroy<S: RecordsState>(
             if matches!(err, ServiceError::NotFound) {
                 scope.record_found(false);
             }
-            map_error(&scope, err)
+            map_error(&state, &scope, err)
         }
     }
 }
@@ -469,7 +473,7 @@ async fn import<S: RecordsState>(
                 .await
             {
                 Ok(dispatch) => import_accepted_response(&dispatch),
-                Err(err) => map_error(&scope, err),
+                Err(err) => map_error(&state, &scope, err),
             }
         }
     }
@@ -496,7 +500,7 @@ fn parse_import_action(raw: Option<&str>) -> Result<ImportAction, String> {
 /// Maps a [`ServiceError`] to its JSON:API response, tagging the handler's
 /// [`otel::Scope`] with the same `charter.error.code` the body's first error
 /// object carries — a dashboard filtered on one must find the other.
-fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
+fn map_error<S: RecordsState>(state: &S, scope: &otel::Scope, err: ServiceError) -> Response {
     match err {
         ServiceError::BadParams(errors) => {
             tag(scope, first_param_code(&errors), "request parameters failed validation");
@@ -534,6 +538,15 @@ fn map_error(scope: &otel::Scope, err: ServiceError) -> Response {
         ServiceError::NotFound => {
             tag(scope, codes::NOT_FOUND, "record not found");
             not_found_response()
+        }
+        ServiceError::ResourceMissing { resource } => {
+            // Drop stale cache entries so the next request re-reads the registry
+            // instead of querying the missing table again within the TTL.
+            state.forget_cached_resources();
+            let detail = format!("resource `{resource}` does not exist");
+            tag(scope, codes::NOT_FOUND, &detail);
+            ErrorDocument::single(StatusCode::NOT_FOUND.as_u16(), codes::NOT_FOUND, "Not Found", detail)
+                .into_response_with(StatusCode::NOT_FOUND)
         }
         ServiceError::RowValidation(errs) => {
             tag(scope, first_row_code(&errs), "one or more CSV rows failed validation");
@@ -907,5 +920,54 @@ mod tests {
             .assert_json_path("errors.0.status", "400")
             .assert_json_path("errors.0.title", "Bad Request")
             .assert_json_path_where("errors.0.detail", |detail: String| detail.contains("required"));
+    }
+
+    #[derive(Clone)]
+    struct StubRecordsState {
+        forgotten: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl RecordsState for StubRecordsState {
+        fn records_telemetry(&self) -> otel::Handle {
+            otel::noop()
+        }
+
+        fn resource_service(&self) -> ResourceService {
+            panic!("stub does not serve records")
+        }
+
+        fn lifecycle_bus(&self) -> crate::services::lifecycle_bus::SharedLifecycleBus {
+            panic!("stub does not serve SSE")
+        }
+
+        fn forget_cached_resources(&self) {
+            self.forgotten.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn dropped_table_is_resource_not_found_and_forgets_cache() {
+        let forgotten = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let state = StubRecordsState {
+            forgotten: std::sync::Arc::clone(&forgotten),
+        };
+        let scope = state.records_telemetry().resource_span("read", "lists");
+        let response = map_error(
+            &state,
+            &scope,
+            ServiceError::ResourceMissing {
+                resource: "lists".to_owned(),
+            },
+        );
+        from_response(response)
+            .await
+            .unwrap()
+            .assert_not_found()
+            .assert_error_code(codes::NOT_FOUND)
+            .assert_json_path("errors.0.detail", "resource `lists` does not exist");
+        assert!(
+            forgotten.load(std::sync::atomic::Ordering::SeqCst),
+            "a dropped table must clear the resource cache"
+        );
     }
 }

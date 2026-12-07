@@ -1607,7 +1607,7 @@ fn map_grant(err: GrantError) -> ConsoleError {
 
 fn map_service(err: ServiceError) -> ConsoleError {
     match err {
-        ServiceError::NotFound => ConsoleError::NotFound,
+        ServiceError::NotFound | ServiceError::ResourceMissing { .. } => ConsoleError::NotFound,
         ServiceError::Validation(errors) => ConsoleError::Fields(
             errors
                 .errors

@@ -41,6 +41,20 @@ impl DatabaseError {
     pub const fn is_connect_timeout(&self) -> bool {
         matches!(self, Self::Backend(sqlx::Error::PoolTimedOut))
     }
+
+    /// True when Postgres reports the relation is gone (`42P01`).
+    ///
+    /// Happens when a running server still routes to a resource whose table
+    /// was dropped (for example by `charter import config --apply --prune`)
+    /// while the in-process resource cache has not yet expired.
+    #[must_use]
+    pub fn is_undefined_table(&self) -> bool {
+        let Self::Backend(err) = self else {
+            return false;
+        };
+        err.as_database_error()
+            .is_some_and(|db| db.code().as_deref() == Some("42P01"))
+    }
 }
 
 pub type DatabaseResult<T> = Result<T, DatabaseError>;
@@ -139,19 +153,25 @@ mod tests {
     #[derive(Debug)]
     struct FakeDbError {
         kind: ErrorKind,
+        code: Option<&'static str>,
+        message: &'static str,
     }
 
     impl fmt::Display for FakeDbError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "fake db error")
+            f.write_str(self.message)
         }
     }
 
     impl std::error::Error for FakeDbError {}
 
     impl SqlxDatabaseError for FakeDbError {
-        fn message(&self) -> &'static str {
-            "fake db error"
+        fn message(&self) -> &str {
+            self.message
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            self.code.map(std::borrow::Cow::Borrowed)
         }
 
         fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
@@ -181,7 +201,32 @@ mod tests {
     }
 
     fn sqlx_error_with_kind(kind: ErrorKind) -> sqlx::Error {
-        sqlx::Error::Database(Box::new(FakeDbError { kind }))
+        sqlx::Error::Database(Box::new(FakeDbError {
+            kind,
+            code: None,
+            message: "fake db error",
+        }))
+    }
+
+    fn sqlx_error_with_code(code: &'static str, message: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(FakeDbError {
+            kind: ErrorKind::Other,
+            code: Some(code),
+            message,
+        }))
+    }
+
+    #[test]
+    fn undefined_table_is_detected_from_postgres_sqlstate() {
+        let err = DatabaseError::Backend(sqlx_error_with_code("42P01", "relation \"lists\" does not exist"));
+        assert!(err.is_undefined_table());
+    }
+
+    #[test]
+    fn other_backend_errors_are_not_undefined_table() {
+        let err = DatabaseError::Backend(sqlx_error_with_code("XX000", "relation \"lists\" permission denied"));
+        assert!(!err.is_undefined_table());
+        assert!(!DatabaseError::Internal("x".to_owned()).is_undefined_table());
     }
 
     #[test]

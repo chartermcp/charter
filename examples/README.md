@@ -50,7 +50,7 @@ To replace a database with a different example:
 charter import config --path examples/todos/charter.toml --apply --prune --yes
 ```
 
-`--prune --yes` drops every resource the file does not name, and the rows in those tables. Restart `charter serve` after that. A process that is already running keeps the old route and returns 500 `failed to list records` (`relation "lists" does not exist`) until it restarts. After a restart the same path is 404, detail `resource lists does not exist`.
+`--prune --yes` drops every resource the file does not name, and the rows in those tables. A process that is already running answers a pruned resource with 404, detail `resource <name> does not exist`, and clears its resource cache instead of returning 500 `failed to list records`. Restart `charter serve` so new resources from the file are routed.
 
 ## What the pages do
 
@@ -204,7 +204,7 @@ error[runtime.internal]: refusing to start with the built-in development cookie 
 
 On `127.0.0.1` the sign-up `Set-Cookie` lines were `HttpOnly; SameSite=Lax; Path=/` with no `Secure` flag. A page on another origin needs that origin listed. `GET /api/auth/whoami` with `Origin: http://127.0.0.1:8080` returned `access-control-allow-origin: http://127.0.0.1:8080` and `access-control-allow-credentials: true`. The same call with `Origin: http://127.0.0.1:9999` did not return `access-control-allow-origin`. Preflight for `POST` and `Content-Type` from the trusted origin returned 200 and allowed `content-type` and `authorization`.
 
-Importing `examples/todos/charter.toml --apply` into the chat database updated `memberships` (the `user_id` binding’s `uniqueWith` moved from `channel_id` to `list_id`) and added lists, items, invites, and then pins. A later dry run of the chat file reported `UPDATED: 4` for that resource. `--apply --prune --yes` of the chat file deleted 34 rows and restored the chat shape. Until `charter serve` was restarted, `GET /v1/lists` was 500 `internal_error` / `failed to list records` because the process still routed to a dropped table.
+Importing `examples/todos/charter.toml --apply` into the chat database updated `memberships` (the `user_id` binding’s `uniqueWith` moved from `channel_id` to `list_id`) and added lists, items, invites, and then pins. A later dry run of the chat file reported `UPDATED: 4` for that resource. `--apply --prune --yes` of the chat file deleted 34 rows and restored the chat shape. While `charter serve` kept running, `GET /v1/lists` returned 404 `resource lists does not exist` rather than 500 `failed to list records`.
 
 ### Sign-up errors that look like something else
 
