@@ -5,6 +5,8 @@
 //! raw user input into a SQL fragment.
 
 pub(crate) mod postgres;
+#[cfg(test)]
+mod scope_precheck_tests;
 
 pub(crate) use postgres::{run_count, run_delete, run_list, run_scope_admits, run_scope_rejects_any, run_update};
 

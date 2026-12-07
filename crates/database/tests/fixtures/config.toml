@@ -222,17 +222,21 @@ contentType = "email"
 #                client-supplied value — this is intentional).
 #
 # Constraint shape:
-#   field:    field name on the resource
+#   field:    field name on the resource (required on atoms; omit on `_or`).
+#             System columns `id`, `created_at`, and `updated_at` are
+#             allowed (row columns, not keys inside `data`).
 #   operator: eq | neq | gt | lt | gte | lte | in | nin
-#             | is_null | is_not_null
-#             | like | ilike | similar | regex | iregex
-#             | contains | contained_in | has_key | has_keys_any | has_keys_all
-#             | exists | not_exists
-#             | _and | _or | _not
+#             | is_null | is_not_null | _or
+#             (unsupported names fail dry-run and apply alike;
+#              pattern ops like contains belong on REST queries only)
 #   value:    literal — string | number | boolean | array           (optional)
-#   claim:    token/session claim path, e.g. id, email, role,
-#             metadata.org_id (dotted)                              (optional)
-#   refTable: { table, field } — pull value from another table      (optional)
+#   claim:    resolved claim, currently only `id`                   (optional)
+#   refTable: { table, field, claimField } — `in`/`nin` subquery
+#             against another resource table. `claim` scopes rows
+#             via `claimField` (e.g. user_id). Incomplete/unknown
+#             shapes fail closed; never ignored.                    (optional)
+#   filters:  nested atoms when operator = "_or" (no nested `_or`;
+#             one permission row per (resource, role, action))
 #
 # Role `admin` is matched like any other role. There is no implicit
 # read or delete bypass: every action needs its own [[permissions]]

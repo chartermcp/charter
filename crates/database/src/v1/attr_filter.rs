@@ -20,6 +20,15 @@ pub fn attributes_match_filters(attrs: &serde_json::Value, filters: &[DbFilter])
 }
 
 fn match_one(obj: &serde_json::Map<String, serde_json::Value>, filter: &DbFilter) -> bool {
+    if let Some(group) = &filter.or_group {
+        // Empty OR matches nothing (fail closed), matching SQL `FALSE`.
+        return !group.is_empty() && group.iter().any(|arm| match_one(obj, arm));
+    }
+    // Related-table subqueries need SQL; attributes alone cannot evaluate them.
+    // Fail closed so SSE never widens a row scope the SQL path would restrict.
+    if filter.ref_table.is_some() {
+        return false;
+    }
     // Virtual to-many relations hydrate as UUID arrays (and list SQL filters
     // via junction EXISTS). Membership compares against that array — including
     // when the key is absent, which is an empty membership set.
@@ -309,6 +318,8 @@ mod tests {
             value: DbFilterValue::Text(value.to_owned()),
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         }
     }
 
@@ -320,6 +331,8 @@ mod tests {
             value: DbFilterValue::Text(format!("%{}%", escape_like_pattern(raw))),
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         }
     }
 
@@ -331,6 +344,8 @@ mod tests {
             value: DbFilterValue::Text(value.to_owned()),
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         }
     }
 
@@ -409,6 +424,8 @@ mod tests {
             value: DbFilterValue::Text(tag_id.to_owned()),
             column: None,
             relation: Some(relation_membership()),
+            ref_table: None,
+            or_group: None,
         }
     }
 
@@ -420,6 +437,8 @@ mod tests {
             value: DbFilterValue::List(ids.iter().map(|s| (*s).to_owned()).collect()),
             column: None,
             relation: Some(relation_membership()),
+            ref_table: None,
+            or_group: None,
         }
     }
 
@@ -461,6 +480,8 @@ mod tests {
             value: DbFilterValue::Text("2024-01-01T00:00:00Z".to_owned()),
             column: Some(DbColumn::CreatedAt),
             relation: None,
+            ref_table: None,
+            or_group: None,
         };
         assert!(attributes_match_filters(
             &json!({ "created_at": "2024-06-01T12:00:00Z", "title": "x" }),
@@ -483,10 +504,60 @@ mod tests {
             value: DbFilterValue::Text("tag-1".to_owned()),
             column: None,
             relation: Some(relation_membership()),
+            ref_table: None,
+            or_group: None,
         };
         assert!(!attributes_match_filters(&json!({}), std::slice::from_ref(&filter)));
         assert!(attributes_match_filters(
             &json!({ "tags": ["tag-1"] }),
+            std::slice::from_ref(&filter)
+        ));
+    }
+
+    #[test]
+    fn or_group_matches_when_any_arm_matches() {
+        let filter = DbFilter {
+            field: "_or".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Eq,
+            value: DbFilterValue::None,
+            column: None,
+            relation: None,
+            ref_table: None,
+            or_group: Some(vec![eq_text("owner_id", "u1"), eq_text("status", "open")]),
+        };
+        assert!(attributes_match_filters(
+            &json!({ "owner_id": "u1", "status": "closed" }),
+            std::slice::from_ref(&filter)
+        ));
+        assert!(attributes_match_filters(
+            &json!({ "owner_id": "other", "status": "open" }),
+            std::slice::from_ref(&filter)
+        ));
+        assert!(!attributes_match_filters(
+            &json!({ "owner_id": "other", "status": "closed" }),
+            std::slice::from_ref(&filter)
+        ));
+    }
+
+    #[test]
+    fn ref_table_filters_fail_closed_without_sql() {
+        let filter = DbFilter {
+            field: "channel_id".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::In,
+            value: DbFilterValue::Text("user-1".to_owned()),
+            column: None,
+            relation: None,
+            ref_table: Some(crate::db::DbRefTableSubquery {
+                table: "memberships".to_owned(),
+                field: "channel_id".to_owned(),
+                claim_field: "user_id".to_owned(),
+            }),
+            or_group: None,
+        };
+        assert!(!attributes_match_filters(
+            &json!({ "channel_id": "ch-1" }),
             std::slice::from_ref(&filter)
         ));
     }

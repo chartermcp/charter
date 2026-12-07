@@ -16,6 +16,7 @@ mod store;
 mod sync;
 mod telemetry;
 pub mod types;
+mod validate;
 #[allow(clippy::wildcard_imports)] // re-export the leaf module
 pub use self::types::*;
 pub use diff::{
@@ -24,6 +25,7 @@ pub use diff::{
 };
 pub use references::{UndeclaredReferences, check_resource_references};
 pub use store::Store;
+pub use validate::validate_config_shapes;
 
 #[allow(clippy::wildcard_imports)] // re-export the leaf module
 pub use load::*;

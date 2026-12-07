@@ -173,6 +173,8 @@ fn impossible_filter() -> DbFilter {
         value: database::db::DbFilterValue::Text("__never__".to_owned()),
         column: None,
         relation: None,
+        ref_table: None,
+        or_group: None,
     }
 }
 
@@ -316,6 +318,8 @@ mod tests {
             value: DbFilterValue::Text(owner.to_owned()),
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         }
     }
 

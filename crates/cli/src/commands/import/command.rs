@@ -214,6 +214,10 @@ impl ImportArgs {
         let cfg = database::registry_config::from_path(path_str)
             .map_err(|e| config_error::render_config_error(e, format!("could not load the config at {path_str}")))?;
         check_resource_references(&cfg)?;
+        // Same shape checks apply uses: unsupported operators / unusable
+        // `refTable` must fail the dry run, not only `--apply`.
+        database::registry_config::validate_config_shapes(&cfg)
+            .map_err(|e| config_error::render_config_error(e, "invalid permission"))?;
 
         // Same guard as `resources delete`: never prompts, so this is safe
         // for scripts and agents. clap already requires --apply with --prune.

@@ -357,6 +357,8 @@ async fn list_children_by_fk(
         kind: FieldKind::Text,
         column: None,
         relation: None,
+        ref_table: None,
+        or_group: None,
     }];
     filters.extend(scope.iter().cloned());
     list_all_matching(db, table, filters).await
@@ -414,6 +416,8 @@ async fn list_children_by_fk_in(
         kind: FieldKind::Text,
         column: None,
         relation: None,
+        ref_table: None,
+        or_group: None,
     }];
     filters.extend(scope.iter().cloned());
     let rows = list_all_matching(db, table, filters).await?;

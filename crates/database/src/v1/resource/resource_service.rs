@@ -611,7 +611,9 @@ impl ResourceService {
         // The pre-image was already in scope (`load_writable_row`); this stops
         // the write moving the row *out* of it.
         let candidate = Value::Object(merged);
-        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate)).await?;
+        let scope_check = with_system_columns_for_scope(&candidate, &existing);
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&scope_check))
+            .await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
 
         // Capture membership before junction sync rewrites edges.
@@ -693,7 +695,9 @@ impl ResourceService {
         let virtuals = crate::registry::relation_provision::split_virtual_relations(&ctx.allowed_fields, &mut merged);
 
         let candidate = Value::Object(merged);
-        self.reject_out_of_scope(ctx, std::slice::from_ref(&candidate)).await?;
+        let scope_check = with_system_columns_for_scope(&candidate, &existing);
+        self.reject_out_of_scope(ctx, std::slice::from_ref(&scope_check))
+            .await?;
         let scope = scope_of(ctx).ok_or(ServiceError::NotFound)?;
         // Capture membership before junction sync rewrites edges.
         let before = self.lifecycle_image(resource_name, ctx, actor, existing.clone()).await;
@@ -1050,6 +1054,24 @@ fn stamp_lifecycle_system_columns(record: Record) -> Value {
     Value::Object(attrs)
 }
 
+/// Copy of a write candidate with system columns stamped for the scope
+/// pre-check. The stored `data` blob must not grow an `id` key, so replace /
+/// patch pass this copy to [`ResourceService::reject_out_of_scope`] only.
+///
+/// Create / import leave `id` unset: the synthetic SQL projects NULL, so an
+/// `id` + `refTable` arm fails closed while a sibling `_or` owner arm can still
+/// admit the row.
+fn with_system_columns_for_scope(attributes: &Value, existing: &Record) -> Value {
+    let mut attrs = match attributes {
+        Value::Object(map) => map.clone(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
+    };
+    attrs.insert("id".into(), json!(existing.id.to_string()));
+    attrs.insert("created_at".into(), json!(existing.created_at.to_rfc3339()));
+    attrs.insert("updated_at".into(), json!(existing.updated_at.to_rfc3339()));
+    Value::Object(attrs)
+}
+
 fn build_object(
     resource_name: &str,
     record: Record,
@@ -1197,11 +1219,16 @@ mod tests {
     use std::error::Error as StdError;
     use std::fmt;
 
+    use chrono::{TimeZone, Utc};
+    use serde_json::json;
     use sqlx::error::{DatabaseError as SqlxDatabaseError, ErrorKind};
+    use uuid::Uuid;
 
     use super::{
         DatabaseError, MAX_IMPORT_ROWS, ServiceError, exceeds_max_import_rows, map_query_error, map_write_error,
+        with_system_columns_for_scope,
     };
+    use crate::db::Record;
 
     #[test]
     fn accepts_row_count_at_the_max() {
@@ -1291,5 +1318,25 @@ mod tests {
             panic!("expected ResourceMissing, got {err:?}");
         };
         assert_eq!(resource, "lists");
+    }
+
+    #[test]
+    fn scope_check_copy_stamps_system_columns_without_mutating_write_payload() {
+        let id = Uuid::nil();
+        let existing = Record {
+            id,
+            created_at: Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap(),
+            updated_at: Utc.with_ymd_and_hms(2024, 6, 1, 12, 0, 0).unwrap(),
+            deleted_at: None,
+            data: json!({ "name": "Groceries" }),
+        };
+        let candidate = json!({ "name": "Groceries", "owner_id": "owner-1" });
+        let scoped = with_system_columns_for_scope(&candidate, &existing);
+        assert_eq!(candidate["owner_id"], "owner-1");
+        assert!(candidate.get("id").is_none(), "write payload must not gain id");
+        assert_eq!(scoped["id"], id.to_string());
+        assert_eq!(scoped["owner_id"], "owner-1");
+        assert!(scoped.get("created_at").is_some());
+        assert!(scoped.get("updated_at").is_some());
     }
 }

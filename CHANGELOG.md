@@ -8,10 +8,20 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- Added `refTable` on permission `in` / `nin` filters so a role can match membership in a related resource (`claimField` scopes the related rows).
+- Added `_or` groups inside one permission's `filters` so owner-or-member access stays a single `(resource, role, action)` row.
+
+### Changed
+
+- `charter import config` dry run now rejects unknown permission filter operators and invalid `refTable` / `_or` shapes the same way `--apply` does.
+
 ### Fixed
 
 - Fixed a bug where an `eq` permission check still required the client to send the field. Omitting a checked field on create now succeeds, and the claim or literal value is stored (including when the client sent a different UUID).
 - Fixed a bug where `charter serve` returned 500 `failed to list records` for a resource dropped by `charter import config --apply --prune` (or `charter resources delete`) while the process was still running. Those requests now return 404, detail `resource <name> does not exist`, and clear the resource cache. New resources from a concurrent import still need a restart before they are routed.
+- Fixed a bug where write scope checks errored on permission filters that named `id`, `created_at`, or `updated_at`, including owner-or-member `_or` clauses.
 
 ## [1.0.0-alpha.6] - 2026-12-01
 

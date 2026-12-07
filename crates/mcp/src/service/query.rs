@@ -95,6 +95,8 @@ impl FilterParam {
             value,
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         })
     }
 

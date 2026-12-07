@@ -34,6 +34,9 @@ pub const GENERATED_TRANSFORMS: &[&str] = &["slug", "lowercase", "uppercase", "t
 pub const RELATION_CARDINALITIES: &[&str] = &["many-to-one", "one-to-one", "one-to-many", "many-to-many"];
 
 /// Permission `filters` operators the row-level evaluator understands.
+///
+/// `_or` groups nested filter atoms with OR; nested `_or` is rejected.
+/// `refTable` is not an operator — it is an optional object on `in`/`nin`.
 pub const FILTER_OPERATORS: &[&str] = &[
     "eq",
     "neq",
@@ -45,6 +48,7 @@ pub const FILTER_OPERATORS: &[&str] = &[
     "nin",
     "is_null",
     "is_not_null",
+    "_or",
 ];
 
 /// Permission `checks` operators the write path applies.
@@ -265,58 +269,225 @@ pub fn check_permission_shape(
             }
         }
     }
-    check_constraint_array(v, "filters", filters, FILTER_OPERATORS, known_fields);
-    check_constraint_array(v, "checks", checks, CHECK_OPERATORS, known_fields);
+    check_constraint_array(
+        v,
+        "filters",
+        filters,
+        ConstraintOpts {
+            allowed_ops: FILTER_OPERATORS,
+            known_fields,
+            allow_ref_table: true,
+        },
+    );
+    check_constraint_array(
+        v,
+        "checks",
+        checks,
+        ConstraintOpts {
+            allowed_ops: CHECK_OPERATORS,
+            known_fields,
+            allow_ref_table: false,
+        },
+    );
 }
 
 fn is_known_permission_field(name: &str, known: &[&str]) -> bool {
     PERMISSION_ROW_COLUMNS.contains(&name) || known.contains(&name)
 }
 
-fn check_constraint_array(
-    v: &mut Validator,
-    prefix: &str,
-    entries: Option<&[Value]>,
-    allowed_ops: &[&str],
-    known_fields: Option<&[&str]>,
-) {
+#[derive(Clone, Copy)]
+struct ConstraintOpts<'a> {
+    allowed_ops: &'a [&'a str],
+    known_fields: Option<&'a [&'a str]>,
+    allow_ref_table: bool,
+}
+
+fn check_constraint_array(v: &mut Validator, prefix: &str, entries: Option<&[Value]>, opts: ConstraintOpts<'_>) {
     let Some(entries) = entries else {
         return;
     };
     for (i, entry) in entries.iter().enumerate() {
-        let Some(obj) = entry.as_object() else {
+        check_constraint_entry(v, &format!("{prefix}[{i}]"), entry, opts, false);
+    }
+}
+
+fn check_constraint_entry(v: &mut Validator, path: &str, entry: &Value, opts: ConstraintOpts<'_>, inside_or: bool) {
+    let Some(obj) = entry.as_object() else {
+        v.push(path, "invalid_value", "must be an object with a string `field` key");
+        return;
+    };
+    let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
+    if operator == "_or" {
+        check_or_group(v, path, obj, opts, inside_or);
+        return;
+    }
+    if !opts.allowed_ops.contains(&operator) {
+        v.push(
+            format!("{path}.operator"),
+            "invalid_value",
+            format!(
+                "`{operator}` is not supported; must be one of: {}",
+                opts.allowed_ops.join(", ")
+            ),
+        );
+    }
+    match obj.get("field").and_then(Value::as_str) {
+        Some(field) if !field.trim().is_empty() => {
+            if let Some(known) = opts.known_fields
+                && !is_known_permission_field(field, known)
+            {
+                v.push(
+                    format!("{path}.field"),
+                    "unknown_field",
+                    format!("`{field}` is not a field on this resource"),
+                );
+            }
+        }
+        Some(_) | None => v.push(format!("{path}.field"), "required", "field is required"),
+    }
+    if obj.contains_key("refTable") || obj.contains_key("ref_table") {
+        if opts.allow_ref_table {
+            check_ref_table_shape(v, path, obj, operator);
+        } else {
             v.push(
-                format!("{prefix}[{i}]"),
+                format!("{path}.refTable"),
                 "invalid_value",
-                "must be an object with a string `field` key",
+                "`refTable` is only valid on filters, not checks",
             );
-            continue;
-        };
-        match obj.get("field").and_then(Value::as_str) {
-            Some(field) if !field.trim().is_empty() => {
-                if let Some(known) = known_fields
-                    && !is_known_permission_field(field, known)
-                {
+        }
+    }
+}
+
+fn check_or_group(
+    v: &mut Validator,
+    path: &str,
+    obj: &serde_json::Map<String, Value>,
+    opts: ConstraintOpts<'_>,
+    inside_or: bool,
+) {
+    if inside_or {
+        v.push(
+            format!("{path}.operator"),
+            "invalid_value",
+            "`_or` cannot be nested inside another `_or`",
+        );
+        return;
+    }
+    if !opts.allowed_ops.contains(&"_or") {
+        v.push(
+            format!("{path}.operator"),
+            "invalid_value",
+            "`_or` is not supported on this constraint list",
+        );
+        return;
+    }
+    for forbidden in ["field", "claim", "value", "refTable", "ref_table"] {
+        if obj.contains_key(forbidden) {
+            v.push(
+                format!("{path}.{forbidden}"),
+                "invalid_value",
+                format!("`_or` groups must not set `{forbidden}`; put it on a nested filter"),
+            );
+        }
+    }
+    match obj.get("filters").and_then(Value::as_array) {
+        Some(nested) if !nested.is_empty() => {
+            for (j, nested_entry) in nested.iter().enumerate() {
+                check_constraint_entry(v, &format!("{path}.filters[{j}]"), nested_entry, opts, true);
+            }
+        }
+        Some(_) | None => v.push(
+            format!("{path}.filters"),
+            "required",
+            "`_or` requires a non-empty `filters` array",
+        ),
+    }
+}
+
+/// `refTable` must be usable by the evaluator: `in`/`nin` only, with `claim`,
+/// `claimField`, and no competing literal `value`.
+fn check_ref_table_shape(v: &mut Validator, path: &str, obj: &serde_json::Map<String, Value>, operator: &str) {
+    let Some(raw) = obj.get("refTable").or_else(|| obj.get("ref_table")) else {
+        return;
+    };
+    let rt_path = if obj.contains_key("refTable") {
+        format!("{path}.refTable")
+    } else {
+        format!("{path}.ref_table")
+    };
+    if !matches!(operator, "in" | "nin") {
+        v.push(
+            rt_path.clone(),
+            "invalid_value",
+            "`refTable` is only valid with operator `in` or `nin`",
+        );
+    }
+    if obj.contains_key("value") {
+        v.push(
+            format!("{path}.value"),
+            "invalid_value",
+            "`refTable` filters must use `claim`, not `value`",
+        );
+    }
+    match obj.get("claim").and_then(Value::as_str) {
+        Some(claim) if !claim.trim().is_empty() => {}
+        Some(_) | None => v.push(
+            format!("{path}.claim"),
+            "required",
+            "`refTable` requires a `claim` to scope the related rows",
+        ),
+    }
+    let Some(rt) = raw.as_object() else {
+        v.push(
+            rt_path,
+            "invalid_value",
+            "must be an object with `table`, `field`, and `claimField`",
+        );
+        return;
+    };
+    for key in ["table", "field"] {
+        match rt.get(key).and_then(Value::as_str) {
+            Some(s) if !s.trim().is_empty() => {
+                if !crate::db::is_safe_field_name(s.trim()) {
                     v.push(
-                        format!("{prefix}[{i}].field"),
-                        "unknown_field",
-                        format!("`{field}` is not a field on this resource"),
+                        format!("{rt_path}.{key}"),
+                        "invalid_value",
+                        format!("`{s}` is not a safe identifier"),
                     );
                 }
             }
-            Some(_) | None => v.push(format!("{prefix}[{i}].field"), "required", "field is required"),
+            Some(_) | None => v.push(format!("{rt_path}.{key}"), "required", format!("`{key}` is required")),
         }
-        let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
-        if !allowed_ops.contains(&operator) {
-            v.push(
-                format!("{prefix}[{i}].operator"),
-                "invalid_value",
-                format!(
-                    "`{operator}` is not supported; must be one of: {}",
-                    allowed_ops.join(", ")
-                ),
-            );
+    }
+    if let Some(table) = rt.get("table").and_then(Value::as_str).map(str::trim)
+        && (table.starts_with(crate::db::RESERVED_TABLE_PREFIX)
+            || table.starts_with(crate::db::RELATION_JUNCTION_PREFIX))
+    {
+        v.push(
+            format!("{rt_path}.table"),
+            "invalid_value",
+            format!("`{table}` uses a reserved table prefix"),
+        );
+    }
+    match rt
+        .get("claimField")
+        .or_else(|| rt.get("claim_field"))
+        .and_then(Value::as_str)
+    {
+        Some(s) if !s.trim().is_empty() => {
+            if !crate::db::is_safe_field_name(s.trim()) {
+                v.push(
+                    format!("{rt_path}.claimField"),
+                    "invalid_value",
+                    format!("`{s}` is not a safe identifier"),
+                );
+            }
         }
+        Some(_) | None => v.push(
+            format!("{rt_path}.claimField"),
+            "required",
+            "`claimField` is required (related-row column compared to the claim)",
+        ),
     }
 }
 

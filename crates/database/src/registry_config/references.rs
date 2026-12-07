@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use serde_json::Value;
+
 use crate::registry_config::types::Config;
 
 /// A config file points at a resource or field it never declares.
@@ -59,6 +61,20 @@ pub fn check_resource_references(cfg: &Config) -> Result<(), UndeclaredReference
                     )
                 }),
         )
+        .chain(cfg.permissions.iter().flat_map(|p| {
+            collect_ref_table_tables(&p.filters)
+                .into_iter()
+                .filter(|table| !declared_resources.contains(table.as_str()))
+                .map(move |table| {
+                    format!(
+                        "permission `{} {} {}` refTable needs resource `{}`",
+                        p.resource_name,
+                        p.role,
+                        p.action.as_str(),
+                        table
+                    )
+                })
+        }))
         .collect();
 
     if orphans.is_empty() {
@@ -67,5 +83,32 @@ pub fn check_resource_references(cfg: &Config) -> Result<(), UndeclaredReference
         Err(UndeclaredReferences {
             details: orphans.join("\n"),
         })
+    }
+}
+
+fn collect_ref_table_tables(filters: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in filters {
+        collect_ref_table_tables_in(entry, &mut out);
+    }
+    out
+}
+
+fn collect_ref_table_tables_in(entry: &Value, out: &mut Vec<String>) {
+    let Some(obj) = entry.as_object() else {
+        return;
+    };
+    if let Some(rt) = obj
+        .get("refTable")
+        .or_else(|| obj.get("ref_table"))
+        .and_then(Value::as_object)
+        && let Some(table) = rt.get("table").and_then(Value::as_str)
+    {
+        out.push(table.to_owned());
+    }
+    if let Some(nested) = obj.get("filters").and_then(Value::as_array) {
+        for child in nested {
+            collect_ref_table_tables_in(child, out);
+        }
     }
 }

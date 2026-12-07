@@ -124,8 +124,7 @@ type ExistingWebhook = (
 /// The reference check and webhook range check run first, so a file that
 /// cannot be applied leaves the database untouched.
 pub(crate) async fn reconcile(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<ReconcileReport> {
-    crate::registry_config::check_resource_references(cfg)?;
-    cfg.validate_webhooks()?;
+    // `import` runs the reference + shape checks before any write.
     let import = import(pool, cfg, telemetry).await?;
     let prune = prune(pool, cfg, telemetry).await?;
     let fields_removed = delete_absent_fields(pool, cfg, telemetry).await?;
@@ -142,6 +141,9 @@ pub(crate) async fn reconcile(pool: &Pool, cfg: &Config, telemetry: &otel::Handl
 /// Upsert order is fields → resources → bindings → permissions → webhooks.
 /// Outcomes use a portable read-then-write (no Postgres `xmax`).
 pub(crate) async fn import(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<ImportReport> {
+    crate::registry_config::check_resource_references(cfg)?;
+    crate::registry_config::validate_config_shapes(cfg)?;
+
     let mut field_ids: HashMap<String, Uuid> = HashMap::new();
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
     let mut changes: Vec<Change> = Vec::new();

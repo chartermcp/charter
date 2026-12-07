@@ -307,6 +307,8 @@ fn parse_filter(
                 value: v,
                 column: Some(column),
                 relation: None,
+                ref_table: None,
+                or_group: None,
             }),
             Err(detail) => state.push_err(key, codes::INVALID_VALUE, detail),
         }
@@ -366,6 +368,8 @@ fn parse_filter(
             value: v,
             column: None,
             relation,
+            ref_table: None,
+            or_group: None,
         }),
         Err(detail) => state.push_err(key, codes::INVALID_VALUE, detail),
     }

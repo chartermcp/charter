@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::db::list_query::is_safe_field_name;
 
 use crate::db::list_query::{
-    DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead, DbRelationMembership,
-    DbSort, FieldKind,
+    DbColumn, DbDirection, DbFilter, DbFilterOp, DbFilterValue, DbInclude, DbListQuery, DbRead, DbRefTableSubquery,
+    DbRelationMembership, DbSort, FieldKind,
 };
 
 use crate::db::{DatabaseError as Error, DatabaseResult as Result, ReadPage, ReadRow, Record, safe_table_name};
@@ -85,9 +85,34 @@ const fn scalar_cast_for(kind: FieldKind) -> &'static str {
 /// row instead of the filtered set.
 fn push_filter(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -> Result<()> {
     qb.push(" AND ");
+    push_filter_expr(qb, filter, data)
+}
+
+/// Render one filter predicate without a leading ` AND ` (used by `_or` arms).
+fn push_filter_expr(qb: &mut QueryBuilder<Postgres>, filter: &DbFilter, data: &str) -> Result<()> {
+    if let Some(group) = &filter.or_group {
+        if group.is_empty() {
+            // An empty OR matches nothing — keep the query fail-closed.
+            qb.push("FALSE");
+            return Ok(());
+        }
+        qb.push("(");
+        for (i, arm) in group.iter().enumerate() {
+            if i > 0 {
+                qb.push(" OR ");
+            }
+            push_filter_expr(qb, arm, data)?;
+        }
+        qb.push(")");
+        return Ok(());
+    }
 
     if let Some(rel) = &filter.relation {
         return push_relation_filter(qb, filter, data, rel);
+    }
+
+    if let Some(ref_table) = &filter.ref_table {
+        return push_ref_table_filter(qb, filter, data, ref_table);
     }
 
     if let Some(column) = filter.column {
@@ -199,6 +224,74 @@ fn parent_id_sql(data: &str) -> String {
         Some((prefix, _)) => format!("{prefix}.id"),
         None => "id".to_owned(),
     }
+}
+
+/// Permission `refTable`: `field IN/NIN (SELECT ref.field FROM ref.table WHERE
+/// ref.claim_field = <claim>)`. Soft-deleted related rows are excluded.
+fn push_ref_table_filter(
+    qb: &mut QueryBuilder<Postgres>,
+    filter: &DbFilter,
+    data: &str,
+    ref_table: &DbRefTableSubquery,
+) -> Result<()> {
+    if !is_safe_field_name(&ref_table.field) || !is_safe_field_name(&ref_table.claim_field) {
+        return Err(Error::InvalidJsonKey(filter.field.clone()));
+    }
+    let table = safe_table_name(&ref_table.table);
+    if table != ref_table.table || !is_safe_field_name(&ref_table.table) {
+        return Err(Error::InvalidJsonKey(ref_table.table.clone()));
+    }
+    if table.starts_with(crate::db::RESERVED_TABLE_PREFIX) || table.starts_with(crate::db::RELATION_JUNCTION_PREFIX) {
+        return Err(Error::InvalidJsonKey(ref_table.table.clone()));
+    }
+
+    // Compare as text: both the parent accessor and the related `data->>` values
+    // are text, matching how `in` lists bind UUID/string claims today.
+    let accessor = filter
+        .column
+        .map_or_else(|| text_accessor(data, &filter.field), |column| column_sql(data, column));
+
+    let DbFilterValue::Text(claim) = &filter.value else {
+        return Err(Error::InvalidJsonKey(filter.field.clone()));
+    };
+
+    match filter.op {
+        DbFilterOp::In => {
+            qb.push(&accessor).push(" IN (");
+            push_ref_table_select(qb, &table, ref_table, claim);
+            qb.push(")");
+        }
+        DbFilterOp::Nin => {
+            // Mirror list `Nin` (`<> ALL`): NULL / missing parent values do not match.
+            qb.push(&accessor).push(" <> ALL (ARRAY(");
+            push_ref_table_select(qb, &table, ref_table, claim);
+            qb.push(")::text[])");
+        }
+        DbFilterOp::Eq
+        | DbFilterOp::Neq
+        | DbFilterOp::Gt
+        | DbFilterOp::Gte
+        | DbFilterOp::Lt
+        | DbFilterOp::Lte
+        | DbFilterOp::IsNull
+        | DbFilterOp::IsNotNull
+        | DbFilterOp::Like
+        | DbFilterOp::ILike
+        | DbFilterOp::Contains
+        | DbFilterOp::StartsWith
+        | DbFilterOp::EndsWith => {
+            return Err(Error::InvalidJsonKey(filter.field.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn push_ref_table_select(qb: &mut QueryBuilder<Postgres>, table: &str, ref_table: &DbRefTableSubquery, claim: &str) {
+    qb.push(format!(
+        r#"SELECT j.data->>'{}' FROM "{}" j WHERE j.deleted_at IS NULL AND j.data->>'{}' IS NOT NULL AND j.data->>'{}' = "#,
+        ref_table.field, table, ref_table.field, ref_table.claim_field,
+    ));
+    qb.push_bind(claim.to_owned());
 }
 
 /// Membership against a junction / child table for virtual to-many relations.
@@ -421,7 +514,23 @@ fn push_filters(qb: &mut QueryBuilder<Postgres>, filters: &[DbFilter], data: &st
 
 fn check_field_names(filters: &[DbFilter]) -> Result<()> {
     for filter in filters {
-        if !is_safe_field_name(&filter.field) {
+        check_filter_names(filter)?;
+    }
+    Ok(())
+}
+
+fn check_filter_names(filter: &DbFilter) -> Result<()> {
+    if let Some(group) = &filter.or_group {
+        for arm in group {
+            check_filter_names(arm)?;
+        }
+        return Ok(());
+    }
+    if !is_safe_field_name(&filter.field) {
+        return Err(Error::InvalidJsonKey(filter.field.clone()));
+    }
+    if let Some(rt) = &filter.ref_table {
+        if !is_safe_field_name(&rt.table) || !is_safe_field_name(&rt.field) || !is_safe_field_name(&rt.claim_field) {
             return Err(Error::InvalidJsonKey(filter.field.clone()));
         }
     }
@@ -521,6 +630,26 @@ pub(crate) async fn run_delete(pool: &sqlx::PgPool, table: &str, id: Uuid, scope
     Ok(result.rows_affected() > 0)
 }
 
+/// Project system columns beside `data` so permission filters on `id` /
+/// `created_at` / `updated_at` (including `_or` / `refTable`) render the same
+/// way they do against a real resource row. Values come from the candidate
+/// JSON when present; otherwise the columns are NULL and those atoms fail
+/// closed without aborting the statement.
+const SCOPE_CANDIDATE_PROJECTION: &str = r"
+    c AS data,
+    NULLIF(c->>'id', '') AS id,
+    CASE
+      WHEN c ? 'created_at' AND jsonb_typeof(c->'created_at') = 'string'
+        THEN NULLIF(c->>'created_at', '')::timestamptz
+      ELSE NULL
+    END AS created_at,
+    CASE
+      WHEN c ? 'updated_at' AND jsonb_typeof(c->'updated_at') = 'string'
+        THEN NULLIF(c->>'updated_at', '')::timestamptz
+      ELSE NULL
+    END AS updated_at
+";
+
 /// Evaluate `scope` against a `data` blob that hasn't been stored yet, using
 /// the same predicates the read path renders.
 pub(crate) async fn run_scope_admits(
@@ -534,8 +663,10 @@ pub(crate) async fn run_scope_admits(
     check_field_names(scope)?;
 
     let mut qb = QueryBuilder::<Postgres>::new("SELECT EXISTS (SELECT 1 FROM (SELECT ");
+    qb.push(SCOPE_CANDIDATE_PROJECTION);
+    qb.push(" FROM (SELECT ");
     qb.push_bind(candidate.to_string());
-    qb.push("::jsonb AS data) t WHERE TRUE");
+    qb.push("::jsonb AS c) s) t WHERE TRUE");
     push_filters(&mut qb, scope, "data")?;
     qb.push(")");
 
@@ -563,9 +694,11 @@ pub(crate) async fn run_scope_rejects_any(
     let packed =
         serde_json::to_string(candidates).map_err(|err| Error::Internal(format!("packing scope candidates: {err}")))?;
 
-    let mut qb = QueryBuilder::<Postgres>::new("SELECT MIN(e.ord) FROM jsonb_array_elements(");
+    let mut qb = QueryBuilder::<Postgres>::new("SELECT MIN(t.ord) FROM (SELECT ");
+    qb.push(SCOPE_CANDIDATE_PROJECTION);
+    qb.push(", e.ord AS ord FROM jsonb_array_elements(");
     qb.push_bind(packed);
-    qb.push("::jsonb) WITH ORDINALITY AS e(data, ord) WHERE (TRUE");
+    qb.push("::jsonb) WITH ORDINALITY AS e(c, ord)) t WHERE (TRUE");
     push_filters(&mut qb, scope, "data")?;
     qb.push(") IS NOT TRUE");
 
@@ -788,7 +921,143 @@ mod tests {
             value,
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         }
+    }
+
+    fn scope_admits_sql(candidate: &serde_json::Value, scope: &[DbFilter]) -> String {
+        let mut qb = QueryBuilder::<Postgres>::new("SELECT EXISTS (SELECT 1 FROM (SELECT ");
+        qb.push(SCOPE_CANDIDATE_PROJECTION);
+        qb.push(" FROM (SELECT ");
+        qb.push_bind(candidate.to_string());
+        qb.push("::jsonb AS c) s) t WHERE TRUE");
+        push_filters(&mut qb, scope, "data").expect("scope filters render");
+        qb.push(")");
+        qb.into_sql().as_str().to_owned()
+    }
+
+    fn owner_or_member_scope(owner: &str, member: &str) -> Vec<DbFilter> {
+        vec![DbFilter {
+            field: "_or".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Eq,
+            value: DbFilterValue::None,
+            column: None,
+            relation: None,
+            ref_table: None,
+            or_group: Some(vec![
+                DbFilter {
+                    field: "owner_id".to_owned(),
+                    kind: FieldKind::Text,
+                    op: DbFilterOp::Eq,
+                    value: DbFilterValue::Text(owner.to_owned()),
+                    column: None,
+                    relation: None,
+                    ref_table: None,
+                    or_group: None,
+                },
+                DbFilter {
+                    field: "id".to_owned(),
+                    kind: FieldKind::Text,
+                    op: DbFilterOp::In,
+                    value: DbFilterValue::Text(member.to_owned()),
+                    column: Some(DbColumn::Id),
+                    relation: None,
+                    ref_table: Some(DbRefTableSubquery {
+                        table: "memberships".to_owned(),
+                        field: "list_id".to_owned(),
+                        claim_field: "user_id".to_owned(),
+                    }),
+                    or_group: None,
+                },
+            ]),
+        }]
+    }
+
+    #[test]
+    fn scope_precheck_sql_projects_system_columns_beside_data() {
+        let sql = scope_admits_sql(&serde_json::json!({ "owner_id": "u1" }), &[]);
+        assert!(sql.contains("AS id"), "{sql}");
+        assert!(sql.contains("AS created_at"), "{sql}");
+        assert!(sql.contains("AS updated_at"), "{sql}");
+        assert!(sql.contains("AS data") || sql.contains("c AS data"), "{sql}");
+    }
+
+    #[test]
+    fn scope_precheck_sql_renders_owner_or_member_id_ref_table() {
+        let scope = owner_or_member_scope("owner-1", "member-1");
+        let sql = scope_admits_sql(
+            &serde_json::json!({
+                "owner_id": "owner-1",
+                "id": "11111111-1111-4111-8111-111111111111"
+            }),
+            &scope,
+        );
+        // Real-column accessor for the membership arm, not a missing bare table.
+        assert!(
+            sql.contains("id::text IN (") || sql.contains("t.id::text IN ("),
+            "{sql}"
+        );
+        assert!(sql.contains(r#"FROM "memberships" j"#), "{sql}");
+        assert!(sql.contains("owner_id"), "{sql}");
+        assert!(sql.contains(" OR "), "{sql}");
+    }
+
+    #[test]
+    fn ref_table_in_renders_a_subquery() {
+        let f = DbFilter {
+            field: "channel_id".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::In,
+            value: DbFilterValue::Text("user-1".to_owned()),
+            column: None,
+            relation: None,
+            ref_table: Some(DbRefTableSubquery {
+                table: "memberships".to_owned(),
+                field: "channel_id".to_owned(),
+                claim_field: "user_id".to_owned(),
+            }),
+            or_group: None,
+        };
+        let sql = rendered(&f);
+        assert!(
+            sql.contains(r#"IN (SELECT j.data->>'channel_id' FROM "memberships" j WHERE j.deleted_at IS NULL"#),
+            "{sql}"
+        );
+        assert!(sql.contains("j.data->>'user_id' = "), "{sql}");
+    }
+
+    #[test]
+    fn or_group_renders_parenthesized_or() {
+        let f = DbFilter {
+            field: "_or".to_owned(),
+            kind: FieldKind::Text,
+            op: DbFilterOp::Eq,
+            value: DbFilterValue::None,
+            column: None,
+            relation: None,
+            ref_table: None,
+            or_group: Some(vec![
+                DbFilter::data(
+                    "owner_id",
+                    FieldKind::Text,
+                    DbFilterOp::Eq,
+                    DbFilterValue::Text("u1".into()),
+                ),
+                DbFilter::data(
+                    "status",
+                    FieldKind::Text,
+                    DbFilterOp::Eq,
+                    DbFilterValue::Text("open".into()),
+                ),
+            ]),
+        };
+        let sql = rendered(&f);
+        assert!(sql.contains(" AND ("), "{sql}");
+        assert!(sql.contains(" OR "), "{sql}");
+        assert!(sql.contains("owner_id"), "{sql}");
+        assert!(sql.contains("status"), "{sql}");
     }
 
     #[test]
@@ -928,6 +1197,8 @@ mod tests {
             value: DbFilterValue::Text("draft".to_owned()),
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         };
         assert!(check_field_names(std::slice::from_ref(&f)).is_err());
     }
@@ -961,6 +1232,8 @@ mod tests {
                         value: DbFilterValue::Text("abc".to_owned()),
                         column: None,
                         relation: None,
+                        ref_table: None,
+                        or_group: None,
                     }],
                     blocked: false,
                     fields: vec!["name".to_owned()],
@@ -1074,6 +1347,8 @@ mod tests {
                 source_key: "items_id".to_owned(),
                 target_key: Some("tags_id".to_owned()),
             }),
+            ref_table: None,
+            or_group: None,
         };
         let sql = rendered(&f);
         assert!(sql.contains("EXISTS ("), "{sql}");

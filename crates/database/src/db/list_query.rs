@@ -194,6 +194,21 @@ pub struct DbRelationMembership {
     pub target_key: Option<String>,
 }
 
+/// Related-table `IN`/`NIN` subquery from a permission `refTable`.
+///
+/// Renders as `field IN (SELECT ref.field FROM ref.table WHERE ref.claim_field
+/// = <resolved claim>)` for membership checks (for example channels via
+/// `memberships`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbRefTableSubquery {
+    /// Related resource / data table name (already identifier-safe).
+    pub table: String,
+    /// JSON key selected from the related row (`SELECT data->>'field'`).
+    pub field: String,
+    /// JSON key on the related row compared to the resolved claim value.
+    pub claim_field: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct DbFilter {
     pub field: String,
@@ -204,6 +219,12 @@ pub struct DbFilter {
     pub column: Option<DbColumn>,
     /// When set, evaluate membership via a related table (virtual relations).
     pub relation: Option<DbRelationMembership>,
+    /// When set with `In`/`Nin`, compare against a related-table subquery
+    /// instead of a bound list (`permission` `refTable`).
+    pub ref_table: Option<DbRefTableSubquery>,
+    /// When set, this entry is an `_or` group: the sibling filters are OR'd
+    /// and the outer `field`/`op`/`value` are unused placeholders.
+    pub or_group: Option<Vec<Self>>,
 }
 
 impl DbFilter {
@@ -217,6 +238,8 @@ impl DbFilter {
             value,
             column: None,
             relation: None,
+            ref_table: None,
+            or_group: None,
         }
     }
 }
@@ -296,11 +319,13 @@ pub struct DbRead {
     pub with_total: bool,
 }
 
-/// Whitelist check for any field name inlined into a SQL fragment like
-/// `data->>'name'`: must start with a letter/underscore, then alphanumerics
-/// or underscores. A failure here means a bug upstream, not user input —
-/// the parser layer should already have validated against the field registry.
-pub(crate) fn is_safe_field_name(name: &str) -> bool {
+/// True when `name` is safe to inline into SQL as a JSON key / identifier.
+///
+/// Must start with a letter or underscore, then alphanumerics or underscores.
+/// A failure here is usually a bug upstream — the parser should already have
+/// validated against the field registry.
+#[must_use]
+pub fn is_safe_field_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
