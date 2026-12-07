@@ -406,6 +406,7 @@ mod tests {
                 field: "id".to_owned(),
                 cardinality: Cardinality::ManyToOne,
                 name: None,
+                on_delete: crate::db::OnDelete::Cascade,
             })
         );
     }

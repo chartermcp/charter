@@ -41,6 +41,58 @@ pub enum Cardinality {
     Unknown(String),
 }
 
+/// Soft-delete policy for the related (target) row of a local-FK relation.
+///
+/// Declared as `relations.onDelete` in config. Omitting the key is
+/// [`OnDelete::Cascade`]. `Unknown` keeps an invalid wire value for
+/// [`crate::registry::rules::check_field_shape`] to reject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnDelete {
+    /// Soft-delete every live row whose FK points at the deleted target.
+    Cascade,
+    /// Refuse the target delete while live dependents exist (HTTP 409).
+    Restrict,
+    /// Leave dependents alone (pre-cascade default).
+    None,
+    Unknown(String),
+}
+
+impl OnDelete {
+    /// Parse a wire `onDelete` value. `None` means the key was omitted → cascade.
+    #[must_use]
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw {
+            None | Some("cascade") => Self::Cascade,
+            Some("restrict") => Self::Restrict,
+            Some("none") => Self::None,
+            Some(other) => Self::Unknown(other.to_owned()),
+        }
+    }
+
+    /// Wire label, or `None` when this is the default (cascade) so exports can omit it.
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Cascade => None,
+            Self::Restrict => Some("restrict"),
+            Self::None => Some("none"),
+            Self::Unknown(other) => Some(other.as_str()),
+        }
+    }
+
+    /// True when deleting the target should soft-delete dependents.
+    #[must_use]
+    pub const fn cascades(&self) -> bool {
+        matches!(self, Self::Cascade)
+    }
+
+    /// True when deleting the target must fail while dependents exist.
+    #[must_use]
+    pub const fn restricts(&self) -> bool {
+        matches!(self, Self::Restrict)
+    }
+}
+
 impl Cardinality {
     /// True when this resource stores a single foreign-key UUID in `data`.
     #[must_use]
@@ -75,6 +127,8 @@ pub struct RelationConfig {
     pub cardinality: Cardinality,
     /// Optional include alias (`?include=author` instead of the field name).
     pub name: Option<String>,
+    /// Soft-delete policy when the related row is deleted. Defaults to cascade.
+    pub on_delete: OnDelete,
 }
 
 /// Parse `relations` if `field_type` is `relation`; `None` if not, or if the
@@ -96,11 +150,17 @@ pub(crate) fn relation_config(field_type: &str, relations: Option<&Value>) -> Op
         Some(other) => Cardinality::Unknown(other.to_owned()),
         None => return None,
     };
+    // Accept camelCase (config/TOML) and snake_case (older hand-written JSON).
+    let on_delete_raw = obj
+        .get("onDelete")
+        .or_else(|| obj.get("on_delete"))
+        .and_then(Value::as_str);
     Some(RelationConfig {
         resource,
         field,
         cardinality,
         name: obj.get("name").and_then(Value::as_str).map(str::to_owned),
+        on_delete: OnDelete::parse(on_delete_raw),
     })
 }
 
@@ -328,7 +388,7 @@ impl Fields {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cardinality, FieldRow, RelationConfig};
+    use super::{Cardinality, FieldRow, OnDelete, RelationConfig};
     use chrono::Utc;
     use serde_json::json;
     use uuid::Uuid;
@@ -361,6 +421,7 @@ mod tests {
                 field: "id".to_owned(),
                 cardinality: Cardinality::ManyToOne,
                 name: None,
+                on_delete: OnDelete::Cascade,
             })
         );
     }
@@ -378,7 +439,47 @@ mod tests {
                 field: "id".to_owned(),
                 cardinality: Cardinality::OneToOne,
                 name: None,
+                on_delete: OnDelete::Cascade,
             })
+        );
+    }
+
+    #[test]
+    fn parses_on_delete_none_and_restrict() {
+        let none = relation_row(
+            "relation",
+            Some(json!({
+                "resource": "channels",
+                "type": "many-to-one",
+                "onDelete": "none"
+            })),
+        );
+        assert_eq!(none.relation().expect("parses").on_delete, OnDelete::None);
+
+        let restrict = relation_row(
+            "relation",
+            Some(json!({
+                "resource": "channels",
+                "type": "many-to-one",
+                "on_delete": "restrict"
+            })),
+        );
+        assert_eq!(restrict.relation().expect("parses").on_delete, OnDelete::Restrict);
+    }
+
+    #[test]
+    fn unknown_on_delete_kept_for_diagnostics() {
+        let f = relation_row(
+            "relation",
+            Some(json!({
+                "resource": "channels",
+                "type": "many-to-one",
+                "onDelete": "setNull"
+            })),
+        );
+        assert_eq!(
+            f.relation().expect("parses").on_delete,
+            OnDelete::Unknown("setNull".to_owned())
         );
     }
 

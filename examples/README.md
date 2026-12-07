@@ -174,9 +174,9 @@ relations = { resource = "auth_users", type = "many-to-one", name = "author" }
 
 Relation checks and `?include=author` load that account. Attributes default to `name` for role `user` (seeded Read). Add `email` to the permission `fields` list to opt in. `GET /v1/auth_users` is refused; fetch by id or include only. An app may still declare its own `users` resource for profiles — that name is not reserved. The example files still use `type = "uuid"` for caller ids; switching them to `auth_users` is optional.
 
-### Deletes do not cascade
+### Soft-delete cascade (default)
 
-`DELETE /v1/channels/<id>` returned 204. `GET /v1/channels/<id>` then returned 404. `GET /v1/messages?channel_id__eq=<id>` still returned `total` 2. Soft-delete does not remove messages that point at the channel. The todos page deletes items with `list_id__eq` before it deletes the list. “Delete my data” cannot remove other people’s messages in a channel you created, because that delete is author-scoped and the channel delete does not cascade.
+Deleting a parent now soft-deletes live many-to-one / one-to-one rows that point at it (`onDelete` omitted or `cascade`), in the same transaction, without a separate child delete permission. `GET /v1/messages?channel_id__eq=<id>` after `DELETE /v1/channels/<id>` returns `total` 0. Set `onDelete = "none"` on the child relation to keep the old orphan behavior, or `onDelete = "restrict"` to refuse the parent delete with 409 `bound` while dependents exist. Cascades that would soft-delete more than 10,000 related rows fail with 409 `conflict` and roll back. The todos page no longer needs to delete items before the list once `list_id` uses the default.
 
 ### Cookie, CORS, and a second import while serve is running
 

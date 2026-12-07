@@ -143,6 +143,7 @@ mod tests {
                 field: "id".to_owned(),
                 ty: "many-to-one".to_owned(),
                 name: Some("author".to_owned()),
+                on_delete: None,
             }),
         };
         let input = super::field_input(&f);

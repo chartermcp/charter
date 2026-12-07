@@ -130,6 +130,11 @@ pub struct Relation {
     pub ty: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Soft-delete policy when the related row is deleted. Omit (or
+    /// `"cascade"`) soft-deletes rows that point at it. `"restrict"` refuses
+    /// the parent delete. `"none"` leaves children alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_delete: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -139,6 +139,24 @@ pub trait Transaction: Send {
     /// Commit the transaction. After this — or on drop without committing — the
     /// handle is spent and further calls return [`DatabaseError::Internal`].
     async fn commit(&mut self) -> DatabaseResult<()>;
+
+    /// `SELECT … FOR UPDATE` a live row that still matches `scope`. Default
+    /// backends without a scoped lock return [`DatabaseError::Internal`].
+    async fn lock_live_scoped(&mut self, table: &str, id: Uuid, scope: &[DbFilter]) -> DatabaseResult<bool> {
+        let _ = (table, id, scope);
+        Err(DatabaseError::Internal(
+            "scoped row lock is not supported by this backend".to_owned(),
+        ))
+    }
+
+    /// Soft-delete a live row that still matches `scope`. Default backends
+    /// without a scoped delete return [`DatabaseError::Internal`].
+    async fn soft_delete_scoped(&mut self, table: &str, id: Uuid, scope: &[DbFilter]) -> DatabaseResult<bool> {
+        let _ = (table, id, scope);
+        Err(DatabaseError::Internal(
+            "scoped soft-delete is not supported by this backend".to_owned(),
+        ))
+    }
 }
 
 /// Ergonomic, typed layer over [`Database::execute`]. Split out because a

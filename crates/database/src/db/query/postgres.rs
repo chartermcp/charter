@@ -617,7 +617,10 @@ pub(crate) async fn run_update(
 }
 
 /// Soft-delete a live row, but only for a row that also satisfies `scope`.
-pub(crate) async fn run_delete(pool: &sqlx::PgPool, table: &str, id: Uuid, scope: &[DbFilter]) -> Result<bool> {
+pub(crate) async fn run_delete<'e, E>(executor: E, table: &str, id: Uuid, scope: &[DbFilter]) -> Result<bool>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
     let t = safe_table_name(table);
     check_field_names(scope)?;
 
@@ -626,8 +629,28 @@ pub(crate) async fn run_delete(pool: &sqlx::PgPool, table: &str, id: Uuid, scope
     qb.push(" AND deleted_at IS NULL");
     push_filters(&mut qb, scope, "data")?;
 
-    let result = qb.build().execute(pool).await?;
+    let result = qb.build().execute(executor).await?;
     Ok(result.rows_affected() > 0)
+}
+
+/// `SELECT … FOR UPDATE` a live row that still matches `scope`. Returns
+/// `false` when the row is missing, soft-deleted, or outside `scope` — the
+/// same outcomes [`run_delete`] refuses to write.
+pub(crate) async fn run_lock_live<'e, E>(executor: E, table: &str, id: Uuid, scope: &[DbFilter]) -> Result<bool>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let t = safe_table_name(table);
+    check_field_names(scope)?;
+
+    let mut qb = QueryBuilder::<Postgres>::new(format!(r#"SELECT id FROM "{t}" WHERE id = "#));
+    qb.push_bind(id);
+    qb.push(" AND deleted_at IS NULL");
+    push_filters(&mut qb, scope, "data")?;
+    qb.push(" FOR UPDATE");
+
+    let row = qb.build().fetch_optional(executor).await?;
+    Ok(row.is_some())
 }
 
 /// Project system columns beside `data` so permission filters on `id` /

@@ -51,7 +51,7 @@ pub use crate::{
     AUTH_USERS_RESOURCE, ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RELATION_JUNCTION_PREFIX,
     RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, connect, is_auth_users_resource,
 };
-pub use fields::{Cardinality, CreateField, FieldRow, Fields, RelationConfig, UpdateField};
+pub use fields::{Cardinality, CreateField, FieldRow, Fields, OnDelete, RelationConfig, UpdateField};
 pub use imports::{
     CreateCsvImport, CreateCsvImportRow, CsvImportRow, CsvImportRowStatus, CsvImportRowUpdate, CsvImportRows,
     CsvImportRowsFilter, CsvImportRun, CsvImportStatus, CsvImports,

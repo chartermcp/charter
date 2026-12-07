@@ -1632,6 +1632,16 @@ fn map_service(err: ServiceError) -> ConsoleError {
         }
         ServiceError::TypeMismatch { resource } => ConsoleError::Invalid(format!("`data.type` must be `{resource}`")),
         ServiceError::Forbidden { detail } => ConsoleError::Invalid(detail.to_owned()),
+        ServiceError::DeleteRestricted {
+            parent_resource,
+            child_resource,
+            child_field,
+        } => ConsoleError::Invalid(format!(
+            "cannot delete `{parent_resource}` while `{child_resource}` rows reference it via `{child_field}`"
+        )),
+        ServiceError::CascadeLimit { limit } => ConsoleError::Invalid(format!(
+            "delete cascade would soft-delete more than {limit} related rows"
+        )),
         ServiceError::Db(_) => {
             ConsoleError::Invalid("That value conflicts with a record that already exists.".to_owned())
         }

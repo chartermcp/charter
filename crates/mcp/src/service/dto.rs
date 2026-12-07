@@ -217,16 +217,26 @@ pub struct RelationParam {
     /// Cardinality: `many-to-one`, `one-to-one`, `one-to-many`, or `many-to-many`.
     #[serde(rename = "type")]
     pub cardinality: String,
+    /// Soft-delete policy when the related row is deleted: `cascade` (default),
+    /// `restrict`, or `none`. Omit for cascade.
+    #[serde(default, alias = "onDelete")]
+    pub on_delete: Option<String>,
 }
 
 impl RelationParam {
     /// Shape into the jsonb object `database::registry::Fields` expects under `relations`.
     fn into_value(self) -> Value {
-        json!({
+        let mut obj = json!({
             "resource": self.resource,
             "field": self.field,
             "type": self.cardinality,
-        })
+        });
+        if let Some(on_delete) = self.on_delete {
+            if let Some(map) = obj.as_object_mut() {
+                map.insert("onDelete".to_owned(), Value::String(on_delete));
+            }
+        }
+        obj
     }
 }
 
@@ -1098,6 +1108,7 @@ mod tests {
                 resource: "users".to_owned(),
                 field: "id".to_owned(),
                 cardinality: "many-to-one".to_owned(),
+                on_delete: None,
             }),
         };
         let input = kernel::types::UpdateFieldInput::from(params);

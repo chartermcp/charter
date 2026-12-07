@@ -467,6 +467,18 @@ fn service_error(err: ServiceError) -> ErrorData {
             ErrorData::invalid_params(format!("`data.type` must be `{resource}`"), None)
         }
         ServiceError::Forbidden { detail } => ErrorData::invalid_params(detail, None),
+        ServiceError::DeleteRestricted {
+            parent_resource,
+            child_resource,
+            child_field,
+        } => ErrorData::invalid_params(
+            format!("cannot delete `{parent_resource}` while `{child_resource}` rows reference it via `{child_field}`"),
+            None,
+        ),
+        ServiceError::CascadeLimit { limit } => ErrorData::invalid_params(
+            format!("delete cascade would soft-delete more than {limit} related rows"),
+            None,
+        ),
         ServiceError::Db(failure) => record_db_error(&failure),
         ServiceError::RowValidation(_)
         | ServiceError::EmptyCsv

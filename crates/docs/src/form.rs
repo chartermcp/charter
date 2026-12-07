@@ -292,6 +292,11 @@ fn relation_fields(prefix: &str, resources: &[String]) -> Vec<FormField> {
             "many-to-one, one-to-one, one-to-many, or many-to-many",
         ),
         ("relations.name", "Include name", "Optional alias for ?include="),
+        (
+            "relations.onDelete",
+            "On delete",
+            "cascade (default), restrict, or none — omit for cascade",
+        ),
     ]
     .into_iter()
     .map(|(name, label, hint)| relation_field(prefix, name, label, hint, resources))
@@ -306,6 +311,14 @@ fn relation_field(prefix: &str, name: &str, label: &str, hint: &str, resources: 
             ControlKind::Enum,
             "",
             database::registry::rules::RELATION_CARDINALITIES
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+        ),
+        "relations.onDelete" => (
+            ControlKind::Enum,
+            "",
+            database::registry::rules::RELATION_ON_DELETE
                 .iter()
                 .map(|value| (*value).to_owned())
                 .collect(),
@@ -335,9 +348,8 @@ fn relation_field(prefix: &str, name: &str, label: &str, hint: &str, resources: 
 fn shown_for_name(name: &str) -> Option<&'static str> {
     match name {
         "enum_values" => Some("enum"),
-        "relations" | "relations.resource" | "relations.field" | "relations.type" | "relations.name" => {
-            Some("relation")
-        }
+        "relations" | "relations.resource" | "relations.field" | "relations.type" | "relations.name"
+        | "relations.onDelete" => Some("relation"),
         _ => None,
     }
 }
@@ -803,6 +815,7 @@ mod tests {
                 "relations.field",
                 "relations.type",
                 "relations.name",
+                "relations.onDelete",
             ]
         );
 
@@ -837,6 +850,7 @@ mod tests {
                 "relations.field",
                 "relations.type",
                 "relations.name",
+                "relations.onDelete",
             ]
         );
     }

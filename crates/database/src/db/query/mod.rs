@@ -8,7 +8,9 @@ pub(crate) mod postgres;
 #[cfg(test)]
 mod scope_precheck_tests;
 
-pub(crate) use postgres::{run_count, run_delete, run_list, run_scope_admits, run_scope_rejects_any, run_update};
+pub(crate) use postgres::{
+    run_count, run_delete, run_list, run_lock_live, run_scope_admits, run_scope_rejects_any, run_update,
+};
 
 use crate::db::list_query::is_safe_field_name;
 use crate::db::{DatabaseError, DatabaseResult, DbRead};

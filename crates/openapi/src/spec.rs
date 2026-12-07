@@ -941,6 +941,9 @@ fn apply_relation_metadata(schema: &mut Value, field: &ResourceField) {
     if let Some(name) = &rel.name {
         extension.insert("name".to_owned(), Value::String(name.clone()));
     }
+    if let Some(on_delete) = rel.on_delete.as_str() {
+        extension.insert("onDelete".to_owned(), Value::String(on_delete.to_owned()));
+    }
     let Value::Object(map) = schema else {
         return;
     };

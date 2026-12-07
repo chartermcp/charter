@@ -214,6 +214,15 @@ impl FieldSpec {
         }));
         self
     }
+
+    /// Set `relations.onDelete` (`cascade`, `restrict`, or `none`). Requires
+    /// [`Self::relation`] (or an equivalent `relations` object) first.
+    pub fn on_delete(mut self, policy: &str) -> Self {
+        if let Some(Value::Object(map)) = self.relations.as_mut() {
+            map.insert("onDelete".to_owned(), json!(policy));
+        }
+        self
+    }
 }
 
 /// A permission spec for [`register_resource`]: `(role, action)` → fields,

@@ -540,6 +540,24 @@ fn map_error<S: RecordsState>(state: &S, scope: &otel::Scope, err: ServiceError)
             ErrorDocument::single(StatusCode::FORBIDDEN.as_u16(), codes::FORBIDDEN, "Forbidden", detail)
                 .into_response_with(StatusCode::FORBIDDEN)
         }
+        ServiceError::DeleteRestricted {
+            parent_resource,
+            child_resource,
+            child_field,
+        } => {
+            let detail = format!(
+                "cannot delete `{parent_resource}` while `{child_resource}` rows reference it via `{child_field}`"
+            );
+            tag(scope, codes::BOUND, &detail);
+            ErrorDocument::single(StatusCode::CONFLICT.as_u16(), codes::BOUND, "Conflict", detail)
+                .into_response_with(StatusCode::CONFLICT)
+        }
+        ServiceError::CascadeLimit { limit } => {
+            let detail = format!("delete cascade would soft-delete more than {limit} related rows");
+            tag(scope, codes::CONFLICT, &detail);
+            ErrorDocument::single(StatusCode::CONFLICT.as_u16(), codes::CONFLICT, "Conflict", detail)
+                .into_response_with(StatusCode::CONFLICT)
+        }
         ServiceError::NotFound => {
             tag(scope, codes::NOT_FOUND, "record not found");
             not_found_response()

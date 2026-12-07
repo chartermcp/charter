@@ -106,6 +106,16 @@ pub enum ServiceError {
     /// cached — same 404 a restart returns when the registry row is absent.
     #[error("resource `{resource}` does not exist")]
     ResourceMissing { resource: String },
+    /// `onDelete=restrict` and live child rows still point at this record → 409.
+    #[error("cannot delete `{parent_resource}` while `{child_resource}` rows reference it via `{child_field}`")]
+    DeleteRestricted {
+        parent_resource: String,
+        child_resource: String,
+        child_field: String,
+    },
+    /// Cascade would soft-delete more dependents than the fan-out cap → 409.
+    #[error("delete cascade would soft-delete more than {limit} related rows")]
+    CascadeLimit { limit: usize },
     #[error("one or more CSV rows failed validation")]
     RowValidation(RowErrors),
     #[error("CSV must contain at least one data row")]
@@ -748,6 +758,12 @@ impl ResourceService {
 
     /// Soft-delete a record (sets `deleted_at`). Rows the caller can't see
     /// yield `NotFound` — never 403 — to avoid leaking row existence.
+    ///
+    /// Inbound many-to-one / one-to-one relations default to
+    /// `onDelete=cascade`: matching child rows soft-delete in the same
+    /// transaction and each gets a ledger entry. `restrict` refuses the
+    /// delete with [`ServiceError::DeleteRestricted`]; `none` leaves children
+    /// alone. The parent delete is the authorization for cascaded children.
     pub async fn destroy(&self, ctx: &ResourceContext, actor: Option<&Actor>, id: Uuid) -> Result<(), ServiceError> {
         let resource_name = ctx.resource.name.as_str();
 
@@ -756,8 +772,22 @@ impl ResourceService {
         // Hydrate before soft-delete so junction membership is still readable.
         let before = self.lifecycle_image(resource_name, ctx, actor, existing.clone()).await;
 
-        match self.db.delete(resource_name, existing.id, scope).await {
-            Ok(true) => {
+        match relations::soft_delete_with_on_delete(self.db.as_ref(), resource_name, existing.id, scope).await {
+            Ok((true, cascade)) => {
+                for victim in cascade {
+                    self.record_mutation(
+                        RecordVerb::Deleted,
+                        actor,
+                        Entity {
+                            kind: victim.resource,
+                            id: victim.record.id.to_string(),
+                            label: None,
+                        },
+                        Some(stamp_lifecycle_system_columns(victim.record)),
+                        None,
+                    )
+                    .await;
+                }
                 self.record_mutation(
                     RecordVerb::Deleted,
                     actor,
@@ -772,10 +802,24 @@ impl ResourceService {
                 .await;
                 Ok(())
             }
-            // `false` means another request deleted the row between load and
-            // delete; treat it as a fresh 404.
-            Ok(false) => Err(ServiceError::NotFound),
-            Err(err) => Err(map_query_error(&err, resource_name, "failed to delete record")),
+            // Another request deleted the row between load and lock.
+            Ok((false, _)) => Err(ServiceError::NotFound),
+            Err(relations::OnDeletePlanError::Restricted {
+                parent_resource,
+                child_resource,
+                child_field,
+            }) => Err(ServiceError::DeleteRestricted {
+                parent_resource,
+                child_resource,
+                child_field,
+            }),
+            Err(relations::OnDeletePlanError::FanoutLimit { limit }) => Err(ServiceError::CascadeLimit { limit }),
+            Err(relations::OnDeletePlanError::Internal { detail }) => {
+                tracing::error!(error = %detail, resource = %resource_name, %id, "delete failed");
+                Err(ServiceError::Internal {
+                    detail: "failed to delete record",
+                })
+            }
         }
     }
 

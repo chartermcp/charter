@@ -33,6 +33,10 @@ pub const GENERATED_TRANSFORMS: &[&str] = &["slug", "lowercase", "uppercase", "t
 /// Relation cardinalities the include resolver and write path support.
 pub const RELATION_CARDINALITIES: &[&str] = &["many-to-one", "one-to-one", "one-to-many", "many-to-many"];
 
+/// `relations.onDelete` values the soft-delete path supports. Omitting the key
+/// is the same as `"cascade"`.
+pub const RELATION_ON_DELETE: &[&str] = &["cascade", "restrict", "none"];
+
 /// Permission `filters` operators the row-level evaluator understands.
 ///
 /// `_or` groups nested filter atoms with OR; nested `_or` is rejected.
@@ -149,6 +153,13 @@ pub fn check_field_shape(
                         "required",
                         "relations.type is required for relation fields",
                     ),
+                }
+                let on_delete = obj
+                    .get("onDelete")
+                    .or_else(|| obj.get("on_delete"))
+                    .and_then(Value::as_str);
+                if let Some(policy) = on_delete {
+                    v.check("relations.onDelete", &policy, |s| one_of(s, RELATION_ON_DELETE));
                 }
             }
             _ => v.push(
@@ -642,6 +653,40 @@ mod tests {
         let mut v = Validator::new();
         check_field_shape(&mut v, "relation", None, None);
         assert_eq!(errs(v), vec![("relations".to_owned(), "required")]);
+    }
+
+    #[test]
+    fn relation_accepts_on_delete_policies() {
+        for policy in ["cascade", "restrict", "none"] {
+            let mut v = Validator::new();
+            let relations = json!({
+                "resource": "channels",
+                "type": "many-to-one",
+                "onDelete": policy
+            });
+            check_field_shape(&mut v, "relation", None, Some(&relations));
+            assert_eq!(errs(v), [], "policy {policy}");
+        }
+    }
+
+    #[test]
+    fn relation_rejects_unknown_on_delete() {
+        let mut v = Validator::new();
+        let relations = json!({
+            "resource": "channels",
+            "type": "many-to-one",
+            "onDelete": "setNull"
+        });
+        check_field_shape(&mut v, "relation", None, Some(&relations));
+        assert_eq!(errs(v), vec![("relations.onDelete".to_owned(), "invalid_value")]);
+    }
+
+    #[test]
+    fn relation_omitting_on_delete_is_allowed() {
+        let mut v = Validator::new();
+        let relations = json!({ "resource": "channels", "type": "many-to-one" });
+        check_field_shape(&mut v, "relation", None, Some(&relations));
+        assert_eq!(errs(v), []);
     }
 
     #[test]

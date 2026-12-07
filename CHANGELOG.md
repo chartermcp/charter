@@ -18,6 +18,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Changed
 
+- Soft-delete now cascades by default for many-to-one and one-to-one relations. Deleting a parent soft-deletes live child rows that point at it (including nested dependents), in the same transaction, and writes a ledger entry for each child. Set `relations.onDelete` to `restrict` (HTTP 409 `bound` while dependents exist) or `none` (leave children alone) to opt out. Omitting the key is the same as `cascade`. Existing configs without `onDelete` pick up the new default. A cascade that would soft-delete more than 10,000 related rows fails with HTTP 409 `conflict` and rolls back.
 - `charter import config` dry run now rejects unknown permission filter operators and invalid `refTable` / `_or` shapes the same way `--apply` does.
 
 ### Fixed

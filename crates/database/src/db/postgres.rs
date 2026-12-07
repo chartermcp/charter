@@ -515,4 +515,20 @@ impl Transaction for PgTransaction {
             .await?;
         Ok(())
     }
+
+    async fn lock_live_scoped(&mut self, table: &str, id: Uuid, scope: &[DbFilter]) -> Result<bool> {
+        let conn = self
+            .tx
+            .as_deref_mut()
+            .ok_or_else(|| DatabaseError::Internal("transaction already finished".to_owned()))?;
+        crate::db::query::run_lock_live(conn, table, id, scope).await
+    }
+
+    async fn soft_delete_scoped(&mut self, table: &str, id: Uuid, scope: &[DbFilter]) -> Result<bool> {
+        let conn = self
+            .tx
+            .as_deref_mut()
+            .ok_or_else(|| DatabaseError::Internal("transaction already finished".to_owned()))?;
+        crate::db::query::run_delete(conn, table, id, scope).await
+    }
 }

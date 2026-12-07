@@ -143,6 +143,7 @@ pub async fn provision_bound_relation_config(
         field: rel.field.clone(),
         ty: rel.cardinality.as_str().to_owned(),
         name: rel.name.clone(),
+        on_delete: rel.on_delete.as_str().map(str::to_owned),
     };
     provision_bound_relation(
         manager,
