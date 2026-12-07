@@ -665,6 +665,15 @@ pub(super) async fn related_read_scope(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("related resource `{target}` does not exist"))?;
     let Some(perm) = pick_permission(&loaded.permissions, role, crate::v1::context::Action::Read) else {
+        if let Some(actor) = actor
+            && let Some(ctx) = crate::v1::auth_users_self_read_context(&loaded, actor.user_id, role)
+        {
+            return Ok(match ctx.row_scope {
+                crate::v1::RowScope::Filters(filters) => (false, filters),
+                crate::v1::RowScope::AllowAll => (false, Vec::new()),
+                crate::v1::RowScope::MatchNone => (true, Vec::new()),
+            });
+        }
         return Ok((true, Vec::new()));
     };
     Ok(

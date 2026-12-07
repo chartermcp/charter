@@ -5,8 +5,8 @@
 # optional in the client body and stamps claim "id".
 #
 # Anyone signed in can read every pin. Create stamps author_id from claim "id".
-# Update and delete are limited to that author. author_id is a uuid, not a
-# relation to a users resource: auth users are not resource rows.
+# Update and delete are limited to that author. author_id is a uuid here; it
+# may instead be a relation to the built-in read-only `auth_users` resource.
 
 [[resources]]
 name = "pins"

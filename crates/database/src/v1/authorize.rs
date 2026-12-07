@@ -45,6 +45,13 @@ pub fn authorize_for_actor(
     let role = role.to_owned();
 
     let Some(permission) = pick_permission(&loaded.permissions, &role, action) else {
+        // Signed-in callers may always read their own auth_users row with the
+        // safe default attributes, even when no Read permission is configured.
+        if action == Action::Read
+            && let Some(ctx) = auth_users_self_read_context(loaded, actor.user_id, &role)
+        {
+            return Ok(ctx);
+        }
         return Err(AuthorizeError::NoPermission { role });
     };
 
@@ -62,6 +69,30 @@ pub fn authorize_for_actor(
         allowed_fields,
         row_scope,
         checks: permission.checks.clone(),
+    })
+}
+
+/// Self-only Read on `auth_users` when the role has no permission row.
+///
+/// Used by direct authorize, HTTP grant, and `?include=` planning so the
+/// fallback cannot drift. Returns `None` when `loaded` is not `auth_users`.
+#[must_use]
+pub fn auth_users_self_read_context(
+    loaded: &ResourceWithRelations,
+    user_id: uuid::Uuid,
+    role: &str,
+) -> Option<ResourceContext> {
+    if !crate::registry::auth_users::is_auth_users(&loaded.resource.name) {
+        return None;
+    }
+    let allowed_fields = project_fields(&loaded.fields, &crate::registry::auth_users::default_self_fields());
+    Some(ResourceContext {
+        resource: loaded.resource.clone(),
+        action: Action::Read,
+        role: role.to_owned(),
+        allowed_fields,
+        row_scope: RowScope::Filters(vec![crate::registry::auth_users::self_row_filter(user_id)]),
+        checks: None,
     })
 }
 

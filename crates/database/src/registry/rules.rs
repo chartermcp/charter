@@ -94,6 +94,7 @@ pub fn not_reserved_table_prefix(name: &str) -> Result<(), (&'static str, String
             ),
         ));
     }
+    crate::registry::auth_users::reject_if_reserved(name)?;
     Ok(())
 }
 
@@ -521,9 +522,11 @@ mod tests {
 
     #[test]
     fn not_reserved_table_prefix_accepts_names_outside_it() {
-        for name in ["posts", "metadata", "_metadata_users", "relations"] {
+        for name in ["posts", "metadata", "_metadata_users", "relations", "users"] {
             assert!(super::not_reserved_table_prefix(name).is_ok(), "{name}");
         }
+        let (code, _) = super::not_reserved_table_prefix("auth_users").expect_err("built-in");
+        assert_eq!(code, "reserved");
     }
 
     #[test]

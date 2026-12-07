@@ -323,18 +323,36 @@ async fn plan_relation(
     let target = &walk.cache[target_type];
 
     let role = walk.role;
-    let perm = pick_permission(&target.permissions, role, Action::Read).ok_or_else(|| {
-        StepError::Bad(bad(format!(
+    let (allowed, blocked, scope_filters) = if let Some(perm) = pick_permission(&target.permissions, role, Action::Read)
+    {
+        let allowed = project_fields(&target.fields, &perm.fields);
+        let (blocked, scope_filters) = match filters::filters_to_db(perm.filters.as_ref(), walk.actor, &target.fields) {
+            filters::DbFilterOutcome::AllowAll => (false, Vec::new()),
+            filters::DbFilterOutcome::MatchNone => (true, Vec::new()),
+            filters::DbFilterOutcome::Filters(filters) => (false, filters),
+        };
+        (allowed, blocked, scope_filters)
+    } else if let Some(actor) = walk.actor
+        && let Some(ctx) = crate::v1::auth_users_self_read_context(target, actor.user_id, role)
+    {
+        // Same self-row rule as GET /v1/auth_users/{id}: include the caller's
+        // own account with default attributes; other accounts stay out of scope.
+        let scope_filters = match ctx.row_scope {
+            crate::v1::RowScope::Filters(filters) => filters,
+            crate::v1::RowScope::AllowAll => Vec::new(),
+            crate::v1::RowScope::MatchNone => {
+                return Err(StepError::Bad(bad(format!(
+                    "role {role:?} may not read {target_type:?} \
+                     — cannot include {relation_name:?}"
+                ))));
+            }
+        };
+        (ctx.allowed_fields, false, scope_filters)
+    } else {
+        return Err(StepError::Bad(bad(format!(
             "role {role:?} may not read {target_type:?} \
              — cannot include {relation_name:?}"
-        )))
-    })?;
-    let allowed = project_fields(&target.fields, &perm.fields);
-
-    let (blocked, scope_filters) = match filters::filters_to_db(perm.filters.as_ref(), walk.actor, &target.fields) {
-        filters::DbFilterOutcome::AllowAll => (false, Vec::new()),
-        filters::DbFilterOutcome::MatchNone => (true, Vec::new()),
-        filters::DbFilterOutcome::Filters(filters) => (false, filters),
+        ))));
     };
     let fields: Vec<String> = allowed.iter().map(|field| field.name.clone()).collect();
     let target_owned = target_type.to_owned();

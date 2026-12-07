@@ -48,8 +48,8 @@ pub use crate::ledger::{
     AppendRecord, AuditSubject, Entity, Ledger, LedgerFilter, LedgerRecord, PostgresLedger, ledger_for_pool,
 };
 pub use crate::{
-    ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RELATION_JUNCTION_PREFIX, RESERVED_TABLE_PREFIX, Result,
-    STANDARD_COLUMNS, connect,
+    AUTH_USERS_RESOURCE, ConnectOptions, DEFAULT_MAX_CONNECTIONS, Error, Pool, RELATION_JUNCTION_PREFIX,
+    RESERVED_TABLE_PREFIX, Result, STANDARD_COLUMNS, connect, is_auth_users_resource,
 };
 pub use fields::{Cardinality, CreateField, FieldRow, Fields, RelationConfig, UpdateField};
 pub use imports::{

@@ -206,6 +206,14 @@ impl FieldSpec {
         }));
         self
     }
+
+    pub fn relation_named(mut self, resource: &str, name: &str) -> Self {
+        self.field_type = "relation";
+        self.relations = Some(json!({
+            "resource": resource, "field": "id", "type": "many-to-one", "name": name
+        }));
+        self
+    }
 }
 
 /// A permission spec for [`register_resource`]: `(role, action)` → fields,
@@ -269,16 +277,25 @@ pub async fn register_resource(
     let field_repo = Fields::new(Arc::clone(&db));
     let resource_field_repo = ResourceFields::new(Arc::clone(&db));
     for spec in fields {
-        let field = field_repo
-            .create(CreateField {
-                name: spec.name.to_owned(),
-                field_type: spec.field_type.to_owned(),
-                enum_values: spec.enum_values.clone(),
-                relations: spec.relations.clone(),
-                ..Default::default()
-            })
+        // Reuse catalog rows when present (e.g. built-in `auth_users` seeds `name`/`email`).
+        let field = if let Some(existing) = field_repo
+            .get_by_name(spec.name)
             .await
-            .expect("create field definition");
+            .expect("lookup field definition")
+        {
+            existing
+        } else {
+            field_repo
+                .create(CreateField {
+                    name: spec.name.to_owned(),
+                    field_type: spec.field_type.to_owned(),
+                    enum_values: spec.enum_values.clone(),
+                    relations: spec.relations.clone(),
+                    ..Default::default()
+                })
+                .await
+                .expect("create field definition")
+        };
         resource_field_repo
             .attach(AttachField {
                 resource_id: resource.id,

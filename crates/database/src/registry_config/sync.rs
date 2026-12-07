@@ -86,6 +86,11 @@ const DELETE_PERMISSION_SQL: &str = "DELETE FROM metadata_permissions
          AND action = $3";
 const SELECT_FIELD_ID_SQL: &str = "SELECT id FROM metadata_fields WHERE name = $1";
 const FIELD_BINDING_COUNT_SQL: &str = "SELECT count(*) FROM metadata_resource_fields WHERE field_id = $1";
+/// Binding count excluding the built-in `auth_users` resource — those rows are
+/// not config-managed and must not block reconcile field deletion.
+const APP_FIELD_BINDING_COUNT_SQL: &str = "SELECT count(*) FROM metadata_resource_fields rf \
+     JOIN metadata_resources r ON r.id = rf.resource_id \
+     WHERE rf.field_id = $1 AND r.name <> 'auth_users'";
 const DELETE_FIELD_SQL: &str = "DELETE FROM metadata_fields WHERE id = $1";
 
 type ExistingField = (
@@ -143,12 +148,17 @@ pub(crate) async fn reconcile(pool: &Pool, cfg: &Config, telemetry: &otel::Handl
 pub(crate) async fn import(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -> Result<ImportReport> {
     crate::registry_config::check_resource_references(cfg)?;
     crate::registry_config::validate_config_shapes(cfg)?;
+    // Built-in must exist before relation targets / permissions resolve.
+    crate::registry::auth_users::ensure_builtin(pool)
+        .await
+        .map_err(Error::from)?;
 
     let mut field_ids: HashMap<String, Uuid> = HashMap::new();
     let mut resource_ids: HashMap<String, Uuid> = HashMap::new();
     let mut changes: Vec<Change> = Vec::new();
     let mut report = ImportReport::default();
-    let resource_names: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
+    let mut resource_names: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
+    resource_names.insert(crate::registry::auth_users::RESOURCE_NAME);
 
     for f in &cfg.fields {
         let (id, outcome) = upsert_field(pool, f, &resource_names, telemetry).await?;
@@ -174,6 +184,15 @@ pub(crate) async fn import(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) 
                 data: json!({ "after": r }),
             });
         }
+    }
+
+    // Built-in is not in the file; resolve its id for permissions that name it.
+    if let Some(auth) = crate::db::Resources::new(crate::db::database_for_pool(pool, otel::noop()))
+        .find(crate::registry::auth_users::RESOURCE_NAME)
+        .await
+        .map_err(Error::from)?
+    {
+        resource_ids.insert(auth.resource.name.clone(), auth.resource.id);
     }
 
     for r in &cfg.resources {
@@ -208,12 +227,18 @@ pub(crate) async fn import(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) 
         let resource_id = *resource_ids
             .get(&p.resource_name)
             .ok_or_else(|| Error::UnknownResource(p.resource_name.clone()))?;
-        let known_fields: Vec<&str> = cfg
-            .resources
-            .iter()
-            .find(|r| r.name == p.resource_name)
-            .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
-            .unwrap_or_default();
+        let known_fields: Vec<&str> = if crate::registry::auth_users::is_auth_users(&p.resource_name) {
+            vec![
+                crate::registry::auth_users::FIELD_NAME,
+                crate::registry::auth_users::FIELD_EMAIL,
+            ]
+        } else {
+            cfg.resources
+                .iter()
+                .find(|r| r.name == p.resource_name)
+                .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
+                .unwrap_or_default()
+        };
         let (id, outcome) = upsert_permission(pool, resource_id, p, &known_fields, telemetry).await?;
         record(&mut report.permissions, outcome);
         if let Some(verb) = outcome.verb() {
@@ -243,6 +268,9 @@ pub(crate) async fn import(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) 
     let field_defs: HashMap<&str, &Field> = cfg.fields.iter().map(|f| (f.name.as_str(), f)).collect();
     for r in &cfg.resources {
         if !r.enabled {
+            continue;
+        }
+        if crate::registry::auth_users::is_auth_users(&r.name) {
             continue;
         }
         manager.ensure_table(&r.name).await?;
@@ -961,6 +989,10 @@ pub(crate) async fn prune(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -
         if orphan_resources.contains(binding.resource_name.as_str()) {
             continue;
         }
+        // Keep built-in auth_users bindings across prune.
+        if crate::registry::auth_users::is_auth_users(&binding.resource_name) {
+            continue;
+        }
         if delete_binding(pool, &binding.resource_name, &binding.field, telemetry).await? {
             changes.push(deleted_binding(binding));
         }
@@ -978,6 +1010,9 @@ pub(crate) async fn prune(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -
         if orphan_resources.contains(permission.resource_name.as_str()) {
             continue;
         }
+        if crate::registry::auth_users::is_auth_users(&permission.resource_name) {
+            continue;
+        }
         if delete_permission(
             pool,
             &permission.resource_name,
@@ -992,6 +1027,9 @@ pub(crate) async fn prune(pool: &Pool, cfg: &Config, telemetry: &otel::Handle) -
     }
 
     for resource in plan.resources.iter().filter(|e| e.change == diff::Change::WouldRemain) {
+        if crate::registry::auth_users::is_auth_users(&resource.name) {
+            continue;
+        }
         let removed = delete_resource(pool, &resource.name, telemetry).await?;
         report.resources += 1;
         if removed {
@@ -1110,10 +1148,10 @@ async fn delete_absent_fields(pool: &Pool, cfg: &Config, telemetry: &otel::Handl
             telemetry,
             DbOperation::Select,
             "resource_fields",
-            FIELD_BINDING_COUNT_SQL,
+            APP_FIELD_BINDING_COUNT_SQL,
             len_of,
             async {
-                let rows = pool_query_as!(pool, FIELD_BINDING_COUNT_SQL, id).await?;
+                let rows = pool_query_as!(pool, APP_FIELD_BINDING_COUNT_SQL, id).await?;
                 Ok(rows)
             },
         )
@@ -1124,6 +1162,23 @@ async fn delete_absent_fields(pool: &Pool, cfg: &Config, telemetry: &otel::Handl
                 name: field.name.clone(),
                 count: u64::try_from(count).unwrap_or(u64::MAX),
             });
+        }
+        // Still bound only to auth_users (or unbound): leave the catalog row
+        // when auth_users holds it; otherwise it is safe to delete.
+        let total: Vec<(i64,)> = traced(
+            telemetry,
+            DbOperation::Select,
+            "resource_fields",
+            FIELD_BINDING_COUNT_SQL,
+            len_of,
+            async {
+                let rows = pool_query_as!(pool, FIELD_BINDING_COUNT_SQL, id).await?;
+                Ok(rows)
+            },
+        )
+        .await?;
+        if total.first().map_or(0, |row| row.0) > 0 {
+            continue;
         }
         doomed.push((id, field.name.clone()));
     }

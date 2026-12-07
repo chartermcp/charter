@@ -161,24 +161,18 @@ A bad address is rejected by the binding, not by a link to an account: `email` `
 
 The working form is `channel_id__eq`. With `Accept: text/event-stream` on `GET /v1/messages?channel_id__eq=<uuid>`, the stream sent `event: snapshot` and then `event: messages.created` when another request posted a message. `GET /v1/pins` did the same with `event: pins.created`. Comment lines (`: keepalive`) are ignored by the page’s parser.
 
-### Auth users are not a resource you can relate to
+### Auth users as relation targets
 
-A relation whose target is missing fails import:
+Charter exposes signed-up accounts as the built-in read-only resource `auth_users` (backed by `metadata_users`). You do not declare it in the config file:
 
 ```toml
 [[fields]]
 name = "author_id"
 type = "relation"
-relations = { resource = "users", type = "many-to-one", name = "author" }
+relations = { resource = "auth_users", type = "many-to-one", name = "author" }
 ```
 
-```text
-error[registry.invalid]: invalid field
-  author_id
-  relations.resource: resource `users` is not declared in this file (not_found)
-```
-
-Declaring a `users` resource does not connect it to sign-up. With that resource `readOnly = true` and `author_id` checked from `claim` `id`, `POST /v1/notes` returned 422 `invalid_relation`, detail `related users row <auth user uuid> does not exist`. The client cannot create that row with the auth user’s id: a client-supplied `data.id` on `POST` is refused. The example files use `type = "uuid"` for caller ids instead.
+Relation checks and `?include=author` load that account. Attributes default to `name` for role `user` (seeded Read). Add `email` to the permission `fields` list to opt in. `GET /v1/auth_users` is refused; fetch by id or include only. An app may still declare its own `users` resource for profiles — that name is not reserved. The example files still use `type = "uuid"` for caller ids; switching them to `auth_users` is optional.
 
 ### Deletes do not cascade
 

@@ -166,6 +166,11 @@ impl Manager {
     /// [`Error::ReservedTableName`] if `name` sanitizes into Charter's own
     /// `metadata_` namespace.
     pub async fn ensure_table(&self, name: &str) -> Result<String> {
+        // Built-in `auth_users` is a view over `metadata_users` — CREATE TABLE
+        // would conflict with the view name.
+        if crate::is_auth_users_resource(name) {
+            return Ok(safe_table_name(name));
+        }
         let safe = safe_resource_table(name)?;
         sqlx::query(AssertSqlSafe(create_table_sql(&safe)))
             .execute(&self.pool)
@@ -180,6 +185,11 @@ impl Manager {
     /// [`Error::ReservedTableName`] if `name` sanitizes into Charter's own
     /// `metadata_` namespace.
     pub async fn drop_table(&self, name: &str) -> Result<()> {
+        if crate::is_auth_users_resource(name) {
+            return Err(Error::Internal(
+                "refusing to drop the built-in auth_users view".to_owned(),
+            ));
+        }
         let safe = safe_resource_table(name)?;
         let sql = format!(r#"DROP TABLE IF EXISTS "{safe}""#);
         sqlx::query(AssertSqlSafe(sql)).execute(&self.pool).await?;

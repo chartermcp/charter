@@ -36,7 +36,9 @@ impl std::error::Error for UndeclaredReferences {}
 /// [`UndeclaredReferences`] when a binding or permission names something the
 /// file does not declare.
 pub fn check_resource_references(cfg: &Config) -> Result<(), UndeclaredReferences> {
-    let declared_resources: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
+    let mut declared_resources: HashSet<&str> = cfg.resources.iter().map(|r| r.name.as_str()).collect();
+    // Built-in signed-up accounts resource — always addressable for permissions.
+    declared_resources.insert(crate::registry::auth_users::RESOURCE_NAME);
     let declared_fields: HashSet<&str> = cfg.fields.iter().map(|f| f.name.as_str()).collect();
 
     let orphans: Vec<String> = cfg

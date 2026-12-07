@@ -8,9 +8,8 @@
 # created_by, user_id, and author_id are required on the binding. An eq claim
 # check makes them optional in the client body and stamps the caller's id.
 #
-# Auth users live in metadata_users, not in a resource. Ownership columns are
-# uuid fields stamped from claim "id". A relation to a users resource would
-# require a row the client cannot create with the auth user's id.
+# Ownership columns are uuid fields stamped from claim "id". They may instead
+# be relations to the built-in read-only `auth_users` resource (metadata_users).
 #
 # Read of messages cannot be limited to "channels I belong to". Permission
 # filters are an AND of comparisons on this row only. Import accepts

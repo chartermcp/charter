@@ -20,7 +20,7 @@ pub use application::{
     actor_ref, create_record, delete_record, get_record, list_records, replace_record, update_record,
 };
 pub use attr_filter::attributes_match_filters;
-pub use authorize::{AuthorizeError, authorize_for_actor};
+pub use authorize::{AuthorizeError, auth_users_self_read_context, authorize_for_actor};
 pub use context::{Action, ResourceContext, RowScope};
 pub use hooks::{LifecycleBroadcast, LifecycleNotice, NoopLifecycleBroadcast, NoopWebhookDispatch, WebhookDispatch};
 pub use import_batch::{ImportBatchJob, MAX_IMPORT_ROWS, ROWS_PER_JOB};

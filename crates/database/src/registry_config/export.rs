@@ -53,11 +53,16 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
     let mut resources = Vec::with_capacity(resource_rows.len());
     let mut id_to_name: HashMap<Uuid, String> = HashMap::with_capacity(resource_rows.len());
     let mut id_to_index: HashMap<Uuid, usize> = HashMap::with_capacity(resource_rows.len());
-    for (index, (id, name, description, enabled, read_only, allow_anonymous_access)) in
-        resource_rows.into_iter().enumerate()
-    {
+    let mut auth_users_ids = std::collections::HashSet::new();
+    for (id, name, description, enabled, read_only, allow_anonymous_access) in resource_rows {
         let id = Uuid::from(id);
         id_to_name.insert(id, name.clone());
+        // Built-in auth_users is not part of the config file surface.
+        if crate::registry::auth_users::is_auth_users(&name) {
+            auth_users_ids.insert(id);
+            continue;
+        }
+        let index = resources.len();
         id_to_index.insert(id, index);
         resources.push(Resource {
             name,
@@ -76,8 +81,37 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
         })
         .await?;
 
+    let resource_field_rows: Vec<ResourceFieldRow> = traced(
+        telemetry,
+        DbOperation::Select,
+        "resource_fields",
+        RESOURCE_FIELDS_SQL,
+        len_of,
+        async {
+            let rows = pool_query_as!(pool, RESOURCE_FIELDS_SQL).await?;
+            Ok(rows)
+        },
+    )
+    .await?;
+
+    let mut app_field_names = std::collections::HashSet::new();
+    let mut auth_only_field_names = std::collections::HashSet::new();
+    for row in &resource_field_rows {
+        let resource_id = Uuid::from(row.resource_id);
+        if auth_users_ids.contains(&resource_id) {
+            auth_only_field_names.insert(row.name.clone());
+        } else {
+            app_field_names.insert(row.name.clone());
+        }
+    }
+    // Fields that appear only on auth_users stay out of the config export.
+    auth_only_field_names.retain(|name| !app_field_names.contains(name));
+
     let mut fields = Vec::with_capacity(field_def_rows.len());
     for row in field_def_rows {
+        if auth_only_field_names.contains(&row.name) {
+            continue;
+        }
         let ty = FieldType::parse(&row.field_type).ok_or_else(|| Error::UnknownFieldType(row.field_type.clone()))?;
         let enum_values: Vec<String> = row
             .enum_values
@@ -102,21 +136,11 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
         });
     }
 
-    let resource_field_rows: Vec<ResourceFieldRow> = traced(
-        telemetry,
-        DbOperation::Select,
-        "resource_fields",
-        RESOURCE_FIELDS_SQL,
-        len_of,
-        async {
-            let rows = pool_query_as!(pool, RESOURCE_FIELDS_SQL).await?;
-            Ok(rows)
-        },
-    )
-    .await?;
-
     for row in resource_field_rows {
         let resource_id = Uuid::from(row.resource_id);
+        if auth_users_ids.contains(&resource_id) {
+            continue;
+        }
         let index = *id_to_index.get(&resource_id).ok_or_else(|| Error::DanglingForeignKey {
             table: "resource_fields",
             resource_id,
@@ -168,6 +192,9 @@ pub(crate) async fn export(pool: &Pool, telemetry: &otel::Handle) -> Result<Conf
     let mut permissions = Vec::with_capacity(permission_rows.len());
     for row in permission_rows {
         let resource_id = Uuid::from(row.resource_id);
+        if auth_users_ids.contains(&resource_id) {
+            continue;
+        }
         let resource_name = id_to_name
             .get(&resource_id)
             .ok_or_else(|| Error::DanglingForeignKey {

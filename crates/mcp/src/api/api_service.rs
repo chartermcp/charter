@@ -466,6 +466,7 @@ fn service_error(err: ServiceError) -> ErrorData {
         ServiceError::TypeMismatch { resource } => {
             ErrorData::invalid_params(format!("`data.type` must be `{resource}`"), None)
         }
+        ServiceError::Forbidden { detail } => ErrorData::invalid_params(detail, None),
         ServiceError::Db(failure) => record_db_error(&failure),
         ServiceError::RowValidation(_)
         | ServiceError::EmptyCsv

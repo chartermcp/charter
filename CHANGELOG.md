@@ -10,6 +10,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added built-in read-only `auth_users` for signed-up accounts. Relate fields such as `author_id` to `auth_users`, and load them with `?include=`. Attributes default to `name` for role `user`; add `email` on the permission `fields` list to opt in. `GET /v1/auth_users` is not listed; fetch by id only. Sign-up stays `/api/auth/sign-up/email`.
 - Added `PATCH /api/auth/whoami` so a signed-in user can change their display name (name only; same credentials as whoami; audits `user.updated`).
 - Added `DELETE /api/auth/me` with `currentPassword` so a signed-in user can delete their account over HTTP. Failed password checks are throttled. Sessions, API keys, credentials, and org memberships cascade; owned `/v1` rows stay. Audits `user.deleted`.
 - Added `refTable` on permission `in` / `nin` filters so a role can match membership in a related resource (`claimField` scopes the related rows).

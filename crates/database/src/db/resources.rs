@@ -196,7 +196,11 @@ impl Resources {
             .next()
             .ok_or_else(|| DatabaseError::Internal("INSERT ... RETURNING produced no row".to_owned()))?;
 
-        ensure_data_table_in(&mut *tx, &row.name).await?;
+        // `auth_users` is a SQL view over `metadata_users` (migration 0012); never
+        // CREATE TABLE that name.
+        if !crate::is_auth_users_resource(&row.name) {
+            ensure_data_table_in(&mut *tx, &row.name).await?;
+        }
         tx.commit().await?;
         Ok(row)
     }
@@ -232,8 +236,10 @@ impl Resources {
         let row = rows.into_iter().next();
         // A resource can reach the registry disabled (the config importer
         // skips DDL for those), so enabling it is the other moment its table
-        // becomes necessary.
-        if let (Some(row), Some(true)) = (row.as_ref(), input.enabled) {
+        // becomes necessary. Skip `auth_users` — it is a view, not a table.
+        if let (Some(row), Some(true)) = (row.as_ref(), input.enabled)
+            && !crate::is_auth_users_resource(&row.name)
+        {
             ensure_data_table_in(&mut *tx, &row.name).await?;
         }
         tx.commit().await?;
@@ -258,6 +264,14 @@ impl Resources {
         let Some(resource) = rows.into_iter().next() else {
             return Ok(false);
         };
+
+        // Never drop the `auth_users` view from a registry delete — refuse by
+        // rolling back (caller should reject deletes of the built-in earlier).
+        if crate::is_auth_users_resource(&resource.name) {
+            return Err(
+                DatabaseError::Internal("refusing to delete the built-in auth_users resource".to_owned()).into(),
+            );
+        }
 
         let safe = crate::db::manager::safe_resource_table(&resource.name)?;
         tx.execute(&format!(r#"DROP TABLE IF EXISTS "{safe}""#), &[]).await?;

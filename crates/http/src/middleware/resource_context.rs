@@ -261,7 +261,23 @@ async fn grant(
         }
     };
 
+    let actor = principal
+        .as_ref()
+        .map(crate::handlers::auth::actor::actor_from_principal);
+
     let Some(permission) = pick_permission(&loaded.permissions, &role, action) else {
+        // Same self-row fallback as Resource MCP / ?include= planning.
+        if action == Action::Read
+            && let Some(actor_ref) = actor.as_ref()
+            && let Some(ctx) = database::v1::auth_users_self_read_context(loaded, actor_ref.user_id, &role)
+        {
+            return Ok(Authorized {
+                ctx,
+                actor,
+                auth_method,
+                has_filters: true,
+            });
+        }
         return Err(GrantError {
             kind: GrantKind::NoPermission { role: role.clone() },
             auth_method: Some(auth_method),
@@ -274,9 +290,6 @@ async fn grant(
     // Resolved against every field on the resource, not just the readable ones:
     // a permission may scope on a column it doesn't expose.
     let row_scope = resolve_row_scope(permission.filters.as_ref(), principal.as_ref(), &loaded.fields);
-    let actor = principal
-        .as_ref()
-        .map(crate::handlers::auth::actor::actor_from_principal);
 
     Ok(Authorized {
         ctx: ResourceContext {

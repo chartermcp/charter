@@ -14,10 +14,15 @@ use crate::db::{Pool, Result};
 /// Every Postgres schema migration, embedded from `crates/database/migrations/`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
-/// Apply any pending migrations. Safe to run repeatedly and from several
-/// processes at once (sqlx takes a lock).
+/// Apply any pending migrations.
+///
+/// Safe to run repeatedly and from several processes at once: sqlx takes a
+/// lock, and `auth_users` seeding after that lock releases uses a
+/// transaction-scoped advisory lock so concurrent seeds serialize cleanly.
 pub async fn migrate(pool: &Pool) -> Result<()> {
     MIGRATOR.run(pool.as_postgres()).await.map_err(sqlx::Error::from)?;
+    // Seed registry presence for the built-in view created above (or earlier).
+    crate::registry::auth_users::ensure_builtin(pool).await?;
     Ok(())
 }
 

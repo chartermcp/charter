@@ -21,6 +21,7 @@
 
 pub mod application;
 mod audit;
+pub mod auth_users;
 pub mod authz;
 pub mod field_catalog;
 mod fields;

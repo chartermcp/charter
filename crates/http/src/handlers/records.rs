@@ -535,6 +535,11 @@ fn map_error<S: RecordsState>(state: &S, scope: &otel::Scope, err: ServiceError)
             )
             .into_response_with(StatusCode::CONFLICT)
         }
+        ServiceError::Forbidden { detail } => {
+            tag(scope, codes::FORBIDDEN, detail);
+            ErrorDocument::single(StatusCode::FORBIDDEN.as_u16(), codes::FORBIDDEN, "Forbidden", detail)
+                .into_response_with(StatusCode::FORBIDDEN)
+        }
         ServiceError::NotFound => {
             tag(scope, codes::NOT_FOUND, "record not found");
             not_found_response()

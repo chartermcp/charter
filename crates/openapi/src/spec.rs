@@ -112,12 +112,16 @@ fn add_resource_paths(
     let has_import = permissions.iter().any(|p| p.action == "import");
     let writable = !resource.read_only;
 
-    let mut collection_ops = Map::new();
-    collection_ops.insert("get".to_owned(), list_operation(name, &tag, fields, resource));
-    if writable && has_create {
-        collection_ops.insert("post".to_owned(), create_operation(name, &tag, fields, resource));
+    // Built-in `auth_users` has no collection list (get-by-id and ?include= only).
+    let auth_users = name == "auth_users";
+    if !auth_users {
+        let mut collection_ops = Map::new();
+        collection_ops.insert("get".to_owned(), list_operation(name, &tag, fields, resource));
+        if writable && has_create {
+            collection_ops.insert("post".to_owned(), create_operation(name, &tag, fields, resource));
+        }
+        paths.insert(format!("/v1/{name}"), Value::Object(collection_ops));
     }
-    paths.insert(format!("/v1/{name}"), Value::Object(collection_ops));
 
     // Same gating as the collection path: GET always, PUT/PATCH/DELETE only
     // when a role has the matching permission and the resource is writable.
@@ -135,7 +139,7 @@ fn add_resource_paths(
     paths.insert(format!("/v1/{name}/{{id}}"), Value::Object(item_ops));
 
     // Only when a role has `import`.
-    if writable && has_import {
+    if writable && has_import && !auth_users {
         let mut import_ops = Map::new();
         import_ops.insert("post".to_owned(), import_operation(name, &tag));
         paths.insert(format!("/v1/{name}/import"), Value::Object(import_ops));
@@ -1153,6 +1157,19 @@ mod tests {
         let path = &spec["paths"]["/v1/things"];
         assert!(path["get"].is_object());
         assert!(path["post"].is_null(), "read_only resource must not expose POST");
+    }
+
+    #[test]
+    fn auth_users_has_item_get_but_no_collection_path() {
+        let r = resource("auth_users", true, true);
+        let p = permission(r.id, "user", "read");
+        let spec = build_spec(&[r], &[], &[p], false);
+        assert!(
+            spec["paths"]["/v1/auth_users"].is_null(),
+            "auth_users must not expose a collection path"
+        );
+        assert!(spec["paths"]["/v1/auth_users/{id}"]["get"].is_object());
+        assert!(spec["paths"]["/v1/auth_users/{id}"]["post"].is_null());
     }
 
     #[test]

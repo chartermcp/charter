@@ -111,6 +111,16 @@ impl Resources {
         let Some(existing) = self.repo.get(id).await? else {
             return Ok(false);
         };
+        if crate::registry::auth_users::is_auth_users(&existing.name) {
+            return Err(RegistryError::Validation(ValidationErrors {
+                errors: vec![kernel::validation::FieldError {
+                    field: "id".to_owned(),
+                    code: "reserved",
+                    message: "`auth_users` is Charter's built-in signed-up account resource and cannot be deleted"
+                        .to_owned(),
+                }],
+            }));
+        }
         let inbound = self.fields.targeting_resource(&existing.name).await?;
         if !inbound.is_empty() {
             let names: Vec<&str> = inbound.iter().map(|f| f.name.as_str()).collect();

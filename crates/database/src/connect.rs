@@ -123,6 +123,16 @@ pub const STANDARD_COLUMNS: &[(&str, &str)] = &[
 /// are named verbatim, so this is what keeps the two namespaces apart.
 pub const RESERVED_TABLE_PREFIX: &str = "metadata_";
 
+/// Built-in read-only resource name for signed-up accounts (`metadata_users`).
+/// Apps may still declare a separate `users` resource for profiles.
+pub const AUTH_USERS_RESOURCE: &str = "auth_users";
+
+/// True when `name` is the built-in auth account resource.
+#[must_use]
+pub fn is_auth_users_resource(name: &str) -> bool {
+    name == AUTH_USERS_RESOURCE
+}
+
 /// Prefix for Charter-managed many-to-many junction tables. Not a user resource.
 pub const RELATION_JUNCTION_PREFIX: &str = "rel_";
 

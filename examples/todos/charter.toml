@@ -9,8 +9,8 @@
 # caller's id.
 #
 # owner_id, user_id, author_id, and inviter_id are uuid fields stamped from
-# claim "id". They are not relations: auth users are metadata_users rows,
-# and a client cannot insert a resource row with that id.
+# claim "id". They may instead be relations to the built-in read-only
+# `auth_users` resource (metadata_users).
 #
 # Items cannot be filtered to "lists I belong to". Filters compare columns
 # on the item row only (eq, neq, gt, gte, lt, lte, in, nin, is_null,

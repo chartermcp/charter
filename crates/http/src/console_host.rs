@@ -1631,6 +1631,7 @@ fn map_service(err: ServiceError) -> ConsoleError {
             })
         }
         ServiceError::TypeMismatch { resource } => ConsoleError::Invalid(format!("`data.type` must be `{resource}`")),
+        ServiceError::Forbidden { detail } => ConsoleError::Invalid(detail.to_owned()),
         ServiceError::Db(_) => {
             ConsoleError::Invalid("That value conflicts with a record that already exists.".to_owned())
         }

@@ -373,7 +373,8 @@ mod tests {
                 .unwrap_or_else(|e| panic!("field `{}`: {:?}", f.name, e.errors));
             if let Some(rel) = &f.relations {
                 assert!(
-                    cfg.resources.iter().any(|r| r.name == rel.resource),
+                    crate::registry::auth_users::is_auth_users(&rel.resource)
+                        || cfg.resources.iter().any(|r| r.name == rel.resource),
                     "field `{}` targets unknown resource `{}`",
                     f.name,
                     rel.resource
@@ -382,12 +383,18 @@ mod tests {
         }
         for p in &cfg.permissions {
             let input = super::permission_input(p, Uuid::nil());
-            let known: Vec<&str> = cfg
-                .resources
-                .iter()
-                .find(|r| r.name == p.resource_name)
-                .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
-                .unwrap_or_default();
+            let known: Vec<&str> = if crate::registry::auth_users::is_auth_users(&p.resource_name) {
+                vec![
+                    crate::registry::auth_users::FIELD_NAME,
+                    crate::registry::auth_users::FIELD_EMAIL,
+                ]
+            } else {
+                cfg.resources
+                    .iter()
+                    .find(|r| r.name == p.resource_name)
+                    .map(|r| r.fields.iter().map(|b| b.field.as_str()).collect())
+                    .unwrap_or_default()
+            };
             crate::registry::Permissions::validate_shape_with_fields(&input, &known).unwrap_or_else(|e| {
                 panic!(
                     "permission `{} {} {}`: {:?}",

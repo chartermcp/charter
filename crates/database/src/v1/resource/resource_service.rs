@@ -94,6 +94,10 @@ pub enum ServiceError {
     /// `data.type` disagreed with the path resource → 409 `type_mismatch`.
     #[error("`data.type` must be `{resource}`")]
     TypeMismatch { resource: String },
+    /// Caller is authenticated but must not perform this read (e.g. listing
+    /// built-in `auth_users`).
+    #[error("{detail}")]
+    Forbidden { detail: &'static str },
     /// Row missing, soft-deleted, or filtered out by the permission's
     /// row-filter → 404 (never 403, to avoid leaking existence).
     #[error("record not found")]
@@ -180,6 +184,12 @@ impl ResourceService {
         opts: &ListOptions,
     ) -> Result<ListResult, ServiceError> {
         let resource_name = ctx.resource.name.as_str();
+        // Never expose a bulk directory of signed-up accounts over /v1 or MCP.
+        if crate::registry::auth_users::is_auth_users(resource_name) {
+            return Err(ServiceError::Forbidden {
+                detail: "listing auth_users is not allowed; fetch by id or use ?include=",
+            });
+        }
         let attribute_fields = select_attribute_fields(&ctx.allowed_fields, opts.select.as_deref());
 
         let mut db_opts = opts.to_db();
