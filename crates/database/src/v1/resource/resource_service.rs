@@ -505,8 +505,12 @@ impl ResourceService {
 
         check_type(type_name.as_deref(), resource_name)?;
 
-        let mut projected = validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
-            .map_err(ServiceError::Validation)?;
+        // `eq` checks stamp claim/literal values after projection; treat those
+        // fields as optional here so omitting them is not a 422.
+        let server_filled = checks::eq_check_fields(ctx.checks.as_ref());
+        let mut projected =
+            validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields, &server_filled)
+                .map_err(ServiceError::Validation)?;
         // `defaultValue` is a server stamp for the resource binding, not a
         // client write. Apply it for fields outside the create allow-list too
         // (e.g. parse_status=pending when users cannot set that field).
@@ -578,8 +582,10 @@ impl ResourceService {
         // Check row-ownership before spending validation cycles on the body.
         let existing = self.load_writable_row(ctx, id).await?;
 
-        let projected = validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields)
-            .map_err(ServiceError::Validation)?;
+        let server_filled = checks::eq_check_fields(ctx.checks.as_ref());
+        let projected =
+            validate::project_and_validate(attributes, &envelope_extras, &ctx.allowed_fields, &server_filled)
+                .map_err(ServiceError::Validation)?;
 
         let mut merged = if let Value::Object(map) = existing.data.clone() {
             map
@@ -888,7 +894,9 @@ impl ResourceService {
     /// and return a structured preview report.
     #[expect(clippy::unused_self)]
     pub fn import_preview(&self, ctx: &ResourceContext, parsed: &ParsedCsv) -> PreviewReport {
-        preview(parsed, &ctx.allowed_fields)
+        let server_filled = checks::eq_check_fields(ctx.checks.as_ref());
+        let preview_fields = fields_with_eq_checks_optional(&ctx.allowed_fields, &server_filled);
+        preview(parsed, &preview_fields)
     }
 
     /// Strictly validate every CSV row, stage the rows, dispatch a job batch
@@ -901,7 +909,10 @@ impl ResourceService {
         created_by: Option<Uuid>,
         resource_name: &str,
     ) -> Result<ImportDispatch, ServiceError> {
-        let mut validated = match validate_rows(parsed, &ctx.allowed_fields) {
+        // Match create: `eq` checks make those columns optional in the CSV.
+        let server_filled = checks::eq_check_fields(ctx.checks.as_ref());
+        let import_fields = fields_with_eq_checks_optional(&ctx.allowed_fields, &server_filled);
+        let mut validated = match validate_rows(parsed, &import_fields) {
             Ok(v) => v,
             Err(errs) => return Err(ServiceError::RowValidation(errs)),
         };
@@ -1155,6 +1166,21 @@ fn check_type(type_name: Option<&str>, resource_name: &str) -> Result<(), Servic
             resource: resource_name.to_owned(),
         }),
     }
+}
+
+/// Clone writable fields with `required` cleared for keys an `eq` check will
+/// stamp, so CSV row validation matches create's optional-body behavior.
+fn fields_with_eq_checks_optional(fields: &[ResourceField], server_filled: &HashSet<String>) -> Vec<ResourceField> {
+    fields
+        .iter()
+        .cloned()
+        .map(|mut field| {
+            if server_filled.contains(&field.name) {
+                field.required = false;
+            }
+            field
+        })
+        .collect()
 }
 
 #[cfg(test)]

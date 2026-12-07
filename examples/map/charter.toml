@@ -1,9 +1,8 @@
 # Map pins. Import into its own database:
 #   charter import config --path examples/map/charter.toml --apply
 #
-# author_id is required. The create check overwrites it with claim "id"
-# after required validation, so the page sends the caller id. Omitting
-# the field is 422 must not be empty.
+# author_id is required on the binding. The create eq check makes it
+# optional in the client body and stamps claim "id".
 #
 # Anyone signed in can read every pin. Create stamps author_id from claim "id".
 # Update and delete are limited to that author. author_id is a uuid, not a

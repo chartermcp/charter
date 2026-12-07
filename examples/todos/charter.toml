@@ -4,9 +4,9 @@
 # Do not import this into the same database as examples/chat. Both files
 # define memberships, and a later import rewrites that resource.
 #
-# owner_id, user_id, author_id, and inviter_id are required. An eq claim
-# check overwrites the client value only after required validation, so the
-# page sends the caller id. Omitting the field is 422.
+# owner_id, user_id, author_id, and inviter_id are required on the binding.
+# An eq claim check makes them optional in the client body and stamps the
+# caller's id.
 #
 # owner_id, user_id, author_id, and inviter_id are uuid fields stamped from
 # claim "id". They are not relations: auth users are metadata_users rows,

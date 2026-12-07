@@ -13,10 +13,15 @@ use serde_json::{Map, Value};
 /// members and out-of-scope attributes are flagged as `unknown_field`; each
 /// allowed field runs required + type-shape + declared rules, and the result
 /// is a map ready to persist as the JSONB `data` column.
+///
+/// `server_filled` names fields an `eq` permission check will stamp after
+/// this projection (claim or literal). Those keys are optional in the client
+/// body even when the binding is `required = true`.
 pub(super) fn project_and_validate(
     mut attributes: Map<String, Value>,
     envelope_extras: &Map<String, Value>,
     allowed_fields: &[ResourceField],
+    server_filled: &HashSet<String>,
 ) -> Result<Map<String, Value>, ValidationErrors> {
     let mut v = Validator::new();
     let mut out = Map::new();
@@ -43,7 +48,7 @@ pub(super) fn project_and_validate(
                     && !default.is_null()
                 {
                     out.insert(field.name.clone(), default.clone());
-                } else if field.required {
+                } else if field.required && !server_filled.contains(&field.name) {
                     v.push(&field.name, "required", "must not be empty");
                 }
             }
@@ -124,7 +129,13 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
+    use std::collections::HashSet;
+
     use super::{Map, ResourceField, Value, project_and_validate, project_partial};
+
+    fn no_server_filled() -> HashSet<String> {
+        HashSet::new()
+    }
 
     /// Bare `ResourceField` fixture; tests override via struct-update syntax.
     fn field(name: &str, field_type: &str, required: bool) -> ResourceField {
@@ -178,8 +189,8 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "property_type": "spaceship" }));
 
-        let err =
-            project_and_validate(attributes, &Map::new(), &fields).expect_err("invalid enum value must be rejected");
+        let err = project_and_validate(attributes, &Map::new(), &fields, &no_server_filled())
+            .expect_err("invalid enum value must be rejected");
         let e = err
             .errors
             .iter()
@@ -208,7 +219,8 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "title": "ab" }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("short title must be rejected");
+        let err = project_and_validate(attributes, &Map::new(), &fields, &no_server_filled())
+            .expect_err("short title must be rejected");
         let e = err.errors.iter().find(|e| e.field == "title").expect("title flagged");
         assert_eq!(e.code, "min_length");
     }
@@ -223,8 +235,8 @@ mod tests {
         )];
         let attributes = attrs(&json!({ "bedrooms": 2.5 }));
 
-        let err =
-            project_and_validate(attributes, &Map::new(), &fields).expect_err("fractional bedrooms must be rejected");
+        let err = project_and_validate(attributes, &Map::new(), &fields, &no_server_filled())
+            .expect_err("fractional bedrooms must be rejected");
         let e = err
             .errors
             .iter()
@@ -240,7 +252,7 @@ mod tests {
         let fields: Vec<ResourceField> = vec![];
         let attributes = attrs(&json!({ "data": { "anything": "goes" } }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields)
+        let err = project_and_validate(attributes, &Map::new(), &fields, &no_server_filled())
             .expect_err("attribute outside the allowed set must be rejected");
         let e = err.errors.iter().find(|e| e.field == "data").expect("data flagged");
         assert_eq!(e.code, "unknown_field");
@@ -268,7 +280,7 @@ mod tests {
         let fields: Vec<ResourceField> = vec![];
         let envelope_extras = attrs(&json!({ "this": "that" }));
 
-        let err = project_and_validate(Map::new(), &envelope_extras, &fields)
+        let err = project_and_validate(Map::new(), &envelope_extras, &fields, &no_server_filled())
             .expect_err("envelope-level extra must be rejected");
         let e = err
             .errors
@@ -293,7 +305,7 @@ mod tests {
         };
         let fields = vec![title, status];
 
-        let err = project_and_validate(Map::new(), &Map::new(), &fields)
+        let err = project_and_validate(Map::new(), &Map::new(), &fields, &no_server_filled())
             .expect_err("missing required attributes must be rejected");
         let required_fields: Vec<&str> = err
             .errors
@@ -312,13 +324,53 @@ mod tests {
     }
 
     #[test]
+    fn eq_check_covered_required_field_may_be_omitted() {
+        let title = field("title", "string", true);
+        let author_id = field("author_id", "uuid", true);
+        let fields = vec![title, author_id];
+        let attributes = attrs(&json!({ "title": "hello" }));
+        let server_filled = HashSet::from(["author_id".to_owned()]);
+
+        let out = project_and_validate(attributes, &Map::new(), &fields, &server_filled)
+            .expect("eq-check fields are optional in the client body");
+        assert_eq!(out.get("title"), Some(&json!("hello")));
+        assert!(
+            !out.contains_key("author_id"),
+            "projection leaves the stamp to apply_checks; got {out:?}"
+        );
+    }
+
+    #[test]
+    fn required_field_without_eq_check_still_422s_when_omitted() {
+        let title = field("title", "string", true);
+        let author_id = field("author_id", "uuid", true);
+        let fields = vec![title, author_id];
+        // Only author_id is server-filled; title stays client-required.
+        let server_filled = HashSet::from(["author_id".to_owned()]);
+
+        let err = project_and_validate(Map::new(), &Map::new(), &fields, &server_filled)
+            .expect_err("title has no eq check and must stay required");
+        assert!(
+            err.errors.iter().any(|e| e.field == "title" && e.code == "required"),
+            "{:?}",
+            err.errors
+        );
+        assert!(
+            !err.errors.iter().any(|e| e.field == "author_id"),
+            "author_id is covered by an eq check: {:?}",
+            err.errors
+        );
+    }
+
+    #[test]
     fn default_value_is_written_when_the_client_omits_the_field() {
         let status = ResourceField {
             default_value: Some(json!("active")),
             enum_values: Some(json!(["active", "pending"])),
             ..field("status", "enum", true)
         };
-        let out = project_and_validate(Map::new(), &Map::new(), &[status]).expect("default satisfies required");
+        let out = project_and_validate(Map::new(), &Map::new(), &[status], &no_server_filled())
+            .expect("default satisfies required");
         assert_eq!(out.get("status"), Some(&json!("active")));
     }
 
@@ -334,8 +386,13 @@ mod tests {
             ..field("parse_status", "enum", false)
         };
         let attributes = attrs(&json!({ "given_url": "https://example.com/x" }));
-        let mut out = project_and_validate(attributes, &Map::new(), std::slice::from_ref(&given_url))
-            .expect("writable projection");
+        let mut out = project_and_validate(
+            attributes,
+            &Map::new(),
+            std::slice::from_ref(&given_url),
+            &no_server_filled(),
+        )
+        .expect("writable projection");
         assert!(
             !out.contains_key("parse_status"),
             "allow-list projection must not invent out-of-scope keys"
@@ -357,7 +414,7 @@ mod tests {
             ..field("slug", "string", false)
         };
         let attributes = attrs(&json!({ "title": "Hello World", "slug": "forged" }));
-        let out = project_and_validate(attributes, &Map::new(), &[title, slug]).expect("ok");
+        let out = project_and_validate(attributes, &Map::new(), &[title, slug], &no_server_filled()).expect("ok");
         assert_eq!(out.get("slug"), Some(&json!("post-hello-world")));
     }
 
@@ -365,7 +422,8 @@ mod tests {
     fn datetime_rejects_a_non_iso_string() {
         let fields = vec![field("published_at", "datetime", true)];
         let attributes = attrs(&json!({ "published_at": "not a date" }));
-        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("garbage datetime");
+        let err =
+            project_and_validate(attributes, &Map::new(), &fields, &no_server_filled()).expect_err("garbage datetime");
         assert!(
             err.errors
                 .iter()
@@ -384,7 +442,7 @@ mod tests {
             json!([{ "rule": "regex", "pattern": "^[^<>]+$" }]),
         )];
         let attributes = attrs(&json!({ "title": "<nope>" }));
-        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("pattern");
+        let err = project_and_validate(attributes, &Map::new(), &fields, &no_server_filled()).expect_err("pattern");
         assert!(
             err.errors.iter().any(|e| e.field == "title" && e.code == "pattern"),
             "{:?}",
@@ -400,7 +458,8 @@ mod tests {
         ];
         let attributes = attrs(&json!({ "title": "ab", "bedrooms": 2.5 }));
 
-        let err = project_and_validate(attributes, &Map::new(), &fields).expect_err("both fields must be rejected");
+        let err = project_and_validate(attributes, &Map::new(), &fields, &no_server_filled())
+            .expect_err("both fields must be rejected");
         let fields_with_errors: Vec<&str> = err.errors.iter().map(|e| e.field.as_str()).collect();
         assert!(
             fields_with_errors.contains(&"title"),

@@ -2,6 +2,11 @@
 //! body, overwriting whatever the client sent, so a caller can't forge
 //! ownership fields (`author_id`, `owner_id`, …) through create/update/import.
 //!
+//! An `eq` check with `claim` or `value` makes that field optional in the
+//! client body: [`eq_check_fields`] names those keys so required validation
+//! can skip them, then [`apply_checks`] stamps the claim/literal onto the
+//! row (including when the client sent a different UUID).
+//!
 //! The `in` operator validates a client-written value against an allow-list
 //! without injecting; omitted fields on PATCH are left alone so a retry
 //! (`parse_status = pending`) can be permitted without resetting the field
@@ -14,6 +19,36 @@ use serde_json::{Map, Value};
 
 use super::filters;
 use crate::v1::actor::Actor;
+
+/// Field names covered by an `eq` check that carries `claim` or `value`.
+///
+/// Callers treat these as server-filled for required validation so omitting
+/// them is not a 422; [`apply_checks`] still writes the injected value.
+#[must_use]
+pub(super) fn eq_check_fields(checks: Option<&Value>) -> HashSet<String> {
+    let Some(array) = checks.and_then(Value::as_array) else {
+        return HashSet::new();
+    };
+    let mut fields = HashSet::new();
+    for entry in array {
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let Some(field) = obj.get("field").and_then(Value::as_str) else {
+            continue;
+        };
+        let operator = obj.get("operator").and_then(Value::as_str).unwrap_or("eq");
+        if operator != "eq" {
+            continue;
+        }
+        let has_claim = obj.get("claim").and_then(Value::as_str).is_some();
+        let has_value = obj.contains_key("value");
+        if has_claim || has_value {
+            fields.insert(field.to_owned());
+        }
+    }
+    fields
+}
 
 /// Apply a permission's `checks` to a projected attribute map.
 ///
@@ -139,6 +174,39 @@ mod tests {
         } else {
             panic!("expected an object literal");
         }
+    }
+
+    #[test]
+    fn eq_check_fields_lists_claim_and_literal_targets() {
+        let checks = json!([
+            { "field": "author_id", "operator": "eq", "claim": "id" },
+            { "field": "status", "operator": "eq", "value": "pending" },
+            { "field": "parse_status", "operator": "in", "values": ["pending"] },
+            { "field": "broken", "operator": "eq" },
+            { "operator": "eq", "claim": "id" }
+        ]);
+        let fields = super::eq_check_fields(Some(&checks));
+        assert!(fields.contains("author_id"));
+        assert!(fields.contains("status"));
+        assert!(!fields.contains("parse_status"), "in does not inject");
+        assert!(!fields.contains("broken"), "eq without claim/value does not inject");
+        assert_eq!(fields.len(), 2);
+    }
+
+    #[test]
+    fn eq_claim_injects_when_the_client_omits_the_field() {
+        let caller_id = Uuid::new_v4();
+        let mut projected = map(json!({ "title": "hello" }));
+        let checks = json!([{ "field": "author_id", "operator": "eq", "claim": "id" }]);
+        let actor = actor_with_id(caller_id);
+
+        apply_checks(&mut projected, Some(&checks), Some(&actor), None).expect("claim resolves");
+
+        assert_eq!(
+            projected.get("author_id"),
+            Some(&Value::String(caller_id.to_string())),
+            "omitted eq-check fields must still be stamped"
+        );
     }
 
     #[test]

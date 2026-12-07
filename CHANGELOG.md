@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a bug where an `eq` permission check still required the client to send the field. Omitting a checked field on create now succeeds, and the claim or literal value is stored (including when the client sent a different UUID).
+
 ## [1.0.0-alpha.6] - 2026-12-01
 
 Still a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

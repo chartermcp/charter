@@ -209,12 +209,13 @@ impl FieldSpec {
 }
 
 /// A permission spec for [`register_resource`]: `(role, action)` → fields,
-/// plus an optional row-filter.
+/// plus optional row-filters / write checks.
 pub struct PermSpec {
     pub role: &'static str,
     pub action: &'static str,
     pub fields: Vec<&'static str>,
     pub filters: Option<Value>,
+    pub checks: Option<Value>,
 }
 
 impl PermSpec {
@@ -224,11 +225,17 @@ impl PermSpec {
             action,
             fields: fields.to_vec(),
             filters: None,
+            checks: None,
         }
     }
 
     pub fn with_filters(mut self, filters: Value) -> Self {
         self.filters = Some(filters);
+        self
+    }
+
+    pub fn with_checks(mut self, checks: Value) -> Self {
+        self.checks = Some(checks);
         self
     }
 }
@@ -294,7 +301,7 @@ pub async fn register_resource(
                 action: spec.action.to_owned(),
                 fields: json!(spec.fields),
                 filters: spec.filters.clone(),
-                checks: None,
+                checks: spec.checks.clone(),
             })
             .await
             .expect("create permission");

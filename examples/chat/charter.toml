@@ -5,9 +5,8 @@
 # define a resource named memberships, and a later import rewrites that
 # resource. Field definitions are global too.
 #
-# created_by, user_id, and author_id are required. An eq claim check
-# overwrites the client value, but it runs after required validation, so
-# omitting the field is 422 must not be empty. The page sends the caller id.
+# created_by, user_id, and author_id are required on the binding. An eq claim
+# check makes them optional in the client body and stamps the caller's id.
 #
 # Auth users live in metadata_users, not in a resource. Ownership columns are
 # uuid fields stamped from claim "id". A relation to a users resource would

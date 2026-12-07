@@ -86,35 +86,6 @@ Signed in with the session cookie:
 
 “Delete my data” on the pages therefore deletes resources the caller owns (`claim: "id"` on the app tables), not the `metadata_users` row.
 
-### A claim check does not make a required field optional
-
-Roles and permissions say an `eq` check makes the field optional and overwrites the client value. Required validation runs first.
-
-`examples/chat/charter.toml`:
-
-```toml
-{ field = "created_by", required = true }
-
-[[permissions]]
-resourceName = "channels"
-role = "user"
-action = "create"
-fields = ["name", "created_by"]
-checks = [{ field = "created_by", operator = "eq", claim = "id" }]
-```
-
-`POST /v1/channels` with `{"data":{"type":"channels","attributes":{"name":"general"}}}` returned:
-
-```json
-{"errors":[{"status":"422","code":"required","title":"Validation Error","detail":"must not be empty","source":{"pointer":"/data/attributes/created_by"}}]}
-```
-
-The same 422 happens for `user_id` on memberships and `author_id` on messages. Sending a different UUID is accepted and then replaced. `created_by: "00000000-0000-4000-8000-000000000099"` was stored as the caller’s real id.
-
-On a scratch resource where `author_id` was not `required`, omitting it returned 201 and the stored `author_id` was the caller. The documented “optional” behavior depends on the binding not being required. The example files keep `required = true` and the pages send the caller id so the check still has a value to overwrite.
-
-The same pattern is on `owner_id`, `inviter_id`, and map `author_id`.
-
 ### A filter cannot say “a channel I belong to”
 
 Permission filters are an AND of comparisons on the row being read. `--apply` accepts only `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `is_null`, `is_not_null`. The only claim that resolves is `id`.
