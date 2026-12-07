@@ -206,10 +206,10 @@ On `127.0.0.1` the sign-up `Set-Cookie` lines were `HttpOnly; SameSite=Lax; Path
 
 Importing `examples/todos/charter.toml --apply` into the chat database updated `memberships` (the `user_id` binding’s `uniqueWith` moved from `channel_id` to `list_id`) and added lists, items, invites, and then pins. A later dry run of the chat file reported `UPDATED: 4` for that resource. `--apply --prune --yes` of the chat file deleted 34 rows and restored the chat shape. While `charter serve` kept running, `GET /v1/lists` returned 404 `resource lists does not exist` rather than 500 `failed to list records`.
 
-### Sign-up errors that look like something else
+### Sign-up errors
 
-A second `POST /api/auth/sign-up/email` for an email that already exists returned 422 `invalid_email`, detail `must be a valid email address`, pointer `/data/attributes/email`. The account is not distinguished from a malformed address.
+A second `POST /api/auth/sign-up/email` for an email that already exists returns 422 `signup_failed`, detail `Unable to complete sign-up with this email. Try signing in or use a different email.`, pointer `/email`. That detail does not say the address is invalid and does not say an account exists. Malformed addresses still return 422 `invalid_email` (`must be a valid email address`). Sign-up rate-limits every attempt from an IP to 20 per 15 minutes across all addresses, and also keeps per-email failure buckets (5 per 15 minutes); either limit returns 429 with `Retry-After`. A later Pro/SMTP “check your inbox” flow may replace the taken-address response; it is not in this release.
 
-An 11-character password returned 422 `min_length`, detail `must be at least 12 characters`, pointer `/data/attributes/password`. The auth body is a flat JSON object, not a JSON:API document. The pointer still starts at `/data/attributes`.
+An 11-character password returned 422 `min_length`, detail `must be at least 12 characters`, pointer `/password`. Auth bodies are flat JSON; `source.pointer` matches that shape (`/password`, `/email`, `/name`), while `/v1` JSON:API documents keep `/data/attributes/...`.
 
 A second membership for the same user and channel returned 409 `conflict`, detail `a record with the same user_id, channel_id already exists`. That comes from `unique = true` and `uniqueWith = ["channel_id"]` on chat memberships, and the same shape with `list_id` on todo memberships.

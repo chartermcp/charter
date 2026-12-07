@@ -1,28 +1,38 @@
 //! `POST /api/auth/sign-up/email` — password registration. Returns 200 + a
-//! `Set-Cookie` session cookie and a one-time `meta.apiKey`. The email error is
-//! deliberately generic (see [`inputs::EMAIL_REJECTED_CODE`]) so callers can't
-//! enumerate accounts.
+//! `Set-Cookie` session cookie and a one-time `meta.apiKey`.
+//!
+//! A taken (or racing) address returns 422
+//! [`signup_failed`](crate::services::auth::error::signup_failed) — not
+//! `invalid_email` — so format failures stay truthful while account existence
+//! stays hidden. Sign-up uses a per-IP attempt budget (every success or
+//! failure, any email) plus per-email failure buckets; duplicates pay a dummy
+//! hash for timing parity. A later Pro/SMTP path may replace this with a
+//! uniform “check your inbox” response; that is not implemented here.
 
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum_extra::extract::cookie::SignedCookieJar;
 use chrono::Utc;
 use database::db::auth::{CreateAccount, CreateApiKey, CreateSession, CreateUser};
 use kernel::validation::{Document, resource};
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 
+use crate::handlers::auth::client_ip;
 use crate::handlers::auth::inputs::{JsonBody, SignUpRequest};
 use crate::handlers::auth::session_duration;
 use crate::http::JsonApiRespond;
 use crate::services::auth::cookies;
-use crate::services::auth::error::{AuthError, email_rejected};
-use crate::services::auth::{password, tokens};
+use crate::services::auth::error::{AuthError, signup_failed};
+use crate::services::auth::{password, throttle, tokens};
 use crate::state::AppState;
 
 pub(crate) async fn handler(
     State(state): State<AppState>,
     jar: SignedCookieJar,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     JsonBody(body): JsonBody<SignUpRequest>,
 ) -> Result<impl IntoResponse, AuthError> {
     let telemetry = state.telemetry();
@@ -38,11 +48,24 @@ pub(crate) async fn handler(
         config.password_policy.validate(&body.password, "password")?;
 
         let email = body.email.trim().to_lowercase();
+        let email_scope = format!("sign-up:{email}");
+        let throttles = auth.token_throttles();
+        let window_cutoff = throttle::window_cutoff(Utc::now());
+        let ip = client_ip(&headers, Some(peer.ip()), &config.trusted_proxies);
+
+        // Reserve the per-IP attempt (any email) before lookup / argon2 / create
+        // so concurrent probes cannot exceed the cap, and a throttle write cannot
+        // fail after the account already exists. Same 429 for taken or new.
+        throttle::reserve_signup_ip_attempt(&throttles, &ip, window_cutoff).await?;
+        // Per-email failure buckets (same shape as sign-in/token).
+        throttle::check_and_throttle_both(&throttles, &email_scope, &ip, window_cutoff).await?;
 
         let users = auth.users();
-        // Duplicate signup returns the same email error as invalid (see `email_rejected`).
+        // Taken address: generic signup_failed (not invalid_email) + dummy work.
         if users.find_by_email(&email).await?.is_some() {
-            return Err(email_rejected());
+            throttle::record_failure_both(&throttles, &email_scope, &ip, window_cutoff).await?;
+            password::verify_dummy(&body.password);
+            return Err(signup_failed());
         }
 
         let user = match users
@@ -56,11 +79,13 @@ pub(crate) async fn handler(
             .await
         {
             Ok(user) => user,
-            // The unique-index race past the pre-check collapses into the same generic error.
+            // Unique-index race past the pre-check: same opaque failure + timing.
             Err(database::db::Error::UniqueViolation { constraint, .. })
                 if constraint.as_deref() == Some("metadata_idx_users_email") =>
             {
-                return Err(email_rejected());
+                throttle::record_failure_both(&throttles, &email_scope, &ip, window_cutoff).await?;
+                password::verify_dummy(&body.password);
+                return Err(signup_failed());
             }
             Err(e) => return Err(AuthError::from(e)),
         };
@@ -108,6 +133,10 @@ pub(crate) async fn handler(
                 scope: None,
             })
             .await?;
+
+        // Per-IP attempt was reserved up front; clear only the per-email failure
+        // buckets (best-effort) before minting a session.
+        throttle::clear_both(&throttles, &email_scope, &ip).await;
 
         let token = tokens::random_session_token();
         let expires_at = Utc::now() + session_duration(config.session_ttl);
@@ -162,6 +191,7 @@ mod tests {
     use serde_json::Value;
 
     use super::{IntoResponse, JsonBody, SignUpRequest, StatusCode};
+    use crate::services::auth::error::{SIGNUP_FAILED_CODE, SIGNUP_FAILED_DETAIL, signup_failed};
 
     fn request(body: &'static str) -> Request<Body> {
         Request::builder()
@@ -215,5 +245,26 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;
         assert_eq!(body["errors"][0]["code"], kernel::validation::codes::INVALID_JSON);
+    }
+
+    #[tokio::test]
+    async fn taken_email_renders_signup_failed_not_invalid_email() {
+        let response = signup_failed().into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(response).await;
+        assert_eq!(body["errors"][0]["code"], SIGNUP_FAILED_CODE);
+        assert_eq!(body["errors"][0]["detail"], SIGNUP_FAILED_DETAIL);
+        assert_eq!(body["errors"][0]["source"]["pointer"], "/email");
+        let detail = body["errors"][0]["detail"].as_str().unwrap_or_default();
+        assert!(
+            !detail.to_ascii_lowercase().contains("invalid"),
+            "detail must not claim an invalid email: {detail}"
+        );
+        assert!(
+            !detail.to_ascii_lowercase().contains("already")
+                && !detail.to_ascii_lowercase().contains("exists")
+                && !detail.to_ascii_lowercase().contains("registered"),
+            "detail must not claim the account exists: {detail}"
+        );
     }
 }

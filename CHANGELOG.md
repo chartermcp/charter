@@ -22,6 +22,12 @@ Before 1.0.0 there is no compatibility promise between releases.
 - Fixed a bug where an `eq` permission check still required the client to send the field. Omitting a checked field on create now succeeds, and the claim or literal value is stored (including when the client sent a different UUID).
 - Fixed a bug where `charter serve` returned 500 `failed to list records` for a resource dropped by `charter import config --apply --prune` (or `charter resources delete`) while the process was still running. Those requests now return 404, detail `resource <name> does not exist`, and clear the resource cache. New resources from a concurrent import still need a restart before they are routed.
 - Fixed a bug where write scope checks errored on permission filters that named `id`, `created_at`, or `updated_at`, including owner-or-member `_or` clauses.
+- Fixed a bug where a second sign-up for an existing email returned 422 `invalid_email`. It now returns 422 `signup_failed` with detail "Unable to complete sign-up with this email. Try signing in or use a different email." Malformed addresses still return `invalid_email`.
+- Fixed a bug where `/api/auth/*` validation errors used JSON:API pointers under `/data/attributes/...`. Those pointers are now flat (`/email`, `/password`, `/name`) to match the request body.
+
+### Security
+
+- Sign-up now caps every attempt from an IP at 20 per 15 minutes across every email, keeps per-email failure buckets like sign-in and token (5 per 15 minutes), returns 429 with `Retry-After` when either limit trips, and spends a dummy password hash on a taken address so response timing does not reveal whether the email exists.
 
 ## [1.0.0-alpha.6] - 2026-12-01
 

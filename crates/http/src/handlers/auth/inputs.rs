@@ -35,10 +35,12 @@ where
     }
 }
 
-/// Machine `code` + human `detail` for every rejected-email response, kept
-/// generic so an invalid, duplicate, or racing address are indistinguishable.
-pub(crate) const EMAIL_REJECTED_CODE: &str = "invalid_email";
-pub(crate) const EMAIL_REJECTED_DETAIL: &str = "must be a valid email address";
+/// Format-only email rejection. Taken addresses use
+/// [`crate::services::auth::error::signup_failed`] instead so clients can tell
+/// a typo from a generic sign-up failure without learning whether the address
+/// is registered.
+pub(crate) const INVALID_EMAIL_CODE: &str = "invalid_email";
+pub(crate) const INVALID_EMAIL_DETAIL: &str = "must be a valid email address";
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SignUpRequest {
@@ -52,11 +54,11 @@ pub(crate) struct SignUpRequest {
 
 impl Validate for SignUpRequest {
     fn validate(&self) -> Result<(), ValidationErrors> {
-        // Email error stays generic (see `EMAIL_REJECTED_CODE`); password policy is
-        // config-driven and runs in the handler, not here.
+        // Malformed addresses only; duplicates are handled in the handler.
+        // Password policy is config-driven and runs there too.
         let mut v = Validator::new();
         if email_rule(&self.email.trim().to_lowercase()).is_err() {
-            v.push("email", EMAIL_REJECTED_CODE, EMAIL_REJECTED_DETAIL);
+            v.push("email", INVALID_EMAIL_CODE, INVALID_EMAIL_DETAIL);
         }
         v.check("name", &self.name, |n| required_str(n));
         v.finish()
@@ -173,7 +175,7 @@ pub(crate) struct AuthorizeQuery {
 
 #[cfg(test)]
 mod tests {
-    use super::{EMAIL_REJECTED_CODE, SignUpRequest};
+    use super::{INVALID_EMAIL_CODE, SignUpRequest};
     use kernel::testing::TestResponse;
     use kernel::validation::Validate;
 
@@ -186,8 +188,7 @@ mod tests {
         }
     }
 
-    /// Every malformed-email shape collapses onto the same generic
-    /// `invalid_email` code (see [`EMAIL_REJECTED_CODE`]).
+    /// Every malformed-email shape uses `invalid_email` (format only).
     #[test]
     fn rejects_every_malformed_email_shape() {
         let cases = [
@@ -207,8 +208,8 @@ mod tests {
                 .assert_json_count_at("errors", 1)
                 .assert_invalid(&["email"])
                 .assert_valid(&["name", "password"])
-                .assert_error_code(EMAIL_REJECTED_CODE)
-                .assert_invalid_messages(&[("email", EMAIL_REJECTED_CODE)]);
+                .assert_error_code(INVALID_EMAIL_CODE)
+                .assert_invalid_messages(&[("email", INVALID_EMAIL_CODE)]);
         }
     }
 

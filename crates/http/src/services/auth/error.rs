@@ -1,7 +1,7 @@
 //! JSON:API error type for the `/api/auth/*` handlers. Codes come from
 //! [`kernel::validation::codes`], the vocabulary every plane shares.
 
-use crate::http::{JsonApiRespond, validation_errors_response};
+use crate::http::{JsonApiRespond, auth_validation_errors_response};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use kernel::validation::{DbFailure, ErrorDocument, JsonApiError, codes, map_db_failure};
@@ -75,7 +75,9 @@ impl From<argon2::password_hash::Error> for AuthError {
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         if let Self::Validation(errors) = self {
-            return validation_errors_response(errors);
+            // Auth bodies are flat JSON (`email`, `password`, …), so pointers
+            // stay `/email` rather than `/data/attributes/email`.
+            return auth_validation_errors_response(errors);
         }
 
         // Capture before `self` is consumed by the match below.
@@ -168,15 +170,27 @@ fn simple(status: StatusCode, code: &'static str, title: &'static str, detail: S
     )
 }
 
-/// A single 422 email error for the anti-enumeration contract: an
-/// invalid-format address and an already-registered one are byte-identical,
-/// so callers can't probe which accounts exist.
-pub(crate) fn email_rejected() -> AuthError {
+/// Machine code for a sign-up that could not complete without revealing
+/// whether the address is already registered. Distinct from format failures
+/// (`invalid_email`) so clients never treat a taken address as malformed.
+pub(crate) const SIGNUP_FAILED_CODE: &str = "signup_failed";
+
+/// Neutral detail: does not claim a bad format and does not claim the account
+/// exists. Points callers at sign-in or another address without an existence
+/// oracle.
+pub(crate) const SIGNUP_FAILED_DETAIL: &str =
+    "Unable to complete sign-up with this email. Try signing in or use a different email.";
+
+/// 422 used when sign-up cannot proceed for a well-formed email without
+/// disclosing whether that address already has an account (pre-check hit or
+/// unique-index race). Malformed addresses stay `invalid_email` via request
+/// validation instead.
+pub(crate) fn signup_failed() -> AuthError {
     AuthError::Validation(kernel::validation::ValidationErrors {
         errors: vec![kernel::validation::FieldError {
             field: "email".to_owned(),
-            code: "invalid_email",
-            message: "must be a valid email address".to_owned(),
+            code: SIGNUP_FAILED_CODE,
+            message: SIGNUP_FAILED_DETAIL.to_owned(),
         }],
     })
 }
@@ -231,5 +245,63 @@ mod tests {
             .assert_error_code(codes::INTERNAL_ERROR)
             .assert_json_path("errors.0.detail", "an internal error occurred")
             .assert_json_missing_path("errors.0.source");
+    }
+
+    #[tokio::test]
+    async fn validation_pointers_match_the_flat_auth_body() {
+        use axum::response::IntoResponse;
+        use kernel::validation::{FieldError, ValidationErrors};
+
+        let err = AuthError::Validation(ValidationErrors {
+            errors: vec![
+                FieldError {
+                    field: "email".to_owned(),
+                    code: "invalid_email",
+                    message: "must be a valid email address".to_owned(),
+                },
+                FieldError {
+                    field: "password".to_owned(),
+                    code: "min_length",
+                    message: "must be at least 12 characters".to_owned(),
+                },
+                FieldError {
+                    field: "name".to_owned(),
+                    code: "required",
+                    message: "must not be blank".to_owned(),
+                },
+            ],
+        });
+
+        let response = err.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json body");
+
+        TestResponse::new(status.as_u16(), body)
+            .assert_unprocessable()
+            .assert_json_path("errors.0.source.pointer", "/email")
+            .assert_json_path("errors.1.source.pointer", "/password")
+            .assert_json_path("errors.2.source.pointer", "/name");
+    }
+
+    #[tokio::test]
+    async fn signup_failed_is_opaque_and_points_at_email() {
+        use super::{SIGNUP_FAILED_CODE, SIGNUP_FAILED_DETAIL, signup_failed};
+        use axum::response::IntoResponse;
+
+        let response = signup_failed().into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json body");
+
+        TestResponse::new(status.as_u16(), body)
+            .assert_unprocessable()
+            .assert_error_code(SIGNUP_FAILED_CODE)
+            .assert_json_path("errors.0.detail", SIGNUP_FAILED_DETAIL)
+            .assert_json_path("errors.0.source.pointer", "/email");
     }
 }

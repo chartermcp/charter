@@ -70,7 +70,19 @@ fn sign_up_operation() -> Value {
             API-first clients that is shown **once** and never again. The \
             session token is cookie-only. `callbackURL` is echoed back as \
             `meta.url` so clients can drive a post-signup redirect. \
-            Registrations can be disabled by the operator (403).",
+            Registrations can be disabled by the operator (403). \
+            Malformed emails return 422 `invalid_email` (`must be a valid \
+            email address`). A sign-up that cannot complete for a well-formed \
+            email (including when the address is already registered) returns \
+            422 `signup_failed` with detail \"Unable to complete sign-up with \
+            this email. Try signing in or use a different email.\" — it does \
+            not disclose whether the account exists. Validation \
+            `source.pointer` values are flat (`/email`, `/password`, `/name`). \
+            Sign-up is rate-limited: 20 attempts per IP per 15 minutes \
+            (success or failure, any email), plus per-email failure buckets \
+            (5 per 15 minutes, like sign-in/token). Both limits return 429 \
+            with `Retry-After`. A later Pro/SMTP \"check your inbox\" flow \
+            may replace the taken-address response; it is not available yet.",
         "tags": [TAG],
         "requestBody": json_request(
             json!({
@@ -119,7 +131,12 @@ fn sign_up_operation() -> Value {
             ),
             "400": schemas::error_response("Malformed JSON body"),
             "403": schemas::error_response("Password sign-up is disabled on this instance"),
-            "422": schemas::error_response("Validation failed (invalid email, missing name, or password policy)"),
+            "422": schemas::error_response(
+                "Validation failed (`invalid_email`, `signup_failed`, missing name, or password policy)"
+            ),
+            "429": schemas::error_response(
+                "Too many sign-up attempts (per-IP budget or per-email failures); see Retry-After"
+            ),
         }
     })
 }
@@ -898,6 +915,25 @@ mod tests {
         );
 
         assert!(spec["paths"]["/api/auth/token"]["post"]["responses"]["429"].is_object());
+        let signup = &spec["paths"]["/api/auth/sign-up/email"]["post"];
+        assert!(signup["responses"]["429"].is_object());
+        let signup_desc = signup["description"].as_str().unwrap_or_default();
+        assert!(
+            signup_desc.contains("signup_failed"),
+            "sign-up description should document signup_failed"
+        );
+        assert!(
+            signup_desc.contains("Unable to complete sign-up with this email"),
+            "sign-up description should include signup_failed detail"
+        );
+        assert!(
+            signup_desc.contains("20 attempts per IP"),
+            "sign-up description should document the per-IP attempt budget"
+        );
+        assert!(
+            signup_desc.contains("invalid_email"),
+            "sign-up description should keep invalid_email for malformed addresses"
+        );
         let revoke = &spec["paths"]["/api/auth/api-key/{id}"]["delete"]["responses"];
         assert!(revoke["403"].is_object());
         assert!(revoke["404"].is_null(), "revoke must not document a 404");

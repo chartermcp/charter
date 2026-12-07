@@ -35,8 +35,27 @@ impl JsonApiRespond for ErrorDocument {
 }
 
 /// Map domain validation failures to a 422 JSON:API document.
+///
+/// Field names are treated as paths under `/data/attributes/...` (resource
+/// documents). For flat `/api/auth/*` bodies, use
+/// [`auth_validation_errors_response`] instead.
 #[must_use]
 pub(crate) fn validation_errors_response(errors: ValidationErrors) -> Response {
+    validation_errors_response_with(errors, field_to_pointer)
+}
+
+/// Map auth validation failures to a 422 JSON:API document whose
+/// `source.pointer` matches the flat request body (`/email`, `/password`,
+/// `/name`), not a JSON:API attributes path.
+#[must_use]
+pub(crate) fn auth_validation_errors_response(errors: ValidationErrors) -> Response {
+    validation_errors_response_with(errors, |field| {
+        let pointer = path_to_pointer(field);
+        if pointer.is_empty() { "/".to_owned() } else { pointer }
+    })
+}
+
+fn validation_errors_response_with(errors: ValidationErrors, pointer_for: impl Fn(&str) -> String) -> Response {
     let status = StatusCode::UNPROCESSABLE_ENTITY;
     let errors = errors
         .errors
@@ -45,7 +64,7 @@ pub(crate) fn validation_errors_response(errors: ValidationErrors) -> Response {
             let pointer = if e.field.starts_with('/') {
                 e.field
             } else {
-                field_to_pointer(&e.field)
+                pointer_for(&e.field)
             };
             JsonApiError {
                 status: status.as_u16().to_string(),
@@ -361,5 +380,53 @@ mod tests {
             .assert_invalid(&["name"])
             .assert_error_code("missing_field")
             .assert_json_path("errors.0.source.pointer", "/name");
+    }
+
+    #[tokio::test]
+    async fn validation_errors_use_jsonapi_attribute_pointers() {
+        use kernel::validation::FieldError;
+
+        use super::validation_errors_response;
+
+        let response = validation_errors_response(ValidationErrors {
+            errors: vec![FieldError {
+                field: "email".to_owned(),
+                code: "invalid_email",
+                message: "must be a valid email address".to_owned(),
+            }],
+        });
+        from_response(response)
+            .await
+            .unwrap()
+            .assert_unprocessable()
+            .assert_json_path("errors.0.source.pointer", "/data/attributes/email");
+    }
+
+    #[tokio::test]
+    async fn auth_validation_errors_use_flat_body_pointers() {
+        use kernel::validation::FieldError;
+
+        use super::auth_validation_errors_response;
+
+        let response = auth_validation_errors_response(ValidationErrors {
+            errors: vec![
+                FieldError {
+                    field: "email".to_owned(),
+                    code: "invalid_email",
+                    message: "must be a valid email address".to_owned(),
+                },
+                FieldError {
+                    field: "password".to_owned(),
+                    code: "min_length",
+                    message: "must be at least 12 characters".to_owned(),
+                },
+            ],
+        });
+        from_response(response)
+            .await
+            .unwrap()
+            .assert_unprocessable()
+            .assert_json_path("errors.0.source.pointer", "/email")
+            .assert_json_path("errors.1.source.pointer", "/password");
     }
 }
