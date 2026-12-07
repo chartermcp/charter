@@ -6,6 +6,7 @@
 pub(crate) mod actor;
 pub(crate) mod api_key;
 pub(crate) mod change_password;
+pub(crate) mod delete_me;
 pub(crate) mod exchange;
 pub(crate) mod inputs;
 pub(crate) mod oauth;
@@ -36,7 +37,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/change-password", post(change_password::handler))
         .route("/api-key", post(api_key::create).get(api_key::list))
         .route("/api-key/{id}", delete(api_key::revoke))
-        .route("/whoami", get(whoami::handler))
+        .route("/whoami", get(whoami::handler).patch(whoami::update))
+        .route("/me", delete(delete_me::handler))
         .route("/token", post(token::handler))
         .route("/refresh", post(refresh::handler))
         .route("/exchange", post(exchange::handler))

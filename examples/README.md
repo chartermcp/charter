@@ -56,7 +56,7 @@ charter import config --path examples/todos/charter.toml --apply --prune --yes
 
 Every page signs up and signs in with `POST /api/auth/sign-up/email` and `POST /api/auth/sign-in/email`, reads `GET /api/auth/whoami`, signs out with `POST /api/auth/sign-out`, and changes the password with `POST /api/auth/change-password`. Requests use `fetch` with `credentials: "include"` so the `charter_auth_session_token` cookie is sent. Record writes are JSON:API (`Content-Type: application/vnd.api+json`).
 
-Profile shows the whoami name, email, role, and id. Name and account deletion are not editable there. “Delete my data” deletes app rows the caller is allowed to delete. It does not delete the account.
+Profile shows the whoami name, email, role, and id. Name changes use `PATCH /api/auth/whoami`; account deletion uses `DELETE /api/auth/me` with `currentPassword`. The example pages still treat those as display-only and keep a separate “Delete my data” action that only removes app rows.
 
 Chat creates a channel, then a membership for the creator. Messages for the selected channel come from `GET /v1/messages?channel_id__eq=…&_sort=created_at` with `Accept: text/event-stream`. A small fetch wrapper parses the stream (native `EventSource` is not used). Other channels are listed too, because the server returns every channel.
 
@@ -68,23 +68,13 @@ Map draws pins with Leaflet from the unpkg CDN. Adding a pin `POST`s `/v1/pins`.
 
 These are requests made against Charter 1.0.0-alpha.6 while the pages were built. Config snippets are the ones that produced the response.
 
-### No HTTP way to change your name or delete the account
+### Name and account deletion over HTTP
 
-Signed in with the session cookie:
+`PATCH /api/auth/whoami` with `{"name":"Augusta"}` updates the display name only (not email or role) and returns the whoami body. It accepts the same credentials as `GET /api/auth/whoami` (session cookie, API key, or access token) and writes `user.updated` to the ledger.
 
-| Request | Response |
-| --- | --- |
-| `PATCH /api/auth/whoami` body `{"name":"Augusta"}` | 405 `method_not_allowed`, detail `method not allowed` |
-| `POST /api/auth/update-user` | 404 `not_found`, detail `route not found` |
-| `PUT /api/auth/me` | 404 `route not found` |
-| `DELETE /api/auth/me` | 404 `route not found` |
-| `POST /api/auth/delete-user` | 404 `route not found` |
-| `PATCH /api/auth/user` | 404 `route not found` |
-| `DELETE /api/users/me` | 404 `route not found` |
+`DELETE /api/auth/me` with `{"currentPassword":"…"}` deletes the signed-in user after a throttled password re-check. Sessions, API keys, credential accounts, and organization memberships cascade with the user. `/v1` rows the user owns stay until a separate “Delete my data” (or similar) pass soft-deletes them; relation dependents of those rows follow `relations.onDelete` (see the Resources docs). Success clears auth cookies and writes `user.deleted`.
 
-`GET /api/auth/whoami` returns the name, email, role, and id. `POST /api/auth/change-password` with `currentPassword` and `newPassword` returns 200. Changing the name and deleting the user remain `charter users update` and `charter users delete`.
-
-“Delete my data” on the pages therefore deletes resources the caller owns (`claim: "id"` on the app tables), not the `metadata_users` row.
+While these pages were built against 1.0.0-alpha.6, those routes were missing (`PATCH /api/auth/whoami` → 405; `DELETE /api/auth/me` → 404).
 
 ### A filter cannot say “a channel I belong to”
 

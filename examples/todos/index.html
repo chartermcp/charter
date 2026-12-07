@@ -137,7 +137,7 @@
   <dialog id="profile">
     <form method="dialog"><button class="ghost">Close</button></form>
     <h2>Profile</h2>
-    <p class="hint">Name and email are read-only here. Updating a name or deleting an account is <code>charter users update</code> / <code>charter users delete</code>. There is no HTTP route for either.</p>
+    <p class="hint">Name and email are read-only here. Use <code>PATCH /api/auth/whoami</code> and <code>DELETE /api/auth/me</code> (with <code>currentPassword</code>) to change the name or delete the account.</p>
     <dl>
       <dt>Name</dt><dd id="profile-name"></dd>
       <dt>Email</dt><dd id="profile-email"></dd>

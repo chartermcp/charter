@@ -186,7 +186,7 @@
   <dialog id="profile">
     <form method="dialog"><button class="ghost">Close</button></form>
     <h2>Profile</h2>
-    <p class="hint">Name and email come from <code>GET /api/auth/whoami</code>. There is no HTTP route to change your name or delete the account. Those are <code>charter users update</code> and <code>charter users delete</code>.</p>
+    <p class="hint">Name and email come from <code>GET /api/auth/whoami</code>. This page leaves them display-only; use <code>PATCH /api/auth/whoami</code> and <code>DELETE /api/auth/me</code> (with <code>currentPassword</code>) to change the name or delete the account.</p>
     <dl>
       <dt>Name</dt><dd id="profile-name"></dd>
       <dt>Email</dt><dd id="profile-email"></dd>

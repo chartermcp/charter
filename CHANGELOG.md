@@ -10,6 +10,8 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added `PATCH /api/auth/whoami` so a signed-in user can change their display name (name only; same credentials as whoami; audits `user.updated`).
+- Added `DELETE /api/auth/me` with `currentPassword` so a signed-in user can delete their account over HTTP. Failed password checks are throttled. Sessions, API keys, credentials, and org memberships cascade; owned `/v1` rows stay. Audits `user.deleted`.
 - Added `refTable` on permission `in` / `nin` filters so a role can match membership in a related resource (`claimField` scopes the related rows).
 - Added `_or` groups inside one permission's `filters` so owner-or-member access stays a single `(resource, role, action)` row.
 

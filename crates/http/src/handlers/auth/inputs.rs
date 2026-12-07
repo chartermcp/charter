@@ -6,7 +6,7 @@
 use axum::Json;
 use axum::extract::{FromRequest, Request};
 use chrono::{DateTime, Utc};
-use kernel::validation::rules::{email as email_rule, required_str};
+use kernel::validation::rules::{email as email_rule, max_length, required_str};
 use kernel::validation::{Validate, ValidationErrors, Validator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,36 @@ pub(crate) struct ChangePasswordRequest {
 
 impl Validate for ChangePasswordRequest {
     // New password is checked against the config-driven policy in the handler.
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct UpdateWhoamiRequest {
+    pub(crate) name: String,
+}
+
+impl Validate for UpdateWhoamiRequest {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut v = Validator::new();
+        v.check("name", &self.name, |n| required_str(n))
+            .check("name", &self.name, |n| {
+                max_length(n, database::registry::rules::SHORT_TEXT_MAX)
+            });
+        v.finish()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeleteAccountRequest {
+    pub(crate) current_password: String,
+}
+
+impl Validate for DeleteAccountRequest {
+    // Wrong/missing credential is an undifferentiated 401 in the handler; the
+    // body only needs to deserialize.
     fn validate(&self) -> Result<(), ValidationErrors> {
         Ok(())
     }
@@ -238,5 +268,29 @@ mod tests {
     #[test]
     fn accepts_well_formed_request() {
         assert!(req("Alice", "alice@example.test", "long-enough-pw").validate().is_ok());
+    }
+
+    #[test]
+    fn update_whoami_rejects_blank_name() {
+        use super::UpdateWhoamiRequest;
+
+        let err = UpdateWhoamiRequest { name: "   ".to_owned() }.validate().unwrap_err();
+        TestResponse::from_validation(&err)
+            .assert_unprocessable()
+            .assert_invalid(&["name"])
+            .assert_invalid_messages(&[("name", "required")]);
+    }
+
+    #[test]
+    fn update_whoami_accepts_a_name() {
+        use super::UpdateWhoamiRequest;
+
+        assert!(
+            UpdateWhoamiRequest {
+                name: "Augusta".to_owned(),
+            }
+            .validate()
+            .is_ok()
+        );
     }
 }

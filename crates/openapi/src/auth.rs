@@ -50,7 +50,14 @@ pub(crate) fn add_auth_paths(paths: &mut Map<String, Value>) {
     paths.insert("/api/auth/token".to_owned(), json!({ "post": token_operation() }));
     paths.insert("/api/auth/refresh".to_owned(), json!({ "post": refresh_operation() }));
     paths.insert("/api/auth/exchange".to_owned(), json!({ "post": exchange_operation() }));
-    paths.insert("/api/auth/whoami".to_owned(), json!({ "get": whoami_operation() }));
+    paths.insert(
+        "/api/auth/whoami".to_owned(),
+        json!({
+            "get": whoami_operation(),
+            "patch": update_whoami_operation(),
+        }),
+    );
+    paths.insert("/api/auth/me".to_owned(), json!({ "delete": delete_me_operation() }));
     paths.insert(
         "/api/auth/oauth/{provider}/authorize".to_owned(),
         json!({ "get": oauth_authorize_operation() }),
@@ -582,36 +589,44 @@ fn whoami_operation() -> Value {
         "responses": {
             "200": jsonapi_response(
                 "The authenticated user",
-                json!({
-                    "type": "object",
-                    "required": ["data"],
-                    "properties": {
-                        "data": {
-                            "type": "object",
-                            "required": ["type", "id", "attributes"],
-                            "properties": {
-                                "type": { "type": "string", "const": "user" },
-                                "id": { "type": "string", "format": "uuid" },
-                                "attributes": {
-                                    "type": "object",
-                                    "properties": {
-                                        "name": { "type": "string" },
-                                        "email": { "type": "string", "format": "email" },
-                                        "emailVerified": { "type": "boolean" },
-                                        "role": { "type": ["string", "null"] },
-                                        "roles": { "type": "array", "items": { "type": "string" } }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }),
+                whoami_document_schema(),
+                whoami_document_example(),
+            ),
+            "401": schemas::error_response("Authentication required"),
+        }
+    })
+}
+
+fn update_whoami_operation() -> Value {
+    json!({
+        "summary": "Update the authenticated user's display name",
+        "description": "Set `name` on the caller's `metadata_users` row and \
+            return the same whoami body as `GET /api/auth/whoami`. Accepts the \
+            session cookie, an API key, or an access token — the same \
+            credentials whoami already accepts. Does not change email or \
+            role. Writes a `user.updated` ledger entry with `source: \"http\"`.",
+        "tags": [TAG],
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": json_request(
+            json!({
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                    "name": { "type": "string" }
+                }
+            }),
+            json!({ "name": "Augusta" }),
+        ),
+        "responses": {
+            "200": jsonapi_response(
+                "The authenticated user after the name change",
+                whoami_document_schema(),
                 json!({
                     "data": {
                         "type": "user",
                         "id": EXAMPLE_ID,
                         "attributes": {
-                            "name": "Jane Doe",
+                            "name": "Augusta",
                             "email": "jane@example.com",
                             "emailVerified": true,
                             "role": "user",
@@ -620,7 +635,94 @@ fn whoami_operation() -> Value {
                     }
                 }),
             ),
+            "400": schemas::error_response("Malformed JSON body"),
             "401": schemas::error_response("Authentication required"),
+            "422": schemas::error_response("`name` is blank or too long"),
+        }
+    })
+}
+
+fn delete_me_operation() -> Value {
+    json!({
+        "summary": "Delete the authenticated account",
+        "description": "Verify `currentPassword` against the stored credential \
+            (throttled per user id and client IP, like change-password), then \
+            delete the caller's user row. Sessions, API keys, credential \
+            accounts, and organization memberships cascade with the user, \
+            matching `charter users delete`. `/v1` rows the user owns are \
+            left in place; soft-delete those separately (relation dependents \
+            follow `relations.onDelete`). Requires authentication (session \
+            cookie, API key, or access token) plus the password so a stolen \
+            cookie alone cannot remove the account. Clears the session and \
+            access cookies on success. Writes `user.deleted` with \
+            `source: \"http\"`. Passwordless accounts cannot self-delete over \
+            HTTP.",
+        "tags": [TAG],
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": json_request(
+            json!({
+                "type": "object",
+                "required": ["currentPassword"],
+                "properties": {
+                    "currentPassword": { "type": "string", "format": "password" }
+                }
+            }),
+            json!({ "currentPassword": "correct-horse-battery-staple" }),
+        ),
+        "responses": {
+            "200": jsonapi_response(
+                "Account deleted",
+                null_data_success_schema(),
+                json!({ "data": null, "meta": { "success": true } }),
+            ),
+            "400": schemas::error_response("Malformed JSON body"),
+            "401": schemas::error_response(
+                "Authentication required, wrong password, or no password credential"
+            ),
+            "429": schemas::error_response("Too many failed password attempts"),
+        }
+    })
+}
+
+fn whoami_document_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+            "data": {
+                "type": "object",
+                "required": ["type", "id", "attributes"],
+                "properties": {
+                    "type": { "type": "string", "const": "user" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "attributes": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "email": { "type": "string", "format": "email" },
+                            "emailVerified": { "type": "boolean" },
+                            "role": { "type": ["string", "null"] },
+                            "roles": { "type": "array", "items": { "type": "string" } }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn whoami_document_example() -> Value {
+    json!({
+        "data": {
+            "type": "user",
+            "id": EXAMPLE_ID,
+            "attributes": {
+                "name": "Jane Doe",
+                "email": "jane@example.com",
+                "emailVerified": true,
+                "role": "user",
+                "roles": ["user"]
+            }
         }
     })
 }
@@ -851,7 +953,8 @@ mod tests {
         ("/api/auth/token", &["post"]),
         ("/api/auth/refresh", &["post"]),
         ("/api/auth/exchange", &["post"]),
-        ("/api/auth/whoami", &["get"]),
+        ("/api/auth/whoami", &["get", "patch"]),
+        ("/api/auth/me", &["delete"]),
         ("/api/auth/oauth/{provider}/authorize", &["get"]),
         ("/api/auth/oauth/{provider}/callback", &["get"]),
     ];
@@ -962,6 +1065,8 @@ mod tests {
             ("/api/auth/api-key", "get"),
             ("/api/auth/api-key/{id}", "delete"),
             ("/api/auth/whoami", "get"),
+            ("/api/auth/whoami", "patch"),
+            ("/api/auth/me", "delete"),
             ("/api/auth/change-password", "post"),
         ] {
             let security = &spec["paths"][path][verb]["security"];

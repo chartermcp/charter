@@ -144,6 +144,8 @@ const API_KEY_OPS: &[AuthOp] = &[
     ),
     ("token", "Exchange credentials", Verb::Post, "/api/auth/token"),
     ("whoami", "Who am I", Verb::Get, "/api/auth/whoami"),
+    ("update-whoami", "Update name", Verb::Patch, "/api/auth/whoami"),
+    ("delete-me", "Delete account", Verb::Delete, "/api/auth/me"),
 ];
 
 /// The `/docs/registry/{slug}` pages: (slug, page label, lede, operations).
