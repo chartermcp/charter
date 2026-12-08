@@ -1,81 +1,79 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [main]
-  # Main pushes refresh the cache every other branch restores on a miss.
-  # Writes are scoped to the branch, so a PR cannot replace main's entry.
-  push:
-    branches: [main]
+    push:
+        branches: [main, master, 0.x]
+    pull_request:
 
-# Least privilege, independent of the repo's default GITHUB_TOKEN setting.
 permissions:
-  contents: read
+    contents: read
 
-# v2: the self-hosted run on tongs never released the previous group, so a
-# hosted run queued behind it stayed pending.
 concurrency:
-  group: ci-v2-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  CARGO_TERM_COLOR: always
-  # One-shot CI run: incremental artifacts are never reused, so they only add
-  # cache size and time.
-  CARGO_INCREMENTAL: 0
-  # Transient registry/network blips shouldn't read as a red build.
-  CARGO_NET_RETRY: 10
-  RUSTUP_MAX_RETRIES: 10
-  CARGO_PROFILE_DEV_DEBUG: "0"
-  CARGO_PROFILE_TEST_DEBUG: "0"
-  # Keep at 2 in the job env so Swatinem/rust-cache keeps matching the
-  # ci-nodebug key (it hashes CARGO_*). The compile step raises this after
-  # the restore.
-  CARGO_BUILD_JOBS: "2"
-
-# ubuntu-24.04 is pinned. ubuntu-latest is moving to Ubuntu 26 and annotates
-# every job that still uses the floating label.
 jobs:
-  # Stable check name for branch protection. One job so toolchain and
-  # vendor setup run once.
-  ci:
-    name: just ci
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    services:
-      postgres:
-        image: postgres:17-alpine
+    rust:
+        name: Rust
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: charter_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-    env:
-      # crates/http/tests (and database::db::testing) use this when set.
-      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/charter_test
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Keep the ephemeral GITHUB_TOKEN out of .git/config so no later step
-          # (including a cargo build script) can reuse it to push.
-          persist-credentials: false
-      - name: Setup
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: just,nextest
-          # Each branch saves its own target. A follow-up push on a PR then
-          # restores that entry instead of recompiling dependencies.
-          save-cache: "true"
-      - name: just lint && just test
-        # justfile arg sets nextest --build-jobs without changing the rust-cache key.
-        run: |
-          export CARGO_BUILD_JOBS=4
-          just lint
-          just test 4
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
+            - name: Test
+              run: cargo test
+
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Typecheck
+              run: npm run types:check
+
+            - name: Lint and format
+              run: npm run check
+
+            - name: Build assets
+              run: npm run build

@@ -1,63 +1,34 @@
-# Charter
+<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
-Charter is a CLI-first API runtime. You describe resources, fields, and rules once, and Charter serves the REST API, an OpenAPI spec, reference docs, roles, and permissions from that definition. There are no hand-written controllers. One binary runs local development and production, whether a person or an agent is driving it.
+## About Laravel
 
-> **Status: 1.0.0-alpha.6.** This is a public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. See [CHANGELOG.md](CHANGELOG.md).
+Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
 
-## Install
+- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
+- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
+- Expressive [request validation](https://laravel.com/rust/docs/validation).
+- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
+- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
+- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
+- [Robust background job processing](https://laravel.com/rust/docs/queues).
+- [Concurrent task management](https://laravel.com/rust/docs/tasks).
+- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
+- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
 
-Release builds install from the Homebrew tap. Alpha and beta releases are published there too. The cask downloads the size-optimized tarball from `downloads.charterapp.dev`.
+Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
-```sh
-brew tap snaapi/charter
-brew install --cask charter
-```
+## Learning Laravel
 
-Without Homebrew (set `CHARTER_VERSION=1.0.0-alpha.6` to pin a version):
+Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
 
-```sh
-curl -fsSL https://charterapp.dev/install.sh | sh
-```
+## Code of Conduct
 
-Update that install in place with `charter upgrade`. Homebrew installs stay on `brew upgrade --cask charter`.
+In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
 
-Container image (prereleases only get their exact version tag; `latest` tracks stable releases):
+## Security Vulnerabilities
 
-```sh
-docker pull ghcr.io/snaapi/charter:1.0.0-alpha.6
-```
+Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
 
-From a checkout, `just install` builds a local binary. See [CONTRIBUTING.md](CONTRIBUTING.md).
+## License
 
-## Run
-
-Postgres is the database. `charter serve` listens for HTTP. For a laptop, `charter setup` writes a Compose file and a `DATABASE_URL`, and `charter dev` starts that Postgres service when it is not already up, seeds an admin, and prints a curl command.
-
-```sh
-charter setup --yes
-charter dev
-```
-
-```sh
-charter serve
-```
-
-Credentials written by `charter setup` are for local development only. The admin console, organizations, invitations, and SSO turn on when a license key checks out. Without one, those routes stay off.
-
-Import a schema, or let an agent build it over MCP:
-
-```sh
-charter import config --path ./charter.toml --apply
-```
-
-`charter setup` also prints the command that registers the MCP server with an agent CLI it finds on `PATH`.
-
-## Docs
-
-Product docs: [charterapp.dev/docs](https://charterapp.dev/docs). The site source is [`www/`](www/). Docs for an API you define are served by the runtime at `/docs`.
-
-- [CHANGELOG.md](CHANGELOG.md) — release notes
-- [CONTRIBUTING.md](CONTRIBUTING.md) — DCO sign-off and the local `just ok` gate
-- [SECURITY.md](SECURITY.md) — how to report vulnerabilities
-- [docs/env-vars.md](docs/env-vars.md) — environment variables
-- [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
+Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).

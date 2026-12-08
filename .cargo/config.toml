@@ -1,5 +1,4 @@
-[alias]
-cov = "llvm-cov --workspace --open"
-cov-lcov = "llvm-cov --workspace --lcov --output-path lcov.info"
-serve = "run -- serve"
-dev = "run -- dev"
+include = [{ path = "config.local.toml", optional = true }]
+
+[build]
+build-dir = "{cargo-cache-home}/build/laravel-rust"

@@ -1,164 +1,26 @@
-[workspace]
-members = [
-    ".",
-    "crates/cli",
-    "crates/console",
-    "crates/csv",
-    "crates/database",
-    "crates/docs",
-    "crates/http",
-    "crates/kernel",
-    "crates/license",
-    "crates/license_signer",
-    "crates/mcp",
-    "crates/openapi",
-    "crates/otel",
-]
-default-members = [
-    ".",
-    "crates/cli",
-    "crates/console",
-    "crates/csv",
-    "crates/database",
-    "crates/docs",
-    "crates/http",
-    "crates/kernel",
-    "crates/license",
-    "crates/license_signer",
-    "crates/mcp",
-    "crates/openapi",
-    "crates/otel",
-]
-# Nested Cargo workspace scheduled for deletion. Not part of this build.
-exclude = ["pending-removal/charterapp.dev"]
-resolver = "3"
-
-# Shared so the binary and the `cli` crate can never report different versions:
-# `charter --version` and the MCP banner both expand `CARGO_PKG_VERSION`, but
-# from inside `cli` now that the clap derive lives there.
-[workspace.package]
-version = "1.0.0-alpha.6"
-license = "Apache-2.0"
-authors = ["Snaapi LLC"]
-repository = "https://github.com/snaapi/charter"
-
 [package]
 name = "charter"
-version.workspace = true
+version = "0.1.0"
 edition = "2024"
-description = "Open source next-gen API engine built on modern tooling backed by proven industry best practices. Easily turn data into production MCP servers and APIs."
-license.workspace = true
-authors.workspace = true
-repository.workspace = true
+rust-version = "1.99"
+publish = false
 
-[lints]
-workspace = true
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
 
-[workspace.lints.rust]
-unsafe_code = "deny"
-unreachable_pub = "warn"
-unused_lifetimes = "warn"
-unused_macro_rules = "warn"
-unused_qualifications = "warn"
-variant_size_differences = "warn"
-trivial_casts = "warn"
-trivial_numeric_casts = "warn"
-let_underscore_drop = "warn"
-single_use_lifetimes = "warn"
-rust_2018_idioms = { level = "warn", priority = -1 }
-rust_2024_compatibility = { level = "warn", priority = -1 }
-future_incompatible = { level = "warn", priority = -1 }
-nonstandard_style = { level = "warn", priority = -1 }
-
-[workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
-
-unwrap_used = "deny"
-expect_used = "warn"
-panic = "warn"
-unimplemented = "warn"
-todo = "warn"
-dbg_macro = "warn"
-print_stdout = "warn"
-print_stderr = "warn"
-exit = "warn"
-mem_forget = "warn"
-unwrap_in_result = "deny"
-clone_on_ref_ptr = "warn"
-rest_pat_in_fully_bound_structs = "warn"
-str_to_string = "warn"
-string_slice = "warn"
-try_err = "warn"
-verbose_file_reads = "warn"
-filetype_is_file = "warn"
-create_dir = "warn"
-empty_drop = "warn"
-empty_structs_with_brackets = "warn"
-float_cmp_const = "warn"
-if_then_some_else_none = "warn"
-large_include_file = "warn"
-lossy_float_literal = "warn"
-multiple_inherent_impl = "warn"
-rc_mutex = "warn"
-same_name_method = "warn"
-self_named_module_files = "warn"
-wildcard_enum_match_arm = "warn"
-
-module_name_repetitions = "allow"
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
-must_use_candidate = "allow"
-multiple_crate_versions = "allow"
-cargo_common_metadata = "allow"
-# Conflicts with rustc's `unreachable_pub` (rust_2018_idioms): one wants
-# `pub` -> `pub(crate)`, the other wants `pub(crate)` removed when the parent
-# module is private. We keep `unreachable_pub` since it has a clearer signal.
-redundant_pub_crate = "allow"
-
-# The binary loads the env file and hands off; everything else lives in `cli`.
-# It needs no other dependency — not even clap, since `cli::run` owns the parse.
 [dependencies]
-cli = { path = "crates/cli" }
-
-[[bin]]
-name = "charter"
-path = "src/main.rs"
-
-# Workspace integration tests under `tests/` use the public `otel` API.
-# The binary itself still depends only on `cli`.
-[dev-dependencies]
-otel = { path = "crates/otel" }
+laravel-rust = { version = "0.2", features = ["database-postgres", "redis", "sqs"] }
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1.54", features = ["macros", "rt"] }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tracing = "0.1"
 
-# Profiles are workspace-level and only take effect in the root manifest. Kept
-# last, and after every lint table, so an appended key lands here rather than
-# silently becoming a profile setting (or a lint).
-[profile.release]
-strip = true
-opt-level = "z"
-lto = true
-codegen-units = 1
-
-# Local binaries (`just install`, `just build`). Skips the size knobs above,
-# which are most of the release compile time. CI still builds [profile.release].
-[profile.fast]
-inherits = "release"
-opt-level = 3
-lto = false
-codegen-units = 16
-incremental = true
-
-# Full debug info (the default) makes dev/test object files large enough that
-# the linker's memory/disk footprint can exceed what CI runners have, causing
-# `ld terminated with signal 7 [Bus error]` on the heavier test binaries
-# (e.g. `kernel`, which pulls in rustls/ring/icu via sqlx's tls-rustls-ring,
-# and every integration test, which also links docs and topcoat).
-# Line tables keep backtraces useful while cutting object file size.
-# CI sets CARGO_PROFILE_DEV_DEBUG=0: one integration-test link is still large
-# enough that lld SIGBUSes (signal 7) when the runner disk fills.
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
 debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

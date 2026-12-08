@@ -1,7 +1,1 @@
-# Line width matches laravel/rust-framework (layout and rustfmt only).
-# See .agents/skills/rust-best-practices/SKILL.md.
-#
-# imports_granularity, hex_literal_case, and format_macro_matchers are still
-# unstable on Rust 1.98 stable rustfmt: cargo fmt warns and ignores them.
-# Apply those three by hand until this toolchain accepts them.
 max_width = 120

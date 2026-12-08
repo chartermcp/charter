@@ -1,6 +1,0 @@
-# Keep in step with release.yml / main-artifacts.yml (RUST_VERSION) and
-# .github/actions/rust-setup (installs this file).
-[toolchain]
-channel = "1.100.1"
-components = ["rustfmt", "clippy"]
-profile = "minimal"
