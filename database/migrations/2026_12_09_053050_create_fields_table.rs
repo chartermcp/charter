@@ -6,11 +6,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.uuid("id").primary();
             table.string("name");
             table.string("field_type");
-            table.string("display_name");
-            table.string("description");
-            table.string("content_type");
-            table.json("enum_values");
-            table.json("relations");
+            table.string("display_name").nullable();
+            table.string("description").nullable();
+            table.string("content_type").nullable();
+            table.json("enum_values").nullable();
+            table.json("relations").nullable();
             table.timestamps();
         })
         .await?;

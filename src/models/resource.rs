@@ -1,6 +1,8 @@
-use laravel::model::{Changes, Draft, Faker, Hooks, IntoCreate, create, factory, model};
+use laravel::model::{BelongsToMany, Changes, Draft, Faker, Hooks, IntoCreate, create, factory, model};
 use laravel::str::{Str, Uuid};
 use laravel::time::Timestamp;
+
+use crate::models::Field;
 
 #[model(table = "_resources", hooks)]
 pub struct Resource {
@@ -15,6 +17,9 @@ pub struct Resource {
     pub allow_anonymous_access: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+
+    #[belongs_to_many(table = "_resource_field")]
+    pub fields: BelongsToMany<Field>,
 }
 
 impl Hooks for Resource {

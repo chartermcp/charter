@@ -3,7 +3,7 @@ use laravel::console::{Console, command};
 use crate::models::Resource;
 
 /// List resources.
-#[command("list")]
+#[command("resources:list")]
 pub async fn list_resources(console: &mut Console) -> laravel::Result<()> {
     let resources = Resource::all().await?;
 

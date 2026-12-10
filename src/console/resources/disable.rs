@@ -7,7 +7,7 @@ use laravel::{
 use crate::models::Resource;
 
 /// Disable a resource.
-#[command("disable")]
+#[command("resources:disable")]
 pub async fn disable_resource(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,

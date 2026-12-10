@@ -15,7 +15,7 @@ impl ProcessResource {
         let resource = Resource::find_or_fail(self.resource_id).await?;
 
         let connection = db::default_connection()?;
-
+        
         // check if the resource table already exists, if it does, we don't need to process it again
         if connection.schema().has_table(resource.name.clone()).await? {
             tracing::debug!(id = ?self.resource_id, "Resource already processed and table exists");

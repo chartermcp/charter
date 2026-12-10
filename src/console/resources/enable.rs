@@ -7,7 +7,7 @@ use laravel::{
 use crate::models::Resource;
 
 /// Enable a resource.
-#[command("enable")]
+#[command("resources:enable")]
 pub async fn enable_resource(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,

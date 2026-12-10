@@ -6,7 +6,7 @@ use laravel::{
 use crate::models::Resource;
 
 /// View a resource.
-#[command("view")]
+#[command("resources:view")]
 pub async fn view_resource(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,

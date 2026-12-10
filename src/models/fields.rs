@@ -1,7 +1,9 @@
-use laravel::model::{factory, model};
+use laravel::model::{BelongsToMany, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::Value;
+
+use crate::models::Resource;
 
 #[model(table = "_fields")]
 pub struct Field {
@@ -15,6 +17,9 @@ pub struct Field {
     pub relations: Option<Value>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+
+    #[belongs_to_many(table = "_resource_field")]
+    pub resources: BelongsToMany<Resource>,
 }
 
 #[factory(Field)]

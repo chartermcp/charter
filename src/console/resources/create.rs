@@ -14,7 +14,7 @@ pub struct CreatedResourceInput {
 }
 
 /// Create a new resource.
-#[command("create")]
+#[command("resources:create")]
 pub async fn create_resource(
     #[arg(required = false)] name: Option<String>,
     #[arg(required = false)] enabled: Option<bool>,
