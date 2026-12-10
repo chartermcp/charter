@@ -117,7 +117,7 @@ pub async fn create_resource(
 
     // create the resource in the database
     let resource = create!(Resource {
-        name: name,
+        name: name.clone(),
         enabled: enabled,
         description: description,
         read_only: read_only,
@@ -125,7 +125,7 @@ pub async fn create_resource(
     })
     .await?;
 
-    console.success("Resource {name} created successfully");
+    console.success(format!("Resource {name} created successfully"));
 
     // dispatch an event to notify the system that a new resource has been created
     ResourceCreated { id: resource.id }.dispatch().await?;

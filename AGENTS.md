@@ -14,7 +14,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — SQL migrations.
 - `resources/js/pages/` — Inertia React page components.
-- `tests/` — Feature and direct component tests (`#[laravel::test]`).
+- `tests/` — Feature and direct component tests (`#[laravel::test]`). The tests should follow the example in `tests/console/resources/create.rs`
 
 ## Commands
 
