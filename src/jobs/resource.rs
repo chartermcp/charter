@@ -6,26 +6,26 @@ use crate::models::Resource;
 
 #[derive(Queueable)]
 pub struct ProcessResource {
-    pub resource_id: Uuid,
+    pub resource: Resource,
 }
 
 #[job]
 impl ProcessResource {
     async fn handle(self) -> laravel::Result<()> {
-        let resource = Resource::find_or_fail(self.resource_id).await?;
-
         let connection = db::default_connection()?;
-        
-        // check if the resource table already exists, if it does, we don't need to process it again
-        if connection.schema().has_table(resource.name.clone()).await? {
-            tracing::debug!(id = ?self.resource_id, "Resource already processed and table exists");
+
+        if connection.schema().has_table(&self.resource.name).await? {
+            tracing::info!(
+                id = %self.resource.id,
+                name = %self.resource.name,
+                "Resource table already exists"
+            );
             return Ok(());
         }
 
-        // create the resource table
         connection
             .schema()
-            .create(resource.name.clone(), |table| {
+            .create(&self.resource.name, |table| {
                 table.uuid("id").primary();
                 table.timestamps();
                 table.soft_deletes();
@@ -33,7 +33,11 @@ impl ProcessResource {
             })
             .await?;
 
-        tracing::debug!(id = ?self.resource_id, "Resource processed and table created");
+        tracing::info!(
+            id = %self.resource.id,
+            name = %self.resource.name,
+            "Resource table created"
+        );
 
         Ok(())
     }
@@ -41,34 +45,31 @@ impl ProcessResource {
 
 #[derive(Queueable)]
 pub struct ProcessResourceDeleted {
-    pub resource_id: Uuid,
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[job]
 impl ProcessResourceDeleted {
     async fn handle(self) -> laravel::Result<()> {
-        let resource = Resource::find_or_fail(self.resource_id).await?;
-
         let connection = db::default_connection()?;
 
-        // check if the table has not already been deleted
-        if !connection.schema().has_table(resource.name.clone()).await? {
-            tracing::debug!(id = ?self.resource_id, "resource table has already been removed");
+        if !connection.schema().has_table(&self.name).await? {
+            tracing::info!(
+                id = %self.id,
+                name = %self.name,
+                "Resource table already removed"
+            );
             return Ok(());
         }
 
-        // create the resource table
-        connection
-            .schema()
-            .create(resource.name.clone(), |table| {
-                table.uuid("id").primary();
-                table.timestamps();
-                table.soft_deletes();
-                table.jsonb("data");
-            })
-            .await?;
+        connection.schema().drop(&self.name).await?;
 
-        tracing::debug!(id = ?self.resource_id, "Resource processed and table created");
+        tracing::info!(
+            id = %self.id,
+            name = %self.name,
+            "Resource table dropped"
+        );
 
         Ok(())
     }

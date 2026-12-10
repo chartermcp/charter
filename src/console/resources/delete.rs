@@ -73,10 +73,10 @@ pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console:
         return Ok(());
     }
 
+    let deleted = resource.clone();
     resource.delete().await?;
 
-    // fire the event that the resource was deleted
-    ResourceDeleted { id }.dispatch().await?;
+    ResourceDeleted { resource: deleted }.dispatch().await?;
 
     console.success("Resource deleted successfully.");
 

@@ -4,7 +4,7 @@ use laravel::{
     str::Uuid,
 };
 
-use crate::models::Resource;
+use crate::{events::ResourceDisabled, models::Resource};
 
 /// Disable a resource.
 #[command("resources:disable")]
@@ -83,6 +83,8 @@ pub async fn disable_resource(#[arg(required = false)] id: Option<Uuid>, console
     }
 
     update!(resource { enabled: false }).await?;
+
+    ResourceDisabled { resource }.dispatch().await?;
 
     console.success("Resource disabled successfully.");
 

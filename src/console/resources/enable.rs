@@ -4,7 +4,7 @@ use laravel::{
     str::Uuid,
 };
 
-use crate::models::Resource;
+use crate::{events::ResourceEnabled, models::Resource};
 
 /// Enable a resource.
 #[command("resources:enable")]
@@ -83,6 +83,8 @@ pub async fn enable_resource(#[arg(required = false)] id: Option<Uuid>, console:
     }
 
     update!(resource { enabled: true }).await?;
+
+    ResourceEnabled { resource }.dispatch().await?;
 
     console.success("Resource enabled successfully.");
 

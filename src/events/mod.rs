@@ -1,11 +1,23 @@
-use laravel::{event::Event, str::Uuid};
+use laravel::event::Event;
+
+use crate::models::Resource;
 
 #[derive(Event)]
 pub struct ResourceCreated {
-    pub id: Uuid,
+    pub resource: Resource,
 }
 
 #[derive(Event)]
 pub struct ResourceDeleted {
-    pub id: Uuid,
+    pub resource: Resource,
+}
+
+#[derive(Event)]
+pub struct ResourceEnabled {
+    pub resource: Resource,
+}
+
+#[derive(Event)]
+pub struct ResourceDisabled {
+    pub resource: Resource,
 }

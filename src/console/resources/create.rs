@@ -13,6 +13,20 @@ pub struct CreatedResourceInput {
     pub allow_anonymous_access: bool,
 }
 
+fn validate_resource_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err(String::from("Name cannot be empty"));
+    }
+
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(String::from(
+            "Name can only contain alphanumeric characters and dashes",
+        ));
+    }
+
+    Ok(())
+}
+
 /// Create a new resource.
 #[command("resources:create")]
 pub async fn create_resource(
@@ -24,22 +38,15 @@ pub async fn create_resource(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let name = match name {
-        Some(name) => name,
+        Some(name) => {
+            validate_resource_name(&name).map_err(laravel::Error::msg)?;
+            name
+        }
         None => {
             console
                 .ask("Name of the resource")
                 .required(true)
-                .validate(|name| {
-                    if name.is_empty() {
-                        return Err(String::from("Name cannot be empty"));
-                    }
-
-                    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                        return Err(String::from("Name can only contain alphanumeric characters and dashes"));
-                    }
-
-                    Ok(())
-                })
+                .validate(|name| validate_resource_name(name))
                 .await?
         }
     };
@@ -127,8 +134,7 @@ pub async fn create_resource(
 
     console.success(format!("Resource {name} created successfully"));
 
-    // dispatch an event to notify the system that a new resource has been created
-    ResourceCreated { id: resource.id }.dispatch().await?;
+    ResourceCreated { resource }.dispatch().await?;
 
     Ok(())
 }
