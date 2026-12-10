@@ -9,8 +9,8 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_migrations(migrations())
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })

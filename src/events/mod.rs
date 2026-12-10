@@ -1,6 +1,11 @@
-use laravel::event::Event;
+use laravel::{event::Event, str::Uuid};
 
 #[derive(Event)]
-pub struct ExampleEvent {
-    pub id: u64,
+pub struct ResourceCreated {
+    pub id: Uuid,
+}
+
+#[derive(Event)]
+pub struct ResourceDeleted {
+    pub id: Uuid,
 }
