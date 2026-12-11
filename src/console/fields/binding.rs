@@ -1,3 +1,7 @@
+//! Shared resource ↔ field binding walkthrough for create and attach.
+
+use std::sync::Arc;
+
 use laravel::console::{Choice, Console};
 use serde_json::{Map, Value, json};
 
@@ -84,8 +88,8 @@ async fn ask_validations(console: &mut Console, field: &Field) -> laravel::Resul
     let mut object = Map::new();
 
     for name in selected {
-        let spec =
-            field_validations::rule_spec(&field.field_type, name).expect("multiselect only returns allowed rules");
+        let spec = field_validations::rule_spec(&field.field_type, name)
+            .expect("BUG: multiselect only returns allowed rules");
         let args = ask_rule_args(console, spec).await?;
         object.insert(name.to_string(), args);
     }
@@ -110,7 +114,11 @@ async fn ask_rule_args(console: &mut Console, spec: &RuleSpec) -> laravel::Resul
                         .map_err(|_| String::from("Enter a non-negative integer"))
                 })
                 .await?;
-            Ok(Value::Number(raw.parse::<u64>().unwrap().into()))
+            Ok(Value::Number(
+                raw.parse::<u64>()
+                    .expect("BUG: validated usize must parse as u64")
+                    .into(),
+            ))
         }
         ArgKind::Number => {
             let raw = console
@@ -233,16 +241,18 @@ async fn ask_generated_from(
         return Ok(None);
     }
 
-    let labels: Vec<String> = siblings
-        .iter()
-        .map(|sibling| format!("{} - {}", sibling.name, sibling.id))
-        .collect();
+    let labels = Arc::new(
+        siblings
+            .iter()
+            .map(|sibling| format!("{} - {}", sibling.name, sibling.id))
+            .collect::<Vec<_>>(),
+    );
 
     let choice = console
         .ask("Source field")
         .required(true)
         .autocomplete({
-            let labels = labels.clone();
+            let labels = Arc::clone(&labels);
             move |input: &str| {
                 let input = input.to_lowercase();
                 labels
@@ -253,7 +263,7 @@ async fn ask_generated_from(
             }
         })
         .validate({
-            let labels = labels.clone();
+            let labels = Arc::clone(&labels);
             move |answer: &String| {
                 if labels.iter().any(|label| label == answer) {
                     Ok(())
@@ -267,7 +277,7 @@ async fn ask_generated_from(
     let source = siblings
         .into_iter()
         .find(|sibling| format!("{} - {}", sibling.name, sibling.id) == choice)
-        .expect("choice was validated against options");
+        .expect("BUG: choice was validated against options");
 
     let transform = console
         .choice(
@@ -293,13 +303,13 @@ async fn ask_generated_from(
         let prefix = console.ask("Prefix").required(true).await?;
         generated
             .as_object_mut()
-            .expect("object")
+            .expect("BUG: generated json! produced an object")
             .insert("prefix".to_string(), Value::String(prefix));
     } else if transform == "suffix" {
         let suffix = console.ask("Suffix").required(true).await?;
         generated
             .as_object_mut()
-            .expect("object")
+            .expect("BUG: generated json! produced an object")
             .insert("suffix".to_string(), Value::String(suffix));
     }
 

@@ -1,9 +1,13 @@
+use std::borrow::Cow;
+
 use laravel::{
     console::{Console, command},
     str::Uuid,
 };
 
 use crate::models::Field;
+
+use super::{pick_field_id, yes_no};
 
 /// View a field.
 #[command("fields:view")]
@@ -18,47 +22,7 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
                 return Ok(());
             }
 
-            let options: Vec<(Uuid, String, String)> = fields
-                .into_iter()
-                .map(|field| {
-                    let label = format!("{} - {}", field.name, field.id);
-                    (field.id, field.name, label)
-                })
-                .collect();
-
-            let labels: Vec<String> = options.iter().map(|(_, _, label)| label.clone()).collect();
-
-            let choice = console
-                .ask("Which field would you like to view?")
-                .required(true)
-                .autocomplete({
-                    let options = options.clone();
-                    move |input: &str| {
-                        let input = input.to_lowercase();
-                        options
-                            .iter()
-                            .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                            .map(|(_, _, label)| label.clone())
-                            .collect()
-                    }
-                })
-                .validate({
-                    let labels = labels.clone();
-                    move |answer: &String| {
-                        if labels.iter().any(|label| label == answer) {
-                            Ok(())
-                        } else {
-                            Err(String::from("Select a field from the list."))
-                        }
-                    }
-                })
-                .await?;
-
-            options
-                .into_iter()
-                .find(|(_, _, label)| label == &choice)
-                .map(|(id, _, _)| id)
-                .expect("choice was validated against options")
+            pick_field_id(console, "Which field would you like to view?", fields).await?
         }
     };
 
@@ -67,6 +31,18 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
         .with(Field::resources)
         .first_or_fail()
         .await?;
+
+    let id = field.id.to_string();
+    let enum_values = field
+        .enum_values
+        .as_ref()
+        .map(|values| values.to_string())
+        .unwrap_or_default();
+    let relations = field
+        .relations
+        .as_ref()
+        .map(|values| values.to_string())
+        .unwrap_or_default();
 
     console.table(
         [
@@ -80,22 +56,14 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
             "ID",
         ],
         [[
-            field.name.clone(),
-            field.field_type.clone(),
-            field.content_type.clone().unwrap_or_default(),
-            field.display_name.clone().unwrap_or_default(),
-            field.description.clone().unwrap_or_default(),
-            field
-                .enum_values
-                .as_ref()
-                .map(|values| values.to_string())
-                .unwrap_or_default(),
-            field
-                .relations
-                .as_ref()
-                .map(|values| values.to_string())
-                .unwrap_or_default(),
-            field.id.to_string(),
+            field.name.as_str(),
+            field.field_type.as_str(),
+            field.content_type.as_deref().unwrap_or(""),
+            field.display_name.as_deref().unwrap_or(""),
+            field.description.as_deref().unwrap_or(""),
+            enum_values.as_str(),
+            relations.as_str(),
+            id.as_str(),
         ]],
     );
 
@@ -105,15 +73,11 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
         console.note("Resources", "Assigned resources");
         console.table(
             ["Name", "Enabled", "ID"],
-            resources.into_iter().map(|resource| {
+            resources.iter().map(|resource| {
                 [
-                    resource.name.clone(),
-                    if resource.enabled {
-                        "Yes".to_string()
-                    } else {
-                        "No".to_string()
-                    },
-                    resource.id.to_string(),
+                    Cow::Borrowed(resource.name.as_str()),
+                    Cow::Borrowed(yes_no(resource.enabled)),
+                    Cow::Owned(resource.id.to_string()),
                 ]
             }),
         );

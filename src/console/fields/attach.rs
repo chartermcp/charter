@@ -6,7 +6,7 @@ use laravel::{
 
 use crate::models::{Field, Resource, ResourceField};
 
-use super::binding;
+use super::{binding, pick_field_id, pick_resource_id};
 
 /// Attach a field to a resource with binding rules.
 #[command("fields:attach")]
@@ -25,7 +25,8 @@ pub async fn attach_field(
                 return Ok(());
             }
 
-            pick_field(console, fields).await?
+            let id = pick_field_id(console, "Which field should be attached?", fields).await?;
+            Field::find_live_or_fail(id).await?
         }
     };
 
@@ -39,13 +40,19 @@ pub async fn attach_field(
                 return Ok(());
             }
 
-            pick_resource(console, resources).await?
+            let id = pick_resource_id(
+                console,
+                "Which resource should this field be attached to?",
+                resources,
+            )
+            .await?;
+            Resource::find_live_or_fail(id).await?
         }
     };
 
     if field.resources().joined().find(resource.id).await?.is_some() {
         return Err(laravel::Error::msg(format!(
-            "Field `{}` is already attached to resource `{}`",
+            "field `{}` is already attached to resource `{}`",
             field.name, resource.name
         )));
     }
@@ -90,96 +97,4 @@ pub async fn attach_field(
     ));
 
     Ok(())
-}
-
-async fn pick_field(console: &mut Console, fields: Vec<Field>) -> laravel::Result<Field> {
-    let options: Vec<(Uuid, String, String)> = fields
-        .into_iter()
-        .map(|field| {
-            let label = format!("{} - {}", field.name, field.id);
-            (field.id, field.name, label)
-        })
-        .collect();
-
-    let labels: Vec<String> = options.iter().map(|(_, _, label)| label.clone()).collect();
-
-    let choice = console
-        .ask("Which field should be attached?")
-        .required(true)
-        .autocomplete({
-            let options = options.clone();
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let labels = labels.clone();
-            move |answer: &String| {
-                if labels.iter().any(|label| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a field from the list."))
-                }
-            }
-        })
-        .await?;
-
-    let id = options
-        .into_iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| id)
-        .expect("choice was validated against options");
-
-    Field::find_live_or_fail(id).await
-}
-
-async fn pick_resource(console: &mut Console, resources: Vec<Resource>) -> laravel::Result<Resource> {
-    let options: Vec<(Uuid, String, String)> = resources
-        .into_iter()
-        .map(|resource| {
-            let label = format!("{} - {}", resource.name, resource.id);
-            (resource.id, resource.name, label)
-        })
-        .collect();
-
-    let labels: Vec<String> = options.iter().map(|(_, _, label)| label.clone()).collect();
-
-    let choice = console
-        .ask("Which resource should this field be attached to?")
-        .required(true)
-        .autocomplete({
-            let options = options.clone();
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let labels = labels.clone();
-            move |answer: &String| {
-                if labels.iter().any(|label| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a resource from the list."))
-                }
-            }
-        })
-        .await?;
-
-    let id = options
-        .into_iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| id)
-        .expect("choice was validated against options");
-
-    Resource::find_live_or_fail(id).await
 }

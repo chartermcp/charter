@@ -6,13 +6,7 @@ use laravel::{
 use crate::support::names;
 use crate::{events::ResourceCreated, models::Resource};
 
-pub struct CreatedResourceInput {
-    pub name: String,
-    pub enabled: bool,
-    pub description: Option<String>,
-    pub read_only: bool,
-    pub allow_anonymous_access: bool,
-}
+use super::yes_no;
 
 /// Create a new resource.
 #[command("resources:create")]
@@ -43,14 +37,20 @@ pub async fn create_resource(
         None => console.confirm("Should the resource be enabled?").default(true).await?,
     };
 
-    let description = match description {
-        Some(description) => description,
-        None => console.ask("Description of the resource").required(false).await?,
+    let description = {
+        let raw = match description {
+            Some(description) => description,
+            None => console.ask("Description of the resource").required(false).await?,
+        };
+        if raw.len() > 500 {
+            return Err(laravel::Error::msg("description cannot exceed 500 characters"));
+        }
+        if raw.is_empty() {
+            None
+        } else {
+            Some(raw)
+        }
     };
-
-    if description.len() > 500 {
-        return Err(laravel::Error::msg("Description cannot exceed 500 characters"));
-    }
 
     let read_only = match read_only {
         Some(read_only) => read_only,
@@ -72,40 +72,16 @@ pub async fn create_resource(
         }
     };
 
-    let input = CreatedResourceInput {
-        name: name.clone(),
-        enabled,
-        description: if description.is_empty() {
-            None
-        } else {
-            Some(description.clone())
-        },
-        read_only,
-        allow_anonymous_access,
-    };
-
     console.note("Review", "Please review the resource details before creating it.");
 
     console.table(
         ["Name", "Enabled", "Description", "Read Only", "Allow Anonymous Access"],
         [[
-            input.name,
-            if input.enabled {
-                "Yes".to_string()
-            } else {
-                "No".to_string()
-            },
-            input.description.unwrap_or_default(),
-            if input.read_only {
-                "Yes".to_string()
-            } else {
-                "No".to_string()
-            },
-            if input.allow_anonymous_access {
-                "Yes".to_string()
-            } else {
-                "No".to_string()
-            },
+            name.as_str(),
+            yes_no(enabled),
+            description.as_deref().unwrap_or(""),
+            yes_no(read_only),
+            yes_no(allow_anonymous_access),
         ]],
     );
 
@@ -113,17 +89,16 @@ pub async fn create_resource(
         return Ok(());
     }
 
-    // create the resource in the database
     let resource = create!(Resource {
-        name: name.clone(),
-        enabled: enabled,
-        description: description,
-        read_only: read_only,
-        allow_anonymous_access: allow_anonymous_access,
+        name,
+        enabled,
+        description,
+        read_only,
+        allow_anonymous_access,
     })
     .await?;
 
-    console.success(format!("Resource {name} created successfully"));
+    console.success(format!("Resource {} created successfully", resource.name));
 
     ResourceCreated { resource }.dispatch().await?;
 

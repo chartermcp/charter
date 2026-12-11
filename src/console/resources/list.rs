@@ -1,6 +1,10 @@
+use std::borrow::Cow;
+
 use laravel::console::{Console, command};
 
 use crate::models::Resource;
+
+use super::yes_no;
 
 /// List resources.
 #[command("resources:list")]
@@ -18,24 +22,15 @@ pub async fn list_resources(console: &mut Console) -> laravel::Result<()> {
         ],
         resources.into_iter().map(|resource| {
             [
-                resource.name,
-                if resource.enabled {
-                    "Yes".to_string()
-                } else {
-                    "No".to_string()
+                Cow::Owned(resource.name),
+                Cow::Borrowed(yes_no(resource.enabled)),
+                match resource.description {
+                    Some(description) => Cow::Owned(description),
+                    None => Cow::Borrowed(""),
                 },
-                resource.description.unwrap_or_else(|| "".to_string()),
-                if resource.read_only {
-                    "Yes".to_string()
-                } else {
-                    "No".to_string()
-                },
-                if resource.allow_anonymous_access {
-                    "Yes".to_string()
-                } else {
-                    "No".to_string()
-                },
-                resource.id.to_string(),
+                Cow::Borrowed(yes_no(resource.read_only)),
+                Cow::Borrowed(yes_no(resource.allow_anonymous_access)),
+                Cow::Owned(resource.id.to_string()),
             ]
         }),
     );

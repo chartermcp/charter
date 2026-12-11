@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use laravel::{
     console::{Console, command},
     model::update,
@@ -8,7 +10,7 @@ use crate::events::FieldUpdated;
 use crate::models::Field;
 use crate::support::names;
 
-use super::content_type;
+use super::{content_type, pick_field_id};
 
 /// Update a field.
 #[command("fields:update")]
@@ -23,67 +25,29 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
                 return Ok(());
             }
 
-            let options: Vec<(Uuid, String, String)> = fields
-                .into_iter()
-                .map(|field| {
-                    let label = format!("{} - {}", field.name, field.id);
-                    (field.id, field.name, label)
-                })
-                .collect();
-
-            let labels: Vec<String> = options.iter().map(|(_, _, label)| label.clone()).collect();
-
-            let choice = console
-                .ask("Which field would you like to update?")
-                .required(true)
-                .autocomplete({
-                    let options = options.clone();
-                    move |input: &str| {
-                        let input = input.to_lowercase();
-                        options
-                            .iter()
-                            .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                            .map(|(_, _, label)| label.clone())
-                            .collect()
-                    }
-                })
-                .validate({
-                    let labels = labels.clone();
-                    move |answer: &String| {
-                        if labels.iter().any(|label| label == answer) {
-                            Ok(())
-                        } else {
-                            Err(String::from("Select a field from the list."))
-                        }
-                    }
-                })
-                .await?;
-
-            options
-                .into_iter()
-                .find(|(_, _, label)| label == &choice)
-                .map(|(id, _, _)| id)
-                .expect("choice was validated against options")
+            pick_field_id(console, "Which field would you like to update?", fields).await?
         }
     };
 
     let mut field = Field::find_live_or_fail(id).await?;
 
-    let taken_names = Field::query()
-        .filter(Field::deleted_at.is_null() & Field::id.ne(field.id))
-        .pluck(Field::name)
-        .await?;
+    let taken_names = Arc::new(
+        Field::query()
+            .filter(Field::deleted_at.is_null() & Field::id.ne(field.id))
+            .pluck(Field::name)
+            .await?,
+    );
 
     let name = console
         .ask("Name of the field")
         .required(true)
         .default(field.name.clone())
         .validate({
-            let taken_names = taken_names.clone();
+            let taken_names = Arc::clone(&taken_names);
             move |name: &String| {
                 names::validate_identifier(name)?;
                 if taken_names.iter().any(|taken| taken == name) {
-                    return Err(format!("A field named `{name}` already exists"));
+                    return Err(format!("a field named `{name}` already exists"));
                 }
                 Ok(())
             }
@@ -117,6 +81,9 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
     };
 
     let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
+    let id = field.id.to_string();
+    let enum_values_display = enum_values.as_ref().map(|values| values.to_string()).unwrap_or_default();
+    let relations_display = relations.as_ref().map(|values| values.to_string()).unwrap_or_default();
 
     console.note("Review", "Please review the updated field details.");
 
@@ -132,17 +99,14 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
             "ID",
         ],
         [[
-            name.clone(),
-            field_type.clone(),
-            content_type.clone().unwrap_or_default(),
-            display_name.clone(),
-            description.clone(),
-            enum_values
-                .as_ref()
-                .map(|values| values.to_string())
-                .unwrap_or_default(),
-            relations.as_ref().map(|values| values.to_string()).unwrap_or_default(),
-            field.id.to_string(),
+            name.as_str(),
+            field_type.as_str(),
+            content_type.as_deref().unwrap_or(""),
+            display_name.as_str(),
+            description.as_str(),
+            enum_values_display.as_str(),
+            relations_display.as_str(),
+            id.as_str(),
         ]],
     );
 
@@ -152,8 +116,8 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
     }
 
     update!(field {
-        name: name,
-        field_type: field_type,
+        name,
+        field_type,
         display_name: if display_name.is_empty() {
             None
         } else {
@@ -164,9 +128,9 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         } else {
             Some(description)
         },
-        content_type: content_type,
-        enum_values: enum_values,
-        relations: relations,
+        content_type,
+        enum_values,
+        relations,
     })
     .await?;
 

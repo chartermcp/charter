@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use laravel::{
     console::{Console, command},
     model::{create, joined},
@@ -7,17 +9,7 @@ use crate::events::FieldCreated;
 use crate::models::{Field, Resource, ResourceField};
 use crate::support::names;
 
-use super::{binding, content_type};
-
-pub struct CreatedFieldInput {
-    pub name: String,
-    pub field_type: String,
-    pub display_name: Option<String>,
-    pub description: Option<String>,
-    pub content_type: Option<String>,
-    pub enum_values: Option<serde_json::Value>,
-    pub relations: Option<serde_json::Value>,
-}
+use super::{binding, content_type, pick_resource_id};
 
 /// Create a new field.
 #[command("fields:create")]
@@ -28,13 +20,13 @@ pub async fn create_field(
     #[arg(required = false)] description: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let taken_names = Field::live_names().await?;
+    let taken_names = Arc::new(Field::live_names().await?);
 
     let name = match name {
         Some(name) => {
             names::validate_identifier(&name).map_err(laravel::Error::msg)?;
             if taken_names.iter().any(|taken| taken == &name) {
-                return Err(laravel::Error::msg(format!("A field named `{name}` already exists")));
+                return Err(laravel::Error::msg(format!("a field named `{name}` already exists")));
             }
             name
         }
@@ -43,11 +35,11 @@ pub async fn create_field(
                 .ask("Name of the field")
                 .required(true)
                 .validate({
-                    let taken_names = taken_names.clone();
+                    let taken_names = Arc::clone(&taken_names);
                     move |name: &String| {
                         names::validate_identifier(name)?;
                         if taken_names.iter().any(|taken| taken == name) {
-                            return Err(format!("A field named `{name}` already exists"));
+                            return Err(format!("a field named `{name}` already exists"));
                         }
                         Ok(())
                     }
@@ -90,26 +82,21 @@ pub async fn create_field(
     };
 
     let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
-
-    let input = CreatedFieldInput {
-        name: name.clone(),
-        field_type: field_type.clone(),
-        display_name: if display_name.is_empty() {
-            None
-        } else {
-            Some(display_name.clone())
-        },
-        description: if description.is_empty() {
-            None
-        } else {
-            Some(description.clone())
-        },
-        content_type: content_type.clone(),
-        enum_values: enum_values.clone(),
-        relations: relations.clone(),
+    let display_name = if display_name.is_empty() {
+        None
+    } else {
+        Some(display_name)
+    };
+    let description = if description.is_empty() {
+        None
+    } else {
+        Some(description)
     };
 
     console.note("Review", "Please review the field details before creating it.");
+
+    let enum_values_display = enum_values.as_ref().map(|values| values.to_string()).unwrap_or_default();
+    let relations_display = relations.as_ref().map(|values| values.to_string()).unwrap_or_default();
 
     console.table(
         [
@@ -122,13 +109,13 @@ pub async fn create_field(
             "Relations",
         ],
         [[
-            input.name,
-            input.field_type,
-            input.content_type.unwrap_or_default(),
-            input.display_name.unwrap_or_default(),
-            input.description.unwrap_or_default(),
-            input.enum_values.map(|values| values.to_string()).unwrap_or_default(),
-            input.relations.map(|values| values.to_string()).unwrap_or_default(),
+            name.as_str(),
+            field_type.as_str(),
+            content_type.as_deref().unwrap_or(""),
+            display_name.as_deref().unwrap_or(""),
+            description.as_deref().unwrap_or(""),
+            enum_values_display.as_str(),
+            relations_display.as_str(),
         ]],
     );
 
@@ -137,25 +124,17 @@ pub async fn create_field(
     }
 
     let field = create!(Field {
-        name: name.clone(),
-        field_type: field_type,
-        display_name: if display_name.is_empty() {
-            None
-        } else {
-            Some(display_name)
-        },
-        description: if description.is_empty() {
-            None
-        } else {
-            Some(description)
-        },
-        content_type: content_type,
-        enum_values: enum_values,
-        relations: relations,
+        name,
+        field_type,
+        display_name,
+        description,
+        content_type,
+        enum_values,
+        relations,
     })
     .await?;
 
-    console.success(format!("Field {name} created successfully"));
+    console.success(format!("Field {} created successfully", field.name));
 
     FieldCreated { field: field.clone() }.dispatch().await?;
 
@@ -179,48 +158,8 @@ async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> larav
         return Ok(());
     }
 
-    let options: Vec<(laravel::str::Uuid, String, String)> = resources
-        .into_iter()
-        .map(|resource| {
-            let label = format!("{} - {}", resource.name, resource.id);
-            (resource.id, resource.name, label)
-        })
-        .collect();
-
-    let labels: Vec<String> = options.iter().map(|(_, _, label)| label.clone()).collect();
-
-    let choice = console
-        .ask("Which resource should this field be assigned to?")
-        .required(true)
-        .autocomplete({
-            let options = options.clone();
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let labels = labels.clone();
-            move |answer: &String| {
-                if labels.iter().any(|label| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a resource from the list."))
-                }
-            }
-        })
-        .await?;
-
-    let resource_id = options
-        .into_iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| id)
-        .expect("choice was validated against options");
-
+    let resource_id =
+        pick_resource_id(console, "Which resource should this field be assigned to?", resources).await?;
     let resource = Resource::find_live_or_fail(resource_id).await?;
     let binding = binding::ask(console, field, &resource).await?;
     let rule_count = binding.rule_count();

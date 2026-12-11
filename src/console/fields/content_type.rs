@@ -1,3 +1,7 @@
+//! Content-type prompts and CLI parsing for field commands.
+
+use std::sync::Arc;
+
 use laravel::console::{Choice, Console};
 use serde_json::{Value, json};
 
@@ -40,10 +44,7 @@ pub fn optional_choices() -> [Choice<Option<&'static str>>; 11] {
 }
 
 pub async fn ask(console: &mut Console, current: Option<&str>) -> laravel::Result<Option<String>> {
-    let default = match current {
-        Some(value) if is_valid(value) => Some(*CONTENT_TYPES.iter().find(|&&ty| ty == value).unwrap()),
-        _ => None,
-    };
+    let default = current.and_then(|value| CONTENT_TYPES.iter().copied().find(|&ty| ty == value));
 
     Ok(console
         .choice("Content type (optional)", optional_choices())
@@ -58,7 +59,7 @@ pub fn parse_arg(value: Option<String>) -> laravel::Result<Option<String>> {
         Some(value) if value.is_empty() || value == "none" => Ok(None),
         Some(value) if is_valid(&value) => Ok(Some(value)),
         Some(value) => Err(laravel::Error::msg(format!(
-            "Invalid content type `{value}`. Expected one of: {}",
+            "invalid content type `{value}`. expected one of: {}",
             CONTENT_TYPES.join(", ")
         ))),
     }
@@ -113,7 +114,7 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
 
     if resources.is_empty() {
         return Err(laravel::Error::msg(
-            "Cannot configure a relation field without any resources. Create a resource first.",
+            "cannot configure a relation field without any resources. create a resource first",
         ));
     }
 
@@ -138,15 +139,16 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
         .map(str::to_string);
     let current_on_delete = current.and_then(|value| value.get("onDelete")).and_then(Value::as_str);
 
-    let options: Vec<(String, String)> = resources
-        .into_iter()
-        .map(|resource| {
-            let label = format!("{} - {}", resource.name, resource.id);
-            (resource.name, label)
-        })
-        .collect();
+    let options = Arc::new(
+        resources
+            .into_iter()
+            .map(|resource| {
+                let label = format!("{} - {}", resource.name, resource.id);
+                (resource.name, label)
+            })
+            .collect::<Vec<_>>(),
+    );
 
-    let labels: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
     let default_label = current_target
         .as_ref()
         .and_then(|target| {
@@ -155,14 +157,19 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
                 .find(|(name, _)| name == target)
                 .map(|(_, label)| label.clone())
         })
-        .unwrap_or_else(|| labels[0].clone());
+        .unwrap_or_else(|| {
+            options
+                .first()
+                .map(|(_, label)| label.clone())
+                .expect("BUG: resources was non-empty before building options")
+        });
 
     let choice = console
         .ask("Target resource")
         .required(true)
         .default(default_label)
         .autocomplete({
-            let options = options.clone();
+            let options = Arc::clone(&options);
             move |input: &str| {
                 let input = input.to_lowercase();
                 options
@@ -173,9 +180,9 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
             }
         })
         .validate({
-            let labels = labels.clone();
+            let options = Arc::clone(&options);
             move |answer: &String| {
-                if labels.iter().any(|label| label == answer) {
+                if options.iter().any(|(_, label)| label == answer) {
                     Ok(())
                 } else {
                     Err(String::from("Select a resource from the list."))
@@ -185,10 +192,10 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
         .await?;
 
     let resource = options
-        .into_iter()
+        .iter()
         .find(|(_, label)| label == &choice)
-        .map(|(name, _)| name)
-        .expect("choice was validated against options");
+        .map(|(name, _)| name.clone())
+        .expect("BUG: choice was validated against options");
 
     let relation_type = console
         .choice(
@@ -236,7 +243,7 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
     if !relation_name.is_empty() {
         relations
             .as_object_mut()
-            .expect("relations object")
+            .expect("BUG: relations json! produced an object")
             .insert("name".to_string(), Value::String(relation_name));
     }
 

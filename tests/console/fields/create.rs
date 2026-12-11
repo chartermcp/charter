@@ -179,7 +179,7 @@ async fn creating_rejects_a_duplicate_cli_name(app: Application) -> laravel::Res
 
     result
         .assert_failed()
-        .assert_error_output_contains("A field named `title` already exists");
+        .assert_error_output_contains("a field named `title` already exists");
 
     app.assert_database_count("_fields", 1).await;
     events.assert_nothing_dispatched();
@@ -233,7 +233,7 @@ async fn creating_rejects_an_invalid_cli_content_type(app: Application) -> larav
     // Assert
     result
         .assert_failed()
-        .assert_error_output_contains("Invalid content type `bogus`");
+        .assert_error_output_contains("invalid content type `bogus`");
 
     app.assert_database_count("_fields", 0).await;
     events.assert_nothing_dispatched();
