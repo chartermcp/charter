@@ -12,10 +12,7 @@ async fn enabling_a_resource_by_id_marks_it_enabled(app: Application) -> laravel
 
     // Act
     app.command(&format!("resources:enable {}", resource.id))
-        .expects_confirmation(
-            format!("Enable resource {} - {}?", resource.name, resource.id),
-            true,
-        )
+        .expects_confirmation(format!("Enable resource {} - {}?", resource.name, resource.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Resource enabled successfully.");
@@ -30,18 +27,15 @@ async fn enabling_a_resource_by_id_marks_it_enabled(app: Application) -> laravel
     )
     .await;
 
-    events.assert_dispatched_where::<ResourceEnabled>(|event| {
-        event.resource.id == resource.id && event.resource.enabled
-    });
+    events
+        .assert_dispatched_where::<ResourceEnabled>(|event| event.resource.id == resource.id && event.resource.enabled);
     events.assert_dispatched_times::<ResourceEnabled>(1);
 
     Ok(())
 }
 
 #[laravel::test]
-async fn enabling_a_resource_via_prompt_marks_it_enabled(
-    app: Application,
-) -> laravel::Result<()> {
+async fn enabling_a_resource_via_prompt_marks_it_enabled(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory()
         .disabled()
@@ -54,10 +48,7 @@ async fn enabling_a_resource_via_prompt_marks_it_enabled(
     // Act
     app.command("resources:enable")
         .expects_question("Which resource would you like to enable?", &label)
-        .expects_confirmation(
-            format!("Enable resource {} - {}?", resource.name, resource.id),
-            true,
-        )
+        .expects_confirmation(format!("Enable resource {} - {}?", resource.name, resource.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Resource enabled successfully.");
@@ -85,10 +76,7 @@ async fn declining_enable_leaves_the_resource_disabled(app: Application) -> lara
 
     // Act
     app.command(&format!("resources:enable {}", resource.id))
-        .expects_confirmation(
-            format!("Enable resource {} - {}?", resource.name, resource.id),
-            false,
-        )
+        .expects_confirmation(format!("Enable resource {} - {}?", resource.name, resource.id), false)
         .await
         .assert_successful()
         .assert_output_contains("Enable cancelled.");
@@ -108,9 +96,7 @@ async fn declining_enable_leaves_the_resource_disabled(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn enabling_an_already_enabled_resource_is_a_no_op(
-    app: Application,
-) -> laravel::Result<()> {
+async fn enabling_an_already_enabled_resource_is_a_no_op(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory().enabled().create().await?;
     let events = event::fake();
@@ -138,9 +124,7 @@ async fn enabling_an_already_enabled_resource_is_a_no_op(
 }
 
 #[laravel::test]
-async fn enabling_with_no_disabled_resources_reports_an_error(
-    app: Application,
-) -> laravel::Result<()> {
+async fn enabling_with_no_disabled_resources_reports_an_error(app: Application) -> laravel::Result<()> {
     // Arrange
     Resource::factory().enabled().create().await?;
     let events = event::fake();

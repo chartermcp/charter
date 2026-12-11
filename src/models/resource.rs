@@ -1,6 +1,4 @@
-use laravel::model::{
-    BelongsToMany, Changes, Draft, Faker, Hooks, IntoCreate, create, factory, model,
-};
+use laravel::model::{BelongsToMany, Changes, Draft, Faker, Hooks, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
@@ -28,10 +26,7 @@ pub struct Resource {
 
 impl Resource {
     pub async fn all_live() -> laravel::Result<Vec<Self>> {
-        Self::query()
-            .filter(Self::deleted_at.is_null())
-            .get()
-            .await
+        Self::query().filter(Self::deleted_at.is_null()).get().await
     }
 
     pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {
@@ -42,14 +37,20 @@ impl Resource {
     }
 
     pub async fn soft_delete(&mut self) -> laravel::Result<()> {
-        laravel::model::update!(self { deleted_at: Some(laravel::now()) }).await?;
+        laravel::model::update!(self {
+            deleted_at: Some(laravel::now())
+        })
+        .await?;
         Ok(())
     }
 }
 
 impl Hooks for Resource {
     async fn creating(resource: &mut Draft<Self>) -> laravel::Result<()> {
-        if let Some(name) = resource.get(Resource::name).map(|name| names::normalize_identifier(name)) {
+        if let Some(name) = resource
+            .get(Resource::name)
+            .map(|name| names::normalize_identifier(name))
+        {
             resource.set(Resource::name, name);
         }
 

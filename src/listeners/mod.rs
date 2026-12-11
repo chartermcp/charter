@@ -1,8 +1,7 @@
 use laravel::event::{Event, listener};
 
 use crate::events::{
-    FieldCreated, FieldDeleted, FieldUpdated, ResourceCreated, ResourceDeleted, ResourceDisabled,
-    ResourceEnabled,
+    FieldCreated, FieldDeleted, FieldUpdated, ResourceCreated, ResourceDeleted, ResourceDisabled, ResourceEnabled,
 };
 use crate::jobs::{ProcessResource, ProcessResourceDeleted};
 

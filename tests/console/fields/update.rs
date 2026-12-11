@@ -5,9 +5,7 @@ use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn updating_a_field_by_id_persists_changes_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn updating_a_field_by_id_persists_changes_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let field = Field::factory()
         .state(|field, _| {
@@ -41,9 +39,8 @@ async fn updating_a_field_by_id_persists_changes_and_dispatches_an_event(
     assert_eq!(field.display_name.as_deref(), Some("Headline"));
     assert_eq!(field.description.as_deref(), Some("New description"));
 
-    events.assert_dispatched_where::<FieldUpdated>(|event| {
-        event.field.id == field.id && event.field.name == "headline"
-    });
+    events
+        .assert_dispatched_where::<FieldUpdated>(|event| event.field.id == field.id && event.field.name == "headline");
     events.assert_dispatched_times::<FieldUpdated>(1);
 
     Ok(())

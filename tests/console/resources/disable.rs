@@ -12,10 +12,7 @@ async fn disabling_a_resource_by_id_marks_it_disabled(app: Application) -> larav
 
     // Act
     app.command(&format!("resources:disable {}", resource.id))
-        .expects_confirmation(
-            format!("Disable resource {} - {}?", resource.name, resource.id),
-            true,
-        )
+        .expects_confirmation(format!("Disable resource {} - {}?", resource.name, resource.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Resource disabled successfully.");
@@ -39,9 +36,7 @@ async fn disabling_a_resource_by_id_marks_it_disabled(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn disabling_a_resource_via_prompt_marks_it_disabled(
-    app: Application,
-) -> laravel::Result<()> {
+async fn disabling_a_resource_via_prompt_marks_it_disabled(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory()
         .enabled()
@@ -54,10 +49,7 @@ async fn disabling_a_resource_via_prompt_marks_it_disabled(
     // Act
     app.command("resources:disable")
         .expects_question("Which resource would you like to disable?", &label)
-        .expects_confirmation(
-            format!("Disable resource {} - {}?", resource.name, resource.id),
-            true,
-        )
+        .expects_confirmation(format!("Disable resource {} - {}?", resource.name, resource.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Resource disabled successfully.");
@@ -85,10 +77,7 @@ async fn declining_disable_leaves_the_resource_enabled(app: Application) -> lara
 
     // Act
     app.command(&format!("resources:disable {}", resource.id))
-        .expects_confirmation(
-            format!("Disable resource {} - {}?", resource.name, resource.id),
-            false,
-        )
+        .expects_confirmation(format!("Disable resource {} - {}?", resource.name, resource.id), false)
         .await
         .assert_successful()
         .assert_output_contains("Disable cancelled.");
@@ -108,17 +97,13 @@ async fn declining_disable_leaves_the_resource_enabled(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn disabling_an_already_disabled_resource_is_a_no_op(
-    app: Application,
-) -> laravel::Result<()> {
+async fn disabling_an_already_disabled_resource_is_a_no_op(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory().disabled().create().await?;
     let events = event::fake();
 
     // Act
-    let result = app
-        .command(&format!("resources:disable {}", resource.id))
-        .await;
+    let result = app.command(&format!("resources:disable {}", resource.id)).await;
 
     // Assert
     result.assert_successful().assert_output_contains(&format!(
@@ -140,9 +125,7 @@ async fn disabling_an_already_disabled_resource_is_a_no_op(
 }
 
 #[laravel::test]
-async fn disabling_with_no_enabled_resources_reports_an_error(
-    app: Application,
-) -> laravel::Result<()> {
+async fn disabling_with_no_enabled_resources_reports_an_error(app: Application) -> laravel::Result<()> {
     // Arrange
     Resource::factory().disabled().create().await?;
     let events = event::fake();

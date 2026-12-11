@@ -25,9 +25,7 @@ async fn viewing_a_resource_by_id_prints_its_details(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn viewing_a_resource_via_prompt_prints_its_details(
-    app: Application,
-) -> laravel::Result<()> {
+async fn viewing_a_resource_via_prompt_prints_its_details(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory()
         .state(|resource, _| resource.name("pages").description("Static pages"))

@@ -11,7 +11,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
 
   lgtm:
-      image: grafana/otel-lgtm:0.30.0
+      image: grafana/otel-lgtm:0.42.0
       ports:
         - "4000:3000" # Grafana UI
         - "4317:4317" # OTLP gRPC

@@ -7,10 +7,7 @@ use crate::{events::ResourceDeleted, models::Resource};
 
 /// Delete a resource.
 #[command("resources:delete")]
-pub async fn delete_resource(
-    #[arg(required = false)] id: Option<Uuid>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,
         None => {

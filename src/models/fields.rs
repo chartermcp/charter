@@ -26,10 +26,7 @@ pub struct Field {
 
 impl Field {
     pub async fn all_live() -> laravel::Result<Vec<Self>> {
-        Self::query()
-            .filter(Self::deleted_at.is_null())
-            .get()
-            .await
+        Self::query().filter(Self::deleted_at.is_null()).get().await
     }
 
     pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {
@@ -40,8 +37,16 @@ impl Field {
     }
 
     pub async fn soft_delete(&mut self) -> laravel::Result<()> {
-        laravel::model::update!(self { deleted_at: Some(laravel::now()) }).await?;
+        laravel::model::update!(self {
+            deleted_at: Some(laravel::now())
+        })
+        .await?;
         Ok(())
+    }
+
+    /// Live field names, for sync uniqueness checks in console prompts.
+    pub async fn live_names() -> laravel::Result<Vec<String>> {
+        Self::query().filter(Self::deleted_at.is_null()).pluck(Self::name).await
     }
 }
 

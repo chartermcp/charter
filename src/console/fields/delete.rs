@@ -8,10 +8,7 @@ use crate::models::Field;
 
 /// Delete a field.
 #[command("fields:delete")]
-pub async fn delete_field(
-    #[arg(required = false)] id: Option<Uuid>,
-    console: &mut Console,
-) -> laravel::Result<()> {
+pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,
         None => {
@@ -80,11 +77,7 @@ pub async fn delete_field(
     field.resources().sync(&Vec::<Uuid>::new()).await?;
     field.soft_delete().await?;
 
-    FieldDeleted {
-        field: field.clone(),
-    }
-    .dispatch()
-    .await?;
+    FieldDeleted { field: field.clone() }.dispatch().await?;
 
     console.success("Field deleted successfully.");
 

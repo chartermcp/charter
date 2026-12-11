@@ -69,11 +69,25 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
 
     let mut field = Field::find_live_or_fail(id).await?;
 
+    let taken_names = Field::query()
+        .filter(Field::deleted_at.is_null() & Field::id.ne(field.id))
+        .pluck(Field::name)
+        .await?;
+
     let name = console
         .ask("Name of the field")
         .required(true)
         .default(field.name.clone())
-        .validate(|name| names::validate_identifier(name))
+        .validate({
+            let taken_names = taken_names.clone();
+            move |name: &String| {
+                names::validate_identifier(name)?;
+                if taken_names.iter().any(|taken| taken == name) {
+                    return Err(format!("A field named `{name}` already exists"));
+                }
+                Ok(())
+            }
+        })
         .await?;
 
     let content_type = content_type::ask(console, field.content_type.as_deref()).await?;
@@ -102,9 +116,7 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         None
     };
 
-    let field_type = content_type
-        .clone()
-        .unwrap_or_else(|| String::from("string"));
+    let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
 
     console.note("Review", "Please review the updated field details.");
 
@@ -129,10 +141,7 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
                 .as_ref()
                 .map(|values| values.to_string())
                 .unwrap_or_default(),
-            relations
-                .as_ref()
-                .map(|values| values.to_string())
-                .unwrap_or_default(),
+            relations.as_ref().map(|values| values.to_string()).unwrap_or_default(),
             field.id.to_string(),
         ]],
     );

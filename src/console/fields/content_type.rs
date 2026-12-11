@@ -29,16 +29,13 @@ pub fn optional_choices() -> [Choice<Option<&'static str>>; 11] {
             .hint("Long text, max 65,536 characters. Same length and pattern rules as string."),
         Choice::new(Some("number"), "number").hint("A JSON number. Supports integer, min and max."),
         Choice::new(Some("boolean"), "boolean").hint("True or false."),
-        Choice::new(Some("datetime"), "datetime")
-            .hint("An ISO 8601 string, cast to a timestamp in SQL."),
-        Choice::new(Some("timestamp"), "timestamp")
-            .hint("Same ISO string shape as datetime in practice (Unix-style)."),
+        Choice::new(Some("datetime"), "datetime").hint("An ISO 8601 string, cast to a timestamp in SQL."),
+        Choice::new(Some("timestamp"), "timestamp").hint("Same ISO string shape as datetime in practice (Unix-style)."),
         Choice::new(Some("uuid"), "uuid").hint("A UUID string."),
         Choice::new(Some("json"), "json").hint("Arbitrary JSON."),
         Choice::new(Some("enum"), "enum").hint("One of a fixed set of strings. enumValues is required."),
-        Choice::new(Some("relation"), "relation").hint(
-            "A link to another resource. relations is required; onDelete is optional.",
-        ),
+        Choice::new(Some("relation"), "relation")
+            .hint("A link to another resource. relations is required; onDelete is optional."),
     ]
 }
 
@@ -67,10 +64,7 @@ pub fn parse_arg(value: Option<String>) -> laravel::Result<Option<String>> {
     }
 }
 
-pub async fn ask_enum_values(
-    console: &mut Console,
-    current: Option<&Value>,
-) -> laravel::Result<Value> {
+pub async fn ask_enum_values(console: &mut Console, current: Option<&Value>) -> laravel::Result<Value> {
     let default = current
         .and_then(Value::as_array)
         .map(|values| {
@@ -86,7 +80,13 @@ pub async fn ask_enum_values(
         .ask("Enum values (comma-separated)")
         .required(true)
         .validate(|values| {
-            if values.split(',').map(str::trim).filter(|value| !value.is_empty()).count() == 0 {
+            if values
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .count()
+                == 0
+            {
                 return Err(String::from("Provide at least one enum value"));
             }
 
@@ -108,10 +108,7 @@ pub async fn ask_enum_values(
     ))
 }
 
-pub async fn ask_relations(
-    console: &mut Console,
-    current: Option<&Value>,
-) -> laravel::Result<Value> {
+pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> laravel::Result<Value> {
     let resources = Resource::all_live().await?;
 
     if resources.is_empty() {
@@ -139,9 +136,7 @@ pub async fn ask_relations(
         .and_then(|value| value.get("name"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let current_on_delete = current
-        .and_then(|value| value.get("onDelete"))
-        .and_then(Value::as_str);
+    let current_on_delete = current.and_then(|value| value.get("onDelete")).and_then(Value::as_str);
 
     let options: Vec<(String, String)> = resources
         .into_iter()
@@ -201,10 +196,8 @@ pub async fn ask_relations(
             [
                 Choice::new("many-to-one", "many-to-one").hint("Many records point at one target."),
                 Choice::new("one-to-one", "one-to-one").hint("Unique foreign key to one target."),
-                Choice::new("one-to-many", "one-to-many")
-                    .hint("Parent holds an array of child UUIDs."),
-                Choice::new("many-to-many", "many-to-many")
-                    .hint("Either side links to many via a junction table."),
+                Choice::new("one-to-many", "one-to-many").hint("Parent holds an array of child UUIDs."),
+                Choice::new("many-to-many", "many-to-many").hint("Either side links to many via a junction table."),
             ],
         )
         .default(current_type)

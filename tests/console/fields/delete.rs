@@ -5,19 +5,14 @@ use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn deleting_a_field_by_id_removes_it_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn deleting_a_field_by_id_removes_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let field = Field::factory().create().await?;
     let events = event::fake();
 
     // Act
     app.command(&format!("fields:delete {}", field.id))
-        .expects_confirmation(
-            format!("Delete field {} - {}?", field.name, field.id),
-            true,
-        )
+        .expects_confirmation(format!("Delete field {} - {}?", field.name, field.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Field deleted successfully.");
@@ -33,24 +28,16 @@ async fn deleting_a_field_by_id_removes_it_and_dispatches_an_event(
 }
 
 #[laravel::test]
-async fn deleting_a_field_via_prompt_removes_it_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn deleting_a_field_via_prompt_removes_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
-    let field = Field::factory()
-        .state(|field, _| field.name("title"))
-        .create()
-        .await?;
+    let field = Field::factory().state(|field, _| field.name("title")).create().await?;
     let label = format!("{} - {}", field.name, field.id);
     let events = event::fake();
 
     // Act
     app.command("fields:delete")
         .expects_question("Which field would you like to delete?", &label)
-        .expects_confirmation(
-            format!("Delete field {} - {}?", field.name, field.id),
-            true,
-        )
+        .expects_confirmation(format!("Delete field {} - {}?", field.name, field.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Field deleted successfully.");
@@ -72,10 +59,7 @@ async fn declining_deletion_leaves_the_field_unchanged(app: Application) -> lara
 
     // Act
     app.command(&format!("fields:delete {}", field.id))
-        .expects_confirmation(
-            format!("Delete field {} - {}?", field.name, field.id),
-            false,
-        )
+        .expects_confirmation(format!("Delete field {} - {}?", field.name, field.id), false)
         .await
         .assert_successful()
         .assert_output_contains("Deletion cancelled.");

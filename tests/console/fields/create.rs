@@ -4,9 +4,7 @@ use laravel::event;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn creating_a_field_via_prompts_persists_it_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn creating_a_field_via_prompts_persists_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -22,10 +20,7 @@ async fn creating_a_field_via_prompts_persists_it_and_dispatches_an_event(
         .assert_error_output_contains("Field title created successfully");
 
     // Assert
-    let field = Field::query()
-        .filter(Field::name.eq("title"))
-        .first_or_fail()
-        .await?;
+    let field = Field::query().filter(Field::name.eq("title")).first_or_fail().await?;
 
     assert_eq!(field.field_type, "string");
     assert_eq!(field.content_type.as_deref(), Some("string"));
@@ -39,9 +34,7 @@ async fn creating_a_field_via_prompts_persists_it_and_dispatches_an_event(
 }
 
 #[laravel::test]
-async fn creating_a_field_with_cli_arguments_skips_field_prompts(
-    app: Application,
-) -> laravel::Result<()> {
+async fn creating_a_field_with_cli_arguments_skips_field_prompts(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -53,10 +46,7 @@ async fn creating_a_field_with_cli_arguments_skips_field_prompts(
         .assert_error_output_contains("Field slug created successfully");
 
     // Assert
-    let field = Field::query()
-        .filter(Field::name.eq("slug"))
-        .first_or_fail()
-        .await?;
+    let field = Field::query().filter(Field::name.eq("slug")).first_or_fail().await?;
 
     assert_eq!(field.field_type, "string");
     assert_eq!(field.content_type.as_deref(), Some("string"));
@@ -69,9 +59,7 @@ async fn creating_a_field_with_cli_arguments_skips_field_prompts(
 }
 
 #[laravel::test]
-async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(
-    app: Application,
-) -> laravel::Result<()> {
+async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -86,10 +74,7 @@ async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(
         .assert_error_output_contains("Field body created successfully");
 
     // Assert
-    let field = Field::query()
-        .filter(Field::name.eq("body"))
-        .first_or_fail()
-        .await?;
+    let field = Field::query().filter(Field::name.eq("body")).first_or_fail().await?;
 
     assert_eq!(field.field_type, "text");
     assert_eq!(field.content_type.as_deref(), Some("text"));
@@ -116,10 +101,16 @@ async fn creating_a_field_can_assign_it_to_a_resource(app: Application) -> larav
         .expects_confirmation("Should the field be created?", true)
         .expects_confirmation("Assign this field to a resource?", true)
         .expects_question("Which resource should this field be assigned to?", &label)
+        .expects_confirmation("Required on create?", false)
+        .expects_confirmation("Sortable?", false)
+        .expects_confirmation("Searchable?", false)
+        .expects_confirmation("Unique?", false)
+        .expects_multiselect("Validation rules (optional)", Vec::<&str>::new())
+        .expects_question("Default value (optional)", "")
         .await
         .assert_successful()
         .assert_error_output_contains("Field title created successfully")
-        .assert_error_output_contains("Field assigned to resource successfully.");
+        .assert_error_output_contains("Field assigned to resource successfully");
 
     // Assert
     let field = Field::query()
@@ -143,9 +134,7 @@ async fn creating_a_field_can_assign_it_to_a_resource(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn declining_creation_leaves_the_database_unchanged(
-    app: Application,
-) -> laravel::Result<()> {
+async fn declining_creation_leaves_the_database_unchanged(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -171,11 +160,28 @@ async fn creating_rejects_an_invalid_cli_name(app: Application) -> laravel::Resu
     let result = app.command("fields:create 'bad name!'").await;
 
     // Assert
-    result.assert_failed().assert_error_output_contains(
-        "Name can only contain letters, digits, and underscores",
-    );
+    result
+        .assert_failed()
+        .assert_error_output_contains("Name can only contain letters, digits, and underscores");
 
     app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_a_duplicate_cli_name(app: Application) -> laravel::Result<()> {
+    Field::factory().state(|field, _| field.name("title")).create().await?;
+    let events = event::fake();
+
+    let result = app.command("fields:create title string Title ''").await;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains("A field named `title` already exists");
+
+    app.assert_database_count("_fields", 1).await;
     events.assert_nothing_dispatched();
 
     Ok(())

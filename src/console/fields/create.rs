@@ -7,7 +7,7 @@ use crate::events::FieldCreated;
 use crate::models::{Field, Resource, ResourceField};
 use crate::support::names;
 
-use super::content_type;
+use super::{binding, content_type};
 
 pub struct CreatedFieldInput {
     pub name: String,
@@ -28,16 +28,30 @@ pub async fn create_field(
     #[arg(required = false)] description: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<()> {
+    let taken_names = Field::live_names().await?;
+
     let name = match name {
         Some(name) => {
             names::validate_identifier(&name).map_err(laravel::Error::msg)?;
+            if taken_names.iter().any(|taken| taken == &name) {
+                return Err(laravel::Error::msg(format!("A field named `{name}` already exists")));
+            }
             name
         }
         None => {
             console
                 .ask("Name of the field")
                 .required(true)
-                .validate(|name| names::validate_identifier(name))
+                .validate({
+                    let taken_names = taken_names.clone();
+                    move |name: &String| {
+                        names::validate_identifier(name)?;
+                        if taken_names.iter().any(|taken| taken == name) {
+                            return Err(format!("A field named `{name}` already exists"));
+                        }
+                        Ok(())
+                    }
+                })
                 .await?
         }
     };
@@ -75,9 +89,7 @@ pub async fn create_field(
         None
     };
 
-    let field_type = content_type
-        .clone()
-        .unwrap_or_else(|| String::from("string"));
+    let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
 
     let input = CreatedFieldInput {
         name: name.clone(),
@@ -115,14 +127,8 @@ pub async fn create_field(
             input.content_type.unwrap_or_default(),
             input.display_name.unwrap_or_default(),
             input.description.unwrap_or_default(),
-            input
-                .enum_values
-                .map(|values| values.to_string())
-                .unwrap_or_default(),
-            input
-                .relations
-                .map(|values| values.to_string())
-                .unwrap_or_default(),
+            input.enum_values.map(|values| values.to_string()).unwrap_or_default(),
+            input.relations.map(|values| values.to_string()).unwrap_or_default(),
         ]],
     );
 
@@ -215,20 +221,31 @@ async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> larav
         .map(|(id, _, _)| id)
         .expect("choice was validated against options");
 
+    let resource = Resource::find_live_or_fail(resource_id).await?;
+    let binding = binding::ask(console, field, &resource).await?;
+    let rule_count = binding.rule_count();
+
     field
         .resources()
         .attach((
-            resource_id,
+            &resource,
             joined!(ResourceField {
-                required: false,
-                sortable: false,
-                searchable: false,
-                unique: false,
+                required: binding.required,
+                sortable: binding.sortable,
+                searchable: binding.searchable,
+                unique: binding.unique,
+                default_value: binding.default_value,
+                validations: binding.validations,
+                generated_from: binding.generated_from,
             }),
         ))
         .await?;
 
-    console.success("Field assigned to resource successfully.");
+    console.success(format!(
+        "Field assigned to resource successfully ({} validation rule{}).",
+        rule_count,
+        if rule_count == 1 { "" } else { "s" }
+    ));
 
     Ok(())
 }

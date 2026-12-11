@@ -4,9 +4,7 @@ use laravel::event;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn creating_a_resource_via_prompts_persists_it_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn creating_a_resource_via_prompts_persists_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -40,9 +38,7 @@ async fn creating_a_resource_via_prompts_persists_it_and_dispatches_an_event(
 }
 
 #[laravel::test]
-async fn creating_a_resource_with_cli_arguments_skips_field_prompts(
-    app: Application,
-) -> laravel::Result<()> {
+async fn creating_a_resource_with_cli_arguments_skips_field_prompts(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -70,9 +66,7 @@ async fn creating_a_resource_with_cli_arguments_skips_field_prompts(
 }
 
 #[laravel::test]
-async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(
-    app: Application,
-) -> laravel::Result<()> {
+async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -104,9 +98,7 @@ async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(
 }
 
 #[laravel::test]
-async fn declining_creation_leaves_the_database_unchanged(
-    app: Application,
-) -> laravel::Result<()> {
+async fn declining_creation_leaves_the_database_unchanged(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();
 
@@ -134,9 +126,7 @@ async fn creating_rejects_an_invalid_cli_name(app: Application) -> laravel::Resu
     // Assert
     result
         .assert_failed()
-        .assert_error_output_contains(
-            "Name can only contain letters, digits, and underscores",
-        );
+        .assert_error_output_contains("Name can only contain letters, digits, and underscores");
 
     app.assert_database_count("_resources", 0).await;
     events.assert_nothing_dispatched();
@@ -152,9 +142,7 @@ async fn creating_rejects_a_dashed_cli_name(app: Application) -> laravel::Result
 
     result
         .assert_failed()
-        .assert_error_output_contains(
-            "Name can only contain letters, digits, and underscores",
-        );
+        .assert_error_output_contains("Name can only contain letters, digits, and underscores");
 
     app.assert_database_count("_resources", 0).await;
     events.assert_nothing_dispatched();

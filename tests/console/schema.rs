@@ -36,10 +36,7 @@ async fn attaching_a_field_persists_binding_flags(app: Application) -> laravel::
         .state(|resource, _| resource.name("posts"))
         .create()
         .await?;
-    let field = Field::factory()
-        .state(|field, _| field.name("title"))
-        .create()
-        .await?;
+    let field = Field::factory().state(|field, _| field.name("title")).create().await?;
 
     resource
         .fields()
@@ -57,11 +54,7 @@ async fn attaching_a_field_persists_binding_flags(app: Application) -> laravel::
         ))
         .await?;
 
-    let bound = resource
-        .fields()
-        .joined()
-        .find_or_fail(field.id)
-        .await?;
+    let bound = resource.fields().joined().find_or_fail(field.id).await?;
 
     assert!(bound.join.required);
     assert!(bound.join.sortable);
@@ -75,9 +68,7 @@ async fn attaching_a_field_persists_binding_flags(app: Application) -> laravel::
 }
 
 #[laravel::test]
-async fn identifier_validation_accepts_docs_compliant_names(
-    _app: Application,
-) -> laravel::Result<()> {
+async fn identifier_validation_accepts_docs_compliant_names(_app: Application) -> laravel::Result<()> {
     assert!(names::validate_identifier("posts").is_ok());
     assert!(names::validate_identifier("author_id").is_ok());
     assert!(names::validate_identifier("BlogPosts").is_ok());

@@ -26,9 +26,7 @@ pub fn validate_identifier(name: &str) -> Result<(), String> {
     }
 
     if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(String::from(
-            "Name can only contain letters, digits, and underscores",
-        ));
+        return Err(String::from("Name can only contain letters, digits, and underscores"));
     }
 
     Ok(())

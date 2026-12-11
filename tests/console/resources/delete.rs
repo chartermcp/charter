@@ -5,19 +5,14 @@ use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn deleting_a_resource_by_id_removes_it_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn deleting_a_resource_by_id_removes_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory().create().await?;
     let events = event::fake();
 
     // Act
     app.command(&format!("resources:delete {}", resource.id))
-        .expects_confirmation(
-            format!("Delete resource {} - {}?", resource.name, resource.id),
-            true,
-        )
+        .expects_confirmation(format!("Delete resource {} - {}?", resource.name, resource.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Resource deleted successfully.");
@@ -33,9 +28,7 @@ async fn deleting_a_resource_by_id_removes_it_and_dispatches_an_event(
 }
 
 #[laravel::test]
-async fn deleting_a_resource_via_prompt_removes_it_and_dispatches_an_event(
-    app: Application,
-) -> laravel::Result<()> {
+async fn deleting_a_resource_via_prompt_removes_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory()
         .state(|resource, _| resource.name("posts"))
@@ -47,10 +40,7 @@ async fn deleting_a_resource_via_prompt_removes_it_and_dispatches_an_event(
     // Act
     app.command("resources:delete")
         .expects_question("Which resource would you like to delete?", &label)
-        .expects_confirmation(
-            format!("Delete resource {} - {}?", resource.name, resource.id),
-            true,
-        )
+        .expects_confirmation(format!("Delete resource {} - {}?", resource.name, resource.id), true)
         .await
         .assert_successful()
         .assert_error_output_contains("Resource deleted successfully.");
@@ -65,19 +55,14 @@ async fn deleting_a_resource_via_prompt_removes_it_and_dispatches_an_event(
 }
 
 #[laravel::test]
-async fn declining_deletion_leaves_the_resource_unchanged(
-    app: Application,
-) -> laravel::Result<()> {
+async fn declining_deletion_leaves_the_resource_unchanged(app: Application) -> laravel::Result<()> {
     // Arrange
     let resource = Resource::factory().create().await?;
     let events = event::fake();
 
     // Act
     app.command(&format!("resources:delete {}", resource.id))
-        .expects_confirmation(
-            format!("Delete resource {} - {}?", resource.name, resource.id),
-            false,
-        )
+        .expects_confirmation(format!("Delete resource {} - {}?", resource.name, resource.id), false)
         .await
         .assert_successful()
         .assert_output_contains("Deletion cancelled.");
