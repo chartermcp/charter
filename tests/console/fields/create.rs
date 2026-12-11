@@ -1,0 +1,212 @@
+use app::events::FieldCreated;
+use app::models::{Field, Resource};
+use laravel::event;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn creating_a_field_via_prompts_persists_it_and_dispatches_an_event(
+    app: Application,
+) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    app.command("fields:create")
+        .expects_question("Name of the field", "title")
+        .expects_choice("Content type (optional)", Some("string"))
+        .expects_question("Display name", "Title")
+        .expects_question("Description of the field", "The post title")
+        .expects_confirmation("Should the field be created?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Field title created successfully");
+
+    // Assert
+    let field = Field::query()
+        .filter(Field::name.eq("title"))
+        .first_or_fail()
+        .await?;
+
+    assert_eq!(field.field_type, "string");
+    assert_eq!(field.content_type.as_deref(), Some("string"));
+    assert_eq!(field.display_name.as_deref(), Some("Title"));
+    assert_eq!(field.description.as_deref(), Some("The post title"));
+
+    events.assert_dispatched_where::<FieldCreated>(|event| event.field.id == field.id);
+    events.assert_dispatched_times::<FieldCreated>(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_field_with_cli_arguments_skips_field_prompts(
+    app: Application,
+) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    app.command("fields:create slug string Slug 'URL slug'")
+        .expects_confirmation("Should the field be created?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Field slug created successfully");
+
+    // Assert
+    let field = Field::query()
+        .filter(Field::name.eq("slug"))
+        .first_or_fail()
+        .await?;
+
+    assert_eq!(field.field_type, "string");
+    assert_eq!(field.content_type.as_deref(), Some("string"));
+    assert_eq!(field.display_name.as_deref(), Some("Slug"));
+    assert_eq!(field.description.as_deref(), Some("URL slug"));
+
+    events.assert_dispatched_where::<FieldCreated>(|event| event.field.id == field.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(
+    app: Application,
+) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    app.command("fields:create body")
+        .expects_choice("Content type (optional)", Some("text"))
+        .expects_question("Display name", "Body")
+        .expects_question("Description of the field", "Main content")
+        .expects_confirmation("Should the field be created?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Field body created successfully");
+
+    // Assert
+    let field = Field::query()
+        .filter(Field::name.eq("body"))
+        .first_or_fail()
+        .await?;
+
+    assert_eq!(field.field_type, "text");
+    assert_eq!(field.content_type.as_deref(), Some("text"));
+    assert_eq!(field.display_name.as_deref(), Some("Body"));
+    assert_eq!(field.description.as_deref(), Some("Main content"));
+
+    events.assert_dispatched_where::<FieldCreated>(|event| event.field.id == field.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_field_can_assign_it_to_a_resource(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("posts"))
+        .create()
+        .await?;
+    let label = format!("{} - {}", resource.name, resource.id);
+
+    // Act
+    app.command("fields:create title string Title ''")
+        .expects_confirmation("Should the field be created?", true)
+        .expects_confirmation("Assign this field to a resource?", true)
+        .expects_question("Which resource should this field be assigned to?", &label)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Field title created successfully")
+        .assert_error_output_contains("Field assigned to resource successfully.");
+
+    // Assert
+    let field = Field::query()
+        .filter(Field::name.eq("title"))
+        .with(Field::resources)
+        .first_or_fail()
+        .await?;
+
+    assert!(field.resources.iter().any(|assigned| assigned.id == resource.id));
+    events.assert_dispatched_where::<FieldCreated>(|event| event.field.id == field.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn declining_creation_leaves_the_database_unchanged(
+    app: Application,
+) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    app.command("fields:create draft string Draft ''")
+        .expects_confirmation("Should the field be created?", false)
+        .await
+        .assert_successful();
+
+    // Assert
+    app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_an_invalid_cli_name(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    let result = app.command("fields:create 'bad name!'").await;
+
+    // Assert
+    result.assert_failed().assert_error_output_contains(
+        "Name can only contain alphanumeric characters, underscores, and dashes",
+    );
+
+    app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_an_empty_cli_name(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    let result = app.command("fields:create ''").await;
+
+    // Assert
+    result
+        .assert_failed()
+        .assert_error_output_contains("Name cannot be empty");
+
+    app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_an_invalid_cli_content_type(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+
+    // Act
+    let result = app.command("fields:create title bogus").await;
+
+    // Assert
+    result
+        .assert_failed()
+        .assert_error_output_contains("Invalid content type `bogus`");
+
+    app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}

@@ -3,6 +3,7 @@ use laravel::{
     model::create,
 };
 
+use crate::events::FieldCreated;
 use crate::models::{Field, Resource};
 
 use super::content_type;
@@ -17,6 +18,20 @@ pub struct CreatedFieldInput {
     pub relations: Option<serde_json::Value>,
 }
 
+fn validate_field_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err(String::from("Name cannot be empty"));
+    }
+
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(String::from(
+            "Name can only contain alphanumeric characters, underscores, and dashes",
+        ));
+    }
+
+    Ok(())
+}
+
 /// Create a new field.
 #[command("fields:create")]
 pub async fn create_field(
@@ -27,24 +42,15 @@ pub async fn create_field(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let name = match name {
-        Some(name) => name,
+        Some(name) => {
+            validate_field_name(&name).map_err(laravel::Error::msg)?;
+            name
+        }
         None => {
             console
                 .ask("Name of the field")
                 .required(true)
-                .validate(|name| {
-                    if name.is_empty() {
-                        return Err(String::from("Name cannot be empty"));
-                    }
-
-                    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-                        return Err(String::from(
-                            "Name can only contain alphanumeric characters, underscores, and dashes",
-                        ));
-                    }
-
-                    Ok(())
-                })
+                .validate(|name| validate_field_name(name))
                 .await?
         }
     };
@@ -157,6 +163,8 @@ pub async fn create_field(
     .await?;
 
     console.success(format!("Field {name} created successfully"));
+
+    FieldCreated { field: field.clone() }.dispatch().await?;
 
     maybe_assign_to_resource(&field, console).await?;
 

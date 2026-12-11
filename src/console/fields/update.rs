@@ -4,9 +4,24 @@ use laravel::{
     str::Uuid,
 };
 
+use crate::events::FieldUpdated;
 use crate::models::Field;
 
 use super::content_type;
+
+fn validate_field_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err(String::from("Name cannot be empty"));
+    }
+
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(String::from(
+            "Name can only contain alphanumeric characters, underscores, and dashes",
+        ));
+    }
+
+    Ok(())
+}
 
 /// Update a field.
 #[command("fields:update")]
@@ -71,19 +86,7 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         .ask("Name of the field")
         .required(true)
         .default(field.name.clone())
-        .validate(|name| {
-            if name.is_empty() {
-                return Err(String::from("Name cannot be empty"));
-            }
-
-            if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-                return Err(String::from(
-                    "Name can only contain alphanumeric characters, underscores, and dashes",
-                ));
-            }
-
-            Ok(())
-        })
+        .validate(|name| validate_field_name(name))
         .await?;
 
     let content_type = content_type::ask(console, field.content_type.as_deref()).await?;
@@ -170,6 +173,8 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         relations: relations,
     })
     .await?;
+
+    FieldUpdated { field }.dispatch().await?;
 
     console.success("Field updated successfully.");
 

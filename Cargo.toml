@@ -14,6 +14,7 @@ laravel-rust = { version = "0.3", features = [
     "database-postgres",
     "redis",
     "sqs",
+    "opentelemetry",
 ] }
 mimalloc = "0.1"
 serde = { version = "1.0.230", features = ["derive"] }

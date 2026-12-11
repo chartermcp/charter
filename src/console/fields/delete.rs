@@ -3,6 +3,7 @@ use laravel::{
     str::Uuid,
 };
 
+use crate::events::FieldDeleted;
 use crate::models::Field;
 
 /// Delete a field.
@@ -74,7 +75,11 @@ pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &m
     }
 
     field.resources().sync(&Vec::<Uuid>::new()).await?;
+
+    let deleted = field.clone();
     field.delete().await?;
+
+    FieldDeleted { field: deleted }.dispatch().await?;
 
     console.success("Field deleted successfully.");
 

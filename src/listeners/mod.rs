@@ -1,6 +1,9 @@
 use laravel::event::{Event, listener};
 
-use crate::events::{ResourceCreated, ResourceDeleted, ResourceDisabled, ResourceEnabled};
+use crate::events::{
+    FieldCreated, FieldDeleted, FieldUpdated, ResourceCreated, ResourceDeleted, ResourceDisabled,
+    ResourceEnabled,
+};
 use crate::jobs::{ProcessResource, ProcessResourceDeleted};
 
 #[listener]
@@ -54,5 +57,32 @@ pub async fn handle_resource_disabled(event: Event<ResourceDisabled>) {
         id = %event.resource.id,
         name = %event.resource.name,
         "Resource disabled"
+    );
+}
+
+#[listener]
+pub async fn handle_field_created(event: Event<FieldCreated>) {
+    tracing::info!(
+        id = %event.field.id,
+        name = %event.field.name,
+        "Field created"
+    );
+}
+
+#[listener]
+pub async fn handle_field_updated(event: Event<FieldUpdated>) {
+    tracing::info!(
+        id = %event.field.id,
+        name = %event.field.name,
+        "Field updated"
+    );
+}
+
+#[listener]
+pub async fn handle_field_deleted(event: Event<FieldDeleted>) {
+    tracing::info!(
+        id = %event.field.id,
+        name = %event.field.name,
+        "Field deleted"
     );
 }
