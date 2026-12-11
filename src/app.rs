@@ -3,12 +3,16 @@ use laravel::{Application, inertia, model};
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
+use crate::providers::AutoMigrateServiceProvider;
 use crate::routes;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
+        .with_providers(|providers| {
+            providers.add(AutoMigrateServiceProvider);
+        })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_migrations(migrations())
         .with_auth(|auth, _| {

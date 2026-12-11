@@ -859,6 +859,7 @@ name = "charter"
 version = "1.0.0-beta.7"
 dependencies = [
  "laravel-rust",
+ "laravel-rust-database",
  "mimalloc",
  "serde",
  "serde_json",
