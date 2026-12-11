@@ -1,8 +1,11 @@
-use laravel::model::{BelongsToMany, Changes, Draft, Faker, Hooks, IntoCreate, create, factory, model};
-use laravel::str::{Str, Uuid};
+use laravel::model::{
+    BelongsToMany, Changes, Draft, Faker, Hooks, IntoCreate, create, factory, model,
+};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use crate::models::Field;
+use crate::models::{Field, ResourceField};
+use crate::support::names;
 
 #[model(table = "_resources", hooks)]
 pub struct Resource {
@@ -17,14 +20,36 @@ pub struct Resource {
     pub allow_anonymous_access: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub deleted_at: Option<Timestamp>,
 
-    #[belongs_to_many(table = "_resource_field")]
-    pub fields: BelongsToMany<Field>,
+    #[belongs_to_many]
+    pub fields: BelongsToMany<Field, ResourceField>,
+}
+
+impl Resource {
+    pub async fn all_live() -> laravel::Result<Vec<Self>> {
+        Self::query()
+            .filter(Self::deleted_at.is_null())
+            .get()
+            .await
+    }
+
+    pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {
+        Self::query()
+            .filter(Self::deleted_at.is_null() & Self::id.eq(id))
+            .first_or_fail()
+            .await
+    }
+
+    pub async fn soft_delete(&mut self) -> laravel::Result<()> {
+        laravel::model::update!(self { deleted_at: Some(laravel::now()) }).await?;
+        Ok(())
+    }
 }
 
 impl Hooks for Resource {
     async fn creating(resource: &mut Draft<Self>) -> laravel::Result<()> {
-        if let Some(name) = resource.get(Resource::name).map(|name| name.ascii().slug()) {
+        if let Some(name) = resource.get(Resource::name).map(|name| names::normalize_identifier(name)) {
             resource.set(Resource::name, name);
         }
 
@@ -33,7 +58,7 @@ impl Hooks for Resource {
 
     async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
         if changes.has(Resource::name) {
-            self.name = self.name.ascii().slug();
+            self.name = names::normalize_identifier(&self.name);
         }
 
         Ok(())
@@ -46,13 +71,14 @@ pub struct ResourceFactory;
 impl ResourceFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<Resource> {
         create!(Resource {
-            name: fake.name(),
+            name: names::normalize_identifier(&fake.name()),
             description: fake.sentence(),
             enabled: true,
             read_only: false,
             allow_anonymous_access: false,
             created_at: laravel::now(),
             updated_at: laravel::now(),
+            deleted_at: None,
         })
     }
 

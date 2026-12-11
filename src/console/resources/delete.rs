@@ -7,11 +7,14 @@ use crate::{events::ResourceDeleted, models::Resource};
 
 /// Delete a resource.
 #[command("resources:delete")]
-pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
+pub async fn delete_resource(
+    #[arg(required = false)] id: Option<Uuid>,
+    console: &mut Console,
+) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,
         None => {
-            let resources = Resource::all().await?;
+            let resources = Resource::all_live().await?;
 
             if resources.is_empty() {
                 console.error("No resources found.");
@@ -62,7 +65,7 @@ pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console:
         }
     };
 
-    let resource = Resource::find_or_fail(id).await?;
+    let mut resource = Resource::find_live_or_fail(id).await?;
 
     if !console
         .confirm(format!("Delete resource {} - {}?", resource.name, resource.id))
@@ -73,10 +76,13 @@ pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console:
         return Ok(());
     }
 
-    let deleted = resource.clone();
-    resource.delete().await?;
+    resource.soft_delete().await?;
 
-    ResourceDeleted { resource: deleted }.dispatch().await?;
+    ResourceDeleted {
+        resource: resource.clone(),
+    }
+    .dispatch()
+    .await?;
 
     console.success("Resource deleted successfully.");
 

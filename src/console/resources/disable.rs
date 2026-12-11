@@ -12,7 +12,10 @@ pub async fn disable_resource(#[arg(required = false)] id: Option<Uuid>, console
     let id = match id {
         Some(id) => id,
         None => {
-            let resources = Resource::query().filter(Resource::enabled.eq(true)).get().await?;
+            let resources = Resource::query()
+                .filter(Resource::deleted_at.is_null() & Resource::enabled.eq(true))
+                .get()
+                .await?;
 
             if resources.is_empty() {
                 console.error("No enabled resources found.");
@@ -63,7 +66,7 @@ pub async fn disable_resource(#[arg(required = false)] id: Option<Uuid>, console
         }
     };
 
-    let mut resource = Resource::find_or_fail(id).await?;
+    let mut resource = Resource::find_live_or_fail(id).await?;
 
     if !resource.enabled {
         console.line(format!(

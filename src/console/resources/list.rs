@@ -5,7 +5,7 @@ use crate::models::Resource;
 /// List resources.
 #[command("resources:list")]
 pub async fn list_resources(console: &mut Console) -> laravel::Result<()> {
-    let resources = Resource::all().await?;
+    let resources = Resource::all_live().await?;
 
     console.table(
         [

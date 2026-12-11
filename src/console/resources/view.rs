@@ -11,7 +11,7 @@ pub async fn view_resource(#[arg(required = false)] id: Option<Uuid>, console: &
     let id = match id {
         Some(id) => id,
         None => {
-            let resources = Resource::all().await?;
+            let resources = Resource::all_live().await?;
 
             if resources.is_empty() {
                 console.error("No resources found.");
@@ -62,7 +62,7 @@ pub async fn view_resource(#[arg(required = false)] id: Option<Uuid>, console: &
         }
     };
 
-    let resource = Resource::find_or_fail(id).await?;
+    let resource = Resource::find_live_or_fail(id).await?;
 
     console.table(
         [

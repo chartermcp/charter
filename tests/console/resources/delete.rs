@@ -23,13 +23,8 @@ async fn deleting_a_resource_by_id_removes_it_and_dispatches_an_event(
         .assert_error_output_contains("Resource deleted successfully.");
 
     // Assert
-    app.assert_database_missing(
-        "_resources",
-        json!({
-            "id": resource.id,
-        }),
-    )
-    .await;
+    let deleted = Resource::find_or_fail(resource.id).await?;
+    assert!(deleted.deleted_at.is_some());
 
     events.assert_dispatched_where::<ResourceDeleted>(|event| event.resource.id == resource.id);
     events.assert_dispatched_times::<ResourceDeleted>(1);
@@ -61,13 +56,8 @@ async fn deleting_a_resource_via_prompt_removes_it_and_dispatches_an_event(
         .assert_error_output_contains("Resource deleted successfully.");
 
     // Assert
-    app.assert_database_missing(
-        "_resources",
-        json!({
-            "id": resource.id,
-        }),
-    )
-    .await;
+    let deleted = Resource::find_or_fail(resource.id).await?;
+    assert!(deleted.deleted_at.is_some());
 
     events.assert_dispatched_where::<ResourceDeleted>(|event| event.resource.id == resource.id);
 

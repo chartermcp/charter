@@ -3,7 +3,8 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
-use crate::models::Resource;
+use crate::models::{Resource, ResourceField};
+use crate::support::names;
 
 #[model(table = "_fields")]
 pub struct Field {
@@ -17,9 +18,31 @@ pub struct Field {
     pub relations: Option<Value>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub deleted_at: Option<Timestamp>,
 
-    #[belongs_to_many(table = "_resource_field")]
-    pub resources: BelongsToMany<Resource>,
+    #[belongs_to_many]
+    pub resources: BelongsToMany<Resource, ResourceField>,
+}
+
+impl Field {
+    pub async fn all_live() -> laravel::Result<Vec<Self>> {
+        Self::query()
+            .filter(Self::deleted_at.is_null())
+            .get()
+            .await
+    }
+
+    pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {
+        Self::query()
+            .filter(Self::deleted_at.is_null() & Self::id.eq(id))
+            .first_or_fail()
+            .await
+    }
+
+    pub async fn soft_delete(&mut self) -> laravel::Result<()> {
+        laravel::model::update!(self { deleted_at: Some(laravel::now()) }).await?;
+        Ok(())
+    }
 }
 
 #[factory(Field)]
@@ -28,7 +51,7 @@ pub struct FieldFactory;
 impl FieldFactory {
     fn definition(fake: &mut laravel::model::Faker) -> impl laravel::model::IntoCreate<Field> {
         laravel::model::create!(Field {
-            name: fake.name(),
+            name: names::normalize_identifier(&fake.name()),
             field_type: "string".to_string(),
             display_name: Some(fake.name()),
             description: Some(fake.sentence()),
@@ -37,6 +60,7 @@ impl FieldFactory {
             relations: None,
             created_at: laravel::now(),
             updated_at: laravel::now(),
+            deleted_at: None,
         })
     }
 }

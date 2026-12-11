@@ -30,6 +30,9 @@ impl ProcessResource {
                 table.timestamps();
                 table.soft_deletes();
                 table.jsonb("data");
+                table.index("deleted_at");
+                table.index("created_at");
+                table.index("data").algorithm("gin");
             })
             .await?;
 

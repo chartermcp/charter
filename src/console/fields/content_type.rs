@@ -112,7 +112,7 @@ pub async fn ask_relations(
     console: &mut Console,
     current: Option<&Value>,
 ) -> laravel::Result<Value> {
-    let resources = Resource::all().await?;
+    let resources = Resource::all_live().await?;
 
     if resources.is_empty() {
         return Err(laravel::Error::msg(
@@ -121,13 +121,24 @@ pub async fn ask_relations(
     }
 
     let current_target = current
-        .and_then(|value| value.get("target"))
+        .and_then(|value| value.get("resource").or_else(|| value.get("target")))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let current_cardinality = current
-        .and_then(|value| value.get("cardinality"))
+    let current_type = current
+        .and_then(|value| value.get("type").or_else(|| value.get("cardinality")))
         .and_then(Value::as_str)
-        .unwrap_or("to-one");
+        .map(|value| match value {
+            "to-one" | "many-to-one" => "many-to-one",
+            "one-to-one" => "one-to-one",
+            "to-many" | "one-to-many" => "one-to-many",
+            "many-to-many" => "many-to-many",
+            _ => "many-to-one",
+        })
+        .unwrap_or("many-to-one");
+    let current_name = current
+        .and_then(|value| value.get("name"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let current_on_delete = current
         .and_then(|value| value.get("onDelete"))
         .and_then(Value::as_str);
@@ -178,58 +189,62 @@ pub async fn ask_relations(
         })
         .await?;
 
-    let target = options
+    let resource = options
         .into_iter()
         .find(|(_, label)| label == &choice)
         .map(|(name, _)| name)
         .expect("choice was validated against options");
 
-    let cardinality = console
+    let relation_type = console
         .choice(
-            "Cardinality",
+            "Relation type",
             [
-                Choice::new("to-one", "to-one").hint("Stores a single UUID."),
-                Choice::new("to-many", "to-many")
-                    .hint("Stores a UUID array or uses a junction table."),
+                Choice::new("many-to-one", "many-to-one").hint("Many records point at one target."),
+                Choice::new("one-to-one", "one-to-one").hint("Unique foreign key to one target."),
+                Choice::new("one-to-many", "one-to-many")
+                    .hint("Parent holds an array of child UUIDs."),
+                Choice::new("many-to-many", "many-to-many")
+                    .hint("Either side links to many via a junction table."),
             ],
         )
-        .default(if current_cardinality == "to-many" {
-            "to-many"
-        } else {
-            "to-one"
+        .default(current_type)
+        .await?
+        .to_string();
+
+    let relation_name = console
+        .ask("Include alias (optional)")
+        .required(false)
+        .default(current_name.unwrap_or_default())
+        .await?;
+
+    let on_delete = console
+        .choice(
+            "onDelete",
+            [
+                Choice::new("cascade", "cascade").hint("Soft-delete dependents (default)."),
+                Choice::new("restrict", "restrict").hint("Refuse delete while dependents exist."),
+                Choice::new("none", "none").hint("Leave dependents alone."),
+            ],
+        )
+        .default(match current_on_delete {
+            Some("restrict") => "restrict",
+            Some("none") => "none",
+            _ => "cascade",
         })
         .await?
         .to_string();
 
-    let on_delete = console
-        .choice(
-            "onDelete (optional)",
-            [
-                Choice::new(None, "None"),
-                Choice::new(Some("cascade"), "cascade"),
-                Choice::new(Some("restrict"), "restrict"),
-                Choice::new(Some("setNull"), "setNull"),
-            ],
-        )
-        .default(match current_on_delete {
-            Some("cascade") => Some("cascade"),
-            Some("restrict") => Some("restrict"),
-            Some("setNull") => Some("setNull"),
-            _ => None,
-        })
-        .await?
-        .map(str::to_string);
-
     let mut relations = json!({
-        "target": target,
-        "cardinality": cardinality,
+        "resource": resource,
+        "type": relation_type,
+        "onDelete": on_delete,
     });
 
-    if let Some(on_delete) = on_delete {
+    if !relation_name.is_empty() {
         relations
             .as_object_mut()
             .expect("relations object")
-            .insert("onDelete".to_string(), Value::String(on_delete));
+            .insert("name".to_string(), Value::String(relation_name));
     }
 
     Ok(relations)

@@ -28,10 +28,10 @@ async fn creating_a_resource_via_prompts_persists_it_and_dispatches_an_event(
         .first_or_fail()
         .await?;
 
-    assert_eq!(resource.enabled, true);
+    assert!(resource.enabled);
     assert_eq!(resource.description.as_deref(), Some("Blog posts"));
-    assert_eq!(resource.read_only, false);
-    assert_eq!(resource.allow_anonymous_access, false);
+    assert!(!resource.read_only);
+    assert!(!resource.allow_anonymous_access);
 
     events.assert_dispatched_where::<ResourceCreated>(|event| event.resource.id == resource.id);
     events.assert_dispatched_times::<ResourceCreated>(1);
@@ -59,10 +59,10 @@ async fn creating_a_resource_with_cli_arguments_skips_field_prompts(
         .first_or_fail()
         .await?;
 
-    assert_eq!(resource.enabled, false);
+    assert!(!resource.enabled);
     assert_eq!(resource.description.as_deref(), Some("Static pages"));
-    assert_eq!(resource.read_only, true);
-    assert_eq!(resource.allow_anonymous_access, true);
+    assert!(resource.read_only);
+    assert!(resource.allow_anonymous_access);
 
     events.assert_dispatched_where::<ResourceCreated>(|event| event.resource.id == resource.id);
 
@@ -93,10 +93,10 @@ async fn creating_with_a_cli_name_still_prompts_for_remaining_fields(
         .first_or_fail()
         .await?;
 
-    assert_eq!(resource.enabled, false);
+    assert!(!resource.enabled);
     assert_eq!(resource.description.as_deref(), Some("Long-form articles"));
-    assert_eq!(resource.read_only, true);
-    assert_eq!(resource.allow_anonymous_access, false);
+    assert!(resource.read_only);
+    assert!(!resource.allow_anonymous_access);
 
     events.assert_dispatched_where::<ResourceCreated>(|event| event.resource.id == resource.id);
 
@@ -135,8 +135,58 @@ async fn creating_rejects_an_invalid_cli_name(app: Application) -> laravel::Resu
     result
         .assert_failed()
         .assert_error_output_contains(
-            "Name can only contain alphanumeric characters and dashes",
+            "Name can only contain letters, digits, and underscores",
         );
+
+    app.assert_database_count("_resources", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_a_dashed_cli_name(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+
+    let result = app.command("resources:create blog-posts").await;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains(
+            "Name can only contain letters, digits, and underscores",
+        );
+
+    app.assert_database_count("_resources", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_a_system_prefixed_cli_name(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+
+    let result = app.command("resources:create _internal").await;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains("Names starting with `_` are reserved for system tables");
+
+    app.assert_database_count("_resources", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_the_reserved_auth_users_name(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+
+    let result = app.command("resources:create auth_users").await;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains("`auth_users` is a reserved resource name");
 
     app.assert_database_count("_resources", 0).await;
     events.assert_nothing_dispatched();

@@ -5,7 +5,7 @@ use crate::models::Field;
 /// List fields.
 #[command("fields:list")]
 pub async fn list_fields(console: &mut Console) -> laravel::Result<()> {
-    let fields = Field::all().await?;
+    let fields = Field::all_live().await?;
 
     console.table(
         [

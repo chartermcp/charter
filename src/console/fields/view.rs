@@ -11,7 +11,7 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
     let id = match id {
         Some(id) => id,
         None => {
-            let fields = Field::all().await?;
+            let fields = Field::all_live().await?;
 
             if fields.is_empty() {
                 console.error("No fields found.");
@@ -63,7 +63,7 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
     };
 
     let field = Field::query()
-        .filter(Field::id.eq(id))
+        .filter(Field::deleted_at.is_null() & Field::id.eq(id))
         .with(Field::resources)
         .first_or_fail()
         .await?;

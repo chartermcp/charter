@@ -8,11 +8,14 @@ use crate::models::Field;
 
 /// Delete a field.
 #[command("fields:delete")]
-pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
+pub async fn delete_field(
+    #[arg(required = false)] id: Option<Uuid>,
+    console: &mut Console,
+) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,
         None => {
-            let fields = Field::all().await?;
+            let fields = Field::all_live().await?;
 
             if fields.is_empty() {
                 console.error("No fields found.");
@@ -63,7 +66,7 @@ pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         }
     };
 
-    let field = Field::find_or_fail(id).await?;
+    let mut field = Field::find_live_or_fail(id).await?;
 
     if !console
         .confirm(format!("Delete field {} - {}?", field.name, field.id))
@@ -75,11 +78,13 @@ pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &m
     }
 
     field.resources().sync(&Vec::<Uuid>::new()).await?;
+    field.soft_delete().await?;
 
-    let deleted = field.clone();
-    field.delete().await?;
-
-    FieldDeleted { field: deleted }.dispatch().await?;
+    FieldDeleted {
+        field: field.clone(),
+    }
+    .dispatch()
+    .await?;
 
     console.success("Field deleted successfully.");
 

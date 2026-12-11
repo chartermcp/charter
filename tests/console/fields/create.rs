@@ -128,7 +128,15 @@ async fn creating_a_field_can_assign_it_to_a_resource(app: Application) -> larav
         .first_or_fail()
         .await?;
 
-    assert!(field.resources.iter().any(|assigned| assigned.id == resource.id));
+    let assigned = field
+        .resources
+        .iter()
+        .find(|assigned| assigned.id == resource.id)
+        .expect("field should be assigned to resource");
+    assert!(!assigned.join.required);
+    assert!(!assigned.join.sortable);
+    assert!(!assigned.join.searchable);
+    assert!(!assigned.join.unique);
     events.assert_dispatched_where::<FieldCreated>(|event| event.field.id == field.id);
 
     Ok(())
@@ -164,8 +172,24 @@ async fn creating_rejects_an_invalid_cli_name(app: Application) -> laravel::Resu
 
     // Assert
     result.assert_failed().assert_error_output_contains(
-        "Name can only contain alphanumeric characters, underscores, and dashes",
+        "Name can only contain letters, digits, and underscores",
     );
+
+    app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_rejects_a_system_prefixed_cli_name(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+
+    let result = app.command("fields:create _internal").await;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains("Names starting with `_` are reserved for system tables");
 
     app.assert_database_count("_fields", 0).await;
     events.assert_nothing_dispatched();

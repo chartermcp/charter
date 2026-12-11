@@ -6,22 +6,9 @@ use laravel::{
 
 use crate::events::FieldUpdated;
 use crate::models::Field;
+use crate::support::names;
 
 use super::content_type;
-
-fn validate_field_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err(String::from("Name cannot be empty"));
-    }
-
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(String::from(
-            "Name can only contain alphanumeric characters, underscores, and dashes",
-        ));
-    }
-
-    Ok(())
-}
 
 /// Update a field.
 #[command("fields:update")]
@@ -29,7 +16,7 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
     let id = match id {
         Some(id) => id,
         None => {
-            let fields = Field::all().await?;
+            let fields = Field::all_live().await?;
 
             if fields.is_empty() {
                 console.error("No fields found.");
@@ -80,13 +67,13 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         }
     };
 
-    let mut field = Field::find_or_fail(id).await?;
+    let mut field = Field::find_live_or_fail(id).await?;
 
     let name = console
         .ask("Name of the field")
         .required(true)
         .default(field.name.clone())
-        .validate(|name| validate_field_name(name))
+        .validate(|name| names::validate_identifier(name))
         .await?;
 
     let content_type = content_type::ask(console, field.content_type.as_deref()).await?;

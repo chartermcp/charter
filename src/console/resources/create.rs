@@ -3,6 +3,7 @@ use laravel::{
     model::create,
 };
 
+use crate::support::names;
 use crate::{events::ResourceCreated, models::Resource};
 
 pub struct CreatedResourceInput {
@@ -11,20 +12,6 @@ pub struct CreatedResourceInput {
     pub description: Option<String>,
     pub read_only: bool,
     pub allow_anonymous_access: bool,
-}
-
-fn validate_resource_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err(String::from("Name cannot be empty"));
-    }
-
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(String::from(
-            "Name can only contain alphanumeric characters and dashes",
-        ));
-    }
-
-    Ok(())
 }
 
 /// Create a new resource.
@@ -39,14 +26,14 @@ pub async fn create_resource(
 ) -> laravel::Result<()> {
     let name = match name {
         Some(name) => {
-            validate_resource_name(&name).map_err(laravel::Error::msg)?;
+            names::validate_identifier(&name).map_err(laravel::Error::msg)?;
             name
         }
         None => {
             console
                 .ask("Name of the resource")
                 .required(true)
-                .validate(|name| validate_resource_name(name))
+                .validate(|name| names::validate_identifier(name))
                 .await?
         }
     };
@@ -60,6 +47,10 @@ pub async fn create_resource(
         Some(description) => description,
         None => console.ask("Description of the resource").required(false).await?,
     };
+
+    if description.len() > 500 {
+        return Err(laravel::Error::msg("Description cannot exceed 500 characters"));
+    }
 
     let read_only = match read_only {
         Some(read_only) => read_only,
@@ -104,7 +95,7 @@ pub async fn create_resource(
             } else {
                 "No".to_string()
             },
-            input.description.unwrap_or_else(|| "".to_string()),
+            input.description.unwrap_or_default(),
             if input.read_only {
                 "Yes".to_string()
             } else {

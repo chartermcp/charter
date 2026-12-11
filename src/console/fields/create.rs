@@ -1,10 +1,11 @@
 use laravel::{
     console::{Console, command},
-    model::create,
+    model::{create, joined},
 };
 
 use crate::events::FieldCreated;
-use crate::models::{Field, Resource};
+use crate::models::{Field, Resource, ResourceField};
+use crate::support::names;
 
 use super::content_type;
 
@@ -18,20 +19,6 @@ pub struct CreatedFieldInput {
     pub relations: Option<serde_json::Value>,
 }
 
-fn validate_field_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err(String::from("Name cannot be empty"));
-    }
-
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(String::from(
-            "Name can only contain alphanumeric characters, underscores, and dashes",
-        ));
-    }
-
-    Ok(())
-}
-
 /// Create a new field.
 #[command("fields:create")]
 pub async fn create_field(
@@ -43,14 +30,14 @@ pub async fn create_field(
 ) -> laravel::Result<()> {
     let name = match name {
         Some(name) => {
-            validate_field_name(&name).map_err(laravel::Error::msg)?;
+            names::validate_identifier(&name).map_err(laravel::Error::msg)?;
             name
         }
         None => {
             console
                 .ask("Name of the field")
                 .required(true)
-                .validate(|name| validate_field_name(name))
+                .validate(|name| names::validate_identifier(name))
                 .await?
         }
     };
@@ -172,7 +159,7 @@ pub async fn create_field(
 }
 
 async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> laravel::Result<()> {
-    let resources = Resource::all().await?;
+    let resources = Resource::all_live().await?;
 
     if resources.is_empty() {
         return Ok(());
@@ -228,7 +215,18 @@ async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> larav
         .map(|(id, _, _)| id)
         .expect("choice was validated against options");
 
-    field.resources().attach(resource_id).await?;
+    field
+        .resources()
+        .attach((
+            resource_id,
+            joined!(ResourceField {
+                required: false,
+                sortable: false,
+                searchable: false,
+                unique: false,
+            }),
+        ))
+        .await?;
 
     console.success("Field assigned to resource successfully.");
 

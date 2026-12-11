@@ -31,7 +31,7 @@ pub async fn handle_resource_deleted(event: Event<ResourceDeleted>) -> laravel::
         "Resource deleted"
     );
 
-    // The row is already gone, so the job carries a snapshot instead of a model field.
+    // Soft-deleted registry row may remain; the job carries a snapshot to drop the data table.
     ProcessResourceDeleted {
         id: event.resource.id,
         name: event.resource.name.clone(),

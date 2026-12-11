@@ -23,13 +23,8 @@ async fn deleting_a_field_by_id_removes_it_and_dispatches_an_event(
         .assert_error_output_contains("Field deleted successfully.");
 
     // Assert
-    app.assert_database_missing(
-        "_fields",
-        json!({
-            "id": field.id,
-        }),
-    )
-    .await;
+    let deleted = Field::find_or_fail(field.id).await?;
+    assert!(deleted.deleted_at.is_some());
 
     events.assert_dispatched_where::<FieldDeleted>(|event| event.field.id == field.id);
     events.assert_dispatched_times::<FieldDeleted>(1);
@@ -61,13 +56,8 @@ async fn deleting_a_field_via_prompt_removes_it_and_dispatches_an_event(
         .assert_error_output_contains("Field deleted successfully.");
 
     // Assert
-    app.assert_database_missing(
-        "_fields",
-        json!({
-            "id": field.id,
-        }),
-    )
-    .await;
+    let deleted = Field::find_or_fail(field.id).await?;
+    assert!(deleted.deleted_at.is_some());
 
     events.assert_dispatched_where::<FieldDeleted>(|event| event.field.id == field.id);
 
