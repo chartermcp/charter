@@ -36,13 +36,11 @@ pub async fn view_field(#[arg(required = false)] id: Option<Uuid>, console: &mut
     let enum_values = field
         .enum_values
         .as_ref()
-        .map(|values| values.to_string())
-        .unwrap_or_default();
+        .map_or_default(std::string::ToString::to_string);
     let relations = field
         .relations
         .as_ref()
-        .map(|values| values.to_string())
-        .unwrap_or_default();
+        .map_or_default(std::string::ToString::to_string);
 
     console.table(
         [

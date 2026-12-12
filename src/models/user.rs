@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
@@ -24,6 +26,34 @@ pub struct User {
 }
 
 impl User {
+    /// Lowercased emails of every user except `except_id`, for uniqueness checks.
+    pub async fn taken_emails(except_id: Option<u64>) -> laravel::Result<HashSet<String>> {
+        Ok(Self::query()
+            .get()
+            .await?
+            .into_iter()
+            .filter(|user| Some(user.id) != except_id)
+            .map(|user| user.email.to_lowercase())
+            .collect())
+    }
+
+    pub async fn ensure_email_available(email: &str, except_id: Option<u64>) -> laravel::Result<()> {
+        if Self::taken_emails(except_id).await?.contains(email) {
+            return Err(laravel::Error::msg(format!("email `{email}` is already taken")));
+        }
+
+        Ok(())
+    }
+
+    pub async fn live_roles(&self) -> laravel::Result<Vec<Role>> {
+        self.roles()
+            .query()
+            .filter(Role::deleted_at.is_null())
+            .order_by(Role::name)
+            .get()
+            .await
+    }
+
     pub async fn assign_role(&self, role: &Role) -> laravel::Result<()> {
         self.roles().attach(role).await?;
         Ok(())
@@ -59,6 +89,78 @@ impl User {
             .await?
             > 0)
     }
+}
+
+pub fn normalize_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+pub fn validate_user_name(name: &str) -> Result<(), String> {
+    let name = name.trim();
+
+    if name.is_empty() {
+        return Err(String::from("Name cannot be empty"));
+    }
+
+    if name.chars().count() > 255 {
+        return Err(String::from("Name cannot exceed 255 characters"));
+    }
+
+    if name.chars().any(char::is_control) {
+        return Err(String::from("Name cannot contain control characters"));
+    }
+
+    Ok(())
+}
+
+/// Expects an email already passed through [`normalize_email`].
+pub fn validate_user_email(email: &str) -> Result<(), String> {
+    if email.is_empty() {
+        return Err(String::from("Email cannot be empty"));
+    }
+
+    if email.chars().count() > 255 {
+        return Err(String::from("Email cannot exceed 255 characters"));
+    }
+
+    if is_well_formed_email(email) {
+        Ok(())
+    } else {
+        Err(String::from("Enter a valid email address"))
+    }
+}
+
+fn is_well_formed_email(email: &str) -> bool {
+    if email.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+
+    let mut parts = email.split('@');
+
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+
+    !local.is_empty()
+        && local.len() <= 64
+        && domain.contains('.')
+        && domain
+            .split('.')
+            .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+}
+
+pub fn validate_user_password(password: &str) -> Result<(), String> {
+    let length = password.chars().count();
+
+    if length < 8 {
+        return Err(String::from("Password must be at least 8 characters"));
+    }
+
+    if length > 128 {
+        return Err(String::from("Password cannot exceed 128 characters"));
+    }
+
+    Ok(())
 }
 
 #[factory(User)]

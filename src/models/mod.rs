@@ -12,4 +12,4 @@ pub use resource::{Resource, ResourceFactory};
 pub use resource_field::ResourceField;
 pub use role::{Role, RoleFactory, validate_role_name};
 pub use role_user::RoleUser;
-pub use user::{User, UserFactory};
+pub use user::{User, UserFactory, normalize_email, validate_user_email, validate_user_name, validate_user_password};

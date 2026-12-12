@@ -1,10 +1,9 @@
 //! Content-type prompts and CLI parsing for field commands.
 
-use std::sync::Arc;
-
 use laravel::console::{Choice, Console};
 use serde_json::{Value, json};
 
+use crate::console::picker::{Entry, pick_with_default};
 use crate::models::Resource;
 
 pub const CONTENT_TYPES: &[&str] = &[
@@ -66,16 +65,13 @@ pub fn parse_arg(value: Option<String>) -> laravel::Result<Option<String>> {
 }
 
 pub async fn ask_enum_values(console: &mut Console, current: Option<&Value>) -> laravel::Result<Value> {
-    let default = current
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
+    let default = current.and_then(Value::as_array).map_or_default(|values| {
+        values
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
 
     let mut prompt = console
         .ask("Enum values (comma-separated)")
@@ -125,77 +121,33 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
     let current_type = current
         .and_then(|value| value.get("type").or_else(|| value.get("cardinality")))
         .and_then(Value::as_str)
-        .map(|value| match value {
+        .map_or("many-to-one", |value| match value {
             "to-one" | "many-to-one" => "many-to-one",
             "one-to-one" => "one-to-one",
             "to-many" | "one-to-many" => "one-to-many",
             "many-to-many" => "many-to-many",
             _ => "many-to-one",
-        })
-        .unwrap_or("many-to-one");
+        });
     let current_name = current
         .and_then(|value| value.get("name"))
         .and_then(Value::as_str)
         .map(str::to_string);
     let current_on_delete = current.and_then(|value| value.get("onDelete")).and_then(Value::as_str);
 
-    let options = Arc::new(
+    let default = current_target
+        .filter(|target| resources.iter().any(|resource| resource.name == *target))
+        .or_else(|| resources.first().map(|resource| resource.name.clone()));
+
+    let resource = pick_with_default(
+        console,
+        "Target resource",
+        "resource",
         resources
             .into_iter()
-            .map(|resource| {
-                let label = format!("{} - {}", resource.name, resource.id);
-                (resource.name, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let default_label = current_target
-        .as_ref()
-        .and_then(|target| {
-            options
-                .iter()
-                .find(|(name, _)| name == target)
-                .map(|(_, label)| label.clone())
-        })
-        .unwrap_or_else(|| {
-            options
-                .first()
-                .map(|(_, label)| label.clone())
-                .expect("BUG: resources was non-empty before building options")
-        });
-
-    let choice = console
-        .ask("Target resource")
-        .required(true)
-        .default(default_label)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a resource from the list."))
-                }
-            }
-        })
-        .await?;
-
-    let resource = options
-        .iter()
-        .find(|(_, label)| label == &choice)
-        .map(|(name, _)| name.clone())
-        .expect("BUG: choice was validated against options");
+            .map(|resource| Entry::named(resource.name.clone(), resource.name, resource.id)),
+        default.as_ref(),
+    )
+    .await?;
 
     let relation_type = console
         .choice(

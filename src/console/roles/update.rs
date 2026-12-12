@@ -75,7 +75,7 @@ pub async fn update_role(#[arg(required = false)] id: Option<Uuid>, console: &mu
     })
     .await?;
 
-    console.success(format!("Role {} updated successfully", name));
+    console.success(format!("Role {name} updated successfully"));
 
     Ok(())
 }

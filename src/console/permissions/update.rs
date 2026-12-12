@@ -55,8 +55,7 @@ pub async fn update_permission(
     let filters_default = permission
         .filters
         .as_ref()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
+        .map_or_default(std::string::ToString::to_string);
     let filters_raw = console
         .ask("Filters JSON array (leave blank to clear)")
         .default(filters_default)
@@ -67,8 +66,7 @@ pub async fn update_permission(
     let checks_default = permission
         .checks
         .as_ref()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
+        .map_or_default(std::string::ToString::to_string);
     let checks_raw = console
         .ask("Checks JSON array (leave blank to clear)")
         .default(checks_default)

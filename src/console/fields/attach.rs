@@ -6,7 +6,8 @@ use laravel::{
 
 use crate::models::{Field, Resource, ResourceField};
 
-use super::{binding, pick_field_id, pick_resource_id};
+use super::{binding, pick_field_id};
+use crate::console::resources::pick_resource_id;
 
 /// Attach a field to a resource with binding rules.
 #[command("fields:attach")]

@@ -1,10 +1,9 @@
 //! Shared resource ↔ field binding walkthrough for create and attach.
 
-use std::sync::Arc;
-
 use laravel::console::{Choice, Console};
 use serde_json::{Map, Value, json};
 
+use crate::console::picker::{Entry, pick};
 use crate::models::{Field, Resource};
 use crate::support::field_validations::{self, ArgKind, RuleSpec};
 
@@ -25,8 +24,7 @@ impl BindingInput {
         self.validations
             .as_ref()
             .and_then(Value::as_object)
-            .map(|object| object.len())
-            .unwrap_or(0)
+            .map_or(0, serde_json::Map::len)
     }
 }
 
@@ -124,7 +122,7 @@ async fn ask_rule_args(console: &mut Console, spec: &RuleSpec) -> laravel::Resul
             let raw = console
                 .ask(format!("{} value", spec.name))
                 .required(true)
-                .validate(|value| parse_number(value).map(|_| ()))
+                .validate(|value| parse_number(value))
                 .await?;
             Ok(number_value(&raw)?)
         }
@@ -132,7 +130,7 @@ async fn ask_rule_args(console: &mut Console, spec: &RuleSpec) -> laravel::Resul
             let min = console
                 .ask("between min")
                 .required(true)
-                .validate(|value| parse_number(value).map(|_| ()))
+                .validate(|value| parse_number(value))
                 .await?;
             let max = console
                 .ask("between max")
@@ -241,43 +239,20 @@ async fn ask_generated_from(
         return Ok(None);
     }
 
-    let labels = Arc::new(
+    let source_id = pick(
+        console,
+        "Source field",
+        "field",
         siblings
             .iter()
-            .map(|sibling| format!("{} - {}", sibling.name, sibling.id))
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask("Source field")
-        .required(true)
-        .autocomplete({
-            let labels = Arc::clone(&labels);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                labels
-                    .iter()
-                    .filter(|label| label.to_lowercase().contains(&input))
-                    .cloned()
-                    .collect()
-            }
-        })
-        .validate({
-            let labels = Arc::clone(&labels);
-            move |answer: &String| {
-                if labels.iter().any(|label| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a field from the list."))
-                }
-            }
-        })
-        .await?;
+            .map(|sibling| Entry::identified(sibling.id, sibling.name.as_str())),
+    )
+    .await?;
 
     let source = siblings
         .into_iter()
-        .find(|sibling| format!("{} - {}", sibling.name, sibling.id) == choice)
-        .expect("BUG: choice was validated against options");
+        .find(|sibling| sibling.id == source_id)
+        .expect("BUG: choice was validated against entries");
 
     let transform = console
         .choice(

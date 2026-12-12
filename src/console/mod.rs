@@ -2,8 +2,10 @@ mod config;
 mod fields;
 mod inspire;
 mod permissions;
+mod picker;
 mod resources;
 mod roles;
+mod users;
 
 use laravel::console::Console;
 use laravel::schedule::{self, Schedule};

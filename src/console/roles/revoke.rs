@@ -1,9 +1,9 @@
-use std::sync::Arc;
-
 use laravel::console::{Console, command};
 use laravel::str::Uuid;
 
 use crate::models::{Role, User};
+
+use crate::console::users::pick_user_id;
 
 use super::pick_role_id;
 
@@ -58,54 +58,4 @@ pub async fn revoke_role(
     console.success(format!("Revoked role `{}` from user {}.", role.name, user.email));
 
     Ok(())
-}
-
-async fn pick_user_id(console: &mut Console, prompt: &str) -> laravel::Result<u64> {
-    let users = User::query().order_by(User::email).get().await?;
-
-    if users.is_empty() {
-        return Err(laravel::Error::msg("No users found."));
-    }
-
-    let options = Arc::new(
-        users
-            .into_iter()
-            .map(|user| {
-                let label = format!("{} - {}", user.email, user.id);
-                (user.id, user.email, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask(prompt)
-        .required(true)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, email, _)| email.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, _, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a user from the list."))
-                }
-            }
-        })
-        .await?;
-
-    Ok(options
-        .iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| *id)
-        .expect("BUG: choice was validated against options"))
 }

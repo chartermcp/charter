@@ -9,7 +9,8 @@ use crate::events::FieldCreated;
 use crate::models::{Field, Resource, ResourceField};
 use crate::support::names;
 
-use super::{binding, content_type, pick_resource_id};
+use super::{binding, content_type};
+use crate::console::resources::pick_resource_id;
 
 /// Create a new field.
 #[command("fields:create")]
@@ -95,11 +96,8 @@ pub async fn create_field(
 
     console.note("Review", "Please review the field details before creating it.");
 
-    let enum_values_display = enum_values
-        .as_ref()
-        .map(|values| values.to_string())
-        .unwrap_or_default();
-    let relations_display = relations.as_ref().map(|values| values.to_string()).unwrap_or_default();
+    let enum_values_display = enum_values.as_ref().map_or_default(std::string::ToString::to_string);
+    let relations_display = relations.as_ref().map_or_default(std::string::ToString::to_string);
 
     console.table(
         [

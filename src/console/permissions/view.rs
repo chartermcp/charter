@@ -49,8 +49,8 @@ pub async fn view_permission(#[arg(required = false)] id: Option<Uuid>, console:
             "ID",
         ],
         [[
-            Cow::Borrowed(role.as_ref().map(|role| role.name.as_str()).unwrap_or("?")),
-            Cow::Borrowed(resource.as_ref().map(|resource| resource.name.as_str()).unwrap_or("?")),
+            Cow::Borrowed(role.as_ref().map_or("?", |role| role.name.as_str())),
+            Cow::Borrowed(resource.as_ref().map_or("?", |resource| resource.name.as_str())),
             Cow::Borrowed(permission.action.as_str()),
             Cow::Borrowed(permission.description.as_deref().unwrap_or("")),
             Cow::Owned(permission.fields_label()),
@@ -58,15 +58,13 @@ pub async fn view_permission(#[arg(required = false)] id: Option<Uuid>, console:
                 permission
                     .filters
                     .as_ref()
-                    .map(|value| value.to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(std::string::ToString::to_string),
             ),
             Cow::Owned(
                 permission
                     .checks
                     .as_ref()
-                    .map(|value| value.to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(std::string::ToString::to_string),
             ),
             Cow::Owned(permission.id.to_string()),
         ]],

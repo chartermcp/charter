@@ -1,0 +1,160 @@
+//! Console commands for managing users.
+
+use std::collections::HashSet;
+
+use laravel::console::{Choice, Console, command};
+use laravel::str::Uuid;
+
+use crate::console::picker::{Entry, pick};
+use crate::models::{Role, User, normalize_email, validate_user_email, validate_user_name, validate_user_password};
+
+pub mod create;
+pub mod list;
+pub mod update;
+pub mod view;
+
+/// Manage users.
+#[command("users")]
+pub async fn users(#[arg(required = false)] subcommand: Option<String>, console: &mut Console) -> laravel::Result<()> {
+    let subcommand = match subcommand.as_deref() {
+        Some(subcommand) => subcommand,
+        None => {
+            console
+                .choice(
+                    "Please select a subcommand:",
+                    [
+                        Choice::new("create", "Create a new user"),
+                        Choice::new("list", "List users"),
+                        Choice::new("view", "View a user"),
+                        Choice::new("update", "Update a user"),
+                    ],
+                )
+                .await?
+        }
+    };
+
+    match subcommand {
+        "list" => list::list_users(console).await?,
+        "create" => create::create_user(None, None, console).await?,
+        "view" => view::view_user(None, console).await?,
+        "update" => update::update_user(None, console).await?,
+        _ => console.error("Invalid subcommand provided."),
+    }
+
+    Ok(())
+}
+
+pub(super) async fn pick_user_id(console: &mut Console, prompt: &str) -> laravel::Result<u64> {
+    let users = User::query().order_by(User::email).get().await?;
+
+    if users.is_empty() {
+        return Err(laravel::Error::msg("no users found"));
+    }
+
+    pick(
+        console,
+        prompt,
+        "user",
+        users.into_iter().map(|user| Entry::identified(user.id, user.email)),
+    )
+    .await
+}
+
+async fn ask_name(console: &mut Console, default: Option<&str>) -> laravel::Result<String> {
+    let prompt = console.ask("Name of the user").required(true);
+    let prompt = match default {
+        Some(default) => prompt.default(default),
+        None => prompt,
+    };
+
+    let name = prompt.validate(|name: &String| validate_user_name(name)).await?;
+
+    Ok(name.trim().to_string())
+}
+
+/// Normalizes and validates an email argument, rejecting addresses held by another user.
+async fn email_from_argument(email: &str, except_id: Option<u64>) -> laravel::Result<String> {
+    let email = normalize_email(email);
+    validate_user_email(&email).map_err(laravel::Error::msg)?;
+    User::ensure_email_available(&email, except_id).await?;
+
+    Ok(email)
+}
+
+async fn ask_email(console: &mut Console, default: Option<&str>, except_id: Option<u64>) -> laravel::Result<String> {
+    let taken = User::taken_emails(except_id).await?;
+
+    let prompt = console.ask("Email address").required(true);
+    let prompt = match default {
+        Some(default) => prompt.default(default),
+        None => prompt,
+    };
+
+    let email = prompt
+        .validate(move |email: &String| validate_available_email(&normalize_email(email), &taken))
+        .await?;
+
+    Ok(normalize_email(&email))
+}
+
+fn validate_available_email(email: &str, taken: &HashSet<String>) -> Result<(), String> {
+    validate_user_email(email)?;
+
+    if taken.contains(email) {
+        return Err(format!("The email `{email}` is already taken"));
+    }
+
+    Ok(())
+}
+
+async fn ask_password(console: &mut Console) -> laravel::Result<String> {
+    let password = console
+        .password("Password")
+        .required(true)
+        .validate(|password: &String| validate_user_password(password))
+        .await?;
+
+    console
+        .password("Confirm password")
+        .required(true)
+        .validate({
+            let password = password.clone();
+            move |confirmation: &String| -> Result<(), String> {
+                if *confirmation == password {
+                    Ok(())
+                } else {
+                    Err(String::from("Passwords do not match"))
+                }
+            }
+        })
+        .await?;
+
+    Ok(password)
+}
+
+/// Asks which roles the user should hold, re-checking each against the database.
+async fn ask_roles(console: &mut Console, current: &[Uuid]) -> laravel::Result<Vec<Role>> {
+    let roles = Role::all_live().await?;
+
+    if roles.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let choices = roles
+        .iter()
+        .map(|role| Choice::new(role.id, role.name.as_str()).hint(role.description.as_deref().unwrap_or_default()))
+        .collect::<Vec<_>>();
+
+    let selected = console
+        .multiselect("Roles", choices)
+        .default(current.iter().copied())
+        .await?;
+
+    let mut roles = Vec::with_capacity(selected.len());
+
+    for id in selected {
+        roles.push(Role::find_live_or_fail(id).await?);
+    }
+
+    Ok(roles)
+}

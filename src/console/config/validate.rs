@@ -289,8 +289,7 @@ fn parse_enum_validations(validations: &Value, field: &FieldEntry) -> Result<Map
         .enum_values
         .as_ref()
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
 
     let values = object
         .get("one_of")

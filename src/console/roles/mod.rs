@@ -1,10 +1,9 @@
 //! Console commands for managing roles.
 
-use std::sync::Arc;
-
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
+use crate::console::picker::{Entry, pick};
 use crate::models::Role;
 
 pub mod assign;
@@ -52,46 +51,12 @@ pub async fn roles(#[arg(required = false)] subcommand: Option<String>, console:
     Ok(())
 }
 
-async fn pick_role_id(console: &mut Console, prompt: &str, roles: Vec<Role>) -> laravel::Result<Uuid> {
-    let options = Arc::new(
-        roles
-            .into_iter()
-            .map(|role| {
-                let label = format!("{} - {}", role.name, role.id);
-                (role.id, role.name, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask(prompt)
-        .required(true)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, _, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a role from the list."))
-                }
-            }
-        })
-        .await?;
-
-    Ok(options
-        .iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| *id)
-        .expect("BUG: choice was validated against options"))
+pub(super) async fn pick_role_id(console: &mut Console, prompt: &str, roles: Vec<Role>) -> laravel::Result<Uuid> {
+    pick(
+        console,
+        prompt,
+        "role",
+        roles.into_iter().map(|role| Entry::identified(role.id, role.name)),
+    )
+    .await
 }

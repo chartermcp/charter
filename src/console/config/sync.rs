@@ -268,14 +268,14 @@ async fn apply_changes(desired: &ConfigFile, plan: &Plan) -> laravel::Result<Vec
         match (&change.subject, change.op) {
             (Subject::Field(name), Op::Delete) => delete_field(name, &mut events).await?,
             (Subject::Field(name), op) => {
-                upsert_field(entry(&desired.fields, name, |f| &f.name), op, &mut events).await?
+                upsert_field(entry(&desired.fields, name, |f| &f.name), op, &mut events).await?;
             }
             (Subject::Role(name), _) => {
                 ensure_role(name).await?;
             }
             (Subject::Resource(name), Op::Delete) => delete_resource(name, &mut events).await?,
             (Subject::Resource(name), op) => {
-                upsert_resource(entry(&desired.resources, name, |r| &r.name), op, &mut events).await?
+                upsert_resource(entry(&desired.resources, name, |r| &r.name), op, &mut events).await?;
             }
             (Subject::Binding { resource, field }, Op::Delete) => detach_field(resource, field).await?,
             (Subject::Binding { resource, field }, op) => {
@@ -285,10 +285,10 @@ async fn apply_changes(desired: &ConfigFile, plan: &Plan) -> laravel::Result<Vec
                     .iter()
                     .find(|binding| &binding.field == field)
                     .expect("BUG: planned binding is in the desired file");
-                upsert_binding(resource, binding, op).await?
+                upsert_binding(resource, binding, op).await?;
             }
             (Subject::Permission { resource, role, action }, Op::Delete) => {
-                revoke_permission(resource, role, *action).await?
+                revoke_permission(resource, role, *action).await?;
             }
             (Subject::Permission { resource, role, action }, op) => {
                 let permission = desired
@@ -296,7 +296,7 @@ async fn apply_changes(desired: &ConfigFile, plan: &Plan) -> laravel::Result<Vec
                     .iter()
                     .find(|permission| permission.key() == (resource.as_str(), role.as_str(), *action))
                     .expect("BUG: planned permission is in the desired file");
-                upsert_permission(permission, op).await?
+                upsert_permission(permission, op).await?;
             }
         }
     }
@@ -304,7 +304,7 @@ async fn apply_changes(desired: &ConfigFile, plan: &Plan) -> laravel::Result<Vec
     Ok(events)
 }
 
-fn entry<'a, T>(entries: &'a [T], name: &str, key: impl Fn(&T) -> &String) -> &'a T {
+fn entry<'a, T>(entries: &'a [T], name: &str, key: impl Fn(&T) -> &str) -> &'a T {
     entries
         .iter()
         .find(|entry| key(entry) == name)

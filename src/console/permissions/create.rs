@@ -101,8 +101,8 @@ pub async fn create_permission(
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
 
     let fields_display = fields_json.to_string();
-    let filters_display = filters.as_ref().map(|value| value.to_string()).unwrap_or_default();
-    let checks_display = checks.as_ref().map(|value| value.to_string()).unwrap_or_default();
+    let filters_display = filters.as_ref().map_or_default(std::string::ToString::to_string);
+    let checks_display = checks.as_ref().map_or_default(std::string::ToString::to_string);
     let description_display = description.as_deref().unwrap_or("");
 
     console.table(

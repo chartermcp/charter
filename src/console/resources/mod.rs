@@ -1,10 +1,9 @@
 //! Console commands for managing resources.
 
-use std::sync::Arc;
-
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
+use crate::console::picker::{Entry, pick};
 use crate::models::Resource;
 
 pub mod create;
@@ -56,46 +55,18 @@ fn yes_no(value: bool) -> &'static str {
     if value { "Yes" } else { "No" }
 }
 
-async fn pick_resource_id(console: &mut Console, prompt: &str, resources: Vec<Resource>) -> laravel::Result<Uuid> {
-    let options = Arc::new(
+pub(super) async fn pick_resource_id(
+    console: &mut Console,
+    prompt: &str,
+    resources: Vec<Resource>,
+) -> laravel::Result<Uuid> {
+    pick(
+        console,
+        prompt,
+        "resource",
         resources
             .into_iter()
-            .map(|resource| {
-                let label = format!("{} - {}", resource.name, resource.id);
-                (resource.id, resource.name, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask(prompt)
-        .required(true)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, _, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a resource from the list."))
-                }
-            }
-        })
-        .await?;
-
-    Ok(options
-        .iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| *id)
-        .expect("BUG: choice was validated against options"))
+            .map(|resource| Entry::identified(resource.id, resource.name)),
+    )
+    .await
 }

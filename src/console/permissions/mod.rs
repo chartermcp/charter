@@ -1,10 +1,10 @@
 //! Console commands for managing permissions.
 
-use std::sync::Arc;
-
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
+use crate::console::picker::{Entry, pick};
+use crate::console::{resources, roles};
 use crate::models::{Permission, Resource, Role};
 use crate::support::authz::Action;
 
@@ -54,100 +54,20 @@ async fn pick_role_id(console: &mut Console, prompt: &str) -> laravel::Result<Uu
     let roles = Role::all_live().await?;
 
     if roles.is_empty() {
-        return Err(laravel::Error::msg("No roles found."));
+        return Err(laravel::Error::msg("no roles found"));
     }
 
-    let options = Arc::new(
-        roles
-            .into_iter()
-            .map(|role| {
-                let label = format!("{} - {}", role.name, role.id);
-                (role.id, role.name, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask(prompt)
-        .required(true)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, _, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a role from the list."))
-                }
-            }
-        })
-        .await?;
-
-    Ok(options
-        .iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| *id)
-        .expect("BUG: choice was validated against options"))
+    roles::pick_role_id(console, prompt, roles).await
 }
 
 async fn pick_resource_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
     let resources = Resource::all_live().await?;
 
     if resources.is_empty() {
-        return Err(laravel::Error::msg("No resources found."));
+        return Err(laravel::Error::msg("no resources found"));
     }
 
-    let options = Arc::new(
-        resources
-            .into_iter()
-            .map(|resource| {
-                let label = format!("{} - {}", resource.name, resource.id);
-                (resource.id, resource.name, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask(prompt)
-        .required(true)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, name, _)| name.to_lowercase().contains(&input))
-                    .map(|(_, _, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, _, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a resource from the list."))
-                }
-            }
-        })
-        .await?;
-
-    Ok(options
-        .iter()
-        .find(|(_, _, label)| label == &choice)
-        .map(|(id, _, _)| *id)
-        .expect("BUG: choice was validated against options"))
+    resources::pick_resource_id(console, prompt, resources).await
 }
 
 async fn pick_action(console: &mut Console, current: Option<Action>) -> laravel::Result<Action> {
@@ -169,50 +89,21 @@ async fn pick_permission_id(
     prompt: &str,
     permissions: Vec<Permission>,
 ) -> laravel::Result<Uuid> {
-    let options = Arc::new(
-        permissions
-            .into_iter()
-            .map(|permission| {
-                let label = format!(
+    pick(
+        console,
+        prompt,
+        "permission",
+        permissions.into_iter().map(|permission| {
+            Entry::labeled(
+                permission.id,
+                format!(
                     "{} / {} / {} - {}",
                     permission.role_id, permission.resource_id, permission.action, permission.id
-                );
-                (permission.id, label)
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let choice = console
-        .ask(prompt)
-        .required(true)
-        .autocomplete({
-            let options = Arc::clone(&options);
-            move |input: &str| {
-                let input = input.to_lowercase();
-                options
-                    .iter()
-                    .filter(|(_, label)| label.to_lowercase().contains(&input))
-                    .map(|(_, label)| label.clone())
-                    .collect()
-            }
-        })
-        .validate({
-            let options = Arc::clone(&options);
-            move |answer: &String| {
-                if options.iter().any(|(_, label)| label == answer) {
-                    Ok(())
-                } else {
-                    Err(String::from("Select a permission from the list."))
-                }
-            }
-        })
-        .await?;
-
-    Ok(options
-        .iter()
-        .find(|(_, label)| label == &choice)
-        .map(|(id, _)| *id)
-        .expect("BUG: choice was validated against options"))
+                ),
+            )
+        }),
+    )
+    .await
 }
 
 fn parse_fields_csv(raw: &str) -> Result<Vec<String>, String> {
