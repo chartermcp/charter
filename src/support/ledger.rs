@@ -148,7 +148,7 @@ pub fn source(source: Source) {
 pub async fn record(entry: Entry) -> laravel::Result<LedgerEntry> {
     let scope = (!entry.scope.is_empty()).then(|| Value::Object(entry.scope));
 
-    create!(LedgerEntry {
+    let recorded = create!(LedgerEntry {
         action: entry.action,
         subject: context::get_hidden::<Value>(ACTOR_KEY),
         object: entry.object,
@@ -160,7 +160,29 @@ pub async fn record(entry: Entry) -> laravel::Result<LedgerEntry> {
         created_at: laravel::now(),
     })
     .quietly()
-    .await
+    .await?;
+
+    log_recorded(&recorded);
+
+    Ok(recorded)
+}
+
+/// Tie the audit entry to the trace of the command or request that wrote it. Only ids and the
+/// action are logged: labels, emails and the entry's data can hold personal or secret values.
+fn log_recorded(entry: &LedgerEntry) {
+    tracing::info!(
+        ledger.entry_id = %entry.id,
+        ledger.action = %entry.action,
+        ledger.source = entry.context["source"].as_str().unwrap_or("cli"),
+        object.type = str_at(entry.object.as_ref(), "type"),
+        object.id = str_at(entry.object.as_ref(), "id"),
+        actor.id = str_at(entry.subject.as_ref(), "id"),
+        "Ledger entry recorded",
+    );
+}
+
+fn str_at<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a str> {
+    value?.get(key)?.as_str()
 }
 
 /// Record that `right` was linked to or unlinked from `left`, such as a role assigned to a user.
