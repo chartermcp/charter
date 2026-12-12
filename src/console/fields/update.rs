@@ -82,7 +82,10 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
 
     let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
     let id = field.id.to_string();
-    let enum_values_display = enum_values.as_ref().map(|values| values.to_string()).unwrap_or_default();
+    let enum_values_display = enum_values
+        .as_ref()
+        .map(|values| values.to_string())
+        .unwrap_or_default();
     let relations_display = relations.as_ref().map(|values| values.to_string()).unwrap_or_default();
 
     console.note("Review", "Please review the updated field details.");

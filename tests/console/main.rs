@@ -1,3 +1,4 @@
+mod config;
 mod fields;
 mod permissions;
 mod resources;

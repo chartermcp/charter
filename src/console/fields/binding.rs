@@ -88,8 +88,8 @@ async fn ask_validations(console: &mut Console, field: &Field) -> laravel::Resul
     let mut object = Map::new();
 
     for name in selected {
-        let spec = field_validations::rule_spec(&field.field_type, name)
-            .expect("BUG: multiselect only returns allowed rules");
+        let spec =
+            field_validations::rule_spec(&field.field_type, name).expect("BUG: multiselect only returns allowed rules");
         let args = ask_rule_args(console, spec).await?;
         object.insert(name.to_string(), args);
     }

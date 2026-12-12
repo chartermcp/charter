@@ -17,9 +17,7 @@ impl ServiceProvider for AutoMigrateServiceProvider {
             return Ok(());
         }
 
-        run(app)
-            .instrument(tracing::info_span!("charter.auto_migrate"))
-            .await
+        run(app).instrument(tracing::info_span!("charter.auto_migrate")).await
     }
 }
 

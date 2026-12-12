@@ -36,6 +36,13 @@ impl Field {
             .await
     }
 
+    pub async fn find_live_by_name_or_fail(name: &str) -> laravel::Result<Self> {
+        Self::query()
+            .filter(Self::deleted_at.is_null() & Self::name.eq(name))
+            .first_or_fail()
+            .await
+    }
+
     pub async fn soft_delete(&mut self) -> laravel::Result<()> {
         laravel::model::update!(self {
             deleted_at: Some(laravel::now())

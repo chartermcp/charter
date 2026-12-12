@@ -99,11 +99,7 @@ async fn pick_field_id(console: &mut Console, prompt: &str, fields: Vec<Field>) 
         .expect("BUG: choice was validated against options"))
 }
 
-async fn pick_resource_id(
-    console: &mut Console,
-    prompt: &str,
-    resources: Vec<Resource>,
-) -> laravel::Result<Uuid> {
+async fn pick_resource_id(console: &mut Console, prompt: &str, resources: Vec<Resource>) -> laravel::Result<Uuid> {
     let options = Arc::new(
         resources
             .into_iter()

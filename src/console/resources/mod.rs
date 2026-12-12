@@ -56,11 +56,7 @@ fn yes_no(value: bool) -> &'static str {
     if value { "Yes" } else { "No" }
 }
 
-async fn pick_resource_id(
-    console: &mut Console,
-    prompt: &str,
-    resources: Vec<Resource>,
-) -> laravel::Result<Uuid> {
+async fn pick_resource_id(console: &mut Console, prompt: &str, resources: Vec<Resource>) -> laravel::Result<Uuid> {
     let options = Arc::new(
         resources
             .into_iter()

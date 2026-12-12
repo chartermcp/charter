@@ -40,12 +40,7 @@ pub async fn attach_field(
                 return Ok(());
             }
 
-            let id = pick_resource_id(
-                console,
-                "Which resource should this field be attached to?",
-                resources,
-            )
-            .await?;
+            let id = pick_resource_id(console, "Which resource should this field be attached to?", resources).await?;
             Resource::find_live_or_fail(id).await?
         }
     };

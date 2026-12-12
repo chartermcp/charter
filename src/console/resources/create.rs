@@ -45,11 +45,7 @@ pub async fn create_resource(
         if raw.len() > 500 {
             return Err(laravel::Error::msg("description cannot exceed 500 characters"));
         }
-        if raw.is_empty() {
-            None
-        } else {
-            Some(raw)
-        }
+        if raw.is_empty() { None } else { Some(raw) }
     };
 
     let read_only = match read_only {

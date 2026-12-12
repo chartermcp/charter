@@ -95,7 +95,10 @@ pub async fn create_field(
 
     console.note("Review", "Please review the field details before creating it.");
 
-    let enum_values_display = enum_values.as_ref().map(|values| values.to_string()).unwrap_or_default();
+    let enum_values_display = enum_values
+        .as_ref()
+        .map(|values| values.to_string())
+        .unwrap_or_default();
     let relations_display = relations.as_ref().map(|values| values.to_string()).unwrap_or_default();
 
     console.table(
@@ -158,8 +161,7 @@ async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> larav
         return Ok(());
     }
 
-    let resource_id =
-        pick_resource_id(console, "Which resource should this field be assigned to?", resources).await?;
+    let resource_id = pick_resource_id(console, "Which resource should this field be assigned to?", resources).await?;
     let resource = Resource::find_live_or_fail(resource_id).await?;
     let binding = binding::ask(console, field, &resource).await?;
     let rule_count = binding.rule_count();

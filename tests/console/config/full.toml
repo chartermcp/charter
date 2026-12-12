@@ -1,0 +1,432 @@
+# A config that uses every option the importer understands. The exhaustive tests in `exhaustive.rs` check that
+# every field type, validation rule, relation type, generatedFrom transform, filter operator and check operator
+# below survives an import, so keep this file complete when new options are added.
+
+# ---------------------------------------------------------------------------
+# Fields: one of every content type, with every validation rule spread across them.
+# ---------------------------------------------------------------------------
+
+# string
+[[fields]]
+name = "title"
+type = "string"
+displayName = "Title"
+description = "Headline shown in lists"
+
+[[fields]]
+name = "slug"
+type = "string"
+displayName = "Slug"
+
+[[fields]]
+name = "title_lower"
+type = "string"
+
+[[fields]]
+name = "title_upper"
+type = "string"
+
+[[fields]]
+name = "title_trimmed"
+type = "string"
+
+[[fields]]
+name = "sku"
+type = "string"
+
+[[fields]]
+name = "revision"
+type = "string"
+
+[[fields]]
+name = "email"
+type = "string"
+displayName = "Email address"
+
+[[fields]]
+name = "website"
+type = "string"
+
+[[fields]]
+name = "handle"
+type = "string"
+
+[[fields]]
+name = "code"
+type = "string"
+
+[[fields]]
+name = "initials"
+type = "string"
+
+# text
+[[fields]]
+name = "body"
+type = "text"
+displayName = "Body"
+description = "Long form content"
+
+[[fields]]
+name = "summary"
+type = "text"
+
+# number
+[[fields]]
+name = "price"
+type = "number"
+displayName = "Price"
+
+[[fields]]
+name = "quantity"
+type = "number"
+
+[[fields]]
+name = "rating"
+type = "number"
+
+[[fields]]
+name = "step"
+type = "number"
+
+[[fields]]
+name = "weight"
+type = "number"
+
+# boolean
+[[fields]]
+name = "published"
+type = "boolean"
+
+[[fields]]
+name = "featured"
+type = "boolean"
+
+# datetime
+[[fields]]
+name = "published_at"
+type = "datetime"
+
+[[fields]]
+name = "expires_at"
+type = "datetime"
+
+[[fields]]
+name = "archived_at"
+type = "datetime"
+
+[[fields]]
+name = "reviewed_at"
+type = "datetime"
+
+[[fields]]
+name = "starts_at"
+type = "datetime"
+
+# timestamp
+[[fields]]
+name = "created_epoch"
+type = "timestamp"
+
+# uuid
+[[fields]]
+name = "external_id"
+type = "uuid"
+
+# json
+[[fields]]
+name = "settings"
+type = "json"
+
+[[fields]]
+name = "payload"
+type = "json"
+
+# enum
+[[fields]]
+name = "status"
+type = "enum"
+enumValues = ["draft", "review", "published", "archived"]
+
+[[fields]]
+name = "priority"
+type = "enum"
+enumValues = ["low", "high"]
+
+# relation: one of each relation type and each onDelete (the first leaves onDelete out, which means cascade)
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "auth_users", type = "many-to-one", name = "author" }
+
+[[fields]]
+name = "category_id"
+type = "relation"
+relations = { resource = "categories", type = "many-to-one", name = "category", onDelete = "restrict" }
+
+[[fields]]
+name = "profile_id"
+type = "relation"
+relations = { resource = "profiles", type = "one-to-one", name = "profile", onDelete = "none" }
+
+[[fields]]
+name = "comment_ids"
+type = "relation"
+relations = { resource = "comments", type = "one-to-many", name = "comments", onDelete = "cascade" }
+
+[[fields]]
+name = "tag_ids"
+type = "relation"
+relations = { resource = "tags", type = "many-to-many", name = "tags" }
+
+# ---------------------------------------------------------------------------
+# Resources
+# ---------------------------------------------------------------------------
+
+# Enabled, writable, private. Every binding option appears somewhere in this resource.
+[[resources]]
+name = "articles"
+description = "Blog articles"
+enabled = true
+readOnly = false
+allowAnonymousAccess = false
+fields = [
+  # flags, length rules, no default
+  { field = "title", required = true, sortable = true, searchable = true, unique = false, validations = { min_length = 3, max_length = 200 } },
+  # string rules plus every generatedFrom transform
+  { field = "slug", sortable = true, unique = true, validations = { alpha_dash = true, regex = '^[a-z0-9-]+$' }, generatedFrom = { transform = "slug", field = "title" } },
+  { field = "title_lower", generatedFrom = { transform = "lowercase", field = "title" } },
+  { field = "title_upper", generatedFrom = { transform = "uppercase", field = "title" } },
+  { field = "title_trimmed", generatedFrom = { transform = "trim", field = "title" } },
+  { field = "sku", generatedFrom = { transform = "prefix", field = "title", prefix = "ART-" } },
+  { field = "revision", generatedFrom = { transform = "suffix", field = "title", suffix = "-v1" } },
+  # text rules
+  { field = "body", required = true, validations = { min_length = 10, max_length = 65536 } },
+  { field = "summary", searchable = true },
+  # number rules and defaults
+  { field = "price", sortable = true, validations = { min_value = 0, max_value = 10000, decimal = 2 } },
+  { field = "rating", validations = { between = [1, 5.5] } },
+  { field = "step", validations = { multiple_of = 0.5 } },
+  { field = "quantity", defaultValue = 1, validations = { min_value = 0, max_value = 100 } },
+  { field = "weight", defaultValue = 1.5 },
+  # boolean defaults
+  { field = "published", sortable = true, defaultValue = false },
+  { field = "featured", searchable = true, defaultValue = true },
+  # datetime rules
+  { field = "published_at", validations = { after_today = true } },
+  { field = "expires_at", validations = { datetime = true, today_or_after = true } },
+  { field = "archived_at", validations = { before_today = true } },
+  { field = "reviewed_at", validations = { today_or_before = true } },
+  { field = "starts_at", defaultValue = "2030-01-01T00:00:00Z", validations = { datetime = true } },
+  # timestamp, uuid and json
+  { field = "created_epoch", defaultValue = 1700000000, validations = { min_value = 0, max_value = 4102444800 } },
+  { field = "external_id", unique = true, defaultValue = "550e8400-e29b-41d4-a716-446655440000", validations = { uuid = true } },
+  { field = "settings", defaultValue = { theme = "dark", retries = 3, ratio = 2.0, tags = ["a", "b"], nested = { enabled = true } } },
+  { field = "payload", validations = { json = true } },
+  # enums
+  { field = "status", required = true, sortable = true, defaultValue = "draft", validations = { one_of = ["draft", "review", "published"] } },
+  { field = "priority", defaultValue = "low" },
+  # relations
+  { field = "author_id", required = true, validations = { uuid = true } },
+  { field = "category_id", sortable = true },
+  { field = "profile_id" },
+  { field = "comment_ids" },
+  { field = "tag_ids" },
+]
+
+# Disabled, read-only and anonymous, with the same fields bound differently.
+[[resources]]
+name = "pages"
+description = "Static pages"
+enabled = false
+readOnly = true
+allowAnonymousAccess = true
+fields = [
+  { field = "title", sortable = true },
+  { field = "body", searchable = true },
+  { field = "published", defaultValue = true },
+]
+
+# String validation rules that articles does not use.
+[[resources]]
+name = "contacts"
+description = "People we write to"
+fields = [
+  { field = "email", required = true, unique = true, searchable = true, validations = { email = true, max_length = 255, lowercase = true } },
+  { field = "website", validations = { url = true } },
+  { field = "handle", unique = true, validations = { alpha_dash = true, min_length = 3, regex = '^[a-z0-9_-]+$' } },
+  { field = "code", validations = { alpha_num = true, uppercase = true } },
+  { field = "initials", validations = { alpha = true } },
+]
+
+# Relation targets, left bare or minimally bound. No description on purpose.
+[[resources]]
+name = "categories"
+fields = [{ field = "title" }]
+
+[[resources]]
+name = "comments"
+fields = [{ field = "body", required = true }]
+
+[[resources]]
+name = "tags"
+fields = [{ field = "title" }]
+
+[[resources]]
+name = "profiles"
+fields = [{ field = "handle" }]
+
+# ---------------------------------------------------------------------------
+# Permissions: every action, every filter operator and both check operators.
+# ---------------------------------------------------------------------------
+
+# admin gets all four actions on articles; delete grants no fields
+[[permissions]]
+resourceName = "articles"
+role = "admin"
+action = "create"
+fields = ["id", "title", "slug", "body", "author_id", "status", "created_at", "updated_at"]
+description = "Admins create anything"
+
+[[permissions]]
+resourceName = "articles"
+role = "admin"
+action = "read"
+fields = ["id", "title", "slug", "body", "author_id", "status", "created_at", "updated_at"]
+
+[[permissions]]
+resourceName = "articles"
+role = "admin"
+action = "update"
+fields = ["title", "slug", "body", "status"]
+
+[[permissions]]
+resourceName = "articles"
+role = "admin"
+action = "delete"
+fields = []
+
+# editor read: one of every filter operator, including both refTable forms and an _or group
+[[permissions]]
+resourceName = "articles"
+role = "editor"
+action = "read"
+fields = ["id", "title", "status", "price", "created_at"]
+description = "Editors see published work with every filter operator applied"
+filters = [
+  { field = "author_id", operator = "eq", claim = "id" },
+  { field = "status", operator = "eq", value = "published" },
+  { field = "status", operator = "neq", value = "archived" },
+  { field = "price", operator = "gt", value = 0 },
+  { field = "price", operator = "gte", value = 1.5 },
+  { field = "quantity", operator = "lt", value = 100 },
+  { field = "quantity", operator = "lte", value = 99 },
+  { field = "priority", operator = "in", values = ["low", "high"] },
+  { field = "status", operator = "nin", values = ["draft", "review"] },
+  { field = "author_id", operator = "in", claim = "id", refTable = { table = "team_members", field = "team_id", claimField = "user_id" } },
+  { field = "category_id", operator = "nin", claim = "id", refTable = { table = "blocked_users", field = "category_id", claimField = "user_id" } },
+  { field = "published_at", operator = "is_null" },
+  { field = "expires_at", operator = "is_not_null" },
+  { operator = "_or", filters = [
+    { field = "created_at", operator = "gte", value = "2026-01-01T00:00:00Z" },
+    { field = "updated_at", operator = "is_not_null" },
+    { field = "id", operator = "eq", claim = "id" },
+  ] },
+]
+
+# user: operator omitted (defaults to eq), `in` written with `value`, and every check form
+[[permissions]]
+resourceName = "articles"
+role = "user"
+action = "read"
+fields = ["id", "title", "body", "author_id"]
+filters = [
+  { field = "author_id", claim = "id" },
+  { field = "status", operator = "in", value = ["published", "review"] },
+]
+
+[[permissions]]
+resourceName = "articles"
+role = "user"
+action = "create"
+fields = ["title", "body", "author_id", "status", "published"]
+description = "Users create their own drafts"
+checks = [
+  { field = "author_id", operator = "eq", claim = "id" },
+  { field = "published", operator = "eq", value = false },
+  { field = "status", operator = "in", values = ["draft", "review"] },
+  { field = "priority", operator = "in", value = ["low"] },
+]
+
+[[permissions]]
+resourceName = "articles"
+role = "user"
+action = "update"
+fields = ["title", "body"]
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "articles"
+role = "user"
+action = "delete"
+fields = []
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+# viewer: a literal boolean filter
+[[permissions]]
+resourceName = "articles"
+role = "viewer"
+action = "read"
+fields = ["id", "title"]
+filters = [{ field = "published", operator = "eq", value = true }]
+
+# anonymous and the other resources
+[[permissions]]
+resourceName = "pages"
+role = "anonymous"
+action = "read"
+fields = ["id", "title", "body"]
+
+[[permissions]]
+resourceName = "pages"
+role = "editor"
+action = "update"
+fields = ["title", "body"]
+
+[[permissions]]
+resourceName = "contacts"
+role = "admin"
+action = "read"
+fields = ["id", "email", "website", "handle", "code", "initials"]
+
+[[permissions]]
+resourceName = "contacts"
+role = "user"
+action = "update"
+fields = ["email", "website"]
+filters = [{ field = "id", operator = "eq", claim = "id" }]
+checks = [{ field = "id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "categories"
+role = "viewer"
+action = "read"
+fields = ["id", "title"]
+
+[[permissions]]
+resourceName = "comments"
+role = "user"
+action = "create"
+fields = ["body"]
+
+[[permissions]]
+resourceName = "tags"
+role = "viewer"
+action = "read"
+fields = ["id", "title"]
+
+[[permissions]]
+resourceName = "profiles"
+role = "user"
+action = "read"
+fields = ["id", "handle"]
