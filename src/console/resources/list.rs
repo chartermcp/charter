@@ -11,6 +11,13 @@ use super::yes_no;
 pub async fn list_resources(console: &mut Console) -> laravel::Result<()> {
     let resources = Resource::all_live().await?;
 
+    if resources.is_empty() {
+        if crate::console::offer_to_create(console, "resource", "resources").await? {
+            super::create::create_resource(None, None, None, None, None, console).await?;
+        }
+        return Ok(());
+    }
+
     console.table(
         [
             "Name",

@@ -41,3 +41,14 @@ async fn listing_fields_prints_their_details(app: Application) -> laravel::Resul
 
     Ok(())
 }
+
+#[laravel::test]
+async fn listing_fields_with_none_offers_to_create_one(app: Application) -> laravel::Result<()> {
+    app.command("fields:list")
+        .expects_confirmation("Create a new field?", false)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No fields found.");
+
+    Ok(())
+}

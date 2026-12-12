@@ -29,3 +29,14 @@ async fn listing_resources_prints_their_details(app: Application) -> laravel::Re
 
     Ok(())
 }
+
+#[laravel::test]
+async fn listing_resources_with_none_offers_to_create_one(app: Application) -> laravel::Result<()> {
+    app.command("resources:list")
+        .expects_confirmation("Create a new resource?", false)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No resources found.");
+
+    Ok(())
+}

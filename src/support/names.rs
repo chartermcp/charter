@@ -1,4 +1,4 @@
-/// Validate a resource or field identifier against the Charter naming rules.
+/// Validate a resource, field, or role identifier against the Charter naming rules.
 pub fn validate_identifier(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(String::from("Name cannot be empty"));

@@ -7,6 +7,13 @@ use crate::models::Field;
 pub async fn list_fields(console: &mut Console) -> laravel::Result<()> {
     let fields = Field::all_live().await?;
 
+    if fields.is_empty() {
+        if crate::console::offer_to_create(console, "field", "fields").await? {
+            super::create::create_field(None, None, None, None, console).await?;
+        }
+        return Ok(());
+    }
+
     console.table(
         [
             "Name",
