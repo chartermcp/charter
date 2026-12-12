@@ -36,7 +36,7 @@ pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         return Ok(());
     }
 
-    field.resources().sync(&Vec::<Uuid>::new()).await?;
+    field.detach_all().await?;
     field.soft_delete().await?;
 
     FieldDeleted { field }.dispatch().await?;

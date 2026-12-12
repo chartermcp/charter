@@ -1,4 +1,5 @@
 mod fields;
+mod ledger_entry;
 mod permission;
 mod resource;
 mod resource_field;
@@ -7,6 +8,7 @@ mod role_user;
 mod user;
 
 pub use fields::Field;
+pub use ledger_entry::{LedgerEntry, LedgerEntryFactory, LedgerFilter};
 pub use permission::{Permission, PermissionFactory};
 pub use resource::{Resource, ResourceFactory};
 pub use resource_field::ResourceField;

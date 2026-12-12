@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::models::{Resource, Role};
 use crate::support::authz::{self, Action};
+use crate::support::ledger::Ledgered;
 
 #[model(table = "_permissions")]
 pub struct Permission {
@@ -63,6 +64,25 @@ impl Permission {
         }
 
         Ok(())
+    }
+}
+
+impl Ledgered for Permission {
+    const TYPE: &'static str = "permission";
+
+    fn ledger_id(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn ledger_label(&self) -> String {
+        format!("{} {}", self.action, self.id)
+    }
+
+    fn ledger_related(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("role_id", self.role_id.to_string()),
+            ("resource_id", self.resource_id.to_string()),
+        ]
     }
 }
 

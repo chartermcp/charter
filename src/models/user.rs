@@ -6,6 +6,7 @@ use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
 use crate::models::{Role, RoleUser};
+use crate::support::ledger::{self, Ledgered, Link};
 
 #[model]
 #[derive(Authenticatable)]
@@ -56,12 +57,12 @@ impl User {
 
     pub async fn assign_role(&self, role: &Role) -> laravel::Result<()> {
         self.roles().attach(role).await?;
-        Ok(())
+        ledger::record_link(Link::Assigned, role, self).await
     }
 
     pub async fn remove_role(&self, role: &Role) -> laravel::Result<()> {
         self.roles().detach(role).await?;
-        Ok(())
+        ledger::record_link(Link::Revoked, role, self).await
     }
 
     pub async fn has_role(&self, name: &str) -> laravel::Result<bool> {
@@ -88,6 +89,19 @@ impl User {
             .count()
             .await?
             > 0)
+    }
+}
+
+impl Ledgered for User {
+    const TYPE: &'static str = "user";
+    const HIDDEN: &'static [&'static str] = &["password", "remember_token"];
+
+    fn ledger_id(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn ledger_label(&self) -> String {
+        self.email.clone()
     }
 }
 

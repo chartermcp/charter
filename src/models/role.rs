@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::models::{Permission, Resource, RoleUser, User};
 use crate::support::authz::Action;
+use crate::support::ledger::Ledgered;
 use crate::support::names;
 
 #[model(table = "_roles", hooks)]
@@ -82,20 +83,29 @@ impl Role {
     }
 
     pub async fn revoke_permission_to(&self, resource_id: Uuid, action: Action) -> laravel::Result<bool> {
-        let deleted = Permission::query()
-            .filter(
-                Permission::role_id.eq(self.id)
-                    & Permission::resource_id.eq(resource_id)
-                    & Permission::action.eq(action),
-            )
-            .delete()
-            .await?;
+        let Some(permission) = Permission::find_for(self.id, resource_id, action).await? else {
+            return Ok(false);
+        };
 
-        Ok(deleted > 0)
+        permission.delete().await?;
+
+        Ok(true)
     }
 
     pub async fn has_permission_to(&self, resource_id: Uuid, action: Action) -> laravel::Result<bool> {
         Ok(Permission::find_for(self.id, resource_id, action).await?.is_some())
+    }
+}
+
+impl Ledgered for Role {
+    const TYPE: &'static str = "role";
+
+    fn ledger_id(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn ledger_label(&self) -> String {
+        self.name.clone()
     }
 }
 

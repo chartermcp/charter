@@ -11,6 +11,7 @@ use crate::events::{
 };
 use crate::models::{Field, Permission, Resource, ResourceField, Role};
 use crate::support::authz::Action;
+use crate::support::ledger::{self, Link};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -345,7 +346,7 @@ async fn upsert_field(entry: &FieldEntry, op: Op, events: &mut Vec<Pending>) -> 
 async fn delete_field(name: &str, events: &mut Vec<Pending>) -> laravel::Result<()> {
     let mut field = Field::find_live_by_name_or_fail(name).await?;
 
-    field.resources().sync(&Vec::<laravel::str::Uuid>::new()).await?;
+    field.detach_all().await?;
     field.soft_delete().await?;
     events.push(Pending::FieldDeleted(field));
 
@@ -413,8 +414,10 @@ async fn upsert_binding(resource: &str, binding: &BindingEntry, op: Op) -> larav
 
     if op == Op::Create {
         field.resources().attach((&resource, columns)).await?;
+        ledger::record_link(Link::Attached, &field, &resource).await?;
     } else {
         field.resources().update_join_row(&resource, columns).await?;
+        ledger::record_link(Link::BindingUpdated, &field, &resource).await?;
     }
 
     Ok(())
@@ -424,7 +427,7 @@ async fn detach_field(resource: &str, field: &str) -> laravel::Result<()> {
     let resource = Resource::find_live_by_name_or_fail(resource).await?;
     let field = Field::find_live_by_name_or_fail(field).await?;
 
-    field.resources().detach(&resource).await?;
+    field.detach_from(&resource).await?;
 
     Ok(())
 }

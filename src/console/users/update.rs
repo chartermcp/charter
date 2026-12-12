@@ -57,9 +57,19 @@ pub async fn update_user(#[arg(required = false)] id: Option<u64>, console: &mut
         .await?;
     }
 
-    user.roles()
-        .sync(roles.iter().map(|role| role.id).collect::<Vec<_>>())
-        .await?;
+    let wanted = roles.iter().map(|role| role.id).collect::<Vec<_>>();
+
+    for role in user.live_roles().await? {
+        if !wanted.contains(&role.id) {
+            user.remove_role(&role).await?;
+        }
+    }
+
+    for role in &roles {
+        if !current_roles.contains(&role.id) {
+            user.assign_role(role).await?;
+        }
+    }
 
     console.success(format!("User {email} updated successfully"));
 

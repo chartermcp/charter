@@ -41,10 +41,7 @@ pub async fn delete_permission(
         return Ok(());
     }
 
-    Permission::query()
-        .filter(Permission::id.eq(permission.id))
-        .delete()
-        .await?;
+    permission.delete().await?;
 
     console.success("Permission revoked successfully.");
 

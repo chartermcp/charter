@@ -3,6 +3,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use crate::models::{Field, ResourceField};
+use crate::support::ledger::Ledgered;
 use crate::support::names;
 
 #[model(table = "_resources", hooks)]
@@ -49,6 +50,18 @@ impl Resource {
         })
         .await?;
         Ok(())
+    }
+}
+
+impl Ledgered for Resource {
+    const TYPE: &'static str = "resource";
+
+    fn ledger_id(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn ledger_label(&self) -> String {
+        self.name.clone()
     }
 }
 

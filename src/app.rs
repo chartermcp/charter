@@ -5,6 +5,7 @@ use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
 use crate::providers::AutoMigrateServiceProvider;
 use crate::routes;
+use crate::support::ledger;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -15,6 +16,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_migrations(migrations())
+        .with_events(|events, _| ledger::register(events))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })

@@ -4,6 +4,7 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 
 use crate::models::{Resource, ResourceField};
+use crate::support::ledger::{self, Ledgered, Link};
 use crate::support::names;
 
 #[model(table = "_fields")]
@@ -51,9 +52,38 @@ impl Field {
         Ok(())
     }
 
+    pub async fn detach_from(&self, resource: &Resource) -> laravel::Result<()> {
+        self.resources().detach(resource).await?;
+        ledger::record_link(Link::Detached, self, resource).await
+    }
+
+    pub async fn detach_all(&self) -> laravel::Result<()> {
+        let resources = self.resources().query().get().await?;
+
+        self.resources().sync(&Vec::<Uuid>::new()).await?;
+
+        for resource in &resources {
+            ledger::record_link(Link::Detached, self, resource).await?;
+        }
+
+        Ok(())
+    }
+
     /// Live field names, for sync uniqueness checks in console prompts.
     pub async fn live_names() -> laravel::Result<Vec<String>> {
         Self::query().filter(Self::deleted_at.is_null()).pluck(Self::name).await
+    }
+}
+
+impl Ledgered for Field {
+    const TYPE: &'static str = "field";
+
+    fn ledger_id(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn ledger_label(&self) -> String {
+        self.name.clone()
     }
 }
 

@@ -5,6 +5,7 @@ use laravel::{
 };
 
 use crate::models::{Field, Resource, ResourceField};
+use crate::support::ledger::{self, Link};
 
 use super::{binding, pick_field_id};
 use crate::console::resources::pick_resource_id;
@@ -83,6 +84,8 @@ pub async fn attach_field(
             }),
         ))
         .await?;
+
+    ledger::record_link(Link::Attached, &field, &resource).await?;
 
     console.success(format!(
         "Field `{}` attached to resource `{}` ({} validation rule{}).",

@@ -7,6 +7,7 @@ use laravel::{
 
 use crate::events::FieldCreated;
 use crate::models::{Field, Resource, ResourceField};
+use crate::support::ledger::{self, Link};
 use crate::support::names;
 
 use super::{binding, content_type};
@@ -179,6 +180,8 @@ async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> larav
             }),
         ))
         .await?;
+
+    ledger::record_link(Link::Attached, field, &resource).await?;
 
     console.success(format!(
         "Field assigned to resource successfully ({} validation rule{}).",
