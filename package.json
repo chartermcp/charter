@@ -8,6 +8,7 @@
         "dev:vite": "vp dev",
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",
+        "build:release": "vp build && cargo build --release",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "check": "vp check",

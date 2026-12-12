@@ -37,3 +37,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Small, optimized production binary. `panic` stays `unwind` so a panicking request fails alone
+# instead of taking the whole server down.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

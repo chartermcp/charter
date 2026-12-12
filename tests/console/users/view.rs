@@ -29,7 +29,7 @@ async fn viewing_a_user_without_roles_says_so(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
-async fn viewing_rejects_a_non_numeric_id(app: Application) -> laravel::Result<()> {
+async fn viewing_rejects_a_malformed_id(app: Application) -> laravel::Result<()> {
     app.command("users:view abc").await.assert_failed();
 
     Ok(())

@@ -460,7 +460,7 @@ async fn resource_id(name: &str) -> laravel::Result<String> {
 async fn user_id(user: &str) -> laravel::Result<String> {
     let user = user.trim();
 
-    if user.parse::<u64>().is_ok() {
+    if user.parse::<Uuid>().is_ok() {
         return Ok(user.to_string());
     }
 

@@ -56,7 +56,7 @@ async fn updating_a_user_may_keep_their_own_email_and_password(app: Application)
 }
 
 #[laravel::test]
-async fn updating_rejects_a_non_numeric_id(app: Application) -> laravel::Result<()> {
+async fn updating_rejects_a_malformed_id(app: Application) -> laravel::Result<()> {
     app.command("users:update abc").await.assert_failed();
 
     Ok(())
@@ -64,7 +64,9 @@ async fn updating_rejects_a_non_numeric_id(app: Application) -> laravel::Result<
 
 #[laravel::test]
 async fn updating_a_missing_user_fails(app: Application) -> laravel::Result<()> {
-    app.command("users:update 999999").await.assert_failed();
+    app.command("users:update 00000000-0000-7000-8000-000000000000")
+        .await
+        .assert_failed();
 
     Ok(())
 }

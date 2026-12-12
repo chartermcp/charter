@@ -1,4 +1,5 @@
 use laravel::console::{Console, command};
+use laravel::str::Uuid;
 
 use crate::models::User;
 
@@ -6,7 +7,7 @@ use super::pick_user_id;
 
 /// View a user.
 #[command("users:view")]
-pub async fn view_user(#[arg(required = false)] id: Option<u64>, console: &mut Console) -> laravel::Result<()> {
+pub async fn view_user(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,
         None => pick_user_id(console, "Which user would you like to view?").await?,

@@ -11,7 +11,7 @@ use super::pick_role_id;
 #[command("roles:assign")]
 pub async fn assign_role(
     #[arg(required = false)] role_id: Option<Uuid>,
-    #[arg(required = false)] user_id: Option<u64>,
+    #[arg(required = false)] user_id: Option<Uuid>,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let role_id = match role_id {

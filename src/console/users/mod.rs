@@ -44,7 +44,7 @@ pub async fn users(#[arg(required = false)] subcommand: Option<String>, console:
     Ok(())
 }
 
-pub(super) async fn pick_user_id(console: &mut Console, prompt: &str) -> laravel::Result<u64> {
+pub(super) async fn pick_user_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
     let users = User::query().order_by(User::email).get().await?;
 
     if users.is_empty() {
@@ -73,7 +73,7 @@ async fn ask_name(console: &mut Console, default: Option<&str>) -> laravel::Resu
 }
 
 /// Normalizes and validates an email argument, rejecting addresses held by another user.
-async fn email_from_argument(email: &str, except_id: Option<u64>) -> laravel::Result<String> {
+async fn email_from_argument(email: &str, except_id: Option<Uuid>) -> laravel::Result<String> {
     let email = normalize_email(email);
     validate_user_email(&email).map_err(laravel::Error::msg)?;
     User::ensure_email_available(&email, except_id).await?;
@@ -81,7 +81,7 @@ async fn email_from_argument(email: &str, except_id: Option<u64>) -> laravel::Re
     Ok(email)
 }
 
-async fn ask_email(console: &mut Console, default: Option<&str>, except_id: Option<u64>) -> laravel::Result<String> {
+async fn ask_email(console: &mut Console, default: Option<&str>, except_id: Option<Uuid>) -> laravel::Result<String> {
     let taken = User::taken_emails(except_id).await?;
 
     let prompt = console.ask("Email address").required(true);

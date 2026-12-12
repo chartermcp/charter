@@ -1,5 +1,6 @@
 use laravel::console::{Console, command};
 use laravel::model::update;
+use laravel::str::Uuid;
 
 use crate::models::User;
 
@@ -7,7 +8,7 @@ use super::{ask_email, ask_name, ask_password, ask_roles, pick_user_id};
 
 /// Update a user's details and roles.
 #[command("users:update")]
-pub async fn update_user(#[arg(required = false)] id: Option<u64>, console: &mut Console) -> laravel::Result<()> {
+pub async fn update_user(#[arg(required = false)] id: Option<Uuid>, console: &mut Console) -> laravel::Result<()> {
     let id = match id {
         Some(id) => id,
         None => pick_user_id(console, "Which user would you like to update?").await?,

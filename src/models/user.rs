@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use crate::models::{Role, RoleUser};
@@ -11,7 +12,7 @@ use crate::support::ledger::{self, Ledgered, Link};
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
-    pub id: u64,
+    pub id: Uuid,
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
@@ -28,7 +29,7 @@ pub struct User {
 
 impl User {
     /// Lowercased emails of every user except `except_id`, for uniqueness checks.
-    pub async fn taken_emails(except_id: Option<u64>) -> laravel::Result<HashSet<String>> {
+    pub async fn taken_emails(except_id: Option<Uuid>) -> laravel::Result<HashSet<String>> {
         Ok(Self::query()
             .get()
             .await?
@@ -38,7 +39,7 @@ impl User {
             .collect())
     }
 
-    pub async fn ensure_email_available(email: &str, except_id: Option<u64>) -> laravel::Result<()> {
+    pub async fn ensure_email_available(email: &str, except_id: Option<Uuid>) -> laravel::Result<()> {
         if Self::taken_emails(except_id).await?.contains(email) {
             return Err(laravel::Error::msg(format!("email `{email}` is already taken")));
         }
