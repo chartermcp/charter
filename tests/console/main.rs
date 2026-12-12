@@ -1,6 +1,7 @@
 mod config;
 mod fields;
 mod ledger;
+mod mcp;
 mod permissions;
 mod resources;
 mod roles;
