@@ -6,22 +6,8 @@ use serde_json::{Value, json};
 use crate::console::picker::{Entry, pick_with_default};
 use crate::models::Resource;
 
-pub const CONTENT_TYPES: &[&str] = &[
-    "string",
-    "text",
-    "number",
-    "boolean",
-    "datetime",
-    "timestamp",
-    "uuid",
-    "json",
-    "enum",
-    "relation",
-];
-
-pub fn is_valid(value: &str) -> bool {
-    CONTENT_TYPES.contains(&value)
-}
+use crate::actions::fields;
+pub use crate::actions::fields::parse_content_type as parse_arg;
 
 pub fn optional_choices() -> [Choice<Option<&'static str>>; 11] {
     [
@@ -43,25 +29,13 @@ pub fn optional_choices() -> [Choice<Option<&'static str>>; 11] {
 }
 
 pub async fn ask(console: &mut Console, current: Option<&str>) -> laravel::Result<Option<String>> {
-    let default = current.and_then(|value| CONTENT_TYPES.iter().copied().find(|&ty| ty == value));
+    let default = current.and_then(|value| fields::CONTENT_TYPES.iter().copied().find(|&ty| ty == value));
 
     Ok(console
         .choice("Content type (optional)", optional_choices())
         .default(default)
         .await?
         .map(str::to_string))
-}
-
-pub fn parse_arg(value: Option<String>) -> laravel::Result<Option<String>> {
-    match value {
-        None => Ok(None),
-        Some(value) if value.is_empty() || value == "none" => Ok(None),
-        Some(value) if is_valid(&value) => Ok(Some(value)),
-        Some(value) => Err(laravel::Error::msg(format!(
-            "invalid content type `{value}`. expected one of: {}",
-            CONTENT_TYPES.join(", ")
-        ))),
-    }
 }
 
 pub async fn ask_enum_values(console: &mut Console, current: Option<&Value>) -> laravel::Result<Value> {

@@ -4,7 +4,7 @@ use laravel::console::{Console, command};
 use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
 
-use super::document::ConfigFile;
+use crate::actions::config;
 
 /// Export resources, fields and permissions to a TOML file.
 #[command("config:export")]
@@ -15,10 +15,7 @@ pub async fn export_config(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let path = super::resolve_path(path, "CHARTER_EXPORT_PATH")?;
-    let toml = ConfigFile::from_database()
-        .await?
-        .to_toml()
-        .map_err(laravel::Error::msg)?;
+    let toml = config::export().await?;
 
     let mut file = match OpenOptions::new().write(true).create_new(true).open(&path).await {
         Ok(file) => file,

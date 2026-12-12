@@ -1,6 +1,7 @@
 use laravel::console::{Console, command};
 use laravel::str::Uuid;
 
+use crate::actions::roles;
 use crate::models::{Role, User};
 
 use crate::console::users::pick_user_id;
@@ -53,7 +54,7 @@ pub async fn revoke_role(
         return Ok(());
     }
 
-    user.remove_role(&role).await?;
+    roles::revoke(&role, &user).await?;
 
     console.success(format!("Revoked role `{}` from user {}.", role.name, user.email));
 

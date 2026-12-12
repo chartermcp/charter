@@ -1,10 +1,10 @@
 use laravel::{
     console::{Console, command},
-    model::update,
     str::Uuid,
 };
 
-use crate::{events::ResourceDisabled, models::Resource};
+use crate::actions::resources;
+use crate::models::Resource;
 
 use super::pick_resource_id;
 
@@ -28,7 +28,7 @@ pub async fn disable_resource(#[arg(required = false)] id: Option<Uuid>, console
         }
     };
 
-    let mut resource = Resource::find_live_or_fail(id).await?;
+    let resource = Resource::find_live_or_fail(id).await?;
 
     if !resource.enabled {
         console.line(format!(
@@ -47,9 +47,7 @@ pub async fn disable_resource(#[arg(required = false)] id: Option<Uuid>, console
         return Ok(());
     }
 
-    update!(resource { enabled: false }).await?;
-
-    ResourceDisabled { resource }.dispatch().await?;
+    resources::set_enabled(resource.id, false).await?;
 
     console.success("Resource disabled successfully.");
 

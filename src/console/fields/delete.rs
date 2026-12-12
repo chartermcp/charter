@@ -3,7 +3,7 @@ use laravel::{
     str::Uuid,
 };
 
-use crate::events::FieldDeleted;
+use crate::actions::fields;
 use crate::models::Field;
 
 use super::pick_field_id;
@@ -25,7 +25,7 @@ pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         }
     };
 
-    let mut field = Field::find_live_or_fail(id).await?;
+    let field = Field::find_live_or_fail(id).await?;
 
     if !console
         .confirm(format!("Delete field {} - {}?", field.name, field.id))
@@ -36,10 +36,7 @@ pub async fn delete_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         return Ok(());
     }
 
-    field.detach_all().await?;
-    field.soft_delete().await?;
-
-    FieldDeleted { field }.dispatch().await?;
+    fields::delete(field.id).await?;
 
     console.success("Field deleted successfully.");
 

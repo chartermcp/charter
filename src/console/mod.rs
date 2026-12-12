@@ -2,6 +2,7 @@ mod config;
 mod fields;
 mod inspire;
 mod ledger;
+mod mcp;
 mod permissions;
 mod picker;
 mod resources;

@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use laravel::console::{Choice, Console, command};
 use laravel::db::{self, col};
-use laravel::str::Uuid;
 use laravel::time::Dates;
 
 use super::follow::{self, Follow};
-use super::{exact_time, parse_when, short_id};
-use crate::models::{LedgerEntry, LedgerFilter, Resource, Role, User};
+use super::{exact_time, short_id};
+use crate::actions::ledger::{self, Filters, Page};
+use crate::models::{LedgerEntry, Resource, Role};
 
 /// List ledger entries, newest first. Narrow them with the filters below.
 #[command("ledger:list")]
@@ -130,57 +130,20 @@ impl Default for ListOptions {
 }
 
 impl ListOptions {
-    fn is_unfiltered(&self) -> bool {
-        self.action.is_empty()
-            && self.actor.is_none()
-            && self.actor_role.is_none()
-            && self.user.is_none()
-            && self.object.is_none()
-            && self.role.is_none()
-            && self.resource.is_none()
-            && self.source.is_none()
-            && self.since.is_none()
-            && self.until.is_none()
-            && self.search.is_none()
-    }
-
-    async fn filter(&self) -> laravel::Result<LedgerFilter> {
-        let (object_type, object) = match self
-            .object
-            .as_deref()
-            .map(|raw| raw.split_once(':').unwrap_or((raw, "")))
-        {
-            Some((kind, "")) => (Some(kind.to_lowercase()), None),
-            Some((kind, name)) => (Some(kind.to_lowercase()), Some(name.to_string())),
-            None => (None, None),
-        };
-
-        let mut scope = Vec::new();
-
-        if let Some(role) = &self.role {
-            scope.push((String::from("role_id"), role_id(role).await?));
-        }
-
-        if let Some(resource) = &self.resource {
-            scope.push((String::from("resource_id"), resource_id(resource).await?));
-        }
-
-        if let Some(user) = &self.user {
-            scope.push((String::from("user_id"), user_id(user).await?));
-        }
-
-        Ok(LedgerFilter {
-            actions: self.action.clone(),
+    fn filters(&self) -> Filters {
+        Filters {
+            action: self.action.clone(),
             actor: self.actor.clone(),
             actor_role: self.actor_role.clone(),
-            object_type,
-            object,
-            scope,
+            user: self.user.clone(),
+            object: self.object.clone(),
+            role: self.role.clone(),
+            resource: self.resource.clone(),
             source: self.source.clone(),
-            since: self.since.as_deref().map(|raw| parse_when(raw, false)).transpose()?,
-            until: self.until.as_deref().map(|raw| parse_when(raw, true)).transpose()?,
-            search: self.search.clone().filter(|search| !search.trim().is_empty()),
-        })
+            since: self.since.clone(),
+            until: self.until.clone(),
+            search: self.search.clone(),
+        }
     }
 
     /// The filters in play, as `key=value` pairs for the line above the table.
@@ -215,11 +178,11 @@ impl ListOptions {
 }
 
 pub(super) async fn show(mut options: ListOptions, console: &mut Console) -> laravel::Result<()> {
-    if options.is_unfiltered() && console.is_interactive() {
+    if options.filters().is_empty() && console.is_interactive() {
         ask_for_filters(&mut options, console).await?;
     }
 
-    let filter = options.filter().await?;
+    let filter = options.filters().resolve().await?;
     let condition = filter.condition();
 
     if options.follow {
@@ -233,7 +196,7 @@ pub(super) async fn show(mut options: ListOptions, console: &mut Console) -> lar
         return follow::follow(console, condition, follow).await;
     }
 
-    let total = LedgerEntry::query().filter(condition.clone()).count().await?;
+    let Page { total, entries } = ledger::list(condition, options.limit, options.oldest).await?;
 
     if total == 0 {
         console.info(if filter.is_empty() {
@@ -243,20 +206,6 @@ pub(super) async fn show(mut options: ListOptions, console: &mut Console) -> lar
         });
         return Ok(());
     }
-
-    let order = if options.oldest {
-        LedgerEntry::occurred_at.asc()
-    } else {
-        LedgerEntry::occurred_at.desc()
-    };
-
-    let entries = LedgerEntry::query()
-        .filter(condition)
-        .order_by(order)
-        .order_by(LedgerEntry::id.desc())
-        .limit(options.limit)
-        .get()
-        .await?;
 
     if options.json {
         console.line(serde_json::to_string_pretty(&entries)?);
@@ -424,52 +373,4 @@ async fn distinct_actors() -> laravel::Result<Vec<String>> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect())
-}
-
-async fn role_id(name: &str) -> laravel::Result<String> {
-    if let Ok(id) = name.parse::<Uuid>() {
-        return Ok(id.to_string());
-    }
-
-    let role = Role::query()
-        .filter(Role::name.eq(name.trim().to_lowercase()))
-        .order_by(Role::created_at.desc())
-        .first()
-        .await?;
-
-    role.map(|role| role.id.to_string())
-        .ok_or_else(|| laravel::Error::msg(format!("no role named `{name}`")))
-}
-
-async fn resource_id(name: &str) -> laravel::Result<String> {
-    if let Ok(id) = name.parse::<Uuid>() {
-        return Ok(id.to_string());
-    }
-
-    let resource = Resource::query()
-        .filter(Resource::name.eq(name.trim().to_lowercase()))
-        .order_by(Resource::created_at.desc())
-        .first()
-        .await?;
-
-    resource
-        .map(|resource| resource.id.to_string())
-        .ok_or_else(|| laravel::Error::msg(format!("no resource named `{name}`")))
-}
-
-async fn user_id(user: &str) -> laravel::Result<String> {
-    let user = user.trim();
-
-    if user.parse::<Uuid>().is_ok() {
-        return Ok(user.to_string());
-    }
-
-    let found = User::query()
-        .filter(User::email.eq(user.to_lowercase()))
-        .first()
-        .await?;
-
-    found
-        .map(|user| user.id.to_string())
-        .ok_or_else(|| laravel::Error::msg(format!("no user with email `{user}`")))
 }

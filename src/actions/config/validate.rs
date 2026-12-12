@@ -1,0 +1,215 @@
+//! Validation for an imported config file. Runs for both dry runs and `--apply` so bad input always fails closed.
+
+use std::collections::{HashMap, HashSet};
+
+use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry};
+use crate::actions::fields::{self, Binding, BoundField, CONTENT_TYPES, is_valid_content_type};
+use crate::models::{Permission, validate_role_name};
+use crate::support::names;
+
+/// Names a reference in the file may point at.
+///
+/// Rows only in the database still exist after a plain import, but not after `--prune`.
+struct Known {
+    resources: HashSet<String>,
+    fields: HashMap<String, FieldEntry>,
+}
+
+impl Known {
+    fn new(config: &ConfigFile, current: &ConfigFile, prune: bool) -> Self {
+        let mut resources = config
+            .resources
+            .iter()
+            .map(|resource| resource.name.clone())
+            .collect::<HashSet<_>>();
+        let mut fields = HashMap::new();
+
+        if !prune {
+            resources.extend(current.resources.iter().map(|resource| resource.name.clone()));
+            fields.extend(current.fields.iter().map(|field| (field.name.clone(), field.clone())));
+        }
+
+        fields.extend(config.fields.iter().map(|field| (field.name.clone(), field.clone())));
+
+        Self { resources, fields }
+    }
+}
+
+/// Check the whole file, normalizing binding validations in place. Every problem is reported, not just the first.
+pub async fn validate(config: &mut ConfigFile, current: &ConfigFile, prune: bool) -> laravel::Result<()> {
+    let known = Known::new(config, current, prune);
+    let mut errors = Vec::new();
+
+    check_unique(
+        config.resources.iter().map(|resource| resource.name.as_str()),
+        "resource",
+        &mut errors,
+    );
+    check_unique(
+        config.fields.iter().map(|field| field.name.as_str()),
+        "field",
+        &mut errors,
+    );
+
+    for field in &config.fields {
+        check_field(field, &known, &mut errors);
+    }
+
+    for resource in &mut config.resources {
+        check_resource(resource, &known, &mut errors).await;
+    }
+
+    for permission in &config.permissions {
+        check_permission(permission, &known, &mut errors);
+    }
+
+    if errors.is_empty() {
+        return Ok(());
+    }
+
+    Err(laravel::Error::msg(format!(
+        "Invalid config:\n{}",
+        errors
+            .iter()
+            .map(|error| format!("  - {error}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    )))
+}
+
+fn check_unique<'a>(names: impl Iterator<Item = &'a str>, kind: &str, errors: &mut Vec<String>) {
+    let mut seen = HashSet::new();
+
+    for name in names {
+        if !seen.insert(name) {
+            errors.push(format!("{kind} `{name}` is declared more than once"));
+        }
+    }
+}
+
+fn check_field(field: &FieldEntry, known: &Known, errors: &mut Vec<String>) {
+    let at = format!("fields.{}", field.name);
+
+    if let Err(error) = names::validate_identifier(&field.name) {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    if !is_valid_content_type(&field.field_type) {
+        errors.push(format!(
+            "{at}: invalid type `{}`. expected one of: {}",
+            field.field_type,
+            CONTENT_TYPES.join(", ")
+        ));
+    }
+
+    fields::check_enum_values(&field.field_type, field.enum_values.as_ref(), &at, errors);
+    fields::check_relations(
+        &field.field_type,
+        field.relations.as_ref(),
+        |name| known.resources.contains(name),
+        &at,
+        errors,
+    );
+}
+
+async fn check_resource(resource: &mut ResourceEntry, known: &Known, errors: &mut Vec<String>) {
+    let at = format!("resources.{}", resource.name);
+
+    if let Err(error) = names::validate_identifier(&resource.name) {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    if resource
+        .description
+        .as_ref()
+        .is_some_and(|description| description.len() > 500)
+    {
+        errors.push(format!("{at}: description cannot exceed 500 characters"));
+    }
+
+    check_unique(
+        resource.fields.iter().map(|binding| binding.field.as_str()),
+        &format!("{at} field"),
+        errors,
+    );
+
+    let siblings = resource
+        .fields
+        .iter()
+        .map(|binding| binding.field.clone())
+        .collect::<Vec<_>>();
+
+    for binding in &mut resource.fields {
+        check_binding(
+            binding,
+            &siblings,
+            known,
+            &format!("{at}.fields.{}", binding.field),
+            errors,
+        )
+        .await;
+    }
+}
+
+async fn check_binding(
+    binding: &mut BindingEntry,
+    siblings: &[String],
+    known: &Known,
+    at: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(field) = known.fields.get(&binding.field) else {
+        errors.push(format!("{at}: unknown field `{}`", binding.field));
+        return;
+    };
+
+    let mut checked = Binding {
+        validations: binding.validations.take(),
+        default_value: binding.default_value.take(),
+        generated_from: binding.generated_from.take(),
+        ..Binding::default()
+    };
+
+    let bound = BoundField {
+        name: &binding.field,
+        field_type: &field.field_type,
+        enum_values: field.enum_values.as_ref(),
+    };
+
+    fields::check_binding(&bound, &mut checked, siblings, at, errors).await;
+
+    binding.validations = checked.validations;
+    binding.default_value = checked.default_value;
+    binding.generated_from = checked.generated_from;
+}
+
+fn check_permission(permission: &PermissionEntry, known: &Known, errors: &mut Vec<String>) {
+    let at = format!(
+        "permissions.{}/{}/{}",
+        permission.resource_name, permission.role, permission.action
+    );
+
+    if let Err(error) = validate_role_name(&permission.role) {
+        errors.push(format!("{at}: role: {error}"));
+    }
+
+    if !known.resources.contains(&permission.resource_name) {
+        errors.push(format!("{at}: unknown resource `{}`", permission.resource_name));
+    }
+
+    if let Err(error) = Permission::validate_payload(
+        &permission.fields_json(),
+        permission.filters.as_ref(),
+        permission.checks.as_ref(),
+    ) {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    if permission
+        .description
+        .as_ref()
+        .is_some_and(|description| description.len() > 500)
+    {
+        errors.push(format!("{at}: description cannot exceed 500 characters"));
+    }
+}

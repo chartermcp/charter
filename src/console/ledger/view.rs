@@ -1,10 +1,10 @@
 use laravel::console::{Console, command};
-use laravel::db;
 use laravel::str::Uuid;
 use laravel::time::Dates;
 use serde_json::Value;
 
 use super::{exact_time, json_text, short_id};
+use crate::actions::ledger;
 use crate::console::picker::{Entry, pick};
 use crate::models::LedgerEntry;
 
@@ -20,7 +20,7 @@ pub async fn view_ledger(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let entry = match id {
-        Some(id) => find_by_prefix(&id).await?,
+        Some(id) => ledger::find_by_prefix(&id).await?,
         None => {
             let Some(entry) = pick_recent(console).await? else {
                 return Ok(());
@@ -39,29 +39,6 @@ pub async fn view_ledger(
     print_data(console, &entry.data);
 
     Ok(())
-}
-
-async fn find_by_prefix(prefix: &str) -> laravel::Result<LedgerEntry> {
-    let prefix = prefix.trim().to_lowercase();
-
-    if prefix.is_empty() || !prefix.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return Err(laravel::Error::msg(format!("`{prefix}` is not a ledger entry id")));
-    }
-
-    let pattern = format!("{prefix}%");
-    let mut matches = LedgerEntry::query()
-        .filter(db::raw!("id::text like {pattern}"))
-        .limit(2)
-        .get()
-        .await?;
-
-    match matches.len() {
-        0 => Err(laravel::Error::msg(format!("no ledger entry starts with `{prefix}`"))),
-        1 => Ok(matches.remove(0)),
-        _ => Err(laravel::Error::msg(format!(
-            "more than one ledger entry starts with `{prefix}`: use more characters"
-        ))),
-    }
 }
 
 async fn pick_recent(console: &mut Console) -> laravel::Result<Option<LedgerEntry>> {

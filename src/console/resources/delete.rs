@@ -3,7 +3,8 @@ use laravel::{
     str::Uuid,
 };
 
-use crate::{events::ResourceDeleted, models::Resource};
+use crate::actions::resources;
+use crate::models::Resource;
 
 use super::pick_resource_id;
 
@@ -24,7 +25,7 @@ pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console:
         }
     };
 
-    let mut resource = Resource::find_live_or_fail(id).await?;
+    let resource = Resource::find_live_or_fail(id).await?;
 
     if !console
         .confirm(format!("Delete resource {} - {}?", resource.name, resource.id))
@@ -35,9 +36,7 @@ pub async fn delete_resource(#[arg(required = false)] id: Option<Uuid>, console:
         return Ok(());
     }
 
-    resource.soft_delete().await?;
-
-    ResourceDeleted { resource }.dispatch().await?;
+    resources::delete(resource.id).await?;
 
     console.success("Resource deleted successfully.");
 

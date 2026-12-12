@@ -1,6 +1,6 @@
 use laravel::console::{Console, command};
-use laravel::model::create;
 
+use crate::actions::users;
 use crate::models::{User, validate_user_name};
 
 use super::{ask_email, ask_name, ask_password, ask_roles, email_from_argument};
@@ -34,16 +34,7 @@ pub async fn create_user(
 
     User::ensure_email_available(&email, None).await?;
 
-    let user = create!(User {
-        name: name,
-        email: email,
-        password: &password,
-    })
-    .await?;
-
-    for role in &roles {
-        user.assign_role(role).await?;
-    }
+    let user = users::create(&name, &email, &password, &roles).await?;
 
     console.success(format!("User {} created successfully", user.email));
 

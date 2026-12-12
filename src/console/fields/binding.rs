@@ -3,33 +3,13 @@
 use laravel::console::{Choice, Console};
 use serde_json::{Map, Value, json};
 
+use crate::actions::fields::Binding;
 use crate::console::picker::{Entry, pick};
 use crate::models::{Field, Resource};
 use crate::support::field_validations::{self, ArgKind, RuleSpec};
 
-/// Values collected for a resource ↔ field binding.
-#[derive(Clone, Debug)]
-pub struct BindingInput {
-    pub required: bool,
-    pub sortable: bool,
-    pub searchable: bool,
-    pub unique: bool,
-    pub default_value: Option<Value>,
-    pub validations: Option<Value>,
-    pub generated_from: Option<Value>,
-}
-
-impl BindingInput {
-    pub fn rule_count(&self) -> usize {
-        self.validations
-            .as_ref()
-            .and_then(Value::as_object)
-            .map_or(0, serde_json::Map::len)
-    }
-}
-
 /// Walk through binding flags, validations, default value, and generated_from.
-pub async fn ask(console: &mut Console, field: &Field, resource: &Resource) -> laravel::Result<BindingInput> {
+pub async fn ask(console: &mut Console, field: &Field, resource: &Resource) -> laravel::Result<Binding> {
     let required = console.confirm("Required on create?").default(false).await?;
     let sortable = console.confirm("Sortable?").default(false).await?;
     let searchable = console.confirm("Searchable?").default(false).await?;
@@ -39,7 +19,7 @@ pub async fn ask(console: &mut Console, field: &Field, resource: &Resource) -> l
     let default_value = ask_default_value(console, field, validations.as_ref()).await?;
     let generated_from = ask_generated_from(console, field, resource).await?;
 
-    Ok(BindingInput {
+    Ok(Binding {
         required,
         sortable,
         searchable,

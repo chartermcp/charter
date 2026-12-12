@@ -1,10 +1,10 @@
 use laravel::{
     console::{Console, command},
-    model::update,
     str::Uuid,
 };
-use serde_json::Value;
 
+use crate::actions::permissions::{self, Rules};
+use crate::actions::resources::optional_description;
 use crate::models::Permission;
 
 use super::{parse_fields_csv, parse_optional_json_array, pick_permission_id};
@@ -29,7 +29,7 @@ pub async fn update_permission(
         }
     };
 
-    let mut permission = Permission::query()
+    let permission = Permission::query()
         .filter(Permission::id.eq(id))
         .first_or_fail()
         .await?;
@@ -46,11 +46,7 @@ pub async fn update_permission(
         .required(true)
         .await?;
 
-    let field_names = if fields_raw.trim() == "[]" {
-        Vec::new()
-    } else {
-        parse_fields_csv(&fields_raw).map_err(laravel::Error::msg)?
-    };
+    let field_names = parse_fields_csv(&fields_raw).map_err(laravel::Error::msg)?;
 
     let filters_default = permission
         .filters
@@ -80,31 +76,21 @@ pub async fn update_permission(
         .required(false)
         .await?;
 
-    if description_raw.len() > 500 {
-        return Err(laravel::Error::msg("description cannot exceed 500 characters"));
-    }
-
-    let description = if description_raw.is_empty() {
-        None
-    } else {
-        Some(description_raw)
-    };
-
-    let fields = Value::Array(field_names.into_iter().map(Value::String).collect());
-    Permission::validate_payload(&fields, filters.as_ref(), checks.as_ref())
-        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let description = optional_description(Some(description_raw))?;
 
     if !console.confirm("Update this permission?").default(true).await? {
         return Ok(());
     }
 
-    update!(permission {
-        fields: fields,
-        filters: filters,
-        checks: checks,
-        description: description,
-        updated_at: laravel::now(),
-    })
+    permissions::update(
+        permission.id,
+        Rules {
+            fields: field_names,
+            filters,
+            checks,
+            description,
+        },
+    )
     .await?;
 
     console.success(format!("Permission {} updated successfully", permission.id));

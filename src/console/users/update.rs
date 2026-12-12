@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
-use laravel::model::update;
 use laravel::str::Uuid;
 
+use crate::actions::users::{self, UserChanges};
 use crate::models::User;
 
 use super::{ask_email, ask_name, ask_password, ask_roles, pick_user_id};
@@ -14,7 +14,7 @@ pub async fn update_user(#[arg(required = false)] id: Option<Uuid>, console: &mu
         None => pick_user_id(console, "Which user would you like to update?").await?,
     };
 
-    let mut user = User::query().filter(User::id.eq(id)).first_or_fail().await?;
+    let user = User::query().filter(User::id.eq(id)).first_or_fail().await?;
 
     let name = ask_name(console, Some(&user.name)).await?;
     let email = ask_email(console, Some(&user.email), Some(user.id)).await?;
@@ -37,40 +37,16 @@ pub async fn update_user(#[arg(required = false)] id: Option<Uuid>, console: &mu
         return Ok(());
     }
 
-    if email != user.email {
-        User::ensure_email_available(&email, Some(user.id)).await?;
-    }
-
-    if name != user.name || email != user.email {
-        update!(user {
-            name: &name,
-            email: &email,
-            updated_at: laravel::now(),
-        })
-        .await?;
-    }
-
-    if let Some(password) = password {
-        update!(user {
-            password: &password,
-            updated_at: laravel::now(),
-        })
-        .await?;
-    }
-
-    let wanted = roles.iter().map(|role| role.id).collect::<Vec<_>>();
-
-    for role in user.live_roles().await? {
-        if !wanted.contains(&role.id) {
-            user.remove_role(&role).await?;
-        }
-    }
-
-    for role in &roles {
-        if !current_roles.contains(&role.id) {
-            user.assign_role(role).await?;
-        }
-    }
+    users::update(
+        user.id,
+        UserChanges {
+            name: Some(name),
+            email: Some(email.clone()),
+            password,
+            roles: Some(roles.iter().map(|role| role.id).collect()),
+        },
+    )
+    .await?;
 
     console.success(format!("User {email} updated successfully"));
 

@@ -8,6 +8,8 @@ use crate::console::{resources, roles};
 use crate::models::{Permission, Resource, Role};
 use crate::support::authz::Action;
 
+use crate::actions::permissions::{parse_fields_csv, parse_optional_json_array};
+
 pub mod create;
 pub mod delete;
 pub mod list;
@@ -104,39 +106,4 @@ async fn pick_permission_id(
         }),
     )
     .await
-}
-
-fn parse_fields_csv(raw: &str) -> Result<Vec<String>, String> {
-    let fields = raw
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-
-    if fields.is_empty() {
-        return Err(String::from("provide at least one field, or an empty JSON array `[]`"));
-    }
-
-    for field in &fields {
-        crate::support::names::validate_identifier(field)?;
-    }
-
-    Ok(fields)
-}
-
-fn parse_optional_json_array(raw: &str, label: &str) -> Result<Option<serde_json::Value>, String> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Ok(None);
-    }
-
-    let value: serde_json::Value =
-        serde_json::from_str(raw).map_err(|error| format!("invalid {label} JSON: {error}"))?;
-
-    if !value.is_array() {
-        return Err(format!("{label} must be a JSON array"));
-    }
-
-    Ok(Some(value))
 }

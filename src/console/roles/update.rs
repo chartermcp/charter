@@ -1,9 +1,10 @@
 use laravel::{
     console::{Console, command},
-    model::update,
     str::Uuid,
 };
 
+use crate::actions::resources::optional_description;
+use crate::actions::roles;
 use crate::models::{Role, validate_role_name};
 
 use super::pick_role_id;
@@ -25,7 +26,7 @@ pub async fn update_role(#[arg(required = false)] id: Option<Uuid>, console: &mu
         }
     };
 
-    let mut role = Role::find_live_or_fail(id).await?;
+    let role = Role::find_live_or_fail(id).await?;
 
     let name = console
         .ask("Name of the role")
@@ -44,21 +45,13 @@ pub async fn update_role(#[arg(required = false)] id: Option<Uuid>, console: &mu
         return Err(laravel::Error::msg(format!("role `{name}` already exists")));
     }
 
-    let description_raw = console
-        .ask("Description of the role")
-        .default(role.description.clone().unwrap_or_default())
-        .required(false)
-        .await?;
-
-    if description_raw.len() > 500 {
-        return Err(laravel::Error::msg("description cannot exceed 500 characters"));
-    }
-
-    let description = if description_raw.is_empty() {
-        None
-    } else {
-        Some(description_raw)
-    };
+    let description = optional_description(Some(
+        console
+            .ask("Description of the role")
+            .default(role.description.clone().unwrap_or_default())
+            .required(false)
+            .await?,
+    ))?;
 
     if !console
         .confirm(format!("Update role to `{name}`?"))
@@ -68,12 +61,7 @@ pub async fn update_role(#[arg(required = false)] id: Option<Uuid>, console: &mu
         return Ok(());
     }
 
-    update!(role {
-        name: name.clone(),
-        description: description,
-        updated_at: laravel::now(),
-    })
-    .await?;
+    roles::update(role.id, &name, description).await?;
 
     console.success(format!("Role {name} updated successfully"));
 

@@ -1,10 +1,7 @@
-use laravel::{
-    console::{Console, command},
-    model::create,
-};
+use laravel::console::{Console, command};
 
+use crate::actions::resources::{self, NewResource};
 use crate::support::names;
-use crate::{events::ResourceCreated, models::Resource};
 
 use super::yes_no;
 
@@ -37,16 +34,10 @@ pub async fn create_resource(
         None => console.confirm("Should the resource be enabled?").default(true).await?,
     };
 
-    let description = {
-        let raw = match description {
-            Some(description) => description,
-            None => console.ask("Description of the resource").required(false).await?,
-        };
-        if raw.len() > 500 {
-            return Err(laravel::Error::msg("description cannot exceed 500 characters"));
-        }
-        if raw.is_empty() { None } else { Some(raw) }
-    };
+    let description = resources::optional_description(match description {
+        Some(description) => Some(description),
+        None => Some(console.ask("Description of the resource").required(false).await?),
+    })?;
 
     let read_only = match read_only {
         Some(read_only) => read_only,
@@ -85,7 +76,7 @@ pub async fn create_resource(
         return Ok(());
     }
 
-    let resource = create!(Resource {
+    let resource = resources::create(NewResource {
         name,
         enabled,
         description,
@@ -95,8 +86,6 @@ pub async fn create_resource(
     .await?;
 
     console.success(format!("Resource {} created successfully", resource.name));
-
-    ResourceCreated { resource }.dispatch().await?;
 
     Ok(())
 }

@@ -2,11 +2,8 @@
 
 use std::path::PathBuf;
 
-mod document;
 pub mod export;
 pub mod import;
-mod sync;
-mod validate;
 
 const DEFAULT_PATH: &str = "charter.toml";
 

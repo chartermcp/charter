@@ -3,6 +3,7 @@ use laravel::{
     str::Uuid,
 };
 
+use crate::actions::permissions;
 use crate::models::Permission;
 
 use super::pick_permission_id;
@@ -41,7 +42,7 @@ pub async fn delete_permission(
         return Ok(());
     }
 
-    permission.delete().await?;
+    permissions::revoke(permission.id).await?;
 
     console.success("Permission revoked successfully.");
 

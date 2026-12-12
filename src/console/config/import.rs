@@ -1,8 +1,6 @@
 use laravel::console::{Console, command};
 
-use super::document::ConfigFile;
-use super::sync::{self, Plan};
-use super::validate;
+use crate::actions::config::{Import, Op, Plan};
 
 /// Import resources, fields and permissions from a TOML file. Previews the changes unless `--apply` is passed.
 #[command("config:import")]
@@ -32,14 +30,10 @@ pub async fn import_config(
     let text = tokio::fs::read_to_string(&path)
         .await
         .map_err(|error| laravel::Error::msg(format!("could not read {}: {error}", path.display())))?;
-    let mut desired = ConfigFile::parse(&text)
-        .map_err(|error| laravel::Error::msg(format!("could not parse {}: {error}", path.display())))?;
+    let import = Import::prepare(&text, &path.display().to_string(), prune).await?;
+    let plan = &import.plan;
 
-    let current = ConfigFile::from_database().await?;
-    validate::validate(&mut desired, &current, prune).await?;
-
-    let plan = sync::plan(&desired, &current, prune).await?;
-    print_plan(&plan, console);
+    print_plan(plan, console);
 
     if !apply {
         if !plan.changes.is_empty() {
@@ -52,7 +46,7 @@ pub async fn import_config(
         return Ok(());
     }
 
-    sync::apply(&desired, &plan).await?;
+    import.apply().await?;
 
     console.success(format!(
         "Imported {} change{}.",
@@ -60,7 +54,7 @@ pub async fn import_config(
         plural(plan.changes.len())
     ));
 
-    if plan.changes.iter().any(|change| change.op == sync::Op::Delete) {
+    if plan.changes.iter().any(|change| change.op == Op::Delete) {
         console.warn("If `charter serve` is running, restart it so routes match the new resources.");
     }
 

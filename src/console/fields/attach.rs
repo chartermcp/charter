@@ -1,11 +1,10 @@
 use laravel::{
     console::{Console, command},
-    model::joined,
     str::Uuid,
 };
 
-use crate::models::{Field, Resource, ResourceField};
-use crate::support::ledger::{self, Link};
+use crate::actions::fields;
+use crate::models::{Field, Resource};
 
 use super::{binding, pick_field_id};
 use crate::console::resources::pick_resource_id;
@@ -69,23 +68,7 @@ pub async fn attach_field(
         return Ok(());
     }
 
-    field
-        .resources()
-        .attach((
-            &resource,
-            joined!(ResourceField {
-                required: binding.required,
-                sortable: binding.sortable,
-                searchable: binding.searchable,
-                unique: binding.unique,
-                default_value: binding.default_value,
-                validations: binding.validations,
-                generated_from: binding.generated_from,
-            }),
-        ))
-        .await?;
-
-    ledger::record_link(Link::Attached, &field, &resource).await?;
+    fields::attach(&field, &resource, binding).await?;
 
     console.success(format!(
         "Field `{}` attached to resource `{}` ({} validation rule{}).",

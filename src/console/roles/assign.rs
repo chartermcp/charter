@@ -1,6 +1,7 @@
 use laravel::console::{Console, command};
 use laravel::str::Uuid;
 
+use crate::actions::roles;
 use crate::models::{Role, User};
 
 use crate::console::users::pick_user_id;
@@ -53,7 +54,7 @@ pub async fn assign_role(
         return Ok(());
     }
 
-    user.assign_role(&role).await?;
+    roles::assign(&role, &user).await?;
 
     console.success(format!("Assigned role `{}` to user {}.", role.name, user.email));
 

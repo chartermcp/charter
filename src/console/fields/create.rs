@@ -1,13 +1,9 @@
 use std::sync::Arc;
 
-use laravel::{
-    console::{Console, command},
-    model::{create, joined},
-};
+use laravel::console::{Console, command};
 
-use crate::events::FieldCreated;
-use crate::models::{Field, Resource, ResourceField};
-use crate::support::ledger::{self, Link};
+use crate::actions::fields::{self, FieldInput};
+use crate::models::{Field, Resource};
 use crate::support::names;
 
 use super::{binding, content_type};
@@ -125,20 +121,17 @@ pub async fn create_field(
         return Ok(());
     }
 
-    let field = create!(Field {
+    let field = fields::create(FieldInput {
         name,
-        field_type,
+        content_type,
         display_name,
         description,
-        content_type,
         enum_values,
         relations,
     })
     .await?;
 
     console.success(format!("Field {} created successfully", field.name));
-
-    FieldCreated { field: field.clone() }.dispatch().await?;
 
     maybe_assign_to_resource(&field, console).await?;
 
@@ -165,23 +158,7 @@ async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> larav
     let binding = binding::ask(console, field, &resource).await?;
     let rule_count = binding.rule_count();
 
-    field
-        .resources()
-        .attach((
-            &resource,
-            joined!(ResourceField {
-                required: binding.required,
-                sortable: binding.sortable,
-                searchable: binding.searchable,
-                unique: binding.unique,
-                default_value: binding.default_value,
-                validations: binding.validations,
-                generated_from: binding.generated_from,
-            }),
-        ))
-        .await?;
-
-    ledger::record_link(Link::Attached, field, &resource).await?;
+    fields::attach(field, &resource, binding).await?;
 
     console.success(format!(
         "Field assigned to resource successfully ({} validation rule{}).",

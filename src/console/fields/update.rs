@@ -2,11 +2,10 @@ use std::sync::Arc;
 
 use laravel::{
     console::{Console, command},
-    model::update,
     str::Uuid,
 };
 
-use crate::events::FieldUpdated;
+use crate::actions::fields::{self, FieldInput};
 use crate::models::Field;
 use crate::support::names;
 
@@ -29,7 +28,7 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         }
     };
 
-    let mut field = Field::find_live_or_fail(id).await?;
+    let field = Field::find_live_or_fail(id).await?;
 
     let taken_names = Arc::new(
         Field::query()
@@ -115,26 +114,18 @@ pub async fn update_field(#[arg(required = false)] id: Option<Uuid>, console: &m
         return Ok(());
     }
 
-    update!(field {
-        name,
-        field_type,
-        display_name: if display_name.is_empty() {
-            None
-        } else {
-            Some(display_name)
+    fields::update(
+        field.id,
+        FieldInput {
+            name,
+            content_type,
+            display_name: Some(display_name),
+            description: Some(description),
+            enum_values,
+            relations,
         },
-        description: if description.is_empty() {
-            None
-        } else {
-            Some(description)
-        },
-        content_type,
-        enum_values,
-        relations,
-    })
+    )
     .await?;
-
-    FieldUpdated { field }.dispatch().await?;
 
     console.success("Field updated successfully.");
 

@@ -1,7 +1,7 @@
 //! Console commands for reading the ledger. Nothing in here writes to it.
 
 use laravel::console::{Choice, Console, command};
-use laravel::time::{Dates, Timestamp, ToSpan};
+use laravel::time::{Dates, Timestamp};
 use serde_json::Value;
 
 use crate::models::LedgerEntry;
@@ -41,39 +41,6 @@ pub async fn ledger(#[arg(required = false)] subcommand: Option<String>, console
     }
 
     Ok(())
-}
-
-/// Read `30m`, `2h`, `7d`, `2w`, a date (`2026-12-01`) or a timestamp. A bare date means the start of
-/// that day, or the end of it when `end_of_day` is set.
-pub(super) fn parse_when(raw: &str, end_of_day: bool) -> laravel::Result<Timestamp> {
-    let raw = raw.trim();
-    let invalid = || {
-        laravel::Error::msg(format!(
-            "`{raw}` is not a time: use 30m, 2h, 7d, 2w, a date or a timestamp"
-        ))
-    };
-
-    if let Some((amount, unit)) = raw.split_at_checked(raw.len().saturating_sub(1))
-        && let Ok(amount) = amount.parse::<i64>()
-    {
-        let now = laravel::now().timestamp();
-
-        return match unit {
-            "m" => Ok(now.minus(amount.minutes())),
-            "h" => Ok(now.minus(amount.hours())),
-            "d" => Ok(now.minus(amount.days())),
-            "w" => Ok(now.minus(amount.weeks())),
-            _ => Err(invalid()),
-        };
-    }
-
-    if raw.len() == 10 {
-        let start: Timestamp = format!("{raw}T00:00:00Z").parse().map_err(|_| invalid())?;
-
-        return Ok(if end_of_day { start.plus(1.days()) } else { start });
-    }
-
-    raw.parse().map_err(|_| invalid())
 }
 
 pub(super) fn short_id(entry: &LedgerEntry) -> String {

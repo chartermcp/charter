@@ -3,6 +3,7 @@ use laravel::{
     str::Uuid,
 };
 
+use crate::actions::roles;
 use crate::models::Role;
 
 use super::pick_role_id;
@@ -24,7 +25,7 @@ pub async fn delete_role(#[arg(required = false)] id: Option<Uuid>, console: &mu
         }
     };
 
-    let mut role = Role::find_live_or_fail(id).await?;
+    let role = Role::find_live_or_fail(id).await?;
 
     if !console
         .confirm(format!("Delete role {} - {}?", role.name, role.id))
@@ -35,7 +36,7 @@ pub async fn delete_role(#[arg(required = false)] id: Option<Uuid>, console: &mu
         return Ok(());
     }
 
-    role.soft_delete().await?;
+    roles::delete(role.id).await?;
 
     console.success("Role deleted successfully.");
 

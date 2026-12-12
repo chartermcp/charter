@@ -2,8 +2,11 @@ use laravel::console::{Console, command};
 use laravel::str::Uuid;
 use serde_json::Value;
 
+use crate::actions::permissions::{self, Rules};
 use crate::models::{Permission, Resource, Role};
 use crate::support::authz::Action;
+
+use crate::actions::resources::optional_description;
 
 use super::{parse_fields_csv, parse_optional_json_array, pick_action, pick_resource_id, pick_role_id};
 
@@ -46,23 +49,13 @@ pub async fn create_permission(
     }
 
     let field_names = match fields {
-        Some(fields) => {
-            if fields.trim() == "[]" {
-                Vec::new()
-            } else {
-                parse_fields_csv(&fields).map_err(laravel::Error::msg)?
-            }
-        }
+        Some(fields) => parse_fields_csv(&fields).map_err(laravel::Error::msg)?,
         None => {
             let raw = console
                 .ask("Fields (comma-separated, or [] for none)")
                 .required(true)
                 .await?;
-            if raw.trim() == "[]" {
-                Vec::new()
-            } else {
-                parse_fields_csv(&raw).map_err(laravel::Error::msg)?
-            }
+            parse_fields_csv(&raw).map_err(laravel::Error::msg)?
         }
     };
 
@@ -130,9 +123,18 @@ pub async fn create_permission(
         return Ok(());
     }
 
-    let permission = role
-        .give_permission_to(&resource, action, field_names, filters, checks, description)
-        .await?;
+    let permission = permissions::grant(
+        &role,
+        &resource,
+        action,
+        Rules {
+            fields: field_names,
+            filters,
+            checks,
+            description,
+        },
+    )
+    .await?;
 
     console.success(format!(
         "Granted {} on {} to role {} ({})",
@@ -140,16 +142,4 @@ pub async fn create_permission(
     ));
 
     Ok(())
-}
-
-fn optional_description(raw: Option<String>) -> laravel::Result<Option<String>> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-
-    if raw.len() > 500 {
-        return Err(laravel::Error::msg("description cannot exceed 500 characters"));
-    }
-
-    if raw.is_empty() { Ok(None) } else { Ok(Some(raw)) }
 }
