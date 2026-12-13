@@ -20,11 +20,14 @@ laravel-rust = { version = "0.3", features = [
 laravel_database = { package = "laravel-rust-database", version = "0.3", default-features = false, features = [
     "database-postgres",
 ] }
+form_urlencoded = "1"
 mimalloc = "0.1"
+pasetors = { version = "0.8", default-features = false, features = ["std", "v4"] }
 schemars = "1"
 rmcp = { version = "3.13", default-features = false, features = ["server", "macros", "transport-io"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
 toml = "1"

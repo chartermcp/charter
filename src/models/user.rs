@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 
 use crate::models::{Role, RoleUser};
 use crate::support::ledger::{self, Ledgered, Link};
+use crate::support::tokens;
 
 #[model]
 #[derive(Authenticatable)]
@@ -58,11 +59,13 @@ impl User {
 
     pub async fn assign_role(&self, role: &Role) -> laravel::Result<()> {
         self.roles().attach(role).await?;
+        tokens::forget_user(self.id).await?;
         ledger::record_link(Link::Assigned, role, self).await
     }
 
     pub async fn remove_role(&self, role: &Role) -> laravel::Result<()> {
         self.roles().detach(role).await?;
+        tokens::forget_user(self.id).await?;
         ledger::record_link(Link::Revoked, role, self).await
     }
 

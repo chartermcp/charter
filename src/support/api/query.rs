@@ -1,0 +1,450 @@
+//! The list query of `GET /v1/{resource}`: `field__operator=value` filters, `_sort`, paging and
+//! `fields`, checked against what the caller may read before any SQL is built.
+
+use std::sync::Arc;
+
+use laravel::str::Uuid;
+use laravel::time::Timestamp;
+
+use super::error::{ApiError, ApiErrors};
+use crate::support::registry::{FieldDef, FieldKind, ResourceDef};
+
+pub const DEFAULT_LIMIT: i64 = 100;
+pub const MAX_LIMIT: i64 = 1000;
+pub const MAX_OFFSET: i64 = 100_000;
+const MAX_FILTERS: usize = 20;
+const MAX_LIST_VALUES: usize = 100;
+
+/// A value ready to bind, already converted to the type its column compares as.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Arg {
+    Null,
+    Text(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Uuid(Uuid),
+    Timestamp(Timestamp),
+    Json(serde_json::Value),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemColumn {
+    Id,
+    CreatedAt,
+    UpdatedAt,
+}
+
+impl SystemColumn {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "id" => Some(Self::Id),
+            "created_at" => Some(Self::CreatedAt),
+            "updated_at" => Some(Self::UpdatedAt),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Id => "id",
+            Self::CreatedAt => "created_at",
+            Self::UpdatedAt => "updated_at",
+        }
+    }
+
+    fn parse_value(self, raw: &str) -> Result<Arg, String> {
+        match self {
+            Self::Id => raw
+                .parse::<Uuid>()
+                .map(Arg::Uuid)
+                .map_err(|_| format!("`{raw}` is not a valid UUID")),
+            Self::CreatedAt | Self::UpdatedAt => raw
+                .parse::<Timestamp>()
+                .map(Arg::Timestamp)
+                .map_err(|_| format!("`{raw}` is not an RFC 3339 timestamp such as 2026-01-15T10:30:00Z")),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Column {
+    System(SystemColumn),
+    Field(Arc<FieldDef>),
+}
+
+impl Column {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::System(column) => column.name(),
+            Self::Field(field) => &field.name,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Eq,
+    Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    In,
+    Nin,
+    IsNull,
+    IsNotNull,
+    Like,
+    Ilike,
+    Contains,
+    StartsWith,
+    EndsWith,
+}
+
+impl Op {
+    fn parse(raw: &str) -> Option<Self> {
+        Some(match raw {
+            "eq" => Self::Eq,
+            "neq" => Self::Neq,
+            "gt" => Self::Gt,
+            "gte" => Self::Gte,
+            "lt" => Self::Lt,
+            "lte" => Self::Lte,
+            "in" => Self::In,
+            "nin" => Self::Nin,
+            "is_null" => Self::IsNull,
+            "is_not_null" => Self::IsNotNull,
+            "like" => Self::Like,
+            "ilike" => Self::Ilike,
+            "contains" => Self::Contains,
+            "starts_with" => Self::StartsWith,
+            "ends_with" => Self::EndsWith,
+            _ => return None,
+        })
+    }
+
+    fn is_pattern(self) -> bool {
+        matches!(
+            self,
+            Self::Like | Self::Ilike | Self::Contains | Self::StartsWith | Self::EndsWith
+        )
+    }
+
+    fn is_ordering(self) -> bool {
+        matches!(self, Self::Gt | Self::Gte | Self::Lt | Self::Lte)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Operand {
+    None,
+    One(Arg),
+    Many(Vec<Arg>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ClientFilter {
+    pub column: Column,
+    pub op: Op,
+    pub operand: Operand,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sort {
+    pub column: Column,
+    pub descending: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ListQuery {
+    pub filters: Vec<ClientFilter>,
+    pub sort: Option<Sort>,
+    pub limit: i64,
+    pub offset: i64,
+    pub fields: Vec<String>,
+}
+
+/// The attributes a response carries: the `fields` parameter narrowed to what the caller may read.
+pub fn projection(
+    raw: Option<&str>,
+    resource: &ResourceDef,
+    readable: &[String],
+    errors: &mut Vec<ApiError>,
+) -> Vec<String> {
+    let Some(raw) = raw else {
+        return bound(resource, readable);
+    };
+
+    let mut chosen = Vec::new();
+
+    for name in raw.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        if !readable.iter().any(|field| field == name) || resource.field(name).is_none() {
+            errors.push(not_readable("fields", name, readable));
+        } else if !chosen.iter().any(|field| field == name) {
+            chosen.push(name.to_string());
+        }
+    }
+
+    chosen
+}
+
+/// The readable names that are bound fields of `resource`.
+pub fn bound(resource: &ResourceDef, readable: &[String]) -> Vec<String> {
+    readable
+        .iter()
+        .filter(|name| resource.field(name).is_some())
+        .cloned()
+        .collect()
+}
+
+fn not_readable(parameter: &str, name: &str, readable: &[String]) -> ApiError {
+    let available = if readable.is_empty() {
+        String::from("none")
+    } else {
+        readable.join(", ")
+    };
+
+    ApiError::forbidden(format!(
+        "field `{name}` is not available to your role; readable fields: {available}"
+    ))
+    .parameter(parameter)
+}
+
+impl ListQuery {
+    pub fn parse(query: Option<&str>, resource: &ResourceDef, readable: &[String]) -> Result<Self, ApiErrors> {
+        let mut errors = Vec::new();
+        let mut list = Self {
+            filters: Vec::new(),
+            sort: None,
+            limit: DEFAULT_LIMIT,
+            offset: 0,
+            fields: Vec::new(),
+        };
+        let mut fields = None;
+        let mut too_many = false;
+
+        for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+            match key.as_ref() {
+                "fields" => fields = Some(value),
+                "include" => errors.push(ApiError::invalid_query_param(
+                    "include",
+                    "`include` is not supported yet",
+                )),
+                "_limit" => match value.parse::<i64>() {
+                    Ok(limit) if (1..=MAX_LIMIT).contains(&limit) => list.limit = limit,
+                    _ => errors.push(ApiError::invalid_query_param(
+                        "_limit",
+                        format!("`_limit` must be a whole number from 1 to {MAX_LIMIT}"),
+                    )),
+                },
+                "_offset" => match value.parse::<i64>() {
+                    Ok(offset) if (0..=MAX_OFFSET).contains(&offset) => list.offset = offset,
+                    _ => errors.push(ApiError::invalid_query_param(
+                        "_offset",
+                        format!("`_offset` must be a whole number from 0 to {MAX_OFFSET}"),
+                    )),
+                },
+                "_sort" => match parse_sort(&value, resource, readable) {
+                    Ok(sort) => list.sort = Some(sort),
+                    Err(error) => errors.push(error),
+                },
+                _ => {
+                    if list.filters.len() >= MAX_FILTERS {
+                        if !std::mem::replace(&mut too_many, true) {
+                            errors.push(ApiError::invalid_query_param(
+                                &key,
+                                format!("a list accepts at most {MAX_FILTERS} filters"),
+                            ));
+                        }
+                        continue;
+                    }
+
+                    match parse_filter(&key, &value, resource, readable) {
+                        Ok(filter) => list.filters.push(filter),
+                        Err(error) => errors.push(error),
+                    }
+                }
+            }
+        }
+
+        list.fields = projection(fields.as_deref(), resource, readable, &mut errors);
+
+        ApiErrors::check(errors).map(|()| list)
+    }
+}
+
+fn parse_sort(raw: &str, resource: &ResourceDef, readable: &[String]) -> Result<Sort, ApiError> {
+    let (descending, name) = match raw.strip_prefix('-') {
+        Some(name) => (true, name),
+        None => (false, raw),
+    };
+
+    if let Some(column) = SystemColumn::parse(name) {
+        return Ok(Sort {
+            column: Column::System(column),
+            descending,
+        });
+    }
+
+    let field = readable_field(name, "_sort", resource, readable)?;
+
+    if !field.sortable {
+        return Err(ApiError::field_not_sortable(
+            "_sort",
+            format!("field `{name}` is not sortable"),
+        ));
+    }
+
+    Ok(Sort {
+        column: Column::Field(Arc::clone(field)),
+        descending,
+    })
+}
+
+fn readable_field<'a>(
+    name: &str,
+    parameter: &str,
+    resource: &'a ResourceDef,
+    readable: &[String],
+) -> Result<&'a Arc<FieldDef>, ApiError> {
+    match resource.field(name) {
+        Some(field) if readable.iter().any(|allowed| allowed == name) => Ok(field),
+        _ => Err(not_readable(parameter, name, readable)),
+    }
+}
+
+fn parse_filter(key: &str, raw: &str, resource: &ResourceDef, readable: &[String]) -> Result<ClientFilter, ApiError> {
+    let (name, op) = match key.rsplit_once("__") {
+        Some((name, op)) => match Op::parse(op) {
+            Some(op) => (name, op),
+            None if resource.field(name).is_some() || SystemColumn::parse(name).is_some() => {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!(
+                        "unknown operator `{op}`; use eq, neq, gt, gte, lt, lte, in, nin, is_null, is_not_null, like, ilike, contains, starts_with or ends_with"
+                    ),
+                ));
+            }
+            None => (key, Op::Eq),
+        },
+        None => (key, Op::Eq),
+    };
+
+    let column = match SystemColumn::parse(name) {
+        Some(column) => Column::System(column),
+        None => Column::Field(Arc::clone(readable_field(name, key, resource, readable)?)),
+    };
+
+    check_operator(&column, op, key)?;
+
+    let operand = match op {
+        Op::IsNull | Op::IsNotNull => match raw {
+            "true" | "1" => Operand::None,
+            _ => {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!("`{key}` takes `true` or `1`; use the other operator to negate"),
+                ));
+            }
+        },
+        Op::In | Op::Nin => {
+            let values = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>();
+
+            if values.is_empty() || values.len() > MAX_LIST_VALUES {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!("`{key}` takes 1 to {MAX_LIST_VALUES} comma-separated values"),
+                ));
+            }
+
+            Operand::Many(
+                values
+                    .into_iter()
+                    .map(|value| parse_value(&column, op, value, key))
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+        _ => Operand::One(parse_value(&column, op, raw, key)?),
+    };
+
+    Ok(ClientFilter { column, op, operand })
+}
+
+fn check_operator(column: &Column, op: Op, key: &str) -> Result<(), ApiError> {
+    match column {
+        Column::System(_) => {
+            if op.is_pattern() {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!("`{}` does not support text search", column.name()),
+                ));
+            }
+        }
+        Column::Field(field) => {
+            if op.is_pattern() && !(field.searchable && field.kind.is_text()) {
+                return Err(ApiError::field_not_searchable(
+                    key,
+                    format!("field `{}` must be a searchable text field to use `{key}`", field.name),
+                ));
+            }
+
+            let unsupported = match field.kind {
+                FieldKind::Json => !matches!(op, Op::IsNull | Op::IsNotNull),
+                FieldKind::Boolean => op.is_ordering(),
+                _ => field.to_many && !matches!(op, Op::IsNull | Op::IsNotNull),
+            };
+
+            if unsupported {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!("field `{}` does not support this operator", field.name),
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn parse_value(column: &Column, op: Op, raw: &str, key: &str) -> Result<Arg, ApiError> {
+    let invalid = |reason: String| ApiError::invalid_query_param(key, format!("`{key}`: {reason}"));
+
+    if op.is_pattern() {
+        return Ok(Arg::Text(pattern(op, raw)));
+    }
+
+    match column {
+        Column::System(column) => column.parse_value(raw).map_err(invalid),
+        Column::Field(field) => match field.kind {
+            kind if kind.is_numeric() => raw
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite())
+                .map(Arg::Float)
+                .ok_or_else(|| invalid(format!("`{raw}` is not a number"))),
+            FieldKind::Boolean => match raw {
+                "true" | "1" => Ok(Arg::Bool(true)),
+                "false" | "0" => Ok(Arg::Bool(false)),
+                _ => Err(invalid(format!("`{raw}` is not `true` or `false`"))),
+            },
+            _ => Ok(Arg::Text(raw.to_string())),
+        },
+    }
+}
+
+/// `contains`, `starts_with` and `ends_with` match the text literally; `like` and `ilike` keep
+/// the caller's wildcards.
+fn pattern(op: Op, raw: &str) -> String {
+    let escaped = || raw.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+
+    match op {
+        Op::Contains => format!("%{}%", escaped()),
+        Op::StartsWith => format!("{}%", escaped()),
+        Op::EndsWith => format!("%{}", escaped()),
+        _ => raw.to_string(),
+    }
+}

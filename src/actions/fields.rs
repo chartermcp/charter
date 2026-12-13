@@ -13,7 +13,7 @@ use crate::actions::resources::optional_description;
 use crate::events::{FieldCreated, FieldDeleted, FieldUpdated};
 use crate::models::{Field, Resource, ResourceField};
 use crate::support::ledger::{self, Link};
-use crate::support::{field_validations, names};
+use crate::support::{field_validations, names, registry};
 
 pub const CONTENT_TYPES: &[&str] = &[
     "string",
@@ -201,6 +201,7 @@ pub async fn attach(field: &Field, resource: &Resource, binding: Binding) -> lar
     let binding = checked_binding(field, resource, binding).await?;
 
     field.resources().attach((resource, binding.columns())).await?;
+    registry::invalidate().await?;
 
     ledger::record_link(Link::Attached, field, resource).await
 }
@@ -213,6 +214,7 @@ pub async fn update_binding(field: &Field, resource: &Resource, binding: Binding
     let binding = checked_binding(field, resource, binding).await?;
 
     field.resources().update_join_row(resource, binding.columns()).await?;
+    registry::invalidate().await?;
 
     ledger::record_link(Link::BindingUpdated, field, resource).await
 }

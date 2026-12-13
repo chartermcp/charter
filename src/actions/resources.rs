@@ -1,5 +1,6 @@
 //! Creating and changing resources.
 
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 
@@ -18,8 +19,39 @@ pub struct NewResource {
     pub allow_anonymous_access: bool,
 }
 
+/// Refuse a name that is reserved, or that an existing table already uses without being a
+/// resource, so a resource can never take over `users` or any other table the app owns.
+pub async fn validate_name(name: &str) -> Result<(), String> {
+    names::validate_resource_name(name)?;
+
+    let name = names::normalize_identifier(name);
+    let taken = Resource::query()
+        .filter(Resource::name.eq(name.as_str()))
+        .first()
+        .await
+        .map_err(|error| error.to_string())?
+        .is_some();
+
+    if taken {
+        return Ok(());
+    }
+
+    let table_exists = db::default_connection()
+        .map_err(|error| error.to_string())?
+        .schema()
+        .has_table(&name)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    if table_exists {
+        return Err(format!("a table named `{name}` already exists and is not a resource"));
+    }
+
+    Ok(())
+}
+
 pub async fn create(input: NewResource) -> laravel::Result<Resource> {
-    names::validate_identifier(&input.name).map_err(laravel::Error::msg)?;
+    validate_name(&input.name).await.map_err(laravel::Error::msg)?;
     let description = optional_description(input.description)?;
 
     let resource = create!(Resource {

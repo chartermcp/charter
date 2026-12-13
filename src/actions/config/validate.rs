@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry};
 use crate::actions::fields::{self, Binding, BoundField, CONTENT_TYPES, is_valid_content_type};
+use crate::actions::resources;
 use crate::models::{Permission, validate_role_name};
 use crate::support::names;
 
@@ -115,7 +116,7 @@ fn check_field(field: &FieldEntry, known: &Known, errors: &mut Vec<String>) {
 async fn check_resource(resource: &mut ResourceEntry, known: &Known, errors: &mut Vec<String>) {
     let at = format!("resources.{}", resource.name);
 
-    if let Err(error) = names::validate_identifier(&resource.name) {
+    if let Err(error) = resources::validate_name(&resource.name).await {
         errors.push(format!("{at}: {error}"));
     }
 

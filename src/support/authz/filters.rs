@@ -240,16 +240,20 @@ fn row_field<'a>(row: &'a Value, field: &str) -> Option<&'a Value> {
         .or_else(|| row.get("data").and_then(|data| data.get(field)))
 }
 
+/// System columns compare as text so claim and literal binds, which are text, match their types.
+/// Timestamps render as `2026-01-15T10:30:00Z`, which orders the same as the instants.
 fn column_expr(field: &str) -> String {
-    if SYSTEM_COLUMNS.contains(&field) {
-        format!("\"{}\"", escape_ident(field))
+    if field == "created_at" || field == "updated_at" {
+        format!("to_char(\"{field}\" AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+    } else if SYSTEM_COLUMNS.contains(&field) {
+        format!("\"{}\"::text", escape_ident(field))
     } else {
         format!("(data->>'{}')", escape_ident(field))
     }
 }
 
 fn escape_ident(value: &str) -> String {
-    value.replace('"', "")
+    value.replace('"', "").replace('\'', "''")
 }
 
 fn json_to_text_bind(value: &Value) -> Value {

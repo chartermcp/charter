@@ -7,6 +7,7 @@ mod permissions;
 mod picker;
 mod resources;
 mod roles;
+mod tokens;
 mod users;
 
 use laravel::console::Console;

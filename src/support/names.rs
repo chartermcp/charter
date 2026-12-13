@@ -1,3 +1,32 @@
+/// Table names a resource may never take, because the framework or the app owns them. Names that
+/// start with `_` are already refused by [`validate_identifier`].
+pub const RESERVED_RESOURCE_NAMES: &[&str] = &[
+    "auth_users",
+    "cache",
+    "cache_locks",
+    "failed_jobs",
+    "job_batch_jobs",
+    "job_batches",
+    "jobs",
+    "migrations",
+    "password_reset_tokens",
+    "personal_access_tokens",
+    "sessions",
+    "users",
+];
+
+/// Validate a resource name: a valid identifier that is not reserved. Whether the name collides
+/// with an existing table is checked separately, since that needs the database.
+pub fn validate_resource_name(name: &str) -> Result<(), String> {
+    validate_identifier(name)?;
+
+    if RESERVED_RESOURCE_NAMES.contains(&name.to_ascii_lowercase().as_str()) {
+        return Err(format!("`{name}` is a reserved resource name"));
+    }
+
+    Ok(())
+}
+
 /// Validate a resource, field, or role identifier against the Charter naming rules.
 pub fn validate_identifier(name: &str) -> Result<(), String> {
     if name.is_empty() {

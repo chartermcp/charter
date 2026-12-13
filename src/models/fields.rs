@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::models::{Resource, ResourceField};
 use crate::support::ledger::{self, Ledgered, Link};
 use crate::support::names;
+use crate::support::registry;
 
 #[model(table = "_fields")]
 pub struct Field {
@@ -54,6 +55,7 @@ impl Field {
 
     pub async fn detach_from(&self, resource: &Resource) -> laravel::Result<()> {
         self.resources().detach(resource).await?;
+        registry::invalidate().await?;
         ledger::record_link(Link::Detached, self, resource).await
     }
 
@@ -61,6 +63,7 @@ impl Field {
         let resources = self.resources().query().get().await?;
 
         self.resources().sync(&Vec::<Uuid>::new()).await?;
+        registry::invalidate().await?;
 
         for resource in &resources {
             ledger::record_link(Link::Detached, self, resource).await?;

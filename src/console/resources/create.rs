@@ -17,14 +17,14 @@ pub async fn create_resource(
 ) -> laravel::Result<()> {
     let name = match name {
         Some(name) => {
-            names::validate_identifier(&name).map_err(laravel::Error::msg)?;
+            resources::validate_name(&name).await.map_err(laravel::Error::msg)?;
             name
         }
         None => {
             console
                 .ask("Name of the resource")
                 .required(true)
-                .validate(|name| names::validate_identifier(name))
+                .validate(|name| names::validate_resource_name(name))
                 .await?
         }
     };

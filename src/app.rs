@@ -6,6 +6,7 @@ use crate::models::User;
 use crate::providers::AutoMigrateServiceProvider;
 use crate::routes;
 use crate::support::ledger;
+use crate::support::registry::{self, Registry};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -16,7 +17,13 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_migrations(migrations())
-        .with_events(|events, _| ledger::register(events))
+        .with_services(|app| {
+            app.singleton(async |_| Ok(Registry::default()));
+        })
+        .with_events(|events, _| {
+            ledger::register(events);
+            registry::register(events);
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
@@ -24,6 +31,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .routes(routes::v1::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
         })

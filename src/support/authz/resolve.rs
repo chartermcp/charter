@@ -75,6 +75,44 @@ pub async fn resolve_for_user(
 }
 
 fn merge_permissions(permissions: &[Permission]) -> Result<ResolvedPermission, AuthzError> {
+    let parsed = permissions
+        .iter()
+        .map(ParsedPermission::parse)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(merge(&parsed.iter().collect::<Vec<_>>()))
+}
+
+/// A permission row with its JSON already parsed, ready to be merged on every request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParsedPermission {
+    pub id: Uuid,
+    pub role_id: Uuid,
+    pub fields: Vec<String>,
+    pub filters: Vec<Filter>,
+    pub checks: Vec<Check>,
+}
+
+impl ParsedPermission {
+    pub fn parse(permission: &Permission) -> Result<Self, AuthzError> {
+        Ok(Self {
+            id: permission.id,
+            role_id: permission.role_id,
+            fields: parse_fields(&permission.fields)?,
+            filters: match &permission.filters {
+                Some(raw) => parse_filters(raw)?,
+                None => Vec::new(),
+            },
+            checks: match &permission.checks {
+                Some(raw) => parse_checks(raw)?,
+                None => Vec::new(),
+            },
+        })
+    }
+}
+
+/// Merge the permissions of every role the caller holds for one resource action.
+pub fn merge(permissions: &[&ParsedPermission]) -> ResolvedPermission {
     let mut fields = BTreeSet::new();
     let mut checks = Vec::new();
     let mut permission_ids = Vec::with_capacity(permissions.len());
@@ -83,27 +121,13 @@ fn merge_permissions(permissions: &[Permission]) -> Result<ResolvedPermission, A
 
     for permission in permissions {
         permission_ids.push(permission.id);
+        fields.extend(permission.fields.iter().cloned());
+        checks.extend(permission.checks.iter().cloned());
 
-        for field in parse_fields(&permission.fields)? {
-            fields.insert(field);
-        }
-
-        if let Some(raw_checks) = &permission.checks {
-            checks.extend(parse_checks(raw_checks)?);
-        }
-
-        match &permission.filters {
-            None => unrestricted = true,
-            Some(raw) => {
-                let parsed = parse_filters(raw)?;
-                if parsed.is_empty() {
-                    unrestricted = true;
-                } else if let [only] = parsed.as_slice() {
-                    filter_arms.push(only.clone());
-                } else {
-                    filter_arms.push(Filter::And(parsed));
-                }
-            }
+        match permission.filters.as_slice() {
+            [] => unrestricted = true,
+            [only] => filter_arms.push(only.clone()),
+            many => filter_arms.push(Filter::And(many.to_vec())),
         }
     }
 
@@ -118,10 +142,10 @@ fn merge_permissions(permissions: &[Permission]) -> Result<ResolvedPermission, A
         vec![Filter::Or(filter_arms)]
     };
 
-    Ok(ResolvedPermission {
+    ResolvedPermission {
         fields: fields.into_iter().collect(),
         filters,
         checks,
         permission_ids,
-    })
+    }
 }
