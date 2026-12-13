@@ -21,4 +21,13 @@ pub struct Charter {
     /// How long this process trusts its snapshot of resources, fields and permissions, in seconds.
     #[env("CHARTER_REGISTRY_TTL", default = 30)]
     pub registry_ttl: i64,
+
+    /// Hide `/openapi.json`, `/openapi.yaml`, and `/.well-known/api-catalog`.
+    #[env("CHARTER_DISABLE_OPENAPI", default = false)]
+    pub disable_openapi: bool,
+
+    /// Absolute origin for the OpenAPI server URL and API catalog links.
+    /// Falls back to the request origin when unset.
+    #[env("CHARTER_BASE_URL")]
+    pub base_url: Option<String>,
 }

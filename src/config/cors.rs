@@ -5,7 +5,12 @@ use laravel::time::ToSpan;
 #[config::section]
 fn cors() -> Cors {
     Cors {
-        paths: vec!["api/*".to_owned()],
+        paths: vec![
+            "api/*".to_owned(),
+            "openapi.json".to_owned(),
+            "openapi.yaml".to_owned(),
+            ".well-known/api-catalog".to_owned(),
+        ],
         methods: Allowed::Any,
         origins: Allowed::Any,
         origin_patterns: Vec::new(),

@@ -28,6 +28,7 @@ type Grants = HashMap<Action, HashMap<Box<[Uuid]>, Option<Arc<ResolvedPermission
 pub struct ResourceDef {
     pub id: Uuid,
     pub name: String,
+    pub description: Option<String>,
     pub enabled: bool,
     pub read_only: bool,
     pub allow_anonymous_access: bool,
@@ -128,11 +129,84 @@ impl FieldKind {
     }
 }
 
+/// How many records one side of a relation points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cardinality {
+    ManyToOne,
+    OneToOne,
+    OneToMany,
+    ManyToMany,
+}
+
+impl Cardinality {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "many-to-one" => Some(Self::ManyToOne),
+            "one-to-one" => Some(Self::OneToOne),
+            "one-to-many" => Some(Self::OneToMany),
+            "many-to-many" => Some(Self::ManyToMany),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::ManyToOne => "many-to-one",
+            Self::OneToOne => "one-to-one",
+            Self::OneToMany => "one-to-many",
+            Self::ManyToMany => "many-to-many",
+        }
+    }
+
+    pub(crate) fn is_to_many(self) -> bool {
+        matches!(self, Self::OneToMany | Self::ManyToMany)
+    }
+}
+
+/// What deleting the related record does to rows that point at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnDelete {
+    Cascade,
+    Restrict,
+    None,
+}
+
+impl OnDelete {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "cascade" => Some(Self::Cascade),
+            "restrict" => Some(Self::Restrict),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Cascade => "cascade",
+            Self::Restrict => "restrict",
+            Self::None => "none",
+        }
+    }
+}
+
+/// A relation field's target, parsed from the field definition.
+#[derive(Clone, Debug)]
+pub struct Relation {
+    pub resource: String,
+    pub kind: Cardinality,
+    pub name: Option<String>,
+    pub on_delete: Option<OnDelete>,
+}
+
 #[derive(Clone, Debug)]
 pub struct FieldDef {
     pub name: String,
     pub kind: FieldKind,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
     pub enum_values: Vec<String>,
+    pub relation: Option<Relation>,
     pub to_many: bool,
     pub required: bool,
     pub sortable: bool,
@@ -155,6 +229,11 @@ impl Snapshot {
 
     pub fn public_role(&self) -> Option<Uuid> {
         self.public_role
+    }
+
+    /// Every resource in the snapshot, including ones that are disabled.
+    pub(crate) fn resources(&self) -> impl Iterator<Item = &Arc<ResourceDef>> {
+        self.resources.values()
     }
 }
 
@@ -227,11 +306,32 @@ async fn deleted<M: Model>(_: Event<Deleted<M>>) -> laravel::Result<()> {
     invalidate().await
 }
 
+fn parse_relation(value: &Value) -> Option<Relation> {
+    let object = value.as_object()?;
+    let resource = object.get("resource")?.as_str()?.to_string();
+    let kind = Cardinality::parse(object.get("type")?.as_str()?)?;
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    let on_delete = object.get("onDelete").and_then(Value::as_str).and_then(OnDelete::parse);
+
+    Some(Relation {
+        resource,
+        kind,
+        name,
+        on_delete,
+    })
+}
+
 #[derive(db::FromRow)]
 struct BoundFieldRow {
     resource_id: Uuid,
     name: String,
     field_type: String,
+    display_name: Option<String>,
+    description: Option<String>,
     #[db(json)]
     enum_values: Option<Value>,
     #[db(json)]
@@ -255,17 +355,22 @@ impl BoundFieldRow {
             .map(|values| values.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default();
 
+        let relation = self.relations.as_ref().and_then(parse_relation);
         let to_many = self
             .relations
             .as_ref()
             .and_then(|relations| relations.get("type"))
             .and_then(Value::as_str)
-            .is_some_and(|kind| kind == "one-to-many" || kind == "many-to-many");
+            .and_then(Cardinality::parse)
+            .is_some_and(Cardinality::is_to_many);
 
         let field = FieldDef {
             name: self.name,
             kind: FieldKind::parse(&self.field_type),
+            display_name: self.display_name.filter(|name| !name.is_empty()),
+            description: self.description.filter(|description| !description.is_empty()),
             enum_values,
+            relation,
             to_many,
             required: self.required,
             sortable: self.sortable,
@@ -289,7 +394,8 @@ async fn load() -> laravel::Result<Snapshot> {
     let mut fields: HashMap<Uuid, Vec<Arc<FieldDef>>> = HashMap::new();
 
     let rows = db::query!(
-        "SELECT rf.resource_id, f.name, f.field_type, f.enum_values, f.relations, \
+        "SELECT rf.resource_id, f.name, f.field_type, f.display_name, f.description, \
+         f.enum_values, f.relations, \
          rf.required, rf.sortable, rf.searchable, rf.\"unique\", rf.default_value, rf.validations \
          FROM _resource_field rf JOIN _fields f ON f.id = rf.field_id \
          WHERE f.deleted_at IS NULL ORDER BY f.name"
@@ -328,6 +434,7 @@ async fn load() -> laravel::Result<Snapshot> {
             let def = ResourceDef {
                 id: resource.id,
                 name: resource.name.clone(),
+                description: resource.description.filter(|description| !description.is_empty()),
                 enabled: resource.enabled,
                 read_only: resource.read_only,
                 allow_anonymous_access: resource.allow_anonymous_access,

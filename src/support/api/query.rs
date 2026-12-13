@@ -12,8 +12,10 @@ use crate::support::registry::{FieldDef, FieldKind, ResourceDef};
 pub const DEFAULT_LIMIT: i64 = 100;
 pub const MAX_LIMIT: i64 = 1000;
 pub const MAX_OFFSET: i64 = 100_000;
-const MAX_FILTERS: usize = 20;
-const MAX_LIST_VALUES: usize = 100;
+/// How many `field__op` filters one list accepts.
+pub(crate) const MAX_FILTERS: usize = 20;
+/// How many values `in` and `nin` accept.
+pub(crate) const MAX_LIST_VALUES: usize = 100;
 
 /// A value ready to bind, already converted to the type its column compares as.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,25 +104,49 @@ pub enum Op {
 }
 
 impl Op {
+    /// Every operator the list parser accepts, in parameter order.
+    pub(crate) const ALL: [Self; 15] = [
+        Self::Eq,
+        Self::Neq,
+        Self::Gt,
+        Self::Gte,
+        Self::Lt,
+        Self::Lte,
+        Self::In,
+        Self::Nin,
+        Self::IsNull,
+        Self::IsNotNull,
+        Self::Like,
+        Self::Ilike,
+        Self::Contains,
+        Self::StartsWith,
+        Self::EndsWith,
+    ];
+
+    /// The query-string spelling, such as `gte` or `starts_with`.
+    #[must_use]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Neq => "neq",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+            Self::In => "in",
+            Self::Nin => "nin",
+            Self::IsNull => "is_null",
+            Self::IsNotNull => "is_not_null",
+            Self::Like => "like",
+            Self::Ilike => "ilike",
+            Self::Contains => "contains",
+            Self::StartsWith => "starts_with",
+            Self::EndsWith => "ends_with",
+        }
+    }
+
     fn parse(raw: &str) -> Option<Self> {
-        Some(match raw {
-            "eq" => Self::Eq,
-            "neq" => Self::Neq,
-            "gt" => Self::Gt,
-            "gte" => Self::Gte,
-            "lt" => Self::Lt,
-            "lte" => Self::Lte,
-            "in" => Self::In,
-            "nin" => Self::Nin,
-            "is_null" => Self::IsNull,
-            "is_not_null" => Self::IsNotNull,
-            "like" => Self::Like,
-            "ilike" => Self::Ilike,
-            "contains" => Self::Contains,
-            "starts_with" => Self::StartsWith,
-            "ends_with" => Self::EndsWith,
-            _ => return None,
-        })
+        Self::ALL.into_iter().find(|op| op.name() == raw)
     }
 
     fn is_pattern(self) -> bool {
@@ -374,40 +400,56 @@ fn parse_filter(key: &str, raw: &str, resource: &ResourceDef, readable: &[String
     Ok(ClientFilter { column, op, operand })
 }
 
-fn check_operator(column: &Column, op: Op, key: &str) -> Result<(), ApiError> {
+/// Whether a list filter may use `op` on `column`. The spec and the parser share this check.
+#[must_use]
+pub(crate) fn operator_allowed(column: &Column, op: Op) -> bool {
     match column {
-        Column::System(_) => {
-            if op.is_pattern() {
-                return Err(ApiError::invalid_query_param(
-                    key,
-                    format!("`{}` does not support text search", column.name()),
-                ));
-            }
-        }
+        Column::System(_) => !op.is_pattern(),
         Column::Field(field) => {
             if op.is_pattern() && !(field.searchable && field.kind.is_text()) {
-                return Err(ApiError::field_not_searchable(
-                    key,
-                    format!("field `{}` must be a searchable text field to use `{key}`", field.name),
-                ));
+                return false;
             }
 
             let unsupported = match field.kind {
                 FieldKind::Json => !matches!(op, Op::IsNull | Op::IsNotNull),
                 FieldKind::Boolean => op.is_ordering(),
-                _ => field.to_many && !matches!(op, Op::IsNull | Op::IsNotNull),
+                FieldKind::String
+                | FieldKind::Text
+                | FieldKind::Number
+                | FieldKind::Datetime
+                | FieldKind::Timestamp
+                | FieldKind::Uuid
+                | FieldKind::Enum
+                | FieldKind::Relation
+                | FieldKind::Other => field.to_many && !matches!(op, Op::IsNull | Op::IsNotNull),
             };
 
-            if unsupported {
-                return Err(ApiError::invalid_query_param(
-                    key,
-                    format!("field `{}` does not support this operator", field.name),
-                ));
-            }
+            !unsupported
         }
     }
+}
 
-    Ok(())
+fn check_operator(column: &Column, op: Op, key: &str) -> Result<(), ApiError> {
+    if operator_allowed(column, op) {
+        return Ok(());
+    }
+
+    match column {
+        Column::System(_) => Err(ApiError::invalid_query_param(
+            key,
+            format!("`{}` does not support text search", column.name()),
+        )),
+        Column::Field(field) if op.is_pattern() && !(field.searchable && field.kind.is_text()) => {
+            Err(ApiError::field_not_searchable(
+                key,
+                format!("field `{}` must be a searchable text field to use `{key}`", field.name),
+            ))
+        }
+        Column::Field(field) => Err(ApiError::invalid_query_param(
+            key,
+            format!("field `{}` does not support this operator", field.name),
+        )),
+    }
 }
 
 fn parse_value(column: &Column, op: Op, raw: &str, key: &str) -> Result<Arg, ApiError> {

@@ -27,13 +27,17 @@ pub fn configure() -> ApplicationBuilder {
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
-        .with_routing(|routing, _| {
+        .with_routing(|routing, config| {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
                 .routes(routes::v1::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
+
+            if !config.section::<crate::config::charter::Charter>().disable_openapi {
+                routing.routes(routes::openapi::routes);
+            }
         })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
