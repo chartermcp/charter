@@ -4,11 +4,11 @@ use serde_json::Value;
 
 use crate::actions::permissions::{self, Rules};
 use crate::models::{Permission, Resource, Role};
-use crate::support::authz::Action;
+use crate::support::authz::{self, Action};
 
 use crate::actions::resources::optional_description;
 
-use super::{parse_fields_csv, parse_optional_json_array, pick_action, pick_resource_id, pick_role_id};
+use super::{ask_fields, parse_fields_csv, parse_optional_json_array, pick_action, pick_resource_id, pick_role_id};
 
 /// Grant a permission to a role for a resource action.
 #[command("permissions:create")]
@@ -50,13 +50,7 @@ pub async fn create_permission(
 
     let field_names = match fields {
         Some(fields) => parse_fields_csv(&fields).map_err(laravel::Error::msg)?,
-        None => {
-            let raw = console
-                .ask("Fields (comma-separated, or [] for none)")
-                .required(true)
-                .await?;
-            parse_fields_csv(&raw).map_err(laravel::Error::msg)?
-        }
+        None => ask_fields(console, &resource, &[]).await?,
     };
 
     let filters = match filters {
@@ -93,7 +87,11 @@ pub async fn create_permission(
     Permission::validate_payload(&fields_json, filters.as_ref(), checks.as_ref())
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
 
-    let fields_display = fields_json.to_string();
+    let fields_display = if authz::grants_all_fields(&field_names) {
+        String::from("all")
+    } else {
+        fields_json.to_string()
+    };
     let filters_display = filters.as_ref().map_or_default(std::string::ToString::to_string);
     let checks_display = checks.as_ref().map_or_default(std::string::ToString::to_string);
     let description_display = description.as_deref().unwrap_or("");

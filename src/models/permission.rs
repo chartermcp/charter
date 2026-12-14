@@ -43,6 +43,7 @@ impl Permission {
     pub fn fields_label(&self) -> String {
         match self.field_names() {
             Ok(names) if names.is_empty() => String::from("(none)"),
+            Ok(names) if authz::grants_all_fields(&names) => String::from("all"),
             Ok(names) => names.join(", "),
             Err(_) => self.fields.to_string(),
         }

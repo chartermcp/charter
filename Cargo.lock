@@ -858,6 +858,7 @@ dependencies = [
 name = "charter"
 version = "1.0.0-beta.7"
 dependencies = [
+ "fastrand",
  "form_urlencoded",
  "laravel-rust",
  "laravel-rust-database",

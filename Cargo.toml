@@ -20,6 +20,7 @@ laravel-rust = { version = "0.3", features = [
 laravel_database = { package = "laravel-rust-database", version = "0.3", default-features = false, features = [
     "database-postgres",
 ] }
+fastrand = "2"
 form_urlencoded = "1"
 mimalloc = "0.1"
 pasetors = { version = "0.8", default-features = false, features = ["std", "v4"] }

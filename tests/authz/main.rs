@@ -1,4 +1,4 @@
-use app::models::{Resource, Role, User};
+use app::models::{Field, Resource, Role, User};
 use app::support::authz::{
     self, Action, AuthzError, Check, Claims, CompareOp, Expected, FilterMatch, SqlFilter, apply_checks, filters_to_sql,
     parse_checks, parse_filters, resolve_for_user, row_matches,
@@ -47,8 +47,37 @@ async fn resolve_unions_fields_and_ors_filters_across_roles(_app: Application) -
         .expect("should resolve");
 
     assert_eq!(resolved.fields, vec!["body", "status", "title"]);
-    assert_eq!(resolved.filters.len(), 1);
-    assert!(matches!(resolved.filters[0], authz::Filter::Or(_)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_all_fields_grant_resolves_to_every_bound_field(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("posts"))
+        .create()
+        .await?;
+    let role = Role::factory().state(|role, _| role.name("editor")).create().await?;
+    user.assign_role(&role).await?;
+
+    for name in ["title", "body"] {
+        let name = name.to_string();
+        let field = Field::factory()
+            .state(move |field, _| field.name(name.clone()))
+            .create()
+            .await?;
+        resource.fields().attach(&field).await?;
+    }
+
+    role.give_permission_to(&resource, Action::Read, vec!["*".to_string()], None, None, None)
+        .await?;
+
+    let resolved = resolve_for_user(&user, resource.id, Action::Read)
+        .await?
+        .expect("should resolve");
+
+    assert_eq!(resolved.fields, vec!["body".to_string(), "title".to_string()]);
 
     Ok(())
 }

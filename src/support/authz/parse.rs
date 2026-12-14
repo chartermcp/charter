@@ -7,23 +7,47 @@ use super::types::{Check, CompareOp, Expected, Filter, RefTable};
 
 const KNOWN_CLAIM: &str = "id";
 
+/// Stored in a permission's field list when every field on the resource is allowed.
+///
+/// `*` is not a valid identifier, so it cannot collide with a field name.
+pub const ALL_FIELDS: &str = "*";
+
+/// Whether `fields` grants every field on the resource rather than a named list.
+pub fn grants_all_fields(fields: &[String]) -> bool {
+    fields.iter().any(|field| field == ALL_FIELDS)
+}
+
 /// Parse a permission `fields` JSON array into field-name slugs.
+///
+/// A list that contains [`ALL_FIELDS`] collapses to that single entry.
 pub fn parse_fields(fields: &Value) -> Result<Vec<String>, AuthzError> {
     let Value::Array(items) = fields else {
         return Err(AuthzError::FieldsNotArray);
     };
 
-    items
-        .iter()
-        .map(|item| {
-            let name = item.as_str().ok_or(AuthzError::FieldsNotArray)?;
-            names::validate_identifier(name).map_err(|reason| AuthzError::InvalidFieldName {
-                name: name.to_string(),
-                reason: reason.to_ascii_lowercase(),
-            })?;
-            Ok(name.to_string())
-        })
-        .collect()
+    let mut names = Vec::with_capacity(items.len());
+    let mut all = false;
+
+    for item in items {
+        let name = item.as_str().ok_or(AuthzError::FieldsNotArray)?;
+
+        if name == ALL_FIELDS {
+            all = true;
+            continue;
+        }
+
+        names::validate_identifier(name).map_err(|reason| AuthzError::InvalidFieldName {
+            name: name.to_string(),
+            reason: reason.to_ascii_lowercase(),
+        })?;
+        names.push(name.to_string());
+    }
+
+    if all {
+        return Ok(vec![ALL_FIELDS.to_string()]);
+    }
+
+    Ok(names)
 }
 
 /// Parse a permission `filters` JSON array into typed filter clauses.

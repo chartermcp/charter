@@ -91,6 +91,10 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
         .state(|resource, _| resource.name("pages"))
         .create()
         .await?;
+    Resource::factory()
+        .state(|resource, _| resource.name("blog_posts"))
+        .create()
+        .await?;
 
     // Act
     let response = app.get("/openapi.json").await;
@@ -99,7 +103,12 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     response.assert_ok().assert_header("content-type", "application/json");
     let spec = response.json();
     assert_eq!(spec["openapi"], "3.1.0");
-    assert_eq!(spec["components"]["securitySchemes"]["bearer"]["scheme"], "bearer");
+    assert_eq!(
+        spec["info"]["description"],
+        "Charter's HTTP API returns JSON:API documents."
+    );
+    assert_eq!(spec["servers"][0]["description"], "This Charter server");
+    assert_eq!(spec["components"]["securitySchemes"]["bearerAuth"]["scheme"], "bearer");
 
     assert!(spec["paths"]["/v1/posts"]["get"].is_object());
     assert!(spec["paths"]["/v1/posts"]["post"].is_object());
@@ -112,6 +121,14 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     assert!(spec["paths"]["/v1/pages/{id}"]["put"].is_null());
 
     let list = &spec["paths"]["/v1/posts"]["get"];
+    assert_eq!(list["operationId"], "listPosts");
+    assert_eq!(list["summary"], "List posts");
+    assert_eq!(list["tags"][0], "Posts");
+    assert_eq!(
+        list["responses"]["401"]["$ref"],
+        "#/components/responses/Unauthenticated"
+    );
+    assert!(list["responses"]["400"]["description"].is_string());
     assert!(parameter(list, "title__contains").is_some());
     assert!(parameter(list, "views__contains").is_none());
     assert!(parameter(list, "published__gt").is_none());
@@ -122,47 +139,95 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     assert!(sort.iter().any(|value| value == "-views"));
     assert!(sort.iter().all(|value| value != "body" && value != "-body"));
 
+    let get = &spec["paths"]["/v1/posts/{id}"]["get"];
+    assert_eq!(get["operationId"], "getPost");
+    assert_eq!(get["summary"], "Get a post");
+    assert!(get["description"].as_str().is_some_and(|text| !text.is_empty()));
+    assert!(parameter(get, "id").is_none());
+    assert!(parameter(get, "fields").is_some());
+    assert_eq!(
+        spec["paths"]["/v1/posts/{id}"]["parameters"][0]["$ref"],
+        "#/components/parameters/RecordId"
+    );
+    assert_eq!(get["responses"]["404"]["$ref"], "#/components/responses/NotFound");
+    assert_eq!(spec["paths"]["/v1/posts"]["post"]["operationId"], "createPost");
+    assert_eq!(spec["paths"]["/v1/posts"]["post"]["summary"], "Create a post");
+    assert_eq!(spec["paths"]["/v1/posts/{id}"]["put"]["operationId"], "replacePost");
+    assert_eq!(spec["paths"]["/v1/posts/{id}"]["patch"]["operationId"], "updatePost");
+    assert_eq!(spec["paths"]["/v1/posts/{id}"]["delete"]["operationId"], "deletePost");
+    assert_eq!(spec["paths"]["/v1/posts/{id}"]["delete"]["summary"], "Delete a post");
+    assert_eq!(spec["paths"]["/v1/blog_posts"]["get"]["operationId"], "listBlogPosts");
+    assert_eq!(
+        spec["paths"]["/v1/blog_posts/{id}"]["get"]["operationId"],
+        "getBlogPost"
+    );
+    assert_eq!(
+        spec["paths"]["/v1/blog_posts/{id}"]["get"]["summary"],
+        "Get a blog post"
+    );
+
+    let tag_names = spec["tags"]
+        .as_array()
+        .expect("tags")
+        .iter()
+        .filter_map(|tag| tag["name"].as_str())
+        .collect::<Vec<_>>();
+    assert!(tag_names.contains(&"Posts"));
+    assert!(tag_names.contains(&"BlogPosts"));
+    assert!(!tag_names.contains(&"Drafts"));
+
     let schemas = &spec["components"]["schemas"];
-    let title = &schemas["posts_write_attributes"]["properties"]["title"];
+    let title = &schemas["PostWriteAttributes"]["properties"]["title"];
     assert_eq!(title["type"], "string");
     assert_eq!(title["minLength"], 3);
+    assert!(title.get("examples").is_none());
     assert!(
-        schemas["posts_write_attributes"]["required"]
+        schemas["PostWriteAttributes"]["required"]
             .as_array()
             .expect("required")
             .iter()
             .any(|name| name == "title")
     );
+    assert!(schemas["PostWriteAttributes"]["properties"].get("created_at").is_none());
+    assert!(schemas["PostAttributes"]["properties"].get("created_at").is_some());
     assert!(
-        schemas["posts_write_attributes"]["properties"]
-            .get("created_at")
-            .is_none()
+        schemas["Post"]["description"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
     );
-    assert!(schemas["posts_attributes"]["properties"].get("created_at").is_some());
+    assert!(schemas["BlogPost"].is_object());
+    assert_eq!(
+        schemas["CreatePostRequest"]["properties"]["data"]["$ref"],
+        "#/components/schemas/CreatePost"
+    );
 
-    let author = &schemas["posts_attributes"]["properties"]["author_id"];
+    let author = &schemas["PostAttributes"]["properties"]["author_id"];
     assert_eq!(author["x-charter-relation"]["resource"], "auth_users");
     assert_eq!(author["x-charter-relation"]["type"], "many-to-one");
     assert_eq!(author["x-charter-relation"]["name"], "author");
     assert_eq!(author["x-charter-relation"]["onDelete"], "restrict");
     assert_eq!(shape(author)["format"], "uuid");
 
-    let status = shape(&schemas["posts_attributes"]["properties"]["status"]);
+    let status = shape(&schemas["PostAttributes"]["properties"]["status"]);
     let values = status["enum"].as_array().expect("enum");
     assert!(values.iter().any(|value| value == "draft"));
     assert!(values.iter().any(|value| value == "live"));
+    assert_eq!(status["examples"][0], "draft");
+    assert_eq!(shape(author)["examples"][0], "00000000-0000-4000-8000-000000000000");
 
     assert_eq!(
         list["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]["$ref"],
-        "#/components/schemas/posts_collection"
+        "#/components/schemas/PostCollection"
     );
     assert_eq!(
-        schemas["posts_collection"]["properties"]["meta"]["$ref"],
-        "#/components/schemas/Meta"
+        schemas["PostCollection"]["properties"]["meta"]["$ref"],
+        "#/components/schemas/PaginationMeta"
     );
-    assert!(schemas["Meta"]["properties"]["total"].is_object());
-    assert!(schemas["Error"]["properties"]["code"].is_object());
-    assert!(schemas["Error"]["properties"]["source"].is_object());
+    assert!(schemas["PaginationMeta"]["properties"]["total"].is_object());
+    assert_eq!(schemas["PaginationMeta"]["examples"][0]["limit"], 100);
+    assert!(schemas["JsonApiError"]["properties"]["code"].is_object());
+    assert!(schemas["JsonApiError"]["properties"]["source"].is_object());
+    assert!(schemas["ErrorDocument"]["properties"]["errors"].is_object());
 
     // Act
     let yaml = app.get("/openapi.yaml").await;

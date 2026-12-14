@@ -13,10 +13,11 @@ pub async fn handle_resource_created(event: Event<ResourceCreated>) -> laravel::
         "Resource created"
     );
 
+    // Run inline: the CLI and MCP server have no queue worker, so a queued job would never create the table.
     ProcessResource {
         resource: event.resource.clone(),
     }
-    .dispatch()
+    .dispatch_sync()
     .await?;
 
     Ok(())
@@ -35,7 +36,7 @@ pub async fn handle_resource_deleted(event: Event<ResourceDeleted>) -> laravel::
         id: event.resource.id,
         name: event.resource.name.clone(),
     }
-    .dispatch()
+    .dispatch_sync()
     .await?;
 
     Ok(())

@@ -29,17 +29,42 @@ impl Seed {
             relations: None,
         }
     }
+
+    fn choice(name: &'static str, display_name: &'static str, description: &'static str, values: Value) -> Self {
+        Self {
+            enum_values: Some(values),
+            ..Self::new(name, "enum", display_name, description)
+        }
+    }
+
+    fn relation(
+        name: &'static str,
+        display_name: &'static str,
+        description: &'static str,
+        resource: &'static str,
+        relation_name: &'static str,
+    ) -> Self {
+        Self {
+            relations: Some(json!({ "resource": resource, "type": "many-to-one", "name": relation_name })),
+            ..Self::new(name, "relation", display_name, description)
+        }
+    }
 }
 
+/// Every field the seeded resources draw from. Bindings to resources live in `resources.rs`.
 #[seeder]
 pub async fn fields() -> laravel::Result<()> {
     let seeds = [
+        // Articles
         Seed::new("title", "string", "Title", "Short headline"),
+        Seed::new("slug", "string", "Slug", "URL-safe identifier"),
         Seed::new("body", "text", "Body", "Long form content"),
-        Seed {
-            enum_values: Some(json!(["draft", "published", "archived"])),
-            ..Seed::new("status", "enum", "Status", "Publication state")
-        },
+        Seed::choice(
+            "status",
+            "Status",
+            "Publication state",
+            json!(["draft", "published", "archived"]),
+        ),
         Seed::new("published", "boolean", "Published", "Whether the record is public"),
         Seed::new(
             "published_at",
@@ -47,10 +72,98 @@ pub async fn fields() -> laravel::Result<()> {
             "Published at",
             "When the record went public",
         ),
-        Seed {
-            relations: Some(json!({ "resource": "auth_users", "type": "many-to-one", "name": "author" })),
-            ..Seed::new("author_id", "relation", "Author", "The user who wrote the record")
-        },
+        Seed::relation(
+            "author_id",
+            "Author",
+            "The user who wrote the record",
+            "auth_users",
+            "author",
+        ),
+        Seed::new("view_count", "number", "Views", "How many times the record was read"),
+        // Products
+        Seed::new("name", "string", "Name", "Display name"),
+        Seed::new("sku", "string", "SKU", "Stock keeping unit"),
+        Seed::new("summary", "text", "Summary", "Short marketing copy"),
+        Seed::new("price", "number", "Price", "Unit price in dollars"),
+        Seed::new("stock", "number", "Stock", "Units on hand"),
+        Seed::choice(
+            "category",
+            "Category",
+            "Catalog section",
+            json!(["electronics", "apparel", "home", "toys", "books"]),
+        ),
+        Seed::new("active", "boolean", "Active", "Whether the product is on sale"),
+        Seed::new("metadata", "json", "Metadata", "Free-form attributes"),
+        // Customers
+        Seed::new("full_name", "string", "Full name", "Customer's legal name"),
+        Seed::new("email", "string", "Email", "Contact email address"),
+        Seed::new("phone", "string", "Phone", "Contact phone number"),
+        Seed::new("website", "string", "Website", "Company website"),
+        Seed::new("country_code", "string", "Country", "ISO 3166 alpha-2 code"),
+        Seed::choice(
+            "tier",
+            "Tier",
+            "Support tier",
+            json!(["bronze", "silver", "gold", "platinum"]),
+        ),
+        Seed::new(
+            "marketing_opt_in",
+            "boolean",
+            "Marketing opt-in",
+            "Whether the customer accepts marketing email",
+        ),
+        Seed::relation(
+            "account_manager_id",
+            "Account manager",
+            "The user who owns the account",
+            "auth_users",
+            "account_manager",
+        ),
+        // Orders
+        Seed::new("reference", "string", "Reference", "Order reference code"),
+        Seed::relation(
+            "customer_id",
+            "Customer",
+            "The customer who placed the order",
+            "customers",
+            "customer",
+        ),
+        Seed::choice(
+            "order_status",
+            "Order status",
+            "Fulfilment state",
+            json!(["pending", "paid", "shipped", "delivered", "cancelled"]),
+        ),
+        Seed::new("total", "number", "Total", "Order total in dollars"),
+        Seed::new(
+            "discount_percent",
+            "number",
+            "Discount",
+            "Percentage taken off the total",
+        ),
+        Seed::new("placed_at", "datetime", "Placed at", "When the order was placed"),
+        Seed::new("paid", "boolean", "Paid", "Whether payment cleared"),
+        Seed::new("notes", "text", "Notes", "Internal remarks"),
+        // Tickets
+        Seed::new("subject", "string", "Subject", "What the ticket is about"),
+        Seed::new("details", "text", "Details", "Full problem description"),
+        Seed::choice(
+            "priority",
+            "Priority",
+            "How urgent the ticket is",
+            json!(["low", "medium", "high", "urgent"]),
+        ),
+        Seed::relation(
+            "assignee_id",
+            "Assignee",
+            "The user working the ticket",
+            "auth_users",
+            "assignee",
+        ),
+        Seed::new("due_at", "datetime", "Due at", "When a response is owed"),
+        Seed::new("estimate_hours", "number", "Estimate", "Expected effort in hours"),
+        Seed::new("tags", "json", "Tags", "Labels attached to the ticket"),
+        Seed::new("resolved", "boolean", "Resolved", "Whether the ticket is closed"),
     ];
 
     let existing = Field::live_names().await?;

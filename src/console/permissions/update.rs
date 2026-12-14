@@ -5,9 +5,9 @@ use laravel::{
 
 use crate::actions::permissions::{self, Rules};
 use crate::actions::resources::optional_description;
-use crate::models::Permission;
+use crate::models::{Permission, Resource};
 
-use super::{parse_fields_csv, parse_optional_json_array, pick_permission_id};
+use super::{ask_fields, parse_optional_json_array, pick_permission_id};
 
 /// Update a permission's fields, filters, or checks.
 #[command("permissions:update")]
@@ -34,19 +34,8 @@ pub async fn update_permission(
         .first_or_fail()
         .await?;
 
-    let current_fields = permission.field_names().unwrap_or_default().join(",");
-
-    let fields_raw = console
-        .ask("Fields (comma-separated, or [] for none)")
-        .default(if current_fields.is_empty() {
-            "[]".to_string()
-        } else {
-            current_fields
-        })
-        .required(true)
-        .await?;
-
-    let field_names = parse_fields_csv(&fields_raw).map_err(laravel::Error::msg)?;
+    let resource = Resource::find_live_or_fail(permission.resource_id).await?;
+    let field_names = ask_fields(console, &resource, &permission.field_names().unwrap_or_default()).await?;
 
     let filters_default = permission
         .filters

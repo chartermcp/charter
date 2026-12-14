@@ -1,12 +1,16 @@
 //! An OpenAPI 3.1 document for the enabled `/v1` resources, built from the live registry.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use super::query::{self, Column, Op, SystemColumn};
 use crate::support::registry::{FieldDef, FieldKind, OnDelete, Relation, ResourceDef};
+
+const EXAMPLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
+const EXAMPLE_TIMESTAMP: &str = "2020-01-01T00:00:00Z";
 
 /// The OpenAPI document for `resources`. Disabled resources are left out.
 #[must_use]
@@ -16,27 +20,32 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
     enabled.extend(resources.iter().copied().filter(|resource| resource.enabled));
     enabled.sort_by(|left, right| left.name.cmp(&right.name));
 
+    let names = resource_names(&enabled);
     let mut paths = Map::with_capacity(enabled.len() * 2);
     let mut tags = Vec::with_capacity(enabled.len());
     let mut schemas = shared_schemas();
 
-    for resource in enabled {
-        tags.push(tag(resource));
-        schemas.extend(resource_schemas(resource));
+    for (resource, names) in enabled.iter().zip(&names) {
+        tags.push(tag(resource, names));
+        schemas.extend(resource_schemas(resource, names));
 
         let mut collection = Map::new();
-        collection.insert("get".into(), list_operation(resource));
+        collection.insert("get".into(), list_operation(resource, names));
         if !resource.read_only {
-            collection.insert("post".into(), create_operation(resource));
+            collection.insert("post".into(), create_operation(resource, names));
         }
         paths.insert(format!("/v1/{}", resource.name), Value::Object(collection));
 
         let mut item = Map::new();
-        item.insert("get".into(), show_operation(resource));
+        item.insert(
+            "parameters".into(),
+            json!([{ "$ref": "#/components/parameters/RecordId" }]),
+        );
+        item.insert("get".into(), get_operation(resource, names));
         if !resource.read_only {
-            item.insert("put".into(), replace_operation(resource));
-            item.insert("patch".into(), patch_operation(resource));
-            item.insert("delete".into(), delete_operation(resource));
+            item.insert("put".into(), replace_operation(resource, names));
+            item.insert("patch".into(), patch_operation(resource, names));
+            item.insert("delete".into(), delete_operation(resource, names));
         }
         paths.insert(format!("/v1/{}/{{id}}", resource.name), Value::Object(item));
     }
@@ -46,18 +55,26 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
         "info": {
             "title": "Charter",
             "version": env!("CARGO_PKG_VERSION"),
+            "description": "Charter's HTTP API returns JSON:API documents.",
         },
-        "servers": [{ "url": base }],
+        "servers": [{
+            "url": base,
+            "description": "This Charter server"
+        }],
         "tags": tags,
         "paths": paths,
         "components": {
             "securitySchemes": {
-                "bearer": {
+                "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
                     "description": "Access token sent as `Authorization: Bearer`.",
                 }
             },
+            "parameters": {
+                "RecordId": id_parameter(),
+            },
+            "responses": shared_responses(),
             "schemas": schemas,
         }
     })
@@ -79,9 +96,117 @@ pub(crate) fn catalog(base: &str) -> Value {
     })
 }
 
-fn tag(resource: &ResourceDef) -> Value {
+/// OpenAPI names for one resource. `singular_pascal` is the raw resource name when two resources
+/// singularize to the same token.
+struct Names {
+    plural_pascal: String,
+    singular_pascal: String,
+    label_plural: String,
+    label_singular: String,
+}
+
+impl Names {
+    fn new(plural: &str, singular: &str) -> Self {
+        Self {
+            plural_pascal: to_pascal(plural),
+            singular_pascal: to_pascal(singular),
+            label_plural: plural.replace('_', " "),
+            label_singular: singular.replace('_', " "),
+        }
+    }
+
+    fn schema(&self, suffix: &str) -> String {
+        format!("{}{suffix}", self.singular_pascal)
+    }
+
+    fn singular_phrase(&self) -> String {
+        format!("{} {}", article(&self.label_singular), self.label_singular)
+    }
+}
+
+fn resource_names(resources: &[&ResourceDef]) -> Vec<Names> {
+    let singulars = resources
+        .iter()
+        .map(|resource| to_singular(&resource.name))
+        .collect::<Vec<_>>();
+
+    let mut counts = HashMap::<&str, usize>::with_capacity(singulars.len());
+    for singular in &singulars {
+        *counts.entry(singular).or_default() += 1;
+    }
+
+    resources
+        .iter()
+        .zip(&singulars)
+        .map(|(resource, singular)| {
+            // `post` and `posts` both singularize to `post` ...
+            let singular = if counts[singular.as_str()] > 1 {
+                resource.name.as_str()
+            } else {
+                singular.as_str()
+            };
+            Names::new(&resource.name, singular)
+        })
+        .collect()
+}
+
+/// `todos` → `todo`, `blog_posts` → `blog_post`, `categories` → `category`, `statuses` → `status`.
+fn to_singular(name: &str) -> String {
+    if let Some(stem) = name.strip_suffix("ies") {
+        if !stem.is_empty() {
+            return format!("{stem}y");
+        }
+    }
+
+    if let Some(stem) = name.strip_suffix("es") {
+        if !stem.is_empty() && ends_with_sibilant(stem) {
+            return stem.to_string();
+        }
+    }
+
+    if !name.ends_with("ss") {
+        if let Some(stem) = name.strip_suffix('s') {
+            if !stem.is_empty() {
+                return stem.to_string();
+            }
+        }
+    }
+
+    name.to_string()
+}
+
+fn ends_with_sibilant(stem: &str) -> bool {
+    stem.ends_with('s') || stem.ends_with('x') || stem.ends_with('z') || stem.ends_with("ch") || stem.ends_with("sh")
+}
+
+fn to_pascal(name: &str) -> String {
+    let mut pascal = String::with_capacity(name.len());
+    let mut boundary = true;
+    for character in name.chars() {
+        if character == '_' {
+            boundary = true;
+            continue;
+        }
+        if boundary {
+            pascal.push(character.to_ascii_uppercase());
+            boundary = false;
+        } else {
+            pascal.push(character);
+        }
+    }
+    pascal
+}
+
+fn article(label: &str) -> &'static str {
+    match label.as_bytes().first() {
+        Some(b'a' | b'e' | b'i' | b'o' | b'u') => "an",
+        _ => "a",
+    }
+}
+
+fn tag(resource: &ResourceDef, names: &Names) -> Value {
     let mut tag = Map::new();
-    tag.insert("name".into(), json!(resource.name));
+    tag.insert("name".into(), json!(names.plural_pascal));
     if let Some(description) = &resource.description {
         tag.insert("description".into(), json!(description));
     }
@@ -91,10 +216,18 @@ fn tag(resource: &ResourceDef) -> Value {
 fn shared_schemas() -> Map<String, Value> {
     let mut schemas = Map::with_capacity(3);
     schemas.insert(
-        "Meta".into(),
+        "PaginationMeta".into(),
         json!({
             "type": "object",
+            "description": "Page size, offset, and totals for a collection.",
             "required": ["limit", "offset", "total", "pages", "currentPage"],
+            "examples": [{
+                "limit": query::DEFAULT_LIMIT,
+                "offset": 0,
+                "total": 1,
+                "pages": 1,
+                "currentPage": 1
+            }],
             "properties": {
                 "limit": { "type": "integer" },
                 "offset": { "type": "integer" },
@@ -105,10 +238,12 @@ fn shared_schemas() -> Map<String, Value> {
         }),
     );
     schemas.insert(
-        "Error".into(),
+        "JsonApiError".into(),
         json!({
             "type": "object",
+            "description": "One JSON:API error.",
             "required": ["status", "code", "title", "detail"],
+            "examples": [error_example()],
             "properties": {
                 "status": { "type": "string", "description": "HTTP status code, as a string." },
                 "code": { "type": "string" },
@@ -126,14 +261,16 @@ fn shared_schemas() -> Map<String, Value> {
         }),
     );
     schemas.insert(
-        "Errors".into(),
+        "ErrorDocument".into(),
         json!({
             "type": "object",
+            "description": "A list of JSON:API errors.",
             "required": ["errors"],
+            "examples": [{ "errors": [error_example()] }],
             "properties": {
                 "errors": {
                     "type": "array",
-                    "items": { "$ref": "#/components/schemas/Error" }
+                    "items": { "$ref": "#/components/schemas/JsonApiError" }
                 }
             }
         }),
@@ -141,71 +278,131 @@ fn shared_schemas() -> Map<String, Value> {
     schemas
 }
 
-fn resource_schemas(resource: &ResourceDef) -> Map<String, Value> {
-    let name = &resource.name;
-    let mut schemas = Map::with_capacity(9);
-    schemas.insert(format!("{name}_attributes"), attributes(resource, Attrs::Response));
-    schemas.insert(format!("{name}_write_attributes"), attributes(resource, Attrs::Write));
-    schemas.insert(format!("{name}_patch_attributes"), attributes(resource, Attrs::Patch));
+fn error_example() -> Value {
+    json!({
+        "status": "404",
+        "code": "not_found",
+        "title": "Not found",
+        "detail": "Record not found."
+    })
+}
+
+fn resource_schemas(resource: &ResourceDef, names: &Names) -> Map<String, Value> {
+    let one = names.singular_phrase();
+    let label = &names.label_singular;
+    let attributes_name = names.schema("Attributes");
+    let write_name = names.schema("WriteAttributes");
+    let patch_name = names.schema("PatchAttributes");
+    let create = format!("Create{}", names.singular_pascal);
+    let replace = format!("Replace{}", names.singular_pascal);
+    let update = format!("Update{}", names.singular_pascal);
+
+    let mut schemas = Map::with_capacity(12);
     schemas.insert(
-        format!("{name}_resource"),
-        json!({
-            "type": "object",
-            "required": ["type", "id", "attributes"],
-            "properties": {
-                "type": { "const": name },
-                "id": { "type": "string", "format": "uuid" },
-                "attributes": { "$ref": format!("#/components/schemas/{name}_attributes") }
-            }
-        }),
-    );
-    schemas.insert(
-        format!("{name}_document"),
-        json!({
-            "type": "object",
-            "required": ["data"],
-            "properties": {
-                "data": { "$ref": format!("#/components/schemas/{name}_resource") }
-            }
-        }),
-    );
-    schemas.insert(
-        format!("{name}_collection"),
-        json!({
-            "type": "object",
-            "required": ["data", "meta"],
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": { "$ref": format!("#/components/schemas/{name}_resource") }
-                },
-                "meta": { "$ref": "#/components/schemas/Meta" }
-            }
-        }),
-    );
-    schemas.insert(
-        format!("{name}_create"),
-        write_document(
-            name,
-            &format!("{name}_write_attributes"),
-            needs_attributes(resource),
-            false,
+        attributes_name.clone(),
+        with_description(
+            attributes(resource, Attrs::Response),
+            format!("Fields returned for {one}."),
         ),
     );
     schemas.insert(
-        format!("{name}_replace"),
-        write_document(
-            name,
-            &format!("{name}_write_attributes"),
-            needs_attributes(resource),
-            true,
+        write_name.clone(),
+        with_description(
+            attributes(resource, Attrs::Write),
+            format!("Fields accepted when creating or replacing {one}."),
+        ),
+    );
+    schemas.insert(patch_name.clone(), attributes(resource, Attrs::Patch));
+    schemas.insert(
+        names.singular_pascal.clone(),
+        with_description(
+            json!({
+                "type": "object",
+                "required": ["type", "id", "attributes"],
+                "properties": {
+                    "type": { "const": resource.name },
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "examples": [EXAMPLE_UUID]
+                    },
+                    "attributes": { "$ref": format!("#/components/schemas/{attributes_name}") }
+                }
+            }),
+            format!("One {label} record."),
         ),
     );
     schemas.insert(
-        format!("{name}_patch"),
-        write_document(name, &format!("{name}_patch_attributes"), true, true),
+        names.schema("Document"),
+        with_description(
+            json!({
+                "type": "object",
+                "required": ["data"],
+                "properties": {
+                    "data": { "$ref": format!("#/components/schemas/{}", names.singular_pascal) }
+                }
+            }),
+            format!("A document containing one {label} record."),
+        ),
+    );
+    schemas.insert(
+        names.schema("Collection"),
+        with_description(
+            json!({
+                "type": "object",
+                "required": ["data", "meta"],
+                "properties": {
+                    "data": {
+                        "type": "array",
+                        "items": { "$ref": format!("#/components/schemas/{}", names.singular_pascal) }
+                    },
+                    "meta": { "$ref": "#/components/schemas/PaginationMeta" }
+                }
+            }),
+            format!("A page of {}.", names.label_plural),
+        ),
+    );
+    schemas.insert(
+        create.clone(),
+        with_description(
+            data_object(&resource.name, &write_name, needs_attributes(resource), false),
+            format!("Data sent when creating {one}."),
+        ),
+    );
+    schemas.insert(
+        format!("{create}Request"),
+        with_description(request_document(&create), format!("Request body for creating {one}.")),
+    );
+    schemas.insert(
+        replace.clone(),
+        with_description(
+            data_object(&resource.name, &write_name, needs_attributes(resource), true),
+            format!("Data sent when replacing {one}."),
+        ),
+    );
+    schemas.insert(
+        format!("{replace}Request"),
+        with_description(request_document(&replace), format!("Request body for replacing {one}.")),
+    );
+    schemas.insert(
+        update.clone(),
+        with_description(
+            data_object(&resource.name, &patch_name, true, true),
+            format!("Data sent when updating {one}."),
+        ),
+    );
+    schemas.insert(
+        format!("{update}Request"),
+        with_description(request_document(&update), format!("Request body for updating {one}.")),
     );
     schemas
+}
+
+fn with_description(mut schema: Value, description: String) -> Value {
+    if let Some(object) = schema.as_object_mut() {
+        object.insert("description".into(), Value::String(description));
+    }
+    schema
 }
 
 #[derive(Clone, Copy)]
@@ -233,7 +430,8 @@ fn attributes(resource: &ResourceDef, mode: Attrs) -> Value {
                 json!({
                     "type": "string",
                     "format": "date-time",
-                    "readOnly": true
+                    "readOnly": true,
+                    "examples": [EXAMPLE_TIMESTAMP]
                 }),
             );
             required.push(json!(name));
@@ -265,7 +463,7 @@ fn needs_attributes(resource: &ResourceDef) -> bool {
         .any(|field| field.required && field.default_value.is_none())
 }
 
-fn write_document(resource: &str, attributes: &str, require_attributes: bool, with_id: bool) -> Value {
+fn data_object(resource: &str, attributes: &str, require_attributes: bool, with_id: bool) -> Value {
     let mut properties = Map::new();
     properties.insert("type".into(), json!({ "const": resource }));
     if with_id {
@@ -274,7 +472,8 @@ fn write_document(resource: &str, attributes: &str, require_attributes: bool, wi
             json!({
                 "type": "string",
                 "format": "uuid",
-                "description": "Must match the id in the URL when sent."
+                "description": "Must match the id in the URL when sent.",
+                "examples": [EXAMPLE_UUID]
             }),
         );
     }
@@ -290,13 +489,17 @@ fn write_document(resource: &str, attributes: &str, require_attributes: bool, wi
 
     json!({
         "type": "object",
+        "required": required,
+        "properties": properties
+    })
+}
+
+fn request_document(data: &str) -> Value {
+    json!({
+        "type": "object",
         "required": ["data"],
         "properties": {
-            "data": {
-                "type": "object",
-                "required": required,
-                "properties": properties
-            }
+            "data": { "$ref": format!("#/components/schemas/{data}") }
         }
     })
 }
@@ -306,7 +509,14 @@ fn field_schema(field: &FieldDef, nullable: bool) -> Value {
 
     if field.to_many {
         core.insert("type".into(), json!("array"));
-        core.insert("items".into(), json!({ "type": "string", "format": "uuid" }));
+        core.insert(
+            "items".into(),
+            json!({
+                "type": "string",
+                "format": "uuid",
+                "examples": [EXAMPLE_UUID]
+            }),
+        );
     } else {
         match field.kind {
             FieldKind::String | FieldKind::Text => {
@@ -340,6 +550,7 @@ fn field_schema(field: &FieldDef, nullable: bool) -> Value {
     }
 
     apply_rules(&mut core, field);
+    add_field_example(&mut core, field);
 
     let mut extras = Map::new();
     if let Some(display) = &field.display_name {
@@ -359,6 +570,49 @@ fn field_schema(field: &FieldDef, nullable: bool) -> Value {
 
     core.extend(extras);
     Value::Object(core)
+}
+
+fn add_field_example(schema: &mut Map<String, Value>, field: &FieldDef) {
+    if field.to_many {
+        return;
+    }
+
+    match field.kind {
+        FieldKind::Boolean => {
+            schema.insert("examples".into(), json!([true]));
+        }
+        FieldKind::Datetime => insert_example(schema, EXAMPLE_TIMESTAMP),
+        FieldKind::Uuid | FieldKind::Relation => insert_example(schema, EXAMPLE_UUID),
+        FieldKind::Enum => {
+            if let Some(first) = field.enum_values.first() {
+                insert_example(schema, first);
+            }
+        }
+        FieldKind::String
+        | FieldKind::Text
+        | FieldKind::Number
+        | FieldKind::Timestamp
+        | FieldKind::Json
+        | FieldKind::Other => {}
+    }
+}
+
+/// Skip a stock example when a constraint would reject it.
+fn insert_example(schema: &mut Map<String, Value>, example: &str) {
+    if schema.contains_key("pattern") {
+        return;
+    }
+    if let Some(min) = schema.get("minLength").and_then(Value::as_u64) {
+        if (example.len() as u64) < min {
+            return;
+        }
+    }
+    if let Some(max) = schema.get("maxLength").and_then(Value::as_u64) {
+        if (example.len() as u64) > max {
+            return;
+        }
+    }
+    schema.insert("examples".into(), json!([example]));
 }
 
 fn apply_rules(schema: &mut Map<String, Value>, field: &FieldDef) {
@@ -448,26 +702,22 @@ fn relation_extension(relation: &Relation) -> Value {
     Value::Object(extension)
 }
 
-fn list_operation(resource: &ResourceDef) -> Value {
+fn list_operation(resource: &ResourceDef, names: &Names) -> Value {
     let description = list_description(resource);
 
-    let mut responses = error_responses(&[
-        (
-            "400",
-            "invalid_query_param, field_not_sortable, or field_not_searchable.",
-        ),
-        ("401", "unauthenticated."),
-        ("403", "forbidden."),
-    ]);
+    let mut responses = auth_responses(&[(
+        "400",
+        "invalid_query_param, field_not_sortable, or field_not_searchable.",
+    )]);
     responses.insert(
         "200".into(),
-        json_api("A page of records.", &format!("{}_collection", resource.name)),
+        json_api("A page of records.", &names.schema("Collection")),
     );
 
     json!({
-        "operationId": format!("list_{}", resource.name),
-        "tags": [resource.name],
-        "summary": format!("List {}", resource.name),
+        "operationId": format!("list{}", names.plural_pascal),
+        "tags": [names.plural_pascal],
+        "summary": format!("List {}", names.label_plural),
         "description": description,
         "security": security(resource),
         "parameters": list_parameters(resource),
@@ -494,127 +744,141 @@ fn list_description(resource: &ResourceDef) -> String {
     description
 }
 
-fn show_operation(resource: &ResourceDef) -> Value {
-    let mut responses = error_responses(&[
-        ("400", "invalid_query_param. A single record accepts `fields` only."),
-        ("401", "unauthenticated."),
-        ("403", "forbidden."),
-        ("404", "not_found."),
-    ]);
-    responses.insert(
-        "200".into(),
-        json_api("One record.", &format!("{}_document", resource.name)),
-    );
+fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
+    let mut responses = auth_responses(&[("400", "invalid_query_param. A single record accepts `fields` only.")]);
+    responses.insert("404".into(), ref_response("NotFound"));
+    responses.insert("200".into(), json_api("One record.", &names.schema("Document")));
 
     json!({
-        "operationId": format!("show_{}", resource.name),
-        "tags": [resource.name],
-        "summary": format!("Get one {}", resource.name),
+        "operationId": format!("get{}", names.singular_pascal),
+        "tags": [names.plural_pascal],
+        "summary": format!("Get {}", names.singular_phrase()),
+        "description": format!(
+            "Returns one {}. `fields` is the only accepted query parameter.",
+            names.label_singular
+        ),
         "security": security(resource),
-        "parameters": [id_parameter(), fields_parameter(resource)],
+        "parameters": [fields_parameter(resource)],
         "responses": responses,
     })
 }
 
-fn create_operation(resource: &ResourceDef) -> Value {
-    let mut responses = error_responses(&[
+fn create_operation(resource: &ResourceDef, names: &Names) -> Value {
+    let mut responses = auth_responses(&[
         ("400", "bad_request or invalid_json."),
-        ("401", "unauthenticated."),
-        ("403", "forbidden."),
         ("409", "type_mismatch or conflict."),
         ("422", "unknown_field, required, invalid_type, or invalid_value."),
     ]);
-    responses.insert("201".into(), created(resource));
+    responses.insert("201".into(), created(&resource.name, names));
 
     json!({
-        "operationId": format!("create_{}", resource.name),
-        "tags": [resource.name],
-        "summary": format!("Create a {}", resource.name),
+        "operationId": format!("create{}", names.singular_pascal),
+        "tags": [names.plural_pascal],
+        "summary": format!("Create {}", names.singular_phrase()),
+        "description": format!("Creates {}.", names.singular_phrase()),
         "security": security(resource),
-        "requestBody": body(&format!("{}_create", resource.name)),
+        "requestBody": body(&format!("Create{}Request", names.singular_pascal)),
         "responses": responses,
     })
 }
 
-fn replace_operation(resource: &ResourceDef) -> Value {
+fn replace_operation(resource: &ResourceDef, names: &Names) -> Value {
     let mut responses = write_responses();
-    responses.insert(
-        "200".into(),
-        json_api("Replaced record.", &format!("{}_document", resource.name)),
-    );
+    responses.insert("200".into(), json_api("Replaced record.", &names.schema("Document")));
 
     json!({
-        "operationId": format!("replace_{}", resource.name),
-        "tags": [resource.name],
-        "summary": format!("Replace a {}", resource.name),
+        "operationId": format!("replace{}", names.singular_pascal),
+        "tags": [names.plural_pascal],
+        "summary": format!("Replace {}", names.singular_phrase()),
         "description": "Replaces the record. Omitted fields without a default are cleared.",
         "security": security(resource),
-        "parameters": [id_parameter()],
-        "requestBody": body(&format!("{}_replace", resource.name)),
+        "requestBody": body(&format!("Replace{}Request", names.singular_pascal)),
         "responses": responses,
     })
 }
 
-fn patch_operation(resource: &ResourceDef) -> Value {
+fn patch_operation(resource: &ResourceDef, names: &Names) -> Value {
     let mut responses = write_responses();
-    responses.insert(
-        "200".into(),
-        json_api("Updated record.", &format!("{}_document", resource.name)),
-    );
+    responses.insert("200".into(), json_api("Updated record.", &names.schema("Document")));
 
     json!({
-        "operationId": format!("update_{}", resource.name),
-        "tags": [resource.name],
-        "summary": format!("Update a {}", resource.name),
+        "operationId": format!("update{}", names.singular_pascal),
+        "tags": [names.plural_pascal],
+        "summary": format!("Update {}", names.singular_phrase()),
         "description": "Merges the attributes sent. At least one attribute is required.",
         "security": security(resource),
-        "parameters": [id_parameter()],
-        "requestBody": body(&format!("{}_patch", resource.name)),
+        "requestBody": body(&format!("Update{}Request", names.singular_pascal)),
         "responses": responses,
     })
 }
 
-fn delete_operation(resource: &ResourceDef) -> Value {
-    let mut responses = error_responses(&[
-        ("401", "unauthenticated."),
-        ("403", "forbidden."),
-        ("404", "not_found."),
-    ]);
+fn delete_operation(resource: &ResourceDef, names: &Names) -> Value {
+    let mut responses = auth_responses(&[]);
+    responses.insert("404".into(), ref_response("NotFound"));
     responses.insert("204".into(), json!({ "description": "Deleted." }));
 
     json!({
-        "operationId": format!("delete_{}", resource.name),
-        "tags": [resource.name],
-        "summary": format!("Delete a {}", resource.name),
+        "operationId": format!("delete{}", names.singular_pascal),
+        "tags": [names.plural_pascal],
+        "summary": format!("Delete {}", names.singular_phrase()),
+        "description": format!("Deletes {}.", names.singular_phrase()),
         "security": security(resource),
-        "parameters": [id_parameter()],
         "responses": responses,
     })
 }
 
 fn write_responses() -> Map<String, Value> {
-    error_responses(&[
+    let mut responses = auth_responses(&[
         ("400", "bad_request or invalid_json."),
-        ("401", "unauthenticated."),
-        ("403", "forbidden."),
-        ("404", "not_found."),
         ("409", "type_mismatch or conflict."),
         ("422", "unknown_field, required, invalid_type, or invalid_value."),
-    ])
+    ]);
+    responses.insert("404".into(), ref_response("NotFound"));
+    responses
 }
 
-fn created(resource: &ResourceDef) -> Value {
+fn created(resource: &str, names: &Names) -> Value {
     json!({
         "description": "Created.",
         "headers": {
             "Location": {
-                "description": format!("`/v1/{}/{{id}}`", resource.name),
+                "description": format!("`/v1/{resource}/{{id}}`"),
                 "schema": { "type": "string" }
             }
         },
         "content": {
             "application/vnd.api+json": {
-                "schema": { "$ref": format!("#/components/schemas/{}_document", resource.name) }
+                "schema": { "$ref": format!("#/components/schemas/{}", names.schema("Document")) }
+            }
+        }
+    })
+}
+
+fn shared_responses() -> Map<String, Value> {
+    let mut responses = Map::with_capacity(3);
+    responses.insert("Unauthenticated".into(), error_body("unauthenticated."));
+    responses.insert("Forbidden".into(), error_body("forbidden."));
+    responses.insert("NotFound".into(), error_body("not_found."));
+    responses
+}
+
+fn auth_responses(entries: &[(&str, &str)]) -> Map<String, Value> {
+    let mut responses = error_responses(entries);
+    responses.insert("401".into(), ref_response("Unauthenticated"));
+    responses.insert("403".into(), ref_response("Forbidden"));
+    responses
+}
+
+fn ref_response(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/responses/{name}") })
+}
+
+fn error_body(description: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {
+            "application/vnd.api+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorDocument" }
             }
         }
     })
@@ -652,7 +916,7 @@ fn error_responses(entries: &[(&str, &str)]) -> Map<String, Value> {
                     "description": description,
                     "content": {
                         "application/vnd.api+json": {
-                            "schema": { "$ref": "#/components/schemas/Errors" }
+                            "schema": { "$ref": "#/components/schemas/ErrorDocument" }
                         }
                     }
                 }),
@@ -663,9 +927,9 @@ fn error_responses(entries: &[(&str, &str)]) -> Map<String, Value> {
 
 fn security(resource: &ResourceDef) -> Value {
     if resource.allow_anonymous_access {
-        json!([{ "bearer": [] }, {}])
+        json!([{ "bearerAuth": [] }, {}])
     } else {
-        json!([{ "bearer": [] }])
+        json!([{ "bearerAuth": [] }])
     }
 }
 
@@ -770,7 +1034,11 @@ fn id_parameter() -> Value {
         "in": "path",
         "required": true,
         "description": "Record id.",
-        "schema": { "type": "string", "format": "uuid" }
+        "schema": {
+            "type": "string",
+            "format": "uuid",
+            "examples": [EXAMPLE_UUID]
+        }
     })
 }
 
@@ -817,7 +1085,7 @@ fn op_description(op: Op) -> Cow<'static, str> {
 
 fn filter_schema(column: &Column, op: Op) -> Value {
     if matches!(op, Op::IsNull | Op::IsNotNull) {
-        return json!({ "type": "string", "enum": ["true", "1"] });
+        return json!({ "type": "string", "enum": ["true", "1"], "examples": ["true"] });
     }
     if matches!(op, Op::In | Op::Nin) {
         return json!({
@@ -827,16 +1095,22 @@ fn filter_schema(column: &Column, op: Op) -> Value {
     }
 
     match column {
-        Column::System(SystemColumn::Id) => json!({ "type": "string", "format": "uuid" }),
+        Column::System(SystemColumn::Id) => {
+            json!({ "type": "string", "format": "uuid", "examples": [EXAMPLE_UUID] })
+        }
         Column::System(SystemColumn::CreatedAt | SystemColumn::UpdatedAt) => {
-            json!({ "type": "string", "format": "date-time" })
+            json!({ "type": "string", "format": "date-time", "examples": [EXAMPLE_TIMESTAMP] })
         }
         Column::Field(field) => match field.kind {
-            FieldKind::Boolean => json!({ "type": "string", "enum": ["true", "false", "1", "0"] }),
+            FieldKind::Boolean => {
+                json!({ "type": "string", "enum": ["true", "false", "1", "0"], "examples": ["true"] })
+            }
             FieldKind::Number | FieldKind::Timestamp => json!({ "type": "string", "description": "A number." }),
-            FieldKind::Datetime => json!({ "type": "string", "format": "date-time" }),
+            FieldKind::Datetime => {
+                json!({ "type": "string", "format": "date-time", "examples": [EXAMPLE_TIMESTAMP] })
+            }
             FieldKind::Uuid | FieldKind::Relation if !field.to_many => {
-                json!({ "type": "string", "format": "uuid" })
+                json!({ "type": "string", "format": "uuid", "examples": [EXAMPLE_UUID] })
             }
             FieldKind::String
             | FieldKind::Text

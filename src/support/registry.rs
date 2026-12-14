@@ -60,7 +60,15 @@ impl ResourceDef {
         }
 
         let permissions = self.permissions_for(action, role_ids);
-        let grant = (!permissions.is_empty()).then(|| Arc::new(authz::merge(&permissions)));
+        let grant = (!permissions.is_empty()).then(|| {
+            let mut resolved = authz::merge(&permissions);
+
+            if authz::grants_all_fields(&resolved.fields) {
+                resolved.fields = self.fields.iter().map(|field| field.name.clone()).collect();
+            }
+
+            Arc::new(resolved)
+        });
 
         self.grants
             .write()

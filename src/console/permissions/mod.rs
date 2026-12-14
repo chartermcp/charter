@@ -5,8 +5,8 @@ use laravel::str::Uuid;
 
 use crate::console::picker::{Entry, pick};
 use crate::console::{resources, roles};
-use crate::models::{Permission, Resource, Role};
-use crate::support::authz::Action;
+use crate::models::{Field, Permission, Resource, Role};
+use crate::support::authz::{self, Action};
 
 use crate::actions::permissions::{parse_fields_csv, parse_optional_json_array};
 
@@ -84,6 +84,49 @@ async fn pick_action(console: &mut Console, current: Option<Action>) -> laravel:
 
     raw.parse::<Action>()
         .map_err(|error| laravel::Error::msg(error.to_string()))
+}
+
+/// Fields on `resource` this permission should include.
+///
+/// An empty selection means none. `all` grants every field on the resource, including ones added later.
+async fn ask_fields(console: &mut Console, resource: &Resource, current: &[String]) -> laravel::Result<Vec<String>> {
+    let fields = resource
+        .fields()
+        .query()
+        .filter(Field::deleted_at.is_null())
+        .order_by(Field::name)
+        .get()
+        .await?;
+
+    if fields.is_empty() {
+        console.info("No fields found on this resource.");
+        return Ok(Vec::new());
+    }
+
+    let mut choices = Vec::with_capacity(fields.len() + 1);
+    choices.push(Choice::new(authz::ALL_FIELDS.to_string(), "all").hint("Every field on this resource"));
+    choices.extend(fields.iter().map(|field| {
+        Choice::new(field.name.clone(), field.name.as_str())
+            .hint(field.display_name.as_deref().unwrap_or(field.field_type.as_str()))
+    }));
+
+    let defaults = if authz::grants_all_fields(current) {
+        vec![authz::ALL_FIELDS.to_string()]
+    } else {
+        fields
+            .iter()
+            .filter(|field| current.iter().any(|name| name == &field.name))
+            .map(|field| field.name.clone())
+            .collect()
+    };
+
+    let selected = console.multiselect("Fields", choices).default(defaults).await?;
+
+    if authz::grants_all_fields(&selected) {
+        return Ok(vec![authz::ALL_FIELDS.to_string()]);
+    }
+
+    Ok(selected)
 }
 
 async fn pick_permission_id(

@@ -135,6 +135,33 @@ async fn unknown_disabled_and_malformed_targets_are_not_found(app: Application) 
 }
 
 #[laravel::test]
+async fn an_all_fields_grant_allows_every_field_on_the_resource(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &[]).await?;
+
+    for action in [Action::Read, Action::Create] {
+        api.role
+            .give_permission_to(&api.resource, action, vec!["*".to_string()], None, None, None)
+            .await?;
+    }
+
+    app::support::registry::invalidate().await?;
+
+    app.get("/v1/posts?fields=body,views")
+        .token(&api.token)
+        .await
+        .assert_ok();
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .json(json!({ "data": { "type": "posts", "attributes": { "title": "Hello", "body": "secret", "views": 4 } } }))
+        .await
+        .assert_created()
+        .assert_json(json!({ "data": { "attributes": { "title": "Hello", "body": "secret", "views": 4 } } }));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn fields_outside_the_role_are_refused_when_reading_and_writing(app: Application) -> laravel::Result<()> {
     let api = posts(
         &app,

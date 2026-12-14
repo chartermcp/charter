@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use laravel::str::Uuid;
 use serde_json::Value;
 
-use crate::models::{Permission, Role, User};
+use crate::models::{Field, Permission, Resource, Role, User};
 
 use super::error::AuthzError;
-use super::parse::{parse_checks, parse_fields, parse_filters};
+use super::parse::{grants_all_fields, parse_checks, parse_fields, parse_filters};
 use super::types::{Action, Check, Filter};
 
 /// Claim bag resolved for filters and checks. Today only `id` is supported.
@@ -69,9 +69,34 @@ pub async fn resolve_for_user(
         return Ok(None);
     }
 
-    merge_permissions(&permissions)
-        .map(Some)
-        .map_err(|error| laravel::Error::msg(error.to_string()))
+    let resolved = merge_permissions(&permissions).map_err(|error| laravel::Error::msg(error.to_string()))?;
+
+    Ok(Some(expand_all_fields(resolved, resource_id).await?))
+}
+
+/// Turn an all-fields grant into the resource's current field names.
+async fn expand_all_fields(mut resolved: ResolvedPermission, resource_id: Uuid) -> laravel::Result<ResolvedPermission> {
+    if !grants_all_fields(&resolved.fields) {
+        return Ok(resolved);
+    }
+
+    let resource = Resource::query()
+        .filter(Resource::id.eq(resource_id))
+        .first_or_fail()
+        .await?;
+
+    resolved.fields = resource
+        .fields()
+        .query()
+        .filter(Field::deleted_at.is_null())
+        .order_by(Field::name)
+        .get()
+        .await?
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
+
+    Ok(resolved)
 }
 
 fn merge_permissions(permissions: &[Permission]) -> Result<ResolvedPermission, AuthzError> {

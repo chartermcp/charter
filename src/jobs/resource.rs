@@ -12,38 +12,41 @@ pub struct ProcessResource {
 #[job]
 impl ProcessResource {
     async fn handle(self) -> laravel::Result<()> {
-        let connection = db::default_connection()?;
-
-        if connection.schema().has_table(&self.resource.name).await? {
-            tracing::info!(
-                id = %self.resource.id,
-                name = %self.resource.name,
-                "Resource table already exists"
-            );
-            return Ok(());
-        }
-
-        connection
-            .schema()
-            .create(&self.resource.name, |table| {
-                table.uuid("id").primary();
-                table.timestamps();
-                table.soft_deletes();
-                table.jsonb("data");
-                table.index("deleted_at");
-                table.index("created_at");
-                table.index("data").algorithm("gin");
-            })
-            .await?;
+        let created = create_table(&self.resource.name).await?;
 
         tracing::info!(
             id = %self.resource.id,
             name = %self.resource.name,
-            "Resource table created"
+            created,
+            "Resource table ready"
         );
 
         Ok(())
     }
+}
+
+/// Create the data table behind a resource unless it exists. Returns whether it was created.
+pub async fn create_table(name: &str) -> laravel::Result<bool> {
+    let connection = db::default_connection()?;
+
+    if connection.schema().has_table(name).await? {
+        return Ok(false);
+    }
+
+    connection
+        .schema()
+        .create(name, |table| {
+            table.uuid("id").primary();
+            table.timestamps();
+            table.soft_deletes();
+            table.jsonb("data");
+            table.index("deleted_at");
+            table.index("created_at");
+            table.index("data").algorithm("gin");
+        })
+        .await?;
+
+    Ok(true)
 }
 
 #[derive(Queueable)]
