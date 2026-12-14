@@ -43,6 +43,7 @@ async fn updating_a_user_may_keep_their_own_email_and_password(app: Application)
         .expects_question("Name of the user", "Renamed")
         .expects_question("Email address", "ada@example.com")
         .expects_confirmation("Change the password?", false)
+        .expects_confirmation("Create a new role?", false)
         .expects_confirmation("Update user `ada@example.com`?", true)
         .await
         .assert_successful();

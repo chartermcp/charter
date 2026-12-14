@@ -17,16 +17,18 @@ pub async fn assign_role(
 ) -> laravel::Result<()> {
     let role_id = match role_id {
         Some(role_id) => role_id,
-        None => {
-            let roles = Role::all_live().await?;
-
-            if roles.is_empty() {
-                console.error("No roles found.");
-                return Ok(());
+        None => match super::prompt_for_missing_roles(console).await? {
+            super::RoleSource::Existing(roles) => {
+                pick_role_id(console, "Which role would you like to assign?", roles).await?
             }
+            super::RoleSource::Prompted(roles) => {
+                let Some(role) = roles.into_iter().next() else {
+                    return Ok(());
+                };
 
-            pick_role_id(console, "Which role would you like to assign?", roles).await?
-        }
+                role.id
+            }
+        },
     };
 
     let role = Role::find_live_or_fail(role_id).await?;

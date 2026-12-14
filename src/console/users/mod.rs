@@ -133,12 +133,13 @@ async fn ask_password(console: &mut Console) -> laravel::Result<String> {
 }
 
 /// Asks which roles the user should hold, re-checking each against the database.
+///
+/// When none exist, offers to create one and uses it if the user does.
 async fn ask_roles(console: &mut Console, current: &[Uuid]) -> laravel::Result<Vec<Role>> {
-    let roles = Role::all_live().await?;
-
-    if roles.is_empty() {
-        return Ok(Vec::new());
-    }
+    let roles = match super::roles::prompt_for_missing_roles(console).await? {
+        super::roles::RoleSource::Prompted(roles) => return Ok(roles),
+        super::roles::RoleSource::Existing(roles) => roles,
+    };
 
     let choices = roles
         .iter()

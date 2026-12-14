@@ -32,10 +32,38 @@ async fn creating_a_user_via_prompts_persists_it_with_roles(app: Application) ->
 }
 
 #[laravel::test]
+async fn creating_a_user_with_no_roles_can_create_one_and_assign_it(app: Application) -> laravel::Result<()> {
+    app.command("users:create")
+        .expects_question("Name of the user", "Ada Lovelace")
+        .expects_question("Email address", "ada@example.com")
+        .expects_password("Password", "correct-horse")
+        .expects_password("Confirm password", "correct-horse")
+        .expects_confirmation("Create a new role?", true)
+        .expects_question("Name of the role", "editor")
+        .expects_question("Description of the role", "")
+        .expects_confirmation("Create role `editor`?", true)
+        .expects_confirmation("Create user `ada@example.com`?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Role editor created successfully")
+        .assert_error_output_contains("User ada@example.com created successfully");
+
+    let user = User::query()
+        .filter(User::email.eq("ada@example.com"))
+        .first_or_fail()
+        .await?;
+
+    assert!(user.has_role("editor").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn creating_a_user_with_arguments_skips_those_prompts(app: Application) -> laravel::Result<()> {
     app.command("users:create 'Grace Hopper' grace@example.com")
         .expects_password("Password", "correct-horse")
         .expects_password("Confirm password", "correct-horse")
+        .expects_confirmation("Create a new role?", false)
         .expects_confirmation("Create user `grace@example.com`?", true)
         .await
         .assert_successful();
@@ -96,6 +124,7 @@ async fn declining_the_confirmation_creates_nothing(app: Application) -> laravel
     app.command("users:create Ada ada@example.com")
         .expects_password("Password", "correct-horse")
         .expects_password("Confirm password", "correct-horse")
+        .expects_confirmation("Create a new role?", false)
         .expects_confirmation("Create user `ada@example.com`?", false)
         .await
         .assert_successful();

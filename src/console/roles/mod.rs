@@ -60,3 +60,30 @@ pub(super) async fn pick_role_id(console: &mut Console, prompt: &str, roles: Vec
     )
     .await
 }
+
+/// Roles a command can use, after offering to create the first one when none exist.
+pub(super) enum RoleSource {
+    /// At least one role already existed. The caller should ask which to use.
+    Existing(Vec<Role>),
+    /// None existed. Holds roles created from the prompt, or is empty when the user declines.
+    Prompted(Vec<Role>),
+}
+
+/// Loads live roles, offering to create one when the table is empty.
+///
+/// Declining leaves the list empty so non-interactive runs never start a create flow.
+pub(super) async fn prompt_for_missing_roles(console: &mut Console) -> laravel::Result<RoleSource> {
+    let roles = Role::all_live().await?;
+
+    if !roles.is_empty() {
+        return Ok(RoleSource::Existing(roles));
+    }
+
+    if !crate::console::offer_to_create(console, "role", "roles").await? {
+        return Ok(RoleSource::Prompted(Vec::new()));
+    }
+
+    create::create_role(None, None, console).await?;
+
+    Ok(RoleSource::Prompted(Role::all_live().await?))
+}
