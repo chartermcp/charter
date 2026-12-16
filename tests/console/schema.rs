@@ -100,7 +100,15 @@ async fn identifier_validation_accepts_docs_compliant_names(_app: Application) -
 
 #[laravel::test]
 async fn reserved_resource_names_are_refused(_app: Application) -> laravel::Result<()> {
-    for name in ["users", "Users", "sessions", "jobs", "migrations", "auth_users"] {
+    for name in [
+        "users",
+        "Users",
+        "sessions",
+        "jobs",
+        "migrations",
+        "auth_users",
+        "errors",
+    ] {
         let error = names::validate_resource_name(name).expect_err(name);
 
         assert!(error.contains("reserved"), "{name}: {error}");

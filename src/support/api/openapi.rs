@@ -333,9 +333,21 @@ fn error_example() -> Value {
     json!({
         "status": "404",
         "code": "not_found",
-        "title": "Not found",
-        "detail": "Record not found."
+        "title": "Not Found",
+        "detail": "No posts record matched that id"
     })
+}
+
+fn error_document(status: &str, code: &str, title: &str, detail: &str, source: Option<Value>) -> Value {
+    let mut error = Map::with_capacity(5);
+    error.insert("status".into(), json!(status));
+    error.insert("code".into(), json!(code));
+    error.insert("title".into(), json!(title));
+    error.insert("detail".into(), json!(detail));
+    if let Some(source) = source {
+        error.insert("source".into(), source);
+    }
+    json!({ "errors": [Value::Object(error)] })
 }
 
 fn resource_schemas(resource: &ResourceDef, names: &Names) -> Map<String, Value> {
@@ -757,7 +769,7 @@ fn list_operation(resource: &ResourceDef, names: &Names) -> Value {
     let description = list_description(resource);
 
     let mut responses = auth_responses(&[(
-        "400",
+        ErrorCode::BadRequest,
         "invalid_query_param, field_not_sortable, or field_not_searchable.",
     )]);
     responses.insert(
@@ -796,7 +808,10 @@ pub(crate) fn list_description(resource: &ResourceDef) -> String {
 }
 
 fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
-    let mut responses = auth_responses(&[("400", "invalid_query_param. A single record accepts `fields` only.")]);
+    let mut responses = auth_responses(&[(
+        ErrorCode::BadRequest,
+        "invalid_query_param. A single record accepts `fields` only.",
+    )]);
     responses.insert("404".into(), ref_response("NotFound"));
     responses.insert("200".into(), json_api("One record.", &names.schema("Document")));
 
@@ -816,9 +831,12 @@ fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
 
 fn create_operation(resource: &ResourceDef, names: &Names) -> Value {
     let mut responses = auth_responses(&[
-        ("400", "bad_request or invalid_json."),
-        ("409", "type_mismatch or conflict."),
-        ("422", "unknown_field, required, invalid_type, or invalid_value."),
+        (ErrorCode::BadRequest, "bad_request or invalid_json."),
+        (ErrorCode::Conflict, "type_mismatch or conflict."),
+        (
+            ErrorCode::Unprocessable,
+            "unknown_field, required, invalid_type, or invalid_value.",
+        ),
     ]);
     responses.insert("201".into(), created(&resource.name, names));
 
@@ -880,9 +898,12 @@ fn delete_operation(resource: &ResourceDef, names: &Names) -> Value {
 
 fn write_responses() -> Map<String, Value> {
     let mut responses = auth_responses(&[
-        ("400", "bad_request or invalid_json."),
-        ("409", "type_mismatch or conflict."),
-        ("422", "unknown_field, required, invalid_type, or invalid_value."),
+        (ErrorCode::BadRequest, "bad_request or invalid_json."),
+        (ErrorCode::Conflict, "type_mismatch or conflict."),
+        (
+            ErrorCode::Unprocessable,
+            "unknown_field, required, invalid_type, or invalid_value.",
+        ),
     ]);
     responses.insert("404".into(), ref_response("NotFound"));
     responses
@@ -905,17 +926,115 @@ fn created(resource: &str, names: &Names) -> Value {
     })
 }
 
+#[derive(Clone, Copy)]
+enum ErrorCode {
+    BadRequest,
+    Unauthenticated,
+    Forbidden,
+    NotFound,
+    Conflict,
+    Unprocessable,
+}
+
+impl ErrorCode {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::BadRequest => "400",
+            Self::Unauthenticated => "401",
+            Self::Forbidden => "403",
+            Self::NotFound => "404",
+            Self::Conflict => "409",
+            Self::Unprocessable => "422",
+        }
+    }
+
+    fn example(self) -> Value {
+        match self {
+            Self::BadRequest => error_document(
+                "400",
+                "invalid_query_param",
+                "Bad Request",
+                "`_limit` must be a whole number from 1 to 1000",
+                Some(json!({ "parameter": "_limit" })),
+            ),
+            Self::Unauthenticated => error_document(
+                "401",
+                "unauthenticated",
+                "Unauthorized",
+                "send a credential as `Authorization: Bearer <token>`",
+                None,
+            ),
+            Self::Forbidden => error_document(
+                "403",
+                "forbidden",
+                "Forbidden",
+                "creating posts records is not allowed for your role",
+                None,
+            ),
+            Self::NotFound => error_document("404", "not_found", "Not Found", "No posts record matched that id", None),
+            Self::Conflict => error_document(
+                "409",
+                "conflict",
+                "Conflict",
+                "a posts record already holds that value for unique field(s) `slug`",
+                None,
+            ),
+            Self::Unprocessable => error_document(
+                "422",
+                "required",
+                "Unprocessable Entity",
+                "`title` is required",
+                Some(json!({ "pointer": "/data/attributes/title" })),
+            ),
+        }
+    }
+}
+
 fn shared_responses() -> Map<String, Value> {
-    let mut responses = Map::with_capacity(5);
-    responses.insert("Unauthenticated".into(), error_body("unauthenticated."));
-    responses.insert("Forbidden".into(), error_body("forbidden."));
-    responses.insert("NotFound".into(), error_body("not_found."));
-    responses.insert("Conflict".into(), error_body("conflict."));
-    responses.insert("UnprocessableEntity".into(), error_body("unprocessable_entity."));
+    let mut responses = Map::with_capacity(6);
+    responses.insert(
+        "BadRequest".into(),
+        error_body(
+            "The body is not JSON, it is not a JSON:API document, or a query parameter is invalid.",
+            ErrorCode::BadRequest,
+        ),
+    );
+    responses.insert(
+        "Unauthenticated".into(),
+        error_body(
+            "The bearer token is missing, invalid, expired, or revoked.",
+            ErrorCode::Unauthenticated,
+        ),
+    );
+    responses.insert(
+        "Forbidden".into(),
+        error_body(
+            "The caller's roles do not allow this action, or the resource is read-only.",
+            ErrorCode::Forbidden,
+        ),
+    );
+    responses.insert(
+        "NotFound".into(),
+        error_body(
+            "The resource does not exist, or no record has that id.",
+            ErrorCode::NotFound,
+        ),
+    );
+    responses.insert(
+        "Conflict".into(),
+        error_body(
+            "A unique value is already taken, or `data.type` / `data.id` does not match.",
+            ErrorCode::Conflict,
+        ),
+    );
+    responses.insert(
+        "UnprocessableEntity".into(),
+        error_body("A field value failed validation.", ErrorCode::Unprocessable),
+    );
     responses
 }
 
-fn auth_responses(entries: &[(&str, &str)]) -> Map<String, Value> {
+fn auth_responses(entries: &[(ErrorCode, &str)]) -> Map<String, Value> {
     let mut responses = error_responses(entries);
     responses.insert("401".into(), ref_response("Unauthenticated"));
     responses.insert("403".into(), ref_response("Forbidden"));
@@ -926,12 +1045,13 @@ fn ref_response(name: &str) -> Value {
     json!({ "$ref": format!("#/components/responses/{name}") })
 }
 
-fn error_body(description: &str) -> Value {
+fn error_body(description: &str, status: ErrorCode) -> Value {
     json!({
         "description": description,
         "content": {
             "application/vnd.api+json": {
-                "schema": { "$ref": "#/components/schemas/ErrorDocument" }
+                "schema": { "$ref": "#/components/schemas/ErrorDocument" },
+                "example": status.example(),
             }
         }
     })
@@ -959,22 +1079,10 @@ fn body(schema: &str) -> Value {
     })
 }
 
-fn error_responses(entries: &[(&str, &str)]) -> Map<String, Value> {
+fn error_responses(entries: &[(ErrorCode, &str)]) -> Map<String, Value> {
     entries
         .iter()
-        .map(|(status, description)| {
-            (
-                (*status).to_string(),
-                json!({
-                    "description": description,
-                    "content": {
-                        "application/vnd.api+json": {
-                            "schema": { "$ref": "#/components/schemas/ErrorDocument" }
-                        }
-                    }
-                }),
-            )
-        })
+        .map(|(status, description)| (status.as_str().to_string(), error_body(description, *status)))
         .collect()
 }
 
@@ -1204,6 +1312,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                                 }
                             }
                         },
+                        "400": { "$ref": "#/components/responses/BadRequest" },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
                         "422": { "$ref": "#/components/responses/UnprocessableEntity" },
                     }
@@ -1298,6 +1407,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                                 }
                             }
                         },
+                        "400": { "$ref": "#/components/responses/BadRequest" },
                         "403": { "$ref": "#/components/responses/Forbidden" },
                         "409": { "$ref": "#/components/responses/Conflict" },
                         "422": { "$ref": "#/components/responses/UnprocessableEntity" },
@@ -1352,6 +1462,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                         }
                     }
                 },
+                "400": { "$ref": "#/components/responses/BadRequest" },
                 "401": { "$ref": "#/components/responses/Unauthenticated" },
                 "409": { "$ref": "#/components/responses/Conflict" },
                 "422": { "$ref": "#/components/responses/UnprocessableEntity" },
@@ -1379,6 +1490,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     },
                     "responses": {
                         "204": { "description": "Password updated." },
+                        "400": { "$ref": "#/components/responses/BadRequest" },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
                         "422": { "$ref": "#/components/responses/UnprocessableEntity" },
                     }

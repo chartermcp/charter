@@ -96,6 +96,38 @@ async fn the_index_lists_enabled_resources(app: Application) -> laravel::Result<
 }
 
 #[laravel::test]
+async fn the_errors_page_documents_each_status(app: Application) {
+    // Act
+    let page = app.get("/docs/errors").await.assert_ok().assert_inertia();
+
+    // Assert
+    assert_eq!(page.page().component, "docs/Errors");
+    let statuses = page.prop("statuses").expect("statuses").as_array().expect("statuses");
+    let codes = statuses
+        .iter()
+        .map(|status| status["code"].as_str().expect("code"))
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["400", "401", "403", "404", "409", "422"]);
+
+    let unprocessable = statuses.iter().find(|status| status["code"] == "422").expect("422");
+    let example = unprocessable["example"].as_str().expect("example");
+    assert!(example.contains("\"pointer\": \"/data/attributes/title\""), "{example}");
+    assert!(example.contains("\"code\": \"required\""), "{example}");
+
+    let fields = page.prop("fields").expect("fields").as_array().expect("fields");
+    assert!(
+        fields
+            .iter()
+            .any(|field| field["name"] == "errors[].status" && field["required"] == true)
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|field| field["name"] == "errors[].source.pointer" && field["required"] == false)
+    );
+}
+
+#[laravel::test]
 async fn authentication_and_user_have_section_pages(app: Application) {
     // Act
     let auth = app.get("/docs/authentication").await.assert_ok().assert_inertia();
@@ -104,10 +136,50 @@ async fn authentication_and_user_have_section_pages(app: Application) {
     // Assert
     assert_eq!(auth.page().component, "docs/Section");
     assert_eq!(auth.prop("section.id"), Some(&json!("authentication")));
+    assert_eq!(auth.prop("object.title"), Some(&json!("The access token object")));
+    assert_eq!(auth.prop("nav.authentication.object"), Some(&json!(true)));
+    let fields = auth
+        .prop("object.fields")
+        .expect("object fields")
+        .as_array()
+        .expect("fields");
+    assert!(
+        fields
+            .iter()
+            .any(|field| field["name"] == "access_token" && field["required"] == true)
+    );
+    assert!(
+        auth.prop("object.example")
+            .and_then(Value::as_str)
+            .is_some_and(|example| example.contains("\"access_token\""))
+    );
     assert!(action(auth.prop("actions").expect("actions"), "issue-token").is_object());
 
     assert_eq!(user.page().component, "docs/Section");
     assert_eq!(user.prop("section.id"), Some(&json!("user")));
+    assert_eq!(user.prop("object.title"), Some(&json!("The user object")));
+    assert_eq!(user.prop("object.status"), Some(&json!(200)));
+    assert_eq!(user.prop("nav.user.object"), Some(&json!(true)));
+    let user_fields = user
+        .prop("object.fields")
+        .expect("user fields")
+        .as_array()
+        .expect("fields");
+    assert!(
+        user_fields
+            .iter()
+            .any(|field| field["name"] == "email" && field["required"] == true)
+    );
+    assert!(
+        user_fields
+            .iter()
+            .any(|field| field["name"] == "roles" && field["required"] == true)
+    );
+    assert!(
+        user.prop("object.example")
+            .and_then(Value::as_str)
+            .is_some_and(|example| example.contains("\"email\"") && example.contains("\"roles\""))
+    );
     assert_eq!(
         action(user.prop("actions").expect("actions"), "get")["href"],
         "/docs/user/get"

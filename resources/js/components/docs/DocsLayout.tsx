@@ -23,7 +23,7 @@ export function DocsLayout({
 
     return (
         <div className="min-h-svh overflow-x-clip bg-bg text-foreground">
-            <div className="px-4 py-2 sm:px-12">
+            <div className="px-4 py-2 sm:px-6 lg:px-8">
                 <div className="mx-auto w-full max-w-[1320px]">
                     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 bg-bg">
                         <button
@@ -58,7 +58,7 @@ export function DocsLayout({
                         )}
                     </header>
 
-                    <div className="lg:mt-4 lg:grid lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] lg:items-start lg:gap-12">
+                    <div className="lg:mt-2 lg:grid lg:grid-cols-[fit-content(14rem)_minmax(0,1fr)] lg:items-start lg:gap-10">
                         <aside className="sticky top-14 hidden h-[calc(100svh-3.5rem)] self-start overflow-y-auto lg:block">
                             <DocsNav nav={nav} active={active} />
                         </aside>

@@ -1,4 +1,4 @@
-//! `/docs`, `/docs/{section}`, and `/docs/{resource}/{action}`.
+//! `/docs`, `/docs/errors`, `/docs/{section}`, and `/docs/{resource}/{action}`.
 
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
@@ -7,6 +7,10 @@ use crate::support::api::docs as view;
 
 pub async fn index() -> laravel::Result<Page> {
     Ok(inertia::render("docs/Index", view::index().await?))
+}
+
+pub async fn errors() -> laravel::Result<Page> {
+    Ok(inertia::render("docs/Errors", view::errors().await?))
 }
 
 pub async fn show(Params(name): Params<String>) -> laravel::Result<Page> {

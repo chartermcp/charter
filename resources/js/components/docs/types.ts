@@ -11,6 +11,7 @@ export type DocsNavGroup = {
     id: string;
     label: string;
     href: string;
+    object: boolean;
     actions: DocsActionLink[];
 };
 
@@ -83,6 +84,14 @@ export type DocsIndexProps = {
     spec: { json: string; yaml: string } | null;
 };
 
+export type DocsSectionObject = {
+    title: string;
+    summary: string;
+    status: number;
+    fields: DocsField[];
+    example: string;
+};
+
 export type DocsSectionProps = {
     nav: DocsNav;
     section: {
@@ -92,6 +101,7 @@ export type DocsSectionProps = {
         intro: string;
         href: string;
     };
+    object: DocsSectionObject | null;
     actions: DocsActionLink[];
 };
 
@@ -125,8 +135,28 @@ export type DocsActionProps = {
     action: DocsAction;
 };
 
+export type DocsErrorField = {
+    name: string;
+    type: string;
+    required: boolean;
+    description: string | null;
+};
+
+export type DocsErrorStatus = {
+    code: string;
+    title: string;
+    summary: string;
+    example: string;
+};
+
+export type DocsErrorsProps = {
+    nav: DocsNav;
+    fields: DocsErrorField[];
+    statuses: DocsErrorStatus[];
+};
+
 export type DocsActive = {
-    group: 'overview' | 'authentication' | 'user' | 'resource';
+    group: 'overview' | 'authentication' | 'user' | 'resource' | 'errors';
     name?: string;
     action?: string;
 };

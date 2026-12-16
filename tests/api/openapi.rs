@@ -137,7 +137,21 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
         list["responses"]["401"]["$ref"],
         "#/components/responses/Unauthenticated"
     );
-    assert!(list["responses"]["400"]["description"].is_string());
+    let bad_request = &list["responses"]["400"]["content"]["application/vnd.api+json"];
+    assert_eq!(bad_request["schema"]["$ref"], "#/components/schemas/ErrorDocument");
+    assert_eq!(bad_request["example"]["errors"][0]["status"], "400");
+    assert_eq!(bad_request["example"]["errors"][0]["code"], "invalid_query_param");
+    let create = &spec["paths"]["/v1/posts"]["post"]["responses"];
+    assert_eq!(create["401"]["$ref"], "#/components/responses/Unauthenticated");
+    assert_eq!(create["403"]["$ref"], "#/components/responses/Forbidden");
+    assert_eq!(
+        create["409"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        create["422"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["code"],
+        "required"
+    );
     assert!(parameter(list, "title__contains").is_some());
     assert!(parameter(list, "views__contains").is_none());
     assert!(parameter(list, "published__gt").is_none());
@@ -277,6 +291,47 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
         .assert_header("link", "</.well-known/api-catalog>; rel=\"api-catalog\"");
 
     Ok(())
+}
+
+#[laravel::test]
+async fn error_responses_document_the_error_document(app: Application) {
+    // Act
+    let spec = app.get("/openapi.json").await.assert_ok().json();
+
+    // Assert
+    let responses = &spec["components"]["responses"];
+
+    for (name, status) in [
+        ("BadRequest", "400"),
+        ("Unauthenticated", "401"),
+        ("Forbidden", "403"),
+        ("NotFound", "404"),
+        ("Conflict", "409"),
+        ("UnprocessableEntity", "422"),
+    ] {
+        let media = &responses[name]["content"]["application/vnd.api+json"];
+        assert_eq!(media["schema"]["$ref"], "#/components/schemas/ErrorDocument", "{name}");
+        assert_eq!(media["example"]["errors"][0]["status"], status, "{name}");
+        assert!(
+            media["example"]["errors"][0]["code"]
+                .as_str()
+                .is_some_and(|code| !code.is_empty()),
+            "{name}"
+        );
+        assert!(
+            media["example"]["errors"][0]["title"]
+                .as_str()
+                .is_some_and(|title| !title.is_empty()),
+            "{name}"
+        );
+    }
+
+    let issue = &spec["paths"]["/api/auth/token"]["post"]["responses"];
+    assert_eq!(issue["400"]["$ref"], "#/components/responses/BadRequest");
+    assert_eq!(issue["401"]["$ref"], "#/components/responses/Unauthenticated");
+    assert_eq!(issue["422"]["$ref"], "#/components/responses/UnprocessableEntity");
+    let password = &spec["paths"]["/api/user/password"]["put"]["responses"];
+    assert_eq!(password["400"]["$ref"], "#/components/responses/BadRequest");
 }
 
 #[laravel::test(app = without_openapi)]

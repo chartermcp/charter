@@ -1,8 +1,9 @@
 import { Link } from '@inertiajs/react';
 
-import type { DocsActive, DocsActionLink, DocsNav as DocsNavData, DocsNavGroup } from './types';
+import type { DocsActive, DocsNav as DocsNavData, DocsNavGroup } from './types';
 
 const focusRing = 'rounded-sm outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+const groupLabel = 'mb-1 px-2.5 text-[11px] font-bold tracking-[0.14em] text-foreground uppercase';
 
 function parentClass(active: boolean): string {
     return `block rounded-sm px-2.5 py-2 text-sm transition-colors ${focusRing} ${
@@ -26,7 +27,7 @@ export function DocsNav({
     onNavigate?: () => void;
 }) {
     return (
-        <nav aria-label="Documentation" className="space-y-6 px-3 py-6">
+        <nav aria-label="Documentation" className="space-y-5 px-1 py-2">
             <Link
                 href="/docs"
                 className={parentClass(active.group === 'overview')}
@@ -37,7 +38,7 @@ export function DocsNav({
             </Link>
 
             <div>
-                <p className="mb-1 px-2.5 text-[11px] font-medium tracking-[0.16em] text-faint uppercase">Account</p>
+                <p className={groupLabel}>Account</p>
                 <ul>
                     <li>
                         <GroupItem
@@ -59,7 +60,7 @@ export function DocsNav({
             </div>
 
             <div>
-                <p className="mb-1 px-2.5 text-[11px] font-medium tracking-[0.16em] text-faint uppercase">Resources</p>
+                <p className={groupLabel}>Resources</p>
                 <ul>
                     {nav.resources.map((resource) => {
                         const expanded = active.group === 'resource' && active.name === resource.name;
@@ -112,6 +113,15 @@ export function DocsNav({
                     })}
                 </ul>
             </div>
+
+            <Link
+                href="/docs/errors"
+                className={parentClass(active.group === 'errors')}
+                aria-current={active.group === 'errors' ? 'page' : undefined}
+                onClick={onNavigate}
+            >
+                Errors
+            </Link>
         </nav>
     );
 }
@@ -131,48 +141,44 @@ function GroupItem({
         <div>
             <Link
                 href={group.href}
-                className={parentClass(expanded && !activeAction)}
-                aria-current={expanded && !activeAction ? 'page' : undefined}
-                aria-expanded={group.actions.length > 0 ? expanded : undefined}
+                className={parentClass(expanded && (!activeAction || activeAction === 'object'))}
+                aria-current={expanded && (!activeAction || activeAction === 'object') ? 'page' : undefined}
+                aria-expanded={group.object || group.actions.length > 0 ? expanded : undefined}
                 onClick={onNavigate}
             >
                 {group.label}
             </Link>
-            {expanded && (
-                <ActionChildren actions={group.actions} activeId={activeAction} onNavigate={onNavigate} />
+            {expanded && (group.object || group.actions.length > 0) && (
+                <ul className="mt-1 ml-4 border-l border-line">
+                    {group.object && (
+                        <li>
+                            <Link
+                                href={group.href}
+                                className={childClass(!activeAction || activeAction === 'object')}
+                                aria-current={!activeAction || activeAction === 'object' ? 'page' : undefined}
+                                onClick={onNavigate}
+                            >
+                                Object
+                            </Link>
+                        </li>
+                    )}
+                    {group.actions.map((action) => {
+                        const actionActive = activeAction === action.id;
+                        return (
+                            <li key={action.id}>
+                                <Link
+                                    href={action.href}
+                                    className={childClass(actionActive)}
+                                    aria-current={actionActive ? 'page' : undefined}
+                                    onClick={onNavigate}
+                                >
+                                    {action.label}
+                                </Link>
+                            </li>
+                        );
+                    })}
+                </ul>
             )}
         </div>
-    );
-}
-
-function ActionChildren({
-    actions,
-    activeId,
-    onNavigate,
-}: {
-    actions: DocsActionLink[];
-    activeId?: string;
-    onNavigate?: () => void;
-}) {
-    if (actions.length === 0) return null;
-
-    return (
-        <ul className="mt-1 ml-4 border-l border-line">
-            {actions.map((action) => {
-                const actionActive = activeId === action.id;
-                return (
-                    <li key={action.id}>
-                        <Link
-                            href={action.href}
-                            className={childClass(!!actionActive)}
-                            aria-current={actionActive ? 'page' : undefined}
-                            onClick={onNavigate}
-                        >
-                            {action.label}
-                        </Link>
-                    </li>
-                );
-            })}
-        </ul>
     );
 }

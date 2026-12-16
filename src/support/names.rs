@@ -4,6 +4,7 @@ pub const RESERVED_RESOURCE_NAMES: &[&str] = &[
     "auth_users",
     "cache",
     "cache_locks",
+    "errors",
     "failed_jobs",
     "job_batch_jobs",
     "job_batches",

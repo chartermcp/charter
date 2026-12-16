@@ -1,9 +1,12 @@
 import { useState } from 'react';
+import { Link } from '@inertiajs/react';
 
 import { MethodLabel } from './MethodLabel';
 import { RequestBlock, ResponseBlock } from './CodeBlock';
 import { RequestAttributesTable, ReturnsTable } from './FieldList';
 import type { DocsAction, DocsParameter } from './types';
+
+const focusRing = 'rounded-sm outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
 
 function isFilter(name: string): boolean {
     return name !== '_limit' && name !== '_offset' && name !== '_sort' && name !== 'fields';
@@ -58,7 +61,20 @@ export function ActionSection({
                         objectHref={objectHref}
                     />
                     {action.errors.length > 0 && (
-                        <p className="mt-6 text-sm leading-6 text-muted">Errors: {action.errors.join(', ')}</p>
+                        <p className="mt-6 text-sm leading-6 text-muted">
+                            Errors:{' '}
+                            {action.errors.map((code, index) => (
+                                <span key={code}>
+                                    {index > 0 && ', '}
+                                    <Link
+                                        href={`/docs/errors#${code}`}
+                                        className={`font-mono text-[13px] text-foreground underline decoration-line-strong underline-offset-2 hover:text-accent-text hover:decoration-accent ${focusRing}`}
+                                    >
+                                        {code}
+                                    </Link>
+                                </span>
+                            ))}
+                        </p>
                     )}
                 </div>
                 <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-20">
@@ -91,7 +107,6 @@ function FilterDisclosure({ actionId, filters }: { actionId: string; filters: Do
     if (filters.length === 0) return null;
 
     const panelId = `${actionId}-filters`;
-    const focusRing = 'outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
 
     return (
         <div className="mt-4 min-w-0">

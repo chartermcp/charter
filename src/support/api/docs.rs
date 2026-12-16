@@ -38,6 +38,7 @@ pub(crate) struct IndexPage {
 pub(crate) struct SectionPage {
     nav: DocsNav,
     section: SectionMeta,
+    object: Option<SectionObject>,
     actions: Vec<ActionLink>,
 }
 
@@ -55,6 +56,23 @@ pub(crate) struct ResourcePage {
     nav: DocsNav,
     resource: ResourceDetail,
     actions: Vec<ActionLink>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ErrorsPage {
+    nav: DocsNav,
+    fields: Vec<DocsField>,
+    statuses: Vec<ErrorStatus>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorStatus {
+    code: &'static str,
+    title: &'static str,
+    summary: &'static str,
+    example: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +98,7 @@ struct NavGroup {
     id: &'static str,
     label: &'static str,
     href: String,
+    object: bool,
     actions: Vec<ActionLink>,
 }
 
@@ -203,6 +222,16 @@ struct SectionMeta {
     label: &'static str,
     intro: String,
     href: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SectionObject {
+    title: String,
+    summary: String,
+    status: u16,
+    fields: Vec<DocsField>,
+    example: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -361,6 +390,25 @@ pub(crate) async fn index() -> laravel::Result<IndexPage> {
     })
 }
 
+/// Props for `docs/errors`. The error document is the same on every endpoint.
+pub(crate) async fn errors() -> laravel::Result<ErrorsPage> {
+    let catalog = catalog().await?;
+    let base = server_base();
+    let options = openapi::auth_options();
+    let nav = build_nav(
+        &catalog,
+        &base,
+        &auth_actions(&base, &options),
+        &user_actions(&base, &options),
+    );
+
+    Ok(ErrorsPage {
+        nav,
+        fields: error_fields(),
+        statuses: error_statuses(),
+    })
+}
+
 /// Props for `docs/authentication` or `docs/user`.
 pub(crate) async fn section(id: &str) -> laravel::Result<Option<SectionPage>> {
     let Some(meta) = section_meta(id) else {
@@ -378,9 +426,16 @@ pub(crate) async fn section(id: &str) -> laravel::Result<Option<SectionPage>> {
         &user_actions(&base, &options),
     );
 
+    let object = match id {
+        AUTH_SECTION => Some(token_object()),
+        USER_SECTION => Some(user_object()),
+        _ => None,
+    };
+
     Ok(Some(SectionPage {
         nav,
         section: meta,
+        object,
         actions: action_links(&actions),
     }))
 }
@@ -583,12 +638,14 @@ fn build_nav(catalog: &Catalog, base: &str, auth: &[DocsAction], user: &[DocsAct
             id: AUTH_SECTION,
             label: "Authentication",
             href: section_href(AUTH_SECTION),
+            object: true,
             actions: action_links(auth),
         },
         user: NavGroup {
             id: USER_SECTION,
             label: "User",
             href: section_href(USER_SECTION),
+            object: true,
             actions: action_links(user),
         },
         resources: catalog
@@ -842,7 +899,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 response_body: Some(token_document()),
                 request_attributes: Vec::new(),
                 returns: token.clone(),
-                errors: &["401", "422"],
+                errors: &["400", "401", "422"],
                 bearer: false,
             },
         ));
@@ -923,7 +980,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 response_body: Some(user_document()),
                 request_attributes: Vec::new(),
                 returns: user.clone(),
-                errors: &["403", "409", "422"],
+                errors: &["400", "403", "409", "422"],
                 bearer: false,
             },
         ));
@@ -968,7 +1025,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             response_body: Some(user_document()),
             request_attributes: Vec::new(),
             returns: user,
-            errors: &["401", "409", "422"],
+            errors: &["400", "401", "409", "422"],
             bearer: true,
         },
     ));
@@ -993,7 +1050,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 response_body: None,
                 request_attributes: Vec::new(),
                 returns: empty_returns(),
-                errors: &["401", "422"],
+                errors: &["400", "401", "422"],
                 bearer: true,
             },
         ));
@@ -1002,12 +1059,101 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
     actions
 }
 
+fn token_object() -> SectionObject {
+    SectionObject {
+        title: "The access token object".to_string(),
+        summary: "Issuing a token returns this object. Send `access_token` as `Authorization: Bearer <token>`."
+            .to_string(),
+        status: 201,
+        fields: vec![
+            DocsField {
+                name: "access_token".to_string(),
+                kind: "string".to_string(),
+                required: true,
+                description: Some("The bearer credential.".to_string()),
+            },
+            DocsField {
+                name: "token_type".to_string(),
+                kind: "string".to_string(),
+                required: true,
+                description: Some("Always `Bearer`.".to_string()),
+            },
+            DocsField {
+                name: "expires_at".to_string(),
+                kind: "datetime".to_string(),
+                required: true,
+                description: Some("When the token stops being accepted.".to_string()),
+            },
+        ],
+        example: pretty(&token_document()),
+    }
+}
+
 fn token_document() -> Value {
     json!({
         "access_token": "charter_example_token",
         "token_type": "Bearer",
         "expires_at": openapi::EXAMPLE_TIMESTAMP,
     })
+}
+
+fn user_object() -> SectionObject {
+    SectionObject {
+        title: "The user object".to_string(),
+        summary: "Reading the current user returns this object.".to_string(),
+        status: 200,
+        fields: vec![
+            DocsField {
+                name: "id".to_string(),
+                kind: "uuid".to_string(),
+                required: true,
+                description: Some("User id.".to_string()),
+            },
+            DocsField {
+                name: "name".to_string(),
+                kind: "string".to_string(),
+                required: true,
+                description: Some("Display name.".to_string()),
+            },
+            DocsField {
+                name: "email".to_string(),
+                kind: "string".to_string(),
+                required: true,
+                description: Some("Email address.".to_string()),
+            },
+            DocsField {
+                name: "email_verified_at".to_string(),
+                kind: "datetime | null".to_string(),
+                required: false,
+                description: Some("When the email was verified.".to_string()),
+            },
+            DocsField {
+                name: "provider".to_string(),
+                kind: "string | null".to_string(),
+                required: false,
+                description: Some("SSO provider, or null for a password account.".to_string()),
+            },
+            DocsField {
+                name: "created_at".to_string(),
+                kind: "datetime".to_string(),
+                required: true,
+                description: Some("When the account was created.".to_string()),
+            },
+            DocsField {
+                name: "updated_at".to_string(),
+                kind: "datetime".to_string(),
+                required: true,
+                description: Some("When the account was last updated.".to_string()),
+            },
+            DocsField {
+                name: "roles".to_string(),
+                kind: "array of { id, name }".to_string(),
+                required: true,
+                description: Some("Assigned roles. Each item has `id` and `name`.".to_string()),
+            },
+        ],
+        example: pretty(&user_document()),
+    }
 }
 
 fn user_document() -> Value {
@@ -1488,6 +1634,132 @@ fn field_docs(field: &FieldDef) -> Option<String> {
     if parts.is_empty() { None } else { Some(parts.join(" ")) }
 }
 
+fn error_field(name: &str, kind: &str, required: bool, description: &str) -> DocsField {
+    DocsField {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        required,
+        description: Some(description.to_string()),
+    }
+}
+
+fn error_fields() -> Vec<DocsField> {
+    vec![
+        error_field(
+            "errors",
+            "array",
+            true,
+            "One or more error objects. The HTTP status is the status of the first.",
+        ),
+        error_field("errors[].status", "string", true, "HTTP status code, as a string."),
+        error_field(
+            "errors[].code",
+            "string",
+            true,
+            "Machine-readable code for this failure.",
+        ),
+        error_field("errors[].title", "string", true, "Short title for the status."),
+        error_field("errors[].detail", "string", true, "What went wrong."),
+        error_field(
+            "errors[].source.pointer",
+            "string",
+            false,
+            "JSON pointer into the request body, when the failure is a field.",
+        ),
+        error_field(
+            "errors[].source.parameter",
+            "string",
+            false,
+            "Query parameter that failed, when the failure is in the query string.",
+        ),
+    ]
+}
+
+fn error_statuses() -> Vec<ErrorStatus> {
+    vec![
+        ErrorStatus {
+            code: "400",
+            title: "Bad Request",
+            summary: "The body is not JSON, it is not a JSON:API document, or a query parameter is invalid. Codes: bad_request, invalid_json, invalid_query_param, field_not_sortable, field_not_searchable.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "400",
+                    "code": "invalid_query_param",
+                    "title": "Bad Request",
+                    "detail": "`_limit` must be a whole number from 1 to 1000",
+                    "source": { "parameter": "_limit" }
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "401",
+            title: "Unauthorized",
+            summary: "The bearer token is missing, invalid, expired, or revoked. Issuing a token with the wrong email or password also returns 401. Code: unauthenticated.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "401",
+                    "code": "unauthenticated",
+                    "title": "Unauthorized",
+                    "detail": "send a credential as `Authorization: Bearer <token>`"
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "403",
+            title: "Forbidden",
+            summary: "The caller's roles do not allow this action, a write touches a field those roles cannot set, or the resource is read-only. Code: forbidden. A field-level refusal includes source.pointer.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "403",
+                    "code": "forbidden",
+                    "title": "Forbidden",
+                    "detail": "creating posts records is not allowed for your role"
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "404",
+            title: "Not Found",
+            summary: "The resource does not exist, or no record has that id. Code: not_found.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "404",
+                    "code": "not_found",
+                    "title": "Not Found",
+                    "detail": "No posts record matched that id"
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "409",
+            title: "Conflict",
+            summary: "A unique field already holds that value (conflict), data.type does not match the resource (type_mismatch), or data.id does not match the id in the URL (conflict).",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "409",
+                    "code": "conflict",
+                    "title": "Conflict",
+                    "detail": "a posts record already holds that value for unique field(s) `slug`"
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "422",
+            title: "Unprocessable Entity",
+            summary: "A field value failed validation. One response can list several errors. Codes include required, unknown_field, invalid_type, and invalid_value. Each error points at the field with source.pointer.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "422",
+                    "code": "required",
+                    "title": "Unprocessable Entity",
+                    "detail": "`title` is required",
+                    "source": { "pointer": "/data/attributes/title" }
+                }]
+            })),
+        },
+    ]
+}
+
 fn pretty(value: &Value) -> String {
-    serde_json::to_string_pretty(value).expect("example documents are valid JSON")
+    serde_json::to_string_pretty(value).expect("BUG: example documents are json! values, so they serialize")
 }
