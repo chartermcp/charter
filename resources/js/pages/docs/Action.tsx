@@ -21,7 +21,10 @@ export default function Action({ nav, parent, action }: DocsActionProps) {
                 <span className="mx-2 text-faint">/</span>
                 <span className="text-soft">{action.label}</span>
             </p>
-            <ActionSection action={action} />
+            <ActionSection
+                action={action}
+                objectHref={parent.index == null ? parent.href : undefined}
+            />
         </DocsLayout>
     );
 }

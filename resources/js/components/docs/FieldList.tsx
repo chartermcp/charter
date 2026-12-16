@@ -1,3 +1,5 @@
+import { Link } from '@inertiajs/react';
+
 import type { DocsField } from './types';
 
 export type SpecRow = {
@@ -5,7 +7,37 @@ export type SpecRow = {
     type: string;
     required: boolean;
     description?: string | null;
+    /** Element id on the object page for hash deep-links. */
+    anchorId?: string;
 };
+
+const focusRing = 'rounded-sm outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+
+/** Map a returns/request attribute path to an object-page field anchor, or null. */
+export function objectAttributeHref(objectHref: string, attribute: string): string | null {
+    const path = attribute.replace(/^data\[\]\./, '');
+    if (path === 'id' || path === 'type') {
+        return `${objectHref}#${path}`;
+    }
+    if (path.startsWith('attributes.')) {
+        const name = path.slice('attributes.'.length);
+        if (name.length > 0 && !name.includes('.')) {
+            return `${objectHref}#${name}`;
+        }
+    }
+    return null;
+}
+
+/**
+ * Anchor id for built-in object returns rows only.
+ * Custom `attributes.{field}` anchors live on the Attributes table to avoid duplicate ids.
+ */
+function returnsAnchorId(attribute: string): string | undefined {
+    if (attribute === 'id' || attribute === 'type') return attribute;
+    if (attribute === 'attributes.created_at') return 'created_at';
+    if (attribute === 'attributes.updated_at') return 'updated_at';
+    return undefined;
+}
 
 function RequiredMark({ required }: { required: boolean }) {
     return required ? (
@@ -17,17 +49,40 @@ function RequiredMark({ required }: { required: boolean }) {
     );
 }
 
+function AttributeName({
+    attribute,
+    href,
+}: {
+    attribute: string;
+    href?: string | null;
+}) {
+    const code = <code className="font-mono text-[13px] break-all text-foreground">{attribute}</code>;
+    if (!href) return code;
+
+    return (
+        <Link
+            href={href}
+            className={`underline decoration-line-strong underline-offset-2 hover:text-accent-text hover:decoration-accent ${focusRing}`}
+        >
+            {code}
+        </Link>
+    );
+}
+
 /** Shared docs table for attributes / request body / returns. */
 export function SpecTable({
     title,
     summary,
     rows,
     empty,
+    objectHref,
 }: {
     title: string;
     summary?: string;
     rows: SpecRow[];
     empty?: string;
+    /** When set, link attribute names that map to object fields. */
+    objectHref?: string;
 }) {
     return (
         <section className="mt-10">
@@ -61,33 +116,41 @@ export function SpecTable({
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((row) => (
-                                <tr key={row.attribute} className="border-b border-line last:border-b-0">
-                                    <td className="px-4 py-3.5 align-top">
-                                        <div className="min-w-0 space-y-1">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <code className="font-mono text-[13px] break-all text-foreground">
-                                                    {row.attribute}
-                                                </code>
-                                                <span className="sm:hidden">
-                                                    <RequiredMark required={row.required} />
-                                                </span>
+                            {rows.map((row) => {
+                                const href =
+                                    objectHref !== undefined
+                                        ? objectAttributeHref(objectHref, row.attribute)
+                                        : null;
+                                return (
+                                    <tr
+                                        key={row.attribute}
+                                        id={row.anchorId}
+                                        className={`border-b border-line last:border-b-0 ${row.anchorId ? 'scroll-mt-20' : ''}`}
+                                    >
+                                        <td className="px-4 py-3.5 align-top">
+                                            <div className="min-w-0 space-y-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <AttributeName attribute={row.attribute} href={href} />
+                                                    <span className="sm:hidden">
+                                                        <RequiredMark required={row.required} />
+                                                    </span>
+                                                </div>
+                                                {row.description?.trim() && (
+                                                    <p className="text-[13px] leading-5 break-words text-muted">
+                                                        {row.description}
+                                                    </p>
+                                                )}
                                             </div>
-                                            {row.description?.trim() && (
-                                                <p className="text-[13px] leading-5 break-words text-muted">
-                                                    {row.description}
-                                                </p>
-                                            )}
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-3.5 align-top">
-                                        <code className="font-mono text-[12px] break-all text-soft">{row.type}</code>
-                                    </td>
-                                    <td className="hidden px-4 py-3.5 align-top sm:table-cell">
-                                        <RequiredMark required={row.required} />
-                                    </td>
-                                </tr>
-                            ))}
+                                        </td>
+                                        <td className="px-4 py-3.5 align-top">
+                                            <code className="font-mono text-[12px] break-all text-soft">{row.type}</code>
+                                        </td>
+                                        <td className="hidden px-4 py-3.5 align-top sm:table-cell">
+                                            <RequiredMark required={row.required} />
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
@@ -107,6 +170,7 @@ export function AttributeList({ fields }: { fields: DocsField[] }) {
                 type: field.type,
                 required: field.required,
                 description: field.description,
+                anchorId: field.name,
             }))}
             empty="This object has no custom attributes."
         />
@@ -114,13 +178,20 @@ export function AttributeList({ fields }: { fields: DocsField[] }) {
 }
 
 /** Request body attributes for create / replace / update. */
-export function RequestAttributesTable({ fields }: { fields: DocsField[] }) {
+export function RequestAttributesTable({
+    fields,
+    objectHref,
+}: {
+    fields: DocsField[];
+    objectHref?: string;
+}) {
     if (fields.length === 0) return null;
 
     return (
         <SpecTable
             title="Request attributes"
             summary="Send these under `data.attributes` in the JSON:API body."
+            objectHref={objectHref}
             rows={fields.map((field) => ({
                 attribute: `attributes.${field.name}`,
                 type: field.type,
@@ -141,9 +212,25 @@ export type ReturnRow = {
 export function ReturnsTable({
     rows,
     summary = 'A successful response includes these attributes.',
+    objectHref,
+    withAnchors = false,
 }: {
     rows: ReturnRow[];
     summary?: string;
+    objectHref?: string;
+    /** When true (object page), attach hash targets for id/type/attributes.*. */
+    withAnchors?: boolean;
 }) {
-    return <SpecTable title="Returns" summary={summary} rows={rows} empty={summary} />;
+    return (
+        <SpecTable
+            title="Returns"
+            summary={summary}
+            objectHref={objectHref}
+            empty={summary}
+            rows={rows.map((row) => ({
+                ...row,
+                anchorId: withAnchors ? returnsAnchorId(row.attribute) : undefined,
+            }))}
+        />
+    );
 }

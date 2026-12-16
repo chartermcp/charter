@@ -33,6 +33,7 @@ export default function Show({ nav, resource, actions }: DocsShowProps) {
                         <ReturnsTable
                             rows={resource.returns}
                             summary="A successful read returns a JSON:API resource object with these attributes."
+                            withAnchors
                         />
 
                         <section className="mt-12 max-w-[48rem]">

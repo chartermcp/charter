@@ -9,7 +9,16 @@ function isFilter(name: string): boolean {
     return name !== '_limit' && name !== '_offset' && name !== '_sort' && name !== 'fields';
 }
 
-export function ActionSection({ action, heading = 'h1' }: { action: DocsAction; heading?: 'h1' | 'h2' }) {
+export function ActionSection({
+    action,
+    heading = 'h1',
+    objectHref,
+}: {
+    action: DocsAction;
+    heading?: 'h1' | 'h2';
+    /** Resource object page — enables deep links from request/returns tables. */
+    objectHref?: string;
+}) {
     const visible = action.parameters.filter((parameter) => !isFilter(parameter.name));
     const filters = action.parameters.filter((parameter) => isFilter(parameter.name));
     const hasParameters = visible.length > 0 || filters.length > 0;
@@ -42,8 +51,12 @@ export function ActionSection({ action, heading = 'h1' }: { action: DocsAction; 
                         </div>
                     )}
                     <FilterDisclosure actionId={action.id} filters={filters} />
-                    <RequestAttributesTable fields={action.requestAttributes} />
-                    <ReturnsTable rows={action.returns.rows} summary={action.returns.summary} />
+                    <RequestAttributesTable fields={action.requestAttributes} objectHref={objectHref} />
+                    <ReturnsTable
+                        rows={action.returns.rows}
+                        summary={action.returns.summary}
+                        objectHref={objectHref}
+                    />
                     {action.errors.length > 0 && (
                         <p className="mt-6 text-sm leading-6 text-muted">Errors: {action.errors.join(', ')}</p>
                     )}
