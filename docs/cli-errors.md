@@ -62,85 +62,300 @@ which code you get.
 Empty-list and invalid-subcommand messages that print to stderr and exit `0` are not structured
 failures; they are soft notices, not rows in this catalog.
 
-## Codes
+## Codes and examples
+
+Each entry lists when it fires, a command that can produce it, and a representative stderr
+shape. Summaries and paths vary; the `error[<code>]` line and exit class stay stable.
 
 ### `args.*`
 
-Usage mistakes the CLI can check before it does real work.
+#### `args.confirmation_required` — exit 6
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `args.confirmation_required` | 6 | A destructive command ran without `--yes`. Today that is `config:import --apply --prune`. | Re-run with `--yes` once you have read what it removes. |
+Fires when a destructive command ran without `--yes`. Today that is
+`config:import --apply --prune`.
+
+```sh
+charter config:import --path charter.toml --apply --prune
+```
+
+```
+error[args.confirmation_required]: --prune deletes rows and drops their data tables. Pass --yes to confirm
+
+  next steps:
+    1. Re-run with `--yes` once you have read what it removes.
+```
+
+```json
+{"error":{"code":"args.confirmation_required","summary":"--prune deletes rows and drops their data tables. Pass --yes to confirm","detail":null,"fields":[],"next_steps":["Re-run with `--yes` once you have read what it removes."],"exit_code":6}}
+```
 
 ### `config.*`
 
-Config files.
+#### `config.invalid_file` — exit 5
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `config.invalid_file` | 5 | A config path or file could not be used. That includes a YAML path (config is TOML only). | `charter config:export` writes a valid file you can diff against. |
+Fires when a config path or file could not be used. That includes a YAML path (config is TOML
+only).
+
+```sh
+charter config:import --path schema.yaml
+```
+
+```
+error[config.invalid_file]: schema.yaml is not supported. The config file is TOML
+
+  next steps:
+    1. `charter config:export` writes a valid TOML file you can diff against.
+```
 
 ### `db.*`
 
-Database-backed uniqueness and similar write conflicts.
+#### `db.conflict` — exit 4
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `db.conflict` | 4 | A unique name, email, or attachment already exists. | Choose another name, or view the existing record. |
+Fires when a unique name, email, or attachment already exists.
+
+```sh
+charter roles:create editor
+charter roles:create editor
+```
+
+```
+error[db.conflict]: role `editor` already exists
+
+  next steps:
+    1. Choose another name, or view the existing record.
+```
+
+Also seen for taken emails (`users:create`), duplicate fields, permissions, and “already
+attached” field bindings.
 
 ### `registry.*`
 
-Resources, fields, permissions, and other registry validation.
+#### `registry.invalid` — exit 1
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `registry.invalid` | 1 | A record failed validation. | Fix the fields listed. Under `--json` they arrive as a `fields` array when present. |
-| `registry.not_found` | 3 | The registry has no such record. | List what exists with the matching `list` command. |
-| `registry.bound` | 1 | A field definition is still bound to one or more resources; detach it first. | Detach the field from each resource, then retry. |
+Fires when a record failed validation (name rules, email, password, content type, authz
+filters, invalid times, and similar).
+
+```sh
+charter users:create 'Ada' not-an-email
+```
+
+```
+error[registry.invalid]: Enter a valid email address
+
+  next steps:
+    1. Fix the fields listed.
+```
+
+Under `--json`, field-level failures can arrive as a `fields` array when present
+(`name` / `message` / `code` per entry).
+
+#### `registry.not_found` — exit 3
+
+Fires when the registry has no such record (for example a field that is not attached, or a
+planned permission that disappeared mid-apply).
+
+```
+error[registry.not_found]: field `title` is not attached to resource `posts`
+
+  next steps:
+    1. List what exists with the matching `list` command.
+```
+
+#### `registry.bound` — exit 1
+
+Fires when a field definition is still bound to one or more resources; detach it first.
+
+```
+error[registry.bound]: field `title` is still bound to one or more resources
+
+  next steps:
+    1. Detach the field from each resource, then retry.
+```
 
 ### `lookup.*`
 
-A name, email or id on the command line that matched no record.
+#### `lookup.not_found` — exit 3
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `lookup.not_found` | 3 | A name, email or id given on the command line matched no record. | The next step names the `list` command that shows what does exist. |
+Fires when a name, email, or id on the command line matched no record (ledger prefixes,
+missing roles/resources/users, model-not-found, and similar).
+
+```sh
+charter ledger:view ffffffff
+```
+
+```
+error[lookup.not_found]: no ledger entry starts with `ffffffff`
+
+  next steps:
+    1. List what exists with the matching `list` or `ls` command.
+```
+
+```json
+{"error":{"code":"lookup.not_found","summary":"no ledger entry starts with `ffffffff`","detail":null,"fields":[],"next_steps":["List what exists with the matching `list` or `ls` command."],"exit_code":3}}
+```
 
 ### `file.*`
 
-The filesystem.
+#### `file.not_found` — exit 3
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `file.not_found` | 3 | A file the command needs does not exist. | Check the path. |
-| `file.exists` | 4 | A file the command would write already exists. The CLI never overwrites one silently. | Pass a different `--path`, or remove the file first. |
-| `file.unreadable` | 1 | A file exists but could not be read. | Usually permissions. |
-| `file.unwritable` | 1 | A file could not be written. | Usually permissions, or a missing parent directory. |
+Fires when a file the command needs does not exist.
+
+```sh
+charter config:import --path /tmp/missing-charter.toml
+```
+
+```
+error[file.not_found]: could not read /tmp/missing-charter.toml: No such file or directory (os error 2)
+
+  next steps:
+    1. Check the path and permissions.
+```
+
+#### `file.exists` — exit 4
+
+Fires when a file the command would write already exists. The CLI never overwrites one
+silently.
+
+```sh
+charter config:export --path charter.toml   # when charter.toml already exists
+```
+
+```
+error[file.exists]: charter.toml already exists and will not be overwritten
+
+  next steps:
+    1. Pass a different `--path`, or remove the file first.
+```
+
+#### `file.unreadable` — exit 1
+
+Fires when a file exists but could not be read (usually permissions).
+
+```
+error[file.unreadable]: could not read /etc/charter.toml: Permission denied (os error 13)
+
+  next steps:
+    1. Check the path and permissions.
+```
+
+#### `file.unwritable` — exit 1
+
+Fires when a file could not be written (permissions, or a missing parent directory).
+
+```
+error[file.unwritable]: could not write /readonly/charter.toml: Permission denied (os error 13)
+
+  next steps:
+    1. Check permissions, or create the parent directory.
+```
 
 ### `import.*`
 
-TOML config import.
+#### `import.parse_failed` — exit 1
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `import.parse_failed` | 1 | A config file could not be parsed as TOML. The message names the file. | Check the file is valid TOML. |
-| `import.undeclared_resource` | 1 | A binding or permission names a resource or field the file does not declare. | Add the missing `[[fields]]` / `[[resources]]` entry, or drop the reference. |
+Fires when a config file could not be parsed as TOML. The message names the file.
+
+```sh
+charter config:import --path broken.toml
+```
+
+```
+error[import.parse_failed]: could not parse broken.toml: TOML parse error at line 1, column 1
+
+  next steps:
+    1. Check the file is valid TOML.
+```
+
+#### `import.undeclared_resource` — exit 1
+
+Fires when a binding or permission names a resource or field the file does not declare.
+
+```
+error[import.undeclared_resource]: unknown resource `pages` in permission for role `user`
+
+  next steps:
+    1. Add the missing `[[fields]]` / `[[resources]]` entry, or drop the reference.
+```
 
 ### `prompt.*`
 
-Interactive wizards.
+#### `prompt.cancelled` — exit 7
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `prompt.cancelled` | 7 | The person answering cancelled. | The CLI wrote nothing. |
-| `prompt.input_ended` | 7 | Input ended before every question was answered, usually because a pipe ran dry or `--no-interaction` had no default. | Pass the arguments on the command line instead. `--json` never prompts. |
-| `prompt.failed` | 1 | A prompt could not be run at all. | The detail carries the cause. |
+Fires when the person answering cancelled (Ctrl+C / Escape at a prompt). The CLI wrote
+nothing.
+
+```
+error[prompt.cancelled]: prompt cancelled
+
+  next steps:
+    1. The CLI wrote nothing.
+```
+
+#### `prompt.input_ended` — exit 7
+
+Fires when input ended before every question was answered, usually because a pipe ran dry or
+`--no-interaction` had no default.
+
+```sh
+charter users:create --no-interaction
+```
+
+```
+error[prompt.input_ended]: can't ask `Name of the user` without an interactive terminal; supply a default or command-line input
+
+  next steps:
+    1. Pass the arguments on the command line instead. `--json` never prompts.
+```
+
+#### `prompt.failed` — exit 1
+
+Fires when a prompt could not be run at all. The detail carries the cause.
+
+```
+error[prompt.failed]: invalid choice for `Which role?`: no options
+  invalid choice for `Which role?`: no options
+```
 
 ### `runtime.*`
 
-Everything else.
+#### `runtime.serialization_failed` — exit 1
 
-| Code | Exit | Fires when | What to do |
-| --- | --- | --- | --- |
-| `runtime.serialization_failed` | 1 | Rendering output as JSON failed. | Rare. Worth reporting if you can reproduce it. |
-| `runtime.internal` | 1 | Anything without a more specific code. | If you can reproduce it, please open an issue. Most failures should carry a better code than this. |
+Fires when rendering output as JSON failed. Rare; worth reporting if you can reproduce it.
+
+```
+error[runtime.serialization_failed]: failed to serialize ledger entry
+```
+
+#### `runtime.internal` — exit 1
+
+Anything without a more specific code (including unexpected MCP startup failures).
+
+```
+error[runtime.internal]: could not start the MCP server: address already in use
+
+  next steps:
+    1. If you can reproduce it, please open an issue.
+```
+
+## Quick index
+
+| Code | Exit | Example trigger |
+| --- | --- | --- |
+| `args.confirmation_required` | 6 | `config:import --apply --prune` without `--yes` |
+| `config.invalid_file` | 5 | `--path schema.yaml` |
+| `db.conflict` | 4 | Creating a role/field/user that already exists |
+| `registry.invalid` | 1 | Malformed email, bad slug, invalid time filter |
+| `registry.not_found` | 3 | Field not attached to the named resource |
+| `registry.bound` | 1 | Delete refused while bindings remain |
+| `lookup.not_found` | 3 | `ledger:view ffffffff` |
+| `file.not_found` | 3 | Import path that does not exist |
+| `file.exists` | 4 | Export to an existing file |
+| `file.unreadable` | 1 | Import path without read permission |
+| `file.unwritable` | 1 | Export path without write permission |
+| `import.parse_failed` | 1 | Invalid TOML in the config file |
+| `import.undeclared_resource` | 1 | Permission names a resource missing from the file |
+| `prompt.cancelled` | 7 | Ctrl+C at a prompt |
+| `prompt.input_ended` | 7 | `--no-interaction` with missing args |
+| `prompt.failed` | 1 | Prompt cannot run (empty choice set, I/O) |
+| `runtime.serialization_failed` | 1 | JSON render failure |
+| `runtime.internal` | 1 | Unclassified failure |
