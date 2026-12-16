@@ -181,6 +181,23 @@ pub struct Sort {
     pub descending: bool,
 }
 
+/// One list parameter's value. A query string carries text, which `in` and `nin` split on commas;
+/// a list, as an MCP argument carries, keeps each value whole, commas and all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Param {
+    Text(String),
+    List(Vec<String>),
+}
+
+impl Param {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::List(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ListQuery {
     pub filters: Vec<ClientFilter>,
@@ -238,6 +255,18 @@ fn not_readable(parameter: &str, name: &str, readable: &[String]) -> ApiError {
 
 impl ListQuery {
     pub fn parse(query: Option<&str>, resource: &ResourceDef, readable: &[String]) -> Result<Self, ApiErrors> {
+        let params = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+            .map(|(key, value)| (key.into_owned(), Param::Text(value.into_owned())));
+
+        Self::from_params(params, resource, readable)
+    }
+
+    /// The list for parameters already split into keys and values, checked like a query string's.
+    pub fn from_params(
+        params: impl IntoIterator<Item = (String, Param)>,
+        resource: &ResourceDef,
+        readable: &[String],
+    ) -> Result<Self, ApiErrors> {
         let mut errors = Vec::new();
         let mut list = Self {
             filters: Vec::new(),
@@ -249,28 +278,31 @@ impl ListQuery {
         let mut fields = None;
         let mut too_many = false;
 
-        for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-            match key.as_ref() {
-                "fields" => fields = Some(value),
-                "include" => errors.push(ApiError::invalid_query_param(
+        for (key, value) in params {
+            match (key.as_str(), value.text()) {
+                ("fields" | "include" | "_limit" | "_offset" | "_sort", None) => errors.push(
+                    ApiError::invalid_query_param(&key, format!("`{key}` takes a single value")),
+                ),
+                ("fields", Some(text)) => fields = Some(text.to_owned()),
+                ("include", Some(_)) => errors.push(ApiError::invalid_query_param(
                     "include",
                     "`include` is not supported yet",
                 )),
-                "_limit" => match value.parse::<i64>() {
+                ("_limit", Some(text)) => match text.parse::<i64>() {
                     Ok(limit) if (1..=MAX_LIMIT).contains(&limit) => list.limit = limit,
                     _ => errors.push(ApiError::invalid_query_param(
                         "_limit",
                         format!("`_limit` must be a whole number from 1 to {MAX_LIMIT}"),
                     )),
                 },
-                "_offset" => match value.parse::<i64>() {
+                ("_offset", Some(text)) => match text.parse::<i64>() {
                     Ok(offset) if (0..=MAX_OFFSET).contains(&offset) => list.offset = offset,
                     _ => errors.push(ApiError::invalid_query_param(
                         "_offset",
                         format!("`_offset` must be a whole number from 0 to {MAX_OFFSET}"),
                     )),
                 },
-                "_sort" => match parse_sort(&value, resource, readable) {
+                ("_sort", Some(text)) => match parse_sort(text, resource, readable) {
                     Ok(sort) => list.sort = Some(sort),
                     Err(error) => errors.push(error),
                 },
@@ -339,7 +371,7 @@ fn readable_field<'a>(
     }
 }
 
-fn parse_filter(key: &str, raw: &str, resource: &ResourceDef, readable: &[String]) -> Result<ClientFilter, ApiError> {
+fn parse_filter(key: &str, raw: &Param, resource: &ResourceDef, readable: &[String]) -> Result<ClientFilter, ApiError> {
     let (name, op) = match key.rsplit_once("__") {
         Some((name, op)) => match Op::parse(op) {
             Some(op) => (name, op),
@@ -364,8 +396,8 @@ fn parse_filter(key: &str, raw: &str, resource: &ResourceDef, readable: &[String
     check_operator(&column, op, key)?;
 
     let operand = match op {
-        Op::IsNull | Op::IsNotNull => match raw {
-            "true" | "1" => Operand::None,
+        Op::IsNull | Op::IsNotNull => match raw.text() {
+            Some("true" | "1") => Operand::None,
             _ => {
                 return Err(ApiError::invalid_query_param(
                     key,
@@ -374,16 +406,21 @@ fn parse_filter(key: &str, raw: &str, resource: &ResourceDef, readable: &[String
             }
         },
         Op::In | Op::Nin => {
-            let values = raw
-                .split(',')
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .collect::<Vec<_>>();
+            let (values, separated) = match raw {
+                Param::Text(text) => (
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .collect::<Vec<_>>(),
+                    " comma-separated",
+                ),
+                Param::List(values) => (values.iter().map(String::as_str).collect(), ""),
+            };
 
             if values.is_empty() || values.len() > MAX_LIST_VALUES {
                 return Err(ApiError::invalid_query_param(
                     key,
-                    format!("`{key}` takes 1 to {MAX_LIST_VALUES} comma-separated values"),
+                    format!("`{key}` takes 1 to {MAX_LIST_VALUES}{separated} values"),
                 ));
             }
 
@@ -394,7 +431,16 @@ fn parse_filter(key: &str, raw: &str, resource: &ResourceDef, readable: &[String
                     .collect::<Result<_, _>>()?,
             )
         }
-        _ => Operand::One(parse_value(&column, op, raw, key)?),
+        _ => {
+            let Some(raw) = raw.text() else {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!("`{key}` takes a single value; use `{name}__in` to match any of a list"),
+                ));
+            };
+
+            Operand::One(parse_value(&column, op, raw, key)?)
+        }
     };
 
     Ok(ClientFilter { column, op, operand })

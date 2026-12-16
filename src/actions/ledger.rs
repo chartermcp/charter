@@ -6,8 +6,32 @@ use laravel::db::{self, AssertSqlSafe, Condition, col};
 use laravel::str::Uuid;
 use laravel::time::{Dates, Timestamp, ToSpan};
 use serde_json::{Value, json};
+use thiserror::Error;
 
 use crate::models::{LedgerEntry, LedgerFilter, Resource, Role, User};
+
+/// Lookup and parse failures from ledger queries. Display text stays stable for CLI and MCP.
+#[derive(Debug, Error)]
+pub enum LedgerError {
+    #[error("`{raw}` is not a time: use 30m, 2h, 7d, 2w, a date or a timestamp")]
+    InvalidTime { raw: String },
+    #[error("`{prefix}` is not a ledger entry id")]
+    InvalidEntryId { prefix: String },
+    #[error("no ledger entry starts with `{prefix}`")]
+    EntryNotFound { prefix: String },
+    #[error("more than one ledger entry starts with `{prefix}`: use more characters")]
+    EntryAmbiguous { prefix: String },
+    #[error("no ledger entries found for `{raw}`")]
+    RecordNotFound { raw: String },
+    #[error("`{raw}` matches more than one record: {candidates}")]
+    RecordAmbiguous { raw: String, candidates: String },
+    #[error("no role named `{name}`")]
+    RoleNotFound { name: String },
+    #[error("no resource named `{name}`")]
+    ResourceNotFound { name: String },
+    #[error("no user with email `{user}`")]
+    UserNotFound { user: String },
+}
 
 const ACTOR: &str = "coalesce(subject->>'email', 'system')";
 const DAY: &str = "to_char(occurred_at, 'YYYY-MM-DD')";
@@ -113,11 +137,7 @@ pub async fn list(condition: Condition, limit: u64, oldest: bool) -> laravel::Re
 /// that day, or the end of it when `end_of_day` is set.
 pub fn parse_when(raw: &str, end_of_day: bool) -> laravel::Result<Timestamp> {
     let raw = raw.trim();
-    let invalid = || {
-        laravel::Error::msg(format!(
-            "`{raw}` is not a time: use 30m, 2h, 7d, 2w, a date or a timestamp"
-        ))
-    };
+    let invalid = || LedgerError::InvalidTime { raw: raw.to_string() };
 
     if let Some((amount, unit)) = raw.split_at_checked(raw.len().saturating_sub(1))
         && let Ok(amount) = amount.parse::<i64>()
@@ -129,7 +149,7 @@ pub fn parse_when(raw: &str, end_of_day: bool) -> laravel::Result<Timestamp> {
             "h" => Ok(now.minus(amount.hours())),
             "d" => Ok(now.minus(amount.days())),
             "w" => Ok(now.minus(amount.weeks())),
-            _ => Err(invalid()),
+            _ => Err(invalid().into()),
         };
     }
 
@@ -139,14 +159,14 @@ pub fn parse_when(raw: &str, end_of_day: bool) -> laravel::Result<Timestamp> {
         return Ok(if end_of_day { start.plus(1.days()) } else { start });
     }
 
-    raw.parse().map_err(|_| invalid())
+    raw.parse().map_err(|_| invalid().into())
 }
 
 pub async fn find_by_prefix(prefix: &str) -> laravel::Result<LedgerEntry> {
     let prefix = prefix.trim().to_lowercase();
 
     if prefix.is_empty() || !prefix.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return Err(laravel::Error::msg(format!("`{prefix}` is not a ledger entry id")));
+        return Err(LedgerError::InvalidEntryId { prefix }.into());
     }
 
     let pattern = format!("{prefix}%");
@@ -157,11 +177,9 @@ pub async fn find_by_prefix(prefix: &str) -> laravel::Result<LedgerEntry> {
         .await?;
 
     match matches.len() {
-        0 => Err(laravel::Error::msg(format!("no ledger entry starts with `{prefix}`"))),
+        0 => Err(LedgerError::EntryNotFound { prefix }.into()),
         1 => Ok(matches.remove(0)),
-        _ => Err(laravel::Error::msg(format!(
-            "more than one ledger entry starts with `{prefix}`: use more characters"
-        ))),
+        _ => Err(LedgerError::EntryAmbiguous { prefix }.into()),
     }
 }
 
@@ -205,7 +223,7 @@ pub async fn resolve_record(raw: &str) -> laravel::Result<Record> {
     let mut records = records.into_iter();
 
     match (records.next(), records.next()) {
-        (None, _) => Err(laravel::Error::msg(format!("no ledger entries found for `{raw}`"))),
+        (None, _) => Err(LedgerError::RecordNotFound { raw: raw.to_string() }.into()),
         (Some(((kind, id), label)), None) => Ok(Record {
             kind: kind.to_string(),
             id: id.to_string(),
@@ -219,9 +237,11 @@ pub async fn resolve_record(raw: &str) -> laravel::Result<Record> {
                 .collect::<Vec<_>>()
                 .join(", ");
 
-            Err(laravel::Error::msg(format!(
-                "`{raw}` matches more than one record: {candidates}"
-            )))
+            Err(LedgerError::RecordAmbiguous {
+                raw: raw.to_string(),
+                candidates,
+            }
+            .into())
         }
     }
 }
@@ -334,7 +354,7 @@ async fn role_id(name: &str) -> laravel::Result<String> {
         .await?;
 
     role.map(|role| role.id.to_string())
-        .ok_or_else(|| laravel::Error::msg(format!("no role named `{name}`")))
+        .ok_or_else(|| LedgerError::RoleNotFound { name: name.to_string() }.into())
 }
 
 async fn resource_id(name: &str) -> laravel::Result<String> {
@@ -350,7 +370,7 @@ async fn resource_id(name: &str) -> laravel::Result<String> {
 
     resource
         .map(|resource| resource.id.to_string())
-        .ok_or_else(|| laravel::Error::msg(format!("no resource named `{name}`")))
+        .ok_or_else(|| LedgerError::ResourceNotFound { name: name.to_string() }.into())
 }
 
 async fn user_id(user: &str) -> laravel::Result<String> {
@@ -367,5 +387,5 @@ async fn user_id(user: &str) -> laravel::Result<String> {
 
     found
         .map(|user| user.id.to_string())
-        .ok_or_else(|| laravel::Error::msg(format!("no user with email `{user}`")))
+        .ok_or_else(|| LedgerError::UserNotFound { user: user.to_string() }.into())
 }

@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::models::LedgerEntry;
 
+use crate::console::error;
 mod follow;
 pub mod history;
 pub mod list;
@@ -14,33 +15,41 @@ pub mod view;
 
 /// Browse the ledger.
 #[command("ledger")]
-pub async fn ledger(#[arg(required = false)] subcommand: Option<String>, console: &mut Console) -> laravel::Result<()> {
-    let subcommand = match subcommand.as_deref() {
-        Some(subcommand) => subcommand,
-        None => {
-            console
-                .choice(
-                    "Please select a subcommand:",
-                    [
-                        Choice::new("list", "List and filter ledger entries"),
-                        Choice::new("view", "View one ledger entry"),
-                        Choice::new("history", "Show everything that happened to a record"),
-                        Choice::new("summary", "Summarize recent activity"),
-                    ],
-                )
-                .await?
+pub async fn ledger(
+    #[arg(required = false)] subcommand: Option<String>,
+    #[arg(long)] json: bool,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let result = async {
+        let subcommand = match subcommand.as_deref() {
+            Some(subcommand) => subcommand,
+            None => {
+                console
+                    .choice(
+                        "Please select a subcommand:",
+                        [
+                            Choice::new("list", "List and filter ledger entries"),
+                            Choice::new("view", "View one ledger entry"),
+                            Choice::new("history", "Show everything that happened to a record"),
+                            Choice::new("summary", "Summarize recent activity"),
+                        ],
+                    )
+                    .await?
+            }
+        };
+
+        match subcommand {
+            "list" => list::show(list::ListOptions::default(), console).await?,
+            "view" => error::propagate(view::view_ledger(None, json, console).await?)?,
+            "history" => error::propagate(history::ledger_history(None, 100, json, console).await?)?,
+            "summary" => error::propagate(summary::ledger_summary(String::from("7d"), json, console).await?)?,
+            _ => console.error("Invalid subcommand provided."),
         }
-    };
 
-    match subcommand {
-        "list" => list::show(list::ListOptions::default(), console).await?,
-        "view" => view::view_ledger(None, false, console).await?,
-        "history" => history::ledger_history(None, 100, console).await?,
-        "summary" => summary::ledger_summary(String::from("7d"), console).await?,
-        _ => console.error("Invalid subcommand provided."),
+        Ok(())
     }
-
-    Ok(())
+    .await;
+    error::exit(console, json, result)
 }
 
 pub(super) fn short_id(entry: &LedgerEntry) -> String {

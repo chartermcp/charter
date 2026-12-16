@@ -2,38 +2,44 @@ use laravel::console::{Console, command};
 
 use crate::models::Field;
 
+use crate::console::error;
+
 /// List fields.
 #[command("fields:list")]
-pub async fn list_fields(console: &mut Console) -> laravel::Result<()> {
-    let fields = Field::all_live().await?;
+pub async fn list_fields(#[arg(long)] json: bool, console: &mut Console) -> laravel::Result<u8> {
+    let result = async {
+        let fields = Field::all_live().await?;
 
-    if fields.is_empty() {
-        if crate::console::offer_to_create(console, "field", "fields").await? {
-            super::create::create_field(None, None, None, None, console).await?;
+        if fields.is_empty() {
+            if crate::console::offer_to_create(console, "field", "fields").await? {
+                error::propagate(super::create::create_field(None, None, None, None, json, console).await?)?;
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
 
-    console.table(
-        [
-            "Name",
-            "Field Type",
-            "Content Type",
-            "Display Name",
-            "Description",
-            "ID",
-        ],
-        fields.into_iter().map(|field| {
+        console.table(
             [
-                field.name,
-                field.field_type,
-                field.content_type.unwrap_or_default(),
-                field.display_name.unwrap_or_default(),
-                field.description.unwrap_or_default(),
-                field.id.to_string(),
-            ]
-        }),
-    );
+                "Name",
+                "Field Type",
+                "Content Type",
+                "Display Name",
+                "Description",
+                "ID",
+            ],
+            fields.into_iter().map(|field| {
+                [
+                    field.name,
+                    field.field_type,
+                    field.content_type.unwrap_or_default(),
+                    field.display_name.unwrap_or_default(),
+                    field.description.unwrap_or_default(),
+                    field.id.to_string(),
+                ]
+            }),
+        );
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+    error::exit(console, json, result)
 }

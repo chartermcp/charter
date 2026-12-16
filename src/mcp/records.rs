@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use laravel::http::StatusCode;
 use laravel::str::Uuid;
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
@@ -16,12 +17,14 @@ use serde_json::{Map, Value, json};
 use super::{Charter, message};
 use crate::support::api::authorized::{Caller, Grant, record_id};
 use crate::support::api::document;
+use crate::support::api::query::Param;
 use crate::support::api::write::Mode;
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
 use crate::support::registry::{Registry, ResourceDef, Snapshot};
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ListRecords {
     /// The resource to list.
     resource: String,
@@ -41,6 +44,7 @@ struct ListRecords {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct GetRecord {
     /// The resource the record belongs to.
     resource: String,
@@ -51,6 +55,7 @@ struct GetRecord {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateRecord {
     /// The resource to add the record to.
     resource: String,
@@ -59,6 +64,7 @@ struct CreateRecord {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdateRecord {
     /// The resource the record belongs to.
     resource: String,
@@ -69,6 +75,7 @@ struct UpdateRecord {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct DeleteRecord {
     /// The resource the record belongs to.
     resource: String,
@@ -124,10 +131,10 @@ impl Charter {
     async fn list_records(&self, Parameters(input): Parameters<ListRecords>) -> CallToolResult {
         self.run(async {
             let resource = self.resource(&input.resource).await?;
-            let query = list_query(&input)?;
+            let params = list_params(&input)?;
             let access = self
                 .grant(resource, Action::Read, false)?
-                .list(Some(&query))
+                .list_params(params)
                 .map_err(rejected)?;
 
             let (statement, query) = access.list()?;
@@ -266,9 +273,10 @@ fn offering(schema: &JsonObject, resources: &[String]) -> JsonObject {
     schema
 }
 
-/// The list arguments as the `GET /v1/{resource}` query string, so they are parsed and checked the same way.
-fn list_query(input: &ListRecords) -> laravel::Result<String> {
-    let mut query = form_urlencoded::Serializer::new(String::new());
+/// The list arguments as the parameters of `GET /v1/{resource}`, so they are parsed and checked
+/// the same way.
+fn list_params(input: &ListRecords) -> laravel::Result<Vec<(String, Param)>> {
+    let mut params = Vec::new();
 
     for (key, value) in input.filter.iter().flatten() {
         if matches!(key.as_str(), "fields" | "include" | "_sort" | "_limit" | "_offset") {
@@ -278,23 +286,17 @@ fn list_query(input: &ListRecords) -> laravel::Result<String> {
             )));
         }
 
-        query.append_pair(key, &filter_value(value));
+        params.push((key.clone(), filter_param(value)));
     }
 
-    if let Some(sort) = &input.sort {
-        query.append_pair("_sort", sort);
-    }
-    if let Some(limit) = input.limit {
-        query.append_pair("_limit", &limit.to_string());
-    }
-    if let Some(offset) = input.offset {
-        query.append_pair("_offset", &offset.to_string());
-    }
-    if let Some(fields) = &input.fields {
-        query.append_pair("fields", &fields.join(","));
-    }
+    let text = |key: &str, value: String| (key.to_string(), Param::Text(value));
 
-    Ok(query.finish())
+    params.extend(input.sort.clone().map(|sort| text("_sort", sort)));
+    params.extend(input.limit.map(|limit| text("_limit", limit.to_string())));
+    params.extend(input.offset.map(|offset| text("_offset", offset.to_string())));
+    params.extend(input.fields.as_ref().map(|fields| text("fields", fields.join(","))));
+
+    Ok(params)
 }
 
 fn fields_query(fields: Option<&[String]>) -> String {
@@ -307,11 +309,19 @@ fn fields_query(fields: Option<&[String]>) -> String {
     query.finish()
 }
 
-/// A filter value as query-string text: lists join with commas, and strings are taken as they are.
-fn filter_value(value: &Value) -> String {
+/// A filter argument as a list parameter: a JSON list keeps each value whole, so a value may hold
+/// a comma, and anything else is one value.
+fn filter_param(value: &Value) -> Param {
+    match value {
+        Value::Array(values) => Param::List(values.iter().map(filter_text).collect()),
+        other => Param::Text(filter_text(other)),
+    }
+}
+
+/// A filter value as the text a query string would carry for it.
+fn filter_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        Value::Array(values) => values.iter().map(filter_value).collect::<Vec<_>>().join(","),
         other => other.to_string(),
     }
 }
@@ -327,14 +337,19 @@ fn body(resource: &ResourceDef, id: Option<Uuid>, attributes: Map<String, Value>
     json!({ "data": data }).to_string().into_bytes()
 }
 
-/// Turn the API's refusal into a tool error that reads like the API's error details.
+/// Turn the API's refusal into a tool error that reads like the API's error details and keeps the
+/// status the API would answer with.
 fn rejected(errors: impl Into<ApiErrors>) -> laravel::Error {
     let errors = errors.into();
+    let status = errors
+        .errors()
+        .first()
+        .map_or(StatusCode::BAD_REQUEST, |error| error.status);
     let details = errors
         .errors()
         .iter()
         .map(|error| error.detail.as_str())
         .collect::<Vec<_>>();
 
-    laravel::Error::msg(details.join("; "))
+    laravel::abort_with(status, details.join("; "))
 }

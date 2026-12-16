@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::console::error::{CliError, Code};
+
 pub mod export;
 pub mod import;
 
@@ -20,10 +22,12 @@ fn resolve_path(path: Option<String>, env_var: &str) -> laravel::Result<PathBuf>
         .is_some_and(|extension| extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml"));
 
     if is_yaml {
-        return Err(laravel::Error::msg(format!(
-            "{} is not supported. The config file is TOML",
-            path.display()
-        )));
+        return Err(CliError::new(
+            Code::ConfigInvalidFile,
+            format!("{} is not supported. The config file is TOML", path.display()),
+        )
+        .next_step("`charter config:export` writes a valid TOML file you can diff against.")
+        .into());
     }
 
     Ok(path)

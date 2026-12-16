@@ -8,6 +8,8 @@ use laravel::str::Uuid;
 use crate::console::picker::{Entry, pick};
 use crate::models::{Role, User, normalize_email, validate_user_email, validate_user_name, validate_user_password};
 
+use crate::console::error;
+
 pub mod create;
 pub mod list;
 pub mod update;
@@ -15,33 +17,41 @@ pub mod view;
 
 /// Manage users.
 #[command("users")]
-pub async fn users(#[arg(required = false)] subcommand: Option<String>, console: &mut Console) -> laravel::Result<()> {
-    let subcommand = match subcommand.as_deref() {
-        Some(subcommand) => subcommand,
-        None => {
-            console
-                .choice(
-                    "Please select a subcommand:",
-                    [
-                        Choice::new("create", "Create a new user"),
-                        Choice::new("list", "List users"),
-                        Choice::new("view", "View a user"),
-                        Choice::new("update", "Update a user"),
-                    ],
-                )
-                .await?
+pub async fn users(
+    #[arg(required = false)] subcommand: Option<String>,
+    #[arg(long)] json: bool,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let result = async {
+        let subcommand = match subcommand.as_deref() {
+            Some(subcommand) => subcommand,
+            None => {
+                console
+                    .choice(
+                        "Please select a subcommand:",
+                        [
+                            Choice::new("create", "Create a new user"),
+                            Choice::new("list", "List users"),
+                            Choice::new("view", "View a user"),
+                            Choice::new("update", "Update a user"),
+                        ],
+                    )
+                    .await?
+            }
+        };
+
+        match subcommand {
+            "list" => error::propagate(list::list_users(json, console).await?)?,
+            "create" => error::propagate(create::create_user(None, None, json, console).await?)?,
+            "view" => error::propagate(view::view_user(None, json, console).await?)?,
+            "update" => error::propagate(update::update_user(None, json, console).await?)?,
+            _ => console.error("Invalid subcommand provided."),
         }
-    };
 
-    match subcommand {
-        "list" => list::list_users(console).await?,
-        "create" => create::create_user(None, None, console).await?,
-        "view" => view::view_user(None, console).await?,
-        "update" => update::update_user(None, console).await?,
-        _ => console.error("Invalid subcommand provided."),
+        Ok(())
     }
-
-    Ok(())
+    .await;
+    error::exit(console, json, result)
 }
 
 pub(super) async fn pick_user_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {

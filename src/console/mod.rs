@@ -1,4 +1,5 @@
 mod config;
+pub(crate) mod error;
 mod fields;
 mod inspire;
 mod ledger;

@@ -51,6 +51,8 @@ Read and write the records of Charter resources with list_records, get_record, c
 update_record and delete_record. Each tool only offers the resources your role may use it on, and \
 your role may further limit which fields you see or write and which records you can reach.";
 
+const SERVER_ERROR: &str = "the tool failed because of a server error, which has been logged for the administrators";
+
 /// The Charter MCP server.
 #[derive(Clone)]
 pub struct Charter {
@@ -86,15 +88,27 @@ impl Charter {
     /// Build the server for one authenticated caller: record tools for the resources their roles
     /// reach and, when they hold the configured admin role, the registry tools too.
     ///
+    /// The admin role is checked against the database rather than the principal, whose roles may
+    /// be cached for up to `CHARTER_TOKEN_CACHE_TTL`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ModelNotFound`](laravel::model::ModelNotFound) when the caller's user no
+    /// longer exists, so no tool ever runs without a user to attribute it to.
+    ///
     /// # Panics
     ///
     /// Panics outside the application.
     pub async fn session(principal: Principal) -> laravel::Result<Self> {
-        let admin = is_admin(&principal);
+        let user = User::query()
+            .filter(User::id.eq(principal.user_id))
+            .first_or_fail()
+            .await?;
+        let admin = user.has_role(&admin_role()).await?;
 
         ledger::source(Source::Mcp);
 
-        if admin && let Some(user) = User::query().filter(User::id.eq(principal.user_id)).first().await? {
+        if admin {
             ledger::acting_as(&user).await?;
         }
 
@@ -124,10 +138,28 @@ impl Charter {
 
     /// Run a tool in the application's context, turning errors into tool errors the model can read and act on.
     async fn run(&self, work: impl Future<Output = laravel::Result<Value>>) -> CallToolResult {
-        match self.context.clone().scope(work).await {
-            Ok(value) => CallToolResult::structured(value),
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
+        self.context
+            .clone()
+            .scope(async {
+                match work.await {
+                    Ok(value) => CallToolResult::structured(value),
+                    Err(error) => CallToolResult::error(vec![ContentBlock::text(self.failure(error))]),
+                }
+            })
+            .await
+    }
+
+    /// What the caller is told about a failed tool. The trusted local client sees every error; a
+    /// remote caller sees refusals and the application's own messages, while anything else is
+    /// reported with its causes and kept from them.
+    fn failure(&self, error: laravel::Error) -> String {
+        if self.session.is_none() || is_for_caller(&error) {
+            return error.to_string();
         }
+
+        laravel::report(error);
+
+        String::from(SERVER_ERROR)
     }
 
     fn instructions(&self) -> String {
@@ -198,11 +230,15 @@ impl ServerHandler for Charter {
     }
 }
 
-fn is_admin(principal: &Principal) -> bool {
-    let config = laravel::config();
-    let admin_role = &config.section::<CharterConfig>().mcp_admin_role;
+fn admin_role() -> String {
+    laravel::config().section::<CharterConfig>().mcp_admin_role.clone()
+}
 
-    principal.roles.iter().any(|role| &role.name == admin_role)
+/// Whether an error's message was written for the caller: a refusal with a client status, or one
+/// of the application's own `laravel::Error::msg` messages, which actions use for bad input.
+fn is_for_caller(error: &laravel::Error) -> bool {
+    // The framework keeps the type behind `Error::msg` private, so compare it by name...
+    error.status().is_client_error() || error.type_name() == laravel::Error::msg(String::new()).type_name()
 }
 
 fn current_context() -> Context {

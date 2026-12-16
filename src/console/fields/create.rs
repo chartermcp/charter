@@ -9,6 +9,8 @@ use crate::support::names;
 use super::{binding, content_type};
 use crate::console::resources::pick_resource_id;
 
+use crate::console::error::{self, CliError, Code};
+
 /// Create a new field.
 #[command("fields:create")]
 pub async fn create_field(
@@ -16,126 +18,135 @@ pub async fn create_field(
     #[arg(required = false)] content_type: Option<String>,
     #[arg(required = false)] display_name: Option<String>,
     #[arg(required = false)] description: Option<String>,
+    #[arg(long)] json: bool,
     console: &mut Console,
-) -> laravel::Result<()> {
-    let taken_names = Arc::new(Field::live_names().await?);
+) -> laravel::Result<u8> {
+    let result = async {
+        let taken_names = Arc::new(Field::live_names().await?);
 
-    let name = match name {
-        Some(name) => {
-            names::validate_identifier(&name).map_err(laravel::Error::msg)?;
-            if taken_names.iter().any(|taken| taken == &name) {
-                return Err(laravel::Error::msg(format!("a field named `{name}` already exists")));
+        let name = match name {
+            Some(name) => {
+                names::validate_identifier(&name).map_err(laravel::Error::msg)?;
+                if taken_names.iter().any(|taken| taken == &name) {
+                    return Err(
+                        CliError::new(Code::DbConflict, format!("a field named `{name}` already exists"))
+                            .next_step("Choose another name, or view the existing record.")
+                            .into(),
+                    );
+                }
+                name
             }
-            name
-        }
-        None => {
-            console
-                .ask("Name of the field")
-                .required(true)
-                .validate({
-                    let taken_names = Arc::clone(&taken_names);
-                    move |name: &String| {
-                        names::validate_identifier(name)?;
-                        if taken_names.iter().any(|taken| taken == name) {
-                            return Err(format!("a field named `{name}` already exists"));
+            None => {
+                console
+                    .ask("Name of the field")
+                    .required(true)
+                    .validate({
+                        let taken_names = Arc::clone(&taken_names);
+                        move |name: &String| {
+                            names::validate_identifier(name)?;
+                            if taken_names.iter().any(|taken| taken == name) {
+                                return Err(format!("a field named `{name}` already exists"));
+                            }
+                            Ok(())
                         }
-                        Ok(())
-                    }
-                })
-                .await?
+                    })
+                    .await?
+            }
+        };
+
+        let content_type = match content_type {
+            Some(value) => content_type::parse_arg(Some(value))?,
+            None => content_type::ask(console, None).await?,
+        };
+
+        let display_name = match display_name {
+            Some(display_name) => display_name,
+            None => {
+                console
+                    .ask("Display name")
+                    .required(false)
+                    .default(name.clone())
+                    .await?
+            }
+        };
+
+        let description = match description {
+            Some(description) => description,
+            None => console.ask("Description of the field").required(false).await?,
+        };
+
+        let enum_values = if content_type.as_deref() == Some("enum") {
+            Some(content_type::ask_enum_values(console, None).await?)
+        } else {
+            None
+        };
+
+        let relations = if content_type.as_deref() == Some("relation") {
+            Some(content_type::ask_relations(console, None).await?)
+        } else {
+            None
+        };
+
+        let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
+        let display_name = if display_name.is_empty() {
+            None
+        } else {
+            Some(display_name)
+        };
+        let description = if description.is_empty() {
+            None
+        } else {
+            Some(description)
+        };
+
+        console.note("Review", "Please review the field details before creating it.");
+
+        let enum_values_display = enum_values.as_ref().map_or_default(std::string::ToString::to_string);
+        let relations_display = relations.as_ref().map_or_default(std::string::ToString::to_string);
+
+        console.table(
+            [
+                "Name",
+                "Field Type",
+                "Content Type",
+                "Display Name",
+                "Description",
+                "Enum Values",
+                "Relations",
+            ],
+            [[
+                name.as_str(),
+                field_type.as_str(),
+                content_type.as_deref().unwrap_or(""),
+                display_name.as_deref().unwrap_or(""),
+                description.as_deref().unwrap_or(""),
+                enum_values_display.as_str(),
+                relations_display.as_str(),
+            ]],
+        );
+
+        if !console.confirm("Should the field be created?").default(true).await? {
+            return Ok(());
         }
-    };
 
-    let content_type = match content_type {
-        Some(value) => content_type::parse_arg(Some(value))?,
-        None => content_type::ask(console, None).await?,
-    };
+        let field = fields::create(FieldInput {
+            name,
+            content_type,
+            display_name,
+            description,
+            enum_values,
+            relations,
+        })
+        .await?;
 
-    let display_name = match display_name {
-        Some(display_name) => display_name,
-        None => {
-            console
-                .ask("Display name")
-                .required(false)
-                .default(name.clone())
-                .await?
-        }
-    };
+        console.success(format!("Field {} created successfully", field.name));
 
-    let description = match description {
-        Some(description) => description,
-        None => console.ask("Description of the field").required(false).await?,
-    };
+        maybe_assign_to_resource(&field, console).await?;
 
-    let enum_values = if content_type.as_deref() == Some("enum") {
-        Some(content_type::ask_enum_values(console, None).await?)
-    } else {
-        None
-    };
-
-    let relations = if content_type.as_deref() == Some("relation") {
-        Some(content_type::ask_relations(console, None).await?)
-    } else {
-        None
-    };
-
-    let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
-    let display_name = if display_name.is_empty() {
-        None
-    } else {
-        Some(display_name)
-    };
-    let description = if description.is_empty() {
-        None
-    } else {
-        Some(description)
-    };
-
-    console.note("Review", "Please review the field details before creating it.");
-
-    let enum_values_display = enum_values.as_ref().map_or_default(std::string::ToString::to_string);
-    let relations_display = relations.as_ref().map_or_default(std::string::ToString::to_string);
-
-    console.table(
-        [
-            "Name",
-            "Field Type",
-            "Content Type",
-            "Display Name",
-            "Description",
-            "Enum Values",
-            "Relations",
-        ],
-        [[
-            name.as_str(),
-            field_type.as_str(),
-            content_type.as_deref().unwrap_or(""),
-            display_name.as_deref().unwrap_or(""),
-            description.as_deref().unwrap_or(""),
-            enum_values_display.as_str(),
-            relations_display.as_str(),
-        ]],
-    );
-
-    if !console.confirm("Should the field be created?").default(true).await? {
-        return Ok(());
+        Ok(())
     }
-
-    let field = fields::create(FieldInput {
-        name,
-        content_type,
-        display_name,
-        description,
-        enum_values,
-        relations,
-    })
-    .await?;
-
-    console.success(format!("Field {} created successfully", field.name));
-
-    maybe_assign_to_resource(&field, console).await?;
-
-    Ok(())
+    .await;
+    error::exit(console, json, result)
 }
 
 async fn maybe_assign_to_resource(field: &Field, console: &mut Console) -> laravel::Result<()> {

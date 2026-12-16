@@ -10,6 +10,8 @@ use super::{exact_time, short_id};
 use crate::actions::ledger::{self, Filters, Page};
 use crate::models::{LedgerEntry, Resource, Role};
 
+use crate::console::error;
+
 /// List ledger entries, newest first. Narrow them with the filters below.
 #[command("ledger:list")]
 pub async fn list_ledger(
@@ -61,28 +63,32 @@ pub async fn list_ledger(
     #[arg(long, default_value_t = 1000, hide = true)] poll_ms: u64,
     #[arg(long, hide = true)] polls: Option<u64>,
     console: &mut Console,
-) -> laravel::Result<()> {
-    let options = ListOptions {
-        action,
-        actor,
-        actor_role,
-        user,
-        object,
-        role,
-        resource,
-        source,
-        since,
-        until,
-        search,
-        limit,
-        oldest,
-        json,
-        follow,
-        poll_ms,
-        polls,
-    };
+) -> laravel::Result<u8> {
+    let result = async {
+        let options = ListOptions {
+            action,
+            actor,
+            actor_role,
+            user,
+            object,
+            role,
+            resource,
+            source,
+            since,
+            until,
+            search,
+            limit,
+            oldest,
+            json,
+            follow,
+            poll_ms,
+            polls,
+        };
 
-    show(options, console).await
+        show(options, console).await
+    }
+    .await;
+    error::exit(console, json, result)
 }
 
 pub struct ListOptions {

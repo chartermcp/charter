@@ -378,3 +378,72 @@ async fn a_resource_the_tool_does_not_offer_is_still_refused(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn record_tools_reject_unknown_arguments(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let resources = resources(&app, &[("posts", false)]).await?;
+    let (user, role) = user_with_role("editor").await?;
+    grant_everything(&role, &resources[0]).await?;
+    let client = connect_as(&user).await;
+
+    let calls = [
+        ("list_records", json!({ "resource": "posts", "resouce": "posts" })),
+        (
+            "get_record",
+            json!({ "resource": "posts", "id": "1", "resouce": "posts" }),
+        ),
+        (
+            "create_record",
+            json!({ "resource": "posts", "attributes": { "title": "x" }, "resouce": "posts" }),
+        ),
+        (
+            "update_record",
+            json!({ "resource": "posts", "id": "1", "attributes": { "title": "x" }, "resouce": "posts" }),
+        ),
+        (
+            "delete_record",
+            json!({ "resource": "posts", "id": "1", "resouce": "posts" }),
+        ),
+    ];
+
+    // Act
+    for (tool, arguments) in calls {
+        let reply = client.call(tool, arguments).await;
+
+        // Assert
+        reply.assert_error_contains("resouce");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_in_filter_keeps_a_comma_inside_a_value(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let resources = resources(&app, &[("posts", false)]).await?;
+    let (user, role) = user_with_role("editor").await?;
+    grant_everything(&role, &resources[0]).await?;
+    let client = connect_as(&user).await;
+
+    for title in ["Smith, John", "Smith", "John"] {
+        create(&client, "posts", json!({ "title": title })).await;
+    }
+
+    // Act
+    let listed = client
+        .call(
+            "list_records",
+            json!({
+                "resource": "posts",
+                "filter": { "title__in": ["Smith, John", "retro"] },
+                "sort": "title",
+            }),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(titles(listed.assert_ok()), ["Smith, John"]);
+
+    Ok(())
+}

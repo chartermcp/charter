@@ -31,6 +31,10 @@ async fn editor_token(app: &Application) -> laravel::Result<String> {
     Ok(tokens::issue(&user, "mcp", 3600).await?.token)
 }
 
+fn lists_registry_tools(response: &TestResponse) -> bool {
+    tool_names(response).iter().any(|name| name == "resources_list")
+}
+
 fn tool_names(response: &TestResponse) -> Vec<String> {
     let mut names = response.json()["result"]["tools"]
         .as_array()
@@ -147,6 +151,80 @@ async fn a_caller_cannot_reach_registry_tools_without_the_admin_role(app: Applic
 
     // Assert
     response.assert_ok().assert_json_path("error.message", "tool not found");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_deleted_users_cached_token_is_unauthorized(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (user, _) = user_with_role("admin").await?;
+    let token = tokens::issue(&user, "mcp", 3600).await?.token;
+    // Cache the principal first. Deleting the user cascades the token row, and a cold cache would only see a missing token...
+    tokens::authenticate(&token).await?.expect("token is valid");
+    user.delete().await?;
+
+    // Act
+    let response = rpc(&app, Some(&token), "tools/list", json!({})).await;
+
+    // Assert
+    response.assert_unauthorized().assert_json(json!({
+        "errors": [{
+            "status": "401",
+            "code": "unauthenticated",
+            "detail": "the token's user no longer exists",
+        }]
+    }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn registry_tools_follow_the_live_admin_role(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let resources = resources(&app, &[("posts", false)]).await?;
+    let (user, role) = user_with_role("admin").await?;
+    grant_everything(&role, &resources[0]).await?;
+    let token = tokens::issue(&user, "mcp", 3600).await?.token;
+    let granted = rpc(&app, Some(&token), "tools/list", json!({})).await;
+
+    // The cached principal still names `admin`. Detach skips the cache bust that `remove_role` does...
+    user.roles().detach(&role).await?;
+
+    // Act
+    let revoked = rpc(&app, Some(&token), "tools/list", json!({})).await;
+
+    let (promoted, _) = user_with_role("member").await?;
+    let promoted_token = tokens::issue(&promoted, "mcp", 3600).await?.token;
+    let before = rpc(&app, Some(&promoted_token), "tools/list", json!({})).await;
+    // The cached principal has no admin role. Attach skips the cache bust that `assign_role` does...
+    promoted.roles().attach(&role).await?;
+    let after = rpc(&app, Some(&promoted_token), "tools/list", json!({})).await;
+
+    // Assert
+    granted.assert_ok();
+    assert!(
+        lists_registry_tools(&granted),
+        "admin role should expose registry tools"
+    );
+    revoked.assert_ok();
+    assert!(
+        !lists_registry_tools(&revoked),
+        "a revoked admin role should drop registry tools while the token cache still names it, got {:?}",
+        tool_names(&revoked)
+    );
+    assert!(
+        tool_names(&revoked).iter().any(|name| name == "list_records"),
+        "record tools still follow the cached role"
+    );
+    before.assert_ok();
+    assert!(!lists_registry_tools(&before));
+    after.assert_ok();
+    assert!(
+        lists_registry_tools(&after),
+        "a newly granted admin role should expose registry tools before the token cache expires, got {:?}",
+        tool_names(&after)
+    );
 
     Ok(())
 }

@@ -6,6 +6,8 @@ use laravel::str::Uuid;
 use crate::console::picker::{Entry, pick};
 use crate::models::Resource;
 
+use crate::console::error;
+
 pub mod create;
 pub mod delete;
 pub mod disable;
@@ -17,38 +19,43 @@ pub mod view;
 #[command("resources")]
 pub async fn resources(
     #[arg(required = false)] subcommand: Option<String>,
+    #[arg(long)] json: bool,
     console: &mut Console,
-) -> laravel::Result<()> {
-    let subcommand = match subcommand.as_deref() {
-        Some(subcommand) => subcommand,
-        None => {
-            console
-                .choice(
-                    "Please select a subcommand:",
-                    [
-                        Choice::new("create", "Create a new resource"),
-                        Choice::new("list", "List resources"),
-                        Choice::new("disable", "Disable a resource"),
-                        Choice::new("enable", "Enable a resource"),
-                        Choice::new("view", "View a resource"),
-                        Choice::new("delete", "Delete a resource"),
-                    ],
-                )
-                .await?
+) -> laravel::Result<u8> {
+    let result = async {
+        let subcommand = match subcommand.as_deref() {
+            Some(subcommand) => subcommand,
+            None => {
+                console
+                    .choice(
+                        "Please select a subcommand:",
+                        [
+                            Choice::new("create", "Create a new resource"),
+                            Choice::new("list", "List resources"),
+                            Choice::new("disable", "Disable a resource"),
+                            Choice::new("enable", "Enable a resource"),
+                            Choice::new("view", "View a resource"),
+                            Choice::new("delete", "Delete a resource"),
+                        ],
+                    )
+                    .await?
+            }
+        };
+
+        match subcommand {
+            "list" => error::propagate(list::list_resources(json, console).await?)?,
+            "create" => error::propagate(create::create_resource(None, None, None, None, None, json, console).await?)?,
+            "delete" => error::propagate(delete::delete_resource(None, json, console).await?)?,
+            "disable" => error::propagate(disable::disable_resource(None, json, console).await?)?,
+            "enable" => error::propagate(enable::enable_resource(None, json, console).await?)?,
+            "view" => error::propagate(view::view_resource(None, json, console).await?)?,
+            _ => console.error("Invalid subcommand provided."),
         }
-    };
 
-    match subcommand {
-        "list" => list::list_resources(console).await?,
-        "create" => create::create_resource(None, None, None, None, None, console).await?,
-        "delete" => delete::delete_resource(None, console).await?,
-        "disable" => disable::disable_resource(None, console).await?,
-        "enable" => enable::enable_resource(None, console).await?,
-        "view" => view::view_resource(None, console).await?,
-        _ => console.error("Invalid subcommand provided."),
+        Ok(())
     }
-
-    Ok(())
+    .await;
+    error::exit(console, json, result)
 }
 
 fn yes_no(value: bool) -> &'static str {

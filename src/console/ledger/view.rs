@@ -8,6 +8,8 @@ use crate::actions::ledger;
 use crate::console::picker::{Entry, pick};
 use crate::models::LedgerEntry;
 
+use crate::console::error;
+
 /// View one ledger entry in full.
 #[command("ledger:view")]
 pub async fn view_ledger(
@@ -18,27 +20,31 @@ pub async fn view_ledger(
     #[arg(long)]
     json: bool,
     console: &mut Console,
-) -> laravel::Result<()> {
-    let entry = match id {
-        Some(id) => ledger::find_by_prefix(&id).await?,
-        None => {
-            let Some(entry) = pick_recent(console).await? else {
-                return Ok(());
-            };
+) -> laravel::Result<u8> {
+    let result = async {
+        let entry = match id {
+            Some(id) => ledger::find_by_prefix(&id).await?,
+            None => {
+                let Some(entry) = pick_recent(console).await? else {
+                    return Ok(());
+                };
 
-            entry
+                entry
+            }
+        };
+
+        if json {
+            console.line(serde_json::to_string_pretty(&entry)?);
+            return Ok(());
         }
-    };
 
-    if json {
-        console.line(serde_json::to_string_pretty(&entry)?);
-        return Ok(());
+        print_details(console, &entry);
+        print_data(console, &entry.data);
+
+        Ok(())
     }
-
-    print_details(console, &entry);
-    print_data(console, &entry.data);
-
-    Ok(())
+    .await;
+    error::exit(console, json, result)
 }
 
 async fn pick_recent(console: &mut Console) -> laravel::Result<Option<LedgerEntry>> {

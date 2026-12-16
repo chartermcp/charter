@@ -6,15 +6,22 @@
 use std::sync::Arc;
 
 use laravel::axum::body::Body;
+use laravel::model::{Model, ModelNotFound};
 use laravel::prelude::*;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 
+use crate::http::middleware::unauthenticated;
 use crate::mcp::Charter;
+use crate::models::User;
 use crate::support::tokens::Principal;
 
 pub async fn handle(request: Request) -> laravel::Result<Response> {
-    let charter = Charter::session(Principal::of(&request)?.clone()).await?;
+    let charter = match Charter::session(Principal::of(&request)?.clone()).await {
+        Ok(charter) => charter,
+        Err(error) if is_missing_user(&error) => return Ok(unauthenticated("the token's user no longer exists")),
+        Err(error) => return Err(error),
+    };
 
     let service = StreamableHttpService::new(
         move || Ok(charter.clone()),
@@ -24,6 +31,12 @@ pub async fn handle(request: Request) -> laravel::Result<Response> {
     let response = service.handle(request.into_http()).await;
 
     Ok(Response::from_http(response.map(Body::new)))
+}
+
+fn is_missing_user(error: &laravel::Error) -> bool {
+    error
+        .downcast_ref::<ModelNotFound>()
+        .is_some_and(|missing| missing.model == User::META.name)
 }
 
 fn config() -> StreamableHttpServerConfig {

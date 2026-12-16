@@ -10,6 +10,8 @@ use crate::support::authz::{self, Action};
 
 use crate::actions::permissions::{parse_fields_csv, parse_optional_json_array};
 
+use crate::console::error;
+
 pub mod create;
 pub mod delete;
 pub mod list;
@@ -20,36 +22,43 @@ pub mod view;
 #[command("permissions")]
 pub async fn permissions(
     #[arg(required = false)] subcommand: Option<String>,
+    #[arg(long)] json: bool,
     console: &mut Console,
-) -> laravel::Result<()> {
-    let subcommand = match subcommand.as_deref() {
-        Some(subcommand) => subcommand,
-        None => {
-            console
-                .choice(
-                    "Please select a subcommand:",
-                    [
-                        Choice::new("create", "Grant a permission"),
-                        Choice::new("list", "List permissions"),
-                        Choice::new("view", "View a permission"),
-                        Choice::new("update", "Update a permission"),
-                        Choice::new("delete", "Revoke a permission"),
-                    ],
-                )
-                .await?
+) -> laravel::Result<u8> {
+    let result = async {
+        let subcommand = match subcommand.as_deref() {
+            Some(subcommand) => subcommand,
+            None => {
+                console
+                    .choice(
+                        "Please select a subcommand:",
+                        [
+                            Choice::new("create", "Grant a permission"),
+                            Choice::new("list", "List permissions"),
+                            Choice::new("view", "View a permission"),
+                            Choice::new("update", "Update a permission"),
+                            Choice::new("delete", "Revoke a permission"),
+                        ],
+                    )
+                    .await?
+            }
+        };
+
+        match subcommand {
+            "list" | "ls" => error::propagate(list::list_permissions(None, None, json, console).await?)?,
+            "create" | "grant" => error::propagate(
+                create::create_permission(None, None, None, None, None, None, None, json, console).await?,
+            )?,
+            "view" | "show" => error::propagate(view::view_permission(None, json, console).await?)?,
+            "update" => error::propagate(update::update_permission(None, json, console).await?)?,
+            "delete" | "revoke" => error::propagate(delete::delete_permission(None, json, console).await?)?,
+            _ => console.error("Invalid subcommand provided."),
         }
-    };
 
-    match subcommand {
-        "list" | "ls" => list::list_permissions(None, None, console).await?,
-        "create" | "grant" => create::create_permission(None, None, None, None, None, None, None, console).await?,
-        "view" | "show" => view::view_permission(None, console).await?,
-        "update" => update::update_permission(None, console).await?,
-        "delete" | "revoke" => delete::delete_permission(None, console).await?,
-        _ => console.error("Invalid subcommand provided."),
+        Ok(())
     }
-
-    Ok(())
+    .await;
+    error::exit(console, json, result)
 }
 
 async fn pick_role_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {

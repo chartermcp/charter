@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use laravel::prelude::Request;
 
 use super::error::{ApiError, ApiErrors};
-use super::query::{self, ListQuery};
+use super::query::{self, ListQuery, Param};
 use super::sql::{self, Sql, Write};
 use super::write::{Mode, Writer};
 use crate::support::authz::{Action, Claims, ResolvedPermission};
@@ -81,6 +81,13 @@ impl Grant {
     /// A list, from a `GET /v1/{resource}` query string.
     pub fn list(self, query: Option<&str>) -> Result<Authorized, ApiErrors> {
         let list = ListQuery::parse(query, &self.resource, &self.read.fields)?;
+
+        Ok(self.plan(Plan::List(list)))
+    }
+
+    /// A list, from parameters already split into keys and values, as the MCP record tools pass them.
+    pub fn list_params(self, params: impl IntoIterator<Item = (String, Param)>) -> Result<Authorized, ApiErrors> {
+        let list = ListQuery::from_params(params, &self.resource, &self.read.fields)?;
 
         Ok(self.plan(Plan::List(list)))
     }

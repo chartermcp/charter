@@ -21,7 +21,8 @@ pub async fn authenticate_token(mut request: Request, next: Next) -> laravel::Re
     Ok(next.run(request).await)
 }
 
-fn unauthenticated(detail: &str) -> Response {
+/// The `401` a request without a usable token gets.
+pub fn unauthenticated(detail: &str) -> Response {
     ApiError::unauthenticated(detail)
         .into_response()
         .with_header("www-authenticate", "Bearer")
